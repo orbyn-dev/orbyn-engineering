@@ -66,8 +66,8 @@ describe("layouts by window width", () => {
     expect(screen.getByRole("textbox", { name: /^Message/ })).toHaveFocus();
   });
 
-  it("docks the sidebar, the thread and the panel from 1160 px", async () => {
-    setViewportWidth(1160);
+  it("docks the sidebar, the thread and the panel from 1024 px", async () => {
+    setViewportWidth(1024);
     const user = userEvent.setup();
     render(<App />);
     await user.click(await showPanel());
@@ -76,8 +76,8 @@ describe("layouts by window width", () => {
     expect(thread()).not.toHaveAttribute("hidden");
   });
 
-  it("layout-medium, layout-medium-panel: keeps the sidebar docked from 900 to 1159 px and floats the panel over the thread", async () => {
-    setViewportWidth(1159);
+  it("layout-medium, layout-medium-panel: keeps the sidebar docked from 900 to 1023 px and floats the panel over the thread", async () => {
+    setViewportWidth(1023);
     const user = userEvent.setup();
     render(<App />);
     const button = await showPanel();
@@ -367,7 +367,8 @@ describe("the phone's panel button", () => {
     expect(ctxClose).toMatch(/width:\s*24px;/);
     expect(ctxClose).toMatch(/height:\s*24px;/);
 
-    expect(stripCss).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{\s*margin-top: var\(--titlebar-h\);/);
+    expect(stripCss).not.toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{\s*margin-top: var\(--titlebar-h\);/);
+    expect(stripCss).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\],\s*:has\(> \.drawer-head\)\)\s*> \.ctx-strip/);
     const stripClearance = /> \.ctx-strip\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
     expect(stripClearance).toMatch(/padding-right:\s*max\(6px,\s*calc\(var\(--bar-end-w,\s*0px\) \+ 14px \+ 6px\)\);/);
   });

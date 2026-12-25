@@ -419,7 +419,7 @@ describe("surface tabs", () => {
     expect(await screen.findByRole("menu", { name: "Open a tab" })).toHaveTextContent("Open a tab");
     expect(screen.getByRole("menuitem", { name: "Changes" })).toHaveAttribute("aria-current", "true");
     expect(screen.getByRole("menuitem", { name: "Browser" })).toHaveAccessibleDescription("Open");
-    // The built-in tabs come first (with Devices disabled on 404, and Crew views omitted while Crew Preview is off), then Open file….
+    // The built-in tabs come first (with Devices disabled on 404, and Crew views omitted while Crew Preview is off), then open files and Open file….
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "ChangesCtrl+Shift+D",
       "TerminalCtrl+J",
@@ -428,6 +428,7 @@ describe("surface tabs", () => {
       "ActivityOpen",
       "Tools",
       "Devices BetaDevices are not available on this service.",
+      "notes.mdOpen",
       "Open file…Ctrl+P",
     ]);
     await user.click(screen.getByRole("menuitem", { name: "Tools" }));
@@ -453,6 +454,7 @@ describe("surface tabs", () => {
       "Tools",
       "Crew",
       "Devices",
+      "notes.md",
       "Session",
       "Open file…",
     ]);
@@ -1345,22 +1347,20 @@ describe("WithFilePanel unified PanelTabBar", () => {
     expect(useUi.getState().panelOpen).toBe(false);
   });
 
-  it("renders .drawer-head with Back to thread and single Close side panel in phone sheet mode", async () => {
+  it("renders a single Close side panel button and heading without .drawer-head in phone sheet mode", async () => {
     const user = userEvent.setup();
     setViewportWidth(480);
     useUi.setState({ panelOpen: true, panelTab: FILE, panelTabOrder: [...RIGHT_TAB_IDS, FILE] });
-    render(
-      <WithFilePanel>
-        <div>Home content</div>
-      </WithFilePanel>,
-    );
+    render(<WithFilePanel><div>Home content</div></WithFilePanel>);
 
     const aside = screen.getByRole("complementary", { name: "Files" });
     expect(aside).toHaveAttribute("data-mode", "sheet");
-    expect(aside.querySelector(".drawer-head")).not.toBeNull();
-    expect(within(aside).getAllByRole("button", { name: "Close side panel" })).toHaveLength(1);
-
-    await user.click(within(aside).getByRole("button", { name: "Back to thread" }));
+    expect(aside.querySelector(".drawer-head")).toBeNull();
+    expect(within(aside).queryByRole("button", { name: "Back to thread" })).toBeNull();
+    expect(within(aside).getByRole("heading", { level: 1 })).toHaveTextContent("notes.md");
+    const closeBtns = within(aside).getAllByRole("button", { name: "Close side panel" });
+    expect(closeBtns).toHaveLength(1);
+    await user.click(closeBtns[0]!);
     expect(useUi.getState().panelOpen).toBe(false);
   });
 });

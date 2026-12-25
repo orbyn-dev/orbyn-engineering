@@ -1,10 +1,10 @@
-import { Check, CloudOff, FolderOpen, ListChecks, Maximize2, Minimize2, RefreshCw, X } from "lucide-react";
+import { CloudOff, Maximize2, Minimize2, X } from "lucide-react";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { captureFocusReturn } from "../../ui/focusReturn";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../api/types";
-import { SESSION_TAB, isBotTab, isDynamicTab, isFileTab, isSessionTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
+import { isBotTab, isDynamicTab, isFileTab, isSessionTab, parseBotTab, parseFileTab, useUi, type BuiltinTab, type RightTab } from "../../product/state/ui";
 import { IconButton } from "../../ui/controls";
 import type { ActivitySections } from "./activity/ActivityPanel";
 import { PanelBody } from "./PanelBody";
@@ -16,16 +16,16 @@ import { threadPathOf, useExplorer, useFileTabNames } from "../workspace";
 import { useWorkspace } from "../../product/state/workspace";
 import { api } from "../../api/client";
 import { useAsync } from "../../lib/useAsync";
-import { closeTabShortcut, commandShortcut, formatShortcut } from "../../product/shell/shortcuts";
+import { closeTabShortcut } from "../../product/shell/shortcuts";
 import { usePanelShortcuts } from "./usePanelShortcuts";
 import { PanelEmpty } from "./strip/PanelEmpty";
 import { PanelResizer } from "./strip/PanelResizer";
 import "./strip/panelWorkflow.css";
 import { PanelTabBar } from "./strip/PanelTabBar";
-import { deviceLauncherItem } from "./strip/launcher";
+import { buildPanelLauncherItems } from "./strip/launcher";
 import { moveIndex, useTabDrag } from "./strip/tabDrag";
 import { repoLabel, useThreadRepos } from "../repos";
-import { FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PHONE_CTRL_WIDTH, PHONE_TAB_MIN_WIDTH, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, fileTabFolders, orderChanged, tabOf, tabSlots, visibleTabs, type TabSlotPitches } from "./strip/tabs";
+import { FLUSH_TABS, NEEDS_NETWORK, PHONE_CTRL_WIDTH, PHONE_TAB_MIN_WIDTH, WAITING_LINE, fileTabFolders, tabOf, tabSlots, visibleTabs, type TabSlotPitches } from "./strip/tabs";
 import { PANEL_DEFAULT } from "./strip/panelWidth";
 import { useConnectionKind } from "../../product/state/connection";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -38,7 +38,6 @@ export { PanelResizer };
 /** The strip's side padding (8 px each side), and the width of the "..." menu. */
 const STRIP_PAD = 16;
 const MORE_MENU_WIDTH = 190;
-const SECONDARY_ORDER: readonly BuiltinTab[] = ["activity", "tools"];
 
 /**
  * How the panel sits in the window: "docked" beside the thread, "overlay" over its right side under
@@ -49,7 +48,8 @@ const TAB_ID = "context-tab-";
 /** A tab's DOM id: dynamic tabs (files, bots) can hold arbitrary characters that an id cannot. */
 const domId = (id: RightTab) =>
   isDynamicTab(id) ? `${isBotTab(id) ? "b" : "f"}${[...id].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) >>> 0, 7).toString(36)}` : id;
-const tabSelector = (id: RightTab) => `[data-tab="${CSS.escape(id)}"] [role="tab"]`;
+const tabItemSelector = (id: RightTab) => `[data-tab="${CSS.escape(id)}"]`;
+const tabSelector = (id: RightTab) => `${tabItemSelector(id)} [role="tab"]`;
 
 export function PanelHost({
   thread,
@@ -160,8 +160,9 @@ export function PanelHost({
     : target.kind === "thread" ? (target.repoId !== undefined ? (repoName(target.repoId) ?? null) : (thread.worktree?.branch ?? null))
     : placed === null || !names.worktree ? null
     : placed.projectId === thread.project_id || !names.project ? names.worktree : `${names.project} · ${names.worktree}`;
-  const latest = useRef({ count });
-  latest.current = { count };
+  const latest = useRef({ count, tab });
+  latest.current = { count, tab };
+  const lastRoom = useRef<number | null>(null);
   const refit = useCallback(() => {
     const head = strip.current;
     if (!head) return;
@@ -188,6 +189,12 @@ export function PanelHost({
       : undefined;
     const next = tabSlots(room, latest.current.count, gap, pitches);
     setSlots((prev) => (prev === next ? prev : next));
+    if (lastRoom.current !== room) {
+      lastRoom.current = room;
+      if (latest.current.tab) {
+        list.current?.querySelector<HTMLElement>(tabItemSelector(latest.current.tab))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      }
+    }
   }, []);
   useLayoutEffect(() => {
     const head = strip.current;
@@ -226,6 +233,10 @@ export function PanelHost({
     if (holder !== promoted) setPromoted(holder);
   }, [holder, promoted]);
   const folded = hidden.length > 0;
+  useLayoutEffect(() => {
+    if (!tab) return;
+    list.current?.querySelector<HTMLElement>(tabItemSelector(tab))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [tab]);
   const { drag, start: startDrag, wasDrag } = useTabDrag({
     list,
     shown,
@@ -271,7 +282,27 @@ export function PanelHost({
       ariaLabel: dirty ? `${label}, unsaved changes` : count ? `${label}, ${count} request${count === 1 ? "" : "s"} waiting` : label,
     };
   }, [botTabMeta, repoName, folders, dirtySet, waiting]);
-  const focusTab = useCallback((id: RightTab) => requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(tabSelector(id))?.focus()), []);
+  const focusTab = useCallback((id: RightTab) => requestAnimationFrame(() => {
+    list.current?.querySelector<HTMLElement>(tabItemSelector(id))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    list.current?.querySelector<HTMLElement>(tabSelector(id))?.focus();
+  }), []);
+  const attentionIds = useMemo(
+    () => rowIds.filter((id) => id !== tab && ((id === "devices" && waiting > 0) || dirtySet.has(id))),
+    [rowIds, tab, waiting, dirtySet],
+  );
+  const plusAttention = useMemo(() => {
+    if (attentionIds.length === 0) return false;
+    const listEl = list.current;
+    if (listEl && listEl.clientWidth > 0) {
+      if (listEl.scrollWidth <= listEl.clientWidth) return false;
+      return attentionIds.some((id) => {
+        const el = listEl.querySelector<HTMLElement>(tabItemSelector(id));
+        if (!el) return false;
+        return el.offsetLeft < listEl.scrollLeft || el.offsetLeft + el.offsetWidth > listEl.scrollLeft + listEl.clientWidth;
+      });
+    }
+    return attentionIds.some((id) => rowIds.indexOf(id) >= slots);
+  }, [attentionIds, rowIds, slots]);
   const hiddenAttention = hidden.some((id) => (id === "devices" && waiting > 0) || dirtySet.has(id));
   const hiddenTabs = useMemo<MenuItem[]>(() => hidden.map((id) => {
     const { label, title, ariaLabel, dirty, waiting: requests, icon: Icon, iconNode } = tabMeta(id);
@@ -290,67 +321,26 @@ export function PanelHost({
       },
     };
   }), [hidden, tabMeta, toggle, focusTab]);
-  const launcher = useMemo<MenuItem[]>(() => {
-    const markOpen = (id: RightTab, item: MenuItem): MenuItem => {
-      if (!rowIds.includes(id)) return item;
-      const current = id === tab;
-      return {
-        ...item,
-        selected: current,
-        title: item.disabled ? item.title : current ? "Current tab" : "Open",
-        content: <span className="panel-menu-row">
-          {item.content ?? <span>{item.label}</span>}
-          {current ? <Check size={14} aria-hidden /> : <span className="panel-menu-status">Open</span>}
-        </span>,
-      };
-    };
-    // The "+" lists everything that can be opened; choosing one already open shows it. Reset tab order shows once the order has changed.
-    // A phone does not show the Devices row; a missing route or no tools draws it disabled, a failure leaves it out.
-    const devicesItem: MenuItem[] = phone || devices.state === "loading" || devices.state === "failed" ? [] : [markOpen("devices", {
-      ...deviceLauncherItem(devices.enabled, devices.reason),
-      onSelect: () => reopenTab("devices"),
-    })];
-    const launcherItem = (id: BuiltinTab): MenuItem | null => {
-      const entry = RIGHT_TABS.find((one) => one.id === id);
-      if (!entry) return null;
-      const Icon = entry.icon;
-      const key = LAUNCHER_COMMANDS[id] ? commandShortcut(keymap.data?.rules, LAUNCHER_COMMANDS[id]!) : null;
-      return markOpen(id, {
-        label: entry.label,
-        icon: <Icon size={14} aria-hidden />,
-        shortcut: key ? formatShortcut(key) : undefined,
-        disabled: gitless && id === "diff",
-        onSelect: () => reopenTab(id),
-      });
-    };
-    const openFileItem: MenuItem = {
-      label: "Open file…",
-      icon: <FolderOpen size={14} aria-hidden />,
-      shortcut: formatShortcut(commandShortcut(keymap.data?.rules, "filePicker.toggle") ?? ""),
-      onSelect: () => useUi.getState().setPalette("files"),
-    };
-    // The 8 built-in tabs stay in the merged order; Session, Open file and Reset tab order follow them.
-    const builtIns = [
-      ...PRIMARY_TAB_IDS.map(launcherItem),
-      ...SECONDARY_ORDER.map(launcherItem),
-      ...(crewPreview ? [launcherItem("crew")] : []),
-      ...devicesItem,
-    ].filter((item): item is MenuItem => item !== null);
-    const extras: MenuItem[] = [
-      ...(crewPreview ? [markOpen(SESSION_TAB, {
-        label: "Session",
-        icon: <ListChecks size={14} aria-hidden />,
-        onSelect: () => reopenTab(SESSION_TAB),
-      })] : []),
-      openFileItem,
-    ].map((item, at) => (at === 0 && builtIns.length > 0 ? { ...item, separatorBefore: true } : item));
-    const reset: MenuItem = { label: "Reset tab order", icon: <RefreshCw size={14} aria-hidden />, separatorBefore: true, onSelect: resetTabs };
-    return [
-      ...builtIns,
-      ...extras,
-      ...(orderChanged(order) ? [reset] : []),
-    ];
-  }, [rowIds, tab, phone, devices, keymap.data?.rules, gitless, crewPreview, order, reopenTab, resetTabs]);
+  const launcher = useMemo<MenuItem[]>(
+    () =>
+      buildPanelLauncherItems({
+        rowIds,
+        tab,
+        order,
+        waiting,
+        phone,
+        devices,
+        rules: keymap.data?.rules,
+        gitless,
+        crewPreview,
+        tabMeta,
+        toggle,
+        focusTab,
+        reopenTab,
+        resetTabs,
+      }),
+    [rowIds, tab, order, waiting, phone, devices, keymap.data?.rules, gitless, crewPreview, tabMeta, toggle, focusTab, reopenTab, resetTabs],
+  );
   const plusButton = usePanelShortcuts(setPlusMenu, mode !== "sheet" && !closing ? onToggleMaximize : null, !closing);
   // A file with unsaved changes asks before its tab goes, one file at a time: Save, Don't save or Cancel. Closing several asks for each.
   const [pending, setPending] = useState<{
@@ -482,6 +472,9 @@ export function PanelHost({
         style={mode !== "sheet" && !maximized && !readingDrawer ? { width: width ?? PANEL_DEFAULT, "--panel-request": `${width ?? PANEL_DEFAULT}px` } as CSSProperties : undefined}
       >
       {mode === "sheet" || maximized || readingDrawer ? null : <PanelResizer key={mode} />}
+      {maximized || mode === "sheet" ? (
+        <h1 className="sr-only">{tab ? `${thread.title} — ${tabMeta(tab).label}` : thread.title}</h1>
+      ) : null}
       <PanelTabBar
         stripRef={strip}
         listRef={list}
@@ -509,6 +502,7 @@ export function PanelHost({
         onToggleMore={(rect) => setMoreMenu(moreMenu ? null : { x: rect.right - MORE_MENU_WIDTH, y: rect.bottom + 4 })}
         plusRef={plusButton}
         plusOpen={plusMenu !== null}
+        plusAttention={plusAttention}
         onTogglePlus={(rect) => setPlusMenu(plusMenu ? null : { x: rect.right - 200, y: rect.bottom + 4 })}
         endControls={
           <>

@@ -240,6 +240,7 @@ export function TerminalPanel({
   statusSlot?: HTMLElement | null;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const fitHost = useRef<HTMLDivElement>(null);
   const focusOnOpen = useRef(autoFocus);
   focusOnOpen.current = autoFocus;
   const [connection, setConnection] = useState<Connection>("connecting");
@@ -257,7 +258,8 @@ export function TerminalPanel({
 
   useEffect(() => {
     const element = host.current;
-    if (!element) return;
+    const fitElement = fitHost.current;
+    if (!element || !fitElement) return;
     let disposed = false;
     let cleanup = () => {};
     setConnection("connecting");
@@ -284,7 +286,7 @@ export function TerminalPanel({
       terminal.loadAddon(fit);
       const search = new SearchAddon();
       terminal.loadAddon(search);
-      terminal.open(element);
+      terminal.open(fitElement);
       applyThemeRef.current = () => {
         terminal.options.theme = terminalTheme();
       };
@@ -535,7 +537,9 @@ export function TerminalPanel({
   return (
     <div className="terminal-panel">
       {statusSlot ? createPortal(statusControls, statusSlot) : <div className="panel-bar">{statusControls}</div>}
-      <div ref={host} className="terminal-host" role="group" aria-label="Terminal" />
+      <div ref={host} className="terminal-host" role="group" aria-label="Terminal">
+        <div ref={fitHost} className="terminal-fit" />
+      </div>
       {!observe && connection === "open" && showInput ? <TerminalInput threadId={threadId} keyOf={terminalKey(threadId, terminalId)} /> : null}
     </div>
   );
