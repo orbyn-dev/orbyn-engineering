@@ -163,6 +163,53 @@ pub(super) async fn wait_live(live: &FakeLiveTalkerHandle, needle: &str) {
     .unwrap_or_else(|_| panic!("missing '{needle}' in {:?}", live.sent_texts()));
 }
 
+pub(super) async fn wait_store<T>(core: &Core, mut check: impl FnMut() -> Option<T>) -> T {
+    let mut rx = core.store.subscribe_run_changes();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(val) = check() {
+                return val;
+            }
+            let _ = rx.changed().await;
+        }
+    })
+    .await
+    .expect("timed out")
+}
+
+pub(super) async fn wait_run_terminal(core: &Core, id: &str) -> Run {
+    wait_store(core, || {
+        let r = core.store.run(id).unwrap();
+        r.state.is_terminal().then_some(r)
+    })
+    .await
+}
+
+pub(super) async fn wait_thread_idle(core: &Core, tid: &str, min_runs: i64) -> Run {
+    let s = &core.store;
+    wait_store(core, || {
+        (s.run_count(tid).unwrap() >= min_runs
+            && s.thread(tid).unwrap().active_run.is_none()
+            && s.list_queue(tid).unwrap().is_empty())
+        .then(|| s.latest_run(tid).unwrap())
+        .flatten()
+        .filter(|r| r.state.is_terminal())
+    })
+    .await
+}
+
+pub(super) fn custom_events(core: &Core, tid: &str, name: &str) -> Vec<Value> {
+    core.store
+        .events_after(tid, 0, 500)
+        .unwrap()
+        .into_iter()
+        .filter_map(|r| match r.event {
+            AgUiEvent::Custom { name: n, value } if n == name => Some(value),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(super) fn assert_zero_leak(
     s: &Store,
     tid: &str,
@@ -289,26 +336,8 @@ impl Harness {
         }
     }
 
-    pub(super) async fn wait<T>(&self, mut check: impl FnMut() -> Option<T>) -> T {
-        let mut rx = self.core.store.subscribe_run_changes();
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                if let Some(val) = check() {
-                    return val;
-                }
-                let _ = rx.changed().await;
-            }
-        })
-        .await
-        .expect("timed out")
-    }
-
     pub(super) async fn wait_run(&self, id: &str) -> Run {
-        self.wait(|| {
-            let r = self.core.store.run(id).unwrap();
-            r.state.is_terminal().then_some(r)
-        })
-        .await
+        wait_run_terminal(&self.core, id).await
     }
 
     pub(super) async fn admit_wait(&self, prompt: &str) -> Run {
@@ -324,26 +353,11 @@ impl Harness {
             .runs
             .enqueue_crew_note(&self.lead.id, &xml, &[])
             .unwrap();
-        let s = &self.core.store;
-        self.wait(|| {
-            let idle = s.run_count(&self.lead.id).unwrap() >= min_runs
-                && s.thread(&self.lead.id).unwrap().active_run.is_none()
-                && s.list_queue(&self.lead.id).unwrap().is_empty();
-            idle.then(|| s.latest_run(&self.lead.id).unwrap())
-                .flatten()
-                .filter(|r| r.state.is_terminal())
-        })
-        .await
+        wait_thread_idle(&self.core, &self.lead.id, min_runs).await
     }
 
     pub(super) fn custom(&self, tid: &str, name: &str) -> Vec<Value> {
-        let rows = self.core.store.events_after(tid, 0, 500).unwrap();
-        rows.into_iter()
-            .filter_map(|r| match r.event {
-                AgUiEvent::Custom { name: n, value } if n == name => Some(value),
-                _ => None,
-            })
-            .collect()
+        custom_events(&self.core, tid, name)
     }
 
     pub(super) fn has_custom(&self, tid: &str, name: &str, pred: impl Fn(&Value) -> bool) -> bool {
