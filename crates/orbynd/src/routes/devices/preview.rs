@@ -25,6 +25,9 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, post};
 
+#[path = "preview_hub.rs"]
+mod preview_hub;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/threads/{id}/previews", get(list).post(open))
@@ -440,23 +443,11 @@ pub async fn pointers(
     Path((id, tab)): Path<(String, String)>,
     upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-    let mut events = state.core.previews.subscribe_pointers(&id, &tab)?;
-    Ok(upgrade.on_upgrade(move |mut socket| async move {
-        loop {
-            tokio::select! {
-                event = events.recv() => match event {
-                    Ok(event) => {
-                        let Ok(text) = serde_json::to_string(&event) else { return };
-                        if socket.send(Message::Text(text.into())).await.is_err() { return; }
-                    },
-                    Err(RecvError::Lagged(_)) => {},
-                    Err(RecvError::Closed) => return,
-                },
-                message = socket.recv() => {
-                    if !matches!(message, Some(Ok(_))) { return; }
-                }
-            }
-        }
+    let (frames, guard) =
+        preview_hub::PreviewBroadcastHub::global().subscribe_pointers(&state.core, &id, &tab)?;
+    Ok(upgrade.on_upgrade(move |socket| async move {
+        let _hub_guard = guard;
+        serve(socket, frames).await;
     }))
 }
 
@@ -496,8 +487,11 @@ pub async fn worker_stream(
         Some("hidden") => PreviewCadence::Hidden,
         _ => PreviewCadence::Thumbnail,
     };
-    let mut frames = state.core.previews.subscribe_worker_frames(&id, &tab)?;
-    let mut pointer_events = state.core.previews.subscribe_worker_pointers(&id, &tab)?;
+    let (frames, hub_guard) = preview_hub::PreviewBroadcastHub::global().subscribe_worker_stream(
+        &state.core,
+        &id,
+        &tab,
+    )?;
     state
         .core
         .previews
@@ -508,36 +502,8 @@ pub async fn worker_stream(
         tab_id: tab,
         cadence,
     };
-    Ok(upgrade.on_upgrade(move |mut socket| async move {
-        let _cadence_guard = guard;
-        loop {
-            tokio::select! {
-                frame = frames.recv() => match frame {
-                    Ok(frame) => {
-                        let Ok(text) = serde_json::to_string(&serde_json::json!({
-                            "type": "frame",
-                            "frame": frame,
-                        })) else { return };
-                        if socket.send(Message::Text(text.into())).await.is_err() { return; }
-                    }
-                    Err(RecvError::Lagged(_)) => {}
-                    Err(RecvError::Closed) => return,
-                },
-                pointer = pointer_events.recv() => match pointer {
-                    Ok(pointer) => {
-                        let Ok(text) = serde_json::to_string(&serde_json::json!({
-                            "type": "pointer",
-                            "pointer": pointer,
-                        })) else { return };
-                        if socket.send(Message::Text(text.into())).await.is_err() { return; }
-                    }
-                    Err(RecvError::Lagged(_)) => {}
-                    Err(RecvError::Closed) => return,
-                },
-                message = socket.recv() => {
-                    if !matches!(message, Some(Ok(_))) { return; }
-                }
-            }
-        }
+    Ok(upgrade.on_upgrade(move |socket| async move {
+        let (_cadence_guard, _hub_guard) = (guard, hub_guard);
+        serve(socket, frames).await;
     }))
 }
