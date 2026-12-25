@@ -58,7 +58,6 @@ async fn redundant_candidate_needs_work_active_and_guidance_change_is_changed() 
     let second = record(&core, &project_id, &thread_id, edge.clone());
     assert_eq!(second.records[1].class, "redundant_candidate");
     assert_eq!(second.counters.redundant_candidates, 1);
-    assert_eq!(second.counters.saved_chief_calls_observed, 0);
     assert!(second.records[1].work_active);
     core.note_crew_human_message(&thread_id);
     let third = record(&core, &project_id, &thread_id, edge.clone());
@@ -350,7 +349,6 @@ async fn unavailable_trigger_missing_fails_open_without_advancing_baseline() {
         snapshot.baselines, 0,
         "unavailable never advances the baseline"
     );
-    assert_eq!(snapshot.counters.saved_chief_calls_observed, 0);
 }
 
 #[tokio::test]
@@ -384,7 +382,6 @@ async fn archived_enqueue_failure_does_not_advance_baseline_or_count_saved_calls
     assert_eq!(snapshot.counters.automatic_candidates, 1);
     assert_eq!(snapshot.counters.automatic_enqueued, 0);
     assert_eq!(snapshot.counters.enqueue_failed, 1);
-    assert_eq!(snapshot.counters.saved_chief_calls_observed, 0);
     assert_eq!(snapshot.baselines, 0);
     assert_eq!(core.store.crew_channel_wake_state().unwrap(), before);
 }

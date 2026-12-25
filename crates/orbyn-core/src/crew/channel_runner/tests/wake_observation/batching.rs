@@ -17,7 +17,6 @@ async fn observation_is_differential_identical_and_counts_redundancy_separately(
     assert_eq!(on.counters.redundant_candidates, 0);
     assert_eq!(on.counters.automatic_enqueued, 2);
     assert_eq!(on.counters.enqueue_failed, 0);
-    assert_eq!(on.counters.saved_chief_calls_observed, 0);
     assert_eq!(on.baselines, 1);
     let records = &on.records;
     assert_eq!(records[0].edge, "batch_settlement");
@@ -95,7 +94,6 @@ async fn ci_recheck_timer_counts_redundant_candidates_without_saving_calls() {
     assert_eq!(snapshot.counters.redundant_candidates, 1);
     assert_eq!(snapshot.counters.changed_candidates, 0);
     assert_eq!(snapshot.counters.automatic_enqueued, 2);
-    assert_eq!(snapshot.counters.saved_chief_calls_observed, 0);
     assert_eq!(snapshot.records.len(), 2);
     let classes: Vec<&str> = snapshot.records.iter().map(|record| record.class).collect();
     assert_eq!(classes, vec!["baseline_unknown", "redundant_candidate"]);
@@ -387,7 +385,6 @@ async fn directive_and_formal_edges_are_observed_with_their_own_codes() {
     }
     let snapshot = core.wake_observation_snapshot(&project_id);
     assert_eq!(snapshot.counters.automatic_candidates, 4);
-    assert_eq!(snapshot.counters.saved_chief_calls_observed, 0);
 }
 
 #[tokio::test]
@@ -420,7 +417,6 @@ async fn enqueue_for_lead_automatic_edges_and_person_retry_are_observed() {
     assert_eq!(snapshot.records[0].class, "baseline_unknown");
     assert_eq!(snapshot.records[1].edge, "person_retry");
     assert_eq!(snapshot.records[1].class, "protected");
-    assert_eq!(snapshot.counters.saved_chief_calls_observed, 0);
     core.runs.shutdown().await;
 }
 

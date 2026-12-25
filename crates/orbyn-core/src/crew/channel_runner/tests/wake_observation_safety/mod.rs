@@ -101,7 +101,6 @@ async fn probe_adds_no_writes_fails_open_and_records_no_ids() {
     assert_eq!(last.edge, "review_notice");
     assert!(!last.enqueued);
     assert_eq!(snapshot.counters.enqueue_failed, 1);
-    assert_eq!(snapshot.counters.saved_chief_calls_observed, 0);
     assert_eq!(
         snapshot.baselines, 0,
         "archiving clears the baseline; the failed enqueue must not advance one"

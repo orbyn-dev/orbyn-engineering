@@ -174,20 +174,20 @@ impl Core {
                 &active.origin,
                 active.caller_thread_id.as_deref(),
             );
-            self.post_bot_outcome_to_parent(
-                &outcome_target,
-                &active.bot_id,
-                &active.bot_name,
-                active.role,
-                &active.task_id,
-                Some(child_thread_id),
-                active.worktree.as_deref(),
-                "Stopped",
-                reported_summary.as_deref(),
-                err.as_deref(),
-                None,
-                active.batch_run_id.as_deref(),
-            );
+            self.post_bot_outcome_to_parent(super::drain::BotOutcomePost {
+                parent_thread_id: &outcome_target,
+                bot_id: &active.bot_id,
+                bot_name: &active.bot_name,
+                role: active.role,
+                task_id: &active.task_id,
+                child_thread_id: Some(child_thread_id),
+                worktree: active.worktree.as_deref(),
+                status: "Stopped",
+                summary: reported_summary.as_deref(),
+                error: err.as_deref(),
+                review_gate: None,
+                caller_run_id: active.batch_run_id.as_deref(),
+            });
             self.record_cos_wake_outcome(
                 &outcome_target,
                 &active.project_id,
@@ -429,20 +429,20 @@ impl Core {
             summary.as_deref(),
             goal_step,
         );
-        self.post_bot_outcome_to_parent(
-            &outcome_target,
-            &active.bot_id,
-            &active.bot_name,
-            active.role,
-            &active.task_id,
-            Some(child_thread_id),
-            active.worktree.as_deref(),
-            &wake_status,
-            summary.as_deref(),
-            error.as_deref(),
-            review_gate_meta.as_ref(),
-            active.batch_run_id.as_deref(),
-        );
+        self.post_bot_outcome_to_parent(super::drain::BotOutcomePost {
+            parent_thread_id: &outcome_target,
+            bot_id: &active.bot_id,
+            bot_name: &active.bot_name,
+            role: active.role,
+            task_id: &active.task_id,
+            child_thread_id: Some(child_thread_id),
+            worktree: active.worktree.as_deref(),
+            status: &wake_status,
+            summary: summary.as_deref(),
+            error: error.as_deref(),
+            review_gate: review_gate_meta.as_ref(),
+            caller_run_id: active.batch_run_id.as_deref(),
+        });
         self.record_cos_wake_outcome(
             &outcome_target,
             &active.project_id,

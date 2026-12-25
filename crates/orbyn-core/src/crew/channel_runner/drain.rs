@@ -3,6 +3,8 @@ mod helpers;
 mod launch;
 mod outcome;
 
+pub(super) use outcome::BotOutcomePost;
+
 use std::path::Path;
 use std::sync::Arc;
 

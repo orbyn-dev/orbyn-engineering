@@ -359,20 +359,20 @@ impl Core {
                 &active.origin,
                 active.caller_thread_id.as_deref(),
             );
-            self.post_bot_outcome_to_parent(
-                &outcome_target,
-                &active.bot_id,
-                &active.bot_name,
-                active.role,
-                &active.task_id,
-                stopped_child.as_deref(),
-                active.worktree.as_deref(),
-                "Stopped",
-                handoff.as_deref(),
-                None,
-                None,
-                active.batch_run_id.as_deref(),
-            );
+            self.post_bot_outcome_to_parent(super::drain::BotOutcomePost {
+                parent_thread_id: &outcome_target,
+                bot_id: &active.bot_id,
+                bot_name: &active.bot_name,
+                role: active.role,
+                task_id: &active.task_id,
+                child_thread_id: stopped_child.as_deref(),
+                worktree: active.worktree.as_deref(),
+                status: "Stopped",
+                summary: handoff.as_deref(),
+                error: None,
+                review_gate: None,
+                caller_run_id: active.batch_run_id.as_deref(),
+            });
             self.record_cos_wake_outcome(
                 &outcome_target,
                 &active.project_id,
@@ -487,20 +487,20 @@ impl Core {
                 &active.origin,
                 active.caller_thread_id.as_deref(),
             );
-            self.post_bot_outcome_to_parent(
-                &outcome_target,
-                &active.bot_id,
-                &active.bot_name,
-                active.role,
-                &active.task_id,
-                Some(&child_id),
-                active.worktree.as_deref(),
-                "Stopped",
-                handoff.as_deref(),
-                None,
-                None,
-                active.batch_run_id.as_deref(),
-            );
+            self.post_bot_outcome_to_parent(super::drain::BotOutcomePost {
+                parent_thread_id: &outcome_target,
+                bot_id: &active.bot_id,
+                bot_name: &active.bot_name,
+                role: active.role,
+                task_id: &active.task_id,
+                child_thread_id: Some(&child_id),
+                worktree: active.worktree.as_deref(),
+                status: "Stopped",
+                summary: handoff.as_deref(),
+                error: None,
+                review_gate: None,
+                caller_run_id: active.batch_run_id.as_deref(),
+            });
         }
 
         for project_id in affected_projects {
