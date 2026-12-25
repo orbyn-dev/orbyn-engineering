@@ -15,8 +15,9 @@ use orbyn_harness::{StepReceiptKey, StepReceiptState};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
+use crate::agents::driver::harness::host_port::{HarnessAudit, append_harness_audit};
 use crate::agents::driver::harness::receipts::StepReceiptCoordinator;
-use crate::store::{AuditRecord, Store};
+use crate::store::Store;
 
 mod exec;
 #[cfg(test)]
@@ -176,20 +177,18 @@ impl BoundedVerificationHost {
         if let Some(reason) = reason {
             detail["reason"] = json!(reason);
         }
-        let record = AuditRecord {
-            actor: "harness".into(),
-            action: "harness.verify_command".into(),
-            target: ctx.target.to_owned(),
-            decision: Some(decision),
-            source: "orbyn-harness".into(),
-            thread_id: Some(ctx.thread_id.to_owned()),
-            run_id: Some(ctx.run_id.to_owned()),
-            detail,
-        };
-        self.store
-            .append_audit(&record)
-            .map(|_| ())
-            .map_err(|_| "failed to record verification audit entry".to_owned())
+        append_harness_audit(
+            &self.store,
+            HarnessAudit {
+                action: "harness.verify_command".into(),
+                target: ctx.target,
+                decision,
+                thread_id: ctx.thread_id,
+                run_id: ctx.run_id,
+                detail,
+            },
+        )
+        .map_err(|()| "failed to record verification audit entry".to_owned())
     }
 
     fn audit_and_deny(&self, ctx: &AuditCtx<'_>, reason: String) -> VerificationOutcome {

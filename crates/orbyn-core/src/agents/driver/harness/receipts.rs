@@ -130,8 +130,6 @@ pub fn redact_and_bound_result(raw: &str) -> String {
         if candidate.len() <= MAX_REDACTED_RESULT_BYTES {
             best = candidate;
             low = mid + 1;
-        } else if mid == 0 {
-            break;
         } else {
             high = mid - 1;
         }

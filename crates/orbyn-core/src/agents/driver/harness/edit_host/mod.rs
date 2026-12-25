@@ -18,9 +18,11 @@ use orbyn_harness::{HostPort, StepReceiptKey, StepReceiptState, ToolOutcome, Too
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use crate::agents::driver::harness::host_port::{DEFAULT_HARNESS_MAX_READ_BYTES, ReadOnlyHostPort};
+use crate::agents::driver::harness::host_port::{
+    DEFAULT_HARNESS_MAX_READ_BYTES, ReadOnlyHostPort, audit_and_deny_tool, record_tool_audit,
+};
 use crate::agents::driver::harness::receipts::{StepReceiptCoordinator, canonical_request_digest};
-use crate::store::{AuditRecord, Snapshot, Store};
+use crate::store::{Snapshot, Store};
 
 use grant::EDIT_CAPABILITY_VERSION;
 pub use grant::{ApprovalDecision, EditApprovalGate, EditGrantBinding, EditGrantToken};
@@ -163,44 +165,26 @@ impl ApprovedEditHostPort {
         decision: PolicyEffect,
         extra: serde_json::Value,
     ) -> Result<(), ToolOutcome> {
-        let mut detail = json!({
-            "call_id": proposal.call_id,
-            "tool": proposal.name,
-            "target": target,
-        });
-        if let (Some(base), Some(extra_map)) = (detail.as_object_mut(), extra.as_object()) {
-            for (k, v) in extra_map {
-                base.insert(k.clone(), v.clone());
-            }
-        }
-        let record = AuditRecord {
-            actor: "harness".into(),
-            action: format!("harness.tool.{}", proposal.name),
-            target: target.to_owned(),
-            decision: Some(decision),
-            source: "orbyn-harness".into(),
-            thread_id: Some(self.thread_id.clone()),
-            run_id: Some(self.run_id.clone()),
-            detail,
-        };
-        self.store
-            .append_audit(&record)
-            .map_err(|_| ToolOutcome::Failed {
-                reason: "failed to record tool audit entry".into(),
-            })?;
-        Ok(())
+        record_tool_audit(
+            &self.store,
+            &self.thread_id,
+            &self.run_id,
+            proposal,
+            target,
+            decision,
+            extra,
+        )
     }
 
     fn audit_and_deny(&self, proposal: &ToolProposal, target: &str, reason: String) -> ToolOutcome {
-        if let Err(err) = self.record_audit(
+        audit_and_deny_tool(
+            &self.store,
+            &self.thread_id,
+            &self.run_id,
             proposal,
             target,
-            PolicyEffect::Deny,
-            json!({ "reason": reason }),
-        ) {
-            return err;
-        }
-        ToolOutcome::Denied { reason }
+            reason,
+        )
     }
 
     fn finalize_non_allow(
