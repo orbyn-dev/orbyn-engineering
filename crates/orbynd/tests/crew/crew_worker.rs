@@ -13,7 +13,7 @@
 
 use crate::support;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -40,20 +40,7 @@ fn options(checkout: &Path) -> Options {
     }
 }
 
-/// A project with one commit, so the worker starts from a real base and its commit lands in
-/// the same repository the service reads.
-fn project(dir: &TempDir) -> PathBuf {
-    let path = dir.path().join("project");
-    std::fs::create_dir_all(&path).unwrap();
-    run_git(&path, &["init", "-q", "-b", "main"]);
-    run_git(&path, &["config", "user.email", "test@example.com"]);
-    run_git(&path, &["config", "user.name", "Test"]);
-    run_git(&path, &["config", "commit.gpgsign", "false"]);
-    std::fs::write(path.join("base.txt"), "base\n").unwrap();
-    run_git(&path, &["add", "."]);
-    run_git(&path, &["commit", "-q", "-m", "base"]);
-    support::canonical(&path)
-}
+use super::crew_reassign::project;
 
 /// Waits on the task's Run page until it is passed, and returns that page. A task that has
 /// stopped, is waiting for a person or has failed is a failure with its own read.

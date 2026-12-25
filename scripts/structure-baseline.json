@@ -201,7 +201,6 @@
     "crates/orbynd/src/routes/scm/pulls.rs": 955,
     "crates/orbynd/src/routes/threads/transcripts_tests.rs": 776,
     "crates/orbynd/tests/cli_lifecycle/cli.rs": 1179,
-    "crates/orbynd/tests/crew/crew_page_evidence.rs": 618,
     "crates/orbynd/tests/devices_preview/agent_device.rs": 1182,
     "crates/orbynd/tests/devices_preview/devices.rs": 1238,
     "crates/orbynd/tests/devices_preview/preview.rs": 1466,
