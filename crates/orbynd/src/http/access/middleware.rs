@@ -168,7 +168,7 @@ pub(super) fn authorized(access: &Access, request: &Request<Body>) -> bool {
     if !streaming {
         return false;
     }
-    if query_token(request).is_some_and(|token| access.token_valid(token)) {
+    if query_param(request, "token").is_some_and(|token| access.token_valid(token)) {
         return true;
     }
     // A published page runs in a frame, its scripts can read its own URL, and that URL
@@ -215,10 +215,6 @@ fn project_image_read(path: &str) -> bool {
     let mut parts = tail.split('/');
     matches!((parts.next(), parts.next(), parts.next(), parts.next()),
         (Some(id), Some("icon" | "images"), Some("raw"), None) if !id.is_empty())
-}
-
-fn query_token(request: &Request<Body>) -> Option<&str> {
-    query_param(request, "token")
 }
 
 /// One value from the query string, exactly as written. A token is hex, so it needs

@@ -220,7 +220,7 @@ async fn trace_diagnostics(
         move || c.timings.flush()
     })
     .await;
-    if !query.contains_key("since_minutes") {
+    let Some(minutes) = query.get("since_minutes") else {
         let limit = query
             .get("limit")
             .and_then(|limit| limit.parse::<usize>().ok())
@@ -234,20 +234,17 @@ async fn trace_diagnostics(
                 orbyn_core::CoreError::Internal(format!("The trace read stopped: {error}."))
             })??;
         return Ok(Json(report).into_response());
-    }
-    let since = match query.get("since_minutes") {
-        None => None,
-        Some(minutes) => match minutes.parse::<u64>() {
-            Ok(minutes) if minutes > 0 && minutes <= 525_600 => {
-                Some(std::time::Duration::from_secs(minutes * 60))
-            }
-            _ => {
-                return Err(orbyn_core::CoreError::Invalid(
-                    "since_minutes must be a whole number of minutes from 1 to 525600.".into(),
-                )
-                .into());
-            }
-        },
+    };
+    let since = match minutes.parse::<u64>() {
+        Ok(minutes) if minutes > 0 && minutes <= 525_600 => {
+            Some(std::time::Duration::from_secs(minutes * 60))
+        }
+        _ => {
+            return Err(orbyn_core::CoreError::Invalid(
+                "since_minutes must be a whole number of minutes from 1 to 525600.".into(),
+            )
+            .into());
+        }
     };
     let core = state.core.clone();
     let report = tokio::task::spawn_blocking(move || core.trace_diagnostics(since))
