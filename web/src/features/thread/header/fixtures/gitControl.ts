@@ -1,4 +1,4 @@
-import type { ResolvedForgeIdentity } from "../../../generated/ResolvedForgeIdentity";
+import type { ResolvedForgeIdentity } from "../../../../generated/ResolvedForgeIdentity";
 
 export const readyIdentity: ResolvedForgeIdentity = {
   provider: "github",

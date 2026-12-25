@@ -7,7 +7,7 @@ import type { Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { chooseRepo, setReposApi, type ThreadRepo } from "../../repos";
 import { BranchRow, GitActions } from "./GitControl";
-import { readyIdentity } from "./gitControlFixture";
+import { readyIdentity } from "./fixtures/gitControl";
 
 // F70: the header Git menu and the branch picker act on the repository the person chose. `repo_id` is a query on the read and a body
 // field on the writes (api/client.test.ts holds the wire); here every call is checked for the repo_id it was handed.

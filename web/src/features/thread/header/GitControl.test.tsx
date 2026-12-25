@@ -7,7 +7,7 @@ import type { Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { chooseRepo, setReposApi } from "../../repos";
 import { BranchRow, GitActions } from "./GitControl";
-import { readyIdentity } from "./gitControlFixture";
+import { readyIdentity } from "./fixtures/gitControl";
 
 const thread: Thread = { id: "writing", project_id: "project", title: "Task", engine: "claude", model: "chosen",
   cwd: "/checkout", worktree: null, skill_profile: null, active_run: null, last_run_state: null,
