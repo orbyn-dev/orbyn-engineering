@@ -425,7 +425,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     expect(screen.queryByRole("button", { name: "Add connection" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add instance for Orbyn Harness" })).toBeNull();
     const harnessLink = screen.getByRole("link", { name: "Configure Orbyn Harness" });
-    expect(harnessLink).toHaveAttribute("href", "#/settings/harness");
+    expect(harnessLink).toHaveAttribute("href", "#/settings/providers/harness-providers");
     expect(screen.getByText(/Looking for direct API keys or local model servers\?/i)).toBeVisible();
 
     const search = screen.getByRole("textbox", { name: "Search providers" });

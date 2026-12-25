@@ -1,15 +1,15 @@
 import type { ProjectSettingsSelection } from "../../../generated/ProjectSettingsSelection";
 
-export const SETTINGS_SECTIONS = ["general", "crew", "harness", "providers", "safety", "secrets", "budgets", "maintenance"] as const;
+export const SETTINGS_SECTIONS = ["general", "crew", "providers", "safety", "secrets", "budgets", "maintenance"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
-export type LegacySettingsSection = "appearance" | "chat" | "keybindings" | "projects" | "source-control" | "account";
+export type LegacySettingsSection = "appearance" | "chat" | "harness" | "keybindings" | "projects" | "source-control" | "account";
 export type AnySettingsSection = SettingsSection | LegacySettingsSection;
 export const SOURCE_CONTROL_TABS = ["git-prs", "worktrees", "forges"] as const;
 export type SourceControlTab = (typeof SOURCE_CONTROL_TABS)[number];
 export const ROW_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const LEGACY_PARENT = new Map<string, SettingsSection>([
-  ["appearance", "general"], ["chat", "general"], ["source-control", "providers"],
+  ["appearance", "general"], ["chat", "general"], ["harness", "providers"], ["source-control", "providers"],
   ["keybindings", "maintenance"], ["projects", "maintenance"], ["account", "maintenance"],
 ]);
 
@@ -29,12 +29,13 @@ const RETIRED_THREAD_ROWS = new Map([["title-instructions", "name-new-threads"]]
 const SAFETY_CHAT_ROWS = new Set(["default-access-mode", "new-threads-start-in"]);
 const PROVIDER_PROJECT_ROWS = new Set(["default-model", "effort-and-options", "fallback-model"]);
 const SIMPLE_ALIASES = new Map<string, SettingsSection>([
+  ["harness", "providers"],
   ["keybindings", "maintenance"], ["shortcuts", "maintenance"], ["account", "maintenance"], ["system", "maintenance"],
   ["privacy", "secrets"], ["vault", "secrets"], ["permissions", "safety"], ["permissions-safety", "safety"],
   ["usage", "budgets"], ["usage-budgets", "budgets"],
 ]);
 
-export const LEGACY_SETTINGS_HASH_RE = /^#\/settings\/(?:about|connections|diffs|worktrees|threads|appearance|chat|keybindings|shortcuts|projects|git|source-control|privacy|vault|account|system|crew-bots|permissions|permissions-safety|usage|usage-budgets|general\/(?:poll-pull-requests|quick-launcher)|labs\/(?:multiline-rows|context-window-indicator))(?:\/|\?|$)/;
+export const LEGACY_SETTINGS_HASH_RE = /^#\/settings\/(?:about|connections|diffs|worktrees|threads|appearance|chat|harness|keybindings|shortcuts|projects|git|source-control|privacy|vault|account|system|crew-bots|permissions|permissions-safety|usage|usage-budgets|general\/(?:poll-pull-requests|quick-launcher)|labs\/(?:multiline-rows|context-window-indicator))(?:\/|\?|$)/;
 
 export type LegacySettingsResolution =
   | { name: "archive" }

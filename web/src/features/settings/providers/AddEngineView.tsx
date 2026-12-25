@@ -233,7 +233,7 @@ export function AddProviderView({
 
   const hasTableRows = hasProviderRows || registryEntries.length > 0;
   const hasAny = hasTableRows || showHarnessLink;
-  const harnessHref = routeHref({ name: "settings", section: "harness" });
+  const harnessHref = routeHref({ name: "settings", section: "providers", row: "harness-providers" });
 
   return (
     <>
@@ -497,7 +497,7 @@ export function AddProviderView({
                 onClick={(event) => {
                   if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
                     event.preventDefault();
-                    navigate({ name: "settings", section: "harness" });
+                    navigate({ name: "settings", section: "providers", row: "harness-providers" });
                   }
                 }}
               >

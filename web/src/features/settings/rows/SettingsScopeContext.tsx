@@ -13,7 +13,6 @@ export const DEVICE_SETTINGS_SECTIONS: ReadonlySet<AnySettingsSection> = new Set
 
 /** Pages that show the scope line under the title (Applying settings for a project on a device). */
 export const SCOPE_LINE_SECTIONS: ReadonlySet<SettingsSection> = new Set([
-  "harness",
   "providers",
 ]);
 /** Pages that hold project-scoped keys; a row shows where its value comes from only when the service scopes its key per project. */
