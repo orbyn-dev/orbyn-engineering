@@ -205,9 +205,6 @@ export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false)
     [ended, reload],
   );
 
-  /** The card says it could not confirm the person, and the hold stays as it is. */
-  const refuse = useCallback((id: string) => setRefused(id), []);
-
   /**
    * Approve once: from the person's own click, one request at a time. The shell asks in its native dialog and hands back a
    * nonce only when the person clicks Approve once there; `cancelled` says nothing, any other refusal says it could not
@@ -227,7 +224,7 @@ export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false)
           await afterKeyboardRelease(gesture);
           nonce = await askPresence(id);
         } catch (caught) {
-          if (!(caught instanceof PresenceFailure && caught.code === "cancelled")) refuse(id);
+          if (!(caught instanceof PresenceFailure && caught.code === "cancelled")) setRefused(id);
           return;
         }
         setBusy(id);
@@ -266,7 +263,7 @@ export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false)
           const failure = toFailure(caught);
           if (ended(id, failure)) return;
           // The service did not see the shell's confirmation: a wrong or used nonce, or a service not started by the desktop app.
-          if (failure.code === "presence_required" || failure.code === "desktop_required") return refuse(id);
+          if (failure.code === "presence_required" || failure.code === "desktop_required") return setRefused(id);
           // The always-denied list refused it now: the service already closed the hold as denied, and nothing ran.
           if (failure.code === "policy_denied") {
             setClosed((now) => ({ ...now, [id]: "decided" }));
@@ -304,7 +301,7 @@ export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false)
         setAsking(null);
       }
     },
-    [ended, refuse, reload, list, verifyOnApprove],
+    [ended, reload, list, verifyOnApprove],
   );
 
   const control = useCallback(

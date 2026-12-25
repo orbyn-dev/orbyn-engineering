@@ -68,7 +68,7 @@ export interface GuardBody {
   list: string | null;
 }
 
-const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
+export const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
 export function guardBody(row: AutopilotLogRow): GuardBody | null {
   const body = row.body as { guard?: { category?: unknown; target?: unknown; matched_by?: unknown; list?: unknown } } | null;

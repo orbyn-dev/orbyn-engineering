@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { routeHref, type CrewOrigin } from "../../../../product/state/route";
 import { Loading } from "../../../../product/ui/states";
 import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
@@ -11,7 +12,17 @@ import "./capacity-live.css";
 
 const FILE_TABLE = "minmax(0,1.9fr) minmax(0,1fr) minmax(0,.8fr) minmax(0,.9fr) minmax(0,1fr)";
 
-function AreaError({ failure, onRetry }: { failure: ApiFailure; onRetry: () => void }) {
+export function CoverageErrorBanner({
+  failure,
+  message,
+  onRetry,
+  children,
+}: {
+  failure: ApiFailure;
+  message: string;
+  onRetry: () => void;
+  children?: ReactNode;
+}) {
   const detail = failure.code === NETWORK_ERROR ? failure.message : `${failure.code}: ${failure.message}`;
   const copy = () => {
     try {
@@ -24,13 +35,14 @@ function AreaError({ failure, onRetry }: { failure: ApiFailure; onRetry: () => v
     <>
       <div className="cx-cwbn cx-red" style={{ margin: "0" }} role="alert">
         <Ic n="alert" sm />
-        <span>Couldn’t read the per-file coverage for this area. Nothing was changed, and no line was counted or removed.</span>
+        <span>{message}</span>
         <span className="cx-acts">
           <button type="button" className="cx-ghost" onClick={copy}>Copy the error</button>
           <button type="button" className="cx-btn" onClick={onRetry}>Try again</button>
         </span>
       </div>
       <small style={{ color: "var(--color-muted)" }}>{detail}</small>
+      {children}
     </>
   );
 }
@@ -181,7 +193,13 @@ export function AreaCoverageView({
         <span className="cx-rtag cx-lo">This device only</span>
       </div>
       {read.status === "loading" ? <Loading label={`Reading files in ${area}`} rows={3} /> : null}
-      {read.status === "error" ? <AreaError failure={read.error} onRetry={() => void read.reload()} /> : null}
+      {read.status === "error" ? (
+        <CoverageErrorBanner
+          failure={read.error}
+          message="Couldn’t read the per-file coverage for this area. Nothing was changed, and no line was counted or removed."
+          onRetry={() => void read.reload()}
+        />
+      ) : null}
       {read.status === "ready" ? <AreaFilesBody project={project} detail={read.data} projectName={projectName} /> : null}
     </>
   );

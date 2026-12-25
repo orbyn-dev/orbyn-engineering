@@ -8,8 +8,7 @@ import "./botFacesReactions.css";
 import { resolveBotColor } from "./styles/palette";
 import { resolveBotReaction } from "./reactions";
 import { normalizeBotSilhouette, renderOrganicSilhouetteFace } from "./styles/silhouettes";
-import { useFaceMotion } from "./useFaceMotion";
-import { motionPhase } from "./phase";
+import { motionPhase, useFaceMotion } from "./useFaceMotion";
 import { DEFAULT_BOT_FACE_STYLE } from "./styles/meta";
 import { renderBabyFounderFace } from "./styles/renderBabyFounder";
 import {
