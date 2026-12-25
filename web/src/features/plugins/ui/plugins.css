@@ -164,13 +164,6 @@
   border-top: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
 }
 .plugin-card-toggle { flex: none; width: auto; padding: 0; gap: 0; }
-.plugin-card-toggle .native-toggle-copy {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
 
 .plugin-badge {
   display: inline-flex;

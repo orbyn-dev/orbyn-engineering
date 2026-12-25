@@ -58,18 +58,6 @@
   justify-content: center;
 }
 
-.crew-table-toggle .native-toggle-copy {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
-
 .crew-scope-right {
   display: flex;
   align-items: center;
