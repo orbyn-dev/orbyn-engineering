@@ -404,15 +404,18 @@ impl Core {
             ));
         }
         let Some(draft) = fields.get("repro").filter(|v| !v.is_null()) else {
+            let lane = orbyn_contracts::CrewToken::new(found.lane.clone()).map_err(invalid)?;
+            let options = super::lanes::ReviewRunOptions::default();
             let started = self
-                .start_review_run(
-                    &thread,
-                    &stamper,
-                    &subject,
-                    &orbyn_contracts::CrewToken::new(found.lane.clone()).map_err(invalid)?,
-                    found.finding.commit.as_str(),
-                    super::lanes::Run::Second { finding: id },
-                )
+                .start_review_run_with(super::lanes::ReviewRunRequest {
+                    thread: &thread,
+                    stamper: &stamper,
+                    subject: &subject,
+                    lane: &lane,
+                    commit: found.finding.commit.as_str(),
+                    kind: super::lanes::Run::Second { finding: id },
+                    options: &options,
+                })
                 .await?;
             return Ok(json!({
                 "finding": id,
