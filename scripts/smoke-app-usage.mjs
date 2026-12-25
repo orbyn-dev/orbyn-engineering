@@ -54,6 +54,13 @@ function expectScan(engine, path, files, total) {
   if (tokens(engine) !== total) fail(`${path} counted ${tokens(engine)} Claude tokens, not ${total}.`);
 }
 
+function parseScannedAt(value, path) {
+  if (typeof value !== "string" || !value.trim()) fail(`${path} has no scan time.`);
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) fail(`${path} has invalid scan time ${JSON.stringify(value)}.`);
+  return parsed;
+}
+
 /**
  * Checks the scan status, the period filter and a refresh through
  * `api(method, path, body)`, after `plantHistory`. Returns what was observed.
@@ -63,17 +70,19 @@ export async function checkUsage(api, history) {
   expectScan(all.claude, "GET /api/usage", 2, 5610);
   // No Codex history was planted, so its row must say so rather than show zeros.
   if (all.codex.status !== "no_history") fail(`GET /api/usage says Codex is ${all.codex.status}, not no_history.`);
-  if (!all.scannedAt) fail("GET /api/usage has no scan time.");
+  parseScannedAt(all.scannedAt, "GET /api/usage");
 
   const weekPath = "/api/usage?days=7";
   const week = report(await api("GET", weekPath), weekPath);
   expectScan(week.claude, weekPath, 2, 110);
+  const weekScannedAt = parseScannedAt(week.scannedAt, weekPath);
 
   history.grow();
   const refreshPath = "/api/usage/refresh?days=7";
   const refreshed = report(await api("POST", refreshPath), refreshPath);
   expectScan(refreshed.claude, refreshPath, 2, 154);
-  if (Date.parse(refreshed.scannedAt) < Date.parse(week.scannedAt)) {
+  const refreshedScannedAt = parseScannedAt(refreshed.scannedAt, refreshPath);
+  if (refreshedScannedAt < weekScannedAt) {
     fail(`${refreshPath} scanned at ${refreshed.scannedAt}, before ${week.scannedAt}.`);
   }
 

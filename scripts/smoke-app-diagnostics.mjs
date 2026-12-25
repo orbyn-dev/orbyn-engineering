@@ -12,3 +12,11 @@ export function startupDiagnostics(stderr) {
   }
   return [...seen].join(" -> ") || "no startup milestones reported";
 }
+
+export function assertHandoffOutcome(outcome) {
+  if (!outcome) throw new Error("A second launch did not hand over and exit.");
+  if (outcome.signal || outcome.code !== 0) {
+    const detail = outcome.signal ? `signal ${outcome.signal}` : `exit code ${outcome.code}`;
+    throw new Error(`A second launch crashed instead of handing over (${detail}).`);
+  }
+}
