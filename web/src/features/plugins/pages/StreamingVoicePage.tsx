@@ -12,7 +12,6 @@ import { VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "
 import { routeHref } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
-import type { ApiFailure } from "../api";
 import { usePluginsStore } from "../state/pluginsStore";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
 
@@ -112,9 +111,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const voice = usePluginsStore((state) => state.overview?.voice ?? DEFAULT_VOICE);
   const overviewLoaded = usePluginsStore((state) => state.overview !== null);
   const voiceStatus = usePluginsStore((state) => state.voiceStatus);
-  const voiceStatusError = usePluginsStore(
-    (state) => (state as { voiceStatusError?: ApiFailure | null }).voiceStatusError ?? null,
-  );
+  const voiceStatusError = usePluginsStore((state) => state.voiceStatusError);
   const saving = usePluginsStore((state) => state.savingIds.streaming_voice === true);
   const storeError = usePluginsStore((state) => state.error);
   const loadOverview = usePluginsStore((state) => state.loadOverview);

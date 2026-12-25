@@ -188,7 +188,7 @@ export function SemPluginPage({ descriptor }: SurfaceProps) {
       headerExtra={<StatusPill tone="done" label="Local helper" />}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
-      <SemStatusPanel descriptor={descriptor} />
+      <SemStatusPanel />
     </PluginDetailChrome>
   );
 }
