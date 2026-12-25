@@ -378,10 +378,9 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
           </div>
         ) : null}
         {/* The page owns the only h1; its sections start at h2. */}
-        <h1 className="sr-only" tabIndex={-1} data-page-title>{open ? SUBPAGES[open].label : labels[current]}</h1>
         {open ? <SettingsCrumbs section={current} label={labels[current]} sub={open} narrow={narrow} labelOf={(entry) => labels[entry]} /> : null}
         <header className="settings-head">
-          <span className="settings-title" aria-hidden>{open ? SUBPAGES[open].label : labels[current]}</span>
+          <h1 className="settings-title" tabIndex={-1} data-page-title>{open ? SUBPAGES[open].label : labels[current]}</h1>
         </header>
         <div className="settings-scroll">
           <div className="settings-body">

@@ -159,7 +159,7 @@ test("a person's lesson is added, listed, edited, turned off and on, promoted, m
   // The card reads its own list once its detail is ready; settling it here keeps it from being mistaken for a later
   // delete or Undo read.
   const cardListRead = read(page, "/api/crew/lessons");
-  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await page.getByRole("button", { name: /^Open lesson:/ }).click();
   const detailResponse = await answered(detailRead, `GET ${lessonPath(created.id)}`);
   const detail = (await detailResponse.json()) as LessonDetail;
   expect(detail.lesson.id).toBe(created.id);

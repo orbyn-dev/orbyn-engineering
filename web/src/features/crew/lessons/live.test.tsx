@@ -174,7 +174,7 @@ describe("the lessons list on the real route", () => {
     const user = userEvent.setup();
     render(<LiveLessons view="list" />);
     await screen.findByRole("heading", { name: /^This repository · orbyn-engineering/ });
-    await user.click(screen.getAllByRole("button", { name: "Open" })[0]!);
+    await user.click(screen.getAllByRole("button", { name: /^Open lesson:/ })[0]!);
     expect(window.location.hash).toBe("#/settings/crew/lessons/lesson?repo=p-app&id=les-1");
   });
 });

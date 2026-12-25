@@ -86,7 +86,7 @@ describe("CrewProjectSetup", () => {
 
     expect(screen.getByRole("link", { name: "Crew" })).toHaveAttribute("href", "#/crew/team");
     expect(screen.getByText("orbyn-engineering")).toBeVisible();
-    expect(screen.getByText("Team setup")).toBeVisible();
+    const heading = screen.getByRole("heading", { level: 1, name: "Team setup" }); expect(heading).toBeVisible(); expect(heading).toHaveAttribute("data-page-title"); expect(heading).toHaveAttribute("tabindex", "-1");
 
     const banner = screen.getByRole("region", { name: "Chief of Staff proposal" });
     expect(banner).toHaveTextContent("Chief of Staff proposal");
