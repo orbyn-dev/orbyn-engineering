@@ -337,7 +337,7 @@
     "web/src/features/panels/activity": 24,
     "web/src/features/panels/browser": 45,
     "web/src/features/panels/diff": 20,
-    "web/src/features/panels/editor": 20,
+    "web/src/features/panels/editor": 18,
     "web/src/features/panels/files": 17,
     "web/src/features/panels/terminal": 30,
     "web/src/features/panels/terminal/attention": 21,
