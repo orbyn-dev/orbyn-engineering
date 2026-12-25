@@ -32,11 +32,11 @@ const rowOf = (area: string) => within(table()).getByText(area, { selector: "b" 
 const cells = (row: HTMLElement) => within(row).getAllByRole("cell").map((cell) => cell.textContent);
 
 describe("autonomy-table", () => {
-  it("lists each area with its ceiling, the mode it is on, the record and the sample, and says escapes are not measured", async () => {
+  it("lists each area with its ceiling, the mode it is on, the record and the sample, and omits Escaped, Preview, and Proposed stubs when unmeasured", async () => {
     await open("crew-areas");
     expect(frame()).toBe("autonomy-table");
-    expect(within(table()).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Area", "Now", "Reverted", "Escaped", "Window"]);
-    expect(rowOf("docs/guides")).toHaveTextContent("docs/guidesFullFollows your ceiling0 of 12 revertedEscaped: Not measured14 days12 merges");
+    expect(within(table()).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Area", "Now", "Reverted", "Window"]);
+    expect(rowOf("docs/guides")).toHaveTextContent("docs/guidesFullFollows your ceiling0 of 12 reverted14 days12 merges");
     // The table has no ceiling column; an area whose own ceiling differs says so in its row.
     expect(within(table()).queryByRole("columnheader", { name: "Ceiling" })).toBeNull();
     expect(cells(rowOf("crates/orbyn-keys"))[1]).toBe("OnYour ceiling is On: the record is shown, nothing changes");
@@ -49,7 +49,8 @@ describe("autonomy-table", () => {
     expect(screen.getByText("Repo ceiling: Full · change it in Settings › Crew")).toBeVisible();
     expect(screen.getByText("Window: 30 days")).toBeVisible();
     expect(screen.getByText(/clean merges in 30 days/)).toBeVisible();
-    expect(screen.getByText(/Thresholds are Proposed\./)).toBeVisible();
+    expect(screen.queryByText("Preview")).toBeNull();
+    expect(screen.queryByText(/Thresholds are Proposed\./)).toBeNull();
     expect(screen.getByText("Workers run as you, with your machine’s permissions.")).toBeVisible();
     // Nothing is a sample here: the data is the service's.
     expect(screen.queryByText("Sample data")).toBeNull();
@@ -105,7 +106,7 @@ describe("autonomy-tripped", () => {
     await open("crew-areas-tripped");
     expect(frame()).toBe("autonomy-tripped");
     const row = rowOf("web/auth");
-    expect(cells(row)).toEqual(["web/auth", `OnDemoted ${stamp(at(7, 15, 36))}: 2 reverts in 14 days`, "2 of 9 reverted", "Escaped: Not measured", "14 days9 merges"]);
+    expect(cells(row)).toEqual(["web/auth", `OnDemoted ${stamp(at(7, 15, 36))}: 2 reverts in 14 days`, "2 of 9 reverted", "14 days9 merges"]);
     const panel = screen.getByRole("region", { name: "Why web/auth moved from Full to On" });
     expect(panel).toHaveTextContent("2 reverts in 14 days, in 9 merges (a trip needs 10 merges and 1 reverted)");
     expect(panel).toHaveTextContent("A High risk diff in web/auth waits for you at the merge gate. Low and Medium still merge by themselves. The risk tier itself is unchanged.");
@@ -144,7 +145,7 @@ describe("autonomy-recovering", () => {
   it("counts the way back in plain numbers, never a bar", async () => {
     await open("crew-areas-recovering");
     expect(frame()).toBe("autonomy-recovering");
-    expect(cells(rowOf("web/auth"))).toEqual(["web/auth", "OnRecovering: day 7 of 14 with no revert; 3 of 5 merges since, none reverted", "0 of 3 reverted", "Escaped: Not measured", "7 days3 merges"]);
+    expect(cells(rowOf("web/auth"))).toEqual(["web/auth", "OnRecovering: day 7 of 14 with no revert; 3 of 5 merges since, none reverted", "0 of 3 reverted", "7 days3 merges"]);
     const panel = screen.getByRole("region", { name: "web/auth is recovering" });
     expect(panel).toHaveTextContent("7 of the 14 days with no revert.");
     expect(panel).toHaveTextContent("3 of the 5 merges needed since then, none reverted. Nothing returns before both counts are met.");
@@ -192,6 +193,7 @@ describe("autonomy-lowdata", () => {
 describe("autonomy-promoted and earning", () => {
   it("shows earning progress and 0-merge start state with measured escapes", async () => {
     await open("crew-areas-earning");
+    expect(within(table()).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Area", "Now", "Reverted", "Escaped", "Window"]);
     expect(cells(rowOf("web/auth"))).toEqual([
       "web/auth",
       "OnEarning Full: 6 of 10 clean merges in 30 days",
@@ -222,7 +224,7 @@ describe("autonomy-empty", () => {
   it("draws the header and the table's head row, with no area row and no Planned sentence", async () => {
     await open("crew-areas-empty");
     expect(frame()).toBe("autonomy-empty");
-    expect(within(table()).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Area", "Now", "Reverted", "Escaped", "Window"]);
+    expect(within(table()).getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Area", "Now", "Reverted", "Window"]);
     expect(within(table()).getAllByRole("row")).toHaveLength(1);
     // The design's sentence in the table is Planned; the app draws the head row alone, and nothing is changed.
     expect(screen.queryByText(/No merges in the window yet/)).toBeNull();
@@ -445,7 +447,7 @@ describe("autonomy-narrow", () => {
     await open("crew-areas-tripped");
     const row = rowOf("web/auth");
     expect(row).toHaveTextContent("web/authOnDemoted");
-    expect(row).toHaveTextContent("2 of 9 revertedEscaped: Not measured14 days9 merges");
+    expect(row).toHaveTextContent("2 of 9 reverted14 days9 merges");
     expect(screen.getAllByRole("button", { name: "Override…" })).toHaveLength(2);
   });
 });
