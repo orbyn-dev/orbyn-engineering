@@ -1,12 +1,12 @@
 //! Capacity regressions use real merges and the public store writers.
-use super::crew_escapes_tests::{PROJECT, escapes, open, seed};
+use super::crew_escapes_tests::{PROJECT, escapes, open, seed, seed_waiting};
 use super::*;
 use crate::store::EVENTS_PER_PROJECT_MAX;
 use orbyn_contracts::{EscapeGap, EscapeSeen, EscapeState};
 use rusqlite::params;
 
 fn possible(store: &Store, n: u32) -> (String, String) {
-    let task = seed(&store.writer(), n, "waiting", None, "alpha", i64::from(n));
+    let task = seed_waiting(store, n);
     store.set_merge_reverted(&task, "feed01").unwrap();
     let id = store.crew_escape_of_merge(&task).unwrap().unwrap().id;
     (task, id)
@@ -20,7 +20,7 @@ fn seen(store: &Store, id: &str) -> EscapeSeen {
 }
 fn fill(store: &Store, id: &str, count: u32) {
     store
-        .writer()
+        .writer_for_test()
         .execute(
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ?2)
          INSERT INTO crew_escape_events(escape_id,project_id,kind,decided_by,cause,at)
@@ -36,7 +36,7 @@ fn a_repeated_revert_does_not_clear_history_when_the_log_is_full() {
     // A merge a release older than the escape store left `reverted`: it has no escape of its own, so the revert
     // lookup still finds its project even though the UPDATE below changes nothing.
     let old = seed(
-        &store.writer(),
+        &store.writer_for_test(),
         900,
         "reverted",
         Some("feed01"),
@@ -213,7 +213,7 @@ fn a_failed_retention_audit_rolls_back_the_whole_person_decision() {
     let (_, old) = possible(&store, 1);
     let (_, current) = possible(&store, 2);
     fill(&store, &old, 19_998);
-    store.writer().execute_batch("CREATE TRIGGER refuse_retention BEFORE INSERT ON audit_events WHEN NEW.action='crew.escape.retain' BEGIN SELECT RAISE(ABORT,'retention audit unavailable'); END;").unwrap();
+    store.writer_for_test().execute_batch("CREATE TRIGGER refuse_retention BEFORE INSERT ON audit_events WHEN NEW.action='crew.escape.retain' BEGIN SELECT RAISE(ABORT,'retention audit unavailable'); END;").unwrap();
     let error = store
         .decide_escape(
             PROJECT,
@@ -265,7 +265,7 @@ fn migration_preserves_history_and_fences_an_already_open_old_writer() {
     let path = dir.path().join("old.db");
     let old = rusqlite::Connection::open(&path).unwrap();
     old.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL);").unwrap();
-    for (version, sql) in migrations::MIGRATIONS.iter().filter(|(v, _)| *v <= 56) {
+    for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v <= 56) {
         old.execute_batch(sql).unwrap();
         old.execute(
             "INSERT INTO schema_migrations VALUES(?1,'fixture')",
@@ -304,7 +304,7 @@ fn migration_preserves_history_and_fences_an_already_open_old_writer() {
     assert_eq!(store.crew_escape_events(&id, 100).unwrap().len(), 2);
     assert!(
         store
-            .writer()
+            .writer_for_test()
             .execute("DELETE FROM crew_escape_events WHERE escape_id=?1", [&id])
             .is_err(),
         "current writers still need an audited retention grant"
@@ -318,7 +318,7 @@ fn migration_preserves_history_and_fences_an_already_open_old_writer() {
 fn full_scanner_preflight_is_read_only_and_allows_eligible_retention() {
     let (_dir, store) = open();
     let (_, old) = possible(&store, 1);
-    let next = seed(&store.writer(), 2, "waiting", None, "alpha", 2);
+    let next = seed_waiting(&store, 2);
     fill(&store, &old, 19_999);
     assert!(store.crew_escape_can_record(PROJECT).unwrap());
     assert_eq!(store.crew_escape_room(PROJECT).unwrap(), (1, 20_000));
@@ -346,7 +346,7 @@ fn recorded_check_tasks_are_permanent_and_prevent_retention() {
     let (_dir, store) = open();
     let (_, old) = possible(&store, 1);
     let (_, current) = possible(&store, 2);
-    store.writer().execute("INSERT INTO crew_escape_check_tasks(task_id,escape_id,created_unix) VALUES('old-check',?1,1)",[&old]).unwrap();
+    store.writer_for_test().execute("INSERT INTO crew_escape_check_tasks(task_id,escape_id,created_unix) VALUES('old-check',?1,1)",[&old]).unwrap();
     fill(&store, &old, 19_998);
     assert!(
         store
@@ -363,7 +363,7 @@ fn recorded_check_tasks_are_permanent_and_prevent_retention() {
     assert!(store.crew_escape(&old).unwrap().is_some());
     assert!(
         store
-            .writer()
+            .writer_for_test()
             .execute(
                 "DELETE FROM crew_escape_check_tasks WHERE task_id='old-check'",
                 []
@@ -378,7 +378,7 @@ fn a_later_decision_audit_failure_restores_evicted_rows_events_and_tombstones() 
     let (_, old) = possible(&store, 1);
     let (_, current) = possible(&store, 2);
     fill(&store, &old, 19_998);
-    store.writer().execute_batch("CREATE TRIGGER refuse_confirm BEFORE INSERT ON audit_events WHEN NEW.action='crew.escape.confirm' BEGIN SELECT RAISE(ABORT,'confirm audit unavailable'); END;").unwrap();
+    store.writer_for_test().execute_batch("CREATE TRIGGER refuse_confirm BEFORE INSERT ON audit_events WHEN NEW.action='crew.escape.confirm' BEGIN SELECT RAISE(ABORT,'confirm audit unavailable'); END;").unwrap();
     assert!(
         store
             .decide_escape(
@@ -407,13 +407,13 @@ fn a_later_decision_audit_failure_restores_evicted_rows_events_and_tombstones() 
 #[test]
 fn unprunable_capacity_never_undoes_an_api_or_sql_revert() {
     let (_dir, store) = open();
-    let api = seed(&store.writer(), 1, "waiting", None, "alpha", 1);
-    let sql = seed(&store.writer(), 2, "waiting", None, "alpha", 2);
+    let api = seed_waiting(&store, 1);
+    let sql = seed_waiting(&store, 2);
     fill(&store, "orphan", 20_000);
     assert!(!store.crew_escape_can_record(PROJECT).unwrap());
     store.set_merge_reverted(&api, "feed01").unwrap();
     store
-        .writer()
+        .writer_for_test()
         .execute(
             "UPDATE crew_merges SET review_state='reverted' WHERE task_id=?1",
             [&sql],
@@ -429,15 +429,15 @@ fn current_protocol_works_with_untrusted_schema_and_parent_cleanup_keeps_proof_h
     let (_dir, store) = open();
     let (task, id) = possible(&store, 1);
     store
-        .writer()
+        .writer_for_test()
         .pragma_update(None, "trusted_schema", "OFF")
         .unwrap();
     store
         .set_escape_gap(PROJECT, &id, &seen(&store, &id), EscapeGap::TestGap, 10)
         .unwrap();
-    store.writer().execute("INSERT INTO crew_escape_check_tasks(task_id,escape_id,created_unix) VALUES('permanent-proof',?1,1)",[&id]).unwrap();
+    store.writer_for_test().execute("INSERT INTO crew_escape_check_tasks(task_id,escape_id,created_unix) VALUES('permanent-proof',?1,1)",[&id]).unwrap();
     store
-        .writer()
+        .writer_for_test()
         .execute("DELETE FROM crew_merges WHERE task_id=?1", [&task])
         .unwrap();
     assert!(store.crew_escape(&id).unwrap().is_none());
@@ -507,7 +507,7 @@ fn check_rows_are_protected_even_if_a_legacy_escape_is_possible() {
     let (_dir, store) = open();
     let (_, old) = possible(&store, 1);
     let (_, current) = possible(&store, 2);
-    store.writer().execute("INSERT INTO crew_escape_checks(escape_id,project_id,path,asserts,run,fix_commit,state,proposed_unix,updated_unix) VALUES(?1,'p1','tests/regression.rs','regression','cargo test',?2,'proposed',1,1)",params![old,"a".repeat(40)]).unwrap();
+    store.writer_for_test().execute("INSERT INTO crew_escape_checks(escape_id,project_id,path,asserts,run,fix_commit,state,proposed_unix,updated_unix) VALUES(?1,'p1','tests/regression.rs','regression','cargo test',?2,'proposed',1,1)",params![old,"a".repeat(40)]).unwrap();
     fill(&store, &old, 19_998);
     assert!(
         store
@@ -529,10 +529,10 @@ fn check_rows_are_protected_even_if_a_legacy_escape_is_possible() {
 fn project_pressure_cannot_clear_another_projects_eligible_history() {
     let (_dir, store) = open();
     let (_, current) = possible(&store, 1);
-    let foreign = seed(&store.writer(), 2, "waiting", None, "alpha", 2);
-    store.writer().execute_batch("INSERT INTO projects(id,name,path,trusted,is_git,created_at,managed,scratch) VALUES('p2','Other','/other',0,1,'t',0,0); INSERT INTO threads(id,project_id,title,engine,cwd,created_at,updated_at) VALUES('other-lead','p2','Other','fake','/other','t','t');").unwrap();
+    let foreign = seed_waiting(&store, 2);
+    store.writer_for_test().execute_batch("INSERT INTO projects(id,name,path,trusted,is_git,created_at,managed,scratch) VALUES('p2','Other','/other',0,1,'t',0,0); INSERT INTO threads(id,project_id,title,engine,cwd,created_at,updated_at) VALUES('other-lead','p2','Other','fake','/other','t','t');").unwrap();
     store
-        .writer()
+        .writer_for_test()
         .execute(
             "UPDATE crew_runs SET lead_thread_id='other-lead' WHERE task_id=?1",
             [&foreign],
@@ -561,10 +561,10 @@ fn project_pressure_cannot_clear_another_projects_eligible_history() {
 fn repair_invalid_scan_items_cannot_clear_history_for_zero_admissions() {
     let (_dir, store) = open();
     let (_, old) = possible(&store, 1);
-    let foreign = seed(&store.writer(), 2, "waiting", None, "alpha", 2);
-    store.writer().execute_batch("INSERT INTO projects(id,name,path,trusted,is_git,created_at,managed,scratch) VALUES('p2','Other','/other',0,1,'t',0,0); INSERT INTO threads(id,project_id,title,engine,cwd,created_at,updated_at) VALUES('other-lead','p2','Other','fake','/other','t','t');").unwrap();
+    let foreign = seed_waiting(&store, 2);
+    store.writer_for_test().execute_batch("INSERT INTO projects(id,name,path,trusted,is_git,created_at,managed,scratch) VALUES('p2','Other','/other',0,1,'t',0,0); INSERT INTO threads(id,project_id,title,engine,cwd,created_at,updated_at) VALUES('other-lead','p2','Other','fake','/other','t','t');").unwrap();
     store
-        .writer()
+        .writer_for_test()
         .execute(
             "UPDATE crew_runs SET lead_thread_id='other-lead' WHERE task_id=?1",
             [&foreign],
@@ -594,9 +594,9 @@ fn repair_invalid_scan_items_cannot_clear_history_for_zero_admissions() {
 fn repair_reverting_a_nonmerged_task_cannot_clear_history() {
     let (_dir, store) = open();
     let (_, old) = possible(&store, 1);
-    let not_merged = seed(&store.writer(), 2, "waiting", None, "alpha", 2);
+    let not_merged = seed_waiting(&store, 2);
     store
-        .writer()
+        .writer_for_test()
         .execute("DELETE FROM crew_merges WHERE task_id=?1", [&not_merged])
         .unwrap();
     fill(&store, &old, 19_999);
@@ -612,12 +612,12 @@ fn repair_reverting_a_nonmerged_task_cannot_clear_history() {
 fn repair_duplicate_valid_scan_items_use_one_admission_slot() {
     let (_dir, store) = open();
     let (_, old) = possible(&store, 1);
-    let protected = seed(&store.writer(), 2, "waiting", None, "alpha", 2);
+    let protected = seed_waiting(&store, 2);
     let protected = store
         .mark_escape(PROJECT, &protected, None, None, 10)
         .unwrap();
     fill(&store, &protected.id, 19_997);
-    let incoming = seed(&store.writer(), 3, "waiting", None, "alpha", 3);
+    let incoming = seed_waiting(&store, 3);
     let item = PossibleEscape {
         project_id: PROJECT.into(),
         merge_task_id: incoming.clone(),

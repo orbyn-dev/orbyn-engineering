@@ -7,16 +7,11 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
+use super::crew_escapes_tests::open;
 use super::*;
 use crate::crew::capacity::{Author, NOTE_REF, record_at_merge};
 use crate::crew::fixtures::{git, merge_record};
 use crate::testing::TempDir;
-
-fn open() -> (TempDir, Store) {
-    let dir = TempDir::new();
-    let store = Store::open(&dir.path().join("orbyn.db"), "epoch-a").unwrap();
-    (dir, store)
-}
 
 fn task_id(n: u32) -> String {
     format!("sha256:{n:064x}")
@@ -25,7 +20,7 @@ fn task_id(n: u32) -> String {
 fn add_task(store: &Store, n: u32) -> String {
     let id = task_id(n);
     store
-        .writer()
+        .writer_for_test()
         .execute(
             "INSERT INTO crew_tasks (id, crew_id, run_id, created_at, updated_at) VALUES (?1, 'crew-1', ?2, 't', 't')",
             params![id, format!("run-{n}")],
@@ -71,7 +66,7 @@ fn commit_id(n: u8) -> String {
 
 #[test]
 fn migration_55_follows_54_keeps_old_hunks_and_adds_the_table() {
-    let versions: Vec<i64> = migrations::MIGRATIONS.iter().map(|(v, _)| *v).collect();
+    let versions: Vec<i64> = MIGRATIONS.iter().map(|(v, _)| *v).collect();
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1), "contiguous");
     assert!(versions.contains(&55));
 
@@ -79,7 +74,7 @@ fn migration_55_follows_54_keeps_old_hunks_and_adds_the_table() {
     let path = dir.path().join("old.db");
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL)").unwrap();
-    for (version, sql) in migrations::MIGRATIONS.iter().filter(|(v, _)| *v <= 54) {
+    for (version, sql) in MIGRATIONS.iter().filter(|(v, _)| *v <= 54) {
         conn.execute_batch(sql).unwrap();
         conn.execute(
             "INSERT INTO schema_migrations VALUES (?1,'fixture')",
@@ -126,7 +121,7 @@ fn migration_55_follows_54_keeps_old_hunks_and_adds_the_table() {
     assert_eq!(rows[0].note_ref.as_deref(), Some("refs/notes/x"));
     // The rebuilt table takes the new kind and still refuses a bad one.
     let insert = |kind: &str| {
-        store.writer().execute(
+        store.writer_for_test().execute(
             "INSERT INTO crew_hunks (merge_id, path, start_line, line_count, author_kind, engine) VALUES (1, 'b.rs', 1, 1, ?1, 'claude')",
             [kind],
         )
@@ -195,7 +190,7 @@ fn a_person_commit_needs_a_full_lowercase_id_and_a_plain_action_and_leaves_no_ro
     // The table's own check holds even for a writer that skips the API.
     assert!(
         store
-            .writer()
+            .writer_for_test()
             .execute(
                 "INSERT INTO crew_person_commits VALUES (?1, 'ABCD', 1, 'x')",
                 [&p]
@@ -449,7 +444,7 @@ fn scenario(known: &str, ghost: &str) -> Repo {
     }
 }
 
-fn agent() -> Author {
+pub(super) fn agent() -> Author {
     Author::Agent {
         engine: "claude".into(),
         model: Some("model-1".into()),
