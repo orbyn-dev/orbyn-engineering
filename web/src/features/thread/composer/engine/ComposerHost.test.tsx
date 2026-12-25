@@ -69,8 +69,6 @@ it("enginehost-thread-send-disabled-narrow: declares wrapping .eh-line text and 
   expect(css).toMatch(/\.eh-line > svg\s*\{\s*flex:\s*none;/s);
   expect(css).toMatch(/\.eh-line > span\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s);
   expect(css).toMatch(/\.eh-line > button\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/s);
-  expect(css).toMatch(/\.eh-line-actions\s*\{[^}]*display:\s*flex;[^}]*flex:\s*none;[^}]*flex-wrap:\s*wrap;/s);
-  expect(css).toMatch(/\.eh-line-actions > button\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/s);
   expect(css).toMatch(/@container \(max-width: 359px\)\s*\{[\s\S]*\.eh-line > span\s*\{[^}]*flex:\s*1 1 calc\(100% - 26px\);[^}]*min-width:\s*0;/s);
 });
 

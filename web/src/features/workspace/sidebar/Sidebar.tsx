@@ -422,7 +422,6 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         thread={thread}
         section={section}
         selected={thread.id === selectedThread}
-        compact={false}
         multiline={multilineRows}
         multiSelected={selection.has(thread.id)}
         focusable={thread.id === rovingId}

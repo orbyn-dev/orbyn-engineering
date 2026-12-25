@@ -17,7 +17,7 @@ import {
   type CreateIssueInput, type IssueCandidates, type IssueComment, type IssueDetail, type IssueList, type IssueListFailure, type IssueReaction, type IssueReactionCount, type IssueTemplate, type IssueUpdateInput, type IssueState, type IssueQuery, type IssueRef, type IssueSummary, type IssueWatch, type IssuesApi, type LinkedPullRequest, type IssueTarget, type StartThreadInput, type TrackerKind, type TrackerRow,
 } from "../src/features/issues/contract.ts";
 import { applyQuery } from "../src/features/issues/model.ts";
-import { commentProblem, createProblem, updateProblem } from "../src/features/issues/edit.ts";
+import { commentProblem, createProblem, updateProblem } from "../src/features/issues/model/edit.ts";
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const REPO = "orbyn-dev/orbyn-engineering";

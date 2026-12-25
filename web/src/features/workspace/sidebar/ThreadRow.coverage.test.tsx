@@ -52,7 +52,6 @@ const row = (thread: Thread, options: Options = {}) => {
         thread={thread}
         section={options.section ?? "active"}
         selected={options.selected ?? false}
-        compact={false}
         multiline={options.multiline ?? false}
         multiSelected={options.multiSelected ?? false}
         focusable={options.focusable ?? true}
@@ -463,7 +462,6 @@ describe("parent thread Chief of Staff identity with delegated bots", () => {
           thread={baseThread({ id: "t-chief-a", active_run: null, last_run_state: "completed" })}
           section="active"
           selected={false}
-          compact={false}
           multiline={false}
           multiSelected={false}
           focusable={true}
