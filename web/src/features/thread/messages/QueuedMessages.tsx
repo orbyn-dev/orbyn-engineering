@@ -2,6 +2,7 @@ import "./queueEditor.css";
 import { ArrowDown, ArrowUp, CornerDownRight, GripVertical, Pencil, Send, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useCommand } from "../../../product/shell/shortcuts";
+import { SESSION_TAB, useUi } from "../../../product/state/ui";
 import { ApiFailure, api, ignoreStaleConflict } from "../api";
 import { steerWithMark } from "../../../product/state/steerMarks";
 import { isCrewChiefNudgePrompt, isCrewWakePrompt } from "../../../product/timeline/botResult";
@@ -34,6 +35,7 @@ export function QueuedMessages({
   running,
   canSteer = false,
   heldByTask = false,
+  onInspectHeldTask,
   onChange,
   side = false,
   onSaved,
@@ -52,6 +54,7 @@ export function QueuedMessages({
   canSteer?: boolean;
   /** True when the session view shows the thread's task held needs_person: the prompt cannot resume past it. */
   heldByTask?: boolean;
+  onInspectHeldTask?(): void;
   onChange(): void;
   side?: boolean;
   onSaved?(saved: QueuedMessage): void;
@@ -188,7 +191,11 @@ export function QueuedMessages({
     <div className="queue" role="region" aria-label="Queued messages" data-queue-count={items.length}>
       <div className="queue-head">
         <span className="queue-label">{running ? "Queued · sends when this turn ends" : "Queued"}</span>
-        {items.length > 0 ? <span className="queue-count" data-queue-badge={items.length}>Queued · {items.length}</span> : null}
+        {items.length > 0 ? (
+          <span className="queue-count" data-queue-badge={items.length}>
+            {running ? `Queued · ${items.length}` : held ? `${items.length} held` : items.length}
+          </span>
+        ) : null}
       </div>
       {staleMessage ? (
         <div className="queue-stale-banner" role="status" data-queue-stale="409">
@@ -348,6 +355,13 @@ export function QueuedMessages({
         heldByTask ? (
           <div className="queue-row" data-held-by-task="true">
             <span className="queue-text muted">Held while the task needs a person. Resume the task first; this queued prompt stays held.</span>
+            <Button
+              small
+              disabled={reordering}
+              onClick={() => (onInspectHeldTask ? onInspectHeldTask() : useUi.getState().openPanelTab(SESSION_TAB))}
+            >
+              Inspect held task
+            </Button>
           </div>
         ) : (
           <div className="queue-row">

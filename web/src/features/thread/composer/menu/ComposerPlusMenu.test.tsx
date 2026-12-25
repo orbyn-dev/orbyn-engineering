@@ -83,6 +83,47 @@ describe("composer + menu", () => {
     expect(screen.getByRole("menuitem", { name: /Stashed prompts/ })).toHaveTextContent("2");
   });
 
+  it("resolves catalog model aliases like claude-opus-5-5 to the human label and keeps Effort visible", async () => {
+    const user = userEvent.setup();
+    const aliasCatalog: EngineModels = {
+      ...catalog,
+      models: [
+        {
+          id: "opus",
+          label: "Claude Opus",
+          description: null,
+          is_default: false,
+          custom: false,
+          options: [
+            {
+              id: "effort",
+              label: "Effort",
+              values: [
+                { id: "low", label: "Low", default: false },
+                { id: "medium", label: "Medium", default: true },
+                { id: "high", label: "High", default: false },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    useModelStore.setState({ byEngine: { claude: aliasCatalog }, loading: {}, errors: {} });
+    vi.spyOn(api, "models").mockResolvedValue(aliasCatalog);
+    const aliasThread = makeThread({ model: "claude-opus-5-5" });
+    useWorkspace.setState({
+      ...useWorkspace.getState(),
+      threads: { t1: aliasThread },
+    });
+
+    render(<Composer thread={aliasThread} engine={makeEngine()} showContext />);
+    await user.click(screen.getByRole("button", { name: "Composer actions" }));
+    const modelItem = screen.getByRole("menuitem", { name: /^Model/ });
+    expect(modelItem).toHaveTextContent("Opus");
+    expect(modelItem).not.toHaveTextContent("opus-5-5");
+    expect(screen.getByRole("menuitem", { name: "Effort: Medium" })).toBeVisible();
+  });
+
   it("moves through the rows with arrows and closes on Escape or an outside click, returning focus to +", async () => {
     const user = userEvent.setup();
     render(<><Composer thread={makeThread()} engine={makeEngine()} showContext /><p>Outside the composer</p></>);

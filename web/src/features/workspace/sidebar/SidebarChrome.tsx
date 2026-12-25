@@ -288,7 +288,6 @@ export function SidebarProjectsHeader({
   const projectGrouping = useUi((state) => state.projectGrouping);
   const projectSort = useUi((state) => state.projectSort);
   const threadSort = useUi((state) => state.threadSort);
-  const workingSection = useUi((state) => state.workingSection);
   const multilineRows = useUi((state) => state.multilineRows);
   const setPrefs = useUi((state) => state.setPrefs);
   const [displayAnchor, setDisplayAnchor] = useState<{ x: number; y: number; trigger?: HTMLElement } | null>(null);
@@ -325,16 +324,9 @@ export function SidebarProjectsHeader({
       })),
     },
     {
-      label: "Working section",
-      title: "Group active threads at the top of the sidebar.",
-      separatorBefore: true,
-      keepOpen: true,
-      selected: workingSection,
-      onSelect: () => setPrefs({ workingSection: !workingSection }),
-    },
-    {
       label: "Wrap long chat titles",
       title: "Show full chat titles across multiple lines in the sidebar.",
+      separatorBefore: true,
       keepOpen: true,
       selected: multilineRows,
       onSelect: () => setPrefs({ multilineRows: !multilineRows }),

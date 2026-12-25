@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiFailure, NETWORK_ERROR } from "../../../../api/client";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
 import { useConnectionKind } from "../../../../product/state/connection";
+import { useSessionTaskFocus } from "./sessionNotices";
 import { getThreadSession } from "./sessionViewApi";
 
 export type SessionViewStatus = "loading" | "ready" | "offline" | "disconnected" | "unavailable";
@@ -138,4 +139,34 @@ export function useThreadSessionView(threadId: string, refreshToken?: string | n
     refreshing,
     refresh,
   };
+}
+
+/** Refreshes on an incoming held-task focus request and opens the task once the view contains it. */
+export function usePendingTaskFocus(
+  threadId: string,
+  view: ThreadSessionView | null,
+  taskIds: ReadonlySet<string>,
+  refreshing: boolean,
+  refresh: () => void,
+  openTask: (taskId: string) => void,
+) {
+  const pendingFocus = useSessionTaskFocus((s) => (s.target?.threadId === threadId ? s.target : null));
+  const focusReqRef = useRef<{ seq: number; sawRefreshing: boolean } | null>(null);
+  useEffect(() => {
+    if (!pendingFocus) {
+      focusReqRef.current = null;
+      return;
+    }
+    if (focusReqRef.current?.seq !== pendingFocus.seq) {
+      focusReqRef.current = { seq: pendingFocus.seq, sawRefreshing: false };
+      refresh();
+    }
+    if (refreshing) focusReqRef.current.sawRefreshing = true;
+    if (view && taskIds.has(pendingFocus.taskId)) {
+      useSessionTaskFocus.getState().clear(threadId);
+      openTask(pendingFocus.taskId);
+    } else if (!refreshing && focusReqRef.current.sawRefreshing) {
+      useSessionTaskFocus.getState().clear(threadId);
+    }
+  }, [pendingFocus, view, refreshing, refresh, threadId, taskIds, openTask]);
 }
