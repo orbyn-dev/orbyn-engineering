@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { startProject, settled, type PullFixture, type Service } from "./service";
+import { settled, startProject, type PullFixture, type Service } from "./service";
+import { runIssueTool } from "./service/issueTools";
 
 /**
  * N25: the pull request tools an engine calls over MCP, through the real service and its stand-in `gh`. The fake engine makes
@@ -19,13 +20,8 @@ let projectId = "";
 test.beforeAll(async () => { ({ service, projectId } = await startProject({ fakeEngines: true, forge: fixtures })); });
 test.afterAll(() => service.stop());
 
-async function call(threadId: string, tool: string, args: Record<string, unknown>) {
-  const before = (await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${threadId}/messages`)).length;
-  await service.api("POST", `/api/threads/${threadId}/runs`, { prompt: `[mcp-call:${tool}]${JSON.stringify(args)}[/mcp-call]` });
-  await settled(service, threadId);
-  const messages = await service.api<{ role: string; text: string }[]>("GET", `/api/threads/${threadId}/messages`);
-  return messages.slice(before).filter((message) => message.role === "assistant").map((message) => message.text).join("\n");
-}
+const call = (threadId: string, tool: string, args: Record<string, unknown>) =>
+  runIssueTool(service, threadId, tool, args);
 
 test("the pull request tools read the forge, and a write needs the thread's permission", async () => {
   test.setTimeout(150_000);
