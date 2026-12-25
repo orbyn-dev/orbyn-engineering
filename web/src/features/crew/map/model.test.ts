@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expectTypeOf, expect, it } from "vitest";
+import type { FlowDeliveryMode } from "../../../generated/FlowDeliveryMode";
 import type { FlowFact } from "../../../generated/FlowFact";
 import type { FlowMessage } from "../../../generated/FlowMessage";
 import type { FlowNode } from "../../../generated/FlowNode";
@@ -73,7 +74,7 @@ describe("the message line", () => {
     expectTypeOf<FlowFact>().not.toHaveProperty("value");
     expectTypeOf<FlowNode>().not.toHaveProperty("thread");
     expectTypeOf<FlowNode["tokens"]>().toEqualTypeOf<FlowNodeTokens | null | undefined>();
-    expectTypeOf<FlowNode["message_delivery"]>().toEqualTypeOf<FlowNode["message_delivery"]>();
+    expectTypeOf<FlowNode["message_delivery"]>().toEqualTypeOf<FlowDeliveryMode | null | undefined>();
     expectTypeOf<FlowNode>().not.toHaveProperty("level");
     expectTypeOf<FlowSendMessageBody>().toHaveProperty("crew");
     expectTypeOf<FlowSendMessageResult>().toHaveProperty("expected_delivery");

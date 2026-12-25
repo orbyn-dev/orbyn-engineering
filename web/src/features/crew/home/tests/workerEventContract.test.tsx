@@ -1,17 +1,24 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
+import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import type { SessionTask } from "../../../../generated/SessionTask";
 import type { SessionWorker } from "../../../../generated/SessionWorker";
 import type { SessionWorkspaceLease } from "../../../../generated/SessionWorkspaceLease";
 import type { ThreadChannelEvent } from "../../../../generated/ThreadChannelEvent";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
+import {
+  applyLiveChannelEvent,
+  applyLiveSessionSnapshot,
+  projectWorkerStrip,
+} from "../board/liveBoardModel";
 import { CrewGoalSummary } from "../CrewGoalSummary";
 import {
   classifyParallelState,
   summarizeGoalParallelism,
   summarizeSessionParallelism,
 } from "../goalOverlap";
+import { goalRows } from "../goalRows";
 
 const LEASE_A: SessionWorkspaceLease = {
   workspace_id: "ws:code:builder-a",
@@ -281,11 +288,33 @@ describe("#4434 shared worker event contract agreement", () => {
     expect(goalSummary.incompleteTiming).toBe(false);
     expect(sessionSummary.incompleteTiming).toBe(false);
 
-    // Distinct workspace leases on overlapping workers.
-    expect(view.workers[0]?.workspace?.workspace_id).toBe("ws:code:builder-a");
-    expect(view.workers[1]?.workspace?.workspace_id).toBe("ws:code:builder-b");
-    expect(view.workers[0]?.workspace?.mode).toBe("code");
-    expect(view.workers[1]?.workspace?.mode).toBe("code");
+    // Live board worker projection preserves distinct workspace leases and step bindings for overlapping workers.
+    const channelBots: DelegatedBotSummary[] = view.workers.map((worker) => ({
+      thread_id: view.thread_id,
+      bot_id: worker.bot_id,
+      bot_name: worker.bot_name,
+      role: worker.role ?? "builder",
+      face_shape: "hex",
+      face_color: "#3b82f6",
+      state: "executing",
+      status_label: worker.status_label,
+      queue_depth: worker.queue_depth,
+      attempt_id: worker.attempt_id ?? undefined,
+      attempt_number: worker.attempt_number ?? undefined,
+      started_at: worker.started_at ?? undefined,
+      ended_at: worker.ended_at ?? undefined,
+      workspace: worker.workspace ?? undefined,
+    }));
+    const stripCards = projectWorkerStrip(goal, goalRows(goal), channelBots);
+    expect(stripCards.map((card) => ({
+      botId: card.botId,
+      mode: card.mode,
+      workspaceId: card.workspaceId,
+      stepId: card.stepId,
+    }))).toEqual([
+      { botId: "builder-a", mode: "code", workspaceId: "ws:code:builder-a", stepId: "step-a" },
+      { botId: "builder-b", mode: "code", workspaceId: "ws:code:builder-b", stepId: "step-b" },
+    ]);
 
     // Serialized conflict step-c is classified as waiting on step-a.
     expect(
@@ -332,31 +361,9 @@ describe("#4434 shared worker event contract agreement", () => {
   });
 
   it("reconnect snapshot recovery rejects stale seq/revision and preserves exact derived state", () => {
-    const applyChannelEvent = (
-      current: { lastSeq: number; event: ThreadChannelEvent | null },
-      incoming: ThreadChannelEvent,
-    ) => {
-      const seq = incoming.seq ?? 0;
-      if (current.event && seq <= current.lastSeq) {
-        return current;
-      }
-      return { lastSeq: seq, event: incoming };
-    };
-
-    const applySessionSnapshot = (
-      current: { lastRevision: number; view: ThreadSessionView | null },
-      incoming: ThreadSessionView,
-    ) => {
-      const rev = incoming.revision ?? 0;
-      if (current.view && rev < current.lastRevision) {
-        return current;
-      }
-      return { lastRevision: rev, view: incoming };
-    };
-
     const beforeDrop = canonicalSessionView({ revision: 7 });
     const staleSnapshot = canonicalSessionView({ revision: 6, includeUnknownWorker: true });
-    const afterReconnect = canonicalSessionView({ revision: 7 });
+    const duplicateSnapshot = canonicalSessionView({ revision: 7, includeUnknownWorker: true });
     const nextSnapshot = canonicalSessionView({ revision: 8 });
     const goal = canonicalGoal();
     const nowMs = Date.parse("2026-12-21T10:03:00.000Z");
@@ -397,35 +404,48 @@ describe("#4434 shared worker event contract agreement", () => {
       seq: 13,
     };
 
-    let channelState = applyChannelEvent({ lastSeq: 0, event: null }, ev12);
-    channelState = applyChannelEvent(channelState, ev11Stale);
-    expect(channelState.lastSeq).toBe(12);
-    expect(channelState.event?.bots).toHaveLength(1);
-    channelState = applyChannelEvent(channelState, ev13);
-    expect(channelState.lastSeq).toBe(13);
+    const firstEvent = applyLiveChannelEvent(null, ev12);
+    expect(firstEvent).toEqual({ accepted: true, nextSeq: 12, event: ev12 });
 
-    let viewState = applySessionSnapshot({ lastRevision: 0, view: null }, beforeDrop);
-    // Out-of-order lower revision is ignored so stale timing_omitted state cannot regress the UI.
-    viewState = applySessionSnapshot(viewState, staleSnapshot);
-    expect(viewState.lastRevision).toBe(7);
-    expect(viewState.view?.workers).toHaveLength(2);
-    // Reconnect snapshot at the same revision preserves exact derived state.
-    viewState = applySessionSnapshot(viewState, afterReconnect);
+    // Stale lower seq and duplicate seq are rejected by the real monotonic guard.
+    const rejectedLower = applyLiveChannelEvent(firstEvent.nextSeq, ev11Stale);
+    expect(rejectedLower).toEqual({ accepted: false, nextSeq: 12, event: null });
+    const rejectedDup = applyLiveChannelEvent(firstEvent.nextSeq, ev12);
+    expect(rejectedDup).toEqual({ accepted: false, nextSeq: 12, event: null });
+
+    const nextEvent = applyLiveChannelEvent(rejectedLower.nextSeq, ev13);
+    expect(nextEvent).toEqual({ accepted: true, nextSeq: 13, event: ev13 });
+
+    const initialSnap = applyLiveSessionSnapshot(null, beforeDrop);
+    expect(initialSnap).toEqual({ accepted: true, nextRev: 7, snapshot: beforeDrop });
+    let activeView = initialSnap.snapshot!;
+    let highWaterRev = initialSnap.nextRev;
+
     const summaryBefore = summarizeSessionParallelism({
-      workers: beforeDrop.workers,
-      tasks: beforeDrop.shared_tasks,
+      workers: activeView.workers,
+      tasks: activeView.shared_tasks,
       goal,
       nowMs,
     });
-    const summaryAfter = summarizeSessionParallelism({
-      workers: viewState.view!.workers,
-      tasks: viewState.view!.shared_tasks,
+
+    // Out-of-order lower revision and duplicate revision are rejected so stale timing_omitted state cannot regress the UI.
+    for (const candidate of [staleSnapshot, duplicateSnapshot]) {
+      const guarded = applyLiveSessionSnapshot(highWaterRev, candidate);
+      expect(guarded).toEqual({ accepted: false, nextRev: 7, snapshot: null });
+      if (guarded.accepted && guarded.snapshot) activeView = guarded.snapshot;
+      highWaterRev = guarded.nextRev;
+    }
+
+    const summaryAfterRejected = summarizeSessionParallelism({
+      workers: activeView.workers,
+      tasks: activeView.shared_tasks,
       goal,
       nowMs,
     });
-    expect(summaryAfter).toEqual(summaryBefore);
+    expect(summaryAfterRejected).toEqual(summaryBefore);
+
     // Newer revision advances the high-water mark cleanly.
-    viewState = applySessionSnapshot(viewState, nextSnapshot);
-    expect(viewState.lastRevision).toBe(8);
+    const advanced = applyLiveSessionSnapshot(highWaterRev, nextSnapshot);
+    expect(advanced).toEqual({ accepted: true, nextRev: 8, snapshot: nextSnapshot });
   });
 });
