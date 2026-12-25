@@ -11,6 +11,7 @@ use orbyn_contracts::{
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
+use super::library::{name_key, refused};
 use crate::error::{CoreError, Result};
 use crate::threads::{has_active_run, notify};
 use crate::util::{new_id, now};
@@ -66,20 +67,6 @@ pub struct CrewApply<'a> {
     pub profile: &'a ProfileRow,
     pub grants: Vec<ProfileGrant>,
     pub applied: Value,
-}
-
-fn refused(status: u16, code: &'static str, message: &str, detail: Value) -> CoreError {
-    CoreError::Refused {
-        status,
-        code,
-        message: message.to_owned(),
-        detail,
-    }
-}
-
-/// The key a name is unique by: trimmed and lowercased.
-pub fn name_key(name: &str) -> String {
-    name.trim().to_lowercase()
 }
 
 fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProfileRow> {
