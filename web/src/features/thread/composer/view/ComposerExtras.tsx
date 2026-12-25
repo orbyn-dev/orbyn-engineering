@@ -374,22 +374,41 @@ export const FORCE_STOP_AFTER_MS = 3000;
 
 /** A Stop the engine has not finished, and the way out once it stops answering. */
 export function StopNotice({ threadId, runId }: { threadId: string; runId: string }) {
-  const [late, setLate] = useState(false);
-  const [forcing, setForcing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const scopeKey = `${threadId}\0${runId}`;
+  const [lateScope, setLateScope] = useState<string | null>(null);
+  const [forceState, setForceState] = useState<{ scope: string; forcing: boolean; error: string | null } | null>(null);
+  const activeScopeRef = useRef(scopeKey);
+  const mountedRef = useRef(true);
+  activeScopeRef.current = scopeKey;
   useEffect(() => {
-    const timer = setTimeout(() => setLate(true), FORCE_STOP_AFTER_MS);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    const timer = setTimeout(() => setLateScope(scopeKey), FORCE_STOP_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [runId]);
+  }, [scopeKey]);
+  const late = lateScope === scopeKey;
+  const forcing = forceState?.scope === scopeKey ? forceState.forcing : false;
+  const error = forceState?.scope === scopeKey ? forceState.error : null;
   if (!late) return null;
   const force = () => {
-    setForcing(true);
-    setError(null);
+    const requestedScope = scopeKey;
+    setForceState({ scope: requestedScope, forcing: true, error: null });
     api.forceStop(threadId).then(
-      () => void useWorkspace.getState().refreshThread(threadId),
+      () => {
+        if (!mountedRef.current || activeScopeRef.current !== requestedScope) return;
+        void useWorkspace.getState().refreshThread(threadId);
+      },
       (failure: unknown) => {
-        setError(`Couldn't force stop. ${toFailure(failure).message}`);
-        setForcing(false);
+        if (!mountedRef.current || activeScopeRef.current !== requestedScope) return;
+        setForceState({
+          scope: requestedScope,
+          forcing: false,
+          error: `Couldn't force stop. ${toFailure(failure).message}`,
+        });
       },
     );
   };

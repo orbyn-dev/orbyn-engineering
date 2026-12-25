@@ -70,10 +70,14 @@ const queuedMessage = (over: Partial<DirectBotMessage> = {}): DirectBotMessage =
   ...over,
 });
 
+const isDirectBotMessage = (value: unknown): value is DirectBotMessage =>
+  typeof value === "object" && value !== null && "id" in value && typeof (value as { id?: unknown }).id === "string";
+
 const syncStored = async (response: Response): Promise<Response> => {
+  if (!response.ok) return response;
   try {
-    const parsed = (await response.clone().json()) as { message?: DirectBotMessage };
-    if (parsed.message) {
+    const parsed = (await response.clone().json()) as { message?: unknown };
+    if (isDirectBotMessage(parsed.message)) {
       const stored = parsed.message;
       serverMessages = [...serverMessages.filter((entry) => entry.id !== stored.id), stored];
     }
@@ -146,14 +150,16 @@ beforeEach(() => {
       posts.push({ body });
       const response = await postHandler(body);
       // The service stores the durable record before answering; the next GET sees it.
-      try {
-        const parsed = (await response.clone().json()) as { message?: DirectBotMessage };
-        if (parsed.message) {
-          const stored = parsed.message;
-          serverMessages = [...serverMessages.filter((entry) => entry.client_message_id !== stored.client_message_id), stored];
+      if (response.ok) {
+        try {
+          const parsed = (await response.clone().json()) as { message?: unknown };
+          if (isDirectBotMessage(parsed.message)) {
+            const stored = parsed.message;
+            serverMessages = [...serverMessages.filter((entry) => entry.client_message_id !== stored.client_message_id), stored];
+          }
+        } catch {
+          // Error bodies carry no record.
         }
-      } catch {
-        // Error bodies carry no record.
       }
       return response;
     }

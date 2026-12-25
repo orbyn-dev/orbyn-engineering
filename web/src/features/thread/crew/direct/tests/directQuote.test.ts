@@ -22,6 +22,7 @@ import {
   quoteChipHeader,
   quoteReplyToBot,
   quoteUnavailableMessage,
+  settleDirectSend,
 } from "../directQuote";
 
 const parent: Thread = {
@@ -207,5 +208,17 @@ describe("addressed quote into a chosen bot's direct draft", () => {
     expect(getDirectDraft(draftKey)).toBe("kept draft");
     requestDirectComposerFocus("lead", "U2");
     expect(directFocusKey("lead", "U2")).toBe("lead|focus|U2");
+  });
+
+  it("settleDirectSend clears an unquoted draft with leading or trailing whitespace while keeping newer edits", () => {
+    const draftKey = "p1|lead|direct|U2|w2|a2";
+    const quoteKey = directQuoteKey({ projectId: "p1", parentThreadId: "lead", recipient: "direct", botId: "U2" });
+    setDirectDraft(draftKey, "  Run the tests  \n");
+    settleDirectSend(draftKey, quoteKey, "Run the tests");
+    expect(getDirectDraft(draftKey)).toBe("");
+
+    setDirectDraft(draftKey, "  Run the tests and lint  ");
+    settleDirectSend(draftKey, quoteKey, "Run the tests");
+    expect(getDirectDraft(draftKey)).toBe("  Run the tests and lint  ");
   });
 });

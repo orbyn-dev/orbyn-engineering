@@ -110,10 +110,10 @@ export function quoteReplyToBot(input: QuoteReplyInput): QuoteReplyResult {
 export function settleDirectSend(draftKey: string, quoteKey: string, sent: string): void {
   const currentDraft = getDirectDraft(draftKey);
   const currentQuote = getDirectQuote(quoteKey);
-  if (directPromptWithQuote(currentDraft, currentQuote) === sent) {
+  if (directPromptWithQuote(currentDraft.trim(), currentQuote) === sent) {
     if (currentDraft) setDirectDraft(draftKey, "");
     if (currentQuote) setDirectQuote(quoteKey, null);
-  } else if (!currentQuote && currentDraft === sent) {
+  } else if (!currentQuote && currentDraft.trim() === sent) {
     setDirectDraft(draftKey, "");
   }
 }
