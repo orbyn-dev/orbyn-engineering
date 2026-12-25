@@ -177,7 +177,7 @@ export function Transcript({
   const crewPreview = useCrewFlag();
   const relation = thread?.lifecycle?.relation ?? null;
   const chiefThread = Boolean(crewPreview && thread && thread.imported_at === undefined && !thread.scratch && !thread.project_removed && relation !== "crew" && relation !== "subagent" && relation !== "side");
-  const lastTranscriptMessage = items.length > 0 ? [...items].reverse().find((item) => item.kind === "message") : undefined;
+  const lastTranscriptMessage = items.findLast((item) => item.kind === "message");
   const completionToken = [active ? "active" : "idle", activeRunId ?? "", stream?.status ?? "", thread?.active_run?.state ?? "", thread?.lifecycle?.settled_at ?? "", crewRefreshToken ?? "", lastTranscriptMessage?.key ?? "", lastTranscriptMessage?.done === true ? "done" : "pending"].join("|");
   const completionRead = useThreadSessionView(chiefThread ? threadId : "", completionToken);
   const delegatedWork = chiefThread && completionRead.view && completionRead.view.environment?.trusted !== false ? delegatedWorkOf(completionRead.view) : null;

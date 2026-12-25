@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { highlight, type Token } from "../../content";
 import { CommentPeek, type PeekComment } from "./CommentPeek";
-import { indentOf, lineCount, piecesOf, positionOf } from "./editorModel";
+import { indentOf, piecesOf, positionOf } from "./editorModel";
 import { rememberTabScroll, tabScrollOf } from "../../../product/state/fileTabMoves";
 
 /** Past this many lines the colour is off, so typing stays quick. */
@@ -160,12 +160,14 @@ export const CodeEditor = forwardRef<
     paddingTop: DEFAULT_TOP,
     charWidth: DEFAULT_CHAR,
   });
+  const [height, setHeight] = useState(800);
   const metricsRef = useRef(metrics);
   metricsRef.current = metrics;
   useLayoutEffect(() => {
     const element = area.current;
     if (!element) return;
     const sync = () => {
+      setHeight(element.clientHeight || 800);
       const next = measureMetrics(element);
       setMetrics((current) =>
         current.lineHeight === next.lineHeight &&
@@ -329,7 +331,13 @@ export const CodeEditor = forwardRef<
     return out;
   }, [matches, offsets]);
   const row = positionOf(text, cursor).line;
-  const total = lineCount(text);
+  // The textarea owns the full value, selection and scroll geometry. Only
+  // window its painted copy and gutter, retaining document-relative offsets.
+  const total = lines.length;
+  const first = total <= 250 ? 0 : Math.max(0, Math.min(total - 1, Math.floor(scroll.top / lineHeight)) - 12);
+  const end = total <= 250 ? total : Math.min(total, Math.ceil((scroll.top + height) / lineHeight) + 12);
+  const visible = lines.slice(first, end);
+  const shift = first * lineHeight - scroll.top;
 
   return (
     <div
@@ -352,9 +360,9 @@ export const CodeEditor = forwardRef<
         onMouseLeave={() => setHover(null)}
       >
         <pre className="ed-gut" aria-hidden>
-          <span style={{ transform: `translateY(${-scroll.top}px)` }}>{lines.map((_, at) => at + 1).join("\n")}</span>
+          <span style={{ transform: `translateY(${shift}px)` }}>{visible.map((_, at) => first + at + 1).join("\n")}</span>
         </pre>
-        {commentedLines.map((line) => (
+        {commentedLines.filter((line) => line > first && line <= end).map((line) => (
           <button
             key={line}
             type="button"
@@ -392,8 +400,9 @@ export const CodeEditor = forwardRef<
         ) : null}
         <div className="ed-cur" aria-hidden style={{ transform: `translateY(${topOffset + (row - 1) * lineHeight - scroll.top}px)` }} />
         <pre className="ed-hl" aria-hidden>
-          <span style={{ transform: `translate(${-scroll.left}px, ${-scroll.top}px)` }}>
-            {lines.map((line, at) => {
+          <span style={{ transform: `translate(${-scroll.left}px, ${shift}px)` }}>
+            {visible.map((line, index) => {
+              const at = first + index;
               const from = offsets[at] ?? 0;
               const own = byLine.get(at) ?? [];
               const colours = coloured ? tokens?.[at] : undefined;

@@ -1,5 +1,5 @@
 import { AppWindow, Code2, Copy, Download, ExternalLink, Paperclip } from "lucide-react";
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import { openThreadFileInBrowser, readThreadFile, saveThreadFile } from "../api";
 import type { FileContent } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
@@ -72,14 +72,15 @@ function FileBody({
   // What the draft started from: its text and the revision it will be saved against. A newer read of the file replaces a clean
   // draft with what it holds; a draft with edits keeps its own text and revision, so saving it still meets a change made since.
   const [base, setBase] = useState({ content: file.content, revision: file.revision });
-  const [seen, setSeen] = useState({ content: file.content, revision: file.revision });
-  if (seen.content !== file.content || seen.revision !== file.revision) {
-    setSeen({ content: file.content, revision: file.revision });
+  const seen = useRef({ content: file.content, revision: file.revision });
+  useLayoutEffect(() => {
+    if (seen.current.content === file.content && seen.current.revision === file.revision) return;
+    seen.current = { content: file.content, revision: file.revision };
     if (text === base.content) {
       setText(file.content);
-      setBase({ content: file.content, revision: file.revision });
+      setBase(seen.current);
     }
-  }
+  }, [file.content, file.revision, text, base.content]);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const modified = text !== base.content;
