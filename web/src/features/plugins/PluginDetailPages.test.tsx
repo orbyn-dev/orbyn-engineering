@@ -60,7 +60,7 @@ describe("Plugin detail pages", () => {
 
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
     await waitForOverviewSettled();
-    expect(screen.getByText(/decoupled from Computer Use/i)).toBeVisible();
+    expect(screen.queryByText(/decoupled from Computer Use/i)).toBeNull();
     expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Speech engine" }));

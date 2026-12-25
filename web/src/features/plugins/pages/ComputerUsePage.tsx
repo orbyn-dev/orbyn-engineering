@@ -240,13 +240,6 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
         ) : undefined
       }
     >
-      <div className="plugins-banner" role="status">
-        <span>
-          Computer Use is Off by default and strictly decoupled from Streaming Voice — turning
-          Computer Use off never disables voice capture.
-        </span>
-      </div>
-
       <BotsComputerCard
         desktopSupported={isDesktop}
         enabled={config.enabled && config.mode !== "off"}

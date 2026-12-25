@@ -255,13 +255,6 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         void togglePlugin("streaming_voice", next);
       }}
     >
-      <div className="plugins-banner" role="status">
-        <span>
-          Streaming Voice is off by default and decoupled from Computer Use (Beta) — enabling or
-          disabling one never changes the other.
-        </span>
-      </div>
-
       {storeError ? (
         <div className="plugins-banner plugins-banner-err" role="alert">
           <span>{storeError.message}</span>

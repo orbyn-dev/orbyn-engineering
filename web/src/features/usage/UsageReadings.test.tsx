@@ -170,7 +170,7 @@ it("tokens overview shows measured tokens, cache hit and an unreported cache wri
 
   // Switching tabs opens the Cost reading and keeps the tabs in step.
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
 });
 
 it("cost reading separates estimated, reported and unpriced requests and shows provenance", async () => {
@@ -205,7 +205,7 @@ it("cost reading separates estimated, reported and unpriced requests and shows p
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
 
   expect(card("Estimated")).toHaveTextContent("$0.0022");
   expect(card("Reported")).toHaveTextContent("$0.0020");
@@ -280,7 +280,7 @@ it("unknown splits stay Unknown rather than zero and unpriced is not free", asyn
   expect(screen.getByText(/1,000 tokens have an unknown split/)).toBeVisible();
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(card("Unpriced")).toHaveTextContent("1,200 tokens");
   await userEvent.click(screen.getByText("Request breakdown"));
   const unknown = screen.getByRole("row", { name: /req-unknown/ });
@@ -322,7 +322,7 @@ it("cost reading pages older requests and shows a currency that is not combined"
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(card("Estimated")).toHaveTextContent("€3.00");
   await userEvent.click(screen.getByText("Request breakdown"));
   expect(screen.getByText("Showing newest 1 of 2 requests.")).toBeVisible();
@@ -354,7 +354,7 @@ it("account billing keeps a provider statement separate or says not connected", 
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   const billingTable = screen.getByRole("table", { name: "Billing sources" });
   expect(within(billingTable).getByRole("row", { name: /Grok Build \(Cursor\) account statement/ })).toHaveTextContent("$5.00");
   expect(within(billingTable).getByRole("row", { name: /Local measured requests/ })).toHaveTextContent("$0.0020");
@@ -372,7 +372,7 @@ it("account billing says not connected when no provider statement exists", async
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   const billingTable = screen.getByRole("table", { name: "Billing sources" });
   expect(within(billingTable).getByRole("row", { name: /Account statement/ })).toHaveTextContent("Not connected");
   expect(await within(billingTable).findByRole("row", { name: /Organization reporting.*Not connected/ })).toBeVisible();
@@ -389,11 +389,11 @@ it("limits stays quota only and the four readings change the page title", async 
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Limits" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Limits" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(await screen.findByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuetext", "85% used");
   expect(screen.queryByRole("heading", { name: "Measured tokens" })).toBeNull();
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(screen.queryByRole("meter")).toBeNull();
 });
 
@@ -445,7 +445,7 @@ it("session usage separates context occupancy from cumulative usage and never ad
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Sessions" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
 
   const chiefRow = await screen.findByRole("row", { name: /Chief of Staff/ });
   expect(within(chiefRow).getByText("Chief thread")).toBeVisible();
@@ -578,7 +578,7 @@ it("U1 to U3 rendered numbers: measured tokens, cache hit and an unknown split s
   expect(screen.getByText(/1,000 tokens have an unknown split/)).toBeVisible();
   // U3's request row keeps its split Unknown, never zero on the Cost reading.
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   await userEvent.click(screen.getByText("Request breakdown"));
   const unknown = await screen.findByRole("row", { name: /req-u3/ });
   expect(unknown).toHaveTextContent("Input Unknown");

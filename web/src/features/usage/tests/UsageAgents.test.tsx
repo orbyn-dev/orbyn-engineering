@@ -226,7 +226,7 @@ it("renders the By agent section inside Tokens only and fetches the selected pro
   expect(server.agentCalls.at(-1)).toEqual({ days: 30, engine: undefined, signal: expect.any(AbortSignal) });
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "By agent" })).toBeNull();
 
   await userEvent.click(screen.getByRole("tab", { name: "Tokens" }));

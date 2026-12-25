@@ -40,21 +40,13 @@ const PREFS_KEY = USAGE_PREFS_KEY;
 /** Set once a usage report has loaded, so only the first visit says the history is being read. */
 const SEEN_KEY = "orbyn.usage.seen.v1";
 
-const TABS: { id: UsageMetric; label: string; title: string }[] = [
-  { id: "tokens", label: "Tokens", title: "Usage" },
-  { id: "cost", label: "Cost", title: "Usage · Cost" },
-  { id: "limits", label: "Limits", title: "Usage · Limits" },
-  { id: "billing", label: "Account billing", title: "Usage · Account billing" },
-  { id: "session", label: "Sessions", title: "Usage · Sessions" },
+const TABS: { id: UsageMetric; label: string }[] = [
+  { id: "tokens", label: "Tokens" },
+  { id: "cost", label: "Cost" },
+  { id: "limits", label: "Limits" },
+  { id: "billing", label: "Account billing" },
+  { id: "session", label: "Sessions" },
 ];
-
-const TITLES: Record<UsageMetric, string> = {
-  tokens: "Usage",
-  cost: "Usage · Cost",
-  limits: "Usage · Limits",
-  billing: "Usage · Account billing",
-  session: "Usage · Sessions",
-};
 
 /** What agents used, by day, provider and model, and the limits that matter most. */
 export function UsagePage() {
@@ -207,7 +199,7 @@ export function UsagePage() {
         }
       >
         <h1 tabIndex={-1} data-page-title>
-          {TITLES[metric] ?? "Usage"}
+          Usage
         </h1>
       </PageBar>
       <div
