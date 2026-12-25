@@ -1,5 +1,7 @@
 use super::*;
 
+mod warm_context;
+
 impl RunManager {
     #[allow(
         clippy::too_many_arguments,
@@ -194,9 +196,6 @@ impl RunManager {
     }
 
     async fn try_warm_next(self: &Arc<Self>, thread_id: &str, after_run: String) -> Result<()> {
-        // K8-a: prewarming deliberately assembles no context and records no context.injection.
-        // Scope hints are resolved and recorded at the adopting run's actual start (turn/start.rs),
-        // so a warm process never pins an older instruction scope than the turn that uses it.
         // Off unless asked for: Claude runs SessionStart hooks and starts MCP servers
         // as soon as it launches, so a process never adopted would run them for nothing.
         let wanted =
@@ -222,13 +221,6 @@ impl RunManager {
             return Ok(());
         }
         let root = self.workspace.root()?;
-        let library = if Path::new(&thread.cwd) == root {
-            root.clone()
-        } else {
-            self.skills
-                .overlay_library()
-                .map_or_else(|| root.clone(), |(root, _)| root)
-        };
         let checkout = if Path::new(&thread.cwd) == root {
             root.clone()
         } else {
@@ -245,6 +237,16 @@ impl RunManager {
             &descriptor.capabilities.skill_delivery,
             thread.skill_profile.as_deref(),
         )?;
+        let (library, context) = self
+            .warm_context(
+                &thread,
+                &root,
+                &checkout,
+                &route,
+                warm_start.1,
+                driver.family() == "claude",
+            )
+            .await?;
         let saved = lifecycle.map_or(PermissionMode::Supervised, |l| l.permission_mode);
         let mode = crate::agents::permission_modes::effective(
             &descriptor.capabilities.permission_modes,
@@ -288,7 +290,7 @@ impl RunManager {
             checkout,
             prompt: String::new(),
             user_prompt: String::new(),
-            context: String::new(),
+            context,
             kind: RunKind::Turn,
             mode: driver_mode,
             model: chosen.model,
