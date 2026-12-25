@@ -423,3 +423,31 @@ async fn answered_view_fails_closed_when_crew_key_needles_store_errors() {
     let lead_view = d.w.core.answered_view("q", &answer, false);
     assert!(lead_view["answer"].is_object(), "{lead_view}");
 }
+
+/// Regression: `crew_ask` to `"lead"` must read `crew_key_needles` before inserting into
+/// `self.crew.bus.waiting`, so a store error does not leak `message.id` in `waiting`.
+#[tokio::test]
+async fn crew_ask_to_lead_does_not_leak_waiting_when_key_needles_fail() {
+    let d = duo().await;
+    let db_path = d.w.core.config.data_dir.join("orbyn.sqlite3");
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP TABLE crew_answer_keys")
+        .unwrap();
+
+    let (_, error) = d
+        .call(
+            &d.ta,
+            "crew_ask",
+            json!({ "to": "lead", "body": "status?", "wait_seconds": 0 }),
+        )
+        .await;
+    assert!(
+        error,
+        "expected error when crew_answer_keys table is missing"
+    );
+    assert!(
+        d.w.core.crew.bus.waiting.lock().unwrap().is_empty(),
+        "message id must not leak into crew.bus.waiting on crew_key_needles error"
+    );
+}
