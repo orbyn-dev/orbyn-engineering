@@ -263,7 +263,10 @@ async fn local_hybrid_arbitrates_coalesce_steer_queue_and_edge_cases_without_err
     wait_notice(&mut rx, VoiceTurnNoticeKind::Steered).await;
     wait_for("steer rx", || !steers.lock().unwrap().is_empty()).await;
     wait_idle(&core).await;
-    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    wait_for("steered router task finished", || {
+        !core.voice.inner.live.hybrid_cancel.is_turn_task_running()
+    })
+    .await;
     assert_eq!(tts.spoken_texts().len(), spoken_before);
     assert!(core.live_talker_status().unwrap().error.is_none());
     while let Ok(ev) = rx.try_recv() {

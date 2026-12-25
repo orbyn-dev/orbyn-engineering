@@ -246,3 +246,14 @@ impl LocalHybridRouter {
         }
     }
 }
+
+#[cfg(test)]
+impl super::LocalHybridCancel {
+    pub(super) fn is_turn_task_running(&self) -> bool {
+        self.lock()
+            .active
+            .as_ref()
+            .and_then(|(_, h)| h.as_ref())
+            .is_some_and(|h| !h.is_finished())
+    }
+}
