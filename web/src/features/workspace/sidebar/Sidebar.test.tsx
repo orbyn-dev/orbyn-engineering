@@ -94,12 +94,12 @@ it("shell-project-controls: Projects get filter and add buttons, a chosen-icon o
   const emptyItem = plannerHead.nextElementSibling as HTMLElement;
   expect(emptyItem).toHaveClass("folder-empty");
   expect(emptyItem).toHaveTextContent("No threads");
-  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "260");
+  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "224");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemin", "180");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemax", "420");
 });
 
-it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 260 px", () => {
+it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 224 px", () => {
   const { container } = render(
     <div className="shell" style={{ "--sidebar-w": `${DEFAULT_SIDEBAR_WIDTH}px` } as CSSProperties}>
       <SidebarRail />
@@ -110,7 +110,7 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   rail.setPointerCapture = vi.fn();
 
   expect(rail).not.toHaveAttribute("data-dragging");
-  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 260 });
+  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 224 });
   expect(rail.setPointerCapture).toHaveBeenCalledExactlyOnceWith(1);
   expect(rail).toHaveAttribute("data-dragging", "true");
 
@@ -129,18 +129,18 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   expect(rail).toHaveAttribute("aria-valuenow", "272");
 
   fireEvent.dblClick(rail);
-  expect(useUi.getState().sidebarWidth).toBe(260);
-  expect(rail).toHaveAttribute("aria-valuenow", "260");
+  expect(useUi.getState().sidebarWidth).toBe(224);
+  expect(rail).toHaveAttribute("aria-valuenow", "224");
 });
 
-it("keeps an explicit 260px sidebar width on Windows and resets to the Windows default on double-click", () => {
+it("keeps an explicit 224px sidebar width on Windows and resets to the Windows default on double-click", () => {
   document.documentElement.dataset.windowFrame = "windows";
   render(<SidebarRail />);
   const rail = screen.getByRole("separator", { name: "Resize sidebar" });
   expect(rail).toHaveAttribute("aria-valuenow", String(DEFAULT_SIDEBAR_WIDTH));
 
-  act(() => useUi.getState().setSidebarWidth(276));
-  expect(rail).toHaveAttribute("aria-valuenow", "276");
+  act(() => useUi.getState().setSidebarWidth(240));
+  expect(rail).toHaveAttribute("aria-valuenow", "240");
   fireEvent.keyDown(rail, { key: "ArrowLeft" });
   expect(useUi.getState().sidebarWidth).toBe(DEFAULT_SIDEBAR_WIDTH);
   expect(useUi.getState().sidebarWidthCustom).toBe(true);
@@ -458,7 +458,8 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   const link = screen.getByRole("link", { name: /Keep explicit notification choices/ });
   expect(link).toHaveClass("teammate-row");
   expect(link.querySelector(".thread-row-title")).toHaveTextContent("Keep explicit notification choices");
-  expect(link.querySelector(".thread-row-name")).toHaveTextContent("Builder · Building");
+  expect(link.querySelector(".thread-row-name")).toBeNull();
+  expect(link).toHaveAttribute("title", expect.stringContaining("Builder · Building"));
   expect(link.querySelector(".row-rest time")).not.toBeNull();
   const face = link.querySelector(".sb-bot-face .bf-root");
   expect(face).toHaveAttribute("data-role", "chief_of_staff");
@@ -547,4 +548,22 @@ it("exposes project grouping, project order, thread order, and wrap long titles 
   const threadOrderMenu = screen.getByRole("menu", { name: "Thread order" });
   fireEvent.click(within(threadOrderMenu).getByRole("menuitemradio", { name: "Created" }));
   expect(useUi.getState().threadSort).toBe("created_at");
+});
+
+it("disambiguates colliding thread titles within the same folder without suppressing sr-only status or repeating idle age", async () => {
+  const first = { ...thread("dup-a", "Fix login redirect", "frame-sb-p1"), updated_at: "2026-11-02T10:12:00Z" };
+  const second = { ...thread("dup-b", "Fix login redirect", "frame-sb-p1"), updated_at: "2026-11-02T10:05:00Z", last_run_state: "failed" as const };
+  useWorkspace.setState({
+    threadIds: { "frame-sb-p1": { data: [first.id, second.id], error: null, loading: false }, "frame-sb-p2": { data: [], error: null, loading: false } },
+    threads: { [first.id]: first, [second.id]: second },
+  });
+  render(<Sidebar route={{ name: "home" }} />);
+  await flushMicrotasks();
+  const dupLinks = screen.getAllByRole("link", { name: /^Fix login redirect/ });
+  expect(dupLinks).toHaveLength(2);
+  expect(dupLinks[0]).not.toHaveAttribute("aria-label");
+  expect(dupLinks[0]?.querySelector(".row-age")).toBeNull();
+  expect(dupLinks[1]?.querySelector(".status-dot.tone-danger")).not.toBeNull();
+  expect(dupLinks[1]?.querySelector(".sr-only")).toHaveTextContent("Failed");
+  expect(dupLinks[0]?.querySelector(".thread-row-disambig")?.textContent).not.toBe(dupLinks[1]?.querySelector(".thread-row-disambig")?.textContent);
 });
