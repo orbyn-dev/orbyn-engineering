@@ -299,8 +299,6 @@ export function Viewer({
         <FileBytes threadId={threadId} path={path} size={file.data.size} as="hex" repoId={repoId} />
       ) : large ? (
         <LargeFile threadId={threadId} path={path} file={file.data} repoId={repoId} onOpened={(next) => setOpened({ key: readKey, whole: next })} />
-      ) : file.data.truncated ? (
-        <FileBytes threadId={threadId} path={path} size={file.data.size} as="text" repoId={repoId} />
       ) : viewingCode ? (
         <ReadOnlyCodeView
           path={path}
