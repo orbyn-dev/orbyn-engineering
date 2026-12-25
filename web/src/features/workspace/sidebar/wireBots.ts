@@ -2,14 +2,12 @@ import type { BotFaceShape } from "../../../generated/BotFaceShape";
 import type { BotSessionState } from "../../../generated/BotSessionState";
 import type { CrewBotRole } from "../../../generated/CrewBotRole";
 import type { DelegatedBotSummary as WireDelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
-import {
-  DEFAULT_BOT_STATUS_LABEL,
-  isBotFaceStyle,
-  resolveBotFaceState,
-  type BotFaceStyle,
-  type BotRole,
-  type BotShape,
-  type BotState,
+import type {
+  BotFaceStyle,
+  BotRole,
+  BotShape,
+  BotState,
+  BotStatusInput,
 } from "../../crew";
 
 export interface DelegatedBotSummary {
@@ -73,30 +71,77 @@ const WIRE_SESSION_STATE_MAP: Record<BotSessionState, { state: BotState; muted: 
 export const mapWireBotSessionState = (state: BotSessionState): { state: BotState; muted: boolean } | null =>
   WIRE_SESSION_STATE_MAP[state] ?? null;
 
+const FALLBACK_LABELS: Record<BotState, string> = {
+  idle: "Idle",
+  thinking: "Thinking",
+  working: "Working",
+  compacting: "Compacting",
+  waiting: "Waiting",
+  failed: "Failed",
+};
+
+const WAITING_LABEL_RE = /\bwaiting(?:\s+on|\s+for)?\s+(?:approval|you|input|permission)\b/i;
+const FAILED_LABEL_RE = /^(?:failed|error)\b/i;
+const FALLBACK_FACE_STYLE_SET: ReadonlySet<string> = new Set([
+  "mochi",
+  "baby_boss",
+  "peek_a_boo",
+  "cap_baby",
+  "coffee_hoodie",
+  "doodle",
+  "pixel",
+  "ahoge",
+]);
+
+function fallbackIsBotFaceStyle(value: unknown): value is BotFaceStyle {
+  return typeof value === "string" && FALLBACK_FACE_STYLE_SET.has(value);
+}
+
+function fallbackResolveState(wire: BotStatusInput | BotSessionState): BotState {
+  if (typeof wire === "string") return WIRE_SESSION_STATE_MAP[wire]?.state ?? "idle";
+  if (wire.state === "paused") return "waiting";
+  if (wire.state === "dormant" || wire.state === "retired") {
+    const label = wire.status_label?.trim() ?? "";
+    if (label.length > 0) return FAILED_LABEL_RE.test(label) ? "failed" : "idle";
+    return wire.last_error?.trim() ? "failed" : "idle";
+  }
+  const label = wire.status_label?.trim() ?? "";
+  if (label.length > 0 && WAITING_LABEL_RE.test(label)) return "waiting";
+  return WIRE_SESSION_STATE_MAP[wire.state]?.state ?? "idle";
+}
+
 export function mapWireDelegatedBot(
   parentThreadId: string,
   wire: WireDelegatedBotSummary,
+  crew?: {
+    resolveBotFaceState(bot: BotStatusInput | BotSessionState): BotState;
+    isBotFaceStyle(value: unknown): value is BotFaceStyle;
+    DEFAULT_BOT_STATUS_LABEL: Record<BotState, string>;
+  } | null,
 ): DelegatedBotSummary | null {
   const mapped = mapWireBotSessionState(wire.state);
   if (!mapped) return null;
   const role = mapWireBotRole(wire.role);
   const name = wire.bot_name.trim() || role;
-  const effectiveState = resolveBotFaceState(wire);
+  const effectiveState = crew ? crew.resolveBotFaceState(wire) : fallbackResolveState(wire);
   const trimmedLabel = wire.status_label.trim();
+  const labels = crew?.DEFAULT_BOT_STATUS_LABEL ?? FALLBACK_LABELS;
   const statusLabel =
     trimmedLabel
     || (wire.state === "queued"
       ? "Queued"
       : effectiveState === "failed"
         ? "Failed"
-        : DEFAULT_BOT_STATUS_LABEL[effectiveState]);
+        : labels[effectiveState]);
   const workerThreadId = wire.worker_thread_id?.trim();
   const summary: DelegatedBotSummary = {
     id: wire.bot_id,
     parentThreadId,
     threadId: wire.thread_id || null,
     role,
-    faceStyle: isBotFaceStyle(wire.face_style) ? wire.face_style : "mochi",
+    faceStyle: (crew ? crew.isBotFaceStyle(wire.face_style) : fallbackIsBotFaceStyle(wire.face_style))
+      ? wire.face_style
+      : "mochi",
     name,
     state: effectiveState,
     statusLabel,

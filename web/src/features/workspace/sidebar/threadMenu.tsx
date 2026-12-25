@@ -34,6 +34,7 @@ import { Dialog } from "../../../ui/Dialog";
 import type { MenuItem } from "../../../ui/Menu";
 import { copyText } from "../../../product/ui/copyText";
 import { exportThreadTranscript } from "../../../product/state/transcriptExport";
+import { ensureTranscriptHost, hasTranscriptHostLoader, isTranscriptHostLoaded } from "../crewShell";
 import {
   archiveThreads,
   copyReference,
@@ -184,7 +185,19 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
         { label: "Thread ID", icon: icon(Hash), onSelect: () => void copyText(thread.id, "Copied thread ID") },
       ],
     },
-    { label: "Export transcript", icon: icon(Download), onSelect: () => exportThreadTranscript(thread) },
+    {
+      label: "Export transcript",
+      icon: icon(Download),
+      onSelect: () => {
+        if (!hasTranscriptHostLoader() || isTranscriptHostLoaded()) {
+          exportThreadTranscript(thread);
+          return;
+        }
+        void ensureTranscriptHost().then((loaded) => {
+          if (loaded) exportThreadTranscript(thread);
+        });
+      },
+    },
     ...(thread.scratch
       ? []
       : [
