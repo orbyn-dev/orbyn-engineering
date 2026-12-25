@@ -9,6 +9,7 @@ use super::facts::{
     FileState, bot_name, observed_paths, verification_labels, workspace_file, workspace_root,
 };
 use crate::app::Core;
+use crate::error::Result;
 use crate::store::{CrewDeliverable, DELIVERABLES_LIMIT};
 
 /// Every presented deliverable for this parent conversation, oldest selection first, capped.
@@ -16,14 +17,14 @@ pub(crate) fn deliverable_rows(
     core: &Core,
     thread: &Thread,
     goal: Option<&CrewGoal>,
-) -> Vec<SessionDeliverable> {
+) -> Result<Vec<SessionDeliverable>> {
     let stored = core.store.crew_deliverables(&thread.id).unwrap_or_default();
-    let mut rows: Vec<SessionDeliverable> = stored
+    let mut rows = stored
         .iter()
         .map(|row| derive_one(core, thread, goal, row))
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     rows.truncate(DELIVERABLES_LIMIT);
-    rows
+    Ok(rows)
 }
 
 /// Derives the public row for one stored selection.
@@ -32,7 +33,7 @@ pub(crate) fn derive_one(
     thread: &Thread,
     goal: Option<&CrewGoal>,
     row: &CrewDeliverable,
-) -> SessionDeliverable {
+) -> Result<SessionDeliverable> {
     let root = workspace_root(thread);
     let data_dir = Some(core.config.data_dir.as_path());
     let mut moved_to: Option<String> = None;
@@ -57,7 +58,7 @@ pub(crate) fn derive_one(
         FileState::Absent | FileState::Unavailable => {
             // The presented path is gone: a matching digest at another observed path of the same
             // task means the file moved. Only stored observed paths are searched, never text.
-            for candidate in observed_paths(core, &row.task_id) {
+            for candidate in observed_paths(core, &row.task_id)? {
                 if candidate == row.path {
                     continue;
                 }
@@ -76,7 +77,7 @@ pub(crate) fn derive_one(
             }
         }
     };
-    SessionDeliverable {
+    Ok(SessionDeliverable {
         path: row.path.clone(),
         task_id: row.task_id.clone(),
         attempt_id: row.attempt_id.clone(),
@@ -93,5 +94,5 @@ pub(crate) fn derive_one(
         selected_by: row.selected_by.clone(),
         selected_at: row.selected_at.clone(),
         last_seen_at: matches!(state, "missing" | "moved").then(|| row.selected_at.clone()),
-    }
+    })
 }

@@ -55,15 +55,15 @@ impl Core {
         self.store.run_chief_comms_mode(run_id).ok().flatten() == Some(ChiefCommsMode::ToolOnly)
     }
 
-    pub(crate) fn has_pending_goal_or_ci_work(&self, thread_id: &str) -> bool {
-        if let Ok(Some(g)) = self.store.crew_goal(thread_id)
+    pub(crate) fn has_pending_goal_or_ci_work(&self, thread_id: &str) -> Result<bool> {
+        if let Some(g) = self.store.crew_goal(thread_id)?
             && g.state == "active"
             && (super::super::goals::delivery_wait::pending(&g).is_some()
                 || g.attempts.iter().any(|a| {
                     a.superseded_at.is_none() && matches!(a.state.as_str(), "queued" | "running")
                 }))
         {
-            return true;
+            return Ok(true);
         }
         let has_ci = self
             .crew
@@ -72,12 +72,12 @@ impl Core {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .goal_ci_rechecks
             .contains_key(thread_id);
-        let has_task = self.store.crew_tasks_led_by(thread_id).is_ok_and(|tasks| {
-            tasks
-                .iter()
-                .any(|t| !crate::crew::lifecycle::is_final(&t.state) && t.state != "needs_person")
-        });
-        has_ci || has_task
+        let has_task = self
+            .store
+            .crew_tasks_led_by(thread_id)?
+            .iter()
+            .any(|t| !crate::crew::lifecycle::is_final(&t.state) && t.state != "needs_person");
+        Ok(has_ci || has_task)
     }
 
     /// Runs pre-close 5-case settlement for a `Completed` `ToolOnly` Chief run while active in SQLite,
@@ -117,7 +117,7 @@ impl Core {
         let s = &self.store;
         if active_workers > 0
             || pending_wake_batches > 0
-            || self.has_pending_goal_or_ci_work(&scope.thread_id)
+            || self.has_pending_goal_or_ci_work(&scope.thread_id)?
             || s.has_queued_crew_note(&scope.thread_id)?
         {
             let mut delegated_bots: Vec<String> =
@@ -248,5 +248,48 @@ impl Core {
         self.store
             .append_run_events_with_audit(&scope.run_id, &audit, &events)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::CoreConfig;
+    use crate::error::CoreError;
+    use crate::testing::TempDir;
+
+    fn drop_tables(core: &Core, tables: &[&str]) {
+        for table in tables {
+            core.store
+                .reader()
+                .execute_batch(&format!("DROP TABLE {table}"))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn pending_chief_work_propagates_store_errors() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        drop_tables(&core, &["crew_goals"]);
+        assert!(matches!(
+            core.has_pending_goal_or_ci_work("thread"),
+            Err(CoreError::Store(_))
+        ));
+    }
+
+    #[test]
+    fn pending_chief_work_surfaces_task_list_store_errors() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        drop_tables(&core, &["crew_tasks"]);
+        assert!(matches!(
+            core.has_pending_goal_or_ci_work("thread"),
+            Err(CoreError::Store(_))
+        ));
     }
 }

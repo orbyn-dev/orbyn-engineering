@@ -108,16 +108,16 @@ impl Core {
         tracker: TrackerKind,
         scope: &str,
         explicit: Option<&str>,
-    ) -> Option<String> {
+    ) -> Result<Option<String>> {
         if let Some(id) = explicit.map(str::trim).filter(|id| !id.is_empty()) {
-            return Some(id.to_owned());
+            return Ok(Some(id.to_owned()));
         }
-        let projects = self.store.list_projects().ok()?;
+        let projects = self.store.list_projects()?;
         let connection = self
             .store
-            .tracker_connections()
-            .ok()
-            .and_then(|list| list.into_iter().find(|c| c.tracker == tracker))
+            .tracker_connections()?
+            .into_iter()
+            .find(|c| c.tracker == tracker)
             .unwrap_or(TrackerConnection {
                 tracker,
                 host: None,
@@ -129,7 +129,7 @@ impl Core {
             if project.scratch {
                 continue;
             }
-            let binding = self.store.project_issue_tracker(&project.id).ok().flatten();
+            let binding = self.store.project_issue_tracker(&project.id)?;
             if let Some(binding) = &binding
                 && tracker_of(&binding.tracker) == Some(tracker)
             {
@@ -152,11 +152,11 @@ impl Core {
                 remote_matches.push(project.id);
             }
         }
-        match bound_matches.len() {
+        Ok(match bound_matches.len() {
             1 => bound_matches.into_iter().next(),
             0 if remote_matches.len() == 1 => remote_matches.into_iter().next(),
             _ => None,
-        }
+        })
     }
 
     pub(in crate::issues) async fn create_issue_body(&self, input: &CreateIssue) -> Result<String> {
@@ -174,11 +174,50 @@ impl Core {
         }
         let project_id = self
             .resolve_issue_project_id(input.tracker, &input.scope, input.project_id.as_deref())
-            .await;
+            .await?;
         if self.orbyn_coauthor_attribution_enabled(project_id.as_deref()) {
             body = crate::source_control::attribution::append_body_attribution(&body);
         }
         super::validate::checked_body(&body, "The issue body")?;
         Ok(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::CoreConfig;
+    use crate::testing::TempDir;
+
+    #[tokio::test]
+    async fn project_resolution_surfaces_store_errors_instead_of_falling_back_to_global_settings() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        core.store
+            .reader()
+            .execute_batch("DROP TABLE projects")
+            .unwrap();
+        let result = core
+            .resolve_issue_project_id(TrackerKind::Github, "owner/repo", None)
+            .await;
+        assert!(matches!(result, Err(CoreError::Store(_))));
+    }
+
+    #[tokio::test]
+    async fn project_resolution_surfaces_tracker_store_errors() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        core.store
+            .reader()
+            .execute_batch("DROP TABLE issue_trackers")
+            .unwrap();
+        let result = core
+            .resolve_issue_project_id(TrackerKind::Github, "owner/repo", None)
+            .await;
+        assert!(matches!(result, Err(CoreError::Store(_))));
     }
 }

@@ -444,7 +444,7 @@ impl Core {
             delegated_work: Some(delegated_work),
             context: latest_context(selected_events),
             questions: question_outline(self, thread_id, &threads_to_read, &task_workers),
-            deliverables: deliverable_rows(self, &thread, goal.as_ref()),
+            deliverables: deliverable_rows(self, &thread, goal.as_ref())?,
             environment: environment(&project, &thread, goal.as_ref(), engine_status.as_ref()),
             workers,
             shared_tasks,

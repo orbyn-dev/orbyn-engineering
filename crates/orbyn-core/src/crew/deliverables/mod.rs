@@ -91,8 +91,8 @@ impl Core {
         let goal = self.store.crew_goal(thread_id).ok().flatten();
         let path = validate_deliverable_path(&request.path)?;
         let producing = producing_facts(self, &thread, goal.as_ref(), &request.task_id)?;
-        let observed = observed_paths(self, &producing.task_id);
-        let scope = write_scope_patterns(self, &producing.task_id);
+        let observed = observed_paths(self, &producing.task_id)?;
+        let scope = write_scope_patterns(self, &producing.task_id)?;
         let eligible = observed.iter().any(|observed| observed == &path)
             || scope.iter().any(|pattern| paths_overlap(pattern, &path));
         if !eligible {
@@ -126,6 +126,6 @@ impl Core {
             size,
             selected_by,
         })?;
-        Ok(derive_one(self, &thread, goal.as_ref(), &row))
+        derive_one(self, &thread, goal.as_ref(), &row)
     }
 }

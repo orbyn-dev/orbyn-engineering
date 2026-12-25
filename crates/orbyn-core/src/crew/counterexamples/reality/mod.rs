@@ -386,7 +386,7 @@ impl Core {
             spend_cents: 0,
             comparison_digest: comparison.digest.clone(),
         };
-        let binding_digest = reality_binding_digest(&identity);
+        let binding_digest = reality_binding_digest(&identity)?;
         let at = now();
         let binding = RealityComparisonBinding {
             identity,

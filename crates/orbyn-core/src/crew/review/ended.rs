@@ -10,7 +10,25 @@ use orbyn_contracts::CrewToken;
 use crate::app::Core;
 use crate::crew::channel_runner::wake_observation::WakeEdge;
 use crate::crew::guard::refuse_secret;
-use crate::store::CrewReview;
+use crate::error::Result;
+use crate::store::{CrewReview, Store};
+
+fn another_fix_is_running(store: &Store, subject_id: &str, fix_task: &str) -> Result<bool> {
+    for other in store.crew_fixes_of(subject_id)? {
+        if other.fix_task_id == fix_task {
+            continue;
+        }
+        if store.crew_task(&other.fix_task_id)?.is_some_and(|task| {
+            !matches!(
+                task.state.as_str(),
+                "passed" | "stopped" | "cancelled" | "needs_person"
+            )
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 impl Core {
     /// Queues a short notice for the lead of the crew `task_id` belongs to, as data.
@@ -180,22 +198,15 @@ impl Core {
         };
         // Lanes read the shared checkout: while another fix of this work is still running its writes would fail their
         // read-only checks. The last fix to pass runs them.
-        if let Ok(fixes) = self.store.crew_fixes_of(subject_id) {
-            for other in fixes.iter().filter(|f| f.fix_task_id != fix_task) {
-                let running = self
-                    .store
-                    .crew_task(&other.fix_task_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|t| {
-                        !matches!(
-                            t.state.as_str(),
-                            "passed" | "stopped" | "cancelled" | "needs_person"
-                        )
-                    });
-                if running {
-                    return;
-                }
+        match another_fix_is_running(&self.store, subject_id, fix_task) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "could not check for another running fix; no rerun started"
+                );
+                return;
             }
         }
         let Ok(commit) = self
@@ -276,5 +287,29 @@ impl Core {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::CoreConfig;
+    use crate::error::CoreError;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn active_fix_guard_surfaces_store_errors_instead_of_skipping_the_guard() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        core.store
+            .reader()
+            .execute_batch("DROP TABLE crew_fixes")
+            .unwrap();
+        assert!(matches!(
+            another_fix_is_running(&core.store, "subject", "fix"),
+            Err(CoreError::Store(_))
+        ));
     }
 }
