@@ -302,21 +302,18 @@ pub(super) async fn open_session(
     })
 }
 
-/// Initializes and opens a session, returning its id and the agent's whole reply.
+/// Initializes and opens a throwaway session with no MCP servers, returning its id and replies.
 pub(super) async fn open_raw(
     rpc: &RpcClient,
     cwd: &Path,
-    mcp_url: Option<&str>,
-    run_dir: &Path,
     slot: &SignInSlot,
 ) -> std::result::Result<(String, Value, Value), StartFailure> {
     let init = initialize(rpc).await?;
     slot.record(&init);
-    let servers = mcp_servers(&init, mcp_url, run_dir);
     let session = rpc
         .call_detailed(
             "session/new",
-            json!({ "cwd": cwd, "mcpServers": servers }),
+            json!({ "cwd": cwd, "mcpServers": [] }),
             CALL_TIMEOUT,
         )
         .await
@@ -397,10 +394,6 @@ async fn initialize(rpc: &RpcClient) -> std::result::Result<Value, StartFailure>
     }
 }
 
-pub(super) fn mcp_servers(init: &Value, url: Option<&str>, run_dir: &Path) -> Value {
-    mcp_servers_for("", init, url, run_dir)
-}
-
 pub(super) fn mcp_servers_for(
     family: &str,
     init: &Value,
@@ -414,16 +407,6 @@ pub(super) fn mcp_servers_for(
         run_dir,
         crate::agents::acp_mcp_bridge::bridge_program,
     )
-}
-
-#[cfg(test)]
-pub(super) fn servers_for(
-    init: &Value,
-    url: Option<&str>,
-    run_dir: &Path,
-    bridge: impl FnOnce() -> Option<std::path::PathBuf>,
-) -> Value {
-    servers_for_family("", init, url, run_dir, bridge)
 }
 
 /// HTTP when the agent says it supports it (or Antigravity, which accepts unadvertised HTTP).

@@ -10,12 +10,12 @@ use super::super::permissions::stop_outcome;
 use super::super::sessions::{accept_version, initialize_params, v2_enabled_for};
 use super::super::sign_in::SignInSlot;
 use super::super::{
-    AcpDriver, EngineOutcome, MCP_SERVER_NAME, RunSpec, permission_action, servers_for_family,
+    EngineOutcome, MCP_SERVER_NAME, RunSpec, permission_action, servers_for_family,
 };
 use super::{
     ErrorKind, FAMILY, STRIPPED_ENV_VARS, advertises_auto_mode, attach_security_warning,
     classify_rpc_error, extract_security_warning, host_wire_mode, offered_permission_modes,
-    parse_version, resolve_wire_mode, resolved_env, session_meta, spawn_confined,
+    parse_version, resolve_wire_mode, resolved_env, session_meta, spawn_confined_with_secret,
 };
 use crate::agents::driver::pipes::EngineProcess;
 use crate::agents::driver::{RunKind, host::HostAcpAgent};
@@ -143,7 +143,7 @@ async fn handshake_replay_sends_eager_mcp_and_default_wire_mode() {
         stdin,
         stdout,
         ..
-    } = spawn_confined(&node, &args, dir.path(), &[], None).unwrap();
+    } = spawn_confined_with_secret(&node, &args, dir.path(), &[], None, None).unwrap();
     let (rpc, mut inbound) = RpcClient::start(stdin, stdout, true);
 
     let mut spec = sample_spec(&dir, PermissionMode::FullAccess);
@@ -242,8 +242,6 @@ fn wire_mode_never_sends_yolo_and_dynamic_auto_requires_advertisement() {
             .iter()
             .any(|(k, v)| k == "AGY_CLI_DISABLE_AUTO_UPDATE" && v == "true")
     );
-    let dir = TempDir::new();
-    let _spec = sample_spec(&dir, PermissionMode::FullAccess);
     assert_eq!(
         host_wire_mode(Some("yolo"), PermissionMode::FullAccess),
         "default"
@@ -253,7 +251,6 @@ fn wire_mode_never_sends_yolo_and_dynamic_auto_requires_advertisement() {
         "default"
     );
     assert_eq!(host_wire_mode(None, PermissionMode::Auto), "auto");
-    let _driver = AcpDriver::known(engine, known);
 }
 
 #[tokio::test]
@@ -317,7 +314,15 @@ async fn env_hygiene_strips_all_18_vars_case_insensitively_and_reapplies_custom(
         child: _child,
         mut stdout,
         ..
-    } = spawn_confined(&node, &args, dir.path(), &[("CUSTOM_KEY", "ok")], None).unwrap();
+    } = spawn_confined_with_secret(
+        &node,
+        &args,
+        dir.path(),
+        &[("CUSTOM_KEY", "ok")],
+        None,
+        None,
+    )
+    .unwrap();
     let mut buf = String::new();
     tokio::io::AsyncReadExt::read_to_string(&mut stdout, &mut buf)
         .await
