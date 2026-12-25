@@ -53,8 +53,18 @@ describe("one repository on the history read", () => {
     show();
     await screen.findByText("71%");
     const bars = screen.getAllByRole("img", { name: /Merges per week/ });
-    expect(bars.length).toBeGreaterThanOrEqual(3);
+    // One bar chart in Autonomy tile and one in Revert rate tile (no duplicate "Over time" Autonomy chart).
+    expect(bars).toHaveLength(2);
+    expect(screen.queryByRole("heading", { name: /Over time/ })).toBeNull();
     expect(bars[0]).toHaveAttribute("aria-label", expect.stringContaining("week 1: 3 merges, 2 needed nothing from you"));
+  });
+
+  it("hides the inner ProjectMenu and repo-local Needs you tile when embedded", async () => {
+    show({ hideProjectMenu: true, hideNeedsYou: true });
+    await screen.findByText("71%");
+    expect(screen.queryByRole("button", { name: /Project:/ })).toBeNull();
+    expect(document.querySelector('[data-tile="Needs you"]')).toBeNull();
+    expect(document.querySelector('[data-tile="Working"]')).not.toBeNull();
   });
 
   it("shows engine and area rows that add up, with a rate only from 10 merges", async () => {

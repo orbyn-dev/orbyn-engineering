@@ -23,12 +23,16 @@ export function LiveDashboard({
   wanted,
   wantedDays,
   compact,
+  hideProjectMenu = false,
+  hideNeedsYou = true,
   onChoice,
   onResolved,
 }: {
   wanted?: string;
   wantedDays?: Period;
   compact?: boolean;
+  hideProjectMenu?: boolean;
+  hideNeedsYou?: boolean;
   onChoice?: (project: string, days: Period) => void;
   onResolved?: (project: string, days: Period) => void;
 }) {
@@ -56,6 +60,8 @@ export function LiveDashboard({
         key={repos.map((entry) => entry.id).join(",")}
         projects={repos}
         compact={compact}
+        hideProjectMenu={hideProjectMenu}
+        hideNeedsYou={hideNeedsYou}
         wanted={wanted}
         wantedDays={wantedDays}
         onChoice={onChoice ?? (compact ? undefined : (next, period) => redirect({ name: "crew", tab: "review", view: "dashboard", repo: next, days: period }))}
