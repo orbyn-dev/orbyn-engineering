@@ -21,19 +21,7 @@ impl Core {
         let thread = self
             .store
             .update_thread_if_mode(id, patch, actor, expected)?;
-        if patch.permission_mode.is_some() {
-            self.sync_channel_bot_permission_modes(id, &thread, actor);
-        }
-        if patch.settled == Some(true) || patch.archived == Some(true) {
-            self.terminals.close(id);
-            self.previews.close_thread(id);
-        }
-        if patch.archived == Some(true) {
-            self.retire_crew_channel_thread(id, &thread.project_id);
-        }
-        if patch.settled == Some(true) {
-            self.run_hook_scripts(id, |script| script.run_on_settle);
-        }
+        self.after_thread_update(id, patch, actor, &thread);
         Ok(thread)
     }
 }
