@@ -41,8 +41,12 @@ const INTERACTIVE =
 function useDragStrip(layer: React.RefObject<HTMLDivElement | null>, enabled: boolean, keepHot = false) {
   useEffect(() => {
     if (!enabled) {
-      if (keepHot) layer.current?.setAttribute("data-hot", "");
-      else layer.current?.removeAttribute("data-hot");
+      const node = layer.current;
+      if (node) {
+        if (keepHot) node.setAttribute("data-hot", "");
+        else node.removeAttribute("data-hot");
+        if (node.title !== "") node.title = "";
+      }
       return;
     }
     const clearHot = (node: HTMLDivElement) => {
