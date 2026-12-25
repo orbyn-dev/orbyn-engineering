@@ -270,7 +270,7 @@
     "web/src/features/crew/home/crewHome.css": 1375,
     "web/src/features/crew/home/crewProfileStore.test.ts": 1065,
     "web/src/features/crew/lessons/card.test.tsx": 766,
-    "web/src/features/crew/settings/CrewSettingsPage.test.tsx": 731,
+    "web/src/features/crew/settings/CrewSettingsPage.test.tsx": 727,
     "web/src/features/issues/IssueDetail.test.tsx": 861,
     "web/src/features/issues/IssueEdit.test.tsx": 676,
     "web/src/features/library/LibraryPanel.test.tsx": 616,

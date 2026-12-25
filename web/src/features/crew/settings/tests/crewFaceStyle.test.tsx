@@ -122,11 +122,13 @@ describe("Crew bot face style persistence & pickers", () => {
     const scopeBar = screen.getByRole("region", { name: "Settings scope" });
     await user.click(within(scopeBar).getByRole("button", { name: "Applying settings for" }));
     await user.click(screen.getByRole("option", { name: "orbyn-app" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
 
     const trigger = screen.getByRole("button", { name: /Change face style for Builder/ });
     await user.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "Face style for Builder" });
     await user.click(within(dialog).getByRole("radio", { name: "Cap Baby" }));
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
 
     await waitFor(() => {
       const proj = useCrewProfiles.getState().projects["p-app"];

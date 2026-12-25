@@ -73,15 +73,19 @@ describe("Chief communication settings and codec round-trip", () => {
 
     await user.click(screen.getByRole("button", { name: "Applying settings for" }));
     await user.click(screen.getByRole("option", { name: "Atlas" }));
-    expect(screen.getByText("Atlas · Comms only · Inherited (Comms only)")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
+    expect(screen.getByText(/Inherited \(Comms only\)/)).toBeVisible();
 
-    await user.click(commsTabs().getByRole("tab", { name: "Standard" }));
-    expect(screen.getByText("Atlas · Standard · Project override")).toBeVisible();
+    const projectComms = () => within(screen.getByRole("radiogroup", { name: "Chief communication" }));
+    await user.click(projectComms().getByRole("radio", { name: "Standard" }));
     await user.click(screen.getByRole("switch", { name: "Enable Builder" }));
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
+    await screen.findByText("Atlas · Saved");
     await waitFor(() => expect(mock.crewChannel.handle("GET", "/api/crew/projects/p-atlas/profile")?.body).toMatchObject({ chief_comms_mode: "standard" }));
 
     await user.click(screen.getByRole("button", { name: "Inherit (Comms only)" }));
-    expect(screen.getByText("Atlas · Comms only · Inherited (Comms only)")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
+    await screen.findByText("Atlas · Saved");
     await act(async () => {
       expect((await useCrewProfiles.getState().hydrateProject("p-atlas")).chiefCommsMode).toBeNull();
     });
