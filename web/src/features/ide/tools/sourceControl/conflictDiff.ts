@@ -1,3 +1,5 @@
+import { utf8Prefix, utf8Size } from "./utf8";
+
 /**
  * Bounded, never-freeze side-by-side line diff engine for save-conflict resolution (IDE-051).
  * Even for 32–64 MB drafts, slicing happens BEFORE splitting lines so the UI thread stays responsive.
@@ -50,10 +52,17 @@ export function formatByteSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
-function clampDisplay(line: string): string {
-  return line.length > MAX_LINE_DISPLAY_CHARS
-    ? `${line.slice(0, MAX_LINE_DISPLAY_CHARS)}… (+${(line.length - MAX_LINE_DISPLAY_CHARS).toLocaleString("en-US")} chars)`
-    : line;
+function displayLine(line: string) {
+  if (line.length <= MAX_LINE_DISPLAY_CHARS) return { prefix: line, text: line };
+  // Iterate code points so the clamp and the omitted count agree for non-BMP text.
+  let count = 0;
+  let end = 0;
+  for (const char of line) {
+    if (++count <= MAX_LINE_DISPLAY_CHARS) end += char.length;
+  }
+  const prefix = line.slice(0, end);
+  const omitted = count - MAX_LINE_DISPLAY_CHARS;
+  return { prefix, text: omitted > 0 ? `${prefix}… (+${omitted.toLocaleString("en-US")} chars)` : line };
 }
 
 function detectEol(sample: string): EolStyle {
@@ -73,12 +82,13 @@ function detectEol(sample: string): EolStyle {
 
 function takeBoundedLines(
   text: string,
+  bytes: number,
   maxBytes: number,
   maxLines: number,
 ): { rawLines: string[]; slice: string; truncated: boolean } {
   if (!text) return { rawLines: [], slice: "", truncated: false };
-  const byteTruncated = text.length > maxBytes;
-  let slice = byteTruncated ? text.slice(0, maxBytes) : text;
+  const byteTruncated = bytes > maxBytes;
+  let slice = byteTruncated ? utf8Prefix(text, maxBytes) : text;
   if (byteTruncated) {
     const lastNewline = slice.lastIndexOf("\n");
     if (lastNewline > 0) slice = slice.slice(0, lastNewline);
@@ -186,11 +196,11 @@ export function computeConflictDiff(
 ): ConflictDiffResult {
   const maxBytes = options?.maxBytes ?? CONFLICT_PREVIEW_BYTES;
   const maxLines = options?.maxLines ?? CONFLICT_PREVIEW_LINES;
-  const draftBytes = draft.length;
-  const diskBytes = disk.length;
+  const draftBytes = utf8Size(draft);
+  const diskBytes = utf8Size(disk);
 
-  const left = takeBoundedLines(draft, maxBytes, maxLines);
-  const right = takeBoundedLines(disk, maxBytes, maxLines);
+  const left = takeBoundedLines(draft, draftBytes, maxBytes, maxLines);
+  const right = takeBoundedLines(disk, diskBytes, maxBytes, maxLines);
   const truncated = left.truncated || right.truncated;
   const canExpand =
     truncated && (maxBytes < CONFLICT_MAX_EXPANDED_BYTES || maxLines < CONFLICT_MAX_EXPANDED_LINES);
@@ -213,7 +223,7 @@ export function computeConflictDiff(
 
   const rows: ConflictRow[] = [];
   for (let i = 0; i < prefix; i += 1) {
-    const shown = clampDisplay(a[i]!);
+    const shown = displayLine(a[i]!).text;
     rows.push({
       kind: "equal",
       draftLineNo: i + 1,
@@ -237,17 +247,15 @@ export function computeConflictDiff(
       const kIdx = pendingAdd[idx];
       if (dIdx !== undefined && kIdx !== undefined) {
         modifiedLines += 1;
-        const rawDraft = a[dIdx]!;
-        const rawDisk = b[kIdx]!;
-        const differsBeyondClamp =
-          (rawDraft.length > MAX_LINE_DISPLAY_CHARS || rawDisk.length > MAX_LINE_DISPLAY_CHARS)
-          && rawDraft.slice(0, MAX_LINE_DISPLAY_CHARS) === rawDisk.slice(0, MAX_LINE_DISPLAY_CHARS);
+        const draftLine = displayLine(a[dIdx]!);
+        const diskLine = displayLine(b[kIdx]!);
+        const differsBeyondClamp = draftLine.prefix === diskLine.prefix;
         rows.push({
           kind: "modified",
           draftLineNo: dIdx + 1,
-          draftText: clampDisplay(rawDraft),
+          draftText: draftLine.text,
           diskLineNo: kIdx + 1,
-          diskText: clampDisplay(rawDisk),
+          diskText: diskLine.text,
           ...(differsBeyondClamp ? { differsBeyondClamp: true } : {}),
         });
       } else if (dIdx !== undefined) {
@@ -255,7 +263,7 @@ export function computeConflictDiff(
         rows.push({
           kind: "removed",
           draftLineNo: dIdx + 1,
-          draftText: clampDisplay(a[dIdx]!),
+          draftText: displayLine(a[dIdx]!).text,
           diskLineNo: null,
           diskText: null,
         });
@@ -266,7 +274,7 @@ export function computeConflictDiff(
           draftLineNo: null,
           draftText: null,
           diskLineNo: kIdx + 1,
-          diskText: clampDisplay(b[kIdx]!),
+          diskText: displayLine(b[kIdx]!).text,
         });
       }
     }
@@ -277,7 +285,7 @@ export function computeConflictDiff(
   for (const op of midOps) {
     if (op.kind === "equal") {
       flushRun();
-      const shown = clampDisplay(a[op.draftIdx]!);
+      const shown = displayLine(a[op.draftIdx]!).text;
       rows.push({
         kind: "equal",
         draftLineNo: op.draftIdx + 1,
@@ -297,7 +305,7 @@ export function computeConflictDiff(
   for (let s = suffix; s > 0; s -= 1) {
     const dIdx = a.length - s;
     const kIdx = b.length - s;
-    const shown = clampDisplay(a[dIdx]!);
+    const shown = displayLine(a[dIdx]!).text;
     rows.push({
       kind: "equal",
       draftLineNo: dIdx + 1,
