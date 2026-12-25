@@ -260,7 +260,6 @@ impl reader::NeedsYouReader<'_> {
         let mut stopped = Vec::new();
         self.collect_task_needs_you(
             (scope, cancel),
-            &self.person,
             &mut scrubs,
             &mut seen,
             &mut items,
