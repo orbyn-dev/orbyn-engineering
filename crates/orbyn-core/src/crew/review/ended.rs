@@ -304,7 +304,7 @@ mod tests {
         config.engines.lookup_latest = false;
         let core = Core::open(config).unwrap();
         core.store
-            .reader()
+            .writer_for_test()
             .execute_batch("DROP TABLE crew_fixes")
             .unwrap();
         assert!(matches!(

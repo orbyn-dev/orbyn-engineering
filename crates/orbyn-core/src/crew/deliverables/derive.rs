@@ -18,7 +18,7 @@ pub(crate) fn deliverable_rows(
     thread: &Thread,
     goal: Option<&CrewGoal>,
 ) -> Result<Vec<SessionDeliverable>> {
-    let stored = core.store.crew_deliverables(&thread.id).unwrap_or_default();
+    let stored = core.store.crew_deliverables(&thread.id)?;
     let mut rows = stored
         .iter()
         .map(|row| derive_one(core, thread, goal, row))

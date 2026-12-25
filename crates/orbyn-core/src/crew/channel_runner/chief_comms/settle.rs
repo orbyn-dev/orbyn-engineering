@@ -261,7 +261,7 @@ mod tests {
     fn drop_tables(core: &Core, tables: &[&str]) {
         for table in tables {
             core.store
-                .reader()
+                .writer_for_test()
                 .execute_batch(&format!("DROP TABLE {table}"))
                 .unwrap();
         }

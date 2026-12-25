@@ -196,7 +196,7 @@ mod tests {
         config.engines.lookup_latest = false;
         let core = Core::open(config).unwrap();
         core.store
-            .reader()
+            .writer_for_test()
             .execute_batch("DROP TABLE projects")
             .unwrap();
         let result = core
@@ -212,7 +212,7 @@ mod tests {
         config.engines.lookup_latest = false;
         let core = Core::open(config).unwrap();
         core.store
-            .reader()
+            .writer_for_test()
             .execute_batch("DROP TABLE issue_trackers")
             .unwrap();
         let result = core

@@ -409,6 +409,62 @@ async fn deliverables_are_scoped_gated_by_evidence_and_flag_changed_missing_move
 }
 
 #[tokio::test]
+async fn deliverables_remain_readable_after_the_worker_thread_is_deleted() {
+    let w = lighthouse(arc(|_, _| Turn::Silent)).await;
+    save_profile(&w);
+    let (task, worker, run) = attempt_task(&w, "builder-step", "src/**");
+    let store = &w.core.store;
+    store
+        .present_crew_deliverable(crate::store::NewCrewDeliverable {
+            parent_thread_id: &w.lead,
+            task_id: &task,
+            attempt_id: &task,
+            path: "src/missing.ts",
+            producing_bot_id: "builder",
+            revision: HEAD,
+            digest: &crate::util::sha256_hex(ORIGINAL.as_bytes()),
+            size: ORIGINAL.len() as u64,
+            selected_by: "person",
+        })
+        .unwrap();
+    store
+        .finish_run(&run, orbyn_contracts::RunState::Completed, None)
+        .unwrap();
+    store.delete_thread(&worker, "person").unwrap();
+    assert_eq!(
+        store.crew_run(&task).unwrap().unwrap().worker_thread_id,
+        Some(worker)
+    );
+
+    let view = w.core.crew_thread_session(&w.lead).await.unwrap();
+    assert_eq!(view.deliverables.len(), 1);
+    assert_eq!(view.deliverables[0].state, "missing");
+}
+
+#[tokio::test]
+async fn deliverables_list_failure_does_not_return_an_empty_session() {
+    let w = lighthouse(arc(|_, _| Turn::Silent)).await;
+    save_profile(&w);
+    assert!(
+        w.core
+            .crew_thread_session(&w.lead)
+            .await
+            .unwrap()
+            .deliverables
+            .is_empty()
+    );
+    w.core
+        .store
+        .writer_for_test()
+        .execute_batch("DROP TABLE crew_deliverables")
+        .unwrap();
+    assert!(matches!(
+        w.core.crew_thread_session(&w.lead).await,
+        Err(CoreError::Store(_))
+    ));
+}
+
+#[tokio::test]
 async fn chief_presents_a_selected_final_file_through_crew_delegate() {
     let w = lighthouse(arc(|_, _| Turn::Silent)).await;
     save_profile(&w);
