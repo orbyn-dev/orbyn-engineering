@@ -339,7 +339,7 @@
     "web/src/features/panels/browser": 45,
     "web/src/features/panels/diff": 27,
     "web/src/features/panels/editor": 20,
-    "web/src/features/panels/files": 20,
+    "web/src/features/panels/files": 17,
     "web/src/features/panels/terminal": 30,
     "web/src/features/panels/terminal/attention": 21,
     "web/src/features/panels/terminal/blocks": 19,

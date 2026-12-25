@@ -1,15 +1,15 @@
 import { ChevronRight, Download, File, Folder } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
-import { ApiFailure } from "../api";
-import { toFailure, useAsync } from "../../../lib/useAsync";
-import { useUi } from "../../../product/state/ui";
-import { IconButton } from "../../../ui/controls";
-import { ErrorState, Loading } from "../../../product/ui/states";
-import { BytesFallback } from "../../../product/filePreview/FileMedia";
-import { rawUrl } from "../../../product/media/media";
-import { FilePreview, previewKind } from "./FilePreview";
-import { ZipError, buildZipTree, decodeEntryText, looksBinary, readEntryBytes, readZipArchive, type ZipEntry, type ZipReadResult, type ZipTreeNode } from "../../../product/filePreview/zipArchive";
-import { formatBytes } from "../../../lib/format";
+import { ApiFailure } from "../../api/client";
+import { toFailure, useAsync } from "../../lib/useAsync";
+import { useUi } from "../state/ui";
+import { IconButton } from "../../ui/controls";
+import { ErrorState, Loading } from "../ui/states";
+import { BytesFallback } from "./FileMedia";
+import { rawUrl } from "../media/media";
+import { FilePreview, previewKind, type FilePreviewRenderers } from "./FilePreview";
+import { ZipError, buildZipTree, decodeEntryText, looksBinary, readEntryBytes, readZipArchive, type ZipEntry, type ZipReadResult, type ZipTreeNode } from "./zipArchive";
+import { formatBytes } from "../../lib/format";
 
 /** Only the name decides, the way a path is typed elsewhere in the panel. */
 export function isZipPath(path: string): boolean {
@@ -98,7 +98,20 @@ function TreeRows({
  * A zip archive as a folder list, read from its own bytes. Entries are read on
  * demand, so a large archive costs one pass to list and one entry to open.
  */
-export function ZipViewer({ threadId, path, size, repoId }: { threadId: string; path: string; size?: number; /** Another repository of a multi-repository thread; absent is the thread's own checkout. */ repoId?: string }) {
+export function ZipViewer({
+  threadId,
+  path,
+  size,
+  repoId,
+  renderMarkdown,
+  renderMermaid,
+}: {
+  threadId: string;
+  path: string;
+  size?: number;
+  /** Another repository of a multi-repository thread; absent is the thread's own checkout. */
+  repoId?: string;
+} & FilePreviewRenderers) {
   const archive = useAsync(`zip:${threadId}:${path}${repoId === undefined ? "" : `:${repoId}`}`, (signal) => loadArchive(threadId, path, repoId, signal));
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const [view, setView] = useState<EntryView>({ status: "idle" });
@@ -229,7 +242,7 @@ export function ZipViewer({ threadId, path, size, repoId }: { threadId: string; 
                 </div>
               ) : null}
               {mode === "preview" && kind ? (
-                <FilePreview kind={kind} text={view.text} />
+                <FilePreview kind={kind} text={view.text} renderMarkdown={renderMarkdown} renderMermaid={renderMermaid} />
               ) : (
                 <pre tabIndex={0} className="file-source" aria-label={`Contents of ${view.entry.path}`}>
                   {view.text}
