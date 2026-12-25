@@ -165,7 +165,7 @@ impl CodexAuthDesk {
             .call_detailed("account/login/start", json!({ "type": typ }), CALL_TIMEOUT)
             .await
             .map_err(|e| map_login_error(req.method, &e.error))?;
-        let login_id = str_field(&reply, "loginId");
+        let login_id = super::text(&reply, "loginId");
         st.phase = CodexAuthPhase::Waiting;
         st.auth_url = Some(validate_http_url(reply.get(ukey).and_then(Value::as_str))?);
         if req.method == CodexAuthMethod::DeviceCode {
@@ -315,9 +315,6 @@ fn is_busy(phase: CodexAuthPhase) -> bool {
 fn unavail(msg: &str) -> CoreError {
     CoreError::EngineUnavailable(msg.into())
 }
-fn str_field(v: &Value, k: &str) -> Option<String> {
-    v.get(k).and_then(Value::as_str).map(str::to_owned)
-}
 
 fn apply_account(st: &mut CodexAuthStatus, live: Option<(Option<String>, Option<String>)>) {
     let Some((acc, plan)) = live else { return };
@@ -389,7 +386,7 @@ async fn watch_login(
                         let live = fetch_account(&s.rpc).await.ok();
                         break Some((CodexAuthPhase::Succeeded, live, None));
                     }
-                    let msg = str_field(&params, "error").unwrap_or_else(|| "Codex sign-in failed.".into());
+                    let msg = super::text(&params, "error").unwrap_or_else(|| "Codex sign-in failed.".into());
                     break Some((CodexAuthPhase::Failed, None, Some(msg)));
                 }
                 Some(_) => {}
@@ -465,7 +462,7 @@ async fn fetch_account(rpc: &RpcClient) -> Result<(Option<String>, Option<String
         return Ok((None, None));
     };
     Ok(match acc.get("type").and_then(Value::as_str) {
-        Some("chatgpt") => (str_field(acc, "email"), str_field(acc, "planType")),
+        Some("chatgpt") => (super::text(acc, "email"), super::text(acc, "planType")),
         Some("apiKey") => (Some("API key".into()), None),
         _ => (None, None),
     })

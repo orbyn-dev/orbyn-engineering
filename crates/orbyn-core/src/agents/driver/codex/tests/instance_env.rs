@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use crate::credentials::{InstanceSecrets, MemoryBackend};
 use orbyn_contracts::ProviderInstance;
 
-fn env_for(
+pub(in crate::agents::driver) fn env_for(
     secrets: &InstanceSecrets,
     instance: &ProviderInstance,
     endpoint: Option<&str>,
@@ -22,7 +22,7 @@ fn env_for(
     InstanceEnv { plain, secrets }
 }
 
-fn wait_for(path: &std::path::Path) -> String {
+pub(in crate::agents::driver) fn wait_for(path: &std::path::Path) -> String {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Ok(text) = std::fs::read_to_string(path)
@@ -32,7 +32,7 @@ fn wait_for(path: &std::path::Path) -> String {
         }
         assert!(
             Instant::now() < deadline,
-            "the fake Codex CLI never wrote its environment"
+            "the fake CLI never wrote its environment"
         );
         std::thread::yield_now();
     }
