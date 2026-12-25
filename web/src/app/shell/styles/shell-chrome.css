@@ -27,6 +27,9 @@
   margin: auto;
   padding: 24px 0;
 }
+.page-centered > .error-state {
+  text-align: left;
+}
 .page-narrow {
   max-width: 640px;
   margin: 0 auto;
@@ -94,34 +97,6 @@
   font-size: var(--text-small);
   white-space: normal;
 }
-.boot {
-  height: 100dvh;
-  overflow: auto;
-}
-.recovery-page {
-  display: flex;
-  flex-direction: column;
-  justify-content: safe center;
-  align-items: center;
-  gap: 18px;
-  width: min(100% - 40px, 475px);
-  min-height: 100%;
-  margin: auto;
-  padding: 24px 3px;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
-.recovery-page h1 {
-  margin: 0;
-  font-size: var(--text-page);
-}
-.recovery-page p {
-  margin: 0;
-  color: var(--color-muted);
-}
-.recovery-page > .btn {
-  border-radius: var(--radius-pill);
-}
 .standalone {
   display: flex;
   align-items: safe center;
@@ -141,13 +116,19 @@
   border-radius: var(--radius-xl);
   background: var(--color-raised);
 }
-.standalone-card h1 {
+.standalone-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.standalone-card > h1 {
   margin-top: 8px;
   font-size: var(--text-title);
   font-weight: 600;
   line-height: 1.25;
 }
-.standalone-card h1 + .standalone-lede {
+.standalone-card > h1 + .standalone-lede {
   margin-top: -8px;
 }
 .standalone-lede {

@@ -1,7 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { bridge } from "../api/bridge";
-import { clientPlatform, isMacPlatform } from "../lib/platform";
-import { attachBarDrag } from "./barDrag";
 import { closeWindow, isWindowMaximized, maximizeWindow, minimizeWindow, setMaximizeRect } from "./windowControlsApi";
 
 const GLYPH_PX = 13;
@@ -142,21 +139,5 @@ export function WindowControls() {
         <CloseGlyph />
       </button>
     </div>
-  );
-}
-
-/** The frameless desktop window needs to work before /api/info or /api/shell can answer. */
-export function BootWindowBar() {
-  const drag = useRef<HTMLDivElement>(null);
-  const platform = clientPlatform();
-  const windows = /win32|win64|windows/i.test(platform);
-  const active = typeof bridge()?.invoke === "function" && (windows || isMacPlatform(platform));
-  useEffect(() => active && drag.current ? attachBarDrag(drag.current) : undefined, [active]);
-  if (!active) return null;
-  return (
-    <header className="titlebar boot-bar" aria-label="Window bar" data-frame={windows ? "windows" : undefined}>
-      <div ref={drag} className="titlebar-drag" data-hot="" aria-hidden />
-      {windows ? <WindowControls /> : <span className="titlebar-lights" aria-hidden />}
-    </header>
   );
 }

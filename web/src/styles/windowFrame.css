@@ -65,15 +65,16 @@ html.window-translucent[data-window-frame="windows"] .shell[data-nav][data-ide-i
 }
 /* The reading layout's drawer starts below the page header. */
 :root[data-window-frame="windows"][data-workspace="reading"] .shell:is([data-layout="wide"], [data-layout="xwide"]) .context:not([data-maximized]) {
-  top: calc(var(--topbar-h) + 8px);
+  top: var(--topbar-h);
 }
-/* A service failure must not cover the frameless window's caption buttons. */
-.titlebar.boot-bar {
+.titlebar.boot-titlebar {
   --titlebar-h: 44px;
-  position: relative;
-}
-.boot-bar + :is(.boot, .standalone) {
-  height: calc(100dvh - 44px);
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  border-bottom: 0;
+  background: transparent;
 }
 /* The focus ring is drawn inside the buttons, so the window's edge never cuts it. */
 .titlebar[data-frame="windows"] .tbi:focus-visible,
@@ -129,6 +130,7 @@ html.window-translucent[data-window-frame="windows"] .shell[data-nav][data-ide-i
   .titlebar[data-frame="windows"] .window-controls {
     position: static;
     flex: none;
+    margin-left: auto;
   }
   .titlebar[data-frame="windows"] .window-control {
     width: 40px;

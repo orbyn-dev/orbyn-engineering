@@ -156,7 +156,7 @@ it("releases both surfaces when another address opens and mounts fresh ones on r
   view.rerender(inbox());
   await screen.findByRole("heading", { name: "Crew inbox" });
   view.rerender(<RouteView route={{ name: "not-found", path: "missing" }} needsProject={false} onScreen={onScreen} />);
-  expect(screen.getByText("Page not found")).toBeVisible();
+  expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
   expect(screen.queryByRole("heading", { name: "Thread t-one", hidden: true })).toBeNull();
   expect(screen.queryByRole("heading", { name: "Crew inbox", hidden: true })).toBeNull();
   expect(threadProbe).toMatchObject({ mounts: 1, active: 0, timers: 0, cleanups: 1, peak: 1 });

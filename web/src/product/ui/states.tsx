@@ -5,7 +5,7 @@ import { NETWORK_ERROR } from "../../api/client";
 import { routeHref, type Route } from "../state/route";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { useWaited } from "../../lib/motion";
-import { Button, LinkButton } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { Logo } from "./Logo";
 
 /** A static skeleton, drawn only if the wait outlasts 400 ms. The label is read at once. */
@@ -35,40 +35,20 @@ export function Splash({ label }: { label: string }) {
   );
 }
 
-/** Full-page recovery surfaces own the screen heading. Inline errors and empty lists do not. */
-function RecoveryPage({ title, children, alert }: { title: string; children: ReactNode; alert?: boolean }) {
-  return (
-    <div className="recovery-page" role={alert ? "alert" : undefined}>
-      <Logo size={48} />
-      <h1 tabIndex={-1} data-page-title>{title}</h1>
-      {children}
-    </div>
-  );
-}
-
-export function MissingPage({ project = false }: { project?: boolean }) {
-  return (
-    <RecoveryPage title={project ? "Project not found" : "Page not found"}>
-      <p>{project ? "It may have been removed." : "The project may have moved, or you may no longer have access."}</p>
-      <LinkButton tone="primary" href={routeHref({ name: "home" })}>
-        {project ? "Go to threads" : "Back to workspace"}
-      </LinkButton>
-    </RecoveryPage>
-  );
-}
-
 export function ErrorState({
   title,
   failure,
   onRetry,
   compact,
-  page,
+  heading = "strong",
+  hint,
 }: {
   title: string;
   failure: ApiFailure;
   onRetry?: () => void;
   compact?: boolean;
-  page?: boolean;
+  heading?: "h1" | "h2" | "strong";
+  hint?: string;
 }) {
   const code = (failure.code ?? "").trim();
   const showDetails =
@@ -76,43 +56,54 @@ export function ErrorState({
     code !== NETWORK_ERROR &&
     code !== "unknown" &&
     code !== "http_error";
-  const message = failure.code === NETWORK_ERROR ? "Check that the Orbyn service is running." : failure.message;
-  const details = showDetails ? (
-    <details>
-      <summary>Details</summary>
-      <code>{code}</code>
-    </details>
-  ) : null;
-  if (page) {
-    return (
-      <RecoveryPage title={title} alert>
-        <p>{message}</p>
-        {details}
-        {onRetry ? <Button tone="primary" onClick={onRetry}>Retry</Button> : null}
-      </RecoveryPage>
-    );
-  }
   return (
     <div className={compact ? "error-state error-compact" : "error-state"} role="alert">
       <AlertTriangle size={16} aria-hidden />
       <div className="error-text">
-        <strong>{title}</strong>
-        <span>{message}</span>
-        {details}
+        {heading === "h1" ? (
+          <h1 className="error-title" data-page-title tabIndex={-1}>{title}</h1>
+        ) : heading === "h2" ? (
+          <h2 className="error-title">{title}</h2>
+        ) : (
+          <strong>{title}</strong>
+        )}
+        <span>
+          {hint ?? (failure.code === NETWORK_ERROR ? "Check that the Orbyn service is running." : failure.message)}
+        </span>
+        {showDetails ? (
+          <details>
+            <summary>Details</summary>
+            <code>{code}</code>
+          </details>
+        ) : null}
       </div>
       {onRetry ? (
-        <Button small onClick={onRetry}>
+        <NativeButton size="sm" onClick={onRetry}>
           Retry
-        </Button>
+        </NativeButton>
       ) : null}
     </div>
   );
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+export function Empty({
+  title,
+  heading = "p",
+  children,
+}: {
+  title: string;
+  heading?: "h1" | "h2" | "p";
+  children?: ReactNode;
+}) {
   return (
     <div className="empty">
-      <p className="empty-title">{title}</p>
+      {heading === "h1" ? (
+        <h1 className="empty-title" data-page-title tabIndex={-1}>{title}</h1>
+      ) : heading === "h2" ? (
+        <h2 className="empty-title">{title}</h2>
+      ) : (
+        <p className="empty-title">{title}</p>
+      )}
       {children}
     </div>
   );

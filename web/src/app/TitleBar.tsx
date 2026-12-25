@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Minimize2, PanelLeft, Search } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
+import { bridge } from "../api/bridge";
 import { inDesktopApp, onShellChange, readShellStatus } from "../api/shell";
 // eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling AccountSection/SignUp into initial boot
 import { SyncTitleButton, useSignedInAccount } from "../features/account/SyncLine";
@@ -14,13 +15,14 @@ import { CodeTopBar } from "../features/ide/chrome/CodeTopBar";
 import { EnvironmentIdentity } from "../features/workspace/app-chrome/EnvironmentIdentity";
 // eslint-disable-next-line architecture/boundaries -- shell subpath avoids pulling the full workspace barrel into initial boot
 import { attentionRank } from "../features/workspace/sidebar/groups";
+import { clientPlatform, isMacClient } from "../lib/platform";
 import { useAsync } from "../lib/useAsync";
 import { commandShortcut, formatShortcut, useCommand } from "../product/shell/shortcuts";
 import { toggleSidebarDrawer } from "../product/shell/sidebarDrawer";
 import { useMediaQuery, type LayoutWidth } from "../lib/useLayout";
 import { useUi } from "../product/state/ui";
 import { useWaitingThreadIds } from "../product/state/waitingThreads";
-import { useWorkspace } from "../product/state/workspace";
+import { useVisibleProjects, useWorkspace } from "../product/state/workspace";
 import { useFocusView } from "../product/shell/focusView";
 import { goBack, goForward, useNavHistory } from "./navHistory";
 import { attachBarDrag } from "./barDrag";
@@ -97,10 +99,43 @@ export function useWindowFrame(): "lights" | "controls" | null {
       stop();
     };
   }, []);
-  if (!attached) return null;
-  if (info.data?.platform === "macos") return "lights";
-  if (info.data?.platform === "windows") return "controls";
+  const desktop = attached || typeof bridge()?.invoke === "function";
+  if (!desktop) return null;
+  const platform = info.data?.platform ?? (isMacClient() ? "macos" : /win/i.test(clientPlatform()) ? "windows" : undefined);
+  if (platform === "macos") return "lights";
+  if (platform === "windows") return "controls";
   return null;
+}
+
+/** Minimal 44px draggable window chrome during boot screens (loading, sign-in, offline). */
+export function BootWindowChrome() {
+  const frame = useWindowFrame();
+  const dragLayer = useRef<HTMLDivElement>(null);
+  useEffect(() => (frame && dragLayer.current ? attachBarDrag(dragLayer.current) : undefined), [frame]);
+  useEffect(() => {
+    if (!frame) return undefined;
+    const root = document.documentElement;
+    root.classList.add("window-translucent");
+    root.dataset.platform = frame === "lights" ? "macos" : "windows";
+    if (frame === "controls") root.dataset.windowFrame = "windows";
+    return () => {
+      root.classList.remove("window-translucent");
+      delete root.dataset.platform;
+      if (frame === "controls") delete root.dataset.windowFrame;
+    };
+  }, [frame]);
+  if (!frame) return null;
+  return (
+    <header
+      className="titlebar boot-titlebar"
+      aria-label="Window bar"
+      data-lights={frame === "lights" || undefined}
+      data-frame={frame === "controls" ? "windows" : undefined}
+    >
+      <div ref={dragLayer} className="titlebar-drag" data-hot="" aria-hidden />
+      {frame === "controls" ? <span className="titlebar-end"><WindowControls /></span> : null}
+    </header>
+  );
 }
 
 /** Threads waiting on the person: an approval, a question or a limit. */
@@ -120,8 +155,8 @@ function useWaitingCount(): number {
   );
 }
 
-/** The window’s navigation, workspace switch and page-level status. */
-export function TitleBar({ layout, navShown, drawerNav, code = false, settings = false, hideModeSwitch = false }: { layout: LayoutWidth; navShown: boolean; drawerNav?: boolean; code?: boolean; settings?: boolean; hideModeSwitch?: boolean }) {
+/** The window's top line: the brand, the page it is on and page-level status. */
+export function TitleBar({ layout, navShown, drawerNav, code = false, settings = false }: { layout: LayoutWidth; navShown: boolean; drawerNav?: boolean; code?: boolean; settings?: boolean }) {
   const phone = layout === "phone";
   const small = layout === "small";
   const useDrawer = drawerNav ?? (small || phone);
@@ -135,6 +170,8 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   const setPalette = useUi((state) => state.setPalette);
   const ledger = useUi((state) => state.workspaceLayout === "ledger");
   const waiting = useWaitingCount();
+  const projects = useVisibleProjects();
+  const showModeSwitch = !settings && (code || (projects !== null && projects.length > 0));
   const account = useSignedInAccount();
   // The person's keys, so a tooltip shows the chord a command really answers to.
   const keymap = useAsync("keybindings", (signal) => api.keybindings(signal), { keep: true });
@@ -274,7 +311,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
             {waiting} waiting on you
           </span>
         ) : null}
-        {!settings && (!hideModeSwitch || code) ? <IdeModeSwitch /> : null}
+        {showModeSwitch ? <IdeModeSwitch /> : null}
         {controls ? <WindowMenu code={code} /> : null}
         {controls ? <WindowControls /> : null}
       </span>

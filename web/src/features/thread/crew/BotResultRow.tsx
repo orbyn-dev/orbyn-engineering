@@ -7,7 +7,7 @@ import { botReviewNotice } from "../../../product/timeline/botResult";
 import type { BotResultItem } from "../../../product/timeline/types";
 import { Button } from "../../../ui/controls";
 import { Markdown } from "../../content";
-import { BotFace, resolveConfiguredBotAvatar, useBotSessionFocus, useCrewProfiles } from "../../crew";
+import { BotFace, canonicalBotIdMatches, resolveConfiguredBotAvatar, useBotSessionFocus, useCrewProfiles } from "../../crew";
 import { TimelineThread, useThreadOfTimeline } from "../timeline/timelineThread";
 import { botFaceRoleOf } from "./botMapping";
 import { AskChief } from "./AskChief";
@@ -276,8 +276,15 @@ export function BotResultRow({ item }: { item: BotResultItem }) {
   const roleTag = rawRoleTag.toLowerCase() === item.botName.trim().toLowerCase() ? null : rawRoleTag;
   const globalProfile = useCrewProfiles((state) => state.global);
   const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
-  const avatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, role, item.botId, {
-    botName: item.botName,
+  const lowerBotId = item.botId.trim().toLowerCase();
+  const channelBot = quoteContext?.bots.find(
+    (bot) => bot.bot_id.toLowerCase() === lowerBotId || canonicalBotIdMatches(bot.bot_id, item.botId),
+  );
+  const avatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, role, channelBot?.bot_id ?? item.botId, {
+    face_shape: channelBot?.face_shape,
+    face_color: channelBot?.face_color,
+    face_style: channelBot?.face_style ?? undefined,
+    botName: channelBot?.bot_name ?? item.botName,
   });
   const faceStyle = avatar.faceStyle;
   const worktree = worktreeLabel(item.worktree);
