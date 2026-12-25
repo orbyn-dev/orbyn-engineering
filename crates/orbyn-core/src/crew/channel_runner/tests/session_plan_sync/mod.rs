@@ -1,67 +1,31 @@
 mod titles;
 
 use orbyn_contracts::{
-    BotEffort, CrewBotRole, CrewGoal, CrewGoalPlan, CrewGoalStep, DelegationOrigin, PermissionMode,
-    RunState, SessionPlan, SessionPlanStep, ShellEvent, UpdateSessionPlan,
+    BotEffort, CrewBotRole, CrewGoal, CrewGoalPlan, CrewGoalStep, DelegationOrigin, RunState,
+    SessionPlan, SessionPlanStep, ShellEvent, UpdateSessionPlan,
 };
 use serde_json::json;
 
-use super::{NewProject, NewThread, TempDir, stub_core, test_bot, test_profile};
+use super::{
+    NewThread, TempDir, add_project_and_thread, cos_binding, stub_core, test_bot, test_profile,
+};
 use crate::crew::channel_runner::ActiveChannelBotRun;
 use crate::crew::flow::helpers::NativeSubagentTracker;
 use crate::crew::goal::CrewGoalStore;
-use crate::governance::approvals::RunScope;
 use crate::store::Admission;
-use crate::tools::mcp::McpBinding;
 
 fn setup_team_thread(dir: &TempDir) -> (std::sync::Arc<crate::app::Core>, String, String) {
     let core = stub_core(dir, Vec::new());
-    let project_dir = dir.path().join("project");
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let project_path = project_dir.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &project_path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let parent = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "Ship billing fix".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project_path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let (project, parent) = add_project_and_thread(
+        &core,
+        dir,
+        "project",
+        "project",
+        false,
+        "Ship billing fix",
+        "alpha",
+    );
     (core, project.id, parent.id)
-}
-
-fn cos_binding(project_id: &str, thread_id: &str, run_id: &str) -> McpBinding {
-    McpBinding {
-        scope: RunScope {
-            run_id: run_id.into(),
-            thread_id: thread_id.into(),
-            project_id: project_id.into(),
-            engine: "alpha".into(),
-            family: "alpha".into(),
-            mode: PermissionMode::FullAccess,
-            write_scope: None,
-        },
-        permission_prompt: false,
-        skills: Vec::new(),
-    }
 }
 
 fn drain_plan_events(watch: &mut orbyn_host::shell::ShellWatch, thread_id: &str) -> usize {
