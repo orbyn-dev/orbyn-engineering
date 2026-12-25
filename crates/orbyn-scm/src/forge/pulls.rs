@@ -190,7 +190,7 @@ pub async fn pull_detail(forge: Forge, cwd: &Path, number: u64) -> Result<PullRe
                 capabilities: None,
                 pull,
                 body: field(&view, "body").to_owned(),
-                checks: raw_github_checks(cwd, &id).await,
+                checks: raw_github_checks(cwd, &id).await?,
                 comments: json!({ "comments": view.get("comments"), "reviews": view.get("reviews") }),
                 mergeable: optional(&view, "mergeable").map(|word| word.to_lowercase()),
                 reviewers,
@@ -289,7 +289,7 @@ pub async fn pull_checks_at(
     let id = number.to_string();
     match forge {
         Forge::GitHub => Ok(raw_github_checks(cwd, &id)
-            .await
+            .await?
             .as_array()
             .into_iter()
             .flatten()
