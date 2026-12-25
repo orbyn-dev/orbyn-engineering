@@ -97,11 +97,11 @@ describe("ProvidersModelsHub cleanup, sub-view isolation, and retired Git routes
     expect(screen.getByRole("tab", { name: "Worktrees" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("redirects direct #/settings/providers?provider=orbyn-harness navigation to #/settings/harness", async () => {
+  it("redirects direct #/settings/providers?provider=orbyn-harness navigation to #/settings/providers/harness-providers", async () => {
     window.location.hash = "#/settings/providers?provider=orbyn-harness";
     render(<RoutedSettings />);
 
-    await waitFor(() => expect(window.location.hash).toBe("#/settings/harness"));
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/providers/harness-providers"));
     expect(screen.queryByText(/orbyn-harness isn’t set up on this computer/i)).toBeNull();
   });
 

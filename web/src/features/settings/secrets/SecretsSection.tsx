@@ -97,7 +97,7 @@ export function SecretsSection() {
       </p>
       <p className="secrets-providers-note">
         OS keychain API keys live in{" "}
-        <a href={routeHref({ name: "settings", section: "harness" })}>Settings › Orbyn Harness</a>;
+        <a href={routeHref({ name: "settings", section: "providers", row: "harness-providers" })}>Settings › Providers &amp; Models</a>;
         use <strong>Vault › API tokens</strong> for reusable project and workflow tokens.
       </p>
       {error ? <SettingsBanner tone="err">{error}</SettingsBanner> : null}

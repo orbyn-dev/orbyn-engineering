@@ -14,7 +14,6 @@ import {
 const ALL_SECTIONS: readonly SettingsSection[] = [
   "general",
   "crew",
-  "harness",
   "providers",
   "safety",
   "secrets",
@@ -41,7 +40,7 @@ describe("settingsPanelRegistry", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps one compiled table for all 8 consolidated sections", () => {
+  it("keeps one compiled table for all consolidated sections", () => {
     expect(SETTINGS_PANELS).toHaveLength(ALL_SECTIONS.length);
     expect(SETTINGS_PANELS.map((entry) => entry.id)).toEqual([...ALL_SECTIONS]);
     for (const section of ALL_SECTIONS) {

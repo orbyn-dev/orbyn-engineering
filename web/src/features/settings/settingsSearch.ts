@@ -119,9 +119,9 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "budgets-monthly-cap", "title": "Monthly spend cap", "section": "budgets", "keywords": "budget dollars usd limit cost cap spend"},
   {"id": "budgets-alert-threshold", "title": "Spend alert threshold", "section": "budgets", "keywords": "budget warn alert 80 percent cost"},
   { id: "appearance-panel-animations", title: "Reduce motion", section: "general", keywords: "motion reduce animations panel slide speed" },
-  { id: "harness-default-model", title: "Orbyn Harness default model", section: "harness", keywords: "orbyn harness built-in rust coding agent default model scope" },
-  { id: "harness-providers", title: "Orbyn Harness API providers", section: "harness", keywords: "orbyn harness api key openai anthropic deepseek api gemini api openrouter ollama local model custom endpoint connect" },
-  { id: "harness-coding-tools", title: "Coding tools verification", section: "harness", keywords: "orbyn harness verify coding tools tool probe file edits shell commands crew worker" },
+  { id: "harness-default-model", title: "Orbyn Harness status", section: "providers", keywords: "orbyn harness built-in rust coding agent default model scope readiness status" },
+  { id: "harness-providers", title: "Orbyn Harness API providers", section: "providers", keywords: "orbyn harness api key openai anthropic deepseek api gemini api openrouter ollama local model custom endpoint connect" },
+  { id: "harness-coding-tools", title: "Coding tools verification", section: "providers", keywords: "orbyn harness verify coding tools tool probe file edits shell commands crew worker" },
 ];
 
 export function settingsLabel(id: string): string {
@@ -135,7 +135,7 @@ export function settingSearchId(section: SettingsSection, title: string): string
 }
 
 const SECTION_LABELS: Readonly<Record<SettingsSection, string>> = {
-  general: "general", crew: "crew & bots", harness: "orbyn harness", providers: "providers & models",
+  general: "general", crew: "crew & bots", providers: "providers & models",
   safety: "permissions & safety", secrets: "vault", budgets: "usage & budgets", maintenance: "system & shortcuts",
 };
 
