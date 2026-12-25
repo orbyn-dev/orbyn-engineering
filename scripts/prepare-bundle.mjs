@@ -57,10 +57,14 @@ run("npm", ["run", "build"], join(root, "web"));
 // carries +crt-static in RUSTFLAGS (it replaces the desktop crate's .cargo/config.toml), so
 // do not repeat the feature there; local builds without RUSTFLAGS still get it here.
 const inherited = process.env.RUSTFLAGS ?? "";
-const flags =
-  target.includes("windows-msvc") && !inherited.includes("+crt-static")
+const flags = {
+  ...(target.includes("windows-msvc") && !inherited.includes("+crt-static")
     ? { RUSTFLAGS: `${inherited} -C target-feature=+crt-static`.trim() }
-    : {};
+    : {}),
+  ...(target.includes("apple-darwin") && !process.env.MACOSX_DEPLOYMENT_TARGET
+    ? { MACOSX_DEPLOYMENT_TARGET: "13.0" }
+    : {}),
+};
 run(
   "cargo",
   ["build", ...(profile === "release" ? ["--release"] : ["--profile", profile]), "-p", "orbynd", "--bin", "orbynd", "--bin", "orbyn", "--target", target],
