@@ -16,7 +16,7 @@ import { PlanCorrectionProvider } from "./plan-review/PlanCorrectionAction";
 import { TurnSkills, useTurnSkills } from "./messages/TurnSkills";
 import { TimelineThread } from "./timeline/timelineThread";
 import { Minimap, type MinimapItem } from "./view/Minimap";
-import type { MessageItem, ThreadItem } from "../../product/timeline/types";
+import type { MessageItem, ThreadItem, ToolItem } from "../../product/timeline/types";
 import { createTranscriptRows } from "./timeline/transcriptRows";
 import { rowWhere } from "./view/threadSearch";
 import { liveRunTools } from "../../product/timeline/liveRunTools";
@@ -43,6 +43,7 @@ function entryHasTool(entry: TimelineEntry): boolean {
 const FAR_FROM_END = 2;
 const NO_RUNS = {};
 const NO_ITEMS: readonly ThreadItem[] = [];
+const NO_TOOLS: ToolItem[] = [];
 const NO_PROMPTS: readonly LocalPrompt[] = [];
 const NO_MARKS: readonly import("../../product/state/steerMarks").SteerMark[] = [];
 const REVEAL_MS = 2000;
@@ -177,18 +178,25 @@ export function Transcript({
   const crewPreview = useCrewFlag();
   const relation = thread?.lifecycle?.relation ?? null;
   const chiefThread = Boolean(crewPreview && thread && thread.imported_at === undefined && !thread.scratch && !thread.project_removed && relation !== "crew" && relation !== "subagent" && relation !== "side");
-  const lastTranscriptMessage = items.findLast((item) => item.kind === "message");
-  const completionToken = [active ? "active" : "idle", activeRunId ?? "", stream?.status ?? "", thread?.active_run?.state ?? "", thread?.lifecycle?.settled_at ?? "", crewRefreshToken ?? "", lastTranscriptMessage?.key ?? "", lastTranscriptMessage?.done === true ? "done" : "pending"].join("|");
+  const lastTranscriptMessage = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i];
+      if (item?.kind === "message") return item;
+    }
+    return undefined;
+  }, [items]);
+  const completionToken = useMemo(
+    () => [active ? "active" : "idle", activeRunId ?? "", stream?.status ?? "", thread?.active_run?.state ?? "", thread?.lifecycle?.settled_at ?? "", crewRefreshToken ?? "", lastTranscriptMessage?.key ?? "", lastTranscriptMessage?.done === true ? "done" : "pending"].join("|"),
+    [active, activeRunId, stream?.status, thread?.active_run?.state, thread?.lifecycle?.settled_at, crewRefreshToken, lastTranscriptMessage?.key, lastTranscriptMessage?.done],
+  );
   const completionRead = useThreadSessionView(chiefThread ? threadId : "", completionToken);
-  const delegatedWork = chiefThread && completionRead.view && completionRead.view.environment?.trusted !== false ? delegatedWorkOf(completionRead.view) : null;
+  const delegatedWork = useMemo(() => (chiefThread && completionRead.view && completionRead.view.environment?.trusted !== false ? delegatedWorkOf(completionRead.view) : null), [chiefThread, completionRead.view]);
   const chiefRunActive = Boolean(thread?.active_run);
-  const replyTarget = delegatedWork
-    ? replyFooterTargetOf(items, delegatedWork, chiefRunActive, logRuns, thread?.last_run_silent_handoff === true)
-    : null;
+  const lastSilentHandoff = thread?.last_run_silent_handoff === true;
+  const replyTarget = useMemo(() => (delegatedWork ? replyFooterTargetOf(items, delegatedWork, chiefRunActive, logRuns, lastSilentHandoff) : null), [items, delegatedWork, chiefRunActive, logRuns, lastSilentHandoff]);
   const replyRowIndex = replyTarget ? rowOfItem.get(replyTarget.itemKey) : undefined;
   const replyEntryKey = replyRowIndex !== undefined ? entries[replyRowIndex]?.key ?? null : null;
-  const tools = useMemo(() => active && run?.id === activeRunId ? liveRunTools(log, run, threadId) : [],
-    [active, activeRunId, log, run, threadId]);
+  const tools = useMemo(() => (active && run?.id === activeRunId ? liveRunTools(log, run, threadId) : NO_TOOLS), [active, activeRunId, log, run, threadId]);
   const turnPrompts = cachedTurnPrompts(items, indexByKey);
 
   const [arrivedAt] = useState(() => new Date().toISOString());

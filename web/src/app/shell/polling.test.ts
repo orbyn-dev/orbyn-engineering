@@ -1,4 +1,3 @@
-import { COALESCE_MS, startDataRefresh } from "../../lib/dataRefresh";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { projects } from "../../../mock/fixtures";
 import { useWorkspace } from "../../product/state/workspace";
@@ -40,6 +39,9 @@ const TICKS = IDLE_MS / POLL_MS;
 /** Runs the poll over a window of the app's own clock; no test here waits on real time. */
 const pollFor = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 
+/** Lets the reads a decision started actually reach the service, without moving the clock. */
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
 describe("the shell poll", () => {
   let stop: () => void;
 
@@ -48,9 +50,7 @@ describe("the shell poll", () => {
     answerEveryRead();
     setHidden(false);
     vi.useFakeTimers();
-    const stopRefresh = startDataRefresh();
-    const stopPolling = startShellPolling();
-    stop = () => { stopPolling(); stopRefresh(); };
+    stop = startShellPolling();
   });
 
   afterEach(() => {
@@ -102,7 +102,8 @@ describe("the shell poll", () => {
 
   it("does not look for work another client started while hidden, and finds it on the read when shown", async () => {
     // What this poll gives up (issue #1118 asks for polling only what is visible): a hidden window sends nothing, so a
-    // run started elsewhere is unknown to it and no alert of its can fire until it reads again. Crew notices run on their own poll.
+    // run started elsewhere is unknown to it and no alert of its can fire until it reads again. The notices that must
+    // fire while hidden keep their own polls, `useTaskRunNotifications` and `useCrewNotifications`, which are not this one.
     useWorkspace.setState({ threads: {}, threadIds: {} });
     const startedElsewhere = { id: "t", project_id: projects[0]!.id, title: "Elsewhere", active_run: { id: "r" } };
     vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
@@ -121,8 +122,7 @@ describe("the shell poll", () => {
     // Shown again: its one read finds the run, and from there a hidden window that is running work keeps reading, or
     // the alert for that run's end would never fire.
     setHidden(false);
-    window.dispatchEvent(new Event("focus"));
-    await pollFor(COALESCE_MS);
+    await flush();
     expect(count("/api/threads")).toBe(1);
     expect(useWorkspace.getState().threads.t?.active_run ?? null).not.toBeNull();
     setHidden(true);
@@ -130,14 +130,13 @@ describe("the shell poll", () => {
     expect(count("/api/threads")).toBeGreaterThan(1);
   });
 
-  it("reads once when the window is shown and focused together, and stops reading when it hides", async () => {
+  it("reads once at once when the window is shown again, and stops reading when it hides", async () => {
     setHidden(true);
     await pollFor(IDLE_MS);
     expect(sent).toEqual([]);
     const lists = [count("/api/projects"), count("/api/threads"), count("/api/approvals?state=pending")];
     setHidden(false);
-    window.dispatchEvent(new Event("focus"));
-    await pollFor(COALESCE_MS);
+    await flush();
     // Shown again: exactly one read of what it could not see while hidden.
     expect([count("/api/projects"), count("/api/threads"), count("/api/approvals?state=pending")])
       .toEqual(lists.map((n) => n + 1));

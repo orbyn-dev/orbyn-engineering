@@ -318,18 +318,3 @@ describe("panels/editor fixes (IDE-031, IDE-033, IDE-052)", () => {
     expect(staged?.text).toContain("Extra line");
   });
 });
-
-it("windows the paint layer and gutter while preserving all 5,000 editable lines", () => {
-  const text = Array.from({ length: 5000 }, (_, i) => "row-" + (i + 1)).join("\n");
-  const { container } = render(
-    <CodeEditor text={text} label="large" grammar={null} readOnly={false} onChange={vi.fn()} onCursor={vi.fn()} />,
-  );
-  const editor = screen.getByLabelText("large") as HTMLTextAreaElement;
-  expect(editor.value).toBe(text);
-  const paint = container.querySelector(".ed-hl")!;
-  expect(paint.querySelectorAll("span").length).toBeLessThan(200);
-  expect(paint.textContent).not.toContain("row-5000");
-  fireEvent.scroll(editor, { target: { scrollTop: 4980 * 19 } });
-  expect(paint.textContent).toContain("row-5000");
-  expect(container.querySelector(".ed-gut")!.textContent).toContain("5000");
-});

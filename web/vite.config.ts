@@ -200,7 +200,6 @@ function preloadGeistLatin(): Plugin {
 }
 
 export default defineConfig(({ command, mode }) => ({
-  worker: { format: "es" },
   // The platform design screens (src/features/platform) exist only outside production builds.
   define: { __ORBYN_PREVIEWS__: JSON.stringify(mode !== "production") },
   // Mermaid ships a nested katex copy; dedupe so Tex.tsx and mermaid share a single katex chunk.
@@ -217,6 +216,7 @@ export default defineConfig(({ command, mode }) => ({
         }
       : undefined,
   },
+  worker: { format: "es" },
   build: {
     target: "es2022",
     sourcemap: false,

@@ -22,7 +22,7 @@ import { toggleSidebarDrawer } from "../product/shell/sidebarDrawer";
 import { useMediaQuery, type LayoutWidth } from "../lib/useLayout";
 import { useUi } from "../product/state/ui";
 import { useWaitingThreadIds } from "../product/state/waitingThreads";
-import { useVisibleProjects, useWorkspace } from "../product/state/workspace";
+import { useWorkspace } from "../product/state/workspace";
 import { useFocusView } from "../product/shell/focusView";
 import { goBack, goForward, useNavHistory } from "./navHistory";
 import { attachBarDrag } from "./barDrag";
@@ -41,12 +41,27 @@ const INTERACTIVE =
 function useDragStrip(layer: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
   useEffect(() => {
     if (!enabled) { layer.current?.removeAttribute("data-hot"); return; }
+    const clearHot = (node: HTMLDivElement) => {
+      if (node.hasAttribute("data-hot")) node.removeAttribute("data-hot");
+      if (node.title !== "") node.title = "";
+    };
     const onMove = (event: PointerEvent) => {
       const node = layer.current;
       if (!node) return;
+      if (event.buttons) {
+        clearHot(node);
+        return;
+      }
       const strip = node.getBoundingClientRect();
-      if (event.buttons || event.clientY < strip.top || event.clientY > strip.bottom) {
-        node.removeAttribute("data-hot");
+      if (
+        strip.width <= 0 ||
+        strip.height <= 0 ||
+        event.clientX < strip.left ||
+        event.clientX > strip.right ||
+        event.clientY < strip.top ||
+        event.clientY > strip.bottom
+      ) {
+        clearHot(node);
         return;
       }
       const under = document.elementsFromPoint?.(event.clientX, event.clientY).find((element) => element !== node);
@@ -144,10 +159,15 @@ function useWaitingCount(enabled: boolean): number {
   return useWorkspace((state) => {
     if (!enabled) return 0;
     let count = 0;
-    for (const id in state.threads) {
-      const thread = state.threads[id]!;
-      if (!thread.lifecycle?.archived_at && !thread.lifecycle?.settled_at && thread.lifecycle?.relation !== "side"
-        && attentionRank(thread, waiting.has(thread.id)) === 0) count++;
+    for (const thread of Object.values(state.threads)) {
+      if (
+        !thread.lifecycle?.archived_at &&
+        !thread.lifecycle?.settled_at &&
+        thread.lifecycle?.relation !== "side" &&
+        attentionRank(thread, waiting.has(thread.id)) === 0
+      ) {
+        count += 1;
+      }
     }
     return count;
   });
@@ -168,8 +188,12 @@ export function TitleBar({ layout, navShown, drawerNav, drawerOpen = false, code
   const setPalette = useUi((state) => state.setPalette);
   const ledger = useUi((state) => state.workspaceLayout === "ledger");
   const waiting = useWaitingCount(!code && ledger);
-  const projects = useVisibleProjects();
-  const showModeSwitch = !settings && (code || (projects !== null && projects.length > 0));
+  const hasVisibleProjects = useWorkspace((state) => {
+    const library = state.managed.data?.library?.path;
+    const projects = state.projects.data;
+    return projects !== null && projects.some((project) => !project.library && project.path !== library && !project.scratch);
+  });
+  const showModeSwitch = !settings && (code || hasVisibleProjects);
   const account = useSignedInAccount();
   // The person's keys, so a tooltip shows the chord a command really answers to.
   const keymap = useAsync("keybindings", (signal) => api.keybindings(signal), { keep: true });

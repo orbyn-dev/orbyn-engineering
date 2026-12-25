@@ -9,6 +9,8 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { useAttention } from "../../panels/terminal/attention/store";
 import { Sidebar } from "./Sidebar";
+// Load the real lazy chunk before the interaction timeout starts on a cold test worker.
+import "./DeleteThreadsDialog";
 
 const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
   pinned_at: null,

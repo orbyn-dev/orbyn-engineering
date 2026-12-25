@@ -264,7 +264,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  document.documentElement.style.removeProperty("--color-raised");
+  document.documentElement.style.removeProperty("--color-background");
   document.documentElement.style.removeProperty("--color-text");
   document.documentElement.style.removeProperty("--color-selected");
 });
@@ -389,11 +389,11 @@ describe("a terminal's connection", () => {
   });
 
   it("repaints the terminal with the selected theme", async () => {
-    document.documentElement.style.setProperty("--color-raised", "#101010");
+    document.documentElement.style.setProperty("--color-background", "#101010");
     document.documentElement.style.setProperty("--color-text", "#eeeeee");
     const { terminal } = await show();
     expect(terminal.options.theme).toMatchObject({ background: "#101010", foreground: "#eeeeee" });
-    document.documentElement.style.setProperty("--color-raised", "#202020");
+    document.documentElement.style.setProperty("--color-background", "#202020");
     act(() => useUi.getState().setTheme("light"));
     expect(terminal.options.theme).toMatchObject({ background: "#202020" });
   });
@@ -405,7 +405,7 @@ describe("a terminal's connection", () => {
       selectionBackground: "#808080",
     });
 
-    document.documentElement.style.setProperty("--color-raised", "#ffffff");
+    document.documentElement.style.setProperty("--color-background", "#ffffff");
     document.documentElement.style.setProperty("--color-selected", "rgba(0, 0, 0, 0.2)");
     fireFrame();
     expect(terminal.options.theme).toMatchObject({

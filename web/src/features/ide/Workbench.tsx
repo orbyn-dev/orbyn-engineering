@@ -1,5 +1,4 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useWorkbenchState } from "./workbench/useWorkbenchState";
 import { Command as CommandIcon, Files, GitBranch, Search } from "lucide-react";
 import { canSendPersonKey } from "../../api/personKey";
 import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
@@ -24,7 +23,8 @@ import { resolveCheckoutThreadId } from "./tools/sourceControl/sourceControlApi"
 import { useWorkbenchDiffSync } from "./tools/sourceControl/useWorkbenchDiffSync";
 import { useExplorerOpen } from "./tools/useExplorerOpen";
 import { useFileHandoff } from "./tools/useFileHandoff";
-import { BinaryPreview } from "./workbench/BinaryPreview";
+import { previewKind } from "../../product/filePreview";
+import { idePreviewActions, renderIdeNonCodeDocument, useIdePreviewPaths } from "./workbench/BinaryPreview";
 import { BreadcrumbBar } from "./workbench/BreadcrumbBar";
 import { CodeStatusBar } from "./workbench/CodeStatusBar";
 import { NarrowToolSwitch, useCompactDesktopCollapse } from "./workbench/NarrowToolSwitch";
@@ -35,6 +35,7 @@ import {
   SIDEBAR_DEFAULT_WIDTH, SPLIT_DEFAULT_RATIO, writeStoredSidebarWidth, writeStoredSplitRatio,
 } from "./workbench/tabUtils";
 import { useWorkbenchMenuCommands } from "./workbench/useWorkbenchMenuCommands";
+import { useWorkbenchSessionState } from "./workbench/useWorkbenchSessionState";
 import { useWorkbenchShortcuts } from "./workbench/useWorkbenchShortcuts";
 
 const CodeEditor = lazy(() => import("./CodeEditor").then((module) => ({ default: module.CodeEditor })));
@@ -46,6 +47,20 @@ const isAgentLockReason = (reason: ExplorerWorktree["read_only_reason"]) => reas
 type Props = { session: CodeSession; row: ExplorerWorktree; git: boolean; refreshed: number; refreshCheckout(): void };
 
 export function Workbench({ session, row, git, refreshed, refreshCheckout }: Props) {
+  const {
+    docs,
+    hasClosedTabs,
+    active,
+    second,
+    tool,
+    diff,
+    terminal,
+    width,
+    loading,
+    error,
+    version,
+    recoveryLimited,
+  } = useWorkbenchSessionState(session);
   const { request, openFile, openFromPicker } = useExplorerOpen(session);
   useEffect(() => {
     const storedWidth = readStoredSidebarWidth();
@@ -60,7 +75,6 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     };
   }, [session]);
 
-  const { docs, closedTabs, active, second, tool, diff, terminal, width, loading, error, version, recoveryLimited } = useWorkbenchState(session.store);
   const set = session.store.setState;
   const layout = useLayoutWidth();
   const narrow = layout === "phone" || layout === "small";
@@ -72,6 +86,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const [height, resize] = useState(() => readStoredTerminalHeight());
   const [splitRatio, setSplitRatio] = useState(() => readStoredSplitRatio());
   const [searchFocusTick, setSearchFocusTick] = useState(0);
+  const { previewPaths, togglePreview } = useIdePreviewPaths();
   const [areaHeight, setAreaHeight] = useState(0);
   const areaRef = useRef<HTMLDivElement>(null);
   const splitRef = useRef<HTMLDivElement>(null);
@@ -277,7 +292,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     { label: "Show Source Control", run: () => pickTool("Source Control") },
     ...(!browserReadOnly ? [{ label: "Toggle terminal", run: toggleTerminal }] : []),
     ...(!narrow && split ? [{ label: "Toggle split editor", run: toggleSplit }] : []),
-    ...(closedTabs.length > 0 ? [{ label: "Reopen closed tab", run: () => void session.reopenClosed() }] : []),
+    ...(hasClosedTabs ? [{ label: "Reopen closed tab", run: () => void session.reopenClosed() }] : []),
     ...(hasDirtySavable ? [{ label: "Save all files", run: saveAll }] : []),
     { label: wordWrap ? "Disable word wrap" : "Enable word wrap", run: () => useUi.getState().setPrefs({ wordWrap: !wordWrap }) },
     ...(currentEditable && current ? [
@@ -285,6 +300,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
       { label: "Go to line", run: () => activeEditor()?.run("line") },
       { label: "Send selection to Chat", run: () => handoff(true) },
       { label: "Send file or selection to Chat", run: () => handoff(false) },
+      ...(previewKind(current.file.path) ? [{ label: previewPaths.has(current.file.path) ? "Show code editor" : "Preview file", run: () => togglePreview(current.file.path) }] : []),
       ...(!locked && !current.file.read_only && !hasConflict(current) && dirty(current) ? [{ label: "Save file", run: save }] : []),
     ] : []),
   ];
@@ -303,15 +319,8 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   }
   function renderDocument(doc: Document) {
     const path = doc.file.path;
-    if (doc.file.binary) return <BinaryPreview session={session} doc={doc} row={row} files={files} />;
-    if (doc.file.truncated) {
-      return (
-        <div className="code-center">
-          <p>This file exceeds the preview limit.</p>
-          <Button onClick={() => void session.open(path, true, undefined, true)}>Open full file</Button>
-        </div>
-      );
-    }
+    const nonCode = renderIdeNonCodeDocument(doc, session, row, files, previewPaths.has(path));
+    if (nonCode) return nonCode;
     return (
       <CodeEditor
         key={path}
@@ -467,7 +476,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
                 style={secondary ? { flex: `0 0 ${(splitRatio * 100).toFixed(2)}%` } : undefined}
                 key={primary.file.path}
               >
-                <BreadcrumbBar session={session} path={primary.file.path} onOpenFile={(p) => openFromPicker(p)} />
+                <BreadcrumbBar session={session} path={primary.file.path} onOpenFile={(p) => openFromPicker(p)} actions={idePreviewActions(primary, previewPaths.has(primary.file.path), togglePreview)} />
                 {renderDocument(primary)}
               </div>
               {secondary && (
@@ -489,7 +498,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
                     data-pane-active={current === secondary ? "true" : undefined}
                     key={secondary.file.path}
                   >
-                    <BreadcrumbBar session={session} path={secondary.file.path} onOpenFile={(p) => openFromPicker(p)} />
+                    <BreadcrumbBar session={session} path={secondary.file.path} onOpenFile={(p) => openFromPicker(p)} actions={idePreviewActions(secondary, previewPaths.has(secondary.file.path), togglePreview)} />
                     {renderDocument(secondary)}
                   </div>
                 </>

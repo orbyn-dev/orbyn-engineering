@@ -96,13 +96,6 @@ export const topics =
   (what: string) =>
     names.includes(what);
 
-/** Window-only work should not run a second time on a stream reconnect (EVERYTHING). */
-export function onAwake(run: () => void): () => void {
-  return registerRefresh(topics(AWAKE), (heard) => {
-    if (heard.includes(AWAKE) && !document.hidden) run();
-  });
-}
-
 /** A family of topics: `limits` and every `limits:<engine>`. */
 export const under = (name: string) => (what: string) => what === name || what.startsWith(`${name}:`);
 

@@ -1,4 +1,3 @@
-import { TrailWindow } from "../trail/TrailWindow";
 import { formatFailureCopy, isErrorBannerMounted, PreparationRetryButton, ResendButton, subscribeErrorBannerState } from "../banners/ThreadBanners";
 import { navigate } from "../../../product/state/route";
 import { useModelStore } from "../../../product/state/modelStore";
@@ -9,7 +8,7 @@ import { isHistoricalRecord } from "../crew/AskChief";
 import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { failureWantsResend } from "../prompts/runFailures";
 import { Brain, Check, ChevronRight, Info, Loader2, Clock, FileDiff as FileDiffIcon, OctagonAlert, Square, Terminal, Users } from "lucide-react";
-import { memo, useMemo, useState, useSyncExternalStore } from "react";
+import { memo, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { clockTime, elapsed } from "../../../lib/format";
 import { useNow } from "../../../lib/useNow";
 import { EngineGlyph } from "../../../product/ui/badges";
@@ -23,7 +22,7 @@ import { Markdown } from "../../content";
 import { PlanCard } from "../plan/PlanCard";
 import { proposedPlanIn, textAroundPlan } from "../plan/proposedPlan";
 import { SentFiles } from "../messages/SentFiles";
-import type { TimelineEntry, TurnFold, WorkGroup, WorkingRow, WorkItem } from "../../../product/timeline/timeline";
+import type { TimelineEntry, TurnFold, WorkGroup, WorkingRow } from "../../../product/timeline/timeline";
 import { CompactionDivider, compactionActivityProps } from "../session/CompactionDivider";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { traceTool } from "../../../product/timeline/toolTrace";
@@ -31,6 +30,7 @@ import { turnOutcomeText, workSegments } from "../tools/toolCalls";
 import { PlanRow } from "../trail/PlanRow";
 import { TrailRun, trailKeys } from "../trail/ToolTrail";
 import { useThreadOfTimeline, useTimelineRuns } from "./timelineThread";
+import { foldTools, groupIds, ShowAllControl, useExpandReveal } from "./foldControls";
 import { ContextHandoffPill } from "../handoff/ContextHandoffPill";
 import { BotResultRow } from "../crew/BotResultRow";
 import { ChiefMessageFooter, ChiefMessageHeader, ChiefWarnNotice } from "../crew/chiefComms/ChiefMessageChrome";
@@ -77,11 +77,11 @@ function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean;
       {chief ? <ChiefMessageHeader meta={chief} /> : null}
       {plan ? (
         <>
-          {textAroundPlan(item.text) ? <Markdown text={textAroundPlan(item.text)} renderText={renderBotMentions} /> : null}
+          {textAroundPlan(item.text) ? <Markdown text={textAroundPlan(item.text)} renderText={renderBotMentions} streaming={live && !item.done} /> : null}
           <PlanCard text={plan} />
         </>
       ) : (
-        <Markdown text={item.text} streaming={live && !item.done} renderText={renderBotMentions} />
+        <Markdown text={item.text} renderText={renderBotMentions} streaming={live && !item.done} />
       )}
       {chief ? <ChiefMessageFooter meta={chief} runId={item.runId} /> : null}
     </>
@@ -355,15 +355,23 @@ function keyboardOnRow(target: HTMLElement): boolean {
   }
 }
 
+const WORK_SEGMENT_WINDOW = 40;
+const FOLD_ENTRY_WINDOW = 30;
+
 /** Tool calls read as rows by kind; reasoning sits between them where it happened. */
 export function WorkGroupView({ group, live }: { group: WorkGroup; live: boolean }) {
   const threadId = useThreadOfTimeline();
   const [focus, setFocus] = useState<{ copy: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
   // Reasoning stands where it happened; the calls between are read as rows by kind, once per change.
   const segments = useMemo(() => workSegments(group.items), [group.items]);
+  const hiddenSegments = !showAll && segments.length > WORK_SEGMENT_WINDOW ? segments.length - WORK_SEGMENT_WINDOW : 0;
+  const visibleSegments = hiddenSegments > 0 ? segments.slice(-WORK_SEGMENT_WINDOW) : segments;
+  const markExpandFocus = useExpandReveal(sectionRef, hiddenSegments, () => setShowAll(true), "button.tcr, button, a, [tabindex]");
   const several = group.items.length > 1;
-  const rows = segments.map((segment) =>
+  const rows = visibleSegments.map((segment) =>
     "reasoning" in segment ? (
       <Reasoning key={segment.reasoning.key} item={segment.reasoning} live={live} />
     ) : (
@@ -376,6 +384,7 @@ export function WorkGroupView({ group, live }: { group: WorkGroup; live: boolean
   );
   return (
     <section
+      ref={sectionRef}
       className="steps tc"
       aria-label="Activity"
       onKeyDown={(event) => trailKeys(event, () => setCopied(true))}
@@ -389,7 +398,10 @@ export function WorkGroupView({ group, live }: { group: WorkGroup; live: boolean
         setCopied(false);
       }}
     >
-      <SurfacedWorkflows value={several}>{rows}</SurfacedWorkflows>
+      <SurfacedWorkflows value={several}>
+        <ShowAllControl hiddenCount={hiddenSegments} onReveal={(event) => { markExpandFocus(event); setShowAll(true); }} />
+        {rows}
+      </SurfacedWorkflows>
       {several ? <WorkflowCards items={group.items} threadId={threadId} live={live} /> : null}
       {focus ? (
         <div className="tchint">
@@ -428,12 +440,26 @@ export function Working({ row, tools }: { row: WorkingRow; tools: ToolItem[] }) 
   );
 }
 
-/** Closed turns release heavy cards. Find can mount them to locate a range. */
+/**
+ * The summary of a finished turn. Closed folds keep their body unmounted so large
+ * threads do not retain hidden subtrees; opening renders entries with a window cap.
+ */
 function Fold({ fold, live }: { fold: TurnFold; live: boolean }) {
   const threadId = useThreadOfTimeline();
   const [open, setOpen] = useOpenState(`fold:${fold.key}`, false);
+  const [showAll, setShowAll] = useState(false);
+  const workRef = useRef<HTMLDivElement>(null);
+  const tools = useMemo(() => foldTools(fold.entries), [fold.entries]);
+  const hiddenCount = !showAll && fold.entries.length > FOLD_ENTRY_WINDOW ? fold.entries.length - FOLD_ENTRY_WINDOW : 0;
+  const visibleEntries = hiddenCount > 0 ? fold.entries.slice(-FOLD_ENTRY_WINDOW) : fold.entries;
+  const markExpandFocus = useExpandReveal(
+    workRef,
+    hiddenCount,
+    () => { setOpen(true); setShowAll(true); },
+    ".work-fold button, .work-fold a, .work-fold [tabindex], button.work-summary",
+  );
   return (
-    <div className="work">
+    <div ref={workRef} className="work">
       <SurfacedWorkflows value>
       <Collapsible
         open={open}
@@ -446,44 +472,25 @@ function Fold({ fold, live }: { fold: TurnFold; live: boolean }) {
           </>
         }
       >
-        <div className="work-fold">
-          <TrailWindow open={open} items={fold.entries} rowHeight={48} render={(entry) => (
-            <TimelineRow key={entry.key} entry={entry} live={false} tools={NO_TOOLS} />
-          )} />
-          {open ? <GroupControls entries={fold.entries} /> : null}
-        </div>
+        {open ? (
+          <div className="work-fold">
+            <ShowAllControl hiddenCount={hiddenCount} onReveal={(event) => { markExpandFocus(event); setShowAll(true); }} />
+            {visibleEntries.map((entry) => (
+              <TimelineRow key={entry.key} entry={entry} live={false} tools={NO_TOOLS} />
+            ))}
+            <GroupControls entries={fold.entries} />
+          </div>
+        ) : null}
       </Collapsible>
       </SurfacedWorkflows>
       {/* A workflow outlives the turn that launched it, so it stays in view. */}
-      <WorkflowCards items={foldTools(fold.entries)} threadId={threadId} live={live} />
+      <WorkflowCards items={tools} threadId={threadId} live={live} />
       <hr />
     </div>
   );
 }
 
 const NO_TOOLS: ToolItem[] = [];
-
-/** The open-state ids of a turn's tool groups: a group's own, or the row's when it stands alone. */
-function groupIds(entries: readonly TimelineEntry[]): { ids: string[]; groups: number } {
-  let ids: string[] = [];
-  let groups = 0;
-  for (const entry of entries) {
-    if (entry.kind === "fold") {
-      const inner = groupIds(entry.entries);
-      ids = ids.concat(inner.ids);
-      groups += inner.groups;
-    } else if (entry.kind === "work") {
-      for (const segment of workSegments(entry.items)) {
-        if (!("runs" in segment)) continue;
-        for (const run of segment.runs) {
-          groups += 1;
-          ids.push(run.items.length === 1 ? `tool:${run.key}` : `tg:${run.key}`);
-        }
-      }
-    }
-  }
-  return { ids, groups };
-}
 
 /**
  * A finished turn's calls by the outcome the engine reported. The count line belongs to every
@@ -519,12 +526,6 @@ function GroupControls({ entries }: { entries: readonly TimelineEntry[] }) {
         </>
       ) : null}
     </div>
-  );
-}
-
-function foldTools(entries: readonly TimelineEntry[]): WorkItem[] {
-  return entries.flatMap((entry) =>
-    entry.kind === "work" ? entry.items : entry.kind === "fold" ? foldTools(entry.entries) : [],
   );
 }
 

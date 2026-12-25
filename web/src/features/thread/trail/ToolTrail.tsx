@@ -1,6 +1,5 @@
-import { TrailWindow } from "./TrailWindow";
 import { Check, ChevronRight, Copy, Eye, FileText, Folder, Globe, GitFork, Image as ImageIcon, Loader2, Minus, Plug, Search, Square, SquarePen, SquareTerminal, X, AppWindow, Wrench, type LucideIcon } from "lucide-react";
-import { use, useEffect, useRef, useState } from "react";
+import { use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { callDuration } from "../../../lib/format";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { callOutcome, traceTool, type CallOutcome } from "../../../product/timeline/toolTrace";
@@ -10,7 +9,7 @@ import { useRoute } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Collapsible } from "../../../ui/Collapsible";
-import { IconButton } from "../../../ui/controls";
+import { Button, IconButton } from "../../../ui/controls";
 import { StatusPill } from "../../../ui/native";
 import { useOpenControl, useOpenState } from "../../../ui/openState";
 import { openActivityAt } from "../../panels";
@@ -18,6 +17,7 @@ import { ToolbarPopover } from "../../pulls";
 import { HtmlRender } from "../tools/HtmlRender";
 import { McpApp } from "../tools/McpApp";
 import { SurfacedWorkflows, WorkflowCards } from "../prompts/WorkflowControls";
+import { useExpandReveal } from "../timeline/foldControls";
 import { useThreadOfTimeline, useTimelineRuns } from "../timeline/timelineThread";
 import { callKind, callLabel, callMs, callState, commandText, isDroppedOutputNotice, meaningfulArgs, plain, runLabel, runOutcomes, type CallKind, type CallRun, type CallState } from "../tools/toolCalls";
 import { crewStartDiskLow } from "../../crew";
@@ -302,9 +302,18 @@ export function ToolCallRow({ item, live }: { item: ToolItem; live: boolean }) {
   );
 }
 
+const TRAIL_STEP_WINDOW = 40;
+
 /** Consecutive calls of one kind: a header, then the calls one indent in. One call is just its own row. */
 export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
   const [open, setOpen] = useOpenState(`tg:${run.key}`, false);
+  const [shownCount, setShownCount] = useState(TRAIL_STEP_WINDOW);
+  const [showAll, setShowAll] = useState(false);
+  const summaryRef = useRef<HTMLSpanElement>(null);
+  const trailRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    trailRef.current = summaryRef.current?.closest<HTMLElement>(".tcw") ?? null;
+  });
   const { peek } = useOpenControl();
   const threadId = useThreadOfTimeline();
   const contextRuns = useTimelineRuns();
@@ -328,6 +337,15 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
   useEffect(() => {
     if (count >= 2 && peek(`tg:${run.key}`) === undefined && run.items.some((item) => peek(`tool:${item.key}`) === true)) setOpen(true);
   }, [count, run.key, run.items, peek, setOpen]);
+  const isLarge = count > TRAIL_STEP_WINDOW;
+  const runningIndex = states.indexOf("running");
+  let startIndex = 0;
+  if (isLarge && !showAll && count > shownCount) {
+    startIndex = count - shownCount;
+    if (runningIndex >= 0 && runningIndex < startIndex) startIndex = runningIndex;
+  }
+  const hiddenCount = startIndex;
+  const markExpandFocus = useExpandReveal(trailRef, hiddenCount, () => { setOpen(true); setShowAll(true); }, ".tk button.tcr", count > 1);
   if (!only) return null;
   if (count === 1) return <ToolCallRow item={only} live={live} />;
   const label = runLabel(run, running);
@@ -340,6 +358,8 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
   const outcomes = detail ? null : runOutcomes(run, live, cancelled);
   const duration = total === null ? "" : callDuration(total);
   const command = detail && run.kind === "command" ? detail : undefined;
+  const visibleItems = startIndex > 0 ? run.items.slice(startIndex) : run.items;
+  const stepBatch = Math.min(TRAIL_STEP_WINDOW, hiddenCount);
   return (
     <Collapsible
       open={open}
@@ -351,10 +371,11 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
           [lead, detail, outcomes ? `· ${outcomes.text}` : null, !detail && label.note ? `· ${label.note}` : null, duration].filter(Boolean).join(" "),
           state,
         ),
+        ...(isLarge && !open ? { "data-find-unmounted": "true" } : {}),
       }}
       summary={
         <>
-          <span className="tic">
+          <span ref={summaryRef} className="tic">
             <StateIcon state={state} Icon={Icon} group />
           </span>
           <span className="lb" data-command={command}>
@@ -377,11 +398,28 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
         </>
       }
     >
-      <div className="tk">
-        <TrailWindow open={open} items={run.items} rowHeight={26} render={(item) => (
-          <ToolCallRow key={item.key} item={item} live={live} />
-        )} />
-      </div>
+      {!isLarge || open ? (
+        <div className="tk">
+          {hiddenCount > 0 ? (
+            <Button
+              small
+              tone="quiet"
+              className="trail-show-earlier"
+              data-find-expand="true"
+              onClick={(event) => {
+                const next = (run.items.length - startIndex) + TRAIL_STEP_WINDOW;
+                if (next >= run.items.length) { markExpandFocus(event); setShowAll(true); }
+                else setShownCount(next);
+              }}
+            >
+              Show earlier {stepBatch} {stepBatch === 1 ? "step" : "steps"} ({hiddenCount} hidden)
+            </Button>
+          ) : null}
+          {visibleItems.map((item) => (
+            <ToolCallRow key={item.key} item={item} live={live} />
+          ))}
+        </div>
+      ) : null}
     </Collapsible>
   );
 }

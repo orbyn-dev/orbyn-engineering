@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dataChanged } from "../api/shell";
-import { AWAKE, COALESCE_MS, onAwake, registerRefresh, startDataRefresh, topics, under } from "./dataRefresh";
+import { AWAKE, COALESCE_MS, registerRefresh, startDataRefresh, topics, under } from "./dataRefresh";
 import { LIMITS_STALE_MS, limitsRefreshOn, readLimits, resetLimitsStore } from "./limitsStore";
 import { useAsync, type LoadContext } from "./useAsync";
 import { forgetKept } from "./keptData";
@@ -285,21 +285,4 @@ describe("a read whose joined retry another screen cancelled", () => {
     expect(first.reads).toHaveLength(1);
     expect(second.reads).toHaveLength(1);
   });
-});
-
-it("coalesces visible and focus bursts for window work and ignores stream-only reconnects", () => {
-  const run = vi.fn();
-  const stopWake = onAwake(run);
-  try {
-    dataChanged("*");
-    vi.advanceTimersByTime(COALESCE_MS);
-    expect(run).not.toHaveBeenCalled();
-    window.dispatchEvent(new Event("focus"));
-    document.dispatchEvent(new Event("visibilitychange"));
-    window.dispatchEvent(new Event("focus"));
-    vi.advanceTimersByTime(COALESCE_MS);
-    expect(run).toHaveBeenCalledTimes(1);
-  } finally {
-    stopWake();
-  }
 });

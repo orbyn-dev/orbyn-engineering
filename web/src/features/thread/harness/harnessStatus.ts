@@ -202,7 +202,7 @@ export function resolveHarnessStatus({
       toolsPermitted: false,
       credentialRevoked,
       badge: { label: "Disabled", tone: "failed" },
-      actionLabel: "Settings › Orbyn Harness",
+      actionLabel: "Settings › Providers & Models",
       capabilitySummary: "Engine disabled · history read-only",
       limitationNotice:
         "Orbyn Harness is disabled. History stays readable without converting this thread; re-enable it or switch engines to send new turns.",
@@ -222,7 +222,7 @@ export function resolveHarnessStatus({
       actionLabel: "Rebind in Orbyn Harness",
       capabilitySummary: "Endpoint or key binding changed",
       limitationNotice:
-        "This profile’s endpoint or credential binding changed (409). Re-save or verify the connection in Settings › Orbyn Harness before sending new turns.",
+        "This profile’s endpoint or credential binding changed (409). Re-save or verify the connection in Settings › Providers & Models before sending new turns.",
     };
   }
 
@@ -239,7 +239,7 @@ export function resolveHarnessStatus({
       actionLabel: "Update API key",
       capabilitySummary: "Credential revoked · tools blocked",
       limitationNotice:
-        "Credential revoked for this harness profile. Replace or re-verify the API key in Settings › Orbyn Harness to send turns.",
+        "Credential revoked for this harness profile. Replace or re-verify the API key in Settings › Providers & Models to send turns.",
     };
   }
 
@@ -257,7 +257,7 @@ export function resolveHarnessStatus({
       actionLabel: "Open Orbyn Harness",
       capabilitySummary: "Pinned profile missing or removed",
       limitationNotice:
-        `Profile “${missingPinnedProfile.profileId}” is no longer configured. Reconfigure or pick another model in Settings › Orbyn Harness before sending new turns.`,
+        `Profile “${missingPinnedProfile.profileId}” is no longer configured. Reconfigure or pick another model in Settings › Providers & Models before sending new turns.`,
     };
   }
 
@@ -275,7 +275,7 @@ export function resolveHarnessStatus({
       actionLabel: "Open Orbyn Harness",
       capabilitySummary: "Could not check harness status",
       limitationNotice:
-        "Couldn’t load Orbyn Harness profile status from the server. Check your connection or inspect profiles in Settings › Orbyn Harness.",
+        "Couldn’t load Orbyn Harness profile status from the server. Check your connection or inspect profiles in Settings › Providers & Models.",
     };
   }
 
@@ -292,7 +292,7 @@ export function resolveHarnessStatus({
       actionLabel: "Set up API key",
       capabilitySummary: "No API provider configured",
       limitationNotice:
-        "Connect an API key or local model server in Settings › Orbyn Harness to run turns with Orbyn’s built-in coding agent.",
+        "Connect an API key or local model server in Settings › Providers & Models to run turns with Orbyn’s built-in coding agent.",
     };
   }
 
@@ -309,7 +309,7 @@ export function resolveHarnessStatus({
       actionLabel: "Verify in Orbyn Harness",
       capabilitySummary: "Restricted endpoint · tools blocked",
       limitationNotice:
-        "This endpoint is restricted. File edits and tool calls are blocked until the endpoint is verified in Settings › Orbyn Harness.",
+        "This endpoint is restricted. File edits and tool calls are blocked until the endpoint is verified in Settings › Providers & Models.",
     };
   }
 
@@ -324,7 +324,7 @@ export function resolveHarnessStatus({
         toolsPermitted: true,
         credentialRevoked: false,
         badge: { label: "Verified", tone: "done" },
-        actionLabel: "Settings › Orbyn Harness",
+        actionLabel: "Settings › Providers & Models",
         capabilitySummary: "Coding tools verified",
         limitationNotice:
           "File edits, verification checks, and tool calls are enabled for this profile.",
@@ -339,7 +339,7 @@ export function resolveHarnessStatus({
       toolsPermitted: true,
       credentialRevoked: false,
       badge: { label: "Read-only", tone: "preview" },
-      actionLabel: "Settings › Orbyn Harness",
+      actionLabel: "Settings › Providers & Models",
       capabilitySummary: "Read-only mode · scoped read tools verified",
       limitationNotice:
         "Read-only mode: file edits, patches, and shell commands are blocked. Only scoped read-only tools (such as read_file) can run.",
@@ -359,7 +359,7 @@ export function resolveHarnessStatus({
       actionLabel: "Verify coding tools",
       capabilitySummary: "Text-only · coding tools paused",
       limitationNotice:
-        "Text-only endpoint: tool calls and file edits are paused until tool calling is verified in Settings › Orbyn Harness.",
+        "Text-only endpoint: tool calls and file edits are paused until tool calling is verified in Settings › Providers & Models.",
     };
   }
 
@@ -375,7 +375,7 @@ export function resolveHarnessStatus({
     actionLabel: "Verify coding tools",
     capabilitySummary: "Text-only · tools unverified",
     limitationNotice:
-      "File edits and tool calls stay unavailable until this endpoint is verified in Settings › Orbyn Harness.",
+      "File edits and tool calls stay unavailable until this endpoint is verified in Settings › Providers & Models.",
   };
 }
 

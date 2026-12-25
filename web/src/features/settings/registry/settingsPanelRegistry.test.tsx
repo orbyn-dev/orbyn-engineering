@@ -14,11 +14,11 @@ import {
 const ALL_SECTIONS: readonly SettingsSection[] = [
   "general",
   "crew",
-  "harness",
   "providers",
+  "projects",
+  "keybindings",
   "safety",
   "secrets",
-  "budgets",
   "maintenance",
 ];
 
@@ -41,7 +41,7 @@ describe("settingsPanelRegistry", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps one compiled table for all 8 consolidated sections", () => {
+  it("keeps one compiled table for all consolidated sections", () => {
     expect(SETTINGS_PANELS).toHaveLength(ALL_SECTIONS.length);
     expect(SETTINGS_PANELS.map((entry) => entry.id)).toEqual([...ALL_SECTIONS]);
     for (const section of ALL_SECTIONS) {
@@ -73,7 +73,7 @@ describe("settingsPanelRegistry", () => {
     await settleAsyncRender();
 
     expect(screen.getByRole("region", { name: "Settings" })).toBeVisible();
-    expect(screen.getByRole("status")).toHaveTextContent(/Unable to render “System & Shortcuts” settings right now\./);
+    expect(screen.getByRole("status")).toHaveTextContent(/Unable to render “System” settings right now\./);
     expect(screen.getByRole("status")).toHaveAttribute("data-settings-panel-fallback", "unavailable");
     const callsAfterCrash = renderCount.mock.calls.length;
 

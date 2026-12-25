@@ -165,7 +165,7 @@ it("does not label a missing physical checkout as its logical group", async () =
 });
 
 it("shows the scope line on all project-scoped sections so overrides stay switchable", async () => {
-  expect([...SCOPE_LINE_SECTIONS]).toEqual(["harness", "providers"]);
+  expect([...SCOPE_LINE_SECTIONS]).toEqual(["providers"]);
 
   const user = userEvent.setup();
   window.location.hash = "#/settings/providers?project=mock%3Ap-app&checkout=p-app";

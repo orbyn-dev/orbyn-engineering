@@ -24,7 +24,6 @@ import { SideThreadActions } from "./view/SideChatPanel";
 import { AskChief, isHistoricalRecord } from "./crew/AskChief";
 import { openActivityDetails, openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
 import { ArchivedBanner, CompactingStep } from "./ThreadStates";
-import { SearchingTranscript } from "./trail/TrailWindow";
 import { Transcript } from "./Transcript";
 import { ServiceDownBanner } from "./banners/ConnectionStatus";
 import { ContextFullBanner, ImportedThreadMarker, LimitBanner, ThreadErrorBanner, isContextNearlyFull } from "./banners/ThreadBanners";
@@ -40,7 +39,7 @@ import { CrewQuoteContext, liveBotTarget, quoteToBotAction } from "./crew/direct
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
 import { StopTaskDialog } from "./crew/continuity/StopTaskDialog";
-import { clearLiveHumanStop, liveHumanStopOf } from "./crew/continuity/liveStop";
+import { clearLiveHumanStop, liveHumanStopOf, useLiveHumanStopsRevision } from "./crew/continuity/liveStop";
 import { useCrewStopQueue } from "./crew/continuity/useCrewStopQueue";
 import { cancelledRunStopView } from "../crew";
 import { StoppedRunCard } from "./crew/continuity/StoppedRunCard";
@@ -279,6 +278,39 @@ export function ThreadView({ id }: { id: string }) {
   const panelPresent = useLingering(effectivePanelOpen, motion.enabled ? motion.exitMs : 0);
   // A panel that is already open when the thread appears stays still; later opens and closes slide.
   const panelMoves = useSettledAfter(thread ? id : null);
+  const anyBotLive = useMemo(() => crewBots.some(isDelegatedBotLive), [crewBots]);
+  const crewRefreshToken = useMemo(
+    () => crewBots.map((bot) => `${bot.bot_id}:${bot.state}:${bot.active_task_id ?? ""}`).join("|"),
+    [crewBots],
+  );
+  const chiefComms = useMemo(
+    () => ({
+      mode: crewChannel.chiefCommsMode,
+      effectiveMode: crewChannel.effectiveChiefCommsMode,
+      downgradeReason: crewChannel.chiefCommsDowngradeReason,
+      onSnapshot: crewChannel.applyChannelSnapshot,
+      onRefresh: crewChannel.refresh,
+    }),
+    [
+      crewChannel.chiefCommsMode,
+      crewChannel.effectiveChiefCommsMode,
+      crewChannel.chiefCommsDowngradeReason,
+      crewChannel.applyChannelSnapshot,
+      crewChannel.refresh,
+    ],
+  );
+  const stoppedTargetName = useMemo(
+    () => crewBots.find((bot) => bot.bot_id !== "chief")?.bot_name ?? "Builder",
+    [crewBots],
+  );
+  const liveStopsRevision = useLiveHumanStopsRevision();
+  const stoppedRunView = useMemo(() => {
+    void liveStopsRevision;
+    if (thread?.last_run_state !== "cancelled" || crewChannel.policy == null || anyBotLive) return null;
+    const liveBotIds = crewBots.filter((bot) => liveHumanStopOf(id, bot.bot_id)).map((bot) => bot.bot_id);
+    return cancelledRunStopView({ goalStatus: crewChannel.goalStatus, liveBotIds });
+  }, [id, thread?.last_run_state, crewChannel.policy, crewChannel.goalStatus, anyBotLive, crewBots, liveStopsRevision]);
+  const engine = useMemo(() => (thread ? engineById(engines, thread.engine) : null), [engines, thread]);
 
   if (!thread) {
     if (missing) {
@@ -301,7 +333,6 @@ export function ThreadView({ id }: { id: string }) {
     );
   }
 
-  const engine = engineById(engines, thread.engine);
   // The panel takes the thread's place on the phone and when maximised; otherwise it docks or floats over it.
   const swapped = effectivePanelOpen && (phone || maximized);
 
@@ -332,7 +363,7 @@ export function ThreadView({ id }: { id: string }) {
         data-chat-width={chatWidth}
       >
         <TopBar
-          key={JSON.stringify([thread.project_id, thread.id])}
+          key={`${thread.project_id}:${thread.id}`}
           thread={thread}
           project={project}
           detailsShown={panelOpen && panelTab === "activity"}
@@ -351,13 +382,7 @@ export function ThreadView({ id }: { id: string }) {
             useUi.getState().togglePanel("terminal");
           }}
           bots={crewChannel.bots}
-          chiefComms={{
-            mode: crewChannel.chiefCommsMode,
-            effectiveMode: crewChannel.effectiveChiefCommsMode,
-            downgradeReason: crewChannel.chiefCommsDowngradeReason,
-            onSnapshot: crewChannel.applyChannelSnapshot,
-            onRefresh: crewChannel.refresh,
-          }}
+          chiefComms={chiefComms}
         />
         {thread.lifecycle?.relation === "side" ? <SideThreadActions key={id} side={thread} /> : null}
         {finding ? <ThreadFind threadId={id} onClose={() => setFinding(false)} /> : null}
@@ -373,14 +398,13 @@ export function ThreadView({ id }: { id: string }) {
             <CrewSummaryCard key={`staged-crew:${thread.id}`} thread={thread} staged />
           ) : (
             <CrewQuoteContext.Provider value={crewQuote}>
-            <SearchingTranscript.Provider value={finding}>
             <Transcript
               statusInFooter
               quoteToBot={quoteToBot}
               activeRunId={thread.active_run?.id ?? null}
               threadId={id}
-              active={thread.active_run !== null || crewChannel.bots.some(isDelegatedBotLive)}
-              crewRefreshToken={crewChannel.bots.map((bot) => bot.bot_id + ":" + bot.state + ":" + (bot.active_task_id ?? "")).join("|")}
+              active={thread.active_run !== null || anyBotLive}
+              crewRefreshToken={crewRefreshToken}
               readUpTo={lastVisit}
               onOpenSession={() => {
                 if (focused) useFocusView.getState().leave();
@@ -412,12 +436,11 @@ export function ThreadView({ id }: { id: string }) {
                     goalState={crewChannel.goalStatus?.state ?? crewChannel.goal?.state ?? thread?.goal?.status ?? "none"}
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
-                  {!crewChannel.bots.some(isDelegatedBotLive) ? <RunStatusLine thread={thread} /> : null}
+                  {!anyBotLive ? <RunStatusLine thread={thread} /> : null}
                   <BackgroundWorkLine thread={thread} onSelectBot={botPanelTabs.openBotTab} />
                 </>
               }
             />
-            </SearchingTranscript.Provider>
             </CrewQuoteContext.Provider>
           )}
           <ImportedThreadMarker thread={thread} />
@@ -427,12 +450,12 @@ export function ThreadView({ id }: { id: string }) {
           {isContextNearlyFull(usage, false) ? <ContextFullBanner thread={thread} /> : <CompactingStep thread={thread} />}
           <TaskGateBar key={id} threadId={id} />
           <ServiceDownBanner />
-          {thread.last_run_state === "cancelled" && crewChannel.policy != null && !crewChannel.bots.some(isDelegatedBotLive) ? (
+          {stoppedRunView && crewChannel.policy != null ? (
             <StoppedRunCard
               policy={crewChannel.policy}
-              targetName={crewBots.find((bot) => bot.bot_id !== "chief")?.bot_name ?? "Builder"}
-              liveHumanStop={cancelledRunStopView({ goalStatus: crewChannel.goalStatus, liveBotIds: crewBots.filter((bot) => liveHumanStopOf(id, bot.bot_id)).map((bot) => bot.bot_id) }).liveHumanStop}
-              stopCode={cancelledRunStopView({ goalStatus: crewChannel.goalStatus, liveBotIds: crewBots.filter((bot) => liveHumanStopOf(id, bot.bot_id)).map((bot) => bot.bot_id) }).stopCode}
+              targetName={stoppedTargetName}
+              liveHumanStop={stoppedRunView.liveHumanStop}
+              stopCode={stoppedRunView.stopCode}
               onReviewChanges={() => openPanelTab("diff")}
               onViewChecks={() => openPanelTab("review")}
             />
