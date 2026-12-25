@@ -511,10 +511,7 @@ impl EngineManager {
             drivers.push(driver);
         }
         for engine in KNOWN_ENGINES {
-            let overridden = self
-                .executable_override_for(engine.id, engine.id)
-                .ok()
-                .flatten();
+            let overridden = self.executable_override_for(engine.id, engine.id)?;
             if self
                 .config
                 .known_engine_ids
