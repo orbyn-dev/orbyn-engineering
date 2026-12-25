@@ -204,6 +204,8 @@ impl Core {
         let Some(project) = projects.iter().find(|p| p.path == path) else {
             return Ok(());
         };
+        // Check thread existence with an indexed EXISTS query instead of loading and hydrating
+        // every live and archived thread just to test emptiness.
         if !self.store.project_has_threads(&project.id)? {
             self.store.delete_project(&project.id)?;
         }

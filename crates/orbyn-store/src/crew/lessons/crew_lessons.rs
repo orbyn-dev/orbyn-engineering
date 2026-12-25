@@ -569,6 +569,12 @@ impl Store {
         Ok(())
     }
 
+    /// Purges deleted lessons whose 10 s Undo ended, each with its audit row and remembered fingerprint
+    /// in one transaction.
+    pub fn purge_expired_crew_lessons(&self) -> Result<Vec<String>> {
+        self.commit(|tx, _| purge_deleted(tx, &purge_before()))
+    }
+
     /// Purges deleted lessons whose Undo ended before `older_than` (an RFC 3339 cutoff), each with its audit row and
     /// remembered fingerprint in this one transaction. Tests and the deadline pass a cutoff instead of sleeping.
     #[cfg(any(test, feature = "test-support"))]
