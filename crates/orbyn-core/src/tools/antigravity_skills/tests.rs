@@ -121,4 +121,22 @@ fn enforces_max_skill_bytes_and_inherit_depth() {
         discover_checked(&cwd, None, &profile, true, true),
         Err(AntigravitySkillsError::ScanBudgetExhausted)
     );
+
+    // Budget exhaustion in builtin skills must also propagate from discover_checked.
+    let tmp_builtin = TempDir::new();
+    let (cwd2, profile2) = (tmp_builtin.path().join("w"), tmp_builtin.path().join("p"));
+    let builtin_big = profile2.join("antigravity-acp/builtin/skills/big");
+    std::fs::create_dir_all(&builtin_big).unwrap();
+    std::fs::write(
+        builtin_big.join("SKILL.md"),
+        format!(
+            "---\nname: big\ndescription: {}\n---\n",
+            "x".repeat(MAX_SKILL_BYTES)
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        discover_checked(&cwd2, None, &profile2, true, true),
+        Err(AntigravitySkillsError::ScanBudgetExhausted)
+    );
 }

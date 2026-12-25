@@ -327,8 +327,15 @@ impl Core {
                 if thread.id == own.id {
                     return Err(CoreError::Invalid("A thread cannot stop itself.".into()));
                 }
-                let stopped = thread.active_run.map(|run| self.runs.cancel(&run.id));
-                json!({ "stopped": matches!(stopped, Some(Ok(()))) })
+                let stopped = match thread.active_run {
+                    Some(run) => match self.runs.cancel(&run.id) {
+                        Ok(()) => true,
+                        Err(CoreError::RunClosed) => false,
+                        Err(error) => return Err(error),
+                    },
+                    None => false,
+                };
+                json!({ "stopped": stopped })
             }
             "orbyn_delegate_task" => {
                 let nested =

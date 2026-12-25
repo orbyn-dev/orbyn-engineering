@@ -542,3 +542,50 @@ async fn thread_read_item_rejects_missing_unknown_item_id_and_invalid_parameters
         assert!(msg.to_lowercase().contains("not found"), "{args}: {msg}");
     }
 }
+
+#[tokio::test]
+async fn thread_interrupt_propagates_cancel_errors_instead_of_stopped_false() {
+    let w = ThreadReadWorld::new();
+    let own = w.core.store.thread(&w.thread).unwrap();
+    let peer = w
+        .core
+        .store
+        .create_thread(NewThread {
+            project_id: w.project.clone(),
+            title: "peer".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: own.cwd,
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let run = w
+        .core
+        .store
+        .admit_run(crate::store::Admission {
+            thread_id: &peer.id,
+            prompt: "hello",
+            actor: "test",
+        })
+        .unwrap();
+    // Flip the run's owner epoch so runs.cancel() returns Err(CoreError::StaleOwner).
+    w.core
+        .store
+        .writer_for_test()
+        .execute(
+            "UPDATE runs SET owner_epoch = 'stale-epoch' WHERE id = ?1",
+            [&run.id],
+        )
+        .unwrap();
+    let (_msg, is_err) = w
+        .call_text("orbyn_thread_interrupt", json!({ "thread_id": peer.id }))
+        .await;
+    assert!(
+        is_err,
+        "orbyn_thread_interrupt must propagate cancel errors instead of returning stopped: false"
+    );
+}
