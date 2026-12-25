@@ -126,7 +126,7 @@ async fn a_ceiling_of_on_or_off_never_trips_and_the_record_is_still_shown() {
         assert_eq!(row.state, wire::AutopilotAreaState::CeilingLower);
         assert_eq!((row.record.merges, row.record.reverts), (6, 1));
         assert_eq!(
-            row.now.to_owned(),
+            row.now,
             if ceiling == Mode::On {
                 wire::AutopilotMode::On
             } else {

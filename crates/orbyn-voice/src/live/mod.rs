@@ -292,8 +292,9 @@ pub fn redact_secret(message: &str, secret: &SecretApiKey) -> String {
 
 /// Returns `true` when `text` is a hands-free stop/cancel voice command.
 ///
-/// Matches `"stop"`, `"stop everything"`, `"cancel"`, `"hold on"` (plus common polite variants
-/// like `"cancel that"` / `"stop talking"`), ignoring case and surrounding punctuation.
+/// Matches `"stop"`, `"stop everything"`, `"wait"`, `"cancel"`, `"hold on"`, `"never mind"`
+/// (plus common polite variants like `"cancel that"` / `"stop talking"`), ignoring case and
+/// surrounding punctuation.
 pub fn is_stop_phrase(text: &str) -> bool {
     let normalized = text
         .trim()
@@ -304,7 +305,17 @@ pub fn is_stop_phrase(text: &str) -> bool {
         .join(" ");
     matches!(
         normalized.as_str(),
-        "stop" | "stop everything" | "cancel" | "hold on" | "cancel that" | "stop talking"
+        "stop"
+            | "stop everything"
+            | "wait"
+            | "wait a second"
+            | "cancel"
+            | "hold on"
+            | "hold up"
+            | "cancel that"
+            | "stop talking"
+            | "never mind"
+            | "nevermind"
     )
 }
 

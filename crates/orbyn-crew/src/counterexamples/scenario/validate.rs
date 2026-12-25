@@ -170,7 +170,6 @@ impl ScenarioSpec {
     }
 }
 
-/// Why a scenario or schedule shape is rejected.
 /// A display line: trimmed, bounded, without control characters or secrets.
 /// Selector-looking text is harmless display text and stays allowed.
 fn safe_line(text: &str, max: usize) -> Result<(), &'static str> {

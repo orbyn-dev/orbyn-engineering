@@ -39,7 +39,6 @@ pub const EVENT_VOICE_TRANSCRIPT: &str = "orbyn://voice-transcript";
 /// Tauri event emitted when the global voice hotkey is pressed, released, or toggled.
 pub const EVENT_VOICE_HOTKEY: &str = "orbyn://voice-hotkey";
 
-const FORBIDDEN: &str = "forbidden";
 const UNAVAILABLE: &str = "unavailable";
 
 pub(super) struct VoiceRuntimeState {
@@ -403,9 +402,7 @@ pub(super) fn build_resolver(
     resolver
 }
 
-pub(super) fn require_caller(window: &WebviewWindow) -> Result<(), String> {
-    crate::presence::require_caller(window).map_err(|_| FORBIDDEN.to_owned())
-}
+use crate::presence::require_product_caller as require_caller;
 
 fn desktop_stream_error(engine: VoiceEngineKind) -> Option<&'static str> {
     match engine {

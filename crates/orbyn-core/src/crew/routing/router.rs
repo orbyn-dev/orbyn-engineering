@@ -57,10 +57,6 @@ pub enum RouteFailure {
     Refused(RouteRefusal),
 }
 
-fn kind_name(kind: BriefKind) -> String {
-    crate::crew::wire_name(&kind)
-}
-
 fn core_author() -> CrewAuthor {
     CrewAuthor {
         role: CrewRole::Core,
@@ -93,7 +89,7 @@ fn score_text(view: &EngineView, scored: &Scored, kind: BriefKind) -> String {
         "{}: {} for {} briefs = pass rate {} ({basis}) and headroom {} ({headroom}).",
         view.name,
         scored.score.score,
-        kind_name(kind),
+        crate::crew::wire_name(&kind),
         scored.pass_permille,
         scored.headroom_permille
     )
@@ -382,7 +378,7 @@ fn route_at(
             "highest_score",
             format!(
                 "Highest score for {} briefs: {}.",
-                kind_name(brief.kind),
+                crate::crew::wire_name(&brief.kind),
                 chosen_score.score.score
             ),
         )),

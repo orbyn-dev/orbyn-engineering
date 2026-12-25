@@ -10,6 +10,42 @@ use crate::crew::tests::flow::run_page::{
 use crate::crew::tests::review::support::arc;
 use crate::crew::tests::support::harness::{brief, key, world};
 
+pub(super) struct EvidenceSeed<'a> {
+    pub(super) check: &'a str,
+    pub(super) command: &'a str,
+    pub(super) commit: &'a str,
+    pub(super) proves: &'a str,
+    pub(super) outcome: &'a str,
+    pub(super) exit_code: Value,
+}
+
+pub(super) fn add_evidence_with(
+    store: &crate::store::Store,
+    task: &str,
+    base: &Value,
+    seed: EvidenceSeed<'_>,
+) -> String {
+    let mut value = base.clone();
+    value["id"] = json!("");
+    value["check"] = json!(seed.check);
+    value["command"] = json!(seed.command);
+    value["commit"] = json!(seed.commit);
+    value["proves"] = json!(seed.proves);
+    value["does_not_prove"] = json!("Anything else.");
+    value["outcome"] = json!(seed.outcome);
+    if seed.exit_code.is_null() {
+        value.as_object_mut().unwrap().remove("exit_code");
+    } else {
+        value["exit_code"] = seed.exit_code;
+    }
+    value["duration_ms"] = json!(1);
+    value["id"] = json!(object_id(&value).unwrap());
+    store
+        .add_crew_object(task, &CrewObject::parse(&value).unwrap())
+        .unwrap();
+    value["id"].as_str().unwrap().to_owned()
+}
+
 /// One fake evidence row of a later round with the outcome and exit code the test needs.
 fn row(
     store: &crate::store::Store,
@@ -20,25 +56,19 @@ fn row(
     outcome: &str,
     exit_code: Value,
 ) -> String {
-    let mut value = base.clone();
-    value["id"] = json!("");
-    value["check"] = json!(check);
-    value["command"] = json!(command);
-    value["commit"] = json!("d".repeat(40));
-    value["proves"] = json!("It proves something.");
-    value["does_not_prove"] = json!("Anything else.");
-    value["outcome"] = json!(outcome);
-    if exit_code.is_null() {
-        value.as_object_mut().unwrap().remove("exit_code");
-    } else {
-        value["exit_code"] = exit_code;
-    }
-    value["duration_ms"] = json!(1);
-    value["id"] = json!(object_id(&value).unwrap());
-    store
-        .add_crew_object(task, &CrewObject::parse(&value).unwrap())
-        .unwrap();
-    value["id"].as_str().unwrap().to_owned()
+    add_evidence_with(
+        store,
+        task,
+        base,
+        EvidenceSeed {
+            check,
+            command,
+            commit: &"d".repeat(40),
+            proves: "It proves something.",
+            outcome,
+            exit_code,
+        },
+    )
 }
 
 #[tokio::test]

@@ -439,9 +439,12 @@ impl ComputerBackend for LocalBackend {
         };
         let _sync = self.safety_sync_lock.lock().await;
         if config.enabled && config.mode != ComputerMode::Off {
-            let _ = h
+            if let Err(error) = h
                 .safety_start(config.pointer_pause, config.double_esc_abort, None)
-                .await;
+                .await
+            {
+                tracing::warn!(%error, "could not start computer-use safety monitor");
+            }
         } else {
             h.safety_stop_if_running().await;
         }

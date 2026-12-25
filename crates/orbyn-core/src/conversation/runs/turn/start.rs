@@ -208,17 +208,17 @@ impl RunManager {
         let use_kernel_context = crew
             .as_ref()
             .is_some_and(|core| core.kernel_context_selected());
-        // What the engine reads is masked once, here, for every engine; the person's own
-        // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
+        // Mask engine input once; message, queue, timeline, and `/goal` stay as typed.
         let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
-        let turn_in = (
-            &kind,
-            sent_prompt.as_str(),
-            route.selection.as_slice(),
-            chief_comms_mode,
-        );
         let (crew_context, cu) = self
-            .turn_role_contexts(crew.as_deref(), thread, turn_in)
+            .turn_role_contexts(
+                crew.as_deref(),
+                thread,
+                &kind,
+                &sent_prompt,
+                &route.selection,
+                chief_comms_mode,
+            )
             .await;
         let target_root = target_root(&checkout).await;
         let branch = branch_name(&checkout).await;

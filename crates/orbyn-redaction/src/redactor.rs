@@ -386,23 +386,23 @@ impl Redactor {
 /// Counts secret values hidden in a stored JSON value: `[redacted]` markers placed on write, any
 /// remaining recognised format or person pattern match, or a whole-row `withheld` placeholder.
 pub fn count_hidden_in_value(value: &Value, person: &Redactor) -> u32 {
+    fn count_text(text: &str, person: &Redactor) -> usize {
+        let stored = text.matches("[redacted]").count();
+        let without_marker = text.replace("[redacted]", " ");
+        let locked = Redactor::locked();
+        let locked_hits = locked.spans(&without_marker).len();
+        let after_locked = locked.labelled(&without_marker);
+        let person_hits = person.spans(&after_locked).len();
+        stored + locked_hits + person_hits
+    }
+
     fn count_inner(value: &Value, person: &Redactor) -> usize {
         match value {
-            Value::String(text) => {
-                let stored = text.matches("[redacted]").count();
-                let without_marker = text.replace("[redacted]", " ");
-                let locked = Redactor::locked();
-                let locked_hits = locked.spans(&without_marker).len();
-                let after_locked = locked.labelled(&without_marker);
-                let person_hits = person.spans(&after_locked).len();
-                stored + locked_hits + person_hits
-            }
+            Value::String(text) => count_text(text, person),
             Value::Array(items) => items.iter().map(|item| count_inner(item, person)).sum(),
             Value::Object(map) => map
                 .iter()
-                .map(|(key, item)| {
-                    count_inner(&Value::String(key.clone()), person) + count_inner(item, person)
-                })
+                .map(|(key, item)| count_text(key, person) + count_inner(item, person))
                 .sum(),
             _ => 0,
         }

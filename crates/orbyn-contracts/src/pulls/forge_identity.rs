@@ -53,10 +53,6 @@ pub struct UpsertForgeIdentityRule {
 }
 }
 
-fn default_true() -> bool {
-    true
-}
-
 wire! {
 /// One signed-in forge CLI account observed for a specific host.
 pub struct ForgeHostAccount {
@@ -64,7 +60,7 @@ pub struct ForgeHostAccount {
     pub account: String,
     pub active: bool,
     /// False when the CLI reported a failed, expired, or invalid login for this account.
-    #[serde(default = "default_true")]
+    #[serde(default = "crate::crew::default_true")]
     pub available: bool,
 }
 }

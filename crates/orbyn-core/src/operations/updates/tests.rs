@@ -615,7 +615,7 @@ async fn the_polled_status_is_kept_until_something_changes_and_then_announced() 
     assert_eq!(forced.app.latest.as_deref(), Some("99.0.0"));
     // Anything that changes the picture drops what was kept and says so.
     lock(&f.core.updates.known).app_latest = Some("100.0.0".into());
-    f.core.updates.changed();
+    f.core.updates.invalidate_status();
     assert_eq!(
         windows.events.try_recv().unwrap(),
         orbyn_contracts::ShellEvent::DataChanged {

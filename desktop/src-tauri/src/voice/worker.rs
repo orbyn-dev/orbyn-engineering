@@ -538,7 +538,7 @@ mod tests {
             "vi-VN".into(),
             false,
             true,
-            Some(1_500),
+            Some(3_000),
             None,
         );
         assert!(
@@ -549,7 +549,7 @@ mod tests {
         );
         assert_eq!(
             (cfg.locale.as_str(), cfg.silence_hangover_ms),
-            ("vi-VN", 900)
+            ("vi-VN", 2_500)
         );
         let def = build_worker_voice_config(
             VoiceEngineKind::BuiltinSherpa,

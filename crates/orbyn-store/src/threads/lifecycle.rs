@@ -510,7 +510,6 @@ impl Store {
         })
     }
 
-    /// Writes a generated title unless someone renamed the thread meanwhile.
     /// How many runs a thread has been given, this one included.
     pub fn run_count(&self, thread_id: &str) -> Result<i64> {
         Ok(self.reader().query_row(
@@ -520,6 +519,7 @@ impl Store {
         )?)
     }
 
+    /// Writes a generated title unless someone renamed the thread meanwhile.
     pub fn apply_generated_title(&self, id: &str, expected: &str, title: &str) -> Result<bool> {
         self.commit(|tx, appended| {
             let changed = tx.execute(
@@ -650,9 +650,8 @@ impl Store {
 
     pub fn settings(&self) -> Result<ServerSettings> {
         let stored = self.setting(SETTINGS_KEY)?;
-        Ok(stored
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_else(default_settings))
+        let parsed = stored.as_deref().map(serde_json::from_str).transpose()?;
+        Ok(parsed.unwrap_or_else(default_settings))
     }
 
     pub fn save_settings(&self, settings: &ServerSettings, actor: &str) -> Result<()> {

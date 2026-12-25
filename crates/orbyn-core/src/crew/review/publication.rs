@@ -34,25 +34,16 @@ struct Request {
     renew: Option<String>,
 }
 
-/// Constructed only after an internal durable claim. No wire deserializer can mint it.
-pub(in crate::crew) struct PendingReviewComment {
-    row: Publication,
-}
-impl PendingReviewComment {
-    fn claimed(row: Publication) -> Self {
-        Self { row }
-    }
-    fn ask(&self) -> ActionAsk {
-        ActionAsk {
-            kind: ActionKind::Network,
-            target: self.row.target.resource(),
-            paths: vec![],
-            summary: format!(
-                "Advisory {} review round {} for PR {}, reviewed head {}",
-                self.row.lane, self.row.round, self.row.target.number, self.row.target.head
-            ),
-            detail: json!({"crew_review_comment":self.row.id,"claim":self.row.claim,"scope_digest":self.row.admission_digest(),"revision":self.row.revision,"body_sha256":self.row.body_sha256,"head":self.row.target.head}),
-        }
+fn review_comment_ask(row: &Publication) -> ActionAsk {
+    ActionAsk {
+        kind: ActionKind::Network,
+        target: row.target.resource(),
+        paths: vec![],
+        summary: format!(
+            "Advisory {} review round {} for PR {}, reviewed head {}",
+            row.lane, row.round, row.target.number, row.target.head
+        ),
+        detail: json!({"crew_review_comment":row.id,"claim":row.claim,"scope_digest":row.admission_digest(),"revision":row.revision,"body_sha256":row.body_sha256,"head":row.target.head}),
     }
 }
 struct AdmissionGuard {
@@ -369,7 +360,7 @@ impl Core {
             id: row.id.clone(),
             claim: row.claim.clone().ok_or_else(unavailable)?,
         };
-        let ask = PendingReviewComment::claimed(row.clone()).ask();
+        let ask = review_comment_ask(row);
         let verdict = self.gate.request(&binding.scope, ask).await;
         *row = self
             .store

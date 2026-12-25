@@ -61,11 +61,12 @@ fn prepare_driver(
     if kid == Some("deepseek") {
         strip_managed_env(&mut plain, &mut secrets);
         if eng.id == "deepseek"
-            && let Ok(Some(secret)) = crate::credentials::engine_spawn_secret_from(
+            && let Some(secret) = crate::credentials::engine_spawn_secret_from(
                 ctx.store,
                 &ctx.credentials,
                 "deepseek",
             )
+            .map_err(|err| CoreError::EngineUnavailable(err.to_string()))?
         {
             merge_env(
                 &mut secrets,

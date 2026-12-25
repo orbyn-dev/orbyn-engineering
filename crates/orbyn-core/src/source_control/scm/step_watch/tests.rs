@@ -13,7 +13,7 @@ struct Fixture {
     project: String,
 }
 
-async fn fixture() -> Fixture {
+async fn build_fixture(with_commit: bool) -> (Fixture, String) {
     let dir = TempDir::new();
     let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
@@ -25,6 +25,30 @@ async fn fixture() -> Fixture {
         &path,
         &["remote", "add", "origin", "https://github.com/org/repo.git"],
     );
+    let head = if with_commit {
+        std::fs::create_dir_all(path.join("src")).unwrap();
+        std::fs::write(path.join("src/feature.rs"), "pub fn feature() {}\n").unwrap();
+        run_git(&path, &["add", "."]);
+        run_git(
+            &path,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "commit",
+                "-q",
+                "-m",
+                "change",
+            ],
+        );
+        String::from_utf8(crate::testing::git(&path, &["rev-parse", "HEAD"]).stdout)
+            .unwrap()
+            .trim()
+            .to_owned()
+    } else {
+        "csv".to_owned()
+    };
     let cwd = path.to_string_lossy().into_owned();
     let project = core
         .store
@@ -54,18 +78,29 @@ async fn fixture() -> Fixture {
         })
         .unwrap()
         .id;
-    let pull=serde_json::from_value(json!({"number":7,"state":"open","title":"Export","url":"https://github.com/org/repo/pull/7",
-        "head":"csv","base":"main","author":null})).unwrap();
+    let pull = serde_json::from_value(json!({
+        "number": 7, "state": "open", "title": "Export",
+        "url": "https://github.com/org/repo/pull/7",
+        "head": head, "base": "main", "author": null
+    }))
+    .unwrap();
     core.store.link_pull(&thread, &project, &pull).unwrap();
     core.start_step_watch(&thread, 7, StartStepWatch { step: None })
         .await
         .unwrap();
-    Fixture {
-        _dir: dir,
-        core,
-        thread,
-        project,
-    }
+    (
+        Fixture {
+            _dir: dir,
+            core,
+            thread,
+            project,
+        },
+        head,
+    )
+}
+
+async fn fixture() -> Fixture {
+    build_fixture(false).await.0
 }
 
 impl Fixture {
@@ -411,82 +446,7 @@ async fn crew_projection_is_head_scoped_and_fenced_by_stop() {
 }
 
 async fn fixture_with_commit() -> (Fixture, String) {
-    use crate::testing::run_git;
-    let dir = TempDir::new();
-    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
-    config.engines.lookup_latest = false;
-    let core = Core::open(config).unwrap();
-    let path = dir.path().join("work");
-    std::fs::create_dir(&path).unwrap();
-    run_git(&path, &["init", "-q", "-b", "main"]);
-    run_git(
-        &path,
-        &["remote", "add", "origin", "https://github.com/org/repo.git"],
-    );
-    std::fs::create_dir_all(path.join("src")).unwrap();
-    std::fs::write(path.join("src/feature.rs"), "pub fn feature() {}\n").unwrap();
-    run_git(&path, &["add", "."]);
-    run_git(
-        &path,
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.com",
-            "commit",
-            "-q",
-            "-m",
-            "change",
-        ],
-    );
-    let head = String::from_utf8(crate::testing::git(&path, &["rev-parse", "HEAD"]).stdout)
-        .unwrap()
-        .trim()
-        .to_owned();
-    let cwd = path.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &cwd,
-            name: "Project",
-            is_git: true,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap()
-        .id;
-    core.store.trust_project(&project, "person").unwrap();
-    let thread = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.clone(),
-            title: "Watch".into(),
-            engine: "fake".into(),
-            model: None,
-            cwd,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap()
-        .id;
-    let pull=serde_json::from_value(json!({"number":7,"state":"open","title":"Export","url":"https://github.com/org/repo/pull/7",
-        "head":head,"base":"main","author":null})).unwrap();
-    core.store.link_pull(&thread, &project, &pull).unwrap();
-    core.start_step_watch(&thread, 7, StartStepWatch { step: None })
-        .await
-        .unwrap();
-    (
-        Fixture {
-            _dir: dir,
-            core,
-            thread,
-            project,
-        },
-        head,
-    )
+    build_fixture(true).await
 }
 #[tokio::test]
 async fn step_watch_skips_project_when_runner_lease_errors() {

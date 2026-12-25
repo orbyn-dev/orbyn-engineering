@@ -9,8 +9,10 @@ use sha2::{Digest, Sha256};
 
 pub use crate::device_name::{local_device_name, sanitize_text};
 pub mod json;
+mod percent;
 pub use crate::link_scan;
 pub use crate::path_patterns;
+pub use percent::percent_decode;
 pub mod primitives;
 pub mod swr;
 pub use crate::text_models;
@@ -533,13 +535,6 @@ mod tests {
         assert!(secrets_match("secret", &expected));
         assert!(!secrets_match("secreT", &expected));
         assert!(!secrets_match("secret", "not hex"));
-    }
-
-    #[test]
-    fn verbatim_prefixes_are_removed() {
-        assert_eq!(strip_verbatim(r"\\?\C:\repo"), r"C:\repo");
-        assert_eq!(strip_verbatim(r"\\?\UNC\host\share"), r"\\host\share");
-        assert_eq!(strip_verbatim("/usr/bin"), "/usr/bin");
     }
 
     #[test]

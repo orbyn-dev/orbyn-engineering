@@ -47,7 +47,7 @@ pub fn redaction_ledger(
     let entries = rows
         .into_iter()
         .map(|row| ledger_entry(store, row, &person))
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     let next_offset = u32::try_from(u64::from(offset) + u64::from(limit))
         .ok()
         .filter(|next| (*next as usize) < (total as usize));
@@ -63,9 +63,14 @@ fn ledger_entry(
     store: &Store,
     row: StoredRedactionLedgerRow,
     person: &Redactor,
-) -> RedactionLedgerEntry {
+) -> Result<RedactionLedgerEntry> {
     if row.source_kind == "crew" {
-        let body: Value = serde_json::from_str(&row.body_or_detail).unwrap_or(Value::Null);
+        let body: Value = serde_json::from_str(&row.body_or_detail).map_err(|err| {
+            CoreError::StoredDataDamaged(format!(
+                "corrupted crew ledger JSON for row {}: {err}",
+                row.row_id
+            ))
+        })?;
         let hidden_count = count_hidden_in_value(&body, person);
         let rule = body
             .get("rule")
@@ -101,7 +106,7 @@ fn ledger_entry(
         };
         let category =
             rule.or_else(|| Some(scrub_ledger_text(&row.kind, person)).filter(|s| !s.is_empty()));
-        return RedactionLedgerEntry {
+        return Ok(RedactionLedgerEntry {
             id: format!("crew:{}", row.row_id),
             at: row.at,
             source: "crew".to_owned(),
@@ -110,10 +115,15 @@ fn ledger_entry(
             summary,
             category,
             hidden_count,
-        };
+        });
     }
 
-    let detail: Value = serde_json::from_str(&row.body_or_detail).unwrap_or(Value::Null);
+    let detail: Value = serde_json::from_str(&row.body_or_detail).map_err(|err| {
+        CoreError::StoredDataDamaged(format!(
+            "corrupted redaction audit detail JSON for row {}: {err}",
+            row.row_id
+        ))
+    })?;
     let widens = detail.get("widens").and_then(Value::as_bool);
     let target = row.target.as_deref().unwrap_or("");
     let summary = match row.kind.as_str() {
@@ -165,7 +175,7 @@ fn ledger_entry(
         }
         _ => scrub_ledger_text(&row.kind, person),
     };
-    RedactionLedgerEntry {
+    Ok(RedactionLedgerEntry {
         id: format!("audit:{}", row.row_id),
         at: row.at,
         source: "settings".to_owned(),
@@ -174,7 +184,7 @@ fn ledger_entry(
         summary,
         category: Some(scrub_ledger_text(&row.kind, person)),
         hidden_count: 0,
-    }
+    })
 }
 
 fn scrub_ledger_text(text: &str, person: &Redactor) -> String {
@@ -188,5 +198,56 @@ fn capitalize_first(text: &str) -> String {
     match chars.next() {
         Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_store() -> (orbyn_util::testing::TempDir, Store) {
+        let dir = orbyn_util::testing::TempDir::new();
+        let store = Store::open(&dir.path().join("redaction.sqlite3"), "epoch-1").unwrap();
+        (dir, store)
+    }
+
+    #[test]
+    fn ledger_entry_fails_closed_on_corrupt_crew_json() {
+        let (_dir, store) = test_store();
+        let row = StoredRedactionLedgerRow {
+            row_id: 7,
+            source_kind: "crew".to_owned(),
+            at: "2026-01-01T00:00:00Z".to_owned(),
+            kind: "secret_withheld".to_owned(),
+            thread_id: None,
+            task_id: None,
+            target: None,
+            body_or_detail: "{corrupt".to_owned(),
+        };
+        let err = ledger_entry(&store, row, &Redactor::default()).unwrap_err();
+        assert!(
+            matches!(err, CoreError::StoredDataDamaged(_)),
+            "expected StoredDataDamaged on corrupt crew ledger JSON, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn ledger_entry_fails_closed_on_corrupt_audit_detail_json() {
+        let (_dir, store) = test_store();
+        let row = StoredRedactionLedgerRow {
+            row_id: 9,
+            source_kind: "audit".to_owned(),
+            at: "2026-01-01T00:00:00Z".to_owned(),
+            kind: "redaction.format".to_owned(),
+            thread_id: None,
+            task_id: None,
+            target: Some("aws_key".to_owned()),
+            body_or_detail: "{corrupt".to_owned(),
+        };
+        let err = ledger_entry(&store, row, &Redactor::default()).unwrap_err();
+        assert!(
+            matches!(err, CoreError::StoredDataDamaged(_)),
+            "expected StoredDataDamaged on corrupt audit detail JSON, got {err:?}"
+        );
     }
 }

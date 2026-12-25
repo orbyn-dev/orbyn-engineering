@@ -47,7 +47,13 @@ pub(crate) fn notify_environment_theme_with(
     store: &Store,
     tx: &watch::Sender<Option<EnvironmentTheme>>,
 ) {
-    let next = read_environment_theme(store).ok().flatten();
+    let next = match read_environment_theme(store) {
+        Ok(next) => next,
+        Err(error) => {
+            tracing::warn!(%error, "could not read environment theme; preserving current watch state");
+            return;
+        }
+    };
     tx.send_if_modified(|current| {
         let changed = *current != next;
         if changed {
@@ -278,5 +284,22 @@ mod tests {
             .expect("change_scoped_preferences wakes subscriber")
             .unwrap();
         assert_eq!(rx.borrow_and_update().as_ref().unwrap().name, "dusk");
+    }
+
+    #[test]
+    fn notify_environment_theme_preserves_state_on_store_error() {
+        let dir = crate::testing::TempDir::new();
+        let store = crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "e").unwrap();
+        let initial = Some(orbyn_contracts::EnvironmentTheme {
+            name: "dusk".into(),
+            set_at: 42,
+        });
+        let (tx, rx) = tokio::sync::watch::channel(initial.clone());
+        store
+            .writer_for_test()
+            .execute_batch("DROP TABLE settings")
+            .unwrap();
+        super::notify_environment_theme_with(&store, &tx);
+        assert_eq!(*rx.borrow(), initial);
     }
 }

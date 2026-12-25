@@ -172,25 +172,32 @@ impl Core {
 }
 
 #[cfg(test)]
-mod tests {
+mod store_error_tests {
     use super::*;
     use crate::app::CoreConfig;
     use crate::testing::TempDir;
 
     #[tokio::test]
-    async fn project_resolution_surfaces_store_errors_instead_of_falling_back_to_global_settings() {
+    async fn resolve_issue_project_id_and_issue_scopes_propagate_store_errors() {
         let dir = TempDir::new();
-        let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
-        config.engines.lookup_latest = false;
-        let core = Core::open(config).unwrap();
+        let mut cfg = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        cfg.engines.lookup_latest = false;
+        let core = Core::open(cfg).unwrap();
         core.store
             .writer_for_test()
             .execute_batch("DROP TABLE projects")
             .unwrap();
-        let result = core
-            .resolve_issue_project_id(TrackerKind::Github, "owner/repo", None)
-            .await;
-        assert!(matches!(result, Err(CoreError::Store(_))));
+        assert!(
+            core.resolve_issue_project_id(TrackerKind::Github, "org/repo", None)
+                .await
+                .is_err()
+        );
+        let conn = TrackerConnection {
+            tracker: TrackerKind::Github,
+            host: None,
+            scopes: Vec::new(),
+        };
+        assert!(core.issue_scopes(&conn).await.is_err());
     }
 
     #[tokio::test]

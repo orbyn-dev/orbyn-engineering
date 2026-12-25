@@ -8,7 +8,6 @@ use orbyn_contracts::{
 };
 use orbyn_util::error::{CoreError, Result};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 /// The work items one listing page asks for, and the ids one `/workitems?ids=` read may name.
 pub(super) const PAGE_LIMIT: usize = 50;
@@ -55,38 +54,8 @@ pub(super) fn id_batches(ids: &[u64]) -> Vec<&[u64]> {
 
 /// What binds a cursor to its scope and filters: a cursor made for other ones does not verify.
 pub(super) fn cursor_tag(scope: &str, query: &IssueQuery, offset: u32) -> String {
-    let state = match query.state {
-        StateFilter::Open => "open",
-        StateFilter::Closed => "closed",
-        StateFilter::All => "all",
-    };
-    let labels = query.labels.join("\u{1f}");
-    let assignee = format!("{:?}", query.assignee);
-    let limit = query.limit.to_string();
     let offset = offset.to_string();
-    // The order is part of the filter: a cursor issued for one order is not accepted for another.
-    let sort = format!("{:?}", query.sort);
-    let parts: [&str; 9] = [
-        "azure-cursor",
-        scope,
-        state,
-        &labels,
-        &assignee,
-        &query.text,
-        &sort,
-        &limit,
-        &offset,
-    ];
-    let mut hash = Sha256::new();
-    for part in parts {
-        hash.update(part.as_bytes());
-        hash.update([0]);
-    }
-    hash.finalize()
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::shared::cursor_tag("azure-cursor", scope, query, Some(&offset))
 }
 
 pub(super) fn cursor_for(scope: &str, query: &IssueQuery, offset: u32) -> String {
@@ -202,18 +171,15 @@ pub(super) fn activity(revisions: &[Value], closed: impl Fn(&str) -> bool) -> Ve
     let mut events = Vec::new();
     let mut was_closed: Option<bool> = None;
     for revision in revisions {
-        let fields = revision.get("fields");
-        let Some(state) = fields
-            .and_then(|fields| fields.get("System.State"))
-            .and_then(Value::as_str)
-        else {
+        let Some(fields) = revision.get("fields") else {
+            continue;
+        };
+        let Some(state) = fields.get("System.State").and_then(Value::as_str) else {
             continue;
         };
         let now_closed = closed(state);
         let before = was_closed.replace(now_closed);
-        let at = fields
-            .map(|fields| clip(&text(fields, "System.ChangedDate"), MAX_DATE))
-            .unwrap_or_default();
+        let at = clip(&text(fields, "System.ChangedDate"), MAX_DATE);
         if before.is_none_or(|before| before == now_closed) || at.is_empty() {
             continue;
         }
@@ -223,9 +189,7 @@ pub(super) fn activity(revisions: &[Value], closed: impl Fn(&str) -> bool) -> Ve
             } else {
                 IssueActivityKind::Reopened
             },
-            actor: fields
-                .and_then(|fields| fields.get("System.ChangedBy"))
-                .and_then(actor),
+            actor: fields.get("System.ChangedBy").and_then(actor),
             at,
             close_reason: None,
         });
@@ -304,28 +268,26 @@ pub(super) fn assignees(fields: &Value) -> Vec<IssueActor> {
 
 /// A work item object with exactly the fields the reader uses: a numeric `id` and a `fields` object. Anything
 /// else is refused, so a wrong shape is not half read.
-pub(super) fn checked_item(value: &Value) -> Result<&Value> {
-    if value.get("id").and_then(Value::as_u64).is_none()
-        || !value.get("fields").is_some_and(Value::is_object)
-    {
-        return Err(unreadable());
-    }
-    Ok(value)
-}
-
-pub(super) fn summary(host: &str, base: &str, scope: &str, value: &Value) -> Result<IssueSummary> {
-    let item = checked_item(value)?;
-    let id = item
+pub(super) fn checked_item(value: &Value) -> Result<(u64, &Value)> {
+    let id = value
         .get("id")
         .and_then(Value::as_u64)
         .ok_or_else(unreadable)?;
-    let fields = item.get("fields").ok_or_else(unreadable)?;
+    let fields = value
+        .get("fields")
+        .filter(|fields| fields.is_object())
+        .ok_or_else(unreadable)?;
+    Ok((id, fields))
+}
+
+pub(super) fn summary(host: &str, base: &str, scope: &str, value: &Value) -> Result<IssueSummary> {
+    let (id, fields) = checked_item(value)?;
     let state = fields
         .get("System.State")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let own_url = format!("{host}{base}/_workitems/edit/{id}");
-    let web_url = item
+    let web_url = value
         .get("_links")
         .and_then(|links| links.get("html"))
         .and_then(|html| html.get("href"))

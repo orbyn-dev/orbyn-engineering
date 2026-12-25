@@ -425,29 +425,6 @@ impl Core {
         Ok(json!({ "task": task.id, "commit": commit, "lanes": started }))
     }
 
-    /// Starts one review run on the finished work `subject`: a lane, or the independent second run of a finding
-    /// check. Returns the launch's answer.
-    pub(super) async fn start_review_run(
-        self: &Arc<Self>,
-        thread: &Thread,
-        stamper: &Stamper,
-        subject: &CrewTask,
-        lane: &CrewToken,
-        commit: &str,
-        kind: Run<'_>,
-    ) -> Result<Value, CrewError> {
-        self.start_review_run_with(ReviewRunRequest {
-            thread,
-            stamper,
-            subject,
-            lane,
-            commit,
-            kind,
-            options: &ReviewRunOptions::default(),
-        })
-        .await
-    }
-
     pub(super) async fn start_review_run_with(
         self: &Arc<Self>,
         req: ReviewRunRequest<'_>,

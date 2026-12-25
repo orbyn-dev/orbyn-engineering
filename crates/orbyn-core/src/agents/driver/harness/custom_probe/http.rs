@@ -95,12 +95,12 @@ pub(super) async fn read_bounded_body(
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-pub(super) fn parse_discovered_models(body: &str) -> Vec<String> {
-    let Ok(val) = serde_json::from_str::<Value>(body) else {
-        return Vec::new();
-    };
+pub(super) fn parse_discovered_models(body: &str) -> Result<Vec<String>, String> {
+    let val = serde_json::from_str::<Value>(body)
+        .map_err(|_| "models endpoint returned invalid JSON".to_owned())?;
     let mut seen = BTreeSet::new();
-    val.get("data")
+    Ok(val
+        .get("data")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -109,7 +109,7 @@ pub(super) fn parse_discovered_models(body: &str) -> Vec<String> {
         .filter(|id| !id.is_empty() && !id.chars().any(char::is_control))
         .filter(|id| seen.insert((*id).to_owned()))
         .map(str::to_owned)
-        .collect()
+        .collect())
 }
 
 pub(super) async fn format_http_error(

@@ -7,16 +7,17 @@ use orbyn_contracts::Param;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
+use super::memory::audit;
+use crate::Store;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
-use crate::{AuditRecord, Store, insert_audit};
 
 /// The count limits of "Limits" that answer `409 library_limit`.
 pub const MAX_WORKFLOWS: usize = 200;
 pub const MAX_PROMPTS: usize = 200;
 pub const MAX_ENV_SETS: usize = 50;
 
-fn refused(status: u16, code: &'static str, message: &str, detail: Value) -> CoreError {
+pub(super) fn refused(status: u16, code: &'static str, message: &str, detail: Value) -> CoreError {
     CoreError::Refused {
         status,
         code,
@@ -69,23 +70,6 @@ fn json_column<T: serde::de::DeserializeOwned>(
     serde_json::from_str(&text).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
     })
-}
-
-fn audit(tx: &Transaction<'_>, action: &str, target: &str, detail: Value) -> Result<()> {
-    insert_audit(
-        tx,
-        &AuditRecord {
-            actor: "user".into(),
-            action: action.to_owned(),
-            target: target.to_owned(),
-            decision: None,
-            source: "user".into(),
-            thread_id: None,
-            run_id: None,
-            detail,
-        },
-    )?;
-    Ok(())
 }
 
 /// What a create writes and a change leaves behind, already validated.
@@ -709,7 +693,7 @@ impl Store {
                 rows.collect::<std::result::Result<_, _>>()?
             };
             for (workflow, listed) in workflows {
-                let mut ids: Vec<String> = serde_json::from_str(&listed).unwrap_or_default();
+                let mut ids: Vec<String> = serde_json::from_str(&listed)?;
                 if ids.iter().any(|one| one == id) {
                     ids.retain(|one| one != id);
                     tx.execute(

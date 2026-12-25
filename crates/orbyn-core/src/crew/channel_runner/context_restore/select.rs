@@ -1,35 +1,25 @@
 //! K9-a Local route core: candidate list, select and cancel for person-selected recorded context.
 
 use orbyn_contracts::{
-    AgUiEvent, CancelContextRestoreRequest, ContextRestoreCandidates, SelectContextRestoreRequest,
+    CancelContextRestoreRequest, ContextRestoreCandidates, SelectContextRestoreRequest,
     SessionContextRestore, ThreadEvent,
 };
 use serde_json::{Value, json};
 
 use super::target::{Target, resolve_own_target, resolve_target};
 use super::{
-    ACTOR_PERSON, BLOCK_MAX_BYTES, CANDIDATES_MAX, Collected, ITEM_MAX_BYTES, SELECTION_MAX, block,
+    ACTOR_PERSON, BLOCK_MAX_BYTES, EVENT, ITEM_MAX_BYTES, SELECTION_MAX, block,
     candidates_response, collect, episode_name, event_actor, parse_episode, read_state_for_episode,
-    refuse, valid_selection_id,
+    refuse, restore_event, valid_selection_id,
 };
 use crate::app::Core;
-use crate::crew::plan_restore;
 use crate::error::{CoreError, Result};
 use crate::util::now;
-
-const EVENT: &str = super::EVENT;
-
-fn restore_value(row: &ThreadEvent) -> Option<&Value> {
-    match &row.event {
-        AgUiEvent::Custom { name, value } if name == EVENT => Some(value),
-        _ => None,
-    }
-}
 
 fn latest_for_episode(events: &[ThreadEvent], seq: i64) -> Option<&Value> {
     let episode = episode_name(seq);
     events.iter().rev().find_map(|row| {
-        let value = restore_value(row)?;
+        let value = restore_event(row)?;
         (value.get("episode").and_then(Value::as_str) == Some(episode.as_str())).then_some(value)
     })
 }
@@ -41,7 +31,7 @@ fn latest_for_selection<'a>(
 ) -> Option<&'a Value> {
     let episode = episode_name(seq);
     events.iter().rev().find_map(|row| {
-        let value = restore_value(row)?;
+        let value = restore_event(row)?;
         (value.get("episode").and_then(Value::as_str) == Some(episode.as_str())
             && value.get("selection_id").and_then(Value::as_str) == Some(selection_id))
         .then_some(value)
@@ -63,7 +53,7 @@ pub(super) fn supersede_old_pending(
     latest_seq: i64,
 ) {
     // A previously requested selection may since have been applied or cancelled.
-    let Some(value) = events.iter().rev().find_map(restore_value) else {
+    let Some(value) = events.iter().rev().find_map(restore_event) else {
         return;
     };
     let Some(episode) = value
@@ -286,13 +276,6 @@ impl Core {
             target.latest_seq,
             &events,
         )?;
-        let Some(compaction) = super::compaction_row(&events, target.latest_seq) else {
-            return Err(refuse(
-                409,
-                "restore_no_compaction",
-                "This worker has no completed context compaction to restore from.",
-            ));
-        };
         let at = now();
         let mut entries: Vec<Value> = Vec::new();
         let mut text_items: Vec<(String, String, String, String, u64, String)> = Vec::new();
@@ -378,7 +361,6 @@ impl Core {
                 detail: json!({ "bytes": total_bytes, "limit": BLOCK_MAX_BYTES }),
             });
         }
-        let _ = compaction;
         let value = json!({
             "schema": 1,
             "state": "requested",
@@ -483,11 +465,3 @@ impl Core {
         fresh_state(self, &target.worker.id, target.latest_seq)
     }
 }
-
-/// Keep imports and constants visible to tests through the module.
-#[allow(dead_code)]
-const _CANDIDATES_MAX: usize = CANDIDATES_MAX;
-#[allow(dead_code)]
-fn _collected_type(_: &Collected) {}
-#[allow(dead_code)]
-fn _plan_digest(_: &plan_restore::PlanSnapshot) {}

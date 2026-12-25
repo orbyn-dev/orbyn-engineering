@@ -137,7 +137,7 @@ fn git_err(stderr: &[u8], fallback: &str) -> CoreError {
 
 /// Confirms whether `HEAD` is genuinely an unborn symbolic branch ref rather than a born commit
 /// or a corrupt/unreadable repository state. Real Git and spawn failures propagate as `Err`.
-async fn head_is_unborn(root: &Path) -> Result<bool> {
+pub(super) async fn head_is_unborn(root: &Path) -> Result<bool> {
     let verify = git_hardened_raw(root, &["rev-parse", "--verify", "-q", "HEAD"]).await?;
     if verify.status.success() {
         return Ok(false);

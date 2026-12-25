@@ -3,7 +3,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use orbyn_voice::audio::{AudioSource, open_default_live_input};
 use orbyn_voice::tts::TtsEngine;
 use orbyn_voice::{VadState, VoiceEvent};
 use tokio::sync::broadcast;
@@ -61,6 +60,21 @@ impl TtsEngine for MuteAwareTts {
 
     fn is_speaking(&self) -> bool {
         self.inner.is_speaking()
+    }
+
+    fn pause(&self) -> orbyn_voice::VoiceResult<bool> {
+        self.inner.pause()
+    }
+
+    fn resume(&self) -> orbyn_voice::VoiceResult<bool> {
+        if self.muted.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        self.inner.resume()
+    }
+
+    fn is_paused(&self) -> bool {
+        self.inner.is_paused()
     }
 
     fn supports_completion_callbacks(&self) -> bool {
@@ -295,10 +309,6 @@ pub(super) fn spawn_driver<F>(
             }
         }
     });
-}
-
-pub(super) fn open_live_audio() -> std::result::Result<Box<dyn AudioSource>, String> {
-    open_default_live_input().map_err(|err| err.to_string())
 }
 
 /// Wires [`crate::governance::approvals::ApprovalGate`] pending approvals to proactive

@@ -2,8 +2,6 @@
 
 use super::*;
 
-const TOKEN: &str = "glpat-SECRET-token-123";
-
 #[test]
 fn a_loopback_origin_replaces_the_host_and_the_connection_still_needs_an_https_host_without_one() {
     let token = || Zeroizing::new(TOKEN.to_owned());

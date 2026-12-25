@@ -372,7 +372,7 @@ impl Core {
             &events_by_thread,
             &thread.project_id,
             &thread.cwd,
-        );
+        )?;
         workers.sort_by(|a, b| {
             group_rank(&a.group)
                 .cmp(&group_rank(&b.group))
@@ -387,7 +387,7 @@ impl Core {
             profile.as_ref(),
             &task_workers,
             &checkpoints,
-        );
+        )?;
         progress::apply(self, &mut workers, &mut shared_tasks, &task_workers);
         let stats = stats::apply(self, thread_id, &events_by_thread, &mut workers);
 

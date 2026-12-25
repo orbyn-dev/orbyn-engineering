@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde_json::json;
 
+use super::api::{project, quiet};
 use crate::crew::capacity::{
     BATCH_SIZE, CapacitySettings, Sampling, close_batch, sample_after_merge,
 };
@@ -14,10 +15,6 @@ use crate::crew::tests::support::harness::{Turn, World, brief, key, world};
 use crate::store::MergeRecord;
 
 const NOW: i64 = 1_800_000_000;
-
-fn project(w: &World) -> String {
-    w.core.store.thread(&w.lead).unwrap().project_id
-}
 
 fn set_sampling(w: &World, sampling: Sampling) {
     w.core
@@ -48,10 +45,6 @@ async fn landed(w: &World, i: usize, risk: &str) -> MergeRecord {
     merge.crew_id = w.task(task).crew_id;
     merge.id = w.core.store.add_crew_merge(&merge).unwrap();
     merge
-}
-
-async fn quiet() -> World {
-    world(true, Arc::new(|_, _| Turn::Hang)).await
 }
 
 fn rows(w: &World) -> i64 {

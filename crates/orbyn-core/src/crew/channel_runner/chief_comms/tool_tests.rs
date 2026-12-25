@@ -6,7 +6,8 @@ use orbyn_contracts::{
 };
 use serde_json::{Value, json};
 
-use super::MAX_TELL_USER_CALLS_PER_RUN;
+use super::e2e_harness::wait_live;
+use super::state::MAX_TELL_USER_CALLS_PER_RUN;
 use super::tests::{attach_formal_crew_worker, ready_project, reg, thread};
 use crate::app::{Core, CoreConfig};
 use crate::crew::TELL_USER_TOOL;
@@ -396,17 +397,6 @@ fn setup_voice_core(
     (core, project_id, lead)
 }
 
-async fn wait_for_live_text(handle: &orbyn_voice::live::FakeLiveTalkerHandle, needle: &str) {
-    let mut rx = handle.subscribe_activity();
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while !handle.sent_texts().iter().any(|text| text.contains(needle)) {
-            rx.changed().await.expect("live activity open");
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("missing '{needle}' in {:?}", handle.sent_texts()));
-}
-
 fn append_scratchpad(core: &Core, run_id: &str, text: &str) {
     let ev = orbyn_contracts::ChiefInternalTextEvent {
         run_id: run_id.to_owned(),
@@ -456,9 +446,8 @@ async fn quiet_chief_zero_leak_consumers_and_live_voice_parity() {
         .as_str()
         .unwrap()
         .to_owned();
-    wait_for_live_text(&handle, public_update).await;
+    wait_live(&handle, public_update).await;
     assert!(core.voice.was_chief_message_spoken(&r1, &msg1_id));
-    assert!(core.chief_comms_was_spoken(&r1, &msg1_id));
     assert_eq!(tell(&b1, "update", public_update)["deduplicated"], true);
     for ev in [
         AgUiEvent::ToolCallStart {
@@ -524,15 +513,15 @@ async fn quiet_chief_zero_leak_consumers_and_live_voice_parity() {
     let r3 = admit_with_mode(&core, &lead.id, ChiefCommsMode::ToolOnly);
     let b3 = binding_for(&lead, &r3);
     tell(&b3, "update", "Step one started.");
-    wait_for_live_text(&handle, "Step one started.").await;
+    wait_live(&handle, "Step one started.").await;
     tell(&b3, "final", "All work complete.");
     core.runs.close_run_for_test(&r3, RunState::Completed);
-    wait_for_live_text(&handle, "All work complete.").await;
+    wait_live(&handle, "All work complete.").await;
 
     // Run 4: mid-run `question` speaks ONCE and does not double-speak at close_run.
     let r4 = admit_with_mode(&core, &lead.id, ChiefCommsMode::ToolOnly);
     tell(&binding_for(&lead, &r4), "question", "Approve deploy?");
-    wait_for_live_text(&handle, "Approve deploy?").await;
+    wait_live(&handle, "Approve deploy?").await;
     core.runs.close_run_for_test(&r4, RunState::Completed);
     assert_eq!(last_ann().as_deref(), Some("Approve deploy?"));
 
@@ -548,7 +537,7 @@ async fn quiet_chief_zero_leak_consumers_and_live_voice_parity() {
     let r5 = admit_with_mode(&core, &lead.id, ChiefCommsMode::ToolOnly);
     tell(&binding_for(&lead, &r5), "final", "Done.");
     core.runs.close_run_for_test(&r5, RunState::Completed);
-    wait_for_live_text(&handle, "Done.").await;
+    wait_live(&handle, "Done.").await;
 
     let sent = handle.sent_texts();
     assert_eq!(

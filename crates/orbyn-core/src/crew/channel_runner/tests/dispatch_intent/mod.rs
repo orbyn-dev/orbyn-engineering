@@ -7,17 +7,16 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use orbyn_contracts::{
-    AuthState, BotEffort, BotFaceShape, BotSessionState, CrewBotConfig, CrewBotRole,
-    EngineCapabilities, EngineTier, PermissionMode, WorkspaceSetup,
+    BotEffort, BotFaceShape, BotSessionState, CrewBotConfig, CrewBotRole, PermissionMode,
 };
 use serde_json::json;
 use tokio::sync::{Notify, mpsc};
 
 use super::{
-    NewProject, NewThread, TempDir, stub_core, test_bot, test_profile, wait_for_drained_failures,
+    NewProject, NewThread, TempDir, core_with_driver, empty_models, setup_workspace_project_thread,
+    stub_core, stub_descriptor, stub_probe, test_bot, test_profile, wait_for_drained_failures,
     wait_until,
 };
-use crate::CoreConfig;
 use crate::agents::driver::{
     EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, ModelCatalog, RunHandle, RunSpec,
 };
@@ -43,34 +42,15 @@ struct BlockingDriver {
 #[async_trait]
 impl EngineDriver for BlockingDriver {
     fn descriptor(&self) -> EngineDescriptor {
-        EngineDescriptor {
-            id: "alpha".into(),
-            name: "alpha".into(),
-            tier: EngineTier::Acp,
-            capabilities: EngineCapabilities {
-                streaming: true,
-                approvals: true,
-                resume: true,
-                mcp: true,
-                sandbox: true,
-                managed: true,
-                permission_modes: PermissionMode::ALL.to_vec(),
-                ..Default::default()
-            },
-        }
+        stub_descriptor("alpha", "alpha")
     }
 
     async fn probe(&self) -> EngineProbe {
-        EngineProbe {
-            path: std::env::current_exe().ok(),
-            version: Some("1.0.0".into()),
-            auth: Some(AuthState::NotApplicable),
-            ..EngineProbe::default()
-        }
+        stub_probe()
     }
 
     async fn models(&self) -> CoreResult<Option<ModelCatalog>> {
-        Ok(Some(ModelCatalog::engine(Vec::new())))
+        empty_models()
     }
 
     async fn start_run(&self, _: RunSpec, _: mpsc::Sender<EngineEvent>) -> CoreResult<RunHandle> {
@@ -81,21 +61,15 @@ impl EngineDriver for BlockingDriver {
 }
 
 async fn blocking_core(dir: &TempDir) -> (Arc<Core>, Arc<AtomicUsize>, Arc<Notify>) {
-    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
-    config.engines.lookup_latest = false;
-    config.engines.claude_program = "orbyn-test-no-such-claude".into();
-    config.engines.codex_program = "orbyn-test-no-such-codex".into();
-    config.engines.known_engine_ids = Some(Vec::new());
-    config.crew_preview = true;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
     let starts = Arc::new(AtomicUsize::new(0));
     let release = Arc::new(Notify::new());
-    core.engines.register(Arc::new(BlockingDriver {
-        starts: starts.clone(),
-        release: release.clone(),
-    }));
-    core.runs.ensure_crew_bound(&core);
+    let core = core_with_driver(
+        dir,
+        Arc::new(BlockingDriver {
+            starts: starts.clone(),
+            release: release.clone(),
+        }),
+    );
     (core, starts, release)
 }
 
@@ -120,43 +94,7 @@ async fn setup(
     dir: &TempDir,
     bots: Vec<CrewBotConfig>,
 ) -> (String, String, McpBinding) {
-    let library = crate::testing::library(&dir.path().join("library"));
-    core.workspace
-        .setup(WorkspaceSetup {
-            url: None,
-            adopt_path: Some(library.to_string_lossy().into_owned()),
-        })
-        .await
-        .unwrap();
-    let project_dir = dir.path().join("project");
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let project_path = project_dir.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &project_path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let thread = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "chief".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project_path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let (project, thread) = setup_workspace_project_thread(core, dir, "chief", "alpha").await;
     let first = bots.first().expect("at least one bot").clone();
     let mut profile = test_profile(&project.id, first);
     profile.roster = bots;

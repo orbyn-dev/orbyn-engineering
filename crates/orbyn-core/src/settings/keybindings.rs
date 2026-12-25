@@ -310,7 +310,17 @@ fn conflicts(rules: &[KeybindingRule]) -> Vec<KeybindingConflict> {
 }
 
 fn read(path: &Path) -> (Vec<KeybindingRule>, Vec<String>) {
-    std::fs::read_to_string(path).map_or_else(|_| (Vec::new(), Vec::new()), |text| parse(&text))
+    match std::fs::read_to_string(path) {
+        Ok(text) => parse(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), Vec::new()),
+        Err(error) => {
+            tracing::warn!(%error, path = %path.display(), "could not read keybindings file");
+            (
+                Vec::new(),
+                vec![format!("Could not read keybindings file: {error}")],
+            )
+        }
+    }
 }
 
 impl Core {
@@ -489,7 +499,6 @@ pub(crate) fn write_synced_rules(
             "Fix the keybindings file before changing it here.".into(),
         ));
     }
-    let before = own.len();
     let mut changed = false;
     // The same chord however it is spelled: `Mod+Y` and `mod+y` are one rule.
     let same_chord = |a: &KeybindingRule, b: &KeybindingRule| {
@@ -507,7 +516,7 @@ pub(crate) fn write_synced_rules(
         own.push(rule.clone());
         changed = true;
     }
-    if changed || own.len() != before {
+    if changed {
         write_rules(path, &own)?;
     }
     Ok(changed)

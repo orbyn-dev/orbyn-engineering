@@ -1,5 +1,5 @@
 use super::*;
-use orbyn_contracts::{EngineTier, PermissionMode};
+use orbyn_contracts::PermissionMode;
 use serde_json::json;
 
 fn status(change: serde_json::Value) -> EngineStatus {
@@ -300,11 +300,6 @@ fn role_capabilities_follow_declared_engine_facts() {
     let roles = role_capabilities(&caps);
     assert!(roles.follow_up && roles.stop);
     assert!(!roles.steer && !roles.resume && !roles.skills);
-}
-
-#[test]
-fn engine_tier_is_read_from_the_status_contract() {
-    assert_eq!(status(json!({})).tier, EngineTier::Native);
 }
 
 #[test]

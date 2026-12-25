@@ -228,13 +228,25 @@ impl Core {
                 return;
             }
         }
-        let branch = self
-            .store
-            .crew_escape(&check.escape_id)
-            .ok()
-            .flatten()
-            .and_then(|escape| self.store.crew_merge(&escape.merge_task_id).ok().flatten())
-            .map_or_else(|| "main".to_owned(), |merge| merge.branch);
+        let escape = match self.store.crew_escape(&check.escape_id) {
+            Ok(Some(escape)) => escape,
+            Ok(None) => {
+                tracing::warn!(escape = %check.escape_id, "escape row missing before queueing check");
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(%error, escape = %check.escape_id, "could not read escape row before queueing check");
+                return;
+            }
+        };
+        let branch = match self.store.crew_merge(&escape.merge_task_id) {
+            Ok(Some(merge)) => merge.branch,
+            Ok(None) => "main".to_owned(),
+            Err(error) => {
+                tracing::warn!(%error, merge_task = %escape.merge_task_id, "could not read escaped merge before queueing check");
+                return;
+            }
+        };
         let note = match self
             .crew_merge_request(
                 task_id,
@@ -525,5 +537,42 @@ impl Core {
                 "This task may write a check for an escape, and its state could not be read, so it cannot be queued for merge.".into(),
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::app::CoreConfig;
+    use crate::testing::TempDir;
+
+    #[tokio::test]
+    async fn escape_check_queue_aborts_on_escape_store_error_instead_of_falling_back_to_main() {
+        let dir = TempDir::new();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.crew_preview = true;
+        let core = Arc::new(Core::open(config).unwrap());
+        let db_path = core.config.data_dir.join("orbyn.sqlite3");
+        let sha = "a".repeat(40);
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute_batch(&format!(
+                "PRAGMA foreign_keys = OFF;
+                 DROP TRIGGER IF EXISTS crew_escape_checks_writer57_insert;
+                 DROP TRIGGER IF EXISTS crew_escape_checks_writer57_update;
+                 INSERT INTO crew_escape_checks (escape_id, project_id, path, asserts, run, fix_commit, task_id, state, attempts, proposed_unix, updated_unix)
+                 VALUES ('esc-1', 'proj-1', 'tests/escape.rs', 'check fails', 'cargo test', '{sha}', 'task-1', 'proven', 1, 100, 100);
+                 DROP TABLE crew_escapes;"
+            ))
+            .unwrap();
+        let check = core.store.crew_escape_check("esc-1").unwrap().unwrap();
+        core.escape_check_queue(&check, "task-1").await;
+        let after = core.store.crew_escape_check("esc-1").unwrap().unwrap();
+        assert_eq!(
+            after.note, None,
+            "store error reading escape row must abort before queueing onto fallback branch"
+        );
     }
 }

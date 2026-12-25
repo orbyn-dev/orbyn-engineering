@@ -221,10 +221,6 @@ impl UpdateCenter {
 
     /// Invalidates cached update status so subscribers re-read after settings change.
     pub fn invalidate_status(&self) {
-        self.changed();
-    }
-
-    fn changed(&self) {
         self.status_reads.invalidate_all();
         self.status_reads.announce("updates");
         self.changes.send_modify(|version| *version += 1);
@@ -424,7 +420,7 @@ impl UpdateCenter {
                 _ => return,
             }
         }
-        self.changed();
+        self.invalidate_status();
     }
 
     fn revoke_app_consent(&self, known: &mut Known) {
@@ -522,7 +518,7 @@ impl UpdateCenter {
                 known.error = Some(errors.join(" "));
             }
         }
-        self.changed();
+        self.invalidate_status();
         self.status().await
     }
 
@@ -892,7 +888,7 @@ impl UpdateCenter {
         known.downloaded = None;
         known.total = None;
         drop(known);
-        self.changed();
+        self.invalidate_status();
         Ok(())
     }
 
@@ -908,7 +904,7 @@ impl UpdateCenter {
             let outcome = self.engines.update(&engine.id, actor).await.map(|_| ());
             let went_on = record(&mut steps, format!("engine:{}", engine.id), outcome);
             // Each step moves what the update screen shows.
-            self.changed();
+            self.invalidate_status();
             if !went_on {
                 return Ok(self.finish(steps));
             }
@@ -916,7 +912,7 @@ impl UpdateCenter {
         if status.library.can_apply {
             let outcome = self.workspace.update(true).await.map(|_| ());
             let went_on = record(&mut steps, "library".to_owned(), outcome);
-            self.changed();
+            self.invalidate_status();
             if !went_on {
                 return Ok(self.finish(steps));
             }
@@ -929,7 +925,7 @@ impl UpdateCenter {
     }
 
     fn finish(&self, steps: Vec<UpdateStep>) -> ApplyAllResult {
-        self.changed();
+        self.invalidate_status();
         ApplyAllResult { steps }
     }
 

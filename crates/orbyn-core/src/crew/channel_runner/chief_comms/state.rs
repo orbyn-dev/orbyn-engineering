@@ -29,7 +29,6 @@ pub struct ChiefCommsRunState {
     pub idempotency_map: HashMap<String, String>,
     pub last_message_sig: Option<(ChiefMessageKind, [u8; 32], String)>,
     pub committed_messages: Vec<CommittedChiefMessage>,
-    pub spoken_message_ids: HashSet<String>,
     pub pending_nudge: bool,
 }
 
@@ -78,17 +77,6 @@ impl ChiefCommsRunState {
             kind,
             text: sanitized_message,
         });
-    }
-
-    #[allow(dead_code, reason = "used by Slice 4 mid-run Voice deduplication")]
-    pub(crate) fn mark_spoken(&mut self, message_id: String) -> bool {
-        self.spoken_message_ids.len() < MAX_TELL_USER_CALLS_PER_RUN as usize
-            && self.spoken_message_ids.insert(message_id)
-    }
-
-    #[allow(dead_code, reason = "used by Slice 4 mid-run Voice deduplication")]
-    pub(crate) fn was_spoken(&self, message_id: &str) -> bool {
-        self.spoken_message_ids.contains(message_id)
     }
 }
 
@@ -192,7 +180,7 @@ impl Core {
         self.crew.chief_comms.take_pending_nudge(run_id)
     }
 
-    #[allow(dead_code, reason = "used by Slice 4 runtime consumers and tests")]
+    #[cfg(test)]
     pub(crate) fn chief_comms_run_state(&self, run_id: &str) -> Option<ChiefCommsRunState> {
         self.crew.chief_comms.snapshot(run_id)
     }
@@ -206,20 +194,5 @@ impl Core {
             .snapshot(run_id)
             .map(|state| state.committed_messages)
             .unwrap_or_default()
-    }
-
-    #[allow(dead_code, reason = "used by Slice 4 mid-run Voice deduplication")]
-    pub(crate) fn record_chief_comms_spoken(&self, run_id: &str, message_id: &str) -> bool {
-        self.crew
-            .chief_comms
-            .with_run_mut(run_id, |state| state.mark_spoken(message_id.to_owned()))
-    }
-
-    #[allow(dead_code, reason = "used by Slice 4 mid-run Voice deduplication")]
-    pub(crate) fn chief_comms_was_spoken(&self, run_id: &str, message_id: &str) -> bool {
-        self.crew
-            .chief_comms
-            .snapshot(run_id)
-            .is_some_and(|state| state.was_spoken(message_id))
     }
 }

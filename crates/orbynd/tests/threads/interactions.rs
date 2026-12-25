@@ -1165,32 +1165,25 @@ async fn upload_answer_file(service: &Service, thread: &str, name: &str) -> Valu
 async fn a_custom_answer_keeps_the_files_it_carried_and_refuses_another_threads_file() {
     let dir = TempDir::new();
     let (service, thread) = setup(&dir, engines(true, &dir.path().join("l")), "claude").await;
+    let project = service.json("/api/projects").await[0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other = service.thread(&project, "claude").await;
+    let other_file = upload_answer_file(&service, &other, "other.txt").await;
     service.admit(&thread, "[question]").await;
     let question = open_question(&service, &thread).await;
-    let id = question["id"].as_str().unwrap();
+    let url = format!("/api/questions/{}/answer", question["id"].as_str().unwrap());
     let file = upload_answer_file(&service, &thread, "trace.txt").await;
     let file_id = file["id"].as_str().unwrap();
-    let (code, body) = service
-        .send(
-            &format!("/api/questions/{id}/answer"),
-            json!({
-                "answers": { "Which color?": ["Red", "Blue"] },
-                "attachments": { "Which color?": ["missing"] },
-            }),
-        )
-        .await;
-    assert_eq!(code, 400, "{body}");
-    let (code, body) = service
-        .send(
-            &format!("/api/questions/{id}/answer"),
-            json!({
-                "answers": { "Which color?": ["Red", "Blue"] },
-                "attachments": { "Which color?": [file_id] },
-            }),
-        )
-        .await;
-    assert_eq!(code, 200, "{body}");
-    assert_eq!(body["attachments"]["Which color?"][0], file_id);
+    let body = |fid: &str| json!({ "answers": { "Which color?": ["Red", "Blue"] }, "attachments": { "Which color?": [fid] } });
+    for bad in [other_file["id"].as_str().unwrap(), "missing"] {
+        let (code, res) = service.send(&url, body(bad)).await;
+        assert_eq!(code, 400, "{bad}: {res}");
+    }
+    let (code, res) = service.send(&url, body(file_id)).await;
+    assert_eq!(code, 200, "{res}");
+    assert_eq!(res["attachments"]["Which color?"][0], file_id);
     service.finished(&thread).await;
     service.stop().await;
 }

@@ -11,7 +11,8 @@ use std::time::Duration;
 use orbyn_device_client as dc;
 use orbyn_device_client::KeyStore as _;
 
-use super::engine_server::{ACCOUNT, EMAIL, Server, Wire};
+use super::engine_server::{Server, Wire};
+use super::sealed::{FIRST, SECOND, identity, label};
 use super::*;
 use crate::account::DeviceApi as _;
 use crate::account::api::AccountApi;
@@ -19,9 +20,6 @@ use crate::account::engine::{
     Anchor, DEV_SERVICE, EngineAccount, EngineZones, Failure, KeychainKeyStore, Kind, Paired,
     Probe, SealedSnapshots, SecretBackend, SnapshotStore, Vault, choose, parts_with,
 };
-
-const FIRST: &str = "0a0a0a0a-0000-4000-8000-0000000000a1";
-const SECOND: &str = "0a0a0a0a-0000-4000-8000-0000000000b2";
 
 /// A keychain in memory. `fail_delete` makes every delete fail; `fail_set` every write; `down` makes
 /// every call fail the way a locked, refused or absent keychain does.
@@ -75,24 +73,6 @@ impl SecretBackend for Fake {
         self.items()
             .remove(&(service.to_owned(), account.to_owned()));
         Ok(())
-    }
-}
-
-fn label(what: &str) -> String {
-    format!("{what}-{}", crate::util::new_id())
-}
-
-fn identity(token: &str, device: &str) -> dc::StoredIdentity {
-    dc::StoredIdentity {
-        device_keys: dc::DeviceKeys::generate().unwrap().to_bytes(),
-        account_id: ACCOUNT.to_owned(),
-        device_id: device.to_owned(),
-        email: EMAIL.to_owned(),
-        session: Some(dc::StoredSession {
-            token: dc::Zeroizing::new(token.to_owned()),
-            expires_at: "2099-01-01T00:00:00Z".to_owned(),
-        }),
-        vault_key: dc::Zeroizing::new(crate::util::random_bytes::<32>().unwrap()),
     }
 }
 

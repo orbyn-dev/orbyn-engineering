@@ -1,7 +1,14 @@
-//! IPC request, response, and event DTOs for desktop streaming voice.
+//! IPC request, response, event DTOs, and live capture runtime handles for desktop streaming voice.
+
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use orbyn_voice::VoiceEngineKind;
 use serde::{Deserialize, Serialize};
+
+use super::live_capture::StopSignal;
+use crate::desktop_coord::{AudioArbiter, AudioLease};
 
 /// Snapshot returned by `voice_status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -93,6 +100,8 @@ pub struct DesktopLiveCaptureOptions {
     pub locale: Option<String>,
     #[serde(default, alias = "turnEndSilenceMs")]
     pub turn_end_silence_ms: Option<u32>,
+    #[serde(default, alias = "turnEagerness")]
+    pub turn_eagerness: Option<orbyn_voice::LiveTurnEagerness>,
 }
 
 /// Result returned by `voice_live_capture_start`.
@@ -116,4 +125,68 @@ pub(super) fn should_emit_vad(last_active: &mut Option<bool>, vad_active: bool) 
     let emit = vad_active || *last_active != Some(false);
     *last_active = Some(vad_active);
     emit
+}
+
+pub(super) struct ActiveLiveCapture {
+    pub(super) stop: Arc<StopSignal>,
+    pub(super) muted: Arc<AtomicBool>,
+    pub(super) assistant_speaking: Arc<AtomicBool>,
+    pub(super) worker: Option<std::thread::JoinHandle<()>>,
+}
+
+fn finish_capture(mut a: ActiveLiveCapture, join: bool) {
+    a.assistant_speaking.store(false, Ordering::Release);
+    a.stop.signal();
+    if join && let Some(h) = a.worker.take() {
+        let _ = h.join();
+    }
+}
+
+#[derive(Default)]
+pub(super) struct LiveCaptureRuntime(Mutex<Option<ActiveLiveCapture>>);
+impl LiveCaptureRuntime {
+    pub(super) fn set_muted(&self, muted: bool) -> bool {
+        let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref().is_some_and(|a| {
+            a.muted.store(muted, Ordering::Release);
+            if muted {
+                a.assistant_speaking.store(false, Ordering::Release);
+            }
+            muted
+        })
+    }
+    pub(super) fn set_speaking(&self, speaking: bool) -> bool {
+        let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref().is_some_and(|a| {
+            let eff = speaking && !a.muted.load(Ordering::Acquire);
+            a.assistant_speaking.store(eff, Ordering::Release);
+            eff
+        })
+    }
+    pub(super) fn stop(&self, join: bool) -> bool {
+        let Some(a) = self.0.lock().unwrap_or_else(|e| e.into_inner()).take() else {
+            return false;
+        };
+        finish_capture(a, join);
+        true
+    }
+    pub(super) fn install_checked(
+        &self,
+        arbiter: Option<&AudioArbiter>,
+        lease: Option<&AudioLease>,
+        spawn: impl FnOnce() -> Result<ActiveLiveCapture, String>,
+    ) -> Result<(), String> {
+        let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let (Some(arb), Some(expected)) = (arbiter, lease)
+            && !arb.is_current(expected)
+        {
+            return Err("Live voice capture was preempted by another audio session.".into());
+        }
+        let next = spawn()?;
+        if let Some(old) = guard.replace(next) {
+            drop(guard);
+            finish_capture(old, true);
+        }
+        Ok(())
+    }
 }

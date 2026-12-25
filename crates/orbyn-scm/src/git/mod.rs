@@ -27,8 +27,6 @@ pub use snapshot::{
     restore_worktree, same_tree, snapshot, staged_diff,
 };
 pub use unstage::{unstage_hunk, validate_unstage_hunk};
-#[allow(unused_imports)]
-pub use worktree::worktree_records;
 pub use worktree::{
     MAX_PURPOSE_CHARS, PURPOSE_RULE, WorktreeRecord, clear_missing_worktree, create_worktree,
     linked_worktrees, populate_submodules, reuses_worktree, valid_purpose, worktree_path,

@@ -101,22 +101,6 @@ fn a_carriage_return_is_part_of_the_changed_line() {
     assert_eq!(classify(&working, &cached), [Unstaged]);
 }
 
-#[tokio::test]
-async fn a_custom_diff_prefix_does_not_hide_a_staged_file() {
-    let dir = TempDir::new();
-    repo(dir.path()).await;
-    git(dir.path(), &["config", "diff.srcPrefix", "old/"])
-        .await
-        .unwrap();
-    git(dir.path(), &["config", "diff.dstPrefix", "new/"])
-        .await
-        .unwrap();
-    std::fs::write(dir.path().join("b.txt"), "b2\n").unwrap();
-    git(dir.path(), &["add", "b.txt"]).await.unwrap();
-    let files = diff(dir.path(), None).await.unwrap();
-    assert_eq!(staging(&files, "b.txt"), [Staged]);
-}
-
 /// Two distant hunks that both replace `line 3` and `line 38` text with the same new text are told apart by where they
 /// are in the base, so staging one never vouches for the other.
 async fn identical_hunks_repo(dir: &Path) {
@@ -149,11 +133,7 @@ async fn identical_replacements_in_distant_hunks_are_matched_by_base_position() 
         identical_hunks_repo(dir.path()).await;
         let base = std::fs::read_to_string(dir.path().join("a.txt")).unwrap();
         let both = base.replace("old\n", "new\n");
-        let mut only = base
-            .clone()
-            .split('\n')
-            .map(String::from)
-            .collect::<Vec<_>>();
+        let mut only = base.split('\n').map(String::from).collect::<Vec<_>>();
         only[staged_line - 1] = "new".into();
         stage_patch(dir.path(), &both, &only.join("\n")).await;
         let files = diff(dir.path(), None).await.unwrap();

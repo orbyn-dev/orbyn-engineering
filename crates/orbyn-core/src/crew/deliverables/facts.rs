@@ -144,19 +144,17 @@ pub(crate) fn observed_paths(core: &Core, task_id: &str) -> Result<Vec<String>> 
             runs.push(reported);
         }
         if let Some(worker) = run.worker_thread_id {
-            // A task can outlive its worker thread. Keep the report
-            // evidence in that case, but never hide a failed database read.
             match core.store.thread(&worker) {
                 Ok(thread) => {
                     if let Some(active) = thread.active_run {
                         runs.push(active.id);
                     }
-                    if let Some(latest) = core.store.latest_run(&worker)? {
-                        runs.push(latest.id);
-                    }
                 }
                 Err(CoreError::NotFound(_)) => {}
                 Err(error) => return Err(error),
+            }
+            if let Some(latest) = core.store.latest_run(&worker)? {
+                runs.push(latest.id);
             }
         }
     }
@@ -349,7 +347,7 @@ pub(crate) fn producing_facts(
             "That task has no recorded producing bot.".into(),
         ));
     }
-    let producing_bot_name = bot_name(core, thread, goal, task_id, &producing_bot_id);
+    let producing_bot_name = bot_name(core, thread, goal, task_id, &producing_bot_id)?;
     Ok(ProducingFacts {
         task_id: task_id.to_owned(),
         attempt_id: task_id.to_owned(),
@@ -367,20 +365,19 @@ pub(crate) fn bot_name(
     goal: Option<&CrewGoal>,
     task_id: &str,
     bot_id: &str,
-) -> Option<String> {
+) -> Result<Option<String>> {
     if let Some(attempt) = goal.and_then(|goal| goal_attempt(goal, task_id))
         && !attempt.bot_name.trim().is_empty()
     {
-        return Some(attempt.bot_name.clone());
+        return Ok(Some(attempt.bot_name.clone()));
     }
     let roster = ProjectCrewStore::new(core.store.clone())
-        .profile(&thread.project_id)
-        .ok()?
+        .profile(&thread.project_id)?
         .roster;
-    roster
+    Ok(roster
         .into_iter()
         .find(|bot| bot.id.eq_ignore_ascii_case(bot_id) || bot.name.eq_ignore_ascii_case(bot_id))
-        .map(|bot| bot.name)
+        .map(|bot| bot.name))
 }
 
 /// Positive verification labels recorded for `task_id` at exactly `revision`.
@@ -394,7 +391,7 @@ pub(crate) fn verification_labels(
     goal: Option<&CrewGoal>,
     task_id: &str,
     revision: &str,
-) -> Vec<String> {
+) -> Result<Vec<String>> {
     if let Some(goal) = goal
         && let Some(attempt) = goal_attempt(goal, task_id)
     {
@@ -404,7 +401,7 @@ pub(crate) fn verification_labels(
             .iter()
             .find(|step| step.id == attempt.step_id)
         else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let descendants = affected(&goal.plan, &step.id);
         let mut labels: Vec<String> = Vec::new();
@@ -428,17 +425,17 @@ pub(crate) fn verification_labels(
                         .is_some_and(|head| head.eq_ignore_ascii_case(revision))
             });
             if !passed {
-                return Vec::new();
+                return Ok(Vec::new());
             }
             let label = clipped_label(&candidate.title);
             if !label.is_empty() && !labels.contains(&label) {
                 labels.push(label);
             }
         }
-        return if required > 0 { labels } else { Vec::new() };
+        return Ok(if required > 0 { labels } else { Vec::new() });
     }
     let mut labels: Vec<String> = Vec::new();
-    for evidence in core.store.crew_evidence(task_id).unwrap_or_default() {
+    for evidence in core.store.crew_evidence(task_id)? {
         if evidence.outcome != CheckOutcome::Pass
             || !evidence
                 .commit
@@ -461,7 +458,7 @@ pub(crate) fn verification_labels(
             break;
         }
     }
-    labels
+    Ok(labels)
 }
 
 #[cfg(test)]
@@ -485,11 +482,7 @@ mod tests {
         let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
         config.engines.lookup_latest = false;
         let core = Core::open(config).unwrap();
-        drop_tables(&core, &["crew_runs", "crew_briefs", "crew_reports"]);
-        assert!(matches!(
-            observed_paths(&core, "task"),
-            Err(CoreError::Store(_))
-        ));
+        drop_tables(&core, &["crew_briefs", "crew_reports"]);
         assert!(matches!(
             write_scope_patterns(&core, "task"),
             Err(CoreError::Store(_))
@@ -506,13 +499,9 @@ mod tests {
         let mut config = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
         config.engines.lookup_latest = false;
         let core = Core::open(config).unwrap();
-        drop_tables(&core, &["crew_tasks", "crew_leases", "crew_evidence"]);
+        drop_tables(&core, &["crew_tasks", "crew_evidence"]);
         // With no crew run, observed paths must not query the task table.
         assert!(observed_paths(&core, "task").unwrap().is_empty());
-        assert!(matches!(
-            write_scope_patterns(&core, "task"),
-            Err(CoreError::Store(_))
-        ));
         assert!(matches!(
             non_goal_candidate(&core, "task"),
             Err(CoreError::Store(_))

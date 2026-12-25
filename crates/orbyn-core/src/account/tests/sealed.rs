@@ -34,7 +34,7 @@ fn snapshot(account: &str) -> dc::Snapshot {
     }
 }
 
-fn identity(token: &str, device: &str) -> dc::StoredIdentity {
+pub(super) fn identity(token: &str, device: &str) -> dc::StoredIdentity {
     dc::StoredIdentity {
         device_keys: dc::DeviceKeys::generate().unwrap().to_bytes(),
         account_id: ACCOUNT.to_owned(),

@@ -62,12 +62,13 @@ async fn tool_probe_requires_actual_tool_call_across_all_three_protocols() {
             "{protocol:?}"
         );
         assert_eq!(
-            out.to_capability_snapshot(None).observed_tools,
+            out.capabilities.to_snapshot(None).observed_tools,
             Some(false),
             "{protocol:?}"
         );
         assert!(
-            !out.to_capability_snapshot(None)
+            !out.capabilities
+                .to_snapshot(None)
                 .tools_verified(out.verification_state),
             "{protocol:?}"
         );
@@ -147,7 +148,10 @@ async fn tool_probe_requires_actual_tool_call_across_all_three_protocols() {
             "{protocol:?}"
         );
         assert_eq!(out.capabilities.tools, CapabilitySupport::Verified);
-        assert_eq!(out.to_capability_snapshot(None).observed_tools, Some(true));
+        assert_eq!(
+            out.capabilities.to_snapshot(None).observed_tools,
+            Some(true)
+        );
         assert!(out.diagnostic.is_none());
     }
 
@@ -343,5 +347,47 @@ async fn tool_probe_rejects_unrelated_tool_name_that_is_not_ping() {
     assert_eq!(
         out.diagnostic.as_deref(),
         Some(super::TEXT_ONLY_TOOL_PROBE_DIAGNOSTIC)
+    );
+}
+
+#[tokio::test]
+async fn models_probe_and_discovery_fail_on_invalid_json_response() {
+    let srv = MockSrv::start(|req| match (req.method.as_str(), req.path.as_str()) {
+        ("GET", p) if p.ends_with("/models") => Reply::Text(200, "text/html", "<html>login</html>"),
+        _ => Reply::Json(404, json!({})),
+    })
+    .await;
+
+    let spec = spec_for(OpenAiChatCompletions, srv.url("/v1"));
+    let creds = MemoryHarnessCredentialResolver::new();
+    let out = probe_custom_endpoint(
+        &spec,
+        &creds,
+        &ProbePolicy::non_generating(),
+        CancellationToken::new(),
+    )
+    .await
+    .expect("probe result");
+    assert!(
+        matches!(out.status, ProbeStatus::Failed(ref msg) if msg.contains("invalid JSON")),
+        "invalid JSON /models response must fail probe, got {:?}",
+        out.status
+    );
+    assert_eq!(
+        out.capabilities.model_listing,
+        CapabilitySupport::Unverified
+    );
+
+    let discovered = discover_models_for_endpoint(&spec, None, CancellationToken::new())
+        .await
+        .expect("discover result");
+    assert!(discovered.discovered_models.is_empty());
+    assert!(
+        discovered
+            .error
+            .as_deref()
+            .is_some_and(|msg| msg.contains("invalid JSON")),
+        "invalid JSON /models response must report error, got {:?}",
+        discovered.error
     );
 }

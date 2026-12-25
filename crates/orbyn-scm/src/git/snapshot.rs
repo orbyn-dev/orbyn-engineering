@@ -123,9 +123,15 @@ pub fn is_revision(text: &str) -> bool {
 
 pub async fn recent_commits(cwd: &Path, limit: u32) -> Result<Vec<CommitInfo>> {
     let limit = format!("-{}", limit.min(100));
-    let Ok(log) = git(cwd, &["log", &limit, "--format=%H%x09%an%x09%aI%x09%s"]).await else {
-        // A repository with no commits has no history to show.
-        return Ok(Vec::new());
+    let log = match git(cwd, &["log", &limit, "--format=%H%x09%an%x09%aI%x09%s"]).await {
+        Ok(log) => log,
+        Err(error) => {
+            if super::checkout::head_is_unborn(cwd).await.unwrap_or(false) {
+                // A repository with no commits has no history to show.
+                return Ok(Vec::new());
+            }
+            return Err(error);
+        }
     };
     Ok(String::from_utf8_lossy(&log)
         .lines()
@@ -247,4 +253,26 @@ pub async fn staged_diff(cwd: &Path) -> Result<Vec<FileDiff>> {
     }
     files.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbyn_util::testing::{TempDir, run_git};
+
+    #[tokio::test]
+    async fn recent_commits_returns_empty_for_unborn_head_and_errors_for_non_repo() {
+        let dir = TempDir::new();
+        let unborn = dir.path().join("unborn");
+        std::fs::create_dir(&unborn).unwrap();
+        run_git(&unborn, &["init", "-q"]);
+        assert!(recent_commits(&unborn, 10).await.unwrap().is_empty());
+
+        let non_repo = dir.path().join("plain");
+        std::fs::create_dir(&non_repo).unwrap();
+        assert!(recent_commits(&non_repo, 10).await.is_err());
+
+        let missing = dir.path().join("does-not-exist");
+        assert!(recent_commits(&missing, 10).await.is_err());
+    }
 }

@@ -268,3 +268,22 @@ async fn crew_flow_batch_o1_queries_parity_and_latency() {
     assert!(!m50.nodes.is_empty() && !m500.nodes.is_empty() && q_map50 == q_map500);
     eprintln!("PERF-P07 e2e O(1): q_ny={q_ny500}, q_board={q_bd500}, q_map={q_map500}");
 }
+
+#[tokio::test]
+async fn crew_flow_task_artifacts_propagates_work_check_store_error() {
+    let (_dir, core) = seed_crew_flow(1, false);
+    let task_id = core.store.crew_work_tasks("crew-01", 10).unwrap()[0]
+        .id
+        .clone();
+    let db_path = core.config.data_dir.join("orbyn.sqlite3");
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP TABLE crew_reviews")
+        .unwrap();
+
+    let err = core.crew_flow_task_artifacts(&task_id).await.unwrap_err();
+    assert!(
+        !matches!(err, crate::error::CoreError::NotFound(_)),
+        "store error from crew_task_is_work must not be masked as NotFound, got: {err:?}"
+    );
+}

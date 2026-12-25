@@ -1,9 +1,5 @@
 use super::*;
 
-// ---------------------------------------------------------------------------
-// scenario.rs
-// ---------------------------------------------------------------------------
-
 #[test]
 fn scenario_validation_rejects_out_of_bound_shapes() {
     let base = simple_spec();
@@ -372,7 +368,7 @@ fn wire_json_mirrors_the_contract_shapes() {
         serde_json::json!({"maxSchedules": 8, "repeats": 3, "budgetMs": 120000})
     );
 
-    // A contract-shaped scenario JSON (without title/budget) deserializes with defaults.
+    // A contract-shaped scenario JSON (without budget) deserializes with defaults.
     let contract_shape = r##"{
         "title": "Switching reviews keeps the selected row and its details in sync",
         "fixture": "reviewsSwitchIdentity",

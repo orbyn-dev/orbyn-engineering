@@ -4,16 +4,12 @@
 
 use serde_json::json;
 
-use crate::crew::Page;
+use super::core::{decide, page};
 use crate::crew::tests::areas::support::{DAY, Rig, rig};
 use crate::crew::tests::autopilot::watch::NOW;
 use crate::crew::tests::support::harness::{Turn, brief, key, world};
 use crate::error::CoreError;
 use orbyn_contracts as wire;
-
-fn page() -> Page {
-    Page::new(Some(200), None).unwrap()
-}
 
 /// One engine's counts, found by the engine it names rather than by a place in the list: the read orders engines
 /// busiest first, which is its contract, not a fixture order a test can read a position from.
@@ -23,14 +19,6 @@ fn engine_counts<'a>(counts: &'a wire::EscapeCounts, name: &str) -> &'a wire::Es
         .iter()
         .find(|engine| engine.engine == name)
         .unwrap_or_else(|| panic!("no {name} engine: {:?}", counts.engines))
-}
-
-fn decide(project: &str, state: wire::EscapeState) -> wire::EscapeDecide {
-    wire::EscapeDecide {
-        project: project.to_owned(),
-        seen: wire::EscapeSeen { state, gap: None },
-        note: None,
-    }
 }
 
 /// A merge recorded with `engine` in `areas` at `at`, for the cases where the engine has to differ: the rig's own merges are all

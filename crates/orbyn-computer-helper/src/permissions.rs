@@ -142,8 +142,29 @@ impl PermissionBackend for PlatformPermissionBackend {
 
         #[cfg(not(target_os = "macos"))]
         {
-            let _ = pane;
-            Ok(())
+            Err(format!(
+                "opening OS permission pane `{pane:?}` is not supported on {}",
+                current_platform_name()
+            ))
         }
+    }
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use super::*;
+    use orbyn_computer::FakeDesktopDriver;
+
+    #[tokio::test]
+    async fn open_pane_reports_unsupported_error_on_non_macos() {
+        let backend = PlatformPermissionBackend::new(Arc::new(FakeDesktopDriver::new()));
+        let err = backend
+            .open_pane(HelperPermissionPane::Accessibility)
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("not supported"),
+            "expected unsupported error, got: {err}"
+        );
     }
 }

@@ -13,6 +13,50 @@ pub(super) struct Target {
     pub(super) latest_seq: i64,
 }
 
+fn require_trusted_project(core: &Core, project_id: &str) -> Result<()> {
+    let project = core.store.project(project_id)?;
+    if !project.trusted {
+        return Err(refuse(
+            403,
+            "untrusted_project",
+            "Trust this project before restoring recorded context.",
+        ));
+    }
+    Ok(())
+}
+
+fn resolve_episode(core: &Core, worker: Thread, episode: Option<&str>) -> Result<Target> {
+    let events = core.store.thread_event_tail(&worker.id, 5_000)?;
+    let Some(latest_seq) = latest_completed_compaction(&events) else {
+        return Err(refuse(
+            409,
+            "restore_no_compaction",
+            "This worker has no completed context compaction to restore from.",
+        ));
+    };
+    if let Some(raw) = episode {
+        let Some(seq) = parse_episode(raw) else {
+            return Err(refuse(
+                422,
+                "restore_invalid_request",
+                "episode must be compaction:<seq> or an event sequence number.",
+            ));
+        };
+        if seq != latest_seq {
+            return Err(refuse(
+                409,
+                "restore_episode_superseded",
+                "A newer compaction episode has replaced this selection episode.",
+            ));
+        }
+    }
+    Ok(Target {
+        worker,
+        events,
+        latest_seq,
+    })
+}
+
 /// Validate the parent conversation, trusted project, known worker and latest completed
 /// compaction episode. Unknown/other-thread workers are `404`; no compaction and stale episodes
 /// are `409`; untrusted projects are `403`.
@@ -38,14 +82,7 @@ pub(super) fn resolve_target(
             "Open the parent conversation to restore recorded context.".into(),
         ));
     }
-    let project = core.store.project(&thread.project_id)?;
-    if !project.trusted {
-        return Err(refuse(
-            403,
-            "untrusted_project",
-            "Trust this project before restoring recorded context.",
-        ));
-    }
+    require_trusted_project(core, &thread.project_id)?;
     let worker = core
         .store
         .thread(worker_id)
@@ -81,35 +118,7 @@ pub(super) fn resolve_target(
             "worker thread {worker_id} in this conversation"
         )));
     }
-    let events = core.store.thread_event_tail(worker_id, 5_000)?;
-    let Some(latest_seq) = latest_completed_compaction(&events) else {
-        return Err(refuse(
-            409,
-            "restore_no_compaction",
-            "This worker has no completed context compaction to restore from.",
-        ));
-    };
-    if let Some(raw) = episode {
-        let Some(seq) = parse_episode(raw) else {
-            return Err(refuse(
-                422,
-                "restore_invalid_request",
-                "episode must be compaction:<seq> or an event sequence number.",
-            ));
-        };
-        if seq != latest_seq {
-            return Err(refuse(
-                409,
-                "restore_episode_superseded",
-                "A newer compaction episode has replaced this selection episode.",
-            ));
-        }
-    }
-    Ok(Target {
-        worker,
-        events,
-        latest_seq,
-    })
+    resolve_episode(core, worker, episode)
 }
 
 /// Validate the worker's own thread and latest completed compaction episode for a worker MCP tool.
@@ -128,41 +137,6 @@ pub(super) fn resolve_own_target(
         .store
         .thread(worker_id)
         .map_err(|_| CoreError::NotFound(format!("worker thread {worker_id}")))?;
-    let project = core.store.project(&worker.project_id)?;
-    if !project.trusted {
-        return Err(refuse(
-            403,
-            "untrusted_project",
-            "Trust this project before restoring recorded context.",
-        ));
-    }
-    let events = core.store.thread_event_tail(worker_id, 5_000)?;
-    let Some(latest_seq) = latest_completed_compaction(&events) else {
-        return Err(refuse(
-            409,
-            "restore_no_compaction",
-            "This worker has no completed context compaction to restore from.",
-        ));
-    };
-    if let Some(raw) = episode {
-        let Some(seq) = parse_episode(raw) else {
-            return Err(refuse(
-                422,
-                "restore_invalid_request",
-                "episode must be compaction:<seq> or an event sequence number.",
-            ));
-        };
-        if seq != latest_seq {
-            return Err(refuse(
-                409,
-                "restore_episode_superseded",
-                "A newer compaction episode has replaced this selection episode.",
-            ));
-        }
-    }
-    Ok(Target {
-        worker,
-        events,
-        latest_seq,
-    })
+    require_trusted_project(core, &worker.project_id)?;
+    resolve_episode(core, worker, episode)
 }

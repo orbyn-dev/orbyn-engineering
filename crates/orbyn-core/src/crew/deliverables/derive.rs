@@ -19,7 +19,7 @@ pub(crate) fn deliverable_rows(
     goal: Option<&CrewGoal>,
 ) -> Result<Vec<SessionDeliverable>> {
     let stored = core.store.crew_deliverables(&thread.id)?;
-    let mut rows = stored
+    let mut rows: Vec<SessionDeliverable> = stored
         .iter()
         .map(|row| derive_one(core, thread, goal, row))
         .collect::<Result<Vec<_>>>()?;
@@ -42,7 +42,7 @@ pub(crate) fn derive_one(
     let mut evidence: Option<String> = None;
     let state = match workspace_file(&root, data_dir, &row.path) {
         FileState::Present { digest, .. } if digest.eq_ignore_ascii_case(&row.digest) => {
-            let labels = verification_labels(core, goal, &row.task_id, &row.revision);
+            let labels = verification_labels(core, goal, &row.task_id, &row.revision)?;
             if labels.is_empty() {
                 "presented"
             } else {
@@ -82,7 +82,7 @@ pub(crate) fn derive_one(
         task_id: row.task_id.clone(),
         attempt_id: row.attempt_id.clone(),
         producing_bot_id: row.producing_bot_id.clone(),
-        producing_bot_name: bot_name(core, thread, goal, &row.task_id, &row.producing_bot_id),
+        producing_bot_name: bot_name(core, thread, goal, &row.task_id, &row.producing_bot_id)?,
         revision: row.revision.clone(),
         digest: row.digest.clone(),
         size: row.size,

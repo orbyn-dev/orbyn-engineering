@@ -200,7 +200,7 @@ fn check_seen(current: &CrewLesson, seen_rev: u32) -> Result<()> {
     Ok(())
 }
 
-fn audit(
+pub(super) fn audit(
     tx: &Transaction<'_>,
     actor: &str,
     action: &str,
@@ -223,7 +223,7 @@ fn audit(
     Ok(())
 }
 
-fn audit_person(
+pub(super) fn audit_person(
     tx: &Transaction<'_>,
     action: &str,
     target: &str,

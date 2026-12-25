@@ -277,14 +277,12 @@ async fn steer_compact_is_rejected_and_steering_active_compact_queues_followup()
                 .await;
         })
     });
-    let f = fixture_steering(
+    let f = fixture_opts(
         script,
-        "echo updated",
-        Duration::from_secs(30),
-        None,
-        capabilities(),
-        false,
-        Some(steer_log.clone()),
+        FixtureOpts {
+            steer_log: Some(steer_log.clone()),
+            ..Default::default()
+        },
     )
     .await;
 

@@ -214,19 +214,22 @@ impl UsageCenter {
             let Ok(info) = store.thread(&thread_id) else {
                 continue;
             };
-            let context = store.usage(&thread_id).ok().flatten();
+            let context = match store.usage(&thread_id) {
+                Ok(usage) => usage,
+                Err(crate::error::CoreError::NotFound(_)) => continue,
+                Err(error) => return Err(error),
+            };
             let context_used = context.as_ref().and_then(|usage| usage.total_tokens);
             let context_window = context.as_ref().and_then(|usage| usage.context_window);
             let context_percent = context_used.zip(context_window).and_then(|(used, window)| {
                 (window > 0).then(|| (used as f64 / window as f64) * 100.0)
             });
-            let bot = accum.bot.clone().or_else(|| {
-                store
-                    .crew_task_for_worker(&thread_id)
-                    .ok()
-                    .flatten()
-                    .map(|(_, run)| run.member)
-            });
+            let bot = match accum.bot.clone() {
+                Some(bot) => Some(bot),
+                None => store
+                    .crew_task_for_worker(&thread_id)?
+                    .map(|(_, run)| run.member),
+            };
             if accum.steps == 0 {
                 let started = runs.get(&thread_id).filter(|(count, _)| *count > 0);
                 let (measured_zero, unknown, last_at) = if let Some((_, last)) = started {
@@ -501,6 +504,47 @@ mod tests {
         assert!(
             (speed - expected).abs() < 1e-6,
             "expected {expected} tok/s (each run summed once), got {speed}"
+        );
+    }
+
+    #[test]
+    fn session_page_propagates_crew_worker_lookup_store_errors() {
+        let dir = TempDir::new();
+        let db_path = dir.path().join("s.sqlite3");
+        let store = Store::open(&db_path, "test").unwrap();
+        let project = store
+            .add_project(NewProject {
+                path: dir.path().to_str().unwrap(),
+                name: "p",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let thread = store
+            .create_thread(NewThread {
+                project_id: project.id,
+                title: "t".into(),
+                engine: "codex".into(),
+                model: None,
+                cwd: dir.path().to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch("DROP TABLE crew_runs").unwrap();
+
+        let err = UsageCenter::new(dir.path())
+            .unwrap()
+            .session_page(&store, None, Some(&thread.id))
+            .expect_err("crew_runs store failure must propagate from session_page");
+        assert!(
+            matches!(err, crate::error::CoreError::Store(_)),
+            "expected store error, got {err:?}"
         );
     }
 }

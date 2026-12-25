@@ -49,10 +49,6 @@ impl DeepSeekRouteKind {
         }
     }
 
-    pub const fn feature_matrix(self) -> DeepSeekFeatureMatrix {
-        DeepSeekFeatureMatrix::for_route(self)
-    }
-
     pub fn validate_plan(self, plan: &AdmittedProviderPlan) -> Result<(), DeepSeekError> {
         let expected = self.expected_protocol();
         if plan.protocol != expected {
@@ -429,9 +425,7 @@ pub fn build_deepseek_messages_request(
         tc.validate(tools, "deepseek anthropic messages")?;
     }
 
-    let mut enforced = options.base.clone();
-    enforced.enable_cache_control = false;
-    let mut payload = build_anthropic_request(plan, input, tools, &enforced)?;
+    let mut payload = build_anthropic_request(plan, input, tools, &options.base)?;
 
     if let Some(tc) = &options.tool_choice
         && let Some(obj) = payload.as_object_mut()

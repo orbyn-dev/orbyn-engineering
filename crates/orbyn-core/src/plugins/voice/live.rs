@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, Weak};
 use orbyn_contracts::{LiveTalkerProvider as ContractLiveProvider, VoiceConfig};
 use orbyn_voice::audio::AudioSource;
 use orbyn_voice::live::{LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent};
-use orbyn_voice::playback::{AudioOutputSink, NoopAudioOutputSink};
+use orbyn_voice::playback::AudioOutputSink;
 use orbyn_voice::tts::{TtsEngine, clamp_tts_rate, normalize_locale_hint};
 use orbyn_voice::vad::{TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms};
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
@@ -213,33 +213,6 @@ impl LiveTalkerController {
         }
     }
 
-    /// Connects `backend`, stores active session state, and spawns the async event/tool driver
-    /// using a no-op audio sink and no live microphone capture (ideal for protocol/tool tests).
-    #[allow(clippy::too_many_arguments)]
-    pub async fn start_with_backend(
-        self: &Arc<Self>,
-        backend: Box<dyn LiveTalkerBackend>,
-        config: LiveTalkerConfig,
-        thread_id: Option<String>,
-        core: Option<Weak<Core>>,
-        voice_events_tx: broadcast::Sender<VoiceStreamEvent>,
-        tts: Arc<dyn TtsEngine>,
-        key_configured: bool,
-    ) -> Result<LiveTalkerStatus> {
-        self.start_with_io(
-            backend,
-            config,
-            thread_id,
-            core,
-            voice_events_tx,
-            tts,
-            key_configured,
-            None,
-            Arc::new(NoopAudioOutputSink),
-        )
-        .await
-    }
-
     /// Connects `backend` with explicit live microphone capture and 24 kHz PCM playback sink.
     #[allow(clippy::too_many_arguments)]
     pub async fn start_with_io(
@@ -305,24 +278,15 @@ impl LiveTalkerController {
             Arc::clone(&self.hybrid_cancel),
         ));
 
-        let (
-            displaced_backend,
-            displaced_sink,
-            displaced_capture,
-            displaced_task,
-            last_announcement,
-        ) = {
+        let last_announcement = {
             let mut guard = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let displaced_backend = guard.backend.replace(backend_slot);
-            let displaced_sink = guard.output_sink.replace(output_sink);
-            let displaced_capture = match capture {
-                Some(cap) => guard.capture.replace(cap),
-                None => guard.capture.take(),
-            };
-            let displaced_task = guard.driver_task.replace(handle);
+            guard.backend = Some(backend_slot);
+            guard.output_sink = Some(output_sink);
+            guard.capture = capture;
+            guard.driver_task = Some(handle);
             guard.active = true;
             guard.session_id = Some(session_id.clone());
             guard.provider = provider;
@@ -331,27 +295,8 @@ impl LiveTalkerController {
             guard.tools = tool_names.clone();
             guard.screen_frames_enabled = screen_frames_enabled;
             guard.last_error = None;
-            (
-                displaced_backend,
-                displaced_sink,
-                displaced_capture,
-                displaced_task,
-                guard.last_announcement.clone(),
-            )
+            guard.last_announcement.clone()
         };
-        if let Some(cap) = displaced_capture {
-            cap.shutdown().await;
-        }
-        if let Some(sink) = displaced_sink {
-            sink.stop();
-        }
-        if let Some(prev) = displaced_backend {
-            let mut locked = prev.lock().await;
-            let _ = locked.close().await;
-        }
-        if let Some(task) = displaced_task {
-            task.abort();
-        }
 
         Ok(LiveTalkerStatus {
             active: true,

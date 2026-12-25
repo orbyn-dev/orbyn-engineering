@@ -27,6 +27,15 @@ const STALE_PRIOR_PAUSE: &str =
 const THREE_RECHECKS_PAUSE: &str =
     "CI is still pending after three rechecks. Resume when the checks have progressed.";
 
+struct CiRecheck<'a> {
+    thread: &'a str,
+    goal: &'a CrewGoal,
+    task: &'a str,
+    prior: &'a str,
+    count: usize,
+    cap: u32,
+}
+
 pub(in crate::crew::channel_runner) fn pending(goal: &CrewGoal) -> Option<(&str, &str)> {
     if goal.state != "active" {
         return None;
@@ -147,16 +156,15 @@ impl Core {
             if core.wake_suppression_enabled() {
                 let gate = core.probe_ci_suppression(&thread, &current, &task, &prior, count);
                 if !gate.pending.is_disabled() {
-                    core.finish_ci_recheck(
-                        &thread,
-                        &current,
-                        &task,
-                        &prior,
+                    let ctx = CiRecheck {
+                        thread: &thread,
+                        goal: &current,
+                        task: &task,
+                        prior: &prior,
                         count,
                         cap,
-                        gate.pending,
-                        gate.outcome,
-                    );
+                    };
+                    core.finish_ci_recheck(&ctx, gate.pending, gate.outcome);
                     return;
                 }
                 // Observation disabled or target unattributable: exact existing path.
@@ -209,19 +217,31 @@ impl Core {
         }
     }
 
+    fn pause_ci_at_cap(&self, thread: &str, mut observation: PendingWakeObservation) {
+        self.pause_current_goal(thread, BUDGET_PAUSE);
+        observation.set_suppression(
+            WakeSuppressionDecision::NotSuppressed,
+            WakeSuppressionReason::BudgetAtCap,
+        );
+        observation.mark_not_attempted();
+        self.commit_wake_observation(observation, false);
+    }
+
     /// F1 decided path. `observation` is the gate's single fresh probe; never probe twice.
-    #[allow(clippy::too_many_arguments)]
     fn finish_ci_recheck(
         self: &Arc<Self>,
-        thread: &str,
-        goal: &CrewGoal,
-        task: &str,
-        prior: &str,
-        count: usize,
-        cap: u32,
+        ctx: &CiRecheck<'_>,
         mut observation: PendingWakeObservation,
         outcome: CiGateOutcome,
     ) {
+        let CiRecheck {
+            thread,
+            goal,
+            task,
+            prior,
+            count,
+            cap,
+        } = *ctx;
         let reason = match outcome {
             CiGateOutcome::Disabled => {
                 self.reserve_and_enqueue_ci_recheck(thread, goal, task, prior, count, cap);
@@ -276,13 +296,7 @@ impl Core {
                 match check {
                     Check::Stale => return,
                     Check::AtCap => {
-                        self.pause_current_goal(thread, BUDGET_PAUSE);
-                        observation.set_suppression(
-                            WakeSuppressionDecision::NotSuppressed,
-                            WakeSuppressionReason::BudgetAtCap,
-                        );
-                        observation.mark_not_attempted();
-                        self.commit_wake_observation(observation, false);
+                        self.pause_ci_at_cap(thread, observation);
                         return;
                     }
                     Check::Wake => WakeSuppressionReason::NoUsefulWork,
@@ -330,13 +344,7 @@ impl Core {
             }
         };
         if reserved.is_none() {
-            self.pause_current_goal(thread, BUDGET_PAUSE);
-            observation.set_suppression(
-                WakeSuppressionDecision::NotSuppressed,
-                WakeSuppressionReason::BudgetAtCap,
-            );
-            observation.mark_not_attempted();
-            self.commit_wake_observation(observation, false);
+            self.pause_ci_at_cap(thread, observation);
             return;
         }
         self.persist_crew_wake_state();

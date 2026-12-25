@@ -2,55 +2,31 @@
 //! native images where the engine takes them, and honest pre-enqueue refusals.
 
 use orbyn_contracts::{
-    BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
-    DirectAttachmentKind, DirectBotAction, DirectBotAttachment, DirectBotMessageEditRequest,
-    DirectBotMessageRequest, DirectBotMessageStatus, ProjectCrewProfile, ProjectCrewProfileState,
+    CrewBotConfig, CrewBotRole, DirectAttachmentKind, DirectBotAction, DirectBotAttachment,
+    DirectBotMessageEditRequest, DirectBotMessageRequest, DirectBotMessageStatus,
+    ProjectCrewProfileState,
 };
 
+use super::direct;
 use super::replay::arc;
 use super::support::harness::{Turn, World, world, world_with};
 
 fn bot(id: &str, provider: &str, role: CrewBotRole) -> CrewBotConfig {
-    CrewBotConfig {
-        skill_profile: None,
-        face_style: Default::default(),
-        id: id.to_owned(),
-        name: id.to_owned(),
-        role,
-        face_shape: BotFaceShape::Squircle,
-        face_color: "#4F8EF7".to_owned(),
-        provider: provider.to_owned(),
-        model: "default".to_owned(),
-        effort: BotEffort::Default,
-        worktree_isolated: false,
-        enabled: true,
-    }
+    let mut cfg = direct::bot(id, id, role, true);
+    cfg.provider = provider.to_owned();
+    cfg
 }
 
 fn save_roster(w: &World, project_id: &str) {
-    let profile = ProjectCrewProfile {
-        project_id: project_id.to_owned(),
-        state: ProjectCrewProfileState::Ready,
-        stale_reasons: Vec::new(),
-        default_thread_mode: Some(CrewThreadMode::Team),
-        chief_comms_mode: None,
-        work_mode: CrewWorkMode::Isolated,
-        max_parallel_bots: 4,
-        turn_budget: 20,
-        chief_wake_ceiling: None,
-        execution_policy: None,
-        cleanup_worktrees: true,
-        max_depth: 1,
-        checks: Vec::new(),
-        detected_stack: Vec::new(),
-        roster: vec![
+    let profile = direct::profile(
+        project_id,
+        ProjectCrewProfileState::Ready,
+        vec![
             bot("builder", "alpha", CrewBotRole::Builder),
             bot("designer", "image-codex", CrewBotRole::Builder),
             bot("reviewer", "alpha", CrewBotRole::Reviewer),
         ],
-        updated_at: None,
-        bot_sunglasses: Default::default(),
-    };
+    );
     w.core
         .store
         .save_project_crew_profile(&profile, "test")
@@ -64,14 +40,9 @@ fn request(
     action: DirectBotAction,
     attachment_ids: Vec<String>,
 ) -> DirectBotMessageRequest {
-    DirectBotMessageRequest {
-        project_id: project_id.to_owned(),
-        client_message_id: client_message_id.to_owned(),
-        text: text.to_owned(),
-        action,
-        reply_to_task_id: None,
-        attachment_ids,
-    }
+    let mut req = direct::request(project_id, client_message_id, text, action);
+    req.attachment_ids = attachment_ids;
+    req
 }
 
 fn snapshot(attachment: &orbyn_contracts::Attachment) -> DirectBotAttachment {

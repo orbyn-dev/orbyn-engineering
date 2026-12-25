@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use orbyn_computer::{
     AxElement, AxTreeSnapshot, FakeDesktopDriver, NativeApp, NativeWindow, NormalizedRect, Rect,
@@ -13,10 +12,9 @@ use serde_json::{Value, json};
 use super::hint::{MAX_CACHED_WINDOWS, SnapshotCache, resolve_element_label_hint};
 use super::{ActionRiskTier, classify_computer_action};
 use crate::governance::approvals::{ApprovalGate, RunScope};
-use crate::governance::computer::{
-    Caller, ComputerConfig, ComputerGateway, LocalBackend, ResolvedTarget,
-};
-use crate::store::{Admission, NewProject, NewThread, Store};
+use crate::governance::computer::test_support::safari_gateway;
+use crate::governance::computer::{Caller, ComputerGateway, ResolvedTarget};
+use crate::store::Store;
 use crate::testing::TempDir;
 
 fn req(action: &str, target: &str, args: Value) -> ComputerAction {
@@ -66,61 +64,8 @@ struct HardeningHarness {
 
 impl HardeningHarness {
     fn new(always_allow_safari: bool) -> Self {
-        let dir = TempDir::new();
-        let store = Arc::new(Store::open(&dir.path().join("db"), "e").unwrap());
-        let project = store
-            .add_project(NewProject {
-                path: "/repo",
-                name: "repo",
-                is_git: false,
-                managed: false,
-                scratch: false,
-            })
-            .unwrap();
-        store.trust_project(&project.id, "t").unwrap();
-        let thread = store
-            .create_thread(NewThread {
-                project_id: project.id.clone(),
-                title: "risk-hardening".into(),
-                engine: "fake".into(),
-                model: None,
-                cwd: "/repo".into(),
-                worktree: None,
-                skill_profile: None,
-                parent_thread_id: None,
-                relation: None,
-                scratch: false,
-            })
-            .unwrap();
-        let run = store
-            .admit_run(Admission {
-                thread_id: &thread.id,
-                prompt: "p",
-                actor: "t",
-            })
-            .unwrap();
-        store.mark_starting(&run.id).unwrap();
-        store.mark_running(&run.id).unwrap();
-
-        let driver = Arc::new(FakeDesktopDriver::new());
-        driver.add_app(NativeApp {
-            id: "com.apple.Safari".into(),
-            name: "Safari".into(),
-            pid: 100,
-            bundle_id: Some("com.apple.Safari".into()),
-            icon_png: None,
-            is_active: true,
-        });
-        driver.add_window(NativeWindow {
-            id: 42,
-            app_id: "com.apple.Safari".into(),
-            pid: 100,
-            title: "Project Page".into(),
-            bounds: Rect::new(0.0, 0.0, 1200.0, 800.0),
-            is_focused: true,
-            is_minimized: false,
-        });
-        driver.set_window_elements(
+        let base = safari_gateway("/repo", "repo", "risk-hardening", 100, "Project Page");
+        base.driver.set_window_elements(
             42,
             vec![
                 ax_elem("e-nav", "AXButton", Some("Sender list"), 100.0),
@@ -128,15 +73,8 @@ impl HardeningHarness {
                 ax_elem("e-send", "AXButton", Some("Send message"), 220.0),
             ],
         );
-
-        let backend = Arc::new(LocalBackend::with_driver(
-            ComputerConfig::default(),
-            driver.clone(),
-        ));
-        let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(5)));
-        let gateway = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
-
-        store
+        base.parts
+            .store
             .save_computer_use_config(&ComputerUseConfig {
                 enabled: true,
                 mode: ComputerMode::Controlled,
@@ -144,7 +82,8 @@ impl HardeningHarness {
             })
             .unwrap();
         if always_allow_safari {
-            store
+            base.parts
+                .store
                 .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
                     app_id: "com.apple.Safari".into(),
                     bundle_or_aumid: "com.apple.Safari".into(),
@@ -155,20 +94,12 @@ impl HardeningHarness {
                 .unwrap();
         }
         Self {
-            store,
-            driver,
-            gateway,
-            gate,
-            scope: RunScope {
-                run_id: run.id,
-                thread_id: thread.id,
-                project_id: project.id,
-                engine: "fake".into(),
-                family: "fake".into(),
-                write_scope: None,
-                mode: orbyn_contracts::PermissionMode::Supervised,
-            },
-            _dir: dir,
+            store: base.parts.store,
+            driver: base.driver,
+            gateway: Arc::new(base.gateway),
+            gate: base.parts.gate,
+            scope: base.parts.scope,
+            _dir: base.parts._dir,
         }
     }
 

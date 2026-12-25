@@ -5,6 +5,25 @@ use axum::response::Response;
 
 use crate::http::AppState;
 
+fn is_read_method(method: &axum::http::Method) -> bool {
+    matches!(*method, axum::http::Method::GET | axum::http::Method::HEAD)
+}
+
+fn notes_activity(method: &axum::http::Method, route: &str, path: &str) -> bool {
+    route != "/api/projects/{id}/session-plans/search"
+        && !is_read_method(method)
+        && !matches!(
+            path,
+            "/api/settings/project-scopes" | "/api/settings/preferences/query"
+        )
+}
+
+fn changes_checkouts(method: &axum::http::Method, route: &str, path: &str) -> bool {
+    route != "/api/projects/{id}/session-plans/search"
+        && !is_read_method(method)
+        && moves_checkouts(method, path)
+}
+
 /// A request that changes something means a person is here, which puts off an
 /// automatic update. Reads don't count: a window left open polls.
 pub async fn note_activity(
@@ -21,14 +40,7 @@ pub async fn note_activity(
         .timings
         .span(&format!("{} {route}", request.method()));
     // This read uses a body to keep private search terms out of URLs.
-    let step_search = route == "/api/projects/{id}/session-plans/search";
-    if !step_search
-        && request.method() != axum::http::Method::GET
-        && !matches!(
-            request.uri().path(),
-            "/api/settings/project-scopes" | "/api/settings/preferences/query"
-        )
-    {
+    if notes_activity(request.method(), route, request.uri().path()) {
         state.core.updates.note_activity();
     }
     // A write to a project, thread, task, queue, clone or the workspace may move a branch or
@@ -36,9 +48,7 @@ pub async fn note_activity(
     // succeeded and without telling the windows: the one that wrote reads again, and a
     // change to the library itself announces itself. Settings, engines, usage and the like
     // cannot move a checkout.
-    let changes = !step_search
-        && request.method() != axum::http::Method::GET
-        && moves_checkouts(request.method(), request.uri().path());
+    let changes = changes_checkouts(request.method(), route, request.uri().path());
     let response = next.run(request).await;
     if changes {
         state.core.workspace.invalidate_status();
@@ -50,6 +60,9 @@ pub async fn note_activity(
 
 /// Whether a write to this path can move a branch or a worktree.
 fn moves_checkouts(method: &axum::http::Method, path: &str) -> bool {
+    if is_read_method(method) {
+        return false;
+    }
     if *method == axum::http::Method::PATCH
         && path
             .strip_prefix("/api/threads/")
@@ -80,7 +93,32 @@ fn moves_checkouts(method: &axum::http::Method, path: &str) -> bool {
 mod tests {
     use axum::http::Method;
 
-    use super::moves_checkouts;
+    use super::{changes_checkouts, moves_checkouts, notes_activity};
+
+    #[test]
+    fn head_requests_are_reads_not_activity_or_checkout_writes() {
+        for path in [
+            "/api/projects",
+            "/api/threads/t1/files/raw",
+            "/api/projects/p1/icon/raw",
+        ] {
+            assert!(!notes_activity(&Method::HEAD, path, path));
+            assert!(!changes_checkouts(&Method::HEAD, path, path));
+            assert!(!moves_checkouts(&Method::HEAD, path));
+            assert!(!notes_activity(&Method::GET, path, path));
+            assert!(!changes_checkouts(&Method::GET, path, path));
+        }
+        assert!(notes_activity(
+            &Method::POST,
+            "/api/threads",
+            "/api/threads"
+        ));
+        assert!(changes_checkouts(
+            &Method::POST,
+            "/api/threads",
+            "/api/threads"
+        ));
+    }
 
     #[test]
     fn only_writes_that_can_move_a_checkout_drop_the_workspace_status() {

@@ -400,14 +400,6 @@ impl EngineDriver for AcpDriver {
         known_sign_in(&self.engine.id)
     }
 
-    fn manual_hint(&self) -> Option<String> {
-        crate::agents::engines::known::manual_hint(&self.family()).map(str::to_owned)
-    }
-
-    fn npm_package(&self) -> Option<&str> {
-        crate::agents::engines::known::npm_package(&self.family())
-    }
-
     fn family(&self) -> String {
         self.known
             .map_or_else(|| self.engine.id.clone(), |known| known.id.to_owned())

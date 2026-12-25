@@ -15,6 +15,7 @@ mod follow_up;
 
 use crate::app::Core;
 use crate::crew::channel_runner::wake_observation::WakeEdge;
+use crate::error::CoreError;
 use crate::store::{CrewRun, CrewTask};
 
 /// The most of failure text one prompt carries.
@@ -24,16 +25,6 @@ pub(super) const REASON_CHARS: usize = 2500;
 /// sentence (`checks_undecided`), so the Inbox does not title it as a question.
 pub(in crate::crew) const UNDECIDED_CHECKS: &str =
     "No check this version can run decided the task, so a person decides.";
-
-pub(super) fn short(text: &str) -> CrewShortText {
-    let cut: String = text.chars().take(1000).collect();
-    CrewShortText::new(if cut.trim().is_empty() {
-        "(empty)".to_owned()
-    } else {
-        cut
-    })
-    .expect("1 to 1000 characters")
-}
 
 pub(in crate::crew) fn stop_name(reason: StopReason) -> &'static str {
     match reason {
@@ -125,9 +116,14 @@ impl Core {
             Some(tid) => self.store.thread_cumulative_tokens(tid).map_err(internal)?,
             None => crate::store::CumulativeTokens::default(),
         };
-        let mut not_verified: Vec<CrewShortText> = judged
-            .map(|j| j.not_verified.iter().map(|s| short(s)).collect())
-            .unwrap_or_default();
+        let mut not_verified: Vec<CrewShortText> = match judged {
+            Some(j) => j
+                .not_verified
+                .iter()
+                .map(|s| crate::crew::verify::short(s))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => Vec::new(),
+        };
         if let Some(report) = &report {
             not_verified.extend(report.not_verified.iter().cloned());
         }
@@ -261,15 +257,39 @@ impl Core {
         }
         // A `crew_ask` waiting for this run's member stops waiting (H7).
         self.crew.bus.wake_all();
-        let run = self.store.crew_run(&task.id).ok().flatten();
+        let run = match self.store.crew_run(&task.id) {
+            Ok(run) => run,
+            Err(error) => {
+                tracing::warn!(%error, task = %task.id, "could not read crew run while ending task");
+                None
+            }
+        };
         if let Some(run) = &run
-            && let Some(active) = run
-                .worker_thread_id
-                .as_deref()
-                .and_then(|thread| self.store.thread(thread).ok())
-                .and_then(|thread| thread.active_run)
+            && let Some(worker_thread_id) = run.worker_thread_id.as_deref()
         {
-            let _ = self.runs.cancel(&active.id);
+            match self.store.thread(worker_thread_id) {
+                Ok(thread) => {
+                    if let Some(active) = thread.active_run
+                        && let Err(error) = self.runs.cancel(&active.id)
+                    {
+                        tracing::warn!(
+                            %error,
+                            run = %active.id,
+                            task = %task.id,
+                            "could not cancel active worker run while ending crew task"
+                        );
+                    }
+                }
+                Err(CoreError::NotFound(_)) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        worker_thread = worker_thread_id,
+                        task = %task.id,
+                        "could not read worker thread while ending crew task"
+                    );
+                }
+            }
         }
         match self.record_result(task, state, stop, summary, judged) {
             Ok(result) => {
@@ -319,7 +339,13 @@ impl Core {
         if let Some(task) = self.step_crew_task(task_id, "needs_person", None) {
             // A background run waits for a person instead of running on with nobody at it.
             self.crew_background_task_waits(&task, why);
-            let run = self.store.crew_run(task_id).ok().flatten();
+            let run = match self.store.crew_run(task_id) {
+                Ok(run) => run,
+                Err(error) => {
+                    tracing::warn!(%error, task = task_id, "could not read crew run while parking task for person");
+                    None
+                }
+            };
             match self.record_result(&task, ResultState::NeedsPerson, None, why, None) {
                 Ok(result) => {
                     if let (true, Some(run)) = (tell, &run) {
@@ -353,16 +379,24 @@ impl Core {
                 .iter()
                 .map(|id| id.as_str().to_owned())
                 .collect();
-            if let Ok(task) = self.store.pass_crew_task(task_id, &ids) {
-                let summary = format!("{} checks passed.", judged.passes);
-                self.end_crew_task(&task, ResultState::Passed, None, &summary, Some(judged));
-                // A review lane, a second review or a fix that passed has more to do (see `review`).
-                let (core, id) = (self.clone(), task_id.to_owned());
-                tokio::spawn(async move { core.review_task_passed(&id).await });
-                let (core_oracle, oracle_id) = (self.clone(), task_id.to_owned());
-                tokio::spawn(
-                    async move { core_oracle.crew_run_oracle_after_pass(&oracle_id).await },
-                );
+            match self.store.pass_crew_task(task_id, &ids) {
+                Ok(task) => {
+                    let summary = format!("{} checks passed.", judged.passes);
+                    self.end_crew_task(&task, ResultState::Passed, None, &summary, Some(judged));
+                    // A review lane, a second review or a fix that passed has more to do (see `review`).
+                    let (core, id) = (self.clone(), task_id.to_owned());
+                    tokio::spawn(async move { core.review_task_passed(&id).await });
+                    let (core_oracle, oracle_id) = (self.clone(), task_id.to_owned());
+                    tokio::spawn(async move {
+                        core_oracle.crew_run_oracle_after_pass(&oracle_id).await
+                    });
+                }
+                Err(CoreError::InvalidTransition { .. }) => {
+                    tracing::debug!(task = task_id, "crew task moved before it could pass");
+                }
+                Err(error) => {
+                    tracing::warn!(%error, task = task_id, "could not pass crew task after checks succeeded");
+                }
             }
         } else if judged.undecided() {
             self.crew_needs_person(task_id, UNDECIDED_CHECKS, true);

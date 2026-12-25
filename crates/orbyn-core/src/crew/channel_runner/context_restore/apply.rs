@@ -3,13 +3,12 @@
 use orbyn_contracts::{AgUiEvent, Thread};
 use serde_json::{Value, json};
 
-use super::{block::render_selected_block, event_items, item_string, restore_event};
+use super::{EVENT, block::render_selected_block, event_items, item_string, restore_event};
 use crate::app::Core;
 use crate::crew::plan_restore::{self, plan_before, restore_state};
 use crate::error::Result;
 use crate::util::{now, sha256_hex};
 
-pub(super) const EVENT: &str = super::EVENT;
 pub(crate) const PLAN_EVENT: &str = plan_restore::PLAN_RESTORE_EVENT;
 
 fn write_event(core: &Core, worker: &str, value: Value) -> Result<()> {

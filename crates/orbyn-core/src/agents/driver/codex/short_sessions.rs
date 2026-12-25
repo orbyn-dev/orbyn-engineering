@@ -9,10 +9,6 @@ use super::catalog::{
     read_daybreak_config_toml,
 };
 use super::protocol::{is_invalid_encrypted_content, is_missing_thread};
-use super::runtime::{
-    codex_home_launch_args, materialize_shadow_home, resolve_codex_executable,
-    resolve_shared_codex_home,
-};
 use super::tools::{codex_tools, listed_pages};
 use super::{CALL_TIMEOUT, CodexDriver, MODEL_PAGES, TOOLS_DEADLINE, text};
 use crate::agents::driver::ModelCatalog;
@@ -148,29 +144,16 @@ impl CodexDriver {
     }
 
     async fn short_session_with(&self, cwd: &Path, experimental: bool) -> Result<ShortSession> {
-        let command = resolve_codex_executable(&self.program, self.data_dir.as_deref())?;
+        let launch = self.prepare_launch(true)?;
         let mut args = vec![OsString::from("app-server")];
-        let mut env_home = None;
-        if let Some(sh) = self.shadow_home.as_deref() {
-            materialize_shadow_home(&resolve_shared_codex_home(), sh)?;
-            args.extend(codex_home_launch_args(sh));
-            env_home = Some(sh.to_string_lossy().into_owned());
-        }
-        args.extend(
-            super::one_shot::codex_endpoint_args(self.base_url.as_deref())
-                .into_iter()
-                .map(OsString::from),
-        );
-        let mut owned: Vec<(String, String)> = Vec::new();
-        if let Some(h) = &env_home {
-            owned.push(("CODEX_HOME".into(), h.clone()));
-        }
-        owned.extend(self.instance_spawn_env(false));
-        let env: Vec<(&str, &str)> = owned
+        args.extend(launch.home_args);
+        args.extend(launch.endpoint_args.into_iter().map(OsString::from));
+        let env: Vec<(&str, &str)> = launch
+            .env
             .iter()
             .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
-        let process = spawn_engine_with(&command, &args, cwd, &env)?;
+        let process = spawn_engine_with(&launch.command, &args, cwd, &env)?;
         let (rpc, _inbound) = RpcClient::start(process.stdin, process.stdout, false);
         let init = if experimental {
             json!({

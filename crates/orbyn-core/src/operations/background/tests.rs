@@ -124,7 +124,11 @@ fn the_pause_truth_table_covers_every_profile_and_power_state() {
             .into_iter()
             .zip(expected)
         {
-            assert_eq!(paused(profile, power), want, "{profile:?} {power:?}");
+            assert_eq!(
+                pause_rule(profile, power).is_some(),
+                want,
+                "{profile:?} {power:?}"
+            );
         }
     }
 }
@@ -207,7 +211,6 @@ fn balanced_and_performance_never_pause_on_battery_or_low_power() {
             },
         ] {
             assert_eq!(pause_rule(profile, power), None, "{profile:?} {power:?}");
-            assert!(!paused(profile, power), "{profile:?} {power:?}");
         }
     }
 }
@@ -257,13 +260,6 @@ fn shell_status_reports_the_stored_profile_and_the_power_rule() {
     assert!(!background.paused);
     assert_eq!(background.rule, None);
     assert_eq!(background.profile, "saver");
-}
-
-#[test]
-fn an_off_period_skips_the_pass() {
-    assert!(!should_run(Wait::Off));
-    assert!(!should_run(Wait::Stop));
-    assert!(should_run(Wait::Due));
 }
 
 #[test]

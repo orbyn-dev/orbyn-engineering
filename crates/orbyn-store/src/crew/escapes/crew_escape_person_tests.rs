@@ -7,6 +7,7 @@ use orbyn_contracts::{
     EscapeActor, EscapeEventKind, EscapeGap, EscapeSeen, EscapeSource, EscapeState,
 };
 
+use super::crew_escape_checks_tests::kinds;
 use super::crew_escapes_tests::{PROJECT, escapes, open, seed};
 use super::*;
 
@@ -34,15 +35,6 @@ fn audits(store: &Store) -> Vec<(String, String, String)> {
         .unwrap()
         .collect::<rusqlite::Result<_>>()
         .unwrap()
-}
-
-fn kinds(store: &Store, id: &str) -> Vec<EscapeEventKind> {
-    store
-        .crew_escape_events(id, 50)
-        .unwrap()
-        .iter()
-        .map(|e| e.kind)
-        .collect()
 }
 
 #[test]
@@ -542,7 +534,7 @@ fn two_people_racing_on_one_escape_leave_exactly_one_decision() {
 
 #[test]
 fn a_full_log_refuses_more_and_never_drops_a_row() {
-    let (_dir, store, task, id) = with_possible();
+    let (_dir, store, _task, id) = with_possible();
     // 20,000 audit rows for the project fill the event limit; the escape still stands as it was and the act is refused.
     store
         .writer()
@@ -575,7 +567,6 @@ fn a_full_log_refuses_more_and_never_drops_a_row() {
         audits(&store).is_empty(),
         "a refused act leaves no audit row"
     );
-    let _ = task;
 
     // 5,000 escapes fill the escape limit: a mark is refused.
     let (_dir, store) = open();

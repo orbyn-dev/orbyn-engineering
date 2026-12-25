@@ -298,15 +298,31 @@ impl HostHub {
     }
 
     /// Stops an open background task belonging to `thread_id` on whichever host owns it.
-    pub async fn stop_background_task(&self, thread_id: &str, task_id: &str) -> bool {
+    pub async fn stop_background_task(
+        &self,
+        thread_id: &str,
+        task_id: &str,
+    ) -> crate::error::Result<bool> {
         for slot in &self.slots {
-            if let Slot::Pool(pool) = slot
-                && pool.stop_background_task(thread_id, task_id).await
-            {
-                return true;
+            if let Slot::Pool(pool) = slot {
+                match pool.stop_background_task(thread_id, task_id).await {
+                    Ok(true) => return Ok(true),
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::warn!(
+                            ?error,
+                            thread_id,
+                            task_id,
+                            "engine host failed to stop background task"
+                        );
+                        return Err(crate::error::CoreError::EngineUnavailable(format!(
+                            "Could not stop background task {task_id}."
+                        )));
+                    }
+                }
             }
         }
-        false
+        Ok(false)
     }
 
     /// `inner` run through the host, when its family uses it; otherwise `inner` unchanged.

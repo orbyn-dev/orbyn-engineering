@@ -9,7 +9,7 @@ use std::sync::Arc;
 use orbyn_contracts::{CrewError, CrewToken, RouteDecision};
 use serde_json::{Value, json};
 
-use super::lanes::Run;
+use super::lanes::{ReviewRunOptions, ReviewRunRequest, Run};
 use super::rules::read_rules_at;
 use crate::app::Core;
 use crate::crew::guard::{refuse_leak, refuse_secret};
@@ -116,15 +116,18 @@ impl Core {
         let stamper = self
             .review_stamper(&thread, &thread.engine)
             .map_err(core_error)?;
+        let lane = CrewToken::new(request.lane).map_err(CoreError::Invalid)?;
+        let options = ReviewRunOptions::default();
         let mut answer = self
-            .start_review_run(
-                &thread,
-                &stamper,
-                &task,
-                &CrewToken::new(request.lane).map_err(CoreError::Invalid)?,
-                &request.commit,
-                Run::Lane,
-            )
+            .start_review_run_with(ReviewRunRequest {
+                thread: &thread,
+                stamper: &stamper,
+                subject: &task,
+                lane: &lane,
+                commit: &request.commit,
+                kind: Run::Lane,
+                options: &options,
+            })
             .await
             .map_err(core_error)?;
         answer["subject"] = json!(subject);

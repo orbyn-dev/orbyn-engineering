@@ -200,12 +200,9 @@ pub fn generate_schedules(spec: &ScenarioSpec, budget: &Budget) -> Vec<Schedule>
     // 5. Return to the original selection: append a selection of the first item
     //    when it differs from the current target and the step bound allows it.
     let return_steps = return_steps(spec, first.as_deref(), &target);
-    if let Some(steps) = &return_steps {
-        let Some(return_target) = super::scenario::last_select(steps).map(str::to_owned) else {
-            return Vec::new();
-        };
+    if let (Some(steps), Some(return_target)) = (&return_steps, first.as_deref()) {
         let order = release_order(steps, true);
-        let holds = reversed_holds(&order, &return_target);
+        let holds = reversed_holds(&order, return_target);
         push_candidate(
             spec,
             &mut candidates,

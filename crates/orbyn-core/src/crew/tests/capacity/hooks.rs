@@ -6,9 +6,9 @@ use std::sync::Arc;
 use orbyn_contracts::ErrorCode;
 use serde_json::json;
 
+use super::api::{one, project, quiet, save, waiting};
 use crate::crew::capacity::{
-    Author, CapacitySettings, NOTE_REF, Priority, Sampling, record_at_merge, record_provenance,
-    retry_provenance,
+    Author, NOTE_REF, Priority, record_at_merge, record_provenance, retry_provenance,
 };
 use crate::crew::fixtures::merge_record;
 use crate::crew::tests::forge::merge_queue::{gitq, merging, passed};
@@ -18,44 +18,8 @@ use crate::store::{AutopilotEvent, MergeRecord, StoredHunk};
 
 const NOW: i64 = 1_800_000_000;
 
-fn project(w: &World) -> String {
-    w.core.store.thread(&w.lead).unwrap().project_id
-}
-
-/// Starts `n` tasks and stores one waiting Medium merge for each, so `n` merges wait in the lead's project.
-async fn waiting(w: &World, n: usize) {
-    for i in 0..n {
-        let (answer, error) = w
-            .start(
-                brief(json!({ "files": [{ "path": format!("src/w{i}/**"), "mode": "write" }], "outcome": format!("Task {i}.") })),
-                key(),
-            )
-            .await;
-        assert!(!error, "{answer}");
-        let task = answer["task"].as_str().unwrap();
-        let mut merge = merge_record(task, "/repo", "main", "x");
-        merge.risk = "medium".into();
-        merge.crew_id = w.task(task).crew_id;
-        w.core.store.add_crew_merge(&merge).unwrap();
-    }
-}
-
 fn limit(w: &World, n: u32) {
-    w.core
-        .store
-        .set_crew_capacity_settings(
-            &project(w),
-            CapacitySettings {
-                limit: n,
-                sampling: Sampling::Off,
-                pause_enabled: true,
-            },
-        )
-        .unwrap();
-}
-
-async fn quiet() -> World {
-    world(true, Arc::new(|_, _| Turn::Hang)).await
+    save(w, n, true);
 }
 
 #[tokio::test]
@@ -148,16 +112,6 @@ async fn failures_of(w: &World, task: &str) -> Vec<AutopilotEvent> {
     })
     .await
     .unwrap_or_default()
-}
-
-/// The one row a read returned, unpacked by pattern so a test never reads a place in the list. A read that returns
-/// none or several fails here with the rows attached.
-fn one<'a, T: std::fmt::Debug>(rows: &'a [T], what: &str) -> &'a T {
-    match rows {
-        [row] => row,
-        [] => panic!("no {what}: {rows:?}"),
-        _ => panic!("{} {what}s where one is expected: {rows:?}", rows.len()),
-    }
 }
 
 /// The stored hunk for `path`, found by the path it records: a merge can write more than one hunk, and the tests here

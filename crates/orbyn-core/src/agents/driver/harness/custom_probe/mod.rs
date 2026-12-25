@@ -14,9 +14,9 @@ mod http;
 use std::time::Duration;
 
 use orbyn_harness::{
-    AdmittedProviderPlan, AuthMode, CapabilitySnapshot, CapabilitySupport,
-    CustomEndpointCapabilities, CustomEndpointError, CustomEndpointSpec, ProviderProtocol,
-    VerificationState, resolve_custom_endpoint, validate_extra_headers,
+    AdmittedProviderPlan, AuthMode, CapabilitySupport, CustomEndpointCapabilities,
+    CustomEndpointError, CustomEndpointSpec, ProviderProtocol, VerificationState,
+    resolve_custom_endpoint, validate_extra_headers,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -91,12 +91,6 @@ pub struct ProbeOutcome {
     /// Optional non-fatal diagnostic note (for example when a tool probe got
     /// HTTP 2xx text without invoking the test tool).
     pub diagnostic: Option<String>,
-}
-
-impl ProbeOutcome {
-    pub fn to_capability_snapshot(&self, max_context_tokens: Option<u64>) -> CapabilitySnapshot {
-        self.capabilities.to_snapshot(max_context_tokens)
-    }
 }
 
 struct ProbeState {
@@ -217,7 +211,10 @@ pub async fn probe_custom_endpoint_at_revision(
                 Ok(body) => body,
                 Err(err) => return Ok(state.failed(false, err)),
             };
-            state.discovered_models = parse_discovered_models(&body);
+            state.discovered_models = match parse_discovered_models(&body) {
+                Ok(models) => models,
+                Err(err) => return Ok(state.failed(false, err)),
+            };
             state.capabilities.model_listing = CapabilitySupport::Verified;
             state.manual_model_fallback = state.discovered_models.is_empty();
         } else if matches!(

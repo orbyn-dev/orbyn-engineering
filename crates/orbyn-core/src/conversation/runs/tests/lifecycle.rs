@@ -16,13 +16,12 @@ async fn a_saved_mode_the_engine_lacks_runs_supervised() {
     });
     let mut caps = capabilities();
     caps.permission_modes = crate::agents::permission_modes::offered("pi");
-    let f = fixture_full(
+    let f = fixture_opts(
         script,
-        "echo updated",
-        Duration::from_secs(30),
-        None,
-        caps,
-        false,
+        FixtureOpts {
+            capabilities: caps,
+            ..Default::default()
+        },
     )
     .await;
     for (saved, ran) in [(Auto, Supervised), (FullAccess, FullAccess)] {
@@ -256,11 +255,12 @@ async fn stopping_an_engine_family_cancels_only_its_running_runs_and_counts_them
 async fn accepted_cancel_before_driver_start_finishes_wins_over_its_failure() {
     let entered = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let f = fixture_with_start_failure(
+    let f = fixture_opts(
         finished(),
-        "echo updated",
-        Duration::from_secs(30),
-        Some((entered.clone(), release.clone())),
+        FixtureOpts {
+            start_failure: Some((entered.clone(), release.clone())),
+            ..Default::default()
+        },
     )
     .await;
     f.core

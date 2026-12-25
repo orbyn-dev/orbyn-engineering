@@ -85,27 +85,6 @@ pub(crate) fn stripped_inherited_keys(inherited: &[(OsString, OsString)]) -> Vec
         .collect()
 }
 
-#[cfg(test)]
-pub(crate) fn resolved_env(
-    inherited: &[(OsString, OsString)],
-    custom: &[(&str, &str)],
-) -> Vec<(OsString, OsString)> {
-    let mut env: Vec<(OsString, OsString)> = inherited
-        .iter()
-        .filter(|(k, _)| !is_stripped_env_var(&k.to_string_lossy()))
-        .cloned()
-        .collect();
-    let set = |env: &mut Vec<(OsString, OsString)>, key: &str, value: &str| {
-        env.retain(|(existing, _)| !existing.to_string_lossy().eq_ignore_ascii_case(key));
-        env.push((OsString::from(key), OsString::from(value)));
-    };
-    set(&mut env, "AGY_CLI_DISABLE_AUTO_UPDATE", "true");
-    for (k, v) in custom {
-        set(&mut env, k, v);
-    }
-    env
-}
-
 pub(in crate::agents::driver::acp) fn spawn_confined_with_secret(
     command: &ResolvedCommand,
     args: &[OsString],

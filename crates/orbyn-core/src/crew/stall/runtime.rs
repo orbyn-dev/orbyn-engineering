@@ -177,10 +177,13 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
         || task_state
             .as_deref()
             .is_some_and(|state| matches!(state, "verifying" | "needs_person"));
-    let events = core
-        .store
-        .thread_event_tail(worker, STALL_EVENT_TAIL)
-        .unwrap_or_default();
+    let events = match core.store.thread_event_tail(worker, STALL_EVENT_TAIL) {
+        Ok(events) => events,
+        Err(error) => {
+            tracing::warn!(%error, worker, task = %task, "could not read worker event tail; skipping stall tick");
+            return false;
+        }
+    };
     let scan = scan_progress_for(&events, &task);
     let _ = core.reconcile_checkpoint_acks_for_worker(worker);
     let quiet_secs = core.config.crew_quiet_secs.max(1);

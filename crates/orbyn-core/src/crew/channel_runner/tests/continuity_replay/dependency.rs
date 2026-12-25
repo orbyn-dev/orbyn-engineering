@@ -251,16 +251,7 @@ async fn two_workers_with_a_dependency_batch_wakes_release_early_and_never_dupli
     assert!(has_pending_batches(&s.core, &s.lead_id));
     println!("TRACE_C ui_settled wakes=2 pending_batches=true held_until_chief_turn_ends");
 
-    // The Chief's turn ends: the `ui` batch flushes as the third wake. The cap equals the profile's
-    // turn budget at this base revision (shipped overlap).
-    //
-    // M2 — Order 1 compatibility: at base `max_consecutive_wakes_for_project` derives the Chief
-    // ceiling from `profile.turn_budget` (wake.rs:36-43), so a 20-step bot window and a 20-wake
-    // ceiling share one value. After Order 1 the ceiling comes from `chief_wake_ceiling` (new-
-    // profile default 20) and this fixture's `turn_budget` is 20, so these two numeric assertions
-    // stay green; a non-20 `turn_budget` would need the new field. Whichever Order 1 change lands
-    // first should update this block to assert the new ceiling source (or set a non-20 budget to
-    // show separation). Do not read this as a permanent contract for `cap == turn_budget`.
+    // The Chief's turn ends: the `ui` batch flushes as the third wake.
     let cap = s.core.max_consecutive_wakes_for_project(&s.project_id);
     assert_eq!(cap, s.turn_budget);
     assert_eq!(cap, 20);

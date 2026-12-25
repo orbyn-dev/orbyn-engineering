@@ -123,15 +123,8 @@ impl RunManager {
             .get()
             .and_then(std::sync::Weak::upgrade)
             .is_some_and(|core| core.is_crew_channel_parent_thread(thread));
-        let judged_by_work = thread
-            .lifecycle
-            .as_ref()
-            .is_some_and(|l| l.relation.as_deref() == Some("subagent"))
-            || ((self.store.is_crew_thread(&thread.id).unwrap_or(true) || is_team_channel_parent)
-                && self.store.run_is_crew_note(&scope.run_id).unwrap_or(true));
-        let expects_reply = RunKind::parse(&message.0) == RunKind::Turn
-            && !message.0.trim_start().starts_with('/')
-            && (!judged_by_work || self.store.is_background_worker(&thread.id).unwrap_or(true));
+        let expects_reply =
+            self.resolve_expects_reply(thread, &scope.run_id, &message.0, is_team_channel_parent);
         let is_nudge_turn =
             crate::crew::channel_runner::chief_comms::is_chief_nudge_prompt(&message.0);
         let outcome = match self
@@ -193,5 +186,63 @@ impl RunManager {
             return EngineOutcome::Failed(error.public_message());
         }
         outcome
+    }
+
+    pub(super) fn resolve_expects_reply(
+        &self,
+        thread: &Thread,
+        run_id: &str,
+        message: &str,
+        is_team_channel_parent: bool,
+    ) -> bool {
+        let is_crew_thread = self.store.is_crew_thread(&thread.id).unwrap_or_else(|error| {
+            tracing::warn!(%error, thread = %thread.id, "could not read crew thread membership");
+            false
+        });
+        let run_is_crew_note = self.store.run_is_crew_note(run_id).unwrap_or_else(|error| {
+            tracing::warn!(%error, run = %run_id, "could not read crew note flag");
+            false
+        });
+        let judged_by_work = thread
+            .lifecycle
+            .as_ref()
+            .is_some_and(|l| l.relation.as_deref() == Some("subagent"))
+            || ((is_crew_thread || is_team_channel_parent) && run_is_crew_note);
+        let is_background_worker = if judged_by_work {
+            self.store
+                .is_background_worker(&thread.id)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, thread = %thread.id, "could not read background worker status");
+                    true
+                })
+        } else {
+            false
+        };
+        RunKind::parse(message) == RunKind::Turn
+            && !message.trim_start().starts_with('/')
+            && (!judged_by_work || is_background_worker)
+    }
+}
+
+#[cfg(test)]
+mod reply_policy_tests {
+    use crate::conversation::runs::tests::{finished, fixture};
+
+    #[tokio::test]
+    async fn solo_turn_still_expects_reply_when_crew_store_reads_fail() {
+        let f = fixture(finished()).await;
+        let thread = f.core.store.thread(&f.thread).unwrap();
+        f.core
+            .store
+            .writer_for_test()
+            .execute_batch("DROP TABLE runs")
+            .unwrap();
+        // Even on a team-channel parent, a store failure on run_is_crew_note must fail
+        // closed to expecting a reply rather than falsely suppressing "No reply".
+        assert!(
+            f.core
+                .runs
+                .resolve_expects_reply(&thread, "run-1", "hello", true)
+        );
     }
 }
