@@ -169,8 +169,13 @@ impl Store {
 
     /// A thread's newest messages, in order, whole.
     pub fn thread_messages(&self, thread_id: &str, limit: usize) -> Result<Vec<ThreadMessage>> {
-        self.thread(thread_id)?;
         let conn = self.reader();
+        if !conn
+            .prepare_cached("SELECT 1 FROM threads WHERE id = ?1")?
+            .exists([thread_id])?
+        {
+            return Err(CoreError::NotFound("thread".into()));
+        }
         let mut statement = conn.prepare_cached(
             "SELECT message_id, seq, role, ts, text FROM thread_messages
              WHERE thread_id = ?1
