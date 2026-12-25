@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { checkRepositoryAccess } from "../../api/forgeAccess";
 import { useAsync } from "../../lib/useAsync";
 import { loadDevMock } from "../../product/devMocks";
-import { api, ApiFailure, request } from "../../api/client";
+import { ApiFailure, request } from "../../api/client";
 import type { ForgeStatus, Thread } from "../../api/types";
 import type { GitAction } from "../../generated/GitAction";
 import type { GitActionResult } from "../../generated/GitActionResult";
@@ -17,10 +17,6 @@ export function publicationHosts(signal: AbortSignal) {
 }
 
 type PrimaryTarget = HostedPublish | { forge: "github"; name: string; private: boolean };
-
-export function publishPrimary(projectId: string, target: PrimaryTarget) {
-  return api.publishProject(projectId, target);
-}
 
 /** A failed readback must never prompt a second create. Only link a matching, readable origin. */
 export async function publishedUrl(projectId: string, repoId: string, target: PrimaryTarget) {
