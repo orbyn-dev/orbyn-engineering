@@ -2,6 +2,7 @@ mod delegation;
 mod lifecycle;
 mod review;
 mod routing;
+mod turn_window;
 mod worker_event_recovery;
 
 use orbyn_contracts::{

@@ -36,6 +36,10 @@ fn assert_start_refused(s: &TeamSetup, task: &str, prefix: &str) {
         "refused start sends nothing"
     );
     assert!(s.core.store.crew_run(task).unwrap().is_none());
+    assert_refusal_event(s, task, prefix);
+}
+
+fn assert_refusal_event(s: &TeamSetup, task: &str, prefix: &str) {
     let results = bot_results(&s.core, &s.lead_id);
     assert!(
         results.iter().any(|result| {
@@ -105,6 +109,57 @@ async fn channel_launches_record_crew_runs_and_turn_budget_refuses_a_new_task() 
         .unwrap();
     s.core.drain_project_queues(&s.project_id).await;
     assert_start_refused(&s, &second, "The crew has spent its turn budget");
+    s.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn checkpoint_resume_rechecks_spent_crew_budget_before_launch() {
+    let s = setup(
+        Arc::new(|_| ReplayPlan::Text("unexpected".into())),
+        false,
+        false,
+        20,
+        300,
+        900,
+    )
+    .await;
+    let (profile, bot) = ready_builder(&s).await;
+    let task = "task-interrupted";
+    s.core
+        .set_preferences(
+            None,
+            &BTreeMap::from([("crew_turn_budget".to_owned(), json!(1))]),
+        )
+        .unwrap();
+    s.core
+        .store
+        .record_channel_crew_run_turn(task, &s.lead_id, &bot.id)
+        .unwrap();
+    s.core
+        .crew
+        .channels
+        .record_task_turn_started(&s.lead_id, task);
+    s.core
+        .crew
+        .channels
+        .resume_checkpoint_task(
+            &s.lead_id,
+            &profile,
+            &Default::default(),
+            &bot.id,
+            Some(task),
+            "resume",
+        )
+        .unwrap()
+        .expect("checkpoint scheduled");
+
+    s.core.drain_project_queues(&s.project_id).await;
+    assert_refusal_event(&s, task, "The crew has spent its turn budget");
+    assert!(s.runs.lock().unwrap().is_empty());
+    assert_eq!(
+        s.core.store.crew_turns_spent_in_crew(&s.lead_id).unwrap(),
+        1
+    );
     s.core.runs.shutdown().await;
 }
 

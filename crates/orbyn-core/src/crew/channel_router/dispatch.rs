@@ -482,19 +482,19 @@ impl ThreadChannelService {
         override_cfg: Option<HelperModelOverride>,
     ) -> Result<(String, BotDrainSnapshot, Vec<DelegatedBotSummary>)> {
         let reassign_to = (target_bot.id != failed_bot_id).then_some(target_bot.id.as_str());
-        let (task_id, snap) = self.scheduler.retry_failed_task(
-            thread_id,
-            failed_bot_id,
-            reassign_to,
-            Some(target_bot),
-            override_cfg,
-        )?;
-        let (state, bots) = {
+        let (task_id, snap, state, bots) = {
+            // Drain reads the window under this lock. Keep the retry and reset together.
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            let (task_id, snap) = self.scheduler.retry_failed_task(
+                thread_id,
+                failed_bot_id,
+                reassign_to,
+                Some(target_bot),
+                override_cfg,
+            )?;
             let rec = threads.entry(thread_id.to_owned()).or_default();
             rec.sync_roles_from(profile);
             let builder_root = is_builder_writer(target_bot);
-            let mut reset_turns = false;
             if let Some(task) = rec.tasks.iter_mut().rev().find(|t| t.task_id == task_id) {
                 task.bot_id = target_bot.id.clone();
                 task.is_builder_root = builder_root;
@@ -502,7 +502,6 @@ impl ThreadChannelService {
                 task.paused = false;
                 task.reported = false;
                 task.turns_used = 0;
-                reset_turns = true;
             } else {
                 rec.tasks.push(TrackedTask {
                     task_id: task_id.clone(),
@@ -514,9 +513,7 @@ impl ThreadChannelService {
                     turns_used: 0,
                 });
             }
-            if reset_turns {
-                self.clear_task_turn(thread_id, &task_id);
-            }
+            self.clear_task_turn(thread_id, &task_id);
             if builder_root {
                 rec.begin_builder_work();
             }
@@ -534,7 +531,7 @@ impl ThreadChannelService {
             rec.bots.insert(target_bot.id.clone(), summary);
             let next_state = Self::next_state_for_dispatch(rec, &[target_bot]);
             rec.state = next_state;
-            (next_state, rec.sorted_bots())
+            (task_id, snap, next_state, rec.sorted_bots())
         };
         self.emit(thread_id, state, bots.clone());
         Ok((task_id, snap, bots))
