@@ -522,7 +522,7 @@ describe("CrewHome", () => {
     expect(items[0]!.botName).toBe("Team");
     expect(items[0]!.plainStatus).toBe("working");
 
-    const flowCrews = {
+    const flowCrews: ReturnType<typeof useFlowCrews> = {
       status: "ready",
       data: crews,
       error: null,
@@ -531,7 +531,7 @@ describe("CrewHome", () => {
       reloadNow: vi.fn(),
       refreshQuietly: vi.fn(),
       setData: vi.fn(),
-    } as unknown as ReturnType<typeof useFlowCrews>;
+    };
 
     render(
       <CrewActivityTab
@@ -748,7 +748,7 @@ describe("CrewHome", () => {
     const view = (updated_at: string) => <CrewActivityTab project={project("p-app", "App")} bgRead={null} initialFilter="reviewer"
       flowCrews={{ status: "ready", data: [{ ...crew, updated_at }], error: null, refreshing: false,
         reload: vi.fn(), reloadNow: vi.fn(), refreshQuietly: vi.fn(), setData: vi.fn(),
-      } as unknown as ReturnType<typeof useFlowCrews>} />;
+      }} />;
     const { rerender } = render(view(crew.updated_at));
     const all = screen.getByRole("button", { name: "All" });
     const reviewer = screen.getByRole("button", { name: "Reviewer" });
@@ -788,7 +788,7 @@ describe("CrewHome", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
     unmount();
 
-    const failingFlow = {
+    const failingFlow: ReturnType<typeof useFlowCrews> = {
       status: "error",
       data: null,
       error: new ApiFailure("unavailable", "Flow read failed.", 503),
@@ -797,7 +797,7 @@ describe("CrewHome", () => {
       reloadNow: vi.fn(),
       refreshQuietly: vi.fn(),
       setData: vi.fn(),
-    } as unknown as ReturnType<typeof useFlowCrews>;
+    };
 
     const bgRead: BackgroundRead = {
       crews: [

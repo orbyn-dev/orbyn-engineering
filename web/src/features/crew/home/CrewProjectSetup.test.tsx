@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import type { EngineModels, EngineStatus, Project } from "../../../api/types";
+import type { EngineModels, Project } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
@@ -28,25 +28,9 @@ const project: Project = {
   created_at: "2026-11-01T00:00:00Z",
 };
 
-const engine = (id: string, name: string, installed = true): EngineStatus =>
-  ({
-    id,
-    name,
-    tier: "cli",
-    installed,
-    path: installed ? `/usr/local/bin/${id}` : null,
-    version: installed ? "1.0.0" : null,
-    auth: "logged_in",
-    installer: "npm",
-    latest: null,
-    support: "supported",
-    update_command: null,
-    manual_hint: null,
-    sign_in_command: null,
-    updating: false,
-    problem: null,
-    capabilities: {},
-  }) as unknown as EngineStatus;
+import { makeCodexCatalog, makeEngineStatus, opencodeCatalog } from "./tests/test-support";
+
+const engine = makeEngineStatus;
 
 let mock: MockApi;
 
@@ -315,17 +299,7 @@ describe("CrewProjectSetup", () => {
         { id: "opus", label: "Opus", description: null, is_default: false, custom: false, options: [claudeEffortOption] },
       ],
     });
-    mock.setEngineModels("opencode", {
-      favorites: [],
-      engine: "opencode",
-      source: "engine",
-      fallback: false,
-      error: null,
-      checked_at: "2026-12-08T00:00:00Z",
-      models: [
-        { id: "opencode/big-pickle", label: "Big Pickle", description: null, is_default: true, custom: false, options: [] },
-      ],
-    });
+    mock.setEngineModels("opencode", opencodeCatalog);
     await Promise.all(
       ["claude", "codex", "opencode"].map((id) => useModelStore.getState().reload(id)),
     );
@@ -487,46 +461,7 @@ describe("CrewProjectSetup", () => {
 
   it("resets effort on incompatible provider switch, preserves persisted unsupported effort, and maps Codex xhigh to Extra high", async () => {
     const user = userEvent.setup();
-    const codexCatalog: EngineModels = {
-      favorites: [],
-      engine: "codex",
-      source: "engine",
-      fallback: false,
-      error: null,
-      checked_at: "2026-12-08T00:00:00Z",
-      models: [
-        {
-          id: "gpt-5.3-codex",
-          label: "GPT-5.3 Codex",
-          description: null,
-          is_default: true,
-          custom: false,
-          options: [
-            {
-              id: "effort",
-              label: "Effort",
-              values: [
-                { id: "low", label: "Low", default: false },
-                { id: "medium", label: "Medium", default: true },
-                { id: "high", label: "High", default: false },
-                { id: "xhigh", label: "Extra high", default: false },
-              ],
-            },
-          ],
-        },
-      ],
-    };
-    const opencodeCatalog: EngineModels = {
-      favorites: [],
-      engine: "opencode",
-      source: "engine",
-      fallback: false,
-      error: null,
-      checked_at: "2026-12-08T00:00:00Z",
-      models: [
-        { id: "opencode/big-pickle", label: "Big Pickle", description: null, is_default: true, custom: false, options: [] },
-      ],
-    };
+    const codexCatalog = makeCodexCatalog("medium");
     mock.setEngineModels("codex", codexCatalog);
     mock.setEngineModels("opencode", opencodeCatalog);
     useModelStore.setState({
