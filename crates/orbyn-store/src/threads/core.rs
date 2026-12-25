@@ -86,6 +86,19 @@ impl Store {
         self.thread(id)
     }
 
+    /// Fresh permission check after a potentially slow engine probe. Reload only the
+    /// authoritative mode without materializing the thread and its run and watch state.
+    pub fn thread_permission_mode(&self, id: &str) -> Result<orbyn_contracts::PermissionMode> {
+        self.reader()
+            .query_row(
+                "SELECT permission_mode FROM threads WHERE id = ?1",
+                [id],
+                |row| parse_wire(0, row.get(0)?),
+            )
+            .optional()?
+            .ok_or_else(|| CoreError::NotFound("thread".into()))
+    }
+
     pub fn thread(&self, id: &str) -> Result<Thread> {
         let conn = self.reader();
         let thread = conn

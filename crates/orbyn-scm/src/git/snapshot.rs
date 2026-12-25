@@ -4,7 +4,7 @@ use orbyn_contracts::{CommitInfo, FileDiff};
 
 use super::diff_parse::{
     diff_between_totals as range_totals, git_untracked_diff, patch_chunk_is_for, split_git_patch,
-    tracked_diff, untracked_diff, untracked_diff_attributes,
+    tracked_diff, tracked_diff_at_root, untracked_diff, untracked_diff_attributes,
 };
 use super::exec::{
     BYTE_EXACT, EMPTY_TREE, SAFE_CONFIG, checkout_root, command, git, git_raw, no_attributes, text,
@@ -205,7 +205,7 @@ pub async fn diff(cwd: &Path, base: Option<&str>) -> Result<Vec<FileDiff>> {
     let root = checkout_root(cwd).await?;
     let cwd = root.as_path();
     let base = base.unwrap_or("HEAD");
-    let mut files = tracked_diff(cwd, &[base]).await?;
+    let mut files = tracked_diff_at_root(cwd, &[base]).await?;
     let cached = git(
         cwd,
         &[
@@ -242,7 +242,8 @@ pub async fn diff(cwd: &Path, base: Option<&str>) -> Result<Vec<FileDiff>> {
 pub async fn staged_diff(cwd: &Path) -> Result<Vec<FileDiff>> {
     let root = checkout_root(cwd).await?;
     let cwd = root.as_path();
-    let mut files = tracked_diff(cwd, &["--src-prefix=a/", "--dst-prefix=b/", "--cached"]).await?;
+    let mut files =
+        tracked_diff_at_root(cwd, &["--src-prefix=a/", "--dst-prefix=b/", "--cached"]).await?;
     for file in &mut files {
         file.hunk_staging = super::super::hunk_staging::classify(&file.patch, &file.patch);
     }

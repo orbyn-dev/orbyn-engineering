@@ -1,11 +1,14 @@
 //! Repositories of a project (docs/multi-repo.md): the project's own folder is the first, more are folders
 //! the person adds in place, creates or clones under app data. Trust is per repository.
 
+mod reads;
 mod scan;
 mod scope;
 mod source;
 mod threads;
 
+use reads::describe;
+pub(crate) use reads::in_project_order;
 pub use scope::in_repo;
 pub(crate) use scope::trusted_worktrees;
 pub(crate) use scope::{asked_repo, repo_asked};
@@ -13,7 +16,7 @@ pub(crate) use scope::{asked_repo, repo_asked};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::project::workspace::resolve_project;
-use crate::source_control::git::{command, git, text};
+use crate::source_control::git::{command, git};
 use crate::store::AuditRecord;
 use crate::store::project_repos::RepoRecord;
 use crate::util::{canonicalize, new_id};
@@ -61,38 +64,6 @@ pub(super) fn on(core: &Core) -> Result<()> {
     } else {
         Err(CoreError::NotFound("repositories".into()))
     }
-}
-
-/// The branch, the branches a thread may start from (current first) and whether a remote exists.
-pub(super) async fn describe(path: &Path, is_git: bool) -> (Option<String>, Vec<String>, bool) {
-    if !is_git || !path.is_dir() {
-        return (None, Vec::new(), false);
-    }
-    let current = git(path, &["branch", "--show-current"])
-        .await
-        .map(|out| text(&out))
-        .ok()
-        .filter(|name| !name.is_empty());
-    let mut branches: Vec<String> = git(
-        path,
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-    )
-    .await
-    .map(|out| {
-        String::from_utf8_lossy(&out)
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    })
-    .unwrap_or_default();
-    if let Some(current) = &current {
-        branches.retain(|b| b != current);
-        branches.insert(0, current.clone());
-    }
-    let has_remote = git(path, &["remote"])
-        .await
-        .is_ok_and(|out| !text(&out).is_empty());
-    (current, branches, has_remote)
 }
 
 impl Core {
@@ -173,10 +144,11 @@ impl Core {
     pub async fn repos_view(&self, project_id: &str) -> Result<ReposView> {
         on(self)?;
         let project = self.store.project(project_id)?;
-        let mut repositories = vec![self.primary_row(&project).await];
-        for record in self.store.repos_of(project_id)? {
-            repositories.push(self.repo_row(&record).await);
-        }
+        let records = self.store.repos_of(project_id)?;
+        let extras = records.iter().map(|record| self.repo_row(record)).collect();
+        let (primary, others) = tokio::join!(self.primary_row(&project), in_project_order(extras));
+        let mut repositories = vec![primary];
+        repositories.extend(others);
         Ok(ReposView {
             repositories,
             clone_directory: Some(self.clone_directory().to_string_lossy().into_owned()),

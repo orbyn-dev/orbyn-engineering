@@ -1,7 +1,7 @@
 //! Reading and linking pull requests for a thread or a project: lists, details, checks, conversation and files.
 
 use super::check_state;
-use super::forges::ensure_host_enabled_for;
+use super::pull_lists::{list_one, read_all};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::redaction::Redactor;
@@ -15,8 +15,8 @@ use crate::source_control::forge::{
 use crate::source_control::git::{git, text};
 use orbyn_contracts::{
     BranchDetail, Project, PullChangeBreakdown, PullCheck, PullConversation, PullDetails,
-    PullDetailsRequest, PullDetailsResponse, PullFile, PullList, PullListEntry, PullListFailure,
-    PullRequest, PullRequestDetail, PullRevision, PullTimelineEvent, SubmitReview, Thread,
+    PullDetailsRequest, PullDetailsResponse, PullFile, PullList, PullRequest, PullRequestDetail,
+    PullRevision, PullTimelineEvent, SubmitReview, Thread,
 };
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -756,45 +756,4 @@ pub(super) fn change_breakdown(files: &[PullFile]) -> PullChangeBreakdown {
         breakdown.deletions += file.deletions;
     }
     breakdown
-}
-
-/// One project's list, read from its forge.
-async fn list_one(
-    cwd: &Path,
-    filter: &PullFilter,
-    disabled: &[String],
-) -> Result<Vec<PullRequest>> {
-    let forge = forge_of(cwd).await?;
-    ensure_host_enabled_for(disabled, forge)?;
-    forge::list_pulls(forge, cwd, filter).await
-}
-
-async fn read_all(
-    projects: Vec<Project>,
-    filter: PullFilter,
-    disabled: Vec<String>,
-) -> Result<PullList> {
-    let mut list = PullList {
-        pulls: Vec::new(),
-        failed: Vec::new(),
-    };
-    for project in projects {
-        let cwd = PathBuf::from(&project.path);
-        if git(&cwd, &["remote", "get-url", "origin"]).await.is_err() {
-            continue;
-        }
-        match list_one(&cwd, &filter, &disabled).await {
-            Ok(pulls) => list
-                .pulls
-                .extend(pulls.into_iter().map(|pull| PullListEntry {
-                    project_id: project.id.clone(),
-                    pull,
-                })),
-            Err(error) => list.failed.push(PullListFailure {
-                project_id: project.id,
-                message: error.public_message(),
-            }),
-        }
-    }
-    Ok(list)
 }

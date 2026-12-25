@@ -91,20 +91,19 @@ async fn run_git(cwd: &Path, args: &[&str], hardened: bool) -> Result<Vec<u8>> {
 }
 
 pub(super) async fn tracked_diff(cwd: &Path, range: &[&str]) -> Result<Vec<FileDiff>> {
-    tracked_diff_with(cwd, range, false).await
+    tracked_diff_at_root(&checkout_root(cwd).await?, range).await
 }
 
 pub(super) async fn tracked_diff_hardened(cwd: &Path, range: &[&str]) -> Result<Vec<FileDiff>> {
-    tracked_diff_with(cwd, range, true).await
+    tracked_diff_with(&checkout_root_hardened(cwd).await?, range, true).await
+}
+
+/// Snapshot reads already resolved this checkout to handle untracked files at the same root.
+pub(super) async fn tracked_diff_at_root(root: &Path, range: &[&str]) -> Result<Vec<FileDiff>> {
+    tracked_diff_with(root, range, false).await
 }
 
 async fn tracked_diff_with(cwd: &Path, range: &[&str], hardened: bool) -> Result<Vec<FileDiff>> {
-    let root = if hardened {
-        checkout_root_hardened(cwd).await?
-    } else {
-        checkout_root(cwd).await?
-    };
-    let cwd = root.as_path();
     let mut statuses_args = vec![
         "diff",
         "--no-ext-diff",

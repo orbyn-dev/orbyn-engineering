@@ -135,14 +135,21 @@ impl Forge {
 }
 
 pub async fn forge_of(cwd: &Path) -> Result<Forge> {
-    let url = git(cwd, &["remote", "get-url", "origin"])
-        .await
-        .map_err(|_| CoreError::Invalid("This project has no origin remote.".into()))?;
+    forge_if_origin(cwd)
+        .await?
+        .ok_or_else(|| CoreError::Invalid("This project has no origin remote.".into()))
+}
+
+/// Aggregate reads can skip a missing origin without running the origin probe twice.
+pub async fn forge_if_origin(cwd: &Path) -> Result<Option<Forge>> {
+    let Ok(url) = git(cwd, &["remote", "get-url", "origin"]).await else {
+        return Ok(None);
+    };
     let remote = text(&url);
     if is_custom_forgejo(cwd, &remote).await? {
-        return Ok(Forge::Forgejo);
+        return Ok(Some(Forge::Forgejo));
     }
-    Ok(Forge::of_remote(&remote))
+    Ok(Some(Forge::of_remote(&remote)))
 }
 
 /// Use the same origin and classification for interactive and Crew operations.

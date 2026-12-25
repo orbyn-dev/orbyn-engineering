@@ -53,14 +53,8 @@ async fn start_run(
     )?;
     // A run may ask for a looser permission mode. Raising it grants an engine more, so it needs the person key (#441,
     // docs/worker-token-isolation.md); keeping or lowering the mode stays `Local`.
-    let needs_key = |wanted: PermissionMode| -> ApiResult<()> {
-        let current = state
-            .core
-            .thread(&id)?
-            .lifecycle
-            .map_or(PermissionMode::Supervised, |lifecycle| {
-                lifecycle.permission_mode
-            });
+    let thread = state.core.thread(&id)?;
+    let needs_key = |wanted: PermissionMode, current: PermissionMode| -> ApiResult<()> {
         if wanted.looser_than(current) {
             state.access.person_check_field(
                 &headers,
@@ -72,19 +66,25 @@ async fn start_run(
         Ok(())
     };
     if let Some(wanted) = body.permission_mode {
-        needs_key(wanted)?;
+        let current = thread
+            .lifecycle
+            .as_ref()
+            .map_or(PermissionMode::Supervised, |lifecycle| {
+                lifecycle.permission_mode
+            });
+        needs_key(wanted, current)?;
     }
     let wanted = ModelSelection {
         model: body.model.clone(),
         effort: body.effort.clone(),
         options: body.options.clone(),
     };
-    state.core.check_turn(&id, &wanted).await?;
+    state.core.check_turn_for(&thread, &wanted).await?;
     if body.permission_mode.is_some() || !selection::is_empty(&wanted) {
-        // `check_turn` awaited, so a person may have lowered the mode meanwhile: check again with no await before the write,
+        // `check_turn_for` awaited, so a person may have lowered the mode meanwhile: check again with no await before the write,
         // or a token-only request that sent the old, equal mode would restore the looser one.
         if let Some(mode) = body.permission_mode {
-            needs_key(mode)?;
+            needs_key(mode, state.core.thread_permission_mode(&id)?)?;
         }
         let patch = UpdateThread {
             permission_mode: body.permission_mode,

@@ -177,8 +177,14 @@ impl Core {
     /// first, so the check does not depend on someone having opened the picker.
     pub async fn check_turn(&self, thread_id: &str, changes: &ModelSelection) -> Result<()> {
         let thread = self.store.thread(thread_id)?;
-        crate::conversation::runs::check_person_thread(&thread)?;
-        let wanted = merged(&of_thread(&thread), changes);
+        self.check_turn_for(&thread, changes).await
+    }
+
+    /// Validate against the same snapshot used for the initial permission check.
+    /// Admission still checks live state, including any changes made during the probe.
+    pub async fn check_turn_for(&self, thread: &Thread, changes: &ModelSelection) -> Result<()> {
+        crate::conversation::runs::check_person_thread(thread)?;
+        let wanted = merged(&of_thread(thread), changes);
         if is_empty(&wanted) {
             return Ok(());
         }

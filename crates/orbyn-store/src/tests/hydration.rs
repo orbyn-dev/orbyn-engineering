@@ -107,3 +107,30 @@ fn family_distinguishes_missing_threads_from_cycles() {
         Err(crate::CoreError::Invalid(_))
     ));
 }
+
+#[test]
+fn permission_recheck_sees_a_lowered_mode_even_with_a_previous_snapshot() {
+    use orbyn_contracts::{PermissionMode, UpdateThread};
+    let f = super::fixture();
+    let set = |mode| {
+        f.store
+            .update_thread(
+                &f.thread,
+                &UpdateThread {
+                    permission_mode: Some(mode),
+                    ..Default::default()
+                },
+                "user",
+            )
+            .unwrap()
+    };
+    let previous = set(PermissionMode::Auto);
+    set(PermissionMode::Supervised);
+    let wanted = previous.lifecycle.unwrap().permission_mode;
+    let current = f.store.thread_permission_mode(&f.thread).unwrap();
+    assert!(wanted.looser_than(current));
+    assert!(matches!(
+        f.store.thread_permission_mode("missing"),
+        Err(crate::CoreError::NotFound(_))
+    ));
+}
