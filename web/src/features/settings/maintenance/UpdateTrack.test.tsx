@@ -14,15 +14,9 @@ import { MaintenanceSection } from "./Maintenance";
 
 let mock: MockApi;
 
-type AppUpdate = Omit<Partial<AppUpdateStatus>, "downloaded" | "total" | "failed_phase"> & {
-  downloaded?: number;
-  total?: number;
-  failed_phase?: AppUpdateStatus["failed_phase"] | null;
-};
-
-async function setApp(extra: AppUpdate = {}, channel?: ReleaseChannel) {
+async function setApp(extra: Partial<AppUpdateStatus> = {}, channel?: ReleaseChannel) {
   if (channel) mock.patchInfo({ channel });
-  const app = {
+  const app: AppUpdateStatus = {
     current: "0.42.1",
     latest: null,
     notes: null,
@@ -30,9 +24,11 @@ async function setApp(extra: AppUpdate = {}, channel?: ReleaseChannel) {
     can_apply: false,
     blocked_reason: null,
     unconfigured: false,
+    phase: "idle",
+    operation: 0,
     ...extra,
   };
-  mock.patchUpdates({ checked_at: new Date().toISOString(), app: app as unknown as AppUpdateStatus });
+  mock.patchUpdates({ checked_at: new Date().toISOString(), app });
   await useWorkspace.getState().refreshUpdates();
 }
 
