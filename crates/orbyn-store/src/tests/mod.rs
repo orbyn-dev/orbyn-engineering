@@ -20,7 +20,6 @@ mod read_pool;
 mod runs_and_admission;
 mod store_cascades;
 mod store_integrity;
-mod stream_batches;
 mod thread_tool_events;
 mod usage_and_recovery;
 mod usage_query;

@@ -1,5 +1,7 @@
 //! Run admission, state transitions, stop/steer fencing, and crash recovery tests.
 
+mod stream_batches;
+
 use std::sync::Arc;
 
 use orbyn_contracts::{AgUiEvent, ApprovalState, RunState};

@@ -544,8 +544,7 @@ impl Store {
         rows.map(|row| Ok(row?.0)).collect()
     }
 
-    /// Expires every waiting device request. Turning the agent-access switch
-    /// off drops the requests it made, as it drops its grants.
+    /// Turning off agent access expires all pending device requests.
     pub fn expire_pending_device_requests(&self, actor: &str) -> Result<usize> {
         let ids: Vec<String> = {
             let conn = self.reader();
