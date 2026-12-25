@@ -195,16 +195,6 @@ pub fn area_coverage_files(
     area: &str,
     since: i64,
 ) -> AreaCoverageFiles {
-    area_coverage_files_capped(merges, began, area, since, AREA_COVERAGE_FILES_MAX)
-}
-
-pub fn area_coverage_files_capped(
-    merges: &[MergeProvenance<'_>],
-    began: &BTreeMap<String, i64>,
-    area: &str,
-    since: i64,
-    cap: usize,
-) -> AreaCoverageFiles {
     let mut out = AreaCoverageFiles::default();
     let mut files: BTreeMap<&str, AreaFileCoverage> = BTreeMap::new();
     for item in merges.iter().filter(|m| m.merge.merged_unix >= since) {
@@ -272,8 +262,8 @@ pub fn area_coverage_files_capped(
         (std::cmp::Reverse(a.agent_lines), &a.path)
             .cmp(&(std::cmp::Reverse(b.agent_lines), &b.path))
     });
-    out.truncated = list.len() > cap;
-    list.truncate(cap);
+    out.truncated = list.len() > AREA_COVERAGE_FILES_MAX;
+    list.truncate(AREA_COVERAGE_FILES_MAX);
     out.files = list;
     out
 }

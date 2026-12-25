@@ -289,3 +289,98 @@ fn requeue_paused_and_retry_failed_task_cover_region_c_and_d_transitions() {
     assert_eq!(reassigned_snap.state, BotSessionState::Queued);
     assert_eq!(reassigned_snap.queued_task_ids, vec!["t-1"]);
 }
+
+#[test]
+fn stop_bot_rejects_invalid_task_transition_instead_of_swallowing() {
+    let sched = BotDrainScheduler::new();
+    sched
+        .enqueue(item("t-1", "th-1", "proj-1", "builder", true, vec![], None))
+        .unwrap();
+    sched.try_acquire("th-1", "builder", 2).unwrap();
+    sched.grant_execution("th-1", "builder").unwrap();
+    // Force an invalid active_task_state (`Completed -> Stopped` is forbidden by Region C).
+    {
+        let mut sessions = sched.sessions.lock().unwrap();
+        let session = sessions
+            .get_mut(&("th-1".to_owned(), "builder".to_owned()))
+            .unwrap();
+        session.active_task_state = Some(DelegatedTaskState::Completed);
+    }
+    let err = sched.stop_bot("th-1", "builder").unwrap_err();
+    assert!(
+        matches!(err, orbyn_util::error::CoreError::Invalid(_)),
+        "{err:?}"
+    );
+    let snap = sched.snapshot("th-1", "builder").unwrap();
+    assert_eq!(snap.state, BotSessionState::Executing);
+    assert_eq!(snap.active_task_state, Some(DelegatedTaskState::Completed));
+}
+
+#[test]
+fn queue_persistence_delete_errors_propagate_and_roll_back_in_memory_state() {
+    let dir = orbyn_util::testing::TempDir::new();
+    let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "e1").unwrap());
+    let sched = BotDrainScheduler::with_store(store.clone()).unwrap();
+    sched
+        .enqueue(item("t-grant", "th-1", "proj-1", "b1", true, vec![], None))
+        .unwrap();
+    sched
+        .enqueue(item("t-stop", "th-1", "proj-1", "b2", false, vec![], None))
+        .unwrap();
+    sched
+        .enqueue(item(
+            "t-settle",
+            "th-1",
+            "proj-1",
+            "b3",
+            false,
+            vec![],
+            None,
+        ))
+        .unwrap();
+    sched.try_acquire("th-1", "b1", 4).unwrap();
+    sched.try_acquire("th-1", "b3", 4).unwrap();
+
+    // Simulate a SQLite failure on crew_bot_queue DELETE.
+    store
+        .reader()
+        .execute_batch(
+            "CREATE TRIGGER fail_queue_delete BEFORE DELETE ON crew_bot_queue
+             BEGIN SELECT RAISE(ABORT, 'simulated queue delete failure'); END;",
+        )
+        .unwrap();
+
+    // grant_execution propagates Err and rolls back Executing -> Queued so SQLite and memory match.
+    let grant_err = sched.grant_execution("th-1", "b1").unwrap_err();
+    assert!(
+        grant_err
+            .to_string()
+            .contains("simulated queue delete failure")
+    );
+    let b1 = sched.snapshot("th-1", "b1").unwrap();
+    assert_eq!(b1.state, BotSessionState::Queued);
+    assert_eq!(b1.queued_task_ids, vec!["t-grant"]);
+
+    // stop_bot on Queued propagates Err and rolls back Dormant -> Queued.
+    let stop_err = sched.stop_bot("th-1", "b2").unwrap_err();
+    assert!(
+        stop_err
+            .to_string()
+            .contains("simulated queue delete failure")
+    );
+    let b2 = sched.snapshot("th-1", "b2").unwrap();
+    assert_eq!(b2.state, BotSessionState::Queued);
+    assert_eq!(b2.queued_task_ids, vec!["t-stop"]);
+
+    // settle_interrupted_turn propagates Err while settling in-memory active item.
+    let settle_err = sched
+        .settle_interrupted_turn("th-1", "b3", true)
+        .unwrap_err();
+    assert!(
+        settle_err
+            .to_string()
+            .contains("simulated queue delete failure")
+    );
+    let b3 = sched.snapshot("th-1", "b3").unwrap();
+    assert_eq!(b3.state, BotSessionState::Dormant);
+}

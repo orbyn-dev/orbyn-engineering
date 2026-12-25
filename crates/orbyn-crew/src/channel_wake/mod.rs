@@ -418,8 +418,8 @@ impl ChannelWakeCoordinator {
 
     /// Flushes any already-ready batches (`parent_ended && pending_tasks.is_empty()`) for
     /// `parent_thread_id`, e.g., after a prior transient enqueue failure was rolled back.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn take_ready_wakes(
+    #[cfg(test)]
+    pub(crate) fn take_ready_wakes(
         &mut self,
         parent_thread_id: &str,
         max_consecutive_wakes: u32,
