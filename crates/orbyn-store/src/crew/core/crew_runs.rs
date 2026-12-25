@@ -530,7 +530,7 @@ impl Store {
         self.crew_tasks_in(&["needs_person"])
     }
 
-    /// The tasks in one of `states` that have a run, oldest first.
+    /// The tasks in one of `states` that have a run.
     fn crew_tasks_in(&self, states: &[&str]) -> Result<Vec<(CrewTask, CrewRun)>> {
         let marks = vec!["?"; states.len()].join(",");
         let args: Vec<rusqlite::types::Value> = states

@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::crew_profile::{
     GLOBAL_SETTINGS_KEY, PROJECT_PROFILE_KEY, audit_source_for, parse_global_settings,
-    parse_project_profile,
+    parse_project_profile, write_global_settings_tx, write_project_profile_tx,
 };
 use super::{AuditRecord, Store, insert_audit};
 use crate::error::{CoreError, Result};
@@ -154,9 +154,8 @@ impl Store {
                 let Some(stored) = profile.roster.iter_mut().find(|bot| bot.id == bot_id) else {
                     return Err(CoreError::NotFound(format!("Crew bot '{bot_id}'")));
                 };
-                let changed = stored.provider != provider
-                    || stored.model != model
-                    || stored.effort != effort;
+                let changed =
+                    stored.provider != provider || stored.model != model || stored.effort != effort;
                 if changed {
                     stored.provider = provider.to_owned();
                     stored.model = model.to_owned();
@@ -167,38 +166,15 @@ impl Store {
                     profile.roster.iter().map(|bot| bot.id.as_str()).collect();
                 let selections_pruned = prune_crew_selections(tx, &subject, Some(&keep))?;
                 if changed {
-                    insert_audit(
+                    let encoded = serde_json::to_string(&profile)?;
+                    write_project_profile_tx(
                         tx,
-                        &AuditRecord {
-                            actor: actor.to_owned(),
-                            action: "crew.project_profile.save".to_owned(),
-                            target: profile.project_id.clone(),
-                            decision: None,
-                            source: source.to_owned(),
-                            thread_id: None,
-                            run_id: None,
-                            detail: json!({
-                                "state": profile.state,
-                                "roster_count": profile.roster.len(),
-                                "stale_reasons_count": profile.stale_reasons.len(),
-                                "max_parallel_bots": profile.max_parallel_bots,
-                                "turn_budget": profile.turn_budget,
-                                "chief_wake_ceiling": profile.chief_wake_ceiling,
-                                "execution_policy": profile.execution_policy,
-                                "max_depth": profile.max_depth,
-                                "mirror": "selection",
-                                "selections_pruned": selections_pruned,
-                            }),
-                        },
-                    )?;
-                    tx.execute(
-                        "INSERT INTO project_preferences (project_id, key, value) VALUES (?1, ?2, ?3)
-                         ON CONFLICT (project_id, key) DO UPDATE SET value = excluded.value",
-                        params![
-                            profile.project_id,
-                            PROJECT_PROFILE_KEY,
-                            serde_json::to_string(&profile)?,
-                        ],
+                        &profile,
+                        &encoded,
+                        actor,
+                        source,
+                        selections_pruned,
+                        Some("selection"),
                     )?;
                 }
             }
@@ -251,33 +227,15 @@ impl Store {
                     .collect();
                 let selections_pruned = prune_crew_selections(tx, "global", Some(&keep))?;
                 if changed {
-                    insert_audit(
+                    let encoded = serde_json::to_string(&settings)?;
+                    write_global_settings_tx(
                         tx,
-                        &AuditRecord {
-                            actor: actor.to_owned(),
-                            action: "crew.global_settings.save".to_owned(),
-                            target: GLOBAL_SETTINGS_KEY.to_owned(),
-                            decision: None,
-                            source: source.to_owned(),
-                            thread_id: None,
-                            run_id: None,
-                            detail: json!({
-                                "default_thread_mode": settings.default_thread_mode,
-                                "auto_setup_new_projects": settings.auto_setup_new_projects,
-                                "bot_animations": settings.bot_animations,
-                                "max_parallel_bots": settings.max_parallel_bots,
-                                "turn_budget": settings.turn_budget,
-                                "cleanup_worktrees": settings.cleanup_worktrees,
-                                "roster_count": settings.default_roster.len(),
-                                "mirror": "selection",
-                                "selections_pruned": selections_pruned,
-                            }),
-                        },
-                    )?;
-                    tx.execute(
-                        "INSERT INTO settings (key, value) VALUES (?1, ?2)
-                         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                        params![GLOBAL_SETTINGS_KEY, serde_json::to_string(&settings)?],
+                        &settings,
+                        &encoded,
+                        actor,
+                        source,
+                        selections_pruned,
+                        Some("selection"),
                     )?;
                 }
             }

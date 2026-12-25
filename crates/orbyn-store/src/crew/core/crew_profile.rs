@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use orbyn_contracts::{BotQueueItem, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::json;
 
 use super::crew_selection::prune_crew_selections;
@@ -45,6 +45,95 @@ pub(super) fn parse_project_profile(project_id: &str, raw: &str) -> Result<Proje
     })
 }
 
+pub(super) fn write_global_settings_tx(
+    tx: &Transaction<'_>,
+    settings: &CrewGlobalSettings,
+    encoded: &str,
+    actor: &str,
+    source: &str,
+    selections_pruned: usize,
+    mirror: Option<&str>,
+) -> Result<()> {
+    let mut detail = json!({
+        "default_thread_mode": settings.default_thread_mode,
+        "auto_setup_new_projects": settings.auto_setup_new_projects,
+        "bot_animations": settings.bot_animations,
+        "max_parallel_bots": settings.max_parallel_bots,
+        "turn_budget": settings.turn_budget,
+        "cleanup_worktrees": settings.cleanup_worktrees,
+        "chief_comms_mode": settings.chief_comms_mode,
+        "roster_count": settings.default_roster.len(),
+        "selections_pruned": selections_pruned,
+    });
+    if let (Some(mirror), Some(obj)) = (mirror, detail.as_object_mut()) {
+        obj.insert("mirror".to_owned(), json!(mirror));
+    }
+    insert_audit(
+        tx,
+        &AuditRecord {
+            actor: actor.to_owned(),
+            action: "crew.global_settings.save".to_owned(),
+            target: GLOBAL_SETTINGS_KEY.to_owned(),
+            decision: None,
+            source: source.to_owned(),
+            thread_id: None,
+            run_id: None,
+            detail,
+        },
+    )?;
+    tx.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![GLOBAL_SETTINGS_KEY, encoded],
+    )?;
+    Ok(())
+}
+
+pub(super) fn write_project_profile_tx(
+    tx: &Transaction<'_>,
+    profile: &ProjectCrewProfile,
+    encoded: &str,
+    actor: &str,
+    source: &str,
+    selections_pruned: usize,
+    mirror: Option<&str>,
+) -> Result<()> {
+    let mut detail = json!({
+        "state": profile.state,
+        "roster_count": profile.roster.len(),
+        "stale_reasons_count": profile.stale_reasons.len(),
+        "max_parallel_bots": profile.max_parallel_bots,
+        "turn_budget": profile.turn_budget,
+        "chief_wake_ceiling": profile.chief_wake_ceiling,
+        "chief_comms_mode": profile.chief_comms_mode,
+        "execution_policy": profile.execution_policy,
+        "max_depth": profile.max_depth,
+        "selections_pruned": selections_pruned,
+    });
+    if let (Some(mirror), Some(obj)) = (mirror, detail.as_object_mut()) {
+        obj.insert("mirror".to_owned(), json!(mirror));
+    }
+    insert_audit(
+        tx,
+        &AuditRecord {
+            actor: actor.to_owned(),
+            action: "crew.project_profile.save".to_owned(),
+            target: profile.project_id.clone(),
+            decision: None,
+            source: source.to_owned(),
+            thread_id: None,
+            run_id: None,
+            detail,
+        },
+    )?;
+    tx.execute(
+        "INSERT INTO project_preferences (project_id, key, value) VALUES (?1, ?2, ?3)
+         ON CONFLICT (project_id, key) DO UPDATE SET value = excluded.value",
+        params![profile.project_id, PROJECT_PROFILE_KEY, encoded],
+    )?;
+    Ok(())
+}
+
 impl Store {
     /// Reads global Crew settings, returning defaults when absent.
     /// Fails closed with `CoreError::StoredDataDamaged` on malformed JSON.
@@ -70,35 +159,15 @@ impl Store {
             .collect();
         self.commit(|tx, _| {
             let selections_pruned = prune_crew_selections(tx, "global", Some(&keep))?;
-            insert_audit(
+            write_global_settings_tx(
                 tx,
-                &AuditRecord {
-                    actor: actor.to_owned(),
-                    action: "crew.global_settings.save".to_owned(),
-                    target: GLOBAL_SETTINGS_KEY.to_owned(),
-                    decision: None,
-                    source: source.to_owned(),
-                    thread_id: None,
-                    run_id: None,
-                    detail: json!({
-                        "default_thread_mode": settings.default_thread_mode,
-                        "auto_setup_new_projects": settings.auto_setup_new_projects,
-                        "bot_animations": settings.bot_animations,
-                        "max_parallel_bots": settings.max_parallel_bots,
-                        "turn_budget": settings.turn_budget,
-                        "cleanup_worktrees": settings.cleanup_worktrees,
-                        "chief_comms_mode": settings.chief_comms_mode,
-                        "roster_count": settings.default_roster.len(),
-                        "selections_pruned": selections_pruned,
-                    }),
-                },
-            )?;
-            tx.execute(
-                "INSERT INTO settings (key, value) VALUES (?1, ?2)
-                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-                params![GLOBAL_SETTINGS_KEY, encoded],
-            )?;
-            Ok(())
+                settings,
+                &encoded,
+                actor,
+                source,
+                selections_pruned,
+                None,
+            )
         })
     }
 
@@ -183,36 +252,15 @@ impl Store {
         let keep: HashSet<&str> = profile.roster.iter().map(|bot| bot.id.as_str()).collect();
         self.commit(|tx, _| {
             let selections_pruned = prune_crew_selections(tx, &subject, Some(&keep))?;
-            insert_audit(
+            write_project_profile_tx(
                 tx,
-                &AuditRecord {
-                    actor: actor.to_owned(),
-                    action: "crew.project_profile.save".to_owned(),
-                    target: profile.project_id.clone(),
-                    decision: None,
-                    source: source.to_owned(),
-                    thread_id: None,
-                    run_id: None,
-                    detail: json!({
-                        "state": profile.state,
-                        "roster_count": profile.roster.len(),
-                        "stale_reasons_count": profile.stale_reasons.len(),
-                        "max_parallel_bots": profile.max_parallel_bots,
-                        "turn_budget": profile.turn_budget,
-                        "chief_wake_ceiling": profile.chief_wake_ceiling,
-                        "chief_comms_mode": profile.chief_comms_mode,
-                        "execution_policy": profile.execution_policy,
-                        "max_depth": profile.max_depth,
-                        "selections_pruned": selections_pruned,
-                    }),
-                },
-            )?;
-            tx.execute(
-                "INSERT INTO project_preferences (project_id, key, value) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (project_id, key) DO UPDATE SET value = excluded.value",
-                params![profile.project_id, PROJECT_PROFILE_KEY, encoded],
-            )?;
-            Ok(())
+                profile,
+                &encoded,
+                actor,
+                source,
+                selections_pruned,
+                None,
+            )
         })
     }
 
