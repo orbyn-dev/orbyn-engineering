@@ -1,15 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { installMockFetch } from "../../../test-support";
+import { installMockFetch, withTauriBridge as clearTauriBridge } from "../../../test-support";
 import { api } from "../api";
 import { PluginsPage } from "../PluginsPage";
 import { resetPluginsStore, usePluginsStore } from "../state/pluginsStore";
 import { ComputerUsePage, formatAppDisplayName } from "./ComputerUsePage";
-
-function clearTauriBridge() {
-  delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-}
 
 describe("ComputerUsePage permissions lifecycle", () => {
   beforeEach(() => {

@@ -36,7 +36,7 @@ const GENERIC_PRODUCT_SUFFIXES = new Set([
   "windows",
 ]);
 
-function safeImageDataUrl(value?: string | null): string | null {
+export function safeImageDataUrl(value?: string | null): string | null {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
   return trimmed.startsWith("data:image/") ? trimmed : null;

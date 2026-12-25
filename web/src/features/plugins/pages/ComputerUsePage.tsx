@@ -17,7 +17,7 @@ import { hasActivePermissionPollListener, usePluginsStore } from "../state/plugi
 import { ComputerHelperRow } from "../ui/ComputerHelperRow";
 import { ComputerHistorySection } from "../ui/ComputerHistorySection";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
-import { PERMISSION_PANES, formatAppDisplayName, resolveGrantDisplay } from "./computerUseAppFormat";
+import { PERMISSION_PANES, formatAppDisplayName, resolveGrantDisplay, safeImageDataUrl } from "./computerUseAppFormat";
 
 export { formatAppDisplayName };
 
@@ -49,7 +49,7 @@ function AppIcon({
   name: string;
   monogram?: string;
 }) {
-  const safeSrc = iconDataUrl && iconDataUrl.startsWith("data:image/") ? iconDataUrl : null;
+  const safeSrc = safeImageDataUrl(iconDataUrl);
   const fallback = monogram ?? (name.trim().slice(0, 1) || "?").toUpperCase();
   return (
     <span className="plugins-grant-icon" aria-hidden>
@@ -176,10 +176,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const handleGrantRunningApp = async (app: RunningDesktopApp) => {
     setFormError(null);
     setGrantServerError(null);
-    const safeIcon =
-      app.icon_data_url && app.icon_data_url.startsWith("data:image/")
-        ? app.icon_data_url
-        : undefined;
+    const safeIcon = safeImageDataUrl(app.icon_data_url) ?? undefined;
     const saved = await upsertGrant({
       app_id: app.id,
       bundle_or_aumid: app.bundle_id ?? app.id,
