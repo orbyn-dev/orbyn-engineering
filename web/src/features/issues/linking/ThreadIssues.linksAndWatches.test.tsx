@@ -122,6 +122,58 @@ describe("IssuesRow watches and link suggestions", () => {
       kind: "issue",
       target_key: "orbyn-dev/orbyn-engineering#409",
     }));
-    expect(screen.queryByRole("button", { name: "Link #409?" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dismiss suggestion #409" })).not.toBeInTheDocument();
+  });
+
+  it("preserves concurrent watch updates when another issue watch fails", async () => {
+    const user = userEvent.setup();
+    const mock = createIssuesMock({
+      links: {
+        "thread-1": [
+          {
+            tracker: "github",
+            scope: "orbyn-dev/orbyn-engineering",
+            key: "412",
+            display_key: "#412",
+            title: "Login sends people back to /home",
+            state: { category: "open", name: "Open" },
+            labels: [],
+          },
+          {
+            tracker: "github",
+            scope: "orbyn-dev/orbyn-engineering",
+            key: "377",
+            display_key: "#377",
+            title: "Second linked issue",
+            state: { category: "open", name: "Open" },
+            labels: [],
+          },
+        ],
+      },
+    });
+    let rejectFirst!: (reason: Error) => void;
+    const realWatch = mock.watchIssue.bind(mock);
+    mock.watchIssue = (id, ref) => {
+      if (ref.key === "412") {
+        return new Promise((_resolve, reject) => { rejectFirst = reject; });
+      }
+      return realWatch(id, ref);
+    };
+    setIssuesApi(mock);
+    vi.spyOn(pullsApi, "linkSuggestions").mockResolvedValue([]);
+
+    render(<IssuesRow thread={thread} />);
+
+    const watchFirst = await screen.findByRole("button", { name: "Watch #412" });
+    const watchSecond = await screen.findByRole("button", { name: "Watch #377" });
+
+    await user.click(watchFirst);
+    await user.click(watchSecond);
+    await screen.findByRole("button", { name: "Stop watching #377" });
+
+    rejectFirst(new Error("network failed"));
+
+    await screen.findByRole("button", { name: "Watch #412" });
+    expect(screen.getByRole("button", { name: "Stop watching #377" })).toHaveAttribute("aria-pressed", "true");
   });
 });
