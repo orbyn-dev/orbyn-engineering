@@ -48,13 +48,23 @@ pub struct SearchPage {
 /// [`Store::search_messages`] returns, in the same order.
 #[derive(Clone, Debug, Default)]
 pub struct SearchCursor {
-    /// The `(ts, seq)` of the last message the scan read, newest-first.
-    after: Option<(String, i64)>,
+    after: Option<SearchPosition>,
     scanned: usize,
     emitted: usize,
     limit: usize,
     done: bool,
     truncated: bool,
+}
+
+/// Forks can share both a timestamp and a sequence number with the parent.
+/// Use the entire message key to break ties in either search path.
+#[derive(Clone, Debug)]
+struct SearchPosition {
+    ts: String,
+    seq: i64,
+    thread_id: String,
+    run_key: String,
+    message_id: String,
 }
 
 impl SearchCursor {
@@ -317,7 +327,7 @@ impl Store {
         let (mut sql, mut values) = if let Some(match_expr) = fts_match {
             (
                 String::from(
-                    "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text
+                    "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text, m.run_key
                      FROM thread_messages_fts
                      JOIN thread_messages_fts_map fm ON fm.fts_id = thread_messages_fts.rowid
                      JOIN thread_messages m
@@ -334,7 +344,7 @@ impl Store {
         } else {
             (
                 String::from(
-                    "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text
+                    "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text, m.run_key
                      FROM thread_messages m JOIN threads t ON t.id = m.thread_id
                      WHERE (t.archived_at IS NOT NULL) = ?
                        AND NOT (m.role = 'user' AND LTRIM(m.text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')",
@@ -357,13 +367,25 @@ impl Store {
             sql.push_str(" AND m.text LIKE ? ESCAPE '\\'");
             values.push(like_pattern(word).into());
         }
-        if let Some((ts, seq)) = &cursor.after {
-            sql.push_str(" AND (m.ts < ? OR (m.ts = ? AND m.seq < ?))");
-            values.push(ts.clone().into());
-            values.push(ts.clone().into());
-            values.push((*seq).into());
+        if let Some(pos) = &cursor.after {
+            sql.push_str(
+                " AND ((m.ts, m.seq) < (?, ?) OR
+                       ((m.ts, m.seq) = (?, ?) AND (m.thread_id, m.run_key, m.message_id) > (?, ?, ?)))",
+            );
+            values.extend([
+                SqlValue::from(pos.ts.clone()),
+                pos.seq.into(),
+                SqlValue::from(pos.ts.clone()),
+                pos.seq.into(),
+                pos.thread_id.clone().into(),
+                pos.run_key.clone().into(),
+                pos.message_id.clone().into(),
+            ]);
         }
-        sql.push_str(" ORDER BY m.ts DESC, m.seq DESC LIMIT ?");
+        // Match the order of the time index and its implicit primary-key suffix.
+        sql.push_str(
+            " ORDER BY m.ts DESC, m.seq DESC, m.thread_id, m.run_key, m.message_id LIMIT ?",
+        );
         values.push(SqlValue::from(i64::try_from(rows).unwrap_or(i64::MAX)));
 
         let conn = self.reader();
@@ -380,7 +402,17 @@ impl Store {
             read += 1;
             let ts: String = row.get(6)?;
             let seq: i64 = row.get(4)?;
-            cursor.after = Some((ts.clone(), seq));
+            // Only a full page can have a continuation. Advance even if this
+            // last candidate is rejected by the exact substring check below.
+            if read == rows {
+                cursor.after = Some(SearchPosition {
+                    ts: ts.clone(),
+                    seq,
+                    thread_id: row.get(0)?,
+                    run_key: row.get(8)?,
+                    message_id: row.get(3)?,
+                });
+            }
             let role: String = row.get(5)?;
             let text: String = row.get(7)?;
             if crate::threads::is_internal_chief_nudge_text(&role, &text) {
