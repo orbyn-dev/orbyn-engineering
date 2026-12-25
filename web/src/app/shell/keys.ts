@@ -6,7 +6,8 @@ import { inDesktopApp, zoomKeyAction } from "../../api/shell";
 // eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the full workspace barrel into initial boot
 import { releaseUndoShortcut, undoHasShortcut, undoLatest, useUndoNotice } from "../../features/workspace/sidebar/threadUndo";
 import { isMacClient } from "../../lib/platform";
-import { useAsync } from "../../lib/useAsync";
+import { AWAKE } from "../../lib/dataRefresh";
+import { sameJson, useAsync, type LoadContext } from "../../lib/useAsync";
 import { actionIdFromCommand } from "../../product/composer/actionCommand";
 import { navigate, parseRoute, type Route } from "../../product/state/route";
 import { useRecentThreads } from "../../product/state/navigation/recentThreads";
@@ -53,6 +54,72 @@ function undoKey(event: KeyboardEvent): boolean {
 }
 
 const SLOW_TOAST_GAP_MS = 60_000;
+const KEYBINDINGS_MOUNT_DEDUPE_MS = 2_000;
+type KeybindingsData = Awaited<ReturnType<typeof api.keybindings>>;
+
+interface KeybindingsCache {
+  fn: typeof api.keybindings;
+  fetchRef: typeof globalThis.fetch;
+  inFlight: Promise<KeybindingsData> | null;
+  data: KeybindingsData | null;
+  fetchedAt: number;
+}
+
+let keybindingsCache: KeybindingsCache | null = null;
+let reloadBurst = false;
+
+export function invalidateKeybindingsCache(coalesce = false): void {
+  if (coalesce && reloadBurst) return;
+  keybindingsCache = null;
+  if (coalesce) {
+    reloadBurst = true;
+    queueMicrotask(() => { reloadBurst = false; });
+  }
+}
+
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}
+
+function loadKeybindings(signal: AbortSignal, context: LoadContext): Promise<KeybindingsData> {
+  if (signal?.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  const fn = api.keybindings;
+  const fetchRef = globalThis.fetch;
+  if (context.force || !keybindingsCache || keybindingsCache.fn !== fn || keybindingsCache.fetchRef !== fetchRef) {
+    keybindingsCache = { fn, fetchRef, inFlight: null, data: null, fetchedAt: 0 };
+  }
+  const cache = keybindingsCache;
+  if (!context.force && !context.background && cache.data !== null && Date.now() - cache.fetchedAt < KEYBINDINGS_MOUNT_DEDUPE_MS) {
+    return Promise.resolve(cache.data);
+  }
+  if (!cache.inFlight) {
+    const pending: Promise<KeybindingsData> = fn().then(
+      (data) => {
+        if (keybindingsCache === cache && cache.inFlight === pending) {
+          cache.data = data;
+          cache.fetchedAt = Date.now();
+          cache.inFlight = null;
+        }
+        return data;
+      },
+      (error) => {
+        if (keybindingsCache === cache && cache.inFlight === pending) cache.inFlight = null;
+        throw error;
+      },
+    );
+    cache.inFlight = pending;
+  }
+  return raceAbort(cache.inFlight, signal);
+}
 
 /** Says so when the service is slow, once a minute at most. */
 function useSlowRequestToast() {
@@ -69,9 +136,15 @@ function useSlowRequestToast() {
 
 export function useGlobalKeys(route: Route) {
   useSlowRequestToast();
-  const keymap = useAsync("keybindings", (signal) => api.keybindings(signal));
+  const keymap = useAsync("keybindings", loadKeybindings, {
+    refreshOn: (what) => what === AWAKE,
+    equal: sameJson,
+  });
   const reload = keymap.reload;
-  useCommand("keybindings.reload", () => void reload());
+  useCommand("keybindings.reload", () => {
+    invalidateKeybindingsCache(true);
+    void reload();
+  });
   const rules = keymap.data?.rules ?? FALLBACK_RULES;
   useEffect(() => {
     setActiveKeybindingRules(keymap.data?.rules ?? null);
@@ -88,10 +161,6 @@ export function useGlobalKeys(route: Route) {
     else if (seenFile.current !== null && signature !== seenFile.current) pushToast("Keybindings reloaded");
     seenFile.current = signature;
   }, [keymap.data, pushToast]);
-  useEffect(() => {
-    window.addEventListener("focus", reload);
-    return () => window.removeEventListener("focus", reload);
-  }, [reload]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const code = inCode();

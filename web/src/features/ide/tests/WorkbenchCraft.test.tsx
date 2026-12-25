@@ -215,5 +215,39 @@ describe("Workbench tabs, breadcrumbs, splitters, status bar, and binary preview
       expect(frame).not.toBeNull();
       expect(frame).toHaveAttribute("src", expect.stringContaining("/api/threads/t-1/files/raw"));
     });
+
+    await act(async () => { await session.open("demo.mp4", true); });
+    await waitFor(() => {
+      const video = container.querySelector<HTMLVideoElement>('video[aria-label="demo.mp4"]');
+      expect(video).not.toBeNull();
+      expect(video).toHaveAttribute("src", expect.stringContaining("/api/threads/t-1/files/raw"));
+    });
+
+    await act(async () => { await session.open("clip.mp3", true); });
+    await waitFor(() => {
+      const audio = container.querySelector<HTMLAudioElement>('audio[aria-label="clip.mp3"]');
+      expect(audio).not.toBeNull();
+      expect(audio).toHaveAttribute("src", expect.stringContaining("/api/threads/t-1/files/raw"));
+    });
+
+    await act(async () => { await session.open("blob.bin", true); });
+    expect(await screen.findByText(/Binary file/)).toBeVisible();
+  });
+
+  it("hides BreadcrumbBar on root-level non-previewable files and shows the toggle for previewable files", async () => {
+    const session = sessionFor({ projectId: `wb-${++seq}`, worktreeId: "wt-main", revision: "rev" });
+    mocks.read.mockImplementation(async (path: string) => {
+      if (path === "invoices.csv") return makeFile(path, "a,b\n1,2\n");
+      return makeFile(path, "export const x = 1;\n");
+    });
+
+    await session.open("Cargo.toml", true);
+    const { container } = render(<Workbench session={session} row={worktree} git refreshed={0} refreshCheckout={vi.fn()} />);
+    expect(container.querySelector(".code-crumb")).toBeNull();
+
+    await act(async () => { await session.open("invoices.csv", true); });
+    expect(await screen.findByRole("radio", { name: "Preview" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Code" })).toBeVisible();
+    expect(container.querySelector(".code-crumb")).not.toBeNull();
   });
 });

@@ -264,7 +264,7 @@ describe("PluginsPage Hub", () => {
     }
   });
 
-  it("keeps Snap Shot out of Settings General while Settings search still opens Plugins", async () => {
+  it("keeps Snap Shot out of Settings General and scopes Settings search away from duplicate workspace Open links", async () => {
     const user = userEvent.setup();
     const general = render(<GeneralSection />);
     expect(await screen.findByRole("heading", { level: 2, name: "App & power" })).toBeVisible();
@@ -274,8 +274,7 @@ describe("PluginsPage Hub", () => {
 
     const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);
     await user.type(screen.getByRole("combobox", { name: "Search settings" }), "plugins");
-    expect(
-      container.querySelector('.settings-search-menu a[aria-label="Plugins"]'),
-    ).toHaveAttribute("href", "#/plugins");
+    expect(container.querySelector('.settings-search-menu a[aria-label="Plugins"]')).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(/⌘K|Ctrl\+K/);
   });
 });

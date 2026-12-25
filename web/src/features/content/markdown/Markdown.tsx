@@ -1,6 +1,6 @@
 import { Check, ChevronRight, Copy } from "lucide-react";
 import "../../../styles/rich-content.css";
-import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -358,9 +358,57 @@ export function MarkdownPreview({ text }: { text: string }) {
   return <div className="md">{blocks.map((block, at) => renderBlock(block, at, String(at), true))}</div>;
 }
 
-export function Markdown({ text, projectId = null, remoteImages = "render", repoId, renderText }: { text: string; projectId?: string | null; remoteImages?: "render" | "link"; /** The repository whose file is drawn: its relative media and links are that repository's, never the thread's folder's. */ repoId?: string; /** Optional safe transform for plain prose text nodes (skipped in code, links, and previews). */ renderText?: TextRenderer }) {
+const STREAM_THROTTLE_MS = 60;
+const STREAM_THROTTLE_CHARS = 512;
+
+function useThrottledStreamingText(text: string, streaming: boolean): string {
+  const [throttled, setThrottled] = useState(text);
+  const latestRef = useRef(text);
+  latestRef.current = text;
+  const active = streaming && text.length >= STREAM_THROTTLE_CHARS;
+  const wasThrottledRef = useRef(active);
+  const lastEmitRef = useRef(active ? Date.now() : 0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const clear = () => { if (timerRef.current !== undefined) { clearTimeout(timerRef.current); timerRef.current = undefined; } };
+  const enteringThrottled = active && !wasThrottledRef.current;
+
+  useEffect(() => {
+    if (!active) {
+      clear();
+      lastEmitRef.current = 0;
+      if (wasThrottledRef.current) { wasThrottledRef.current = false; setThrottled(text); }
+      return;
+    }
+    if (!wasThrottledRef.current) {
+      wasThrottledRef.current = true;
+      clear();
+      lastEmitRef.current = Date.now();
+      if (throttled !== text) setThrottled(text);
+      return;
+    }
+    if (text === throttled) return;
+    const elapsed = Date.now() - lastEmitRef.current;
+    if (elapsed >= STREAM_THROTTLE_MS) {
+      clear();
+      lastEmitRef.current = Date.now();
+      setThrottled(text);
+    } else if (timerRef.current === undefined) {
+      timerRef.current = setTimeout(() => {
+        timerRef.current = undefined;
+        lastEmitRef.current = Date.now();
+        setThrottled(latestRef.current);
+      }, STREAM_THROTTLE_MS - elapsed);
+    }
+  }, [text, active, throttled]);
+
+  useEffect(() => clear, []);
+  return active && !enteringThrottled ? throttled : text;
+}
+
+export function Markdown({ text, projectId = null, remoteImages = "render", repoId, renderText, streaming = false }: { text: string; projectId?: string | null; remoteImages?: "render" | "link"; /** The repository whose file is drawn: its relative media and links are that repository's, never the thread's folder's. */ repoId?: string; /** Optional safe transform for plain prose text nodes (skipped in code, links, and previews). */ renderText?: TextRenderer; /** True while tokens are actively appending; throttles mid-stream updates and flushes immediately once false. */ streaming?: boolean }) {
+  const renderedText = useThrottledStreamingText(text, streaming);
   const [parse] = useState(createBlockParser);
-  const blocks = useMemo(() => parse(text), [parse, text]);
+  const blocks = useMemo(() => parse(renderedText, streaming ? 0 : 2048), [parse, renderedText, streaming]);
   const route = useRoute();
   const source = useContext(MarkdownSourceContext);
   const threadId = source ? source.threadId : route.name === "thread" ? route.id : null;

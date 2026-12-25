@@ -532,7 +532,7 @@
   min-height: 0;
   padding: 8px;
   border-radius: var(--radius-md);
-  background: var(--color-raised);
+  background: var(--color-background);
   overflow: hidden;
 }
 .terminal-fit {

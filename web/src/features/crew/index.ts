@@ -163,7 +163,7 @@ export { StepWatchSetup } from "./stepWatch/StepWatchSetup";
 export { useStepWatches } from "./stepWatch/useStepWatches";
 export { WorkflowPlanActions } from "./workflows/WorkflowPlanActions";
 
-export { markLiveHumanStop, markAllLiveHumanStops, clearLiveHumanStop, clearLiveHumanStopsForThread, liveHumanStopOf, subscribeLiveHumanStops, clearLiveHumanStopsForTest, useLiveHumanStop } from "./shared/liveStop";
+export { markLiveHumanStop, markAllLiveHumanStops, clearLiveHumanStop, clearLiveHumanStopsForThread, liveHumanStopOf, subscribeLiveHumanStops, clearLiveHumanStopsForTest, useLiveHumanStop, useLiveHumanStopsRevision } from "./shared/liveStop";
 
 export * from "./shared/continuityCopy";
 

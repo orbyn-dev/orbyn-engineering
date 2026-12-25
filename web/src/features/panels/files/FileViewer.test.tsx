@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Profiler } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { Viewer } from "./FileViewer";
+import { FileBody, Viewer } from "./FileViewer";
 import { useUi } from "../../../product/state/ui";
-import { buildZipArchive } from "./zipArchive.test-support";
-import { buildDocx, buildXlsx, docxParagraph, stubWorker, worksheet } from "./office.test-support";
+import { buildZipArchive } from "../../../product/filePreview/zipArchive.test-support";
+import { buildDocx, buildXlsx, docxParagraph, stubWorker, worksheet } from "../../../product/filePreview/office.test-support";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { FileComments } from "./FileComments";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -272,4 +273,62 @@ it("opens a spreadsheet in the document viewer rather than the hex view", async 
   expect(await screen.findByRole("tab", { name: "Sheet" })).toBeInTheDocument();
   expect(await screen.findByRole("cell", { name: "Cell" })).toBeInTheDocument();
   expect(screen.queryByLabelText("Bytes")).toBeNull();
+});
+
+it("derives clean FileBody updates in a single render and preserves dirty drafts and post-save revisions", async () => {
+  const user = userEvent.setup();
+  const puts: Array<{ path: string; content: string; base_revision: string | null }> = [];
+  let nextRevision = "r2";
+  vi.stubGlobal("fetch", vi.fn(async (_input: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    puts.push(body);
+    return new Response(JSON.stringify({ path: body.path, revision: nextRevision, content: body.content, size: body.content.length, binary: false, truncated: false }));
+  }));
+
+  const makeFile = (content: string, revision: string) => ({
+    path: "notes.md", content, revision, size: content.length, max_bytes: 1024, binary: false, truncated: false, read_only: false,
+  });
+  const onRender = vi.fn();
+  const onSaved = vi.fn();
+  const view = render(
+    <Profiler id="file-body" onRender={onRender}>
+      <FileBody threadId="t" cwd="/repo" path="notes.md" file={makeFile("# V1\n", "r1")} line={null} onSaved={onSaved} />
+    </Profiler>,
+  );
+  expect(screen.getByRole("heading", { name: "V1" })).toBeInTheDocument();
+  const afterMount = onRender.mock.calls.length;
+
+  // Clean FileBody reflects a newer file prop on the exact same render pass (no render-phase setState double-render).
+  view.rerender(
+    <Profiler id="file-body" onRender={onRender}>
+      <FileBody threadId="t" cwd="/repo" path="notes.md" file={makeFile("# V2\n", "r2")} line={null} onSaved={onSaved} />
+    </Profiler>,
+  );
+  expect(screen.getByRole("heading", { name: "V2" })).toBeInTheDocument();
+  expect(onRender.mock.calls.length).toBe(afterMount + 1);
+
+  // Dirty draft keeps its own text and original base revision (r2) even when disk updates to r3.
+  await user.click(screen.getByRole("radio", { name: "Edit" }));
+  await user.type(screen.getByRole("textbox", { name: "Edit notes.md" }), "draft");
+  view.rerender(
+    <Profiler id="file-body" onRender={onRender}>
+      <FileBody threadId="t" cwd="/repo" path="notes.md" file={makeFile("# V3\n", "r3")} line={null} onSaved={onSaved} />
+    </Profiler>,
+  );
+  expect(screen.getByRole("textbox", { name: "Edit notes.md" })).toHaveValue("# V2\ndraft");
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+
+  // Save sends original base_revision r2 and immediately reflects saved text + revision r4 before onSaved() delivers refreshed file.
+  nextRevision = "r4";
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(puts).toEqual([{ path: "notes.md", content: "# V2\ndraft", base_revision: "r2" }]));
+  expect(onSaved).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("Unsaved changes")).toBeNull();
+
+  // Editing again before onSaved() delivers refreshed file uses r4 as base_revision.
+  await user.click(screen.getByRole("radio", { name: "Edit" }));
+  await user.type(screen.getByRole("textbox", { name: "Edit notes.md" }), "!");
+  nextRevision = "r5";
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(puts[1]).toEqual({ path: "notes.md", content: "# V2\ndraft!", base_revision: "r4" }));
 });

@@ -76,12 +76,12 @@ describe("Settings › Connections retirement and redirect to Maintenance", () =
     expect(parseRoute("#/settings/connections")).toEqual({ name: "settings", section: "maintenance" });
   });
 
-  it("renders ConnectionStatusBlock inside System & Shortcuts › Service & diagnostics with a single h1 and passes structural a11y", async () => {
+  it("renders ConnectionStatusBlock inside System › Service & diagnostics with a single h1 and passes structural a11y", async () => {
     const user = userEvent.setup();
     window.location.hash = "#/settings/connections";
     const { container } = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "System & Shortcuts" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("heading", { level: 1, name: "System & Shortcuts" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "System" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1, name: "System" })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/settings/maintenance");
     await user.click(screen.getByRole("button", { name: "Service & diagnostics" }));
     expect(await screen.findByText("Device network")).toBeVisible();

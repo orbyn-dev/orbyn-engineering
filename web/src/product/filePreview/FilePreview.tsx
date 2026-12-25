@@ -1,8 +1,11 @@
-import { useMemo } from "react";
-import { Markdown } from "../../content";
-import { Mermaid } from "../../content";
+import { useMemo, type ReactNode } from "react";
 
 export type PreviewKind = "markdown" | "delimited" | "mermaid" | "html" | "notebook";
+
+export interface FilePreviewRenderers {
+  renderMarkdown?: (text: string, repoId?: string) => ReactNode;
+  renderMermaid?: (code: string) => ReactNode;
+}
 
 export function previewKind(path: string): PreviewKind | null {
   const name = path.toLowerCase();
@@ -84,7 +87,15 @@ interface NotebookCell {
 
 const joined = (value: string | string[] | undefined) => (Array.isArray(value) ? value.join("") : (value ?? ""));
 
-function Notebook({ text, repoId }: { text: string; repoId?: string }) {
+function Notebook({
+  text,
+  repoId,
+  renderMarkdown,
+}: {
+  text: string;
+  repoId?: string;
+  renderMarkdown?: (text: string, repoId?: string) => ReactNode;
+}) {
   const cells = useMemo<NotebookCell[] | null>(() => {
     try {
       const parsed = JSON.parse(text) as { cells?: NotebookCell[] };
@@ -98,7 +109,11 @@ function Notebook({ text, repoId }: { text: string; repoId?: string }) {
     <div className="file-notebook">
       {cells.map((cell, at) =>
         cell.cell_type === "markdown" ? (
-          <Markdown key={at} text={joined(cell.source)} {...(repoId === undefined ? {} : { repoId })} />
+          renderMarkdown ? (
+            <div key={at}>{renderMarkdown(joined(cell.source), repoId)}</div>
+          ) : (
+            <pre key={at} tabIndex={0} className="file-source">{joined(cell.source)}</pre>
+          )
         ) : (
           <div key={at}>
             <pre tabIndex={0} className="file-source">{joined(cell.source)}</pre>
@@ -113,12 +128,22 @@ function Notebook({ text, repoId }: { text: string; repoId?: string }) {
 }
 
 /** A file drawn by what it holds. `repoId` is another repository of the thread: what the rendered text links to or draws is that repository's. */
-export function FilePreview({ kind, text, repoId }: { kind: PreviewKind; text: string; repoId?: string }) {
+export function FilePreview({
+  kind,
+  text,
+  repoId,
+  renderMarkdown,
+  renderMermaid,
+}: {
+  kind: PreviewKind;
+  text: string;
+  repoId?: string;
+} & FilePreviewRenderers) {
   switch (kind) {
     case "markdown":
       return (
         <div className="file-preview">
-          <Markdown text={text} {...(repoId === undefined ? {} : { repoId })} />
+          {renderMarkdown ? renderMarkdown(text, repoId) : <pre tabIndex={0} className="file-source">{text}</pre>}
         </div>
       );
     case "delimited":
@@ -126,13 +151,13 @@ export function FilePreview({ kind, text, repoId }: { kind: PreviewKind; text: s
     case "mermaid":
       return (
         <div className="file-preview">
-          <Mermaid code={text} />
+          {renderMermaid ? renderMermaid(text) : <pre tabIndex={0} className="file-source">{text}</pre>}
         </div>
       );
     case "html":
       // No scripts and no same-origin access: a checkout's page can't reach the app.
       return <iframe className="file-frame" title="HTML preview" sandbox="" srcDoc={text} />;
     case "notebook":
-      return <Notebook text={text} {...(repoId === undefined ? {} : { repoId })} />;
+      return <Notebook text={text} repoId={repoId} renderMarkdown={renderMarkdown} />;
   }
 }

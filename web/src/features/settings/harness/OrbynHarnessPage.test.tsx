@@ -9,6 +9,9 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { wire } from "../../../wire.test-support";
 import { SettingsPage } from "../SettingsPage";
+import { ScopeSentence } from "../rows/ScopeSentence";
+import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
+import { OrbynHarnessPage } from "./OrbynHarnessPage";
 import { searchSettings } from "../settingsSearch";
 import { MAX_PROFILE_ID_LEN, formatHarnessError, slugifyProfileId, uniqueProfileId } from "./harnessPresets";
 
@@ -16,10 +19,20 @@ function RoutedSettings() {
   const route = useRoute();
   return (
     <SettingsPage
-      section={route.name === "settings" ? route.section : "harness"}
+      section={route.name === "settings" ? route.section : "providers"}
       row={route.name === "settings" ? route.row : undefined}
       onClose={() => undefined}
     />
+  );
+}
+
+function StandaloneHarness() {
+  return (
+    <SettingsScopeProvider section="providers">
+      <h1 data-page-title>Providers &amp; Models</h1>
+      <ScopeSentence />
+      <OrbynHarnessPage />
+    </SettingsScopeProvider>
   );
 }
 
@@ -33,18 +46,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("Orbyn Harness Settings category (#/settings/harness)", () => {
-  it("places Orbyn Harness directly above Providers & Models and indexes all harness search terms to real DOM ids", async () => {
+describe("Orbyn Harness folded into Providers & Models (#/settings/providers)", () => {
+  it("folds Orbyn Harness into Providers & Models, preserves legacy #/settings/harness alias, and indexes all harness search terms to real DOM ids", async () => {
     const user = userEvent.setup();
     window.location.hash = "#/settings/general";
     render(<RoutedSettings />);
 
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     const navLinks = within(nav).getAllByRole("link").map((link) => link.textContent);
-    const harnessIdx = navLinks.indexOf("Orbyn Harness");
-    const providersIdx = navLinks.indexOf("Providers & Models");
-    expect(harnessIdx).toBeGreaterThan(0);
-    expect(providersIdx).toBe(harnessIdx + 1);
+    expect(navLinks).not.toContain("Orbyn Harness");
+    expect(navLinks).toContain("Providers & Models");
 
     const searchQueries = [
       "Orbyn Harness",
@@ -61,14 +72,14 @@ describe("Orbyn Harness Settings category (#/settings/harness)", () => {
     ];
     for (const query of searchQueries) {
       const hits = searchSettings(query, false);
-      expect(hits.some((item) => item.section === "harness"), `expected harness match for "${query}"`).toBe(true);
+      expect(hits.some((item) => item.section === "providers"), `expected providers match for "${query}"`).toBe(true);
     }
 
     const searchBox = screen.getByRole("combobox", { name: "Search settings" });
     await user.type(searchBox, "Coding tools verification");
-    await user.click(screen.getByRole("option", { name: "Coding tools verification · Orbyn Harness" }));
+    await user.click(screen.getByRole("option", { name: "Coding tools verification · Providers & Models" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Orbyn Harness" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Providers & Models" })).toBeInTheDocument();
     await waitFor(() => {
       const anchor = document.getElementById("harness-coding-tools");
       expect(anchor).not.toBeNull();
@@ -76,12 +87,14 @@ describe("Orbyn Harness Settings category (#/settings/harness)", () => {
     });
     expect(document.getElementById("harness-default-model")).not.toBeNull();
     expect(document.getElementById("harness-providers")).not.toBeNull();
+    // Single Default model control across Providers & Models (no duplicate inside embedded Harness status card).
+    expect(screen.queryByRole("combobox", { name: "Default model for this scope" })).toBeNull();
   });
 
   it("shows honest Not configured empty state and 7 quick-connect presets with official ProviderLogo marks", async () => {
-    render(<RoutedSettings />);
+    render(<StandaloneHarness />);
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Orbyn Harness" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Providers & Models" })).toBeInTheDocument();
     expect(screen.getAllByText("Not configured").length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/Ready · Coding tools enabled/i)).toBeNull();
 
@@ -97,7 +110,7 @@ describe("Orbyn Harness Settings category (#/settings/harness)", () => {
 
   it("completes the full <30s setup, multi-model discovery, tool verification, default model scope, inline edit, revoke, and confirmed delete flow", async () => {
     const user = userEvent.setup();
-    render(<RoutedSettings />);
+    render(<StandaloneHarness />);
 
     // 1. Click Anthropic preset -> enter write-only API key -> Fetch models -> select multiple models -> Save.
     const presetGroup = await screen.findByRole("group", { name: "Quick-connect API provider presets" });
@@ -285,7 +298,7 @@ describe("Orbyn Harness Settings category (#/settings/harness)", () => {
 
   it("shows honest readiness when active default provider is revoked while another verified provider exists", async () => {
     const user = userEvent.setup();
-    render(<RoutedSettings />);
+    render(<StandaloneHarness />);
 
     // Add Anthropic, verify tools, set as default.
     const presetGroup = await screen.findByRole("group", { name: "Quick-connect API provider presets" });
@@ -359,7 +372,7 @@ describe("Orbyn Harness Settings category (#/settings/harness)", () => {
       };
     };
 
-    render(<RoutedSettings />);
+    render(<StandaloneHarness />);
 
     // 1. Save Anthropic with two enabled models -> live store sync populates models and flips engine auth to logged_in.
     const presetGroup = await screen.findByRole("group", { name: "Quick-connect API provider presets" });

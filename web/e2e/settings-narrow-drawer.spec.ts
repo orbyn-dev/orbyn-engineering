@@ -62,7 +62,7 @@ test("settings narrow search opens cleanly inside the viewport and closes with E
   expect(menuBox).not.toBeNull();
   expect(menuBox!.x).toBeGreaterThanOrEqual(0);
   expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(390);
-  await expect(menu.getByRole("option", { name: "System & Shortcuts", exact: true })).toBeVisible();
+  await expect(menu.getByRole("option", { name: "Keybindings", exact: true })).toBeVisible();
   await search.press("Escape");
   await expect(menu).toHaveCount(0);
   await search.press("Escape");
@@ -92,7 +92,7 @@ test("keyboard search preserves composition and reveals the active result in a n
   await cdp.detach();
 
   await search.press("ArrowUp");
-  const last = page.getByRole("option", { name: "System & Shortcuts", exact: true });
+  const last = page.getByRole("option", { name: "Keybindings", exact: true });
   await expect(last).toHaveAttribute("aria-selected", "true");
   await expect(last).toBeInViewport({ ratio: 1 });
   await last.click({ trial: true });
@@ -107,7 +107,7 @@ test("keyboard search preserves composition and reveals the active result in a n
 test("stationary pointers and resizing keep the keyboard search choice", async ({ page }) => {
   await openSettings(page, 1024);
   const search = page.getByRole("combobox", { name: "Search settings" });
-  const last = page.getByRole("option", { name: "System & Shortcuts", exact: true });
+  const last = page.getByRole("option", { name: "Keybindings", exact: true });
   await search.fill("shortcut");
   await last.hover();
   await expect(last).toHaveAttribute("aria-selected", "true");
@@ -157,7 +157,7 @@ test("the wide panel draws its headings and rows at the designed sizes, and keep
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/settings/maintenance");
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  const open = nav.getByRole("link", { name: "System & Shortcuts" });
+  const open = nav.getByRole("link", { name: "System" });
   await expect(open).toHaveAttribute("aria-current", "page");
   // The list is taller than this window, so it scrolls itself while Return to workspace and Search stay put.
   await expect(open).toBeInViewport({ ratio: 1 });

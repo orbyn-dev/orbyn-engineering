@@ -216,6 +216,7 @@ export default defineConfig(({ command, mode }) => ({
         }
       : undefined,
   },
+  worker: { format: "es" },
   build: {
     target: "es2022",
     sourcemap: false,

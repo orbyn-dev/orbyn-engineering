@@ -116,14 +116,14 @@ describe("an address Settings does not have (K55)", () => {
 });
 
 describe("consolidated Crew & System pages render directly without legacy gate notes", () => {
-  it("opens Crew & Bots directly and maps legacy account links to System & Shortcuts", async () => {
+  it("opens Crew & Bots directly and maps legacy account links to System", async () => {
     const { unmount } = render(<SettingsPage section="crew" onClose={() => undefined} />);
     expect(await screen.findByRole("link", { name: "Crew & Bots" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByText(/off on this device/)).toBeNull();
     unmount();
 
     render(<SettingsPage section="account" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "System & Shortcuts" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "System" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByText(/off on this device/)).toBeNull();
   });
 
