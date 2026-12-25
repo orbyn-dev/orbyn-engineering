@@ -157,7 +157,7 @@
     "crates/orbyn-core/src/tools/mcp/code/mod.rs": 615,
     "crates/orbyn-core/src/tools/mcp/tools/definitions.rs": 752,
     "crates/orbyn-core/src/tools/mcp/tools/mod.rs": 703,
-    "crates/orbyn-crew/src/autopilot/blast/tests.rs": 778,
+    "crates/orbyn-crew/src/autopilot/blast/tests.rs": 777,
     "crates/orbyn-crew/src/oracle/gate.rs": 670,
     "crates/orbyn-host/src/blocks/parser.rs": 619,
     "crates/orbyn-host/src/confine/codex_tests.rs": 698,

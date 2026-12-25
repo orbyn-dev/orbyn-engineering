@@ -45,15 +45,27 @@ pub fn upstream<'a>(plan: &'a CrewGoalPlan, id: &'a str) -> BTreeSet<&'a str> {
     reached
 }
 
-pub fn validate(plan: &CrewGoalPlan) -> Result<()> {
-    line(&plan.objective, "objective", 200)?;
-    line(&plan.acceptance, "acceptance", 2000)?;
+fn check(
+    plan: &CrewGoalPlan,
+) -> std::result::Result<(), (&'static str, orbyn_util::error::CoreError)> {
+    line(&plan.objective, "objective", 200).map_err(|err| ("invalid_objective", err))?;
+    line(&plan.acceptance, "acceptance", 2000).map_err(|err| ("invalid_acceptance", err))?;
     if !matches!(plan.delivery.as_str(), "patch" | "pr" | "merge") {
-        return Err(invalid("Choose patch, pr or merge for delivery."));
+        return Err((
+            "invalid_delivery",
+            invalid("Choose patch, pr or merge for delivery."),
+        ));
     }
-    if !(3..=MAX_STEPS).contains(&plan.steps.len()) {
-        return Err(invalid(
-            "Provide 3 to 24 steps including work, check and review.",
+    if plan.steps.len() < 3 {
+        return Err((
+            "too_few_steps",
+            invalid("Provide 3 to 24 steps including work, check and review."),
+        ));
+    }
+    if plan.steps.len() > MAX_STEPS {
+        return Err((
+            "too_many_steps",
+            invalid("Provide 3 to 24 steps including work, check and review."),
         ));
     }
     let mut ids = BTreeSet::new();
@@ -65,29 +77,43 @@ pub fn validate(plan: &CrewGoalPlan) -> Result<()> {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
             || !ids.insert(step.id.as_str())
         {
-            return Err(invalid(
-                "Use unique step IDs of 1–48 letters, digits, hyphens or underscores.",
+            return Err((
+                "invalid_step_id",
+                invalid("Use unique step IDs of 1–48 letters, digits, hyphens or underscores."),
             ));
         }
-        line(&step.title, "step title", 200)?;
+        line(&step.title, "step title", 200).map_err(|err| ("invalid_step_title", err))?;
         if !matches!(step.kind.as_str(), "work" | "check" | "review" | "delivery") {
-            return Err(invalid(
-                "Each step must be work, check, review or delivery.",
+            return Err((
+                "invalid_step_kind",
+                invalid("Each step must be work, check, review or delivery."),
             ));
         }
     }
     for step in &plan.steps {
         let mut seen = BTreeSet::new();
         for dep in &step.depends_on {
-            if !ids.contains(dep.as_str()) || !seen.insert(dep) {
-                return Err(invalid(format!(
-                    "Step {} needs distinct, known prerequisites.",
-                    step.id
-                )));
+            if !ids.contains(dep.as_str()) {
+                return Err((
+                    "unknown_dependency",
+                    invalid(format!(
+                        "Step {} needs distinct, known prerequisites.",
+                        step.id
+                    )),
+                ));
+            }
+            if !seen.insert(dep) {
+                return Err((
+                    "duplicate_dependency",
+                    invalid(format!(
+                        "Step {} needs distinct, known prerequisites.",
+                        step.id
+                    )),
+                ));
             }
         }
     }
-    secret_check(plan)?;
+    secret_check(plan).map_err(|err| ("secret_in_plan", err))?;
     // Topological admission is independent of the order chosen for display.
     let mut ready = BTreeSet::new();
     while ready.len() < plan.steps.len() {
@@ -102,18 +128,20 @@ pub fn validate(plan: &CrewGoalPlan) -> Result<()> {
             }
         }
         if before == ready.len() {
-            return Err(invalid(
-                "Remove the circular dependency from the goal plan.",
+            return Err((
+                "circular_dependency",
+                invalid("Remove the circular dependency from the goal plan."),
             ));
         }
     }
     if !plan.steps.iter().any(|step| step.kind == "work") {
-        return Err(invalid("Add a work step."));
+        return Err(("missing_work", invalid("Add a work step.")));
     }
     let deliveries = plan.steps.iter().filter(|s| s.kind == "delivery").count();
     if deliveries != usize::from(plan.delivery != "patch") {
-        return Err(invalid(
-            "Use one final delivery step for a PR or merge, and none for a local patch.",
+        return Err((
+            "bad_delivery_count",
+            invalid("Use one final delivery step for a PR or merge, and none for a local patch."),
         ));
     }
     for step in &plan.steps {
@@ -124,16 +152,29 @@ pub fn validate(plan: &CrewGoalPlan) -> Result<()> {
                 .any(|s| s.kind == kind && downstream.contains(s.id.as_str()))
         };
         if step.kind == "work" && !(follows("check") && follows("review")) {
-            return Err(invalid(format!(
-                "Make check and review depend on the work in {}.",
-                step.id
-            )));
+            return Err((
+                "missing_check_or_review",
+                invalid(format!(
+                    "Make check and review depend on the work in {}.",
+                    step.id
+                )),
+            ));
         }
         if deliveries == 1 && !follows("delivery") {
-            return Err(invalid(
-                "Make delivery depend on all work, checks and reviews.",
+            return Err((
+                "delivery_not_last",
+                invalid("Make delivery depend on all work, checks and reviews."),
             ));
         }
     }
     Ok(())
+}
+
+pub fn validate(plan: &CrewGoalPlan) -> Result<()> {
+    check(plan).map_err(|(_, err)| err)
+}
+
+/// Closed code for a stored plan that no longer satisfies the creation topology rules.
+pub(super) fn invalid_code(plan: &CrewGoalPlan) -> Option<&'static str> {
+    check(plan).err().map(|(code, _)| code)
 }

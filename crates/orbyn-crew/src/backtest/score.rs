@@ -177,10 +177,10 @@ fn distinct(findings: &[PastFinding]) -> Vec<PastFinding> {
         .filter(|finding| {
             seen.insert((
                 finding.pr,
-                finding.lane.clone(),
-                finding.engine.clone(),
-                finding.model.clone(),
-                finding.fingerprint.clone(),
+                finding.lane.as_str(),
+                finding.engine.as_str(),
+                finding.model.as_str(),
+                finding.fingerprint.as_str(),
             ))
         })
         .cloned()

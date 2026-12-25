@@ -261,12 +261,6 @@ pub fn claim_with_repair_limit(
                 "This step already passed. Continue with the next ready step.",
             ));
         }
-        if repair_attempts(goal, &step.id) >= max_repair_attempts {
-            return Err(busy(format!(
-                "Step {} exhausted its limit of {max_repair_attempts} repair attempts. Review the evidence before starting a new goal.",
-                step.id
-            )));
-        }
         for attempt in &mut goal.attempts {
             if affected.contains(attempt.step_id.as_str()) && attempt.superseded_at.is_none() {
                 attempt.superseded_at = Some(stamp.clone());

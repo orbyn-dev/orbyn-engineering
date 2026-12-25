@@ -20,7 +20,7 @@ use crate::preview::Served;
 const CHANNEL: u8 = 8;
 
 pub async fn visual(
-    check_id: &str,
+    _check_id: &str,
     params: &VisualParams,
     page: &PageHost,
     site: &Site<'_>,
@@ -36,7 +36,6 @@ pub async fn visual(
         Err(reason) => return unobserved(description, &reason, started),
     };
     let result = compare(
-        check_id,
         params,
         page,
         site,
@@ -68,9 +67,7 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage, image::ImageError> {
     image::load_from_memory_with_format(bytes, ImageFormat::Png).map(|image| image.to_rgba8())
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn compare(
-    _check_id: &str,
     params: &VisualParams,
     page: &PageHost,
     site: &Site<'_>,
