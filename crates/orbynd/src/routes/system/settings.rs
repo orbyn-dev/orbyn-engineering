@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, Request, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -79,12 +79,24 @@ async fn local_only(
     Ok(next.run(request).await)
 }
 
-async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
-    Json(ServerInfo {
+async fn info(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let label = state.core.environment_label();
+    let tag = crate::http::etag::weak_etag(&format!(
+        "info:{}:{}:{}:{}:{}:{label}",
+        state.core.store_epoch(),
+        state.core.store_write_revision(),
+        state.remote,
+        state.core.config.crew_preview,
+        super::stream_mux::VERSION,
+    ));
+    if crate::http::etag::matches_if_none_match(&headers, &tag) {
+        return crate::http::etag::with_weak_etag(StatusCode::NOT_MODIFIED.into_response(), &tag);
+    }
+    let body = Json(ServerInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         remote: state.remote,
         platform: std::env::consts::OS.to_owned(),
-        environment_label: state.core.environment_label(),
+        environment_label: label,
         // A storage error leaves the theme unpublished rather than failing /api/info.
         environment_theme: state.core.environment_theme().ok().flatten(),
         channel: Some(orbyn_core::settings::environment::release_channel()),
@@ -93,7 +105,8 @@ async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
         database_quarantine: state.core.database_quarantine(),
         crew_preview: state.core.config.crew_preview.then_some(true),
         stream: Some(super::stream_mux::VERSION),
-    })
+    });
+    crate::http::etag::with_weak_etag(body.into_response(), &tag)
 }
 
 async fn network_requests(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
@@ -406,8 +419,8 @@ async fn cleanup_report(State(state): State<AppState>) -> ApiResult<impl IntoRes
     Ok(Json(state.core.cleanup_report()?))
 }
 
-async fn get_settings(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.settings()?))
+async fn get_settings(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    crate::http::etag::store_json(&state.core, &headers, "s", || Ok(state.core.settings()?))
 }
 
 async fn put_settings(

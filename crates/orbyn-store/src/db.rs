@@ -19,6 +19,7 @@ pub(crate) mod integrity;
 pub(crate) mod migration_checksum;
 pub(crate) mod pragmas;
 pub(crate) mod read_pool;
+pub(crate) mod revisions;
 pub(crate) mod tool_call_hygiene;
 #[cfg(test)]
 mod tool_call_hygiene_tests;
@@ -52,6 +53,7 @@ impl Store {
             quarantined,
             cancels: Mutex::default(),
             vault_needles: crate::governance::vault::VaultRedactionCache::default(),
+            revisions: revisions::WriteRevisions::default(),
         })
     }
 
@@ -115,6 +117,7 @@ impl Store {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
         self.vault_needles.replace(Vec::new());
+        self.revisions.bump();
         self.project_changes.send_modify(|n| *n += 1);
         self.run_changes.send_modify(|n| *n += 1);
         self.account_changes.send_modify(|n| *n += 1);
@@ -187,6 +190,7 @@ impl Store {
         let mut appended = Appended::default();
         let value = work(&tx, &mut appended)?;
         tx.commit()?;
+        self.revisions.bump();
         drop(conn);
         for (thread_id, seq) in appended.0 {
             self.hub.committed(&thread_id, seq);
