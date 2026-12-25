@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
+import "../../../styles/pages.css";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import type { Project, Thread } from "../../../api/types";
 import { relativeTime } from "../../../lib/format";
