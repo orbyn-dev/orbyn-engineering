@@ -177,10 +177,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               voiceLocale: snapshot.voiceLocale,
               turnEndSilenceMs: snapshot.turnEndSilenceMs,
               ttsReplies: snapshot.ttsReplies,
+              // Refreshing unrelated settings must not undo a pill opt-out.
+              includeActiveWindowDefault: snapshot.includeActiveWindowDefault,
+              includeActiveWindow: state.includeActiveWindowDefault === snapshot.includeActiveWindowDefault
+                ? state.includeActiveWindow : snapshot.includeActiveWindowDefault,
             }
           : {}),
         computerUseEnabled: snapshot.computerUseEnabled,
-        includeActiveWindow: state.includeActiveWindow || snapshot.includeActiveWindowDefault,
         modelReady: snapshot.modelReady,
         error: snapshot.modelReady && snapshot.status?.error ? snapshot.status.error : null,
         ...(disabledByConfig ? DISABLED_VOICE_RESET : {}),
