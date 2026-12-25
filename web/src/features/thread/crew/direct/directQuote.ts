@@ -113,8 +113,6 @@ export function settleDirectSend(draftKey: string, quoteKey: string, sent: strin
   if (directPromptWithQuote(currentDraft.trim(), currentQuote) === sent) {
     if (currentDraft) setDirectDraft(draftKey, "");
     if (currentQuote) setDirectQuote(quoteKey, null);
-  } else if (!currentQuote && currentDraft.trim() === sent) {
-    setDirectDraft(draftKey, "");
   }
 }
 

@@ -143,6 +143,35 @@ function basename(path: string): string {
 
 const HONEST_DELIVERY = "Recorded delivery does not prove the model used or followed it.";
 
+type SourceRowBase = Pick<
+  ContextSourceRow,
+  "evidence" | "evidenceLabel" | "tone" | "digest" | "unchanged" | "bytes" | "count" | "required" | "included" | "omitted" | "note"
+>;
+
+function monitoringSourceRow(base: SourceRowBase, declared: string | null, origin: string, index: number): ContextSourceRow {
+  const label = declared && declared !== "chief_monitoring_notices" ? declared : "Chief monitoring notices";
+  return {
+    ...base,
+    kind: "monitoring",
+    key: "monitoring:" + index,
+    name: label,
+    origin: !origin || origin === "orbyn" ? "Orbyn monitoring" : origin,
+    detail: base.note ?? "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; recorded delivery does not prove the model used or acted on it.",
+  };
+}
+
+function restoredPlanSourceRow(base: SourceRowBase, origin: string, index: number): ContextSourceRow {
+  const items = base.count;
+  return {
+    ...base,
+    kind: "restored_plan",
+    key: "restored_plan:" + index,
+    name: "Worker plan (restored once)" + (items !== null ? " · " + items + " item" + (items === 1 ? "" : "s") : ""),
+    origin: !origin || origin === "orbyn" ? "Orbyn plan restore" : origin,
+    detail: base.note ?? "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only: no plan is invented and the Chief's checklist is never substituted.",
+  };
+}
+
 /** One context source row from a raw event; malformed records (unsafe paths, unknown kinds) are dropped or labelled Unknown. */
 function rawSourceRow(source: JsonValue, index: number): ContextSourceRow | null {
   const body = asRecord(source);
@@ -225,29 +254,8 @@ function rawSourceRow(source: JsonValue, index: number): ContextSourceRow | null
       ...(selectedOmitted > 0 ? { selectedOmitted } : {}),
     };
   }
-  if (kind === "monitoring") {
-    // W5's Chief monitoring block source: delivery as data, never proof the model used it.
-    const label = declared && declared !== "chief_monitoring_notices" ? declared : "Chief monitoring notices";
-    return {
-      ...base,
-      kind: "monitoring",
-      key: "monitoring:" + index,
-      name: label,
-      origin: !origin || origin === "orbyn" ? "Orbyn monitoring" : origin,
-      detail: note ?? "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; recorded delivery does not prove the model used or acted on it.",
-    };
-  }
-  if (kind === "restored_plan") {
-    // W5 F5 restored-plan source: only the worker's own pre-compaction plan, recorded data, once.
-    return {
-      ...base,
-      kind: "restored_plan",
-      key: "restored_plan:" + index,
-      name: "Worker plan (restored once)" + (count !== null ? " · " + count + " item" + (count === 1 ? "" : "s") : ""),
-      origin: origin === "orbyn" || !origin ? "Orbyn plan restore" : origin,
-      detail: note ?? "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only: no plan is invented and the Chief's checklist is never substituted.",
-    };
-  }
+  if (kind === "monitoring") return monitoringSourceRow(base, declared, origin, index);
+  if (kind === "restored_plan") return restoredPlanSourceRow(base, origin, index);
   if (kind === "delegated_work") return delegatedWorkRow(base, declared, origin, body, index);
   if (kind === "provider") {
     return {
@@ -405,7 +413,7 @@ function sessionSourceRow(
     };
   }
   if (kind === "skills") {
-    const { selected, omitted: selectedOmitted } = selectedSkillsOf(source as unknown as Record<string, unknown>);
+    const { selected, omitted: selectedOmitted } = selectedSkillsOf(source);
     return {
       ...base,
       key: "skills:" + index,
@@ -416,32 +424,9 @@ function sessionSourceRow(
       ...(selectedOmitted > 0 ? { selectedOmitted } : {}),
     };
   }
-  if (kind === "monitoring") {
-    // W5's Chief monitoring source in the session read model: delivery as data, never proof of use.
-    const label = declared && declared !== "chief_monitoring_notices" ? declared : "Chief monitoring notices";
-    return {
-      ...base,
-      kind: "monitoring",
-      key: "monitoring:" + index,
-      name: label,
-      origin: !origin || origin === "orbyn" ? "Orbyn monitoring" : origin,
-      detail: note ?? "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; recorded delivery does not prove the model used or acted on it.",
-    };
-  }
-  if (kind === "restored_plan") {
-    // W5 F5 restored-plan source in the session read model: the worker's own pre-compaction plan, once.
-    const items = count;
-    return {
-      ...base,
-      kind: "restored_plan",
-      key: "restored_plan:" + index,
-      name: "Worker plan (restored once)" + (items !== null ? " · " + items + " item" + (items === 1 ? "" : "s") : ""),
-      origin: !origin || origin === "orbyn" ? "Orbyn plan restore" : origin,
-      included,
-      detail: note ?? "Restored from the worker's own last recorded pre-compaction plan, once. Recorded data only: no plan is invented and the Chief's checklist is never substituted.",
-    };
-  }
-  if (kind === "delegated_work") return delegatedWorkRow(base, declared, origin, source as unknown as Record<string, unknown>, index);
+  if (kind === "monitoring") return monitoringSourceRow(base, declared, origin, index);
+  if (kind === "restored_plan") return restoredPlanSourceRow(base, origin, index);
+  if (kind === "delegated_work") return delegatedWorkRow(base, declared, origin, source, index);
   if (kind === "provider") {
     const baseDetail = "The provider owns its prompt and reports no delivery receipt; Orbyn makes no claim about what it included or whether the model used it. Originals are not retained.";
     return {

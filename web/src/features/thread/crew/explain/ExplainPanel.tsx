@@ -10,6 +10,7 @@ import {
   groupedToolCalls,
   outlineOf,
   timelineOf,
+  trustedChildrenOf,
   type ToolChildRow,
 } from "./evidenceModel";
 import { ContextEvidenceView } from "./ContextEvidenceView";
@@ -24,11 +25,8 @@ import { ContextAttemptsCompare, contextAttemptsOf } from "./planE/contextAttemp
 import { RestoredContextSection, type RestoreSummary } from "../restoreContext/restoreContext";
 import { fallbackSkillEvidence, receiptBasisOfEvents } from "./planE/selectionBasis";
 import {
-  trustedChildDuration,
-  trustedChildState,
   trustedGroupWarning,
   useTrustedToolGroups,
-  type ToolCallGroup,
   type TrustedToolGroupsState,
 } from "./toolGroups";
 import { QuestionList } from "../questions/QuestionList";
@@ -67,19 +65,6 @@ function ToolChildren({ children }: { children: readonly ToolChildRow[] }) {
       ))}
     </ul>
   );
-}
-
-function trustedChildrenOf(group: ToolCallGroup): ToolChildRow[] {
-  return group.children.map((child) => {
-    const state = trustedChildState(child.status);
-    return {
-      key: child.tool_call_id,
-      label: child.tool,
-      state: state.state,
-      stateLabel: state.label,
-      meta: trustedChildDuration(child.duration_ms),
-    };
-  });
 }
 
 function ToolsTab({

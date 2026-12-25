@@ -22,7 +22,7 @@ import {
 import { openChiefActivity } from "./openChiefActivity";
 import "./chiefComms.css";
 
-const KIND_LABELS: Record<string, string> = { update: "Update", question: "Question", final: "Final", fallback: "Fallback" };
+const KIND_LABELS: Record<string, string> = { update: "Update", question: "Question", final: "Final" };
 const NOTICE_CODE_LABELS: Record<string, string> = {
   "crew.chief_empty_notice": "No update posted",
   "permission.denied": "Permission denied",
