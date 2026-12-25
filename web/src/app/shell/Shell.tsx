@@ -53,6 +53,7 @@ import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { useSidebarWidth } from "../../product/shell/sidebarWidth";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy panels barrel into initial boot
 import { useTerminalAttention } from "../../features/panels/terminal/attention/useAttention";
+import { AWAKE, registerRefresh } from "../../lib/dataRefresh";
 import { startAppDataRefresh } from "./dataRefresh";
 import { lastFull, loadAll, loadEngines } from "./loading";
 import { startShellPolling } from "./polling";
@@ -269,14 +270,19 @@ export function Shell() {
     void loadAll();
     void loadEngines();
     const stopRefresh = startAppDataRefresh();
-    const stopPolling = startShellPolling();
+    const stopPolling = startShellPolling({ handleVisibility: false });
     // Coming back to the window: what changed while it was away, Git state included.
-    const onFocus = () => void loadAll(quickFocus(Date.now(), lastFull));
-    window.addEventListener("focus", onFocus);
+    const stopAwake = registerRefresh(
+      (what) => what === AWAKE,
+      (heard) => {
+        if (!heard.includes(AWAKE)) return;
+        void loadAll(quickFocus(Date.now(), lastFull));
+      },
+    );
     return () => {
       stopRefresh();
       stopPolling();
-      window.removeEventListener("focus", onFocus);
+      stopAwake();
     };
   }, []);
 
