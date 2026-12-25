@@ -2,10 +2,8 @@
 
 use rusqlite::{Connection, params};
 
-use super::fixture;
+use super::{fixture, legacy_db_at};
 use crate::Store;
-use crate::migrations;
-use crate::testing::TempDir;
 
 fn insert_review(conn: &Connection, id: &str, project_id: &str, finding: &str) {
     conn.execute(
@@ -161,25 +159,8 @@ fn private_security_reviews_cascade_with_project_and_report() {
 
 #[test]
 fn legacy_database_upgrade_prunes_orphans_and_adds_cascade_foreign_keys() {
-    let dir = TempDir::new();
-    let path = dir.path().join("legacy-144.sqlite3");
+    let (_dir, path, conn) = legacy_db_at("legacy-144.sqlite3", 144, false);
     {
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-        )
-        .unwrap();
-        for (version, sql) in migrations::MIGRATIONS
-            .iter()
-            .filter(|(version, _)| *version <= 144)
-        {
-            conn.execute_batch(sql).unwrap();
-            conn.execute(
-                "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 'legacy')",
-                [version],
-            )
-            .unwrap();
-        }
         conn.execute_batch(
             "INSERT INTO projects (id, name, path, trusted, is_git, created_at)
                  VALUES ('p1', 'p1', '/p1', 1, 1, 't');
@@ -195,6 +176,7 @@ fn legacy_database_upgrade_prunes_orphans_and_adds_cascade_foreign_keys() {
         insert_review(&conn, "review-ok", "p1", "finding-ok");
         insert_review(&conn, "review-orphan", "ghost", "finding-orphan");
     }
+    drop(conn);
     let store = Store::open(&path, "epoch").unwrap();
     assert_eq!(
         count(&store, "SELECT COUNT(*) FROM crew_dispatch_intents"),

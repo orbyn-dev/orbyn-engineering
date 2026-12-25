@@ -67,21 +67,7 @@ fn migration_51_follows_50_and_leaves_older_tables_alone() {
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&51));
 
-    let dir = TempDir::new();
-    let path = dir.path().join("old.db");
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL)",
-    )
-    .unwrap();
-    for (version, sql) in migrations::MIGRATIONS.iter().filter(|(v, _)| *v <= 50) {
-        conn.execute_batch(sql).unwrap();
-        conn.execute(
-            "INSERT INTO schema_migrations VALUES (?1,'fixture')",
-            [version],
-        )
-        .unwrap();
-    }
+    let (_dir, path, conn) = crate::tests::legacy_db_at("old.db", 50, true);
     let reverted = seed(&conn, 1, "reverted", Some("feed01"), "alpha", 100);
     let waiting = seed(&conn, 2, "waiting", None, "alpha", 200);
     let looks_good = seed(&conn, 3, "looks_good", None, "beta", 300);

@@ -1,36 +1,12 @@
 //! Migration 160, structured handoff ledger, session watermarks, and effective handoff event tests.
 
+use crate::migrations;
+use crate::tests::{admit, fixture, legacy_db_at};
+use crate::{AuditRecord, Store};
 use orbyn_contracts::{
     AgUiEvent, ContextHandoff, ContextHandoffStrategy, HandoffStatus, HistoricalItem,
     HistoricalItemKind, ModelSelection, ProviderThreadSessionWatermark, RunState,
 };
-use rusqlite::Connection;
-
-use crate::migrations;
-use crate::testing::TempDir;
-use crate::tests::{admit, fixture};
-use crate::{AuditRecord, Store};
-
-fn database_at(dir: &TempDir, through: i64) -> (std::path::PathBuf, Connection) {
-    let path = dir.path().join("legacy-159.sqlite3");
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    )
-    .unwrap();
-    for (version, sql) in migrations::MIGRATIONS
-        .iter()
-        .filter(|(version, _)| *version <= through)
-    {
-        conn.execute_batch(sql).unwrap();
-        conn.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 'fixture')",
-            [version],
-        )
-        .unwrap();
-    }
-    (path, conn)
-}
 
 pub(super) fn sample_handoff(id: &str, thread_id: &str, created_at: &str) -> ContextHandoff {
     ContextHandoff {
@@ -85,7 +61,12 @@ fn append_text_turn(store: &Store, run_id: &str, message_id: &str, role: &str, t
         .unwrap();
 }
 
-fn append_custom(store: &Store, thread_id: &str, name: &str, value: serde_json::Value) -> i64 {
+pub(super) fn append_custom(
+    store: &Store,
+    thread_id: &str,
+    name: &str,
+    value: serde_json::Value,
+) -> i64 {
     store
         .commit(|tx, appended| {
             let record = crate::insert_event(
@@ -128,8 +109,7 @@ fn migration_160_creates_tables_on_fresh_and_upgraded_databases() {
     drop(conn);
 
     // Upgrade from migration 159 preserves threads and enables cascade-deleted handoffs/watermarks.
-    let dir = TempDir::new();
-    let (path, legacy) = database_at(&dir, 159);
+    let (_dir, path, legacy) = legacy_db_at("legacy-159.sqlite3", 159, false);
     legacy
         .execute_batch(
             "INSERT INTO projects (id, name, path, trusted, is_git, created_at)
