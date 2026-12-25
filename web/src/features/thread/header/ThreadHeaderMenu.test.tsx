@@ -12,7 +12,7 @@ import { installMockFetch } from "../../../test-support";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { setThreadChiefCommsMode, useCrewProfiles } from "../../crew";
+import { useCrewProfiles } from "../../crew";
 import { useThreadPulls } from "../../pulls";
 import { setReposApi } from "../../repos";
 import { clearInitialThreadModes, rememberInitialThreadMode } from "../crew/useComposerCrew";
@@ -416,7 +416,6 @@ describe("Quiet Chief (comms only) toggle in ThreadHeaderMenu", () => {
       });
       expect(staleSnapshot).not.toHaveBeenCalled();
       expect(useUi.getState().toasts).toHaveLength(0);
-      expect(setThreadChiefCommsMode).toBeTypeOf("function");
     } finally {
       fetchSpy.mockRestore();
       clearInitialThreadModes();

@@ -195,7 +195,7 @@ test("resume of a session the server does not know fails with session_lost", asy
 
 test("confinement: the server starts under the argv prefix with only the allowlisted environment", async () => {
   process.env.ORBYN_TEST_SECRET = "leak";
-  const { replay, h } = replayHost("interrupt");
+  const { h } = replayHost("interrupt");
   await handshake(h);
   await open(h, {
     confinement: { argvPrefix: ["/usr/bin/sandbox-exec", "-f", "/p.sb", "--"], env: { PATH: "/usr/bin", HOME: "/h", ORBYN_WORKER_ID: "w-1", OPENCODE_SERVER_PASSWORD: "inherited" }, cwd: "/work/wt", writeRoots: ["/work/wt"] },
@@ -216,7 +216,6 @@ test("confinement: the server starts under the argv prefix with only the allowli
   assert.deepEqual(log.event.keys, ["OPENCODE_PASSWORD"]);
   assert.equal(JSON.stringify(h.all).includes(spec.env.OPENCODE_PASSWORD), false, "the server password never reaches a frame");
   assert.equal(h.launches[0].make.headers.Authorization, `Basic ${Buffer.from(`opencode:${spec.env.OPENCODE_PASSWORD}`).toString("base64")}`);
-  assert.ok(replay);
 });
 
 test("without confinement the server starts plainly with the host environment", async () => {

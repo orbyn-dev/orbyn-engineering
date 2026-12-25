@@ -97,7 +97,13 @@ setup
 STUB_FMT_FAIL=1 run_hook crates/x/lib.rs; code=$?
 assert "formatting failure blocks" test "$code" -ne 0
 assert "failing command is shown" has "FAILED: cargo fmt --all --check" "$tmp/out"
-assert "new branch compares with origin/main" has "cargo fmt --all --check" "$tmp/out"
+
+setup
+(cd "$tmp/work" && echo "web" >> web/src/a.ts && git add -A && git commit -q -m "first on feat")
+run_hook docs/a.md; code=$?
+assert "new branch compares full range against origin/main" has "SKIPPED web check" "$tmp/out"
+assert "new branch does not fall back to all checks when origin/main exists" lacks "could not compare with the upstream or origin/main" "$tmp/out"
+assert "new branch diff against origin/main excludes untouched rust checks" lacks "cargo" "$STUB_LOG"
 
 setup
 run_hook crates/x/lib.rs; code=$?
