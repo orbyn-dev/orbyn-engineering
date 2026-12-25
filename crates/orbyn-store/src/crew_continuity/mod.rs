@@ -9,10 +9,11 @@ use orbyn_contracts::{
     FallbackPolicyMode, FallbackTarget, ProviderHoldReason, ReplaySafetyClass,
     SaveCheckpointRequest, SetFallbackPolicyRequest,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 use serde_json::json;
 
-use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
+use super::{AuditRecord, Store, insert_audit};
+use crate::crew_always_on::check_trusted_conn;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now, parse_time, unix_now};
 
@@ -76,7 +77,7 @@ impl Store {
         let verified_evidence_json = serde_json::to_string(&req.verified_evidence)?;
 
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             audit(
                 tx,
                 project_id,
@@ -134,7 +135,7 @@ impl Store {
     ) -> Result<CrewWorkerCheckpoint> {
         let stamp = now();
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let current = load_checkpoint(tx, project_id, checkpoint_id)?;
             match (current.status, next_status) {
                 (CheckpointStatus::Completed, _) => {
@@ -193,7 +194,7 @@ impl Store {
         let id = new_id();
         let stamp = now();
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             audit(
                 tx,
                 project_id,
@@ -244,7 +245,7 @@ impl Store {
     ) -> Result<CrewProviderHold> {
         let stamp = now();
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let mut stmt = tx.prepare(
                 "SELECT id, project_id, provider, model, reason, held_until, created_at, cleared_at
                  FROM crew_provider_holds
@@ -324,7 +325,7 @@ impl Store {
         let ordered_targets_json = serde_json::to_string(&req.ordered_targets)?;
         let parity_int: i64 = i64::from(req.require_capability_parity);
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             audit(
                 tx,
                 project_id,
@@ -423,7 +424,7 @@ impl Store {
         recovery: Option<&serde_json::Value>,
     ) -> Result<()> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             let mut fields = json!({
                 "botId": bot_id,
                 "provider": target.provider,
