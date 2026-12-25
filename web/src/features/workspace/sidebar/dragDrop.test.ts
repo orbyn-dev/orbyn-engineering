@@ -262,6 +262,27 @@ describe("finishDrop", () => {
     expect(pushToast).toHaveBeenCalledWith("Couldn't move the thread. The move failed.");
     expect(orders).toEqual([]);
   });
+
+  it("does not reorder active threads when unpinning is declined or fails", async () => {
+    const pinned = thread("p", { lifecycle: lifecycle({ pinned_at: "2026-01-01T00:00:00Z" }) });
+    const active = thread("a");
+    seed(pinned, active);
+    useWorkspace.setState({ threads: { p: pinned, a: active } });
+
+    useUi.setState({ confirmUnpin: true });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    try {
+      await finishDrop(pinned, "pinned", { section: "active", index: 0 }, context(sections({ pinned: [pinned], active: [active] })));
+      expect(orders).toEqual([]);
+    } finally {
+      confirmSpy.mockRestore();
+      useUi.setState({ confirmUnpin: false });
+    }
+
+    mock.fail("/api/threads/p", 1, 500, "internal", "Unpin failed.");
+    await finishDrop(pinned, "pinned", { section: "active", index: 0 }, context(sections({ pinned: [pinned], active: [active] })));
+    expect(orders).toEqual([]);
+  });
 });
 
 describe("mentionInComposer", () => {

@@ -499,22 +499,24 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     async closePill() {
       const rSeq = resetSeq;
       startSeq += 1;
-      const state = get();
-      if (inFlightStartPromise || inFlightStopPromise || state.phase === "listening" || state.activeSessionId !== null) {
-        await get().stopListening({ send: false, cancel: true });
-      }
-      if (rSeq !== resetSeq) return;
+      const s = get();
+      const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
+        ? s.stopListening({ send: false, cancel: true }) : null;
+      const myStartSeq = startSeq;
+      if (stop) await stop;
+      if (rSeq !== resetSeq || myStartSeq !== startSeq) return;
       set({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
     },
 
     async dismissTray() {
       const rSeq = resetSeq;
       startSeq += 1;
-      const state = get();
-      if (inFlightStartPromise || inFlightStopPromise || state.phase === "listening" || state.activeSessionId !== null) {
-        await get().stopListening({ send: false, cancel: true });
-      }
-      if (rSeq !== resetSeq) return;
+      const s = get();
+      const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
+        ? s.stopListening({ send: false, cancel: true }) : null;
+      const myStartSeq = startSeq;
+      if (stop) await stop;
+      if (rSeq !== resetSeq || myStartSeq !== startSeq) return;
       set({ phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
     },
 

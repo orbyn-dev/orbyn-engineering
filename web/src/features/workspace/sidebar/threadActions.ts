@@ -56,15 +56,20 @@ async function each(
   what: string,
   body: (thread: Thread) => UpdateThread,
   after?: (thread: Thread) => void,
-) {
+): Promise<boolean> {
+  let ok = true;
   await Promise.all(
     threads.map((thread) =>
       patch(thread, body(thread)).then(
         () => after?.(thread),
-        (failure: unknown) => toastFailure(what, failure),
+        (failure: unknown) => {
+          ok = false;
+          toastFailure(what, failure);
+        },
       ),
     ),
   );
+  return ok;
 }
 
 interface AskedThread {
@@ -152,9 +157,9 @@ export const pinThreads = (threads: readonly Thread[]) =>
 
 const declined = (question: string) => !window.confirm(question);
 
-export const unpinThreads = async (threads: readonly Thread[]) =>
+export const unpinThreads = async (threads: readonly Thread[]): Promise<boolean> =>
   useUi.getState().confirmUnpin && declined("Unpin this thread?")
-    ? undefined
+    ? false
     : each(threads, "unpin the thread", () => ({ pinned: false }), (thread) =>
     pushUndo("Unpinned", () => patch(thread, { pinned: true }).catch((f: unknown) => toastFailure("undo", f))),
   );
