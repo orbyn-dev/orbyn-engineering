@@ -129,21 +129,20 @@ fn unavailable(ended: bool) -> CrewJobLog {
 /// lands between a multibyte character's bytes. Invalid bytes in the middle stay for lossy decode.
 fn complete_prefix(bytes: &[u8]) -> usize {
     let len = bytes.len();
-    let mut pos = len.saturating_sub(3);
-    while pos < len {
-        if bytes[pos] & 0xC0 == 0x80 {
-            pos += 1;
-            continue;
-        }
-        let expected = match bytes[pos] {
-            0xC2..=0xDF => 2,
-            0xE0..=0xEF => 3,
-            0xF0..=0xF4 => 4,
-            _ => return len,
-        };
-        return if len - pos < expected { pos } else { len };
+    // Walk back over at most 3 trailing continuation bytes (10xxxxxx) to locate the leading byte
+    // of a potentially truncated UTF-8 character at the end of the buffer.
+    let mut pos = len;
+    while pos > 0 && len - pos < 3 && (bytes[pos - 1] & 0xC0) == 0x80 {
+        pos -= 1;
     }
-    len
+    if pos == 0 {
+        return len;
+    }
+    let lead = pos - 1;
+    match std::str::from_utf8(&bytes[lead..]) {
+        Err(err) if err.error_len().is_none() => lead,
+        _ => len,
+    }
 }
 
 /// Reads a bounded tail from a recorded log file. Only an absolute path to a regular file that is
@@ -200,5 +199,24 @@ fn read_log(raw: &str, cursor: Option<u64>, ended: bool) -> CrewJobLog {
         truncated,
         ended,
         available: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::complete_prefix;
+
+    #[test]
+    fn complete_prefix_trims_trailing_partial_utf8_after_ascii_or_complete_chars() {
+        assert_eq!(complete_prefix(b"ab\xE2\x82"), 2);
+        assert_eq!(complete_prefix(b"ab\xC2"), 2);
+        assert_eq!(complete_prefix(b"\xC2\xA2\xC2"), 2);
+        assert_eq!(complete_prefix(b"x\xF0\x9F\x98"), 1);
+        assert_eq!(complete_prefix(b"x\xF0\x9F\x98\x80"), 5);
+        assert_eq!(complete_prefix(b"ascii"), 5);
+        assert_eq!(complete_prefix(b""), 0);
+        // Invalid byte sequences that can never complete stay for lossy decode.
+        assert_eq!(complete_prefix(b"\x80\x80"), 2);
+        assert_eq!(complete_prefix(b"a\xE0\x80"), 3);
     }
 }
