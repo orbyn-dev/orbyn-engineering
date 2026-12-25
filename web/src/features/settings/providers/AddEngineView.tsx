@@ -244,7 +244,7 @@ export function AddProviderView({
           busy={rechecking || (registry.refreshing && registry.status === "ready")}
           onClick={() => void recheck()}
         >
-          Check again
+          Recheck
         </NativeButton>
       </BackBar>
 
@@ -384,6 +384,17 @@ export function AddProviderView({
                           Add instance
                         </NativeButton>
                       ) : null}
+                      {!installCommand && !openable && !canAddInstance ? (
+                        <NativeButton
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Recheck ${engine.name}`}
+                          busy={rechecking}
+                          onClick={() => void recheck()}
+                        >
+                          Recheck
+                        </NativeButton>
+                      ) : null}
                     </span>
                   </div>
                 );
@@ -406,6 +417,8 @@ export function AddProviderView({
                     offline={offline}
                     remote={remote}
                     onInstall={(id) => void installProvider(id)}
+                    onRecheck={() => void recheck()}
+                    rechecking={rechecking}
                   />
                 );
               })}
@@ -445,6 +458,8 @@ export function AddProviderView({
                   offline={offline}
                   remote={remote}
                   onInstall={(id) => void installProvider(id)}
+                  onRecheck={() => void recheck()}
+                  rechecking={rechecking}
                 />
               ))}
             </div>

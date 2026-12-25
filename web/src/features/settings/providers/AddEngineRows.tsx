@@ -64,6 +64,8 @@ export function MissingProviderRow({
   offline,
   remote,
   onInstall,
+  onRecheck,
+  rechecking,
 }: {
   id: string;
   name: string;
@@ -77,6 +79,8 @@ export function MissingProviderRow({
   offline: boolean;
   remote: boolean;
   onInstall(id: string): void;
+  onRecheck?(): void;
+  rechecking?: boolean;
 }) {
   return (
     <div role="row" className="set-tr">
@@ -136,6 +140,16 @@ export function MissingProviderRow({
             remote={remote}
             onInstall={onInstall}
           />
+        ) : onRecheck ? (
+          <NativeButton
+            size="sm"
+            variant="ghost"
+            aria-label={`Recheck ${name}`}
+            busy={rechecking}
+            onClick={onRecheck}
+          >
+            Recheck
+          </NativeButton>
         ) : null}
       </span>
     </div>
