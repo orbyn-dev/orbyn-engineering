@@ -64,7 +64,16 @@ describe("sidebar work & palette contributions", () => {
     await waitSettled();
     expect(screen.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
     expect(SIDEBAR_WORK_CONTRIBUTIONS.some((entry) => entry.id === "work.crew")).toBe(false);
+    // No two adjacent sidebar links share #/crew/team.
+    const crewTeamLinks = contrib.container.querySelectorAll('a[href^="#/crew/team"]');
+    expect(crewTeamLinks).toHaveLength(1);
     contrib.unmount();
+
+    // Gate routes must NOT highlight Crew › Activity.
+    const gateView = render(<SidebarCrewLink route={{ name: "gate" }} />);
+    expect(screen.queryByRole("link", { name: "Activity" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Crew" })).not.toHaveAttribute("aria-current", "page");
+    gateView.unmount();
   });
 
   it("resolves palette optional contributions in deterministic order and preserves core entries", async () => {
