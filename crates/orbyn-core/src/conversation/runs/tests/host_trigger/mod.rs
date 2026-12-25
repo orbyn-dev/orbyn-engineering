@@ -369,31 +369,61 @@ async fn host_rejection_triggers_one_compaction_then_one_retry_and_stops() {
     assert_eq!(codes.last().map(String::as_str), Some("retry_exhausted"));
 }
 
-/// A rejection after the run acted (tool call/assistant text) never retries and never host-triggers.
-#[tokio::test]
-async fn acted_context_rejection_never_retries_or_host_triggers() {
-    let calls = Arc::new(AtomicUsize::new(0));
-    let script: Script = {
-        let calls = Arc::clone(&calls);
-        Arc::new(move |_, events, _| {
-            let call = calls.fetch_add(1, Ordering::SeqCst);
-            tokio::spawn(async move {
-                let _ = events.send(EngineEvent::Session("s-act".into())).await;
-                if call == 0 {
+fn acted_rejection_script(
+    calls: &Arc<AtomicUsize>,
+    session_id: &'static str,
+    tool_call_id: &'static str,
+    tool_call_name: &'static str,
+) -> Script {
+    let calls = Arc::clone(calls);
+    Arc::new(move |_, events, _| {
+        let call = calls.fetch_add(1, Ordering::SeqCst);
+        tokio::spawn(async move {
+            let _ = events.send(EngineEvent::Session(session_id.into())).await;
+            if call == 0 {
+                let _ = events.send(usage_event(200, Some(1000))).await;
+                let _ = events.send(text("hello")).await;
+                let _ = events
+                    .send(EngineEvent::Finished(EngineOutcome::Completed))
+                    .await;
+            } else {
+                let _ = events
+                    .send(
+                        AgUiEvent::ToolCallStart {
+                            tool_call_id: tool_call_id.into(),
+                            tool_call_name: tool_call_name.into(),
+                        }
+                        .into(),
+                    )
+                    .await;
+                let _ = events
+                    .send(EngineEvent::Finished(EngineOutcome::Failed(
+                        "context length exceeded".into(),
+                    )))
+                    .await;
+            }
+        })
+    })
+}
+
+fn native_reduction_script(calls: &Arc<AtomicUsize>, session_id: &'static str) -> Script {
+    let calls = Arc::clone(calls);
+    Arc::new(move |_, events, _| {
+        let call = calls.fetch_add(1, Ordering::SeqCst);
+        tokio::spawn(async move {
+            let _ = events.send(EngineEvent::Session(session_id.into())).await;
+            match call {
+                0 => {
                     let _ = events.send(usage_event(200, Some(1000))).await;
                     let _ = events.send(text("hello")).await;
                     let _ = events
                         .send(EngineEvent::Finished(EngineOutcome::Completed))
                         .await;
-                } else {
+                }
+                1 => {
+                    let _ = events.send(compacting(json!({"trigger": "auto"}))).await;
                     let _ = events
-                        .send(
-                            AgUiEvent::ToolCallStart {
-                                tool_call_id: "tc-act".into(),
-                                tool_call_name: "Read".into(),
-                            }
-                            .into(),
-                        )
+                        .send(compacted(json!({"trigger": "auto", "afterTokens": 80})))
                         .await;
                     let _ = events
                         .send(EngineEvent::Finished(EngineOutcome::Failed(
@@ -401,9 +431,23 @@ async fn acted_context_rejection_never_retries_or_host_triggers() {
                         )))
                         .await;
                 }
-            })
+                _ => {
+                    let _ = events
+                        .send(EngineEvent::Finished(EngineOutcome::Failed(
+                            "context length exceeded".into(),
+                        )))
+                        .await;
+                }
+            }
         })
-    };
+    })
+}
+
+/// A rejection after the run acted (tool call/assistant text) never retries and never host-triggers.
+#[tokio::test]
+async fn acted_context_rejection_never_retries_or_host_triggers() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let script = acted_rejection_script(&calls, "s-act", "tc-act", "Read");
     let f = fixture_family("kiro-acted", "kiro", script).await;
     enable_host_trigger(&f.core, &f.thread);
     let first = f.core.runs.admit(&f.thread, "hello", "t").unwrap();
@@ -492,42 +536,7 @@ async fn unsupported_route_rejection_pauses_with_checkpoint_and_named_cause() {
 #[tokio::test]
 async fn native_reduction_allows_one_retry_then_retry_exhausted() {
     let calls = Arc::new(AtomicUsize::new(0));
-    let script: Script = {
-        let calls = Arc::clone(&calls);
-        Arc::new(move |_, events, _| {
-            let call = calls.fetch_add(1, Ordering::SeqCst);
-            tokio::spawn(async move {
-                let _ = events.send(EngineEvent::Session("s-native".into())).await;
-                match call {
-                    0 => {
-                        let _ = events.send(usage_event(200, Some(1000))).await;
-                        let _ = events.send(text("hello")).await;
-                        let _ = events
-                            .send(EngineEvent::Finished(EngineOutcome::Completed))
-                            .await;
-                    }
-                    1 => {
-                        let _ = events.send(compacting(json!({"trigger": "auto"}))).await;
-                        let _ = events
-                            .send(compacted(json!({"trigger": "auto", "afterTokens": 80})))
-                            .await;
-                        let _ = events
-                            .send(EngineEvent::Finished(EngineOutcome::Failed(
-                                "context length exceeded".into(),
-                            )))
-                            .await;
-                    }
-                    _ => {
-                        let _ = events
-                            .send(EngineEvent::Finished(EngineOutcome::Failed(
-                                "context length exceeded".into(),
-                            )))
-                            .await;
-                    }
-                }
-            })
-        })
-    };
+    let script = native_reduction_script(&calls, "s-native");
     let f = fixture_family("claude-native-retry", "claude", script).await;
     enable_host_trigger(&f.core, &f.thread);
     let first = f.core.runs.admit(&f.thread, "hello", "t").unwrap();
