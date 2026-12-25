@@ -252,6 +252,22 @@ impl Core {
                 "Crew watch interval must be 60 seconds to 24 hours".into(),
             ));
         }
+        let stagger = if cfg!(test) {
+            Duration::ZERO
+        } else {
+            self.config
+                .crew_merge_watch_interval
+                .map_or(Duration::from_secs(15), |d| {
+                    (d / 2).min(Duration::from_secs(15))
+                })
+        };
+        if !stagger.is_zero() {
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => return Ok(()),
+                () = tokio::time::sleep(stagger) => {}
+            }
+        }
         // Startup reconciles already-requested effects even with the periodic schedule off.
         tokio::select! { biased; _ = stop.cancelled() => return Ok(()), result = self.crew_merge_watch_tick() => result? }
         let Some(every) = self.config.crew_merge_watch_interval else {
