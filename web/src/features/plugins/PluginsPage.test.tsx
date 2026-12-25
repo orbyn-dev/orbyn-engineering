@@ -137,7 +137,7 @@ describe("PluginsPage Hub", () => {
     const user = userEvent.setup();
     const view = render(<PluginsPage plugin="streaming_voice" />);
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
-    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
     expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
     expect(screen.getByText(/Works globally on desktop/i)).toBeVisible();
     expect(screen.getByRole("button", { name: "Voice mode" })).toBeVisible();

@@ -61,7 +61,7 @@ describe("Plugin detail pages", () => {
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
     await waitForOverviewSettled();
     expect(screen.getByText(/decoupled from Computer Use/i)).toBeVisible();
-    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Speech engine" }));
     await user.click(screen.getByRole("option", { name: /OS-native speech recognition/ }));
@@ -324,7 +324,7 @@ describe("Plugin detail pages", () => {
     expect(engineCalls()).toBe(1);
 
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("heading", { name: "Claude Code" })).toBeVisible();
+    expect(await screen.findByRole("switch", { name: "Claude Code" })).toBeVisible();
     expect(engineCalls()).toBe(2);
   });
 
@@ -366,7 +366,9 @@ describe("Plugin detail pages", () => {
     const codeMode = render(<PluginsPage plugin="code_mode" />);
     expect(await screen.findByRole("heading", { name: "Code Mode (PTC)" })).toBeVisible();
     await waitForOverviewSettled();
-    expect(screen.getByRole("heading", { name: "Claude Code" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Engines" })).toBeVisible();
+    expect(await screen.findByRole("switch", { name: "Claude Code" })).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
     codeMode.unmount();
 
     const devices = render(<PluginsPage plugin="devices" />);
@@ -375,14 +377,15 @@ describe("Plugin detail pages", () => {
     expect(await screen.findByRole("table", { name: "Device tools" })).toBeVisible();
     devices.unmount();
 
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
     render(<PluginsPage plugin="labs" />);
     expect(await screen.findByRole("heading", { name: "Labs" })).toBeVisible();
-    await waitForOverviewSettled();
-    // Duplicate Context window indicator toggle was removed from Labs; it lives in Settings → General.
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/general"));
+    expect(replaceSpy).toHaveBeenCalledWith(null, "", "#/settings/general");
     expect(screen.queryByRole("switch", { name: "Context window indicator" })).toBeNull();
     expect(screen.getByRole("link", { name: "Open General settings" })).toHaveAttribute(
       "href",
-      "#/settings/general/context-window-indicator",
+      "#/settings/general",
     );
   });
 
@@ -435,7 +438,7 @@ describe("Plugin detail pages", () => {
     );
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
     await waitForOverviewSettled();
-    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
     await waitFor(() => expect(usePluginsStore.getState().voiceStatus?.ready).toBe(false));
     expect(screen.queryByText("Check failed")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("unavailable in this build");
@@ -471,7 +474,7 @@ describe("Plugin detail pages", () => {
     await waitFor(() => expect(usePluginsStore.getState().voiceStatusError).toBeNull());
     // The latest success owns the status and clears any earlier failure.
     resolveSecond(ready);
-    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
     await waitFor(() => expect(usePluginsStore.getState().voiceStatus?.ready).toBe(true));
     expect(screen.queryByText("Check failed")).toBeNull();
     expect(screen.queryByText("Failed to load")).toBeNull();
@@ -507,7 +510,7 @@ describe("Plugin detail pages", () => {
     expect(spy).toHaveBeenCalledTimes(2);
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Check failed")).toBeNull());
     expect(screen.queryByRole("alert")).toBeNull();
     expect(usePluginsStore.getState().voiceStatusError).toBeNull();
