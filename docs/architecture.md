@@ -1260,7 +1260,10 @@ ran a `SessionStart` hook before any input, and it starts the person's MCP serve
 same way, so a process that is never adopted runs them for nothing. That is why it
 is off unless asked for. The next run on that
 thread adopts it only when it is the run right after the one that started it, the
-process is still alive, and every launch input gives the same key, which also names
+process is still alive, and every launch input gives the same key. The idle process receives
+only the ordinary workspace context. The next turn resolves its own instructions and other
+dynamic inputs before comparing the entire context. A changed branch, handoff or attachment
+therefore requires a fresh process. The key also names
 the CLI's path, size and modified time and the `prefer_saved_login` state. Anything
 else ends it unused and launches as usual. Its MCP token carries the thread's write scope
 but no run until a run adopts it, and is revoked whenever the process goes unadopted:
