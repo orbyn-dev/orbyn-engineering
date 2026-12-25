@@ -9,20 +9,15 @@ use std::sync::{Arc, OnceLock};
 use orbyn_contracts as wire;
 use serde_json::{Value, json};
 
-use crate::crew::capacity::{CapacitySettings, PausedKind, Priority, Sampling};
-use crate::crew::fixtures::merge_record;
+use super::listeners::{NOW, capacity, good, project, task_of, threads, waiting_merges};
+use super::review::{outside, run_of, until_run};
+use crate::crew::capacity::{PausedKind, Priority};
 use crate::crew::tests::forge::merge_queue::{gitq, main_branch};
 use crate::crew::tests::review::support::commit_all;
 use crate::crew::tests::support::harness::{Script, Turn, World, brief, report, world};
 use crate::crew::{Mode, ModeScope};
 use crate::error::CoreError;
 use crate::testing::run_git;
-
-const NOW: i64 = 1_800_000_000;
-
-fn project(w: &World) -> String {
-    w.core.store.thread(&w.lead).unwrap().project_id
-}
 
 /// A stored crew, on or off. `trigger` is the wire shape of its trigger.
 async fn crew_with(
@@ -58,48 +53,8 @@ async fn crew(w: &World) -> String {
     .await
 }
 
-/// A worker that changes a file it may change and says so, as a real engine does.
-fn good() -> Script {
-    Arc::new(|n, root| {
-        std::fs::write(root.join(format!("src/fix-{n}.txt")), "fixed\n").unwrap();
-        Turn::Say(report("done"))
-    })
-}
-
-/// The task a run started: the one task of its lead thread. The count names the row, so no read takes it by position.
-fn task_of(w: &World, run: &wire::BackgroundRun) -> String {
-    let mut tasks = w.core.store.crew_tasks_in_crew(&run.id).unwrap();
-    assert_eq!(tasks.len(), 1, "one task per run");
-    tasks.pop().expect("the run's one task").0.id
-}
-
-/// The crew's one run: each test starts that crew's run once before reading it, so the count says the row is the one
-/// the test means and the read's position never picks another.
-fn run_of(w: &World, crew: &str) -> wire::BackgroundRun {
-    let page = crate::crew::Page::new(None, None).unwrap();
-    let mut runs = w.core.background_runs(crew, page).unwrap().runs;
-    assert_eq!(runs.len(), 1, "the crew has one run: {runs:?}");
-    runs.pop().expect("the crew's run")
-}
-
-fn threads(w: &World) -> i64 {
-    w.core
-        .store
-        .reader()
-        .query_row("SELECT COUNT(*) FROM threads", [], |row| row.get(0))
-        .unwrap()
-}
-
 fn mode_rows(w: &World) -> usize {
     w.core.store.crew_autopilot_modes_all(100).unwrap().len()
-}
-
-async fn until_run(w: &World, crew: &str, state: wire::BackgroundRunState) -> wire::BackgroundRun {
-    w.until("the run reaches its state", |w| {
-        run_of(w, crew).state == state
-    })
-    .await;
-    run_of(w, crew)
 }
 
 #[tokio::test]
@@ -293,37 +248,6 @@ async fn a_second_run_of_the_same_crew_waits_for_the_first() {
     assert_eq!(threads(&w), before);
 }
 
-async fn waiting_merges(w: &World, n: usize) {
-    for i in 0..n {
-        let (answer, error) = w
-            .start(
-                brief(json!({ "files": [{ "path": format!("src/w{i}/**"), "mode": "write" }], "outcome": format!("Task {i}.") })),
-                crate::crew::tests::support::harness::key(),
-            )
-            .await;
-        assert!(!error, "{answer}");
-        let task = answer["task"].as_str().unwrap();
-        let mut merge = merge_record(task, "/repo", "main", "x");
-        merge.risk = "medium".into();
-        merge.crew_id = w.task(task).crew_id;
-        w.core.store.add_crew_merge(&merge).unwrap();
-    }
-}
-
-fn capacity(w: &World, limit: u32, pause: bool) {
-    w.core
-        .store
-        .set_crew_capacity_settings(
-            &project(w),
-            CapacitySettings {
-                limit,
-                sampling: Sampling::Off,
-                pause_enabled: pause,
-            },
-        )
-        .unwrap();
-}
-
 #[tokio::test]
 async fn review_capacity_pauses_a_background_start_and_leaves_nothing_behind() {
     let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
@@ -409,15 +333,6 @@ async fn pausing_is_off_until_a_person_turns_it_on() {
         .await
         .unwrap();
     assert_eq!(run.state, wire::BackgroundRunState::Running);
-}
-
-/// A worker that never reaches the files it may change, so verification fails each turn.
-fn outside() -> Script {
-    // The same file every turn, so the failure repeats exactly and the loop guard sees it.
-    Arc::new(|_, root| {
-        std::fs::write(root.join("outside.txt"), "no\n").unwrap();
-        Turn::Say(report("done"))
-    })
 }
 
 #[tokio::test]
