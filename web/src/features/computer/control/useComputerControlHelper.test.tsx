@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listenBridgeEvent } from "../../../api/bridge";
 import { api } from "../../../api/client";
 import { resetPluginsStore } from "../../plugins";
+import { installMockTauri } from "../tests/test-support";
 import { ComputerControlBar } from "./ComputerControlBar";
 import {
   DOUBLE_ESC_WINDOW_MS,
@@ -10,26 +11,6 @@ import {
   setComputerSafetyHelperOwned,
 } from "./computerSafety";
 import { resetComputerControlStore, useComputerControlStore } from "./useComputerControl";
-
-function installMockTauri() {
-  const invokeCalls: Array<{ command: string; args?: Record<string, unknown> }> = [];
-  (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
-    transformCallback: () => 1,
-    unregisterCallback: () => undefined,
-    invoke: async (command: string, args?: Record<string, unknown>) => {
-      if (command === "plugin:event|listen") return 10;
-      if (command === "plugin:event|unlisten") return undefined;
-      invokeCalls.push({ command, args });
-      return { ok: true };
-    },
-  };
-  return {
-    invokeCalls,
-    cleanup: () => {
-      delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-    },
-  };
-}
 
 describe("useComputerControl cold-launch helper safety bootstrap", () => {
   beforeEach(() => {
