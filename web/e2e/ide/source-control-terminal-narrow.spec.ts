@@ -147,7 +147,9 @@ test.describe("IDE Source Control, Terminal chrome, Plain-browser auth honesty, 
     page,
   }) => {
     const health = attachPageHealth(page);
+    const themes = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/environment/events");
     await bootMockApp(page, { to: "/?mock=1#/threads/t-done", theme: "dark" });
+    expect((await themes).headers()["content-type"]).toContain("text/event-stream");
     await enterAppCodeWorkspace(page);
 
     const code = codeRegion(page);
