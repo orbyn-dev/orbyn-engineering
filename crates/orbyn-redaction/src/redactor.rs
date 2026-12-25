@@ -178,7 +178,14 @@ impl Redactor {
         touch: &mut Option<usize>,
     ) {
         let hay = &text[..end];
-        let mut keep = |index: usize, from: usize, to: usize| {
+        let mark_touch = |touch: &mut Option<usize>, from: usize| {
+            *touch = Some(touch.map_or(from, |at| at.min(from)));
+        };
+        let keep = |found: &mut Vec<Span>,
+                    touch: &mut Option<usize>,
+                    index: usize,
+                    from: usize,
+                    to: usize| {
             if to > from {
                 found.push(Span {
                     start: from,
@@ -186,7 +193,7 @@ impl Redactor {
                     detector: index,
                 });
                 if more && to == end {
-                    *touch = Some(touch.map_or(from, |at| at.min(from)));
+                    mark_touch(touch, from);
                 }
             }
         };
@@ -198,9 +205,14 @@ impl Redactor {
             for values in assignments().captures_iter(&hay[line..]) {
                 let Some(value) = values.get(1) else { continue };
                 let base = line + value.start();
+                if more && base + value.len() == end {
+                    let assign_start = line + values.get(0).map_or(0, |m| m.start());
+                    mark_touch(touch, assign_start);
+                    continue;
+                }
                 for index in self.prefilter.values(value.as_str()) {
                     for hit in self.detectors[index].regex.find_iter(value.as_str()) {
-                        keep(index, base + hit.start(), base + hit.end());
+                        keep(found, touch, index, base + hit.start(), base + hit.end());
                     }
                 }
             }
@@ -213,7 +225,20 @@ impl Redactor {
                 let Some(hit) = self.detectors[index].regex.find_at(hay, at) else {
                     break;
                 };
-                keep(index, hit.start(), hit.end());
+                if more && hit.end() == end {
+                    match self.detectors[index].regex.find_at(text, hit.start()) {
+                        Some(real) if real.start() == hit.start() => {
+                            keep(found, touch, index, hit.start(), hit.end());
+                        }
+                        Some(real) if real.start() <= hay.len() => {
+                            at = real.start();
+                            continue;
+                        }
+                        _ => break,
+                    }
+                } else {
+                    keep(found, touch, index, hit.start(), hit.end());
+                }
                 at = if hit.end() > hit.start() {
                     hit.end()
                 } else {
@@ -389,4 +414,63 @@ pub fn count_hidden_in_value(value: &Value, person: &Redactor) -> u32 {
         total
     };
     u32::try_from(final_total).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod anchor_chunk_tests {
+    use super::*;
+    use orbyn_contracts::PatternScope;
+
+    #[test]
+    fn end_of_text_anchors_do_not_falsely_match_at_chunk_boundary() {
+        let mut text = "a".repeat(custom::MAX_APPLY_BYTES - "secret".len());
+        text.push_str("secret");
+        text.push_str("trailing");
+
+        for pat in [r"secret$", r"secret\z", r"secret.{0,3}\z"] {
+            let redactor = Redactor::only(vec![Custom {
+                name: "anchored",
+                regex: Regex::new(pat).unwrap(),
+                applies_to: PatternScope::Anywhere,
+            }]);
+            assert!(
+                redactor.spans(&text).is_empty(),
+                "pattern {pat} must not match at intermediate chunk boundary"
+            );
+        }
+
+        let mut ws_text = "a".repeat(custom::MAX_APPLY_BYTES - "secret ".len());
+        ws_text.push_str("secret ");
+        ws_text.push_str("\n   trailing");
+        let ws_redactor = Redactor::only(vec![Custom {
+            name: "ws-anchored",
+            regex: Regex::new(r"secret\s*$").unwrap(),
+            applies_to: PatternScope::Anywhere,
+        }]);
+        assert!(
+            ws_redactor.spans(&ws_text).is_empty(),
+            "pattern secret\\s*$ must not match across synthetic chunk EOF"
+        );
+
+        let mut quant_text = "a".repeat(custom::MAX_APPLY_BYTES - "secret".len());
+        quant_text.push_str("secret");
+        quant_text.push_str("xyz1234");
+        let quant_redactor = Redactor::only(vec![Custom {
+            name: "quant-anchored",
+            regex: Regex::new(r"secret[a-z]*$").unwrap(),
+            applies_to: PatternScope::Anywhere,
+        }]);
+        assert!(
+            quant_redactor.spans(&quant_text).is_empty(),
+            "pattern secret[a-z]*$ must not match at intermediate chunk boundary"
+        );
+
+        // Real end-of-text match after the chunk boundary still matches.
+        let end_redactor = Redactor::only(vec![Custom {
+            name: "end",
+            regex: Regex::new(r"trailing$").unwrap(),
+            applies_to: PatternScope::Anywhere,
+        }]);
+        assert_eq!(end_redactor.spans(&text).len(), 1);
+    }
 }
