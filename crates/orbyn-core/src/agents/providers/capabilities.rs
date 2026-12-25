@@ -11,8 +11,8 @@
 //! Codex; compatibility warnings can therefore differ from this adapter baseline.
 
 use orbyn_contracts::{
-    BillingMode, EngineControlMatrix, EngineControlMatrixEntry, EngineStatus, EngineTier,
-    ModelOptionValue, ReadbackSupport, ReasoningControl, ReasoningControlKind,
+    BillingMode, EngineControlMatrix, EngineControlMatrixEntry, EngineStatus, ModelOptionValue,
+    ReadbackSupport, ReasoningControl, ReasoningControlKind,
 };
 
 use crate::agents::engines::known::KNOWN_ENGINES;
@@ -190,7 +190,7 @@ fn unknown(engine: &str) -> EngineControlMatrixEntry {
 }
 
 /// The truthful declaration for one engine family. Unknown families claim nothing.
-pub fn declaration(engine: &str, _tier: Option<EngineTier>) -> EngineControlMatrixEntry {
+pub fn declaration(engine: &str) -> EngineControlMatrixEntry {
     match engine {
         "codex" => entry(
             engine,
@@ -390,7 +390,7 @@ fn catalog_row(
     {
         return adapter.capabilities(status);
     }
-    declaration(id, None)
+    declaration(id)
 }
 
 /// The capability matrix for the live registry plus every known engine. A known engine is
@@ -420,7 +420,7 @@ pub fn capability_matrix_with_registry(
         let row = if let Some(adapter) = registry.resolve(family) {
             adapter.capabilities(status)
         } else {
-            let mut row = declaration(family, Some(status.tier));
+            let mut row = declaration(family);
             row.engine = status.id.clone();
             row
         };
