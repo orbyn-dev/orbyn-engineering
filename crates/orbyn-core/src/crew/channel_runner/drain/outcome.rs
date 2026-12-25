@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AgUiEvent, BotSessionState, ChiefCommsMode, CrewBotConfig, CrewBotRole, DelegationOrigin,
-    ProjectCrewProfile,
+    AgUiEvent, BotDrainSnapshot, BotSessionState, ChiefCommsMode, CrewBotConfig, CrewBotRole,
+    DelegationOrigin, ProjectCrewProfile,
 };
 use serde_json::json;
 
@@ -11,6 +11,21 @@ use crate::app::Core;
 use crate::crew::channel_wake::BotWakeOutcome;
 use crate::crew::guard::redact;
 use crate::util::new_id;
+
+pub(super) struct FailedLaunch<'a> {
+    pub(super) thread_id: &'a str,
+    pub(super) project_id: &'a str,
+    pub(super) bot_id: &'a str,
+    pub(super) bot_name: &'a str,
+    pub(super) role: CrewBotRole,
+    pub(super) task_id: &'a str,
+    pub(super) outcome_target: &'a str,
+    pub(super) worktree_path: Option<&'a str>,
+    pub(super) batch_run_id: Option<&'a str>,
+    pub(super) snap: Option<&'a BotDrainSnapshot>,
+    pub(super) scrubbed: String,
+    pub(super) sync_plan_step_failed: bool,
+}
 
 impl Core {
     /// Resolves which thread receives a settled bot's outcome event/message and auto-wake note:
@@ -111,8 +126,7 @@ impl Core {
             reg.task_target_repo.remove(task_id);
             reg.helper_caller_by_task.remove(task_id)
         };
-        let mut should_rekick = false;
-        if let Ok(snap) = self
+        let snap = self
             .crew
             .bot_drain
             .abort_acquiring(thread_id, bot_id)
@@ -121,56 +135,86 @@ impl Core {
                     .bot_drain
                     .settle_interrupted_turn(thread_id, bot_id, true)
             })
-        {
-            should_rekick = snap.state == BotSessionState::Queued
-                || !self
-                    .crew
-                    .bot_drain
-                    .queued_sessions_for_project(project_id)
-                    .is_empty();
-            self.crew.channels.sync_bot_finished(
-                thread_id,
-                bot_id,
-                &snap,
-                "Failed".to_owned(),
-                None,
-                Some(scrubbed.clone()),
-            );
-        }
-        self.crew.channels.mark_task_failed(thread_id, task_id);
-        self.sync_session_plan_step_status(thread_id, task_id, bot_id, "failed", None, false);
+            .ok();
         let outcome_target = caller_thread_id.as_deref().unwrap_or(thread_id);
         let bot_name = bot_cfg.map_or(bot_id, |b| b.name.as_str());
         let role = bot_cfg.map_or(CrewBotRole::Custom, |b| b.role);
-        self.post_bot_outcome_to_parent(
-            outcome_target,
+        self.settle_failed_launch(FailedLaunch {
+            thread_id,
+            project_id,
             bot_id,
             bot_name,
             role,
             task_id,
+            outcome_target,
+            worktree_path: None,
+            batch_run_id: caller_run_id.as_deref(),
+            snap: snap.as_ref(),
+            scrubbed,
+            sync_plan_step_failed: true,
+        });
+    }
+
+    pub(super) fn settle_failed_launch(self: &Arc<Self>, failed: FailedLaunch<'_>) {
+        let mut should_rekick = false;
+        if let Some(snap) = failed.snap {
+            should_rekick = snap.state == BotSessionState::Queued
+                || !self
+                    .crew
+                    .bot_drain
+                    .queued_sessions_for_project(failed.project_id)
+                    .is_empty();
+            self.crew.channels.sync_bot_finished(
+                failed.thread_id,
+                failed.bot_id,
+                snap,
+                "Failed".to_owned(),
+                None,
+                Some(failed.scrubbed.clone()),
+            );
+        }
+        self.crew
+            .channels
+            .mark_task_failed(failed.thread_id, failed.task_id);
+        if failed.sync_plan_step_failed {
+            self.sync_session_plan_step_status(
+                failed.thread_id,
+                failed.task_id,
+                failed.bot_id,
+                "failed",
+                None,
+                false,
+            );
+        }
+        self.post_bot_outcome_to_parent(
+            failed.outcome_target,
+            failed.bot_id,
+            failed.bot_name,
+            failed.role,
+            failed.task_id,
             None,
-            None,
+            failed.worktree_path,
             "Failed",
             None,
-            Some(&scrubbed),
+            Some(&failed.scrubbed),
             None,
-            caller_run_id.as_deref(),
+            failed.batch_run_id,
         );
         self.record_cos_wake_outcome(
-            outcome_target,
-            project_id,
+            failed.outcome_target,
+            failed.project_id,
             BotWakeOutcome {
                 review_notice: None,
-                bot_id: bot_id.to_owned(),
-                bot_name: bot_name.to_owned(),
-                task_id: task_id.to_owned(),
+                bot_id: failed.bot_id.to_owned(),
+                bot_name: failed.bot_name.to_owned(),
+                task_id: failed.task_id.to_owned(),
                 status: "Failed".to_owned(),
                 summary: None,
-                error: Some(scrubbed),
+                error: Some(failed.scrubbed),
             },
         );
         if should_rekick {
-            self.kick_channel_drain(project_id.to_owned());
+            self.kick_channel_drain(failed.project_id.to_owned());
         }
     }
 
