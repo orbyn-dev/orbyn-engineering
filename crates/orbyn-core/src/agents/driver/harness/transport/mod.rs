@@ -17,6 +17,9 @@ use reqwest::RequestBuilder;
 
 pub use anthropic_messages::AnthropicMessagesTransport;
 pub use openai_chat::{OpenAiChatTransport, TransportError};
+pub(in crate::agents::driver::harness) use openai_chat::{
+    extract_error_message, read_bounded_body_bytes, send_chunks,
+};
 
 /// Applies validated, non-forbidden custom headers onto an outbound provider request,
 /// defensively skipping any forbidden auth/host/framing or malformed header.
