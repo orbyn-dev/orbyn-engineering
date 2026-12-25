@@ -209,7 +209,7 @@
 .main-view {
   display: contents;
 }
-.main:focus {
+.main:focus:not(:focus-visible) {
   outline: none;
 }
 

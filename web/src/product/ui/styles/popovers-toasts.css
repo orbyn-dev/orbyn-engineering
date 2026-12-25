@@ -57,7 +57,10 @@
 .popup-menu button:focus-visible {
   background: var(--color-selected);
   color: var(--color-text);
-  outline: none;
+}
+.popup-menu button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
 }
 .popup-menu button[data-destructive] {
   color: var(--color-danger);
