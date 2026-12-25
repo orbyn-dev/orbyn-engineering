@@ -344,12 +344,16 @@ html.window-translucent .shell[data-ide-integrated="true"]:not([data-settings="t
 .archive-history {
   box-sizing: border-box;
   overflow: auto;
-  width: min(100%, 840px);
-  margin-inline: auto;
-  padding: calc(var(--titlebar-h) + 12px) clamp(16px, 4vw, 40px) 40px;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: 16px 32px 32px;
+}
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) .archive-history {
+  padding-top: calc(var(--titlebar-h) + 12px);
 }
 .shell[data-layout="phone"] .archive-history {
-  padding-top: 20px;
+  padding: 16px 16px 32px;
 }
 .archive-history-head {
   display: flex;

@@ -2,12 +2,6 @@
    Tokens come from the app's themes; the layout is rebuilt inside the existing Settings shell so Light, Dark and Dim all follow the
    shared colour roles. */
 
-/* The provider workspace and its in-place subviews (+ Add provider, ACP registry) share one stable width so opening them never jumps column width. */
-.settings-main:has(.providers-view),
-.settings-main:has(.provider-workspace) {
-  --settings-column: 1120px;
-}
-
 .provider-workspace {
   container-type: inline-size;
   min-width: 0;
