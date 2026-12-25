@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::connection::{BackgroundEventSink, ClosedReason, Connection};
+use super::connection::{BackgroundEventSink, ClosedReason, Connection, RequestError};
 use super::frames::{ErrorKind, HostSdk};
 use super::process::{ConnectError, HostSpec, Transport, handshake};
 use super::state::{CrashInfo, HostState, Ledger, Restart, Timings};
@@ -172,18 +172,18 @@ impl Pool {
     }
 
     /// Stops an open background task belonging to `thread_id` on this pool's live connection.
-    pub async fn stop_background_task(&self, thread_id: &str, task_id: &str) -> bool {
-        let connection = {
-            let inner = self.inner.lock().await;
-            inner.current.clone()
-        };
+    pub async fn stop_background_task(
+        &self,
+        thread_id: &str,
+        task_id: &str,
+    ) -> Result<bool, RequestError> {
+        let connection = self.inner.lock().await.current.clone();
         let Some(connection) = connection.filter(|conn| !conn.is_closed()) else {
-            return false;
+            return Ok(false);
         };
         connection
             .stop_background_task_for_thread(thread_id, task_id)
             .await
-            .unwrap_or(false)
     }
 
     pub fn state(&self) -> HostState {

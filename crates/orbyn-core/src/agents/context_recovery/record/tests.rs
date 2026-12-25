@@ -220,3 +220,64 @@ fn generation_key_includes_engine_and_escapes_components() {
         "session:eng%3A1:a%3Ab%25c"
     );
 }
+
+#[test]
+fn observe_start_propagates_store_error_and_recovery_checks_fail_closed() {
+    use crate::agents::context_recovery::{host_attempt_spent, retry_used, run_recovery_facts};
+    use crate::store::{NewProject, NewThread, Store};
+    use crate::testing::TempDir;
+
+    let dir = TempDir::new();
+    let db_path = dir.path().join("s.sqlite3");
+    let store = Store::open(&db_path, "test").unwrap();
+    let project = store
+        .add_project(NewProject {
+            path: dir.path().to_str().unwrap(),
+            name: "p",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let thread = store
+        .create_thread(NewThread {
+            project_id: project.id,
+            title: "t".into(),
+            engine: "claude".into(),
+            model: None,
+            cwd: dir.path().to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+
+    // Dropping the `thread_events` table causes store event-window reads to fail: recovery facts
+    // must fail closed (`acted = true`) and spent-attempt/retry checks must fail closed (`true`).
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch("DROP TABLE thread_events").unwrap();
+
+    assert!(
+        run_recovery_facts(&store, &thread.id, "run-1").acted,
+        "run_recovery_facts must fail closed as acted on DB read failure"
+    );
+    assert!(
+        host_attempt_spent(&store, &thread.id, "session:claude:s1"),
+        "host_attempt_spent must fail closed on DB read failure"
+    );
+    assert!(
+        retry_used(&store, &thread.id, "session:claude:s1"),
+        "retry_used must fail closed on DB read failure"
+    );
+
+    // Dropping `threads` makes store.engine_session fail: observe_start must propagate Err.
+    conn.execute_batch("DROP TABLE threads").unwrap();
+    let err = observe_start(&store, &thread, "run-1", &route())
+        .expect_err("observe_start must propagate engine_session store failure");
+    assert!(
+        matches!(err, crate::error::CoreError::Store(_)),
+        "expected store error, got {err:?}"
+    );
+}

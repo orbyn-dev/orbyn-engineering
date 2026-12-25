@@ -12,7 +12,7 @@ use orbyn_contracts::{AgUiEvent, ModelInfo, ThreadEvent, ThreadUsage};
 
 use crate::store::Store;
 
-use super::reconcile::store_records;
+use super::reconcile::try_store_records;
 use super::record::RecoveryCode;
 use super::route::{CompactionOwner, CompactionRoute};
 
@@ -356,7 +356,13 @@ pub(crate) fn run_recovery_facts(store: &Store, thread_id: &str, run_id: &str) -
         let page = match store.run_events_after(thread_id, run_id, after, PAGE) {
             Ok(page) => page,
             Err(error) => {
-                tracing::debug!(%error, thread = %thread_id, "could not read the run's event window");
+                tracing::warn!(
+                    %error,
+                    thread = %thread_id,
+                    run = %run_id,
+                    "could not read the run's event window; failing closed as acted"
+                );
+                facts.acted = true;
                 return facts;
             }
         };
@@ -401,10 +407,22 @@ fn generation_has_code(
     predicate: impl Fn(RecoveryCode) -> bool,
 ) -> bool {
     // Recovery records are sparse custom events, read filtered and paged so an attempt or retry
-    // beyond the first 5,000 thread events still counts in its generation.
-    store_records(store, thread_id)
-        .into_iter()
-        .any(|record| record.generation == generation && predicate(record.code))
+    // beyond the first 5,000 thread events still counts in its generation. On store read error,
+    // fail closed (treat as spent) so recovery never retries blindly.
+    match try_store_records(store, thread_id) {
+        Ok(records) => records
+            .into_iter()
+            .any(|record| record.generation == generation && predicate(record.code)),
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                thread = %thread_id,
+                generation,
+                "could not read recovery records; failing closed"
+            );
+            true
+        }
+    }
 }
 
 /// In-memory record of one host-triggered compact run. The durable attempt marker is the
