@@ -11,7 +11,9 @@ import { useUi } from "../../../product/state/ui";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
+import { BackgroundTab } from "../autopilot/approvals/Background";
 import { useBackground } from "../autopilot/approvals/useBackground";
+import { useWatchFocus } from "../autopilot/approvals/watchFocus";
 import { BotFace, useBotSessionFocus, type BotReaction } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
@@ -77,7 +79,7 @@ export interface CrewActivityTabProps {
   bgError?: ApiFailure | null;
   activityData?: CrewActivityData;
   onRetryBackground?: () => void;
-  initialFilter?: ActivityFilter;
+  initialFilter?: ActivityFilter | "watches";
   initialTaskId?: string;
   /** Test/preview override: rows already built from proofSummary; omit to use the bounded project reads. */
   proofRows?: readonly ProofRow[];
@@ -93,13 +95,15 @@ function readHashTaskId(): string | null {
   return trimmed || null;
 }
 
-function buildActivityHash(nextFilter: ActivityFilter, taskId: string | null): string {
+type ActivityViewFilter = ActivityFilter | "watches";
+
+function buildActivityHash(nextFilter: ActivityViewFilter, taskId: string | null): string {
   const old = new URLSearchParams(window.location.hash.split("?")[1]);
   const repo = old.get("project") ?? old.get("repo") ?? undefined;
   const goal = old.get("goal")?.trim() || undefined;
   return routeHref({
     name: "crew", tab: "activity", repo, goal, task: taskId ?? undefined,
-    filter: nextFilter === "reviewer" ? "reviewer" : undefined,
+    filter: nextFilter === "reviewer" || nextFilter === "watches" ? nextFilter : undefined,
   });
 }
 
@@ -253,13 +257,14 @@ function CrewActivityContent({
   onInternalBgError(err: ApiFailure | null): void;
 }): JSX.Element {
   const route = useRoute();
+  const hasWatchFocus = useWatchFocus((state) => state.id !== null || state.project !== null);
   // An omitted filter on Activity explicitly means All. The legacy entry hint may
   // still say Reviewer after a local filter change replaces the current hash.
-  const routeFilter: ActivityFilter = route.name === "crew" && route.tab === "activity"
+  const routeFilter: ActivityViewFilter = route.name === "crew" && route.tab === "activity"
     ? route.filter ?? "all"
     : initialFilter ?? "all";
   const remote = useConnection((state) => state.remote);
-  const [filter, setFilter] = useState(routeFilter);
+  const [filter, setFilter] = useState<ActivityViewFilter>(() => (hasWatchFocus ? "watches" : routeFilter));
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() => initialTaskId ?? readHashTaskId());
   const [drawerTrigger, setDrawerTrigger] = useState<HTMLElement | null>(null);
   const [recordDestination, setRecordDestination] = useState<{ projectId: string; destination: RecordDestinationId } | null>(null);
@@ -303,6 +308,12 @@ function CrewActivityContent({
   useEffect(() => {
     setFilter(routeFilter);
   }, [routeFilter]);
+
+  useEffect(() => {
+    if (!hasWatchFocus) return;
+    setFilter("watches");
+    window.history.replaceState(window.history.state, "", buildActivityHash("watches", selectedTaskId));
+  }, [hasWatchFocus, selectedTaskId]);
 
   useEffect(() => {
     if (initialTaskId !== undefined) setSelectedTaskId(initialTaskId || null);
@@ -374,7 +385,7 @@ function CrewActivityContent({
   };
   const setupHref = routeHref({ name: "crew", tab: "setup", ...(project ? { repo: project.id } : {}) });
 
-  const pickFilter = (next: ActivityFilter) => {
+  const pickFilter = (next: ActivityViewFilter) => {
     setFilter(next);
     window.history.replaceState(window.history.state, "", buildActivityHash(next, selectedTaskId));
   };
@@ -424,7 +435,11 @@ function CrewActivityContent({
       <div className="ch-filter-bar" role="group" aria-label="Filter activity">
         <button ref={allFilter} type="button" className="ch-filter-pill" aria-pressed={filter === "all"} onClick={() => pickFilter("all")}>All</button>
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
+        <button type="button" className="ch-filter-pill" aria-pressed={filter === "watches"} onClick={() => pickFilter("watches")}>Watches</button>
       </div>
+
+      {filter === "watches" ? <BackgroundTab /> : null}
+      {filter === "watches" ? null : <>
 
       {project?.trusted && filter === "all" && !remote && (
         <ActivityRecords key={`activity-${project.id}`} projectId={project.id} onOpenDestination={openRecord} onOpenerReady={restoreOpener} />
@@ -562,6 +577,7 @@ function CrewActivityContent({
         onClose={closeTaskDetail}
         onReload={refreshTasks}
       />
+      </>}
     </div>
   );
 }
