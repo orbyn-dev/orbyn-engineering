@@ -167,7 +167,7 @@
     "crates/orbyn-host/src/confine/read_only_tests.rs": 956,
     "crates/orbyn-scm/src/forge/azure/tests.rs": 734,
     "crates/orbyn-scm/src/forge/crew/mod.rs": 641,
-    "crates/orbyn-scm/src/forge/details.rs": 669,
+    "crates/orbyn-scm/src/forge/details.rs": 668,
     "crates/orbyn-scm/src/forge/forgejo/tests.rs": 609,
     "crates/orbyn-scm/src/forge/lifecycle/tests.rs": 613,
     "crates/orbyn-scm/src/forge/pulls.rs": 655,

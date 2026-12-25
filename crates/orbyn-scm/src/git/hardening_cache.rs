@@ -14,7 +14,6 @@ const MAX_CFG: u64 = 64 * 1024;
 type BytesOpt = Option<Vec<u8>>;
 type OverrideMap = HashMap<(PathBuf, PathBuf), (Vec<BytesOpt>, Vec<String>)>;
 
-#[cfg_attr(not(test), allow(dead_code))]
 const HIT: u8 = 0;
 const MISS: u8 = 1;
 const BYPASS: u8 = 2;
