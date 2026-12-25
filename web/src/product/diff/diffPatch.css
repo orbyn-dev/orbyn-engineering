@@ -1,0 +1,173 @@
+/* Shared diff patch surface, gutter, split grid, find highlights, and syntax highlights. */
+.d2 {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+}
+.d2:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--color-text);
+}
+.hh2 {
+  padding: 6px 12px 4px;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-variant-ligatures: none;
+}
+.d2 .l {
+  position: relative;
+  display: grid;
+  grid-template-columns: 44px 14px minmax(0, 1fr);
+  padding-right: 10px;
+  color: var(--color-textSoft);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  font-variant-ligatures: none;
+  line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.d2[data-wrap="off"] .l {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.d2[data-wrap="off"] {
+  overflow-x: auto;
+}
+.d2[data-wrap="off"] .l code {
+  min-width: max-content;
+}
+.d2 .l i {
+  padding-right: 8px;
+  color: var(--color-muted);
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+.d2 .l b {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+.d2 .l code {
+  color: inherit;
+  font: inherit;
+}
+.d2 .l.add {
+  background: var(--color-greenSoft);
+  color: var(--color-text);
+}
+.d2 .l.add b {
+  color: var(--color-green);
+}
+.d2 .l.del {
+  background: var(--color-dangerSoft);
+  color: var(--color-text);
+}
+.d2 .l.del b {
+  color: var(--color-danger);
+}
+.d2 .l.lsel {
+  background: var(--color-selected);
+  box-shadow: inset 2px 0 var(--color-text);
+}
+.d2 .l.del.lsel {
+  color: color-mix(in srgb, var(--color-danger) 78%, var(--color-text));
+}
+.d2 .l.hov {
+  background: var(--color-selected);
+}
+.d2 .l.ghost-cell {
+  background: var(--color-rowHover);
+}
+/* The gutter number turns into a + under the pointer or the keyboard's line when review comments are active. */
+.gut {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+  cursor: pointer;
+}
+.gut .gn {
+  padding-right: 8px;
+}
+.gut .gp {
+  display: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin: 0 6px 0 auto;
+  border-radius: var(--radius-5);
+  background: var(--color-primary);
+  color: var(--color-onAccent);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 15px;
+}
+.l:hover .gut:not(.gut-jump) .gn,
+.l.hov .gut:not(.gut-jump) .gn,
+.gut:not(.gut-jump):focus-visible .gn {
+  display: none;
+}
+.l:hover .gut:not(.gut-jump) .gp,
+.l.hov .gut:not(.gut-jump) .gp,
+.gut:not(.gut-jump):focus-visible .gp {
+  display: grid;
+}
+.gut.gut-jump:hover .gn,
+.gut.gut-jump:focus-visible .gn {
+  color: var(--color-text);
+  text-decoration: underline;
+}
+.gut:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+@media (hover: none), (pointer: coarse) {
+  .gut .gn {
+    display: inline;
+    padding-right: 8px;
+  }
+  .gut .gp {
+    display: none;
+  }
+}
+.sp2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.sp2 > .l:first-child {
+  border-right: 1px solid var(--color-border);
+}
+.sp2 .l {
+  grid-template-columns: 44px 14px minmax(0, 1fr);
+}
+.fhit {
+  border-radius: 2px;
+  background: var(--color-selected);
+  box-shadow: 0 0 0 1px var(--color-muted);
+  color: inherit;
+}
+.fhit[aria-current] {
+  box-shadow: 0 0 0 1px var(--color-text);
+}
+
+/* CSS Custom Highlight API syntax tokens inside DiffPatch */
+::highlight(ide-diff-comment) { color: var(--code-comment); }
+::highlight(ide-diff-string) { color: var(--code-string); }
+::highlight(ide-diff-number) { color: var(--code-number); }
+::highlight(ide-diff-keyword) { color: var(--code-keyword); }
+::highlight(ide-diff-function) { color: var(--code-function); }
+::highlight(ide-diff-type) { color: var(--code-type); }

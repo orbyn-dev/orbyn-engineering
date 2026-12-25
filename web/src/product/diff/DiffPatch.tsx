@@ -1,3 +1,4 @@
+import "./diffPatch.css";
 import { ArrowUp, Copy, MessageSquare, SquarePen } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useWorkspace } from "../state/workspace";
