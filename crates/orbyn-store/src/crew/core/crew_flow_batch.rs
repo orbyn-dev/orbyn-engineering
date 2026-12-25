@@ -24,6 +24,7 @@ use crate::util::primitives::crew_lifecycle::Guard;
 
 /// Maximum bind parameters per `WHERE col IN (...)` SQLite batch query.
 pub const SQL_IN_CHUNK: usize = 500;
+pub(super) type DeliverySummary = (Option<String>, Option<String>, u32);
 
 #[cfg(any(test, feature = "test-support"))]
 fn batch_counts() -> std::sync::MutexGuard<'static, HashMap<usize, usize>> {
@@ -207,20 +208,18 @@ impl Store {
         task_ids: &[String],
         mut extract: impl FnMut(CrewObject) -> Option<T>,
     ) -> Result<BTreeMap<String, Vec<T>>> {
-        let raw = run_chunked_vec(
-            self,
-            task_ids,
-            |m| format!("SELECT task_id, body FROM {table} WHERE task_id IN ({m}) ORDER BY rowid"),
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )?;
+        let q = |m: &str| {
+            format!("SELECT task_id, body FROM {table} WHERE task_id IN ({m}) ORDER BY rowid")
+        };
+        let raw = run_chunked_vec(self, task_ids, q, |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
         let mut out = BTreeMap::new();
         for (tid, bodies) in raw {
-            let mut items = Vec::with_capacity(bodies.len());
-            for body in bodies {
-                if let Some(item) = extract(read_object(&body)?) {
-                    items.push(item);
-                }
-            }
+            let items: Vec<T> = bodies
+                .into_iter()
+                .filter_map(|b| read_object(&b).map(&mut extract).transpose())
+                .collect::<Result<_>>()?;
             if !items.is_empty() {
                 out.insert(tid, items);
             }
@@ -334,15 +333,11 @@ impl Store {
     }
 
     pub fn crew_tasks_by_ids(&self, task_ids: &[String]) -> Result<BTreeMap<String, CrewTask>> {
-        run_chunked_map(
-            self,
-            task_ids,
-            |m| format!("SELECT * FROM crew_tasks WHERE id IN ({m})"),
-            |r| {
-                let t = task_row(r)?;
-                Ok((t.id.clone(), t))
-            },
-        )
+        let q = |m: &str| format!("SELECT * FROM crew_tasks WHERE id IN ({m})");
+        run_chunked_map(self, task_ids, q, |r| {
+            let t = task_row(r)?;
+            Ok((t.id.clone(), t))
+        })
     }
 
     pub fn crew_merge_entries_by_tasks(
@@ -385,26 +380,20 @@ impl Store {
         &self,
         task_ids: &[String],
     ) -> Result<BTreeMap<String, MergeRecord>> {
-        run_chunked_map(
-            self,
-            task_ids,
-            |m| format!("SELECT * FROM crew_merges WHERE task_id IN ({m})"),
-            |r| {
-                let m = merge_row(r)?;
-                Ok((m.task_id.clone(), m))
-            },
-        )
+        let q = |m: &str| format!("SELECT * FROM crew_merges WHERE task_id IN ({m})");
+        run_chunked_map(self, task_ids, q, |r| {
+            let m = merge_row(r)?;
+            Ok((m.task_id.clone(), m))
+        })
     }
 
     pub fn existing_background_runs_by_ids(&self, ids: &[String]) -> Result<BTreeSet<String>> {
-        Ok(run_chunked_map(
-            self,
-            ids,
-            |m| format!("SELECT id FROM crew_background_runs WHERE id IN ({m})"),
-            |r| Ok((r.get::<_, String>(0)?, ())),
-        )?
-        .into_keys()
-        .collect())
+        let q = |m: &str| format!("SELECT id FROM crew_background_runs WHERE id IN ({m})");
+        Ok(
+            run_chunked_map(self, ids, q, |r| Ok((r.get::<_, String>(0)?, ())))?
+                .into_keys()
+                .collect(),
+        )
     }
 
     pub fn crew_review_controls_by_tasks(
@@ -550,5 +539,62 @@ impl Store {
                 },
             ))
         })
+    }
+
+    pub(super) fn crew_message_meta_by_rowids(
+        &self,
+        rowids: &[i64],
+    ) -> Result<BTreeMap<i64, (String, Option<String>)>> {
+        let mut out = BTreeMap::new();
+        let unique: Vec<i64> = rowids
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if unique.is_empty() {
+            return Ok(out);
+        }
+        let conn = self.reader();
+        for chunk in unique.chunks(SQL_IN_CHUNK) {
+            let m = vec!["?"; chunk.len()].join(",");
+            self.count_batch_query();
+            let mut stmt = conn.prepare(&format!("SELECT rowid, id, json_extract(body, '$.created_at') FROM crew_messages WHERE rowid IN ({m})"))?;
+            let mut rows = stmt.query(params_from_iter(chunk.iter().copied()))?;
+            while let Some(r) = rows.next()? {
+                out.insert(r.get(0)?, (r.get(1)?, r.get(2)?));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Returns `(mode, delivered_at, distinct_recipients)` per message id, mirroring SQLite `MAX(id)` delivery rules.
+    pub(super) fn crew_delivery_summaries(
+        &self,
+        msg_ids: &[String],
+    ) -> Result<BTreeMap<String, DeliverySummary>> {
+        type RowD = (String, String, String);
+        let q = |m: &str| {
+            format!(
+                "SELECT message_id, recipient, mode, at FROM crew_deliveries WHERE message_id IN ({m}) ORDER BY id ASC"
+            )
+        };
+        let by_msg: BTreeMap<String, Vec<RowD>> = run_chunked_vec(self, msg_ids, q, |r| {
+            Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?)))
+        })?;
+        Ok(by_msg
+            .into_iter()
+            .map(|(mid, rows)| {
+                let mut latest: BTreeMap<String, (String, String)> = BTreeMap::new();
+                for (rec, mode, at) in rows {
+                    latest.insert(rec, (mode, at));
+                }
+                let recs = u32::try_from(latest.len()).unwrap_or(u32::MAX);
+                let first = latest.values().next().map(|(m, _)| m.as_str());
+                let agreed = first.filter(|fm| latest.values().all(|(m, _)| m.as_str() == *fm));
+                let at = agreed.and_then(|_| latest.values().map(|(_, a)| a.clone()).max());
+                (mid, (agreed.map(str::to_owned), at, recs))
+            })
+            .collect())
     }
 }

@@ -176,7 +176,7 @@
     "crates/orbyn-scm/src/forge/pulls.rs": 655,
     "crates/orbyn-store/src/account/sync.rs": 630,
     "crates/orbyn-store/src/crew/core/crew.rs": 775,
-    "crates/orbyn-store/src/crew/core/crew_flow.rs": 711,
+    "crates/orbyn-store/src/crew/core/crew_flow.rs": 705,
     "crates/orbyn-store/src/crew/core/crew_formats_tests.rs": 967,
     "crates/orbyn-store/src/crew/escapes/crew_escape_checks.rs": 813,
     "crates/orbyn-store/src/crew/escapes/crew_escape_person_tests.rs": 647,
