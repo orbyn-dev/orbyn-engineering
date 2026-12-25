@@ -438,11 +438,16 @@ async fn selection_is_over_cap_refused_and_too_large_item_refused() {
     let Err(CoreError::Refused {
         status: 422,
         code: "restore_item_unavailable",
+        message,
         ..
     }) = w.core.crew_context_restore_select(&w.lead, &bad)
     else {
         panic!("a too-large item must be refused");
     };
+    assert!(
+        message.contains("4 KiB"),
+        "too-large refusal must surface the 4 KiB message, got: {message}"
+    );
     let thread = w.core.store.thread(&f.worker).unwrap();
     assert!(
         !w.core
