@@ -132,11 +132,6 @@ fn linked_targets(folder: &Path, home: &Path) -> Option<Vec<PathBuf>> {
     Some(targets)
 }
 
-/// The account's home folder from the user database (not the environment).
-pub(super) fn account_home() -> Option<PathBuf> {
-    orbyn_util::util::account_home()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

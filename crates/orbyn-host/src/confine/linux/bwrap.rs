@@ -211,7 +211,7 @@ pub fn build_bwrap_args(
             }
         }
         let mut ordered: Vec<PathBuf> = ancestors.into_iter().collect();
-        ordered.sort_by_key(|path| (path.components().count(), path.clone()));
+        sort_paths(&mut ordered);
         for anc in ordered {
             push(
                 &mut args,
@@ -253,7 +253,7 @@ pub fn build_bwrap_args(
         intermediates.remove(path);
     }
     let mut ordered_inter: Vec<PathBuf> = intermediates.into_iter().collect();
-    ordered_inter.sort_by_key(|path| (path.components().count(), path.clone()));
+    sort_paths(&mut ordered_inter);
     for dir in ordered_inter {
         push(
             &mut args,
@@ -357,7 +357,7 @@ pub fn build_bwrap_args(
 
     // Closed folders/files.
     let mut closed = confinement.closed.clone();
-    closed.sort_by_key(|path| (path.components().count(), path.clone()));
+    sort_paths(&mut closed);
     closed.dedup();
     for path in &closed {
         if is_existing_dir(path) {
@@ -404,7 +404,7 @@ pub fn build_bwrap_args(
             }
         }
         let mut ordered_ro_anc: Vec<PathBuf> = ro_ancestors.into_iter().collect();
-        ordered_ro_anc.sort_by_key(|path| (path.components().count(), path.clone()));
+        sort_paths(&mut ordered_ro_anc);
         for anc in ordered_ro_anc {
             push(
                 &mut args,
@@ -413,7 +413,7 @@ pub fn build_bwrap_args(
         }
 
         let mut ro_paths = confinement.read_only.clone();
-        ro_paths.sort_by_key(|path| (path.components().count(), path.clone()));
+        sort_paths(&mut ro_paths);
         ro_paths.dedup();
         for path in &ro_paths {
             if std::fs::symlink_metadata(path).is_ok_and(|meta| !meta.file_type().is_symlink()) {
@@ -428,7 +428,7 @@ pub fn build_bwrap_args(
     // Escape-check proof secrets.
     if let Some(secrets) = proof_secrets {
         let mut sorted_secrets = secrets.to_vec();
-        sorted_secrets.sort_by_key(|path| (path.components().count(), path.clone()));
+        sort_paths(&mut sorted_secrets);
         sorted_secrets.dedup();
         for secret in &sorted_secrets {
             if is_existing_dir(secret) {
@@ -457,4 +457,13 @@ pub fn build_bwrap_args(
     }
 
     Ok(args)
+}
+
+fn sort_paths(paths: &mut [PathBuf]) {
+    paths.sort_by(|a, b| {
+        a.components()
+            .count()
+            .cmp(&b.components().count())
+            .then_with(|| a.cmp(b))
+    });
 }

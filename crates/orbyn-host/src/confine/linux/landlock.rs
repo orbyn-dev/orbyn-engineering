@@ -1,5 +1,5 @@
 use std::ffi::{CString, OsStr, OsString};
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -378,16 +378,6 @@ fn add_landlock_path_rule(
         ));
     }
     Ok(())
-}
-
-trait OwnedFdExt {
-    fn as_fd(&self) -> BorrowedFd<'_>;
-}
-
-impl OwnedFdExt for OwnedFd {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        std::os::fd::AsFd::as_fd(self)
-    }
 }
 
 #[cfg(test)]

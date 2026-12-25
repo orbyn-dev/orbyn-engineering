@@ -18,7 +18,7 @@ mod tests;
 
 use cursor::{
     bad_cursor, cursor_expired, line_count, list_cursor, output_cursor, parse_list_cursor,
-    parse_output_cursor, redact,
+    parse_output_cursor,
 };
 use inner::Inner;
 
@@ -283,7 +283,7 @@ impl TerminalBlocks {
         {
             end = relative + newline + 1;
         }
-        let text = redact(redactor.as_ref(), &block.text[relative..end]);
+        let text = redactor.dotted(&block.text[relative..end]);
         let next = if end < block.text.len() {
             Some(output_cursor(&block.id, block.dropped_bytes + end))
         } else {
