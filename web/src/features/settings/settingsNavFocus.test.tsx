@@ -127,6 +127,27 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
   });
 
+  it("leaves search and drawer focus alone while the IME owns the keyboard", async () => {
+    observeWidth(320);
+    render(<SettingsPage section="general" onClose={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Settings navigation" }));
+    const search = screen.getByRole("combobox", { name: "Search settings" });
+    search.focus();
+    fireEvent.change(search, { target: { value: "shortcut" } });
+    const active = search.getAttribute("aria-activedescendant");
+    expect(active).toBeTruthy();
+    for (const key of ["ArrowDown", "ArrowUp", "Enter", "Escape"]) {
+      fireEvent.keyDown(search, { key, isComposing: true });
+      expect(search).toHaveAttribute("aria-activedescendant", active);
+      expect(search).toHaveValue("shortcut");
+      expect(search).toHaveFocus();
+    }
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(search).toHaveValue("");
+    fireEvent.keyDown(search, { key: "Escape", isComposing: true });
+    expect(search).toHaveFocus();
+  });
+
   it("reveals the nav row that keyboard focus reaches", async () => {
     observeWidth(390);
     render(<SettingsPage section="general" onClose={() => undefined} />);

@@ -297,10 +297,15 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
               placeholder="Search settings" value={query}
               onChange={(event) => { setQuery(event.target.value); setActiveSearchIndex(0); }}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) {
+                  // A search input otherwise clears the whole query when Escape dismisses an IME candidate.
+                  if (event.key === "Escape") event.preventDefault();
+                  return;
+                }
                 if (event.key === "ArrowDown" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex + 1) % totalSearchItems); return; }
                 if (event.key === "ArrowUp" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex - 1 + totalSearchItems) % totalSearchItems); return; }
                 if (event.key === "Escape") { event.preventDefault(); if (searching) { setQuery(""); setActiveSearchIndex(0); } else if (narrow && navOpen) closeNav(true); else onClose(); }
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                if (event.key === "Enter") {
                   (ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]') ?? ref.current?.querySelector<HTMLElement>(".settings-search-menu a"))?.click();
                 }
               }}

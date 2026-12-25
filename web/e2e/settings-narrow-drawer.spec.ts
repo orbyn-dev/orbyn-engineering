@@ -4,8 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
  * scrim, opened from the work area's Open Settings navigation bar. */
 const openSettings = async (page: Page, width: number, hash = "#/settings/general") => {
   await page.setViewportSize({ width, height: 768 });
-  await page.goto("/__mock/scenario/default");
-  await page.goto(`/${hash}`);
+  await page.goto(`/__mock/scenario/default?to=${encodeURIComponent("/" + hash)}`);
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
 };
 
@@ -27,7 +26,10 @@ for (const width of [320, 375, 390, 640]) {
     await expect(nav).toBeVisible();
     await expect(page.locator(".settings-scrim")).toBeVisible();
     await expect(nav.getByRole("link", { name: "General", exact: true })).toBeFocused();
-    await expect(nav.getByRole("group")).toHaveCount(3);
+    await expect(nav.getByRole("link")).toHaveText([
+      "General", "Crew & Bots", "Orbyn Harness", "Providers & Models",
+      "Permissions & Safety", "Vault", "Usage & Budgets", "System & Shortcuts",
+    ]);
     await expect(page.getByRole("button", { name: "Return to workspace" })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Search settings" })).toBeVisible();
     const drawn = await page.evaluate(() => {
@@ -71,11 +73,11 @@ for (const width of [320, 375, 390, 640]) {
     await expect(toggle).toBeFocused();
 
     await toggle.click();
-    await nav.getByRole("link", { name: "Appearance", exact: true }).click();
-    await expect(page).toHaveURL(/#\/settings\/appearance$/);
-    await expect(bar).toContainText("Settings · Appearance");
+    await nav.getByRole("link", { name: "Vault", exact: true }).click();
+    await expect(page).toHaveURL(/#\/settings\/secrets$/);
+    await expect(bar).toContainText("Settings · Vault");
     await expect(nav).toBeHidden();
-    await expect(page.getByRole("heading", { level: 1, name: "Appearance" })).toBeAttached();
+    await expect(page.getByRole("heading", { level: 1, name: "Vault" })).toBeAttached();
   });
 }
 
@@ -90,7 +92,7 @@ test("settings narrow drawer search stays inside the drawer and fits the window"
   expect(menuBox).not.toBeNull();
   expect(menuBox!.x).toBeGreaterThanOrEqual(0);
   expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(390);
-  await expect(menu.getByRole("link", { name: "Keybindings", exact: true })).toBeVisible();
+  await expect(menu.getByRole("option", { name: "System & Shortcuts", exact: true })).toBeVisible();
   await search.press("Escape");
   await expect(menu).toHaveCount(0);
   await expect(search).toBeFocused();
@@ -100,16 +102,53 @@ test("settings narrow drawer search stays inside the drawer and fits the window"
   await expect(page.getByRole("button", { name: "Open Settings navigation" })).toBeFocused();
 });
 
+test("keyboard search preserves composition and reveals the active result in a short drawer", async ({ page }) => {
+  await openSettings(page, 320);
+  // The layout viewport of a 1280 × 960 window at 400% zoom.
+  await page.setViewportSize({ width: 320, height: 240 });
+  const toggle = page.getByRole("button", { name: "Open Settings navigation" });
+  await toggle.press("ControlOrMeta+f");
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  await expect(search).toBeFocused();
+  await search.fill("short");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: "cut", selectionStart: 3, selectionEnd: 3 });
+  await expect(search).toHaveValue("shortcut");
+  const options = page.getByRole("listbox", { name: "Search results" }).getByRole("option");
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveValue("shortcut");
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
+  await cdp.send("Input.insertText", { text: "cut" });
+  await cdp.detach();
+
+  await search.press("ArrowUp");
+  const last = page.getByRole("option", { name: "System & Shortcuts", exact: true });
+  await expect(last).toHaveAttribute("aria-selected", "true");
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await last.click({ trial: true });
+  await expect(search).toBeFocused();
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await search.press("Escape");
+  await expect(toggle).toBeFocused();
+  await toggle.click({ trial: true });
+});
+
 test("resizing past 640 px turns the drawer back into the docked sidebar", async ({ page }) => {
   await openSettings(page, 640);
   await page.getByRole("button", { name: "Open Settings navigation" }).click();
   await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
-  await page.setViewportSize({ width: 768, height: 768 });
+  await page.setViewportSize({ width: 641, height: 768 });
   await expect(page.locator(".settings-narrow-bar")).toHaveCount(0);
   await expect(page.locator(".settings-scrim")).toHaveCount(0);
   const side = page.locator(".settings-side");
   await expect(side).toBeVisible();
   expect(await side.evaluate((element) => getComputedStyle(element).position)).toBe("relative");
+  await page.setViewportSize({ width: 639, height: 768 });
+  await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Open Settings navigation" })).toHaveAttribute("aria-expanded", "false");
 });
 
 test("desktop settings navigation remains vertical", async ({ page }) => {
@@ -122,14 +161,14 @@ test("desktop settings navigation remains vertical", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Open Settings navigation" })).toHaveCount(0);
 });
 
-test("the wide panel draws its headings and rows at the designed sizes, and keeps the open page in view", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 600 });
-  await page.goto("/__mock/scenario/default");
-  await page.goto("/#/settings/maintenance");
+test("the wide panel draws its rows at the designed sizes, and keeps the open page in view", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 360 });
+  await page.goto("/__mock/scenario/default?to=/%23/settings/maintenance");
   const nav = page.getByRole("navigation", { name: "Settings sections" });
-  const open = nav.getByRole("link", { name: "System & About" });
+  const open = nav.getByRole("link", { name: "System & Shortcuts" });
   await expect(open).toHaveAttribute("aria-current", "page");
   // The list is taller than this window, so it scrolls itself while Return to workspace and Search stay put.
+  expect(await nav.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
   await expect(open).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("combobox", { name: "Search settings" })).toBeInViewport({ ratio: 1 });
   const drawn = await nav.evaluate((element) => {
@@ -140,8 +179,8 @@ test("the wide panel draws its headings and rows at the designed sizes, and keep
       rows: [...new Set(links.map((link) => JSON.stringify(size(link))))],
       clipped: links.filter((link) => link.scrollWidth > link.clientWidth).map((link) => link.textContent),
       icon: links[0]!.querySelector("svg")!.getBoundingClientRect().width,
-      heading: getComputedStyle(element.querySelector(".settings-group")!).fontSize,
+      count: links.length,
     };
   });
-  expect(drawn).toEqual({ panel: 260, rows: ['{"height":32,"font":"13px"}'], clipped: [], icon: 16, heading: "12px" });
+  expect(drawn).toEqual({ panel: 260, rows: ['{"height":32,"font":"13px"}'], clipped: [], icon: 16, count: 8 });
 });
