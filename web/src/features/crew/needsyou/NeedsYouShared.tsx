@@ -69,7 +69,12 @@ function NeedsYouRuntimeActive({ onChange }: { onChange: (value: SharedNeeds | n
   const repo = useRepo();
   const route = useRoute();
   const project = repo === "loading" || repo === null ? null : repo.id;
-  const full = route.name === "crew" && (route.tab === "inbox" || route.tab === "team");
+  const isFullRoute = route.name === "crew" && (route.tab === "inbox" || route.tab === "team");
+  const [openedFull, setOpenedFull] = useState(isFullRoute);
+  useLayoutEffect(() => {
+    if (isFullRoute) setOpenedFull(true);
+  }, [isFullRoute]);
+  const full = isFullRoute || openedFull;
   const entry = route.name === "crew" && route.tab === "inbox" ? route.repo ?? null : undefined;
   const [last, setLast] = useState<string | null>(null);
   const inboxProject = entry === undefined ? last : entry;
