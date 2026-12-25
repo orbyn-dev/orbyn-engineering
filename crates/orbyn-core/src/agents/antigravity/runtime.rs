@@ -10,8 +10,6 @@ use serde_json::Value;
 use tokio::process::Command;
 
 use super::profile::is_symlink;
-#[allow(unused_imports)]
-pub(crate) use super::runtime_install::activate_staged_release;
 pub use super::runtime_install::{
     download_verified_asset, extract_single_regular_file, fetch_latest_manifest, install_asset,
     remove_managed, verify_sha512_bytes, verify_sha512_file,

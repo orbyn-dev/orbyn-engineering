@@ -8,15 +8,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
-use std::time::Instant;
 
 use orbyn_contracts::CustomEngine;
 use serde::{Deserialize, Serialize};
 
 use super::tool_dirs::{InstallReceipt, read_receipt};
-use super::{
-    Agent, REGISTRY_CACHE, engine_id, fetch_registry_agents, fetchable, installable, safe_name,
-};
+use super::{Agent, cached_registry_agents, engine_id, fetchable, installable, safe_name};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 
@@ -173,18 +170,8 @@ pub(crate) fn spawn_background_update_check(
         if receipts.is_empty() {
             return;
         }
-        let agents = match REGISTRY_CACHE.get_fresh(&registry_url, Instant::now()) {
-            Some(cached) => cached,
-            None => match fetch_registry_agents(&http, &registry_url).await {
-                Ok(fresh) => {
-                    REGISTRY_CACHE.put(&registry_url, fresh.clone(), Instant::now());
-                    fresh
-                }
-                Err(_) => match REGISTRY_CACHE.get_stale(&registry_url, Instant::now()) {
-                    Some(stale) => stale,
-                    None => return,
-                },
-            },
+        let Ok(agents) = cached_registry_agents(&http, &registry_url).await else {
+            return;
         };
         let checked: HashSet<String> = receipts
             .iter()
