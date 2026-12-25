@@ -94,7 +94,6 @@ async fn sessions_aggregate_request_rows_by_thread_and_keep_unknown_and_zero_apa
     ));
     let mut second = identity("claude", "claude", "req-chief-2", "2026-12-10T10:00:00Z");
     second.run = Some("run-chief-2".into());
-    first.bot = Some("Chief of Staff".into());
     second.bot = Some("Chief of Staff".into());
     second.session = Some("sess-chief".into());
     second.workspace = Some(project.clone());
