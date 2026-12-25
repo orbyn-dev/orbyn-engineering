@@ -54,7 +54,7 @@ const open = async () => {
 describe("Review and comments tab", () => {
   it("says how to start when there are no comments", async () => {
     render(<ReviewPanel threadId="t1" />);
-    expect(await screen.findByText("No comments yet")).toBeInTheDocument();
+    expect(await screen.findByText("No review comments")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Send all to engine" })).toBeNull();
   });
 
@@ -303,7 +303,7 @@ describe("Review and comments tab", () => {
 
   it("draws no forge groups and asks for no comments when no pull request is linked", async () => {
     render(<ReviewPanel threadId="t1" />);
-    expect(await screen.findByText("No comments yet")).toBeInTheDocument();
+    expect(await screen.findByText("No review comments")).toBeInTheDocument();
     expect(pullsApi.linked).toHaveBeenCalledTimes(1);
     expect(pullsApi.conversation).not.toHaveBeenCalled();
     expect(screen.queryByText(/On the pull request/)).toBeNull();
@@ -314,9 +314,9 @@ describe("Review and comments tab", () => {
     const older = deferred<PullRequest[]>();
     vi.mocked(pullsApi.linked).mockReturnValue(older.promise);
     render(<ReviewPanel threadId="t1" />);
-    expect(screen.queryByText("No comments yet")).toBeNull();
+    expect(screen.queryByText("No review comments")).toBeNull();
     await act(async () => { older.resolve([]); });
-    expect(await screen.findByText("No comments yet")).toBeInTheDocument();
+    expect(await screen.findByText("No review comments")).toBeInTheDocument();
   });
 
   it("reads at most five linked pull requests, the open ones first", async () => {

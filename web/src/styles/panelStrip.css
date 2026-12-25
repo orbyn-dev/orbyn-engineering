@@ -415,12 +415,12 @@
   max-width: 280px;
   margin-top: 6px;
 }
-.panel-empty-choices .btn {
+.panel-empty-choices .btn:not(.btn-primary) {
   border-color: var(--color-border);
   background: var(--color-sunken);
   font-weight: 500;
 }
-.panel-empty-choices .btn:hover:not(:disabled) {
+.panel-empty-choices .btn:not(.btn-primary):hover:not(:disabled) {
   border-color: var(--color-borderStrong);
   background: var(--color-rowActive);
 }

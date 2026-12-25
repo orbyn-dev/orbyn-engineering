@@ -32,15 +32,14 @@ const openLauncher = async () => {
   return user;
 };
 
-it("draws no Devices tab, and a disabled launcher entry with the reason, when the service answers 404", async () => {
+it("draws no Devices tab or launcher entry when the service answers 404", async () => {
   const fetching = vi.fn(async () => new Response("{}", { status: 404 }));
   vi.stubGlobal("fetch", fetching);
   useUi.setState({ panelTabsClosed: ["terminal", "tools", "review"] });
   host();
   await openLauncher();
-  const item = await screen.findByRole("menuitem", { name: "Devices" });
-  expect(item).toBeDisabled();
-  expect(item).toHaveTextContent("Devices are not available on this service.");
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByRole("menuitem", { name: /Devices/ })).toBeNull();
   expect(tabs()).not.toContain("Devices");
 });
 
@@ -63,7 +62,7 @@ it("shows a Devices tab and its list once the service reports devices, and the l
   await waitFor(() => expect(tabs()).toContain("Devices"));
 });
 
-it("disables the entry with the platform's sentence when no tool is found and no setup service answers", async () => {
+it("hides the launcher entry when no tool is found and no setup service answers", async () => {
   setDevicesApi(createDevicesMock({
     devices: [],
     platforms: [
@@ -73,9 +72,8 @@ it("disables the entry with the platform's sentence when no tool is found and no
   }));
   host();
   await openLauncher();
-  const item = await screen.findByRole("menuitem", { name: "Devices" });
-  expect(item).toBeDisabled();
-  expect(item).toHaveTextContent("Install the Android platform-tools.");
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByRole("menuitem", { name: /Devices/ })).toBeNull();
 });
 
 it("opens the setup hub when no platform is available and the Planned setup client answers", async () => {

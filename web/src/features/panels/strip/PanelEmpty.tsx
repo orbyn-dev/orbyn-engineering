@@ -3,27 +3,19 @@ import type { BuiltinTab, RightTab } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
 import { tabOf } from "./tabs";
 
-/** The four choices the empty panel offers. */
-const CHOICES: readonly BuiltinTab[] = ["diff", "terminal", "browser", "activity"];
-
-/** A side panel with no tab open: concise heading, muted hint, and quick-open choices. */
+/** A side panel with no tab open: concise heading and one primary action. */
 export function PanelEmpty({ onOpen, gitless = false }: { onOpen(tab: RightTab): void; gitless?: boolean }) {
+  const primary: BuiltinTab = gitless ? "terminal" : "diff";
+  const { label, icon: Icon } = tabOf(primary);
   return (
     <div className="panel-empty">
       <PanelRight size={22} aria-hidden />
-      <h4>Open a workspace tool</h4>
-      <p className="panel-empty-hint">Inspect changes, run commands, preview apps, or follow activity.</p>
+      <h4>{gitless ? "Not a Git repository" : "No open tabs"}</h4>
       <div className="panel-empty-choices">
-        {CHOICES.map((id) => {
-          const { label, icon: Icon } = tabOf(id);
-          return (
-            <Button key={id} small icon={<Icon size={14} aria-hidden />} disabled={gitless && id === "diff"} onClick={() => onOpen(id)}>
-              {label}
-            </Button>
-          );
-        })}
+        <Button small tone="primary" icon={<Icon size={14} aria-hidden />} onClick={() => onOpen(primary)}>
+          Open {label}
+        </Button>
       </div>
-      {gitless ? <div className="xg-nogit">Not a Git repository.</div> : null}
     </div>
   );
 }
