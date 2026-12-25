@@ -1,9 +1,11 @@
 import { api } from "../api";
+import { canSendPersonKey } from "../../../api/personKey";
 import type { Thread, UpdateThread } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
-import { askCloseLead, type CloseOutcome } from "../../crew";
+import type { CloseOutcome } from "../../crew";
 import { pullsApi } from "../api";
 import { threadToken } from "../../../product/composer/skillMention";
+import { useConnection } from "../../../product/state/connection";
 import { navigate, parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -72,6 +74,10 @@ interface AskedThread {
 
 /** One close question at a time, in the order the person's batch named the threads. */
 async function askEach(threads: readonly Thread[], verb: "settle" | "archive"): Promise<AskedThread[]> {
+  if (!useConnection.getState().crewPreview || !canSendPersonKey()) {
+    return threads.map((thread) => ({ thread, outcome: { kind: "none" } }));
+  }
+  const { askCloseLead } = await import("../../crew");
   const asked: AskedThread[] = [];
   for (const thread of threads) asked.push({ thread, outcome: await askCloseLead(thread, verb) });
   return asked;

@@ -49,6 +49,7 @@ import { dropTargetAt, finishDrop, mentionInComposer, sameTarget, sweepVerbs, th
 import { folderMenuItems } from "./folderMenu";
 import { handleTreeKey } from "./treeKeys";
 import { useJumpHeld, useSelectionDismiss, useSidebarCatalog, useStableActions } from "./sidebarHooks";
+import { ensureTranscriptHost } from "../crewShell";
 import { excludeNestedSubagents, useSyncFocusedBot, useThreadBots } from "./threadBots";
 
 const DeleteThreadsDialog = lazy(() =>
@@ -116,6 +117,9 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const renamingThread = renaming ? threads[renaming] : undefined;
   const [menu, setMenu] = useState<MenuState | null>(null);
+  useEffect(() => {
+    if (menu) void ensureTranscriptHost();
+  }, [menu]);
   const [snoozing, setSnoozing] = useState<Thread[] | null>(null);
   const [deleting, setDeletingState] = useState<Thread[] | null>(null);
   const setDeleting = (threads: Thread[]) => {
