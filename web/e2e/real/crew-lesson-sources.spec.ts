@@ -200,7 +200,7 @@ async function openCard(
   const row = page.locator(".cx-lsrow").filter({ hasText: text });
   await expect(row).toBeVisible({ timeout: PAGE_READY });
   const detailRead = read(page, lessonPath(id));
-  await row.getByRole("button", { name: "Open", exact: true }).click();
+  await row.getByRole("button", { name: /^Open lesson:/ }).click();
   const detail = (await (
     await answered(detailRead, `GET ${lessonPath(id)}`)
   ).json()) as LessonDetail;

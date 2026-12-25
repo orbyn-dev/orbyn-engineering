@@ -7,9 +7,9 @@ import { SkillsPage } from "../skills";
 import { SettingsPage } from "./SettingsPage";
 
 /**
- * One page-title scale (#1115): a Settings page title is the size of every other page's title. Settings draws its visible
- * title in a span, with the h1 left to the screen reader, so a settings stylesheet can size it apart from the h1 the other
- * pages draw. This compares the rules that size each page's title, following their token through tokens.css.
+ * One page-title scale (#1115): a Settings page title is the size of every other page's title. Settings renders its
+ * visible page title directly as `h1.settings-title`. This compares the rules that size each page's title, following
+ * their token through tokens.css.
  */
 beforeEach(() => {
   installMockFetch();
@@ -93,7 +93,9 @@ describe("the page title's size", () => {
     await screen.findAllByRole("heading", { level: 1 });
     const settingsTitle = settings.container.querySelector(SETTINGS_TITLE);
     expect(settingsTitle).not.toBeNull();
-    expect(settingsTitle).toHaveAttribute("aria-hidden");
+    expect(settingsTitle?.tagName).toBe("H1");
+    expect(settingsTitle).not.toHaveAttribute("aria-hidden");
+    expect(settingsTitle).toHaveAttribute("data-page-title");
     expect(settingsTitle?.textContent).not.toBe("");
 
     const other = render(<SkillsPage />);
