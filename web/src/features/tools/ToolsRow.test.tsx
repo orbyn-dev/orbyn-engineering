@@ -26,7 +26,7 @@ const row = () => screen.findByRole("button", { name: "Tools" });
 it("counts what is ready, with the engine's name beneath and a chevron: it opens the Tools tab", async () => {
   vi.spyOn(api, "threadTools").mockResolvedValue({ ...engineTools("claude"), groups: engineTools("claude").groups.map((group) => ({ ...group, items: group.items.map((item) => ({ ...item, state: "ready" as const })) })) });
   const opened = vi.fn();
-  const reopen = vi.spyOn(useUi.getState(), "reopenPanelTab");
+  const openTab = vi.spyOn(useUi.getState(), "openPanelTab");
   const user = userEvent.setup();
   const { container } = render(<ToolsRow thread={thread("claude")} onOpen={opened} />);
   const button = await row();
@@ -34,7 +34,7 @@ it("counts what is ready, with the engine's name beneath and a chevron: it opens
   expect(button).toHaveTextContent("Claude Code");
   expect(container.querySelector(".dmain > svg:last-child")).not.toBeNull();
   await user.click(button);
-  expect(reopen).toHaveBeenCalledWith("tools");
+  expect(openTab).toHaveBeenCalledWith("tools");
   expect(opened).toHaveBeenCalled();
 });
 

@@ -18,9 +18,9 @@ export function ToolsRow({ thread, onOpen }: { thread: Thread; onOpen?(): void }
   const engines = useWorkspace((state) => state.engines.data);
   const engineName = engineById(engines, thread.engine)?.name ?? thread.engine;
   const tools = useAsync(`thread-tools:${thread.id}`, (signal) => api.threadTools(thread.id, false, signal), { refreshOn: topics(`tools:${thread.id}`) });
-  const reopen = useUi((state) => state.reopenPanelTab);
+  const openTab = useUi((state) => state.openPanelTab);
   const open = () => {
-    reopen("tools");
+    openTab("tools");
     onOpen?.();
   };
   const data = tools.data;

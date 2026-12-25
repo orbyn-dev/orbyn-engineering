@@ -4,7 +4,7 @@ import { api } from "../../api";
 import type { Thread } from "../../../../api/types";
 import { formatBytes } from "../../../../lib/format";
 import { toFailure } from "../../../../lib/useAsync";
-import { canDrawImageThumbnail } from "../../../../product/composer/attachments/imagePreview";
+import { canDrawImageThumbnail } from "../../../../product/projects/projectImagePreview";
 import type { ShownAttachment } from "./AttachmentStrip";
 import { conversionKindOf, photoConversionApi, type ConversionKind, type ConvertedPhoto } from "./photoConversion";
 

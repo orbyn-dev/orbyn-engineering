@@ -2,7 +2,9 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { KeybindingRule } from "../../api/types";
 import { inDesktopApp } from "../../api/shell";
 import { clientPlatform, isMacClient, isMacPlatform } from "../../lib/platform";
-import { actionIdFromCommand } from "../composer/actionCommand";
+
+export const actionCommand = (id: string) => `script.${id}.run`;
+export const actionIdFromCommand = (command: string): string | null => /^script\.([A-Za-z0-9_-]{1,128})\.run$/.exec(command)?.[1] ?? null;
 
 /** Handlers live with what they act on, and register while mounted. */
 type CommandHandler = { run(argument?: string): boolean | void; available(argument?: string): boolean };

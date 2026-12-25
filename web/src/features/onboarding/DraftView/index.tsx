@@ -22,7 +22,7 @@ import { Presence } from "../../../ui/Presence";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
 import { pasteFiles, UNREADABLE_IMAGE } from "../../../product/composer/clipboard/pasteFiles";
-import { canDrawImageThumbnail } from "../../../product/composer/attachments/imagePreview";
+import { canDrawImageThumbnail } from "../../../product/projects/projectImagePreview";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { ModelPickerTrigger, PasteKeyReview, sizeComposerField, usePasteKeyGuard } from "../../thread";

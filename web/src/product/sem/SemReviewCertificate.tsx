@@ -11,7 +11,6 @@ export interface SemReviewCertificateProps {
   projectId: string;
   threadId?: string;
   range?: string;
-  animated?: boolean;
   onJumpToCaller?: (caller: SemEntityRef) => void;
   compact?: boolean;
   /** Optional avatar/icon slot (e.g. `<BotFace role="reviewer" size={24} halo animated={animated} />`). */

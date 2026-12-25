@@ -541,7 +541,7 @@ describe("surface tabs", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Other tabs closed");
     await waitFor(() => expect(screen.getByRole("tab", { name: "Browser" })).toHaveFocus());
     expect(useUi.getState().panelTab).toBe("browser");
-    useUi.getState().reopenPanelTab("tools");
+    useUi.getState().openPanelTab("tools");
     await screen.findByRole("tab", { name: "Tools" });
     await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
@@ -728,7 +728,7 @@ describe("a drag that cannot finish", () => {
       pressTab("Review", 16 + 2 * 92);
       moveTab(20);
       expect(dragging()).not.toBeNull();
-      act(() => useUi.getState().reopenPanelTab("tools"));
+      act(() => useUi.getState().openPanelTab("tools"));
       expect(dragging()).toBeNull();
       expect(document.querySelector(".ctx-ins")).toBeNull();
       fireEvent.pointerUp(window, { pointerId: 1, clientX: 20, clientY: 16 });
