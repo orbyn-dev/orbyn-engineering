@@ -1,6 +1,7 @@
 import { DEFAULT_BOT_FACE_STYLE, isBotFaceShape, isBotFaceStyle } from "../bot-faces";
 import { isWriterBotRole, type HomeBotRole as BotRole } from "./botRole";
 import { effortFromModelOptionId, isLegacyDefaultBabyBoss } from "./crewProfileCodec";
+import { cloneRoles } from "./crewProfileModel";
 import { sanitizeChiefWakeCeiling, sanitizeExecutionPolicy } from "./execution/crewExecutionPolicy";
 import type {
   BotAnimMode,
@@ -32,9 +33,6 @@ const VALID_STATUSES = new Set<ProjectSetupStatus>(["unconfigured", "probing", "
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-const cloneRoles = (roles: readonly CrewRoleConfig[]): CrewRoleConfig[] =>
-  roles.map((role) => ({ ...role }));
 
 function clampParallel(raw: unknown, fallback: number): number {
   return typeof raw === "number" && Number.isFinite(raw)
