@@ -209,7 +209,7 @@ export function Shell() {
   }, [integratedIde]);
   const collapsed = useUi((state) => state.sidebarCollapsed);
   const sidebarWidth = useSidebarWidth();
-  const settingsWide = useMediaQuery("(min-width: 641px)");
+  const settingsWide = useMediaQuery("(min-width: 768px)");
   const behindSettings = useRef<PageRoute>({ name: "home" });
   const main = useRef<HTMLElement>(null);
   const routeKey = routeHref(route);

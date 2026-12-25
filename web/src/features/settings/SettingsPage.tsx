@@ -275,6 +275,67 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
 
   const optionProps = (index: number) => ({ id: `${searchMenuId}-opt-${index}`, role: "option" as const, "aria-selected": safeActiveSearchIndex === index, "data-active": safeActiveSearchIndex === index ? "true" : undefined, onPointerEnter: () => setActiveSearchIndex(index) });
 
+  const renderSearchBox = () => (
+    <div className="settings-search-wrap">
+      <div className="settings-search">
+        <Search size={16} strokeWidth={1.5} aria-hidden />
+        <input
+          ref={searchInput} type="search" role="combobox" aria-label="Search settings" aria-expanded={searching}
+          aria-autocomplete="list" aria-controls={searching ? searchMenuId : undefined} aria-activedescendant={activeOptionId}
+          placeholder="Search settings" value={query}
+          onChange={(event) => { setQuery(event.target.value); setActiveSearchIndex(0); }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex + 1) % totalSearchItems); return; }
+            if (event.key === "ArrowUp" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex - 1 + totalSearchItems) % totalSearchItems); return; }
+            if (event.key === "Escape") { event.preventDefault(); if (searching) { setQuery(""); setActiveSearchIndex(0); } else if (narrow && navOpen) closeNav(true); else onClose(); }
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              (ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]') ?? ref.current?.querySelector<HTMLElement>(".settings-search-menu a"))?.click();
+            }
+          }}
+        />
+        {query ? <button type="button" className="settings-clear-search" aria-label="Clear search" title="Clear search"
+          onClick={() => { setQuery(""); setActiveSearchIndex(0); searchInput.current?.focus(); }}><X size={14} strokeWidth={1.5} aria-hidden /></button> : null}
+      </div>
+      {searching ? (
+        <div id={searchMenuId} className="settings-search-menu" role="listbox" aria-label="Search results">
+          {totalSearchItems ? <>
+            {results.length ? <p className="mh" role="presentation">Settings</p> : null}
+            {results.map((item, index) => (
+              <a {...optionProps(index)} className="settings-search-result" key={item.id}
+                aria-label={`${item.title} · ${labels[item.section]}`} aria-description={groupOf.get(item.section)}
+                href={routeHref(sectionRoute(item.section, item.id))}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  setQuery(""); setActiveSearchIndex(0); setTarget({ id: item.id });
+                  if (narrow) closeNav();
+                  navigate(sectionRoute(item.section, item.id));
+                }}>
+                <span>{item.title}</span><small>{groupOf.get(item.section)} › {labels[item.section]}</small><ChevronRight size={14} aria-hidden />
+              </a>
+            ))}
+            {sectionResults.length ? <p className="mh" role="presentation">Sections</p> : null}
+            {sectionResults.map((section, index) => (
+              <a {...optionProps(results.length + index)} key={section}
+                aria-label={labels[section]} aria-description={groupOf.get(section)} href={routeHref(sectionRoute(section))}
+                onClick={() => { setQuery(""); setActiveSearchIndex(0); setTarget(null); if (narrow) closeNav(); }}>
+                <span>{labels[section]}</span><small>{groupOf.get(section)}</small><ChevronRight size={14} aria-hidden />
+              </a>
+            ))}
+            {destinationResults.length ? <p className="mh" role="presentation">Open</p> : null}
+            {destinationResults.map((item, index) => (
+              <a {...optionProps(results.length + sectionResults.length + index)} key={item.name}
+                href={routeHref({ name: item.name })} aria-label={item.label}
+                onClick={() => { setQuery(""); setActiveSearchIndex(0); if (narrow) closeNav(); }}>
+                <span>{item.label}</span><small>{item.group}</small><ArrowUpRight size={14} aria-hidden />
+              </a>
+            ))}
+          </> : <p role="status">No settings found</p>}
+        </div>
+      ) : null}
+    </div>
+  );
+
   return (
     <section
       ref={setRef}
@@ -288,64 +349,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         aria-hidden={narrow && !navOpen ? true : undefined} inert={narrow && !navOpen}>
         <NativeButton className="preferences-back" size="sm" variant="ghost" onClick={onClose}
           icon={<ArrowLeft size={15} strokeWidth={1.5} aria-hidden />}>Return to workspace</NativeButton>
-        <div className="settings-search-wrap">
-          <div className="settings-search">
-            <Search size={16} strokeWidth={1.5} aria-hidden />
-            <input
-              ref={searchInput} type="search" role="combobox" aria-label="Search settings" aria-expanded={searching}
-              aria-autocomplete="list" aria-controls={searching ? searchMenuId : undefined} aria-activedescendant={activeOptionId}
-              placeholder="Search settings" value={query}
-              onChange={(event) => { setQuery(event.target.value); setActiveSearchIndex(0); }}
-              onKeyDown={(event) => {
-                if (event.key === "ArrowDown" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex + 1) % totalSearchItems); return; }
-                if (event.key === "ArrowUp" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex - 1 + totalSearchItems) % totalSearchItems); return; }
-                if (event.key === "Escape") { event.preventDefault(); if (searching) { setQuery(""); setActiveSearchIndex(0); } else if (narrow && navOpen) closeNav(true); else onClose(); }
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  (ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]') ?? ref.current?.querySelector<HTMLElement>(".settings-search-menu a"))?.click();
-                }
-              }}
-            />
-            {query ? <button type="button" className="settings-clear-search" aria-label="Clear search" title="Clear search"
-              onClick={() => { setQuery(""); setActiveSearchIndex(0); searchInput.current?.focus(); }}><X size={14} strokeWidth={1.5} aria-hidden /></button> : null}
-          </div>
-          {searching ? (
-            <div id={searchMenuId} className="settings-search-menu" role="listbox" aria-label="Search results">
-              {totalSearchItems ? <>
-                {results.length ? <p className="mh" role="presentation">Settings</p> : null}
-                {results.map((item, index) => (
-                  <a {...optionProps(index)} className="settings-search-result" key={item.id}
-                    aria-label={`${item.title} · ${labels[item.section]}`} aria-description={groupOf.get(item.section)}
-                    href={routeHref(sectionRoute(item.section, item.id))}
-                    onClick={(event) => {
-                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                      event.preventDefault();
-                      setQuery(""); setActiveSearchIndex(0); setTarget({ id: item.id });
-                      if (narrow) closeNav();
-                      navigate(sectionRoute(item.section, item.id));
-                    }}>
-                    <span>{item.title}</span><small>{groupOf.get(item.section)} › {labels[item.section]}</small><ChevronRight size={14} aria-hidden />
-                  </a>
-                ))}
-                {sectionResults.length ? <p className="mh" role="presentation">Sections</p> : null}
-                {sectionResults.map((section, index) => (
-                  <a {...optionProps(results.length + index)} key={section}
-                    aria-label={labels[section]} aria-description={groupOf.get(section)} href={routeHref(sectionRoute(section))}
-                    onClick={() => { setQuery(""); setActiveSearchIndex(0); setTarget(null); if (narrow) closeNav(); }}>
-                    <span>{labels[section]}</span><small>{groupOf.get(section)}</small><ChevronRight size={14} aria-hidden />
-                  </a>
-                ))}
-                {destinationResults.length ? <p className="mh" role="presentation">Open</p> : null}
-                {destinationResults.map((item, index) => (
-                  <a {...optionProps(results.length + sectionResults.length + index)} key={item.name}
-                    href={routeHref({ name: item.name })} aria-label={item.label}
-                    onClick={() => { setQuery(""); setActiveSearchIndex(0); if (narrow) closeNav(); }}>
-                    <span>{item.label}</span><small>{item.group}</small><ArrowUpRight size={14} aria-hidden />
-                  </a>
-                ))}
-              </> : <p role="status">No settings found</p>}
-            </div>
-          ) : null}
-        </div>
+        {renderSearchBox()}
         <nav
           id={navId}
           className="settings-nav"

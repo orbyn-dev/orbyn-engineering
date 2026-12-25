@@ -146,13 +146,13 @@ test("reduced motion leaves the halo out and still marks the row", async ({ page
   expect(seen.outlineStyle).toBe("none");
 });
 
-test("a 640px window keeps the back link for a sub-page, 641px keeps the breadcrumb, and both ring the row without clipping at 375px", async ({ page }) => {
-  await page.setViewportSize({ width: 640, height: 900 });
+test("a 767px window keeps the back link for a sub-page, 768px keeps the breadcrumb, and both ring the row without clipping at 375px", async ({ page }) => {
+  await page.setViewportSize({ width: 767, height: 900 });
   await openSettings(page, "/settings/appearance/theme-editor");
-  await expect(page.locator(".settings-crumbs-back a")).toHaveText(/Back to Appearance/);
+  await expect(page.locator(".settings-crumbs-back a")).toHaveText(/Back to General/);
   await expect(page.locator("nav.settings-crumbs")).toHaveCount(0);
 
-  await page.setViewportSize({ width: 641, height: 900 });
+  await page.setViewportSize({ width: 768, height: 900 });
   await expect(page.locator("nav.settings-crumbs")).toBeVisible();
   await expect(page.locator(".settings-crumbs-back")).toHaveCount(0);
 

@@ -74,7 +74,7 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
   });
 
   it("fits the 2 px inset ring and transient halo inside the narrow 375 px gutter without clipping", () => {
-    const phone = media(pages, 640);
+    const phone = media(pages, 767);
     const body = (() => {
       for (const [, selectors = "", decls = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
         if (selectors.trim() === ".settings-body") return decls;
@@ -115,8 +115,8 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
 });
 
 describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () => {
-  it("draws the 260px drawer and scrim inside the 640px breakpoint with tokens and an inset row ring", () => {
-    const phone = media(pages, 640);
+  it("draws the 260px drawer and scrim inside the 767px breakpoint with tokens and an inset row ring", () => {
+    const phone = media(pages, 767);
     const block = (selector: string) => {
       for (const [, selectors = "", body = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (selectors.trim() === selector) return body;
       return "";
