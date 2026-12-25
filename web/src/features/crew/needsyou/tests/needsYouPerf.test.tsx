@@ -191,8 +191,13 @@ it("loads lightweight summary at Shell root, upgrades to full on Inbox/Team, and
   window.localStorage.setItem("orbyn.needsyou.dismissedStops", JSON.stringify([`${prefix}|twice:t-dismissed:2026-12-20T00:00:00Z`, `${prefix}|task:t-refused`]));
   window.location.hash = "#/";
   const values: Array<ReturnType<typeof useSharedNeeds>> = [];
-  const view = render(<NeedsYouRuntime onChange={(value) => { values.push(value); }} />);
+  const onChange = vi.fn((value: ReturnType<typeof useSharedNeeds>) => { values.push(value); });
+  const view = render(<NeedsYouRuntime onChange={onChange} />);
   await waitFor(() => expect(values.at(-1)?.state.status).toBe("ready"));
+  const settledCalls = onChange.mock.calls.length;
+  view.rerender(<NeedsYouRuntime onChange={onChange} />);
+  expect(onChange.mock.calls.length).toBe(settledCalls);
+
   const latest = values.at(-1);
   if (latest?.state.status !== "ready") throw new Error("summary not ready");
   expect(latest.state.items.map((item) => item.id)).toEqual(expect.arrayContaining(["question:t-multi:q-1", "question:t-multi:q-2", "step-watch:sw-1", "second-engine:7"]));
@@ -217,14 +222,18 @@ it("loads lightweight summary at Shell root, upgrades to full on Inbox/Team, and
   act(() => { values.at(-1)?.setRequestId("req-42"); });
   await waitFor(() => expect(values.at(-1)?.requestId).toBe("req-42"));
 
-  act(() => { window.location.hash = "#/"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  // Leaving Inbox for Home/Thread keeps NeedsYouRuntimeFull latched (no remount reset or extra stops refetch) and preserves inboxProject/requestId.
+  const stopsAfterInbox = calls("/api/crew/stops");
+  act(() => { window.location.hash = "#/threads/th-1"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
   await waitFor(() => expect(values.at(-1)?.inboxProject).toBe("p-app"));
   expect(values.at(-1)?.requestId).toBe("req-42");
-
-  const stopsBeforeTeam = calls("/api/crew/stops");
-  act(() => { window.location.hash = "#/crew/team"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
-  await waitFor(() => expect(calls("/api/crew/stops")).toBeGreaterThan(stopsBeforeTeam));
-  expect(values.at(-1)?.inboxProject).toBe("p-app");
-  expect(values.at(-1)?.requestId).toBe("req-42");
+  act(() => { window.location.hash = "#/crew/inbox?repo=p-app"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  expect(calls("/api/crew/stops")).toBe(stopsAfterInbox);
   view.unmount();
+
+  // Direct boot on #/crew/team starts in full mode immediately.
+  window.location.hash = "#/crew/team";
+  const teamView = render(<NeedsYouRuntime onChange={onChange} />);
+  await waitFor(() => expect(calls("/api/crew/stops")).toBeGreaterThan(stopsAfterInbox));
+  teamView.unmount();
 });
