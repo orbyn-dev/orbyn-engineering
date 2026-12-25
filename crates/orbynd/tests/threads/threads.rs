@@ -1,5 +1,6 @@
 //! Thread lifecycle through the real service.
 
+use super::preparation_retry::preferences as set_preference;
 use crate::support;
 
 use std::collections::BTreeSet;
@@ -24,10 +25,6 @@ async fn list(service: &Service, project: &str, archived: bool) -> Vec<String> {
         .collect()
 }
 
-async fn listed(service: &Service, project: &str, archived: bool) -> Vec<String> {
-    list(service, project, archived).await
-}
-
 async fn project_of(service: &Service) -> String {
     service.json("/api/projects").await[0]["id"]
         .as_str()
@@ -43,13 +40,13 @@ async fn new_threads_open_on_top_and_order_survives_activity() {
     let second = service.thread(&project, "codex").await;
     let third = service.thread(&project, "codex").await;
     assert_eq!(
-        listed(&service, &project, false).await,
+        list(&service, &project, false).await,
         [third.as_str(), second.as_str(), first.as_str()]
     );
     service.admit(&first, "hi").await;
     service.finished(&first).await;
     assert_eq!(
-        listed(&service, &project, false).await,
+        list(&service, &project, false).await,
         [third.as_str(), second.as_str(), first.as_str()]
     );
 
@@ -61,7 +58,7 @@ async fn new_threads_open_on_top_and_order_survives_activity() {
         .await;
     assert_eq!(status, 204);
     assert_eq!(
-        listed(&service, &project, false).await,
+        list(&service, &project, false).await,
         [first.as_str(), third.as_str(), second.as_str()]
     );
 
@@ -74,7 +71,7 @@ async fn new_threads_open_on_top_and_order_survives_activity() {
         .await;
     assert_eq!(status, 404);
     assert_eq!(
-        listed(&service, &project, false).await,
+        list(&service, &project, false).await,
         [first.as_str(), third.as_str(), second.as_str()]
     );
 
@@ -82,7 +79,7 @@ async fn new_threads_open_on_top_and_order_survives_activity() {
     assert_eq!(status, 200);
     assert!(pinned["lifecycle"]["pinned_at"].is_string());
     assert_eq!(
-        listed(&service, &project, false).await,
+        list(&service, &project, false).await,
         [second.as_str(), first.as_str(), third.as_str()]
     );
 }
@@ -97,7 +94,7 @@ async fn archive_hides_blocks_runs_and_restores() {
         200
     );
     assert!(list(&service, &project, false).await.is_empty());
-    assert_eq!(listed(&service, &project, true).await, [thread.as_str()]);
+    assert_eq!(list(&service, &project, true).await, [thread.as_str()]);
     let run_path = format!("/api/threads/{thread}/runs");
     let (status, body) = service.send(&run_path, json!({ "prompt": "x" })).await;
     assert_eq!(status, 409);
@@ -118,7 +115,9 @@ async fn busy_threads_refuse_settle_and_archive_and_the_patch_is_all_or_nothing(
     let tpath = format!("/api/threads/{thread}");
     let f =
         || async { (service.json(&tpath).await["active_run"]["state"] == "running").then_some(()) };
-    support::poll_until(Duration::from_secs(5), f).await;
+    support::poll_until(Duration::from_secs(5), f)
+        .await
+        .expect("run never entered running state");
     let patch_body = json!({ "pinned": true, "title": "T", "settled": true });
     let (status, body) = service.patch(&thread, patch_body).await;
     assert_eq!(status, 409);
@@ -319,20 +318,6 @@ pub(super) fn title_options(dir: &TempDir) -> (std::path::PathBuf, Options) {
             ..Options::default()
         },
     )
-}
-
-async fn set_preference(service: &Service, values: Value) {
-    let url = format!("{}/api/preferences", service.url);
-    let body = json!({ "values": values });
-    let r = service
-        .client
-        .put(url)
-        .bearer_auth(&service.token)
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    assert!(r.status().is_success());
 }
 
 fn args_file(record: &std::path::Path) -> std::path::PathBuf {

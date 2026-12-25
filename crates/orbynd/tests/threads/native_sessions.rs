@@ -9,8 +9,6 @@ use std::path::Path;
 use serde_json::{Value, json};
 use support::*;
 
-const FAKE: &str = env!("CARGO_BIN_EXE_orbyn-fake-engine");
-
 #[tokio::test]
 async fn cancelled_list_releases_the_engine_for_the_next_request() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -99,7 +97,7 @@ fn session(id: &str, cwd: &str, title: &str) -> Value {
     })
 }
 
-fn launches(path: &Path, mode: &str) -> Vec<Value> {
+pub(super) fn launches(path: &Path, mode: &str) -> Vec<Value> {
     std::fs::read_to_string(path)
         .unwrap_or_default()
         .lines()
@@ -328,7 +326,6 @@ async fn sessions_are_listed_imported_continued_and_deleted() {
     assert_eq!(stored(&w.native), ["s1", "s3", "elsewhere"]);
     let (_, after) = w.list("agent", None).await;
     assert_eq!(after["sessions"].as_array().unwrap().len(), 2);
-    drop(w.dir);
 }
 
 #[tokio::test]
@@ -365,7 +362,6 @@ async fn a_version_two_agent_reopens_a_saved_session_with_resume_and_a_replay_cu
     assert!(last.get("replayFrom").is_none(), "{last}");
     let text = text_of(&w.service.all_events(&thread).await);
     assert_eq!(text.matches("earlier answer").count(), 1, "{text}");
-    drop(w.dir);
 }
 
 #[tokio::test]

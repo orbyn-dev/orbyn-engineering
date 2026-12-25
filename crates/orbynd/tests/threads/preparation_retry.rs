@@ -65,15 +65,7 @@ setTimeout(() => process.exit(71), 30000).unref();
         ],
     );
     let project = service.project(&repo, true).await;
-    let response = service
-        .client
-        .put(format!("{}/api/preferences", service.url))
-        .bearer_auth(&service.token)
-        .json(&json!({"values":{"auto_thread_titles":false}}))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
+    preferences(&service, json!({"auto_thread_titles": false})).await;
     let (status, thread) = service.send("/api/threads", json!({"project_id":project,"engine":"codex","worktree":"preparation-retry","title":"Preparation"})).await;
     assert_eq!(status, 201, "{thread}");
     let cwd = PathBuf::from(thread["cwd"].as_str().unwrap());
@@ -389,7 +381,7 @@ async fn stopping_the_model_keeps_started_async_setup_alive() {
     }
 }
 
-async fn preferences(service: &Service, values: Value) {
+pub(super) async fn preferences(service: &Service, values: Value) {
     let response = service
         .client
         .put(format!("{}/api/preferences", service.url))
