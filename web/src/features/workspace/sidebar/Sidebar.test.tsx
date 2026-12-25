@@ -46,7 +46,7 @@ beforeEach(() => {
     threads: Object.fromEntries(threads.map((entry) => [entry.id, entry])),
     approvals: { data: [], error: null, loading: false },
   });
-  useUi.setState({ workspaceLayout: "console", leftBarView: "threads", groups: {}, projectFilter: [], projectFolders: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, sidebarWidthCustom: false });
+  useUi.setState({ workspaceLayout: "console", groups: {}, projectFilter: [], projectFolders: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, sidebarWidthCustom: false });
 });
 afterEach(() => {
   setThreadBotsAdapter(null);
@@ -82,6 +82,8 @@ it("shell-project-controls: Projects get filter and add buttons, a chosen-icon o
   expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
     "Filter threads by project", "Active chats only", "Sidebar display options", "Add project",
   ]);
+  const projCtrls = tools.querySelector<HTMLElement>(".sidebar-proj-ctrls")!;
+  expect(within(projCtrls).getAllByRole("button").every((button) => button.classList.contains("native-btn") && button.classList.contains("icon-btn"))).toBe(true);
   const first = screen.getByRole("button", { name: /orbyn-engineering/ }).closest("li")!;
   expect(first.querySelector(".project-swatch")).not.toBeNull();
   expect(within(first).getByRole("link", { name: "New chat in orbyn-engineering" })).toHaveAttribute("title", "New chat in orbyn-engineering");

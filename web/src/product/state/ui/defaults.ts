@@ -22,7 +22,6 @@ export const defaults: Prefs = {
   sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
   sidebarWidthCustom: false,
   groups: {},
-  leftBarView: "threads",
   explorerOpen: {},
   projectFilter: [],
   projectFolders: true,

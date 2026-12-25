@@ -90,7 +90,6 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   sidebarWidth: state.sidebarWidth,
   sidebarWidthCustom: state.sidebarWidthCustom,
   groups: state.groups,
-  leftBarView: state.leftBarView,
   explorerOpen: state.explorerOpen,
   projectFilter: state.projectFilter,
   projectFolders: state.projectFolders,
@@ -365,6 +364,7 @@ export function savedPrefs(): Partial<Prefs> {
   // The favourites list was removed; an old save still carries it.
   delete (saved as Record<string, unknown>).modelFavorites;
   delete (saved as Record<string, unknown>).detailsOpen;
+  delete (saved as Record<string, unknown>).leftBarView;
   // The card's collapsed state had a key of its own; the popover has no such state.
   try {
     sessionStorage.removeItem("orbyn.details.collapsed");
@@ -391,7 +391,6 @@ export function savedPrefs(): Partial<Prefs> {
       ([, mode]) => mode === "repository" || mode === "repository_path" || mode === "separate",
     ),
   );
-  const leftBarView = saved.leftBarView === "files" ? "files" : "threads";
   const explorerOpen = Object.fromEntries(
     Object.entries(isPlainObject(saved.explorerOpen) ? saved.explorerOpen : {}).filter(([, open]) => typeof open === "boolean"),
   );
@@ -410,7 +409,6 @@ export function savedPrefs(): Partial<Prefs> {
     projectGrouping,
     projectGroupingOverrides,
     workspaceLayout,
-    leftBarView,
     explorerOpen,
     sidebarWidth:
       (saved.sidebarWidth === 224 || saved.sidebarWidth === 260) && !saved.sidebarWidthCustom
