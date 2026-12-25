@@ -120,3 +120,29 @@ it("s-x-task-notify: offers View, which opens the task, and sends a system notic
   expect(sent).toEqual([{ title: "Orbyn", body: "Task “Daily review” failed." }]);
   vi.unstubAllGlobals();
 });
+
+it("pauses hidden task reads and catches up once when visible again", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const tasks = vi.spyOn(api, "tasks").mockResolvedValue([task("first")]);
+  const history = vi.spyOn(api, "taskRuns").mockResolvedValue([run("active", "running")]);
+  const { unmount } = render(<Probe />);
+  await poll(90_000);
+  expect(tasks).not.toHaveBeenCalled();
+  const visible = async (show: boolean) => {
+    hidden.mockReturnValue(!show);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await poll(0);
+  };
+  await visible(true);
+  expect(history).toHaveBeenCalledTimes(1);
+  await visible(false);
+  history.mockResolvedValue([run("active", "completed")]);
+  await poll(90_000);
+  expect(tasks).toHaveBeenCalledTimes(1);
+  await visible(true);
+  expect(tasks).toHaveBeenCalledTimes(2);
+  expect(texts()).toEqual(["Task “Daily review” finished."]);
+  unmount();
+  await visible(true);
+  expect(tasks).toHaveBeenCalledTimes(2);
+});

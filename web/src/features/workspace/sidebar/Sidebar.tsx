@@ -1,3 +1,4 @@
+import { useProjectThreads } from "../../../product/state/threads/projectThreads";
 import "./styles/sidebar-layout.css";
 import "./styles/sidebar-groups.css";
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -88,7 +89,6 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const projects = useWorkspace((state) => state.projects);
   const visibleProjects = useVisibleProjects();
   const setPalette = useUi((state) => state.setPalette);
-  const threads = useWorkspace((state) => state.threads);
   const putThread = useWorkspace((state) => state.putThread);
   const refreshAll = useWorkspace((state) => state.refreshAll);
   const threadsLoaded = useWorkspace((state) => Object.values(state.threadIds).some((ids) => ids.data));
@@ -98,6 +98,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const toggleGroup = useUi((state) => state.toggleGroup);
   const closedGroups = useUi((state) => state.groups);
   const projectFilter = useUi((state) => state.projectFilter);
+  const scoped = useProjectThreads(projectFilter);
   const projectFolders = useUi((state) => state.projectFolders);
   const multilineRows = useUi((state) => state.multilineRows);
   const workspaceLayout = useUi((state) => state.workspaceLayout);
@@ -116,7 +117,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const [anchorId, setAnchorId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const renamingThread = renaming ? threads[renaming] : undefined;
+  const renamingThread = useWorkspace((state) => renaming ? state.threads[renaming] : undefined);
   const [menu, setMenu] = useState<MenuState | null>(null);
   useEffect(() => {
     if (menu) void ensureTranscriptHost();
@@ -140,12 +141,8 @@ function ChatSidebar({ route, inert }: SidebarProps) {
 
   const { presets, groupingCatalog } = useSidebarCatalog(list, projectFolders, projectGrouping, projectGroupingOverrides);
 
-  const scoped = useMemo(() => {
-    const all = Object.values(threads);
-    return projectFilter.length === 0 ? all : all.filter((thread) => projectFilter.includes(thread.project_id));
-  }, [threads, projectFilter]);
   const threadBots = useThreadBots(scoped, crewPreview);
-  useSyncFocusedBot(threads, threadsLoaded);
+  useSyncFocusedBot(threadsLoaded);
 
   // Sectioning reads the clock, so an expired snooze returns on its own; memoized, a keystroke
   // no longer sorts every thread again.
@@ -172,7 +169,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const sectionsRef = useRef(sections);
   sectionsRef.current = sections;
 
-  const emptyProjects = useMemo(() => (activeOnly ? [] : emptyProjectsOf(list, projectFilter, threads)), [activeOnly, list, projectFilter, threads]);
+  const emptyProjects = useMemo(() => (activeOnly ? [] : emptyProjectsOf(list, projectFilter, scoped)), [activeOnly, list, projectFilter, scoped]);
 
   useSelectionDismiss(selection, setSelection);
 
@@ -338,7 +335,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
     },
   });
 
-  const onTreeKey = (event: React.KeyboardEvent) => handleTreeKey(event, { tree, threads, setRenaming, actions });
+  const onTreeKey = (event: React.KeyboardEvent) => handleTreeKey(event, { tree, threads: useWorkspace.getState().threads, setRenaming, actions });
 
   const foldersView = projectFolders && !ledger;
   const settledRows = useMemo(() => shown.settled.slice(0, Math.max(settledVisible, 1)), [shown.settled, settledVisible]);

@@ -56,9 +56,8 @@ import { useEscapeClose } from "../../ui/useEscapeClose";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy panels barrel into initial boot
 import { useTerminalAttention } from "../../features/panels/terminal/attention/useAttention";
 import { startAppDataRefresh } from "./dataRefresh";
-import { lastFull, loadAll, loadEngines } from "./loading";
+import { loadAll, loadEngines } from "./loading";
 import { startShellPolling } from "./polling";
-import { quickFocus } from "../pollSchedule";
 import { useGlobalKeys } from "./keys";
 import { BackgroundAnnouncer, useThreadNotifications } from "./notifications";
 import { useRailFocus } from "./navigation/railFocus";
@@ -276,13 +275,9 @@ export function Shell() {
     void loadEngines();
     const stopRefresh = startAppDataRefresh();
     const stopPolling = startShellPolling();
-    // Coming back to the window: what changed while it was away, Git state included.
-    const onFocus = () => void loadAll(quickFocus(Date.now(), lastFull));
-    window.addEventListener("focus", onFocus);
     return () => {
       stopRefresh();
       stopPolling();
-      window.removeEventListener("focus", onFocus);
     };
   }, []);
 

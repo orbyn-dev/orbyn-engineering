@@ -162,13 +162,10 @@ export function filterActiveSections(
 export function emptyProjectsOf<T extends { id: string }>(
   list: readonly T[],
   filter: readonly string[],
-  threads: Record<string, Thread>,
+  threads: readonly Thread[],
 ): T[] {
-  return list.filter(
-    (project) =>
-      (filter.length === 0 || filter.includes(project.id)) &&
-      !Object.values(threads).some((thread) => thread.project_id === project.id),
-  );
+  const populated = new Set(threads.map((thread) => thread.project_id));
+  return list.filter((project) => (filter.length === 0 || filter.includes(project.id)) && !populated.has(project.id));
 }
 
 export function threadsFlat(sections: ThreadSections): Thread[] {

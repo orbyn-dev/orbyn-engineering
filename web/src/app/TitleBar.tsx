@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Minimize2, PanelLeft, Search } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import { bridge } from "../api/bridge";
 import { inDesktopApp, onShellChange, readShellStatus } from "../api/shell";
@@ -139,20 +139,18 @@ export function BootWindowChrome() {
 }
 
 /** Threads waiting on the person: an approval, a question or a limit. */
-function useWaitingCount(): number {
-  const threads = useWorkspace((state) => state.threads);
+function useWaitingCount(enabled: boolean): number {
   const waiting = useWaitingThreadIds();
-  return useMemo(
-    () =>
-      Object.values(threads).filter(
-        (thread) =>
-          !thread.lifecycle?.archived_at &&
-          !thread.lifecycle?.settled_at &&
-          thread.lifecycle?.relation !== "side" &&
-          attentionRank(thread, waiting.has(thread.id)) === 0,
-      ).length,
-    [threads, waiting],
-  );
+  return useWorkspace((state) => {
+    if (!enabled) return 0;
+    let count = 0;
+    for (const id in state.threads) {
+      const thread = state.threads[id]!;
+      if (!thread.lifecycle?.archived_at && !thread.lifecycle?.settled_at && thread.lifecycle?.relation !== "side"
+        && attentionRank(thread, waiting.has(thread.id)) === 0) count++;
+    }
+    return count;
+  });
 }
 
 /** The window's top line: the brand, the page it is on and page-level status. */
@@ -169,7 +167,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   const toggleSidebar = useUi((state) => state.toggleSidebar);
   const setPalette = useUi((state) => state.setPalette);
   const ledger = useUi((state) => state.workspaceLayout === "ledger");
-  const waiting = useWaitingCount();
+  const waiting = useWaitingCount(!code && ledger);
   const projects = useVisibleProjects();
   const showModeSwitch = !settings && (code || (projects !== null && projects.length > 0));
   const account = useSignedInAccount();

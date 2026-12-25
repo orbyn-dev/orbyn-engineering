@@ -1,3 +1,4 @@
+import { onAwake } from "../../lib/dataRefresh";
 import { acceptsCommand, inCode } from "./navigation/surface";
 import { useEffect, useRef } from "react";
 import { api, setSlowRequestHandler } from "../../api/client";
@@ -88,10 +89,7 @@ export function useGlobalKeys(route: Route) {
     else if (seenFile.current !== null && signature !== seenFile.current) pushToast("Keybindings reloaded");
     seenFile.current = signature;
   }, [keymap.data, pushToast]);
-  useEffect(() => {
-    window.addEventListener("focus", reload);
-    return () => window.removeEventListener("focus", reload);
-  }, [reload]);
+  useEffect(() => onAwake(reload), [reload]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const code = inCode();

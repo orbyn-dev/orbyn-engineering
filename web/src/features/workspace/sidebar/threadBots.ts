@@ -1,3 +1,4 @@
+import { useWorkspace } from "../../../product/state/workspace";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { readCrewThreadBotsSummarySafe } from "../../../api/endpoints/threads";
 import type { Thread } from "../../../api/types";
@@ -503,13 +504,14 @@ function mergeSnapshots(
   return { byThread: merged, unconfiguredProjects: overlay.unconfiguredProjects };
 }
 
-export function useSyncFocusedBot(threads: Record<string, Thread>, threadsLoaded: boolean): void {
+export function useSyncFocusedBot(threadsLoaded: boolean): void {
   const focusedThreadId = useBotSessionFocusedThreadId();
+  const missing = useWorkspace((state) => !!focusedThreadId && !state.threads[focusedThreadId]);
   useEffect(() => {
-    if (threadsLoaded && focusedThreadId && !threads[focusedThreadId]) {
+    if (threadsLoaded && missing) {
       getBotSessionFocusStore().getState().clear();
     }
-  }, [threads, threadsLoaded, focusedThreadId]);
+  }, [missing, threadsLoaded, focusedThreadId]);
 }
 
 export function useThreadBots(threads: readonly Thread[], crewPreview: boolean): ThreadBotsSnapshot {

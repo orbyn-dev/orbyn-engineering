@@ -1,3 +1,4 @@
+import { onAwake } from "../lib/dataRefresh";
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { bridge } from "../api/bridge";
 import { ApiFailure, NETWORK_ERROR, api, setUnauthorizedHandler } from "../api/client";
@@ -263,9 +264,9 @@ function BootedApp() {
     // The theme streams as it is set; a focus re-check covers a missed frame and Crew Preview switched by a restarted service. A re-check that fails turns the flag off.
     const recheck = () => void api.info().then((info) => { adoptEnvironmentTheme(info.environment_theme); useConnection.setState({ crewPreview: info.crew_preview === true }); }, () => useConnection.setState({ crewPreview: false }));
     const stopTheme = followEnvironmentTheme((theme) => adoptEnvironmentTheme(theme));
-    window.addEventListener("focus", recheck);
+    const stopWake = onAwake(recheck);
     return () => {
-      window.removeEventListener("focus", recheck);
+      stopWake();
       stopTheme();
     };
   }, [ready]);

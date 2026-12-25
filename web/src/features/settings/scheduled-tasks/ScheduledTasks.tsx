@@ -1,3 +1,4 @@
+import { useProjectThreads } from "../../../product/state/threads/projectThreads";
 import { ScheduledTaskDefaults } from "./ScheduledTaskDefaults";
 export { ScheduledTaskDefaults };
 import "../rows/advancedGroup.css";
@@ -192,7 +193,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
     maxAge: task?.max_age_seconds ? String(task.max_age_seconds) : "",
     timestamp: task?.timestamp_path ?? "",
   });
-  const threads = Object.values(useWorkspace((state) => state.threads)).filter((thread) => thread.project_id === project);
+  const threads = useProjectThreads(project);
   const [after, setAfter] = useState(task?.schedule.after_thread ?? "");
   const [onlySuccess, setOnlySuccess] = useState(task?.schedule.only_on_success ?? false);
   const [error, setError] = useState<string | null>(null);

@@ -1,3 +1,4 @@
+import { onAwake } from "../../../lib/dataRefresh";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { MOTION } from "../../../lib/motion";
 import { useCommand } from "../../../product/shell/shortcuts";
@@ -18,8 +19,6 @@ export function QuitConfirmation() {
   const [state, setState] = useState<QuitState>({ prompt: null });
   const mode = useRef<QuitMode>("direct");
   const pushToast = useUi((ui) => ui.pushToast);
-  // Counted from the threads the sidebar has loaded; there is no separate running-agent feed.
-  const working = useWorkspace((state) => Object.values(state.threads).filter((thread) => thread.active_run).length);
   // Settings saves the mode in this window; read it again at once rather than on focus.
   useCommand("quitConfirmation.reload", () => {
     window.dispatchEvent(new Event(RELOAD_EVENT));
@@ -57,7 +56,7 @@ export function QuitConfirmation() {
     window.addEventListener("keydown", down, true);
     window.addEventListener("keyup", up, true);
     window.addEventListener("blur", tracker.stop);
-    window.addEventListener("focus", refresh);
+    const stopWake = onAwake(refresh);
     window.addEventListener(RELOAD_EVENT, refresh);
     return () => {
       window.removeEventListener(RELOAD_EVENT, refresh);
@@ -66,7 +65,7 @@ export function QuitConfirmation() {
       window.removeEventListener("keydown", down, true);
       window.removeEventListener("keyup", up, true);
       window.removeEventListener("blur", tracker.stop);
-      window.removeEventListener("focus", refresh);
+      stopWake();
     };
   }, [pushToast]);
 
@@ -93,6 +92,12 @@ export function QuitConfirmation() {
   }, [fill]);
 
   const prompt = state.prompt ?? (fill === "releasing" ? "hold" : null);
+  const working = useWorkspace(({ threads }) => {
+    if (!prompt) return 0;
+    let count = 0;
+    for (const id in threads) if (threads[id]?.active_run) count++;
+    return count;
+  });
   if (!prompt) return null;
   const agents = `${working} ${working === 1 ? "agent is" : "agents are"} working`;
   const holdNote = `${working > 0 ? `${agents}. ` : ""}Keep holding ⌘Q.`;

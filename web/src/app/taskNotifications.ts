@@ -25,6 +25,7 @@ export function useTaskRunNotifications() {
     const going = new Map<string, string>();
     let primed = false;
     let stopped = false;
+    let polling = false;
     let timer: ReturnType<typeof setTimeout>;
     const abort = new AbortController();
 
@@ -55,23 +56,34 @@ export function useTaskRunNotifications() {
       }
     };
     const poll = async () => {
+      if (stopped || polling || document.hidden) return;
+      polling = true;
       try {
         const tasks = await api.tasks(abort.signal);
         const watched = new Set(going.values());
         for (const task of tasks) {
+          if (stopped || document.hidden) return;
           const moved = lastRun.get(task.id) !== task.last_run_at;
-          lastRun.set(task.id, task.last_run_at);
           if (!primed || moved || watched.has(task.id)) await settle(task.id, task.name);
+          lastRun.set(task.id, task.last_run_at);
         }
         primed = true;
       } catch {
         // The next poll tries again; a service that is down has its own banner.
+      } finally {
+        polling = false;
+        if (!stopped && !document.hidden) timer = setTimeout(() => void poll(), POLL_MS);
       }
-      if (!stopped) timer = setTimeout(() => void poll(), POLL_MS);
     };
-    timer = setTimeout(() => void poll(), FIRST_POLL_MS);
+    const visibility = () => {
+      clearTimeout(timer);
+      if (!document.hidden) void poll();
+    };
+    document.addEventListener("visibilitychange", visibility);
+    if (!document.hidden) timer = setTimeout(() => void poll(), FIRST_POLL_MS);
     return () => {
       stopped = true;
+      document.removeEventListener("visibilitychange", visibility);
       abort.abort();
       clearTimeout(timer);
     };

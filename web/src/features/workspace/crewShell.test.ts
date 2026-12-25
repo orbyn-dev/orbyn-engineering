@@ -1,3 +1,4 @@
+import { useWorkspace } from "../../product/state/workspace";
 import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -119,11 +120,8 @@ describe("crewShell cold-boot null -> installed transitions", () => {
     realCrewShell.useBotSessionFocus.getState().clear();
 
     const t1 = makeThread("t1");
-    const initialThreads: Record<string, Thread> = { t1 };
-    const { rerender } = renderHook(
-      ({ threads }: { threads: Record<string, Thread> }) => useSyncFocusedBot(threads, true),
-      { initialProps: { threads: initialThreads } },
-    );
+    useWorkspace.setState({ threads: { t1 } });
+    renderHook(() => useSyncFocusedBot(true));
 
     act(() => {
       installCrewShell(realCrewShell);
@@ -138,7 +136,7 @@ describe("crewShell cold-boot null -> installed transitions", () => {
     });
     expect(realCrewShell.useBotSessionFocus.getState().focused?.threadId).toBe("t1");
 
-    rerender({ threads: {} });
+    act(() => useWorkspace.setState({ threads: {} }));
     expect(realCrewShell.useBotSessionFocus.getState().focused).toBeNull();
   });
 });

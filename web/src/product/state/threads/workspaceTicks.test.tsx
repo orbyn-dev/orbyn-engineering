@@ -1,8 +1,8 @@
 import { act, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { api } from "../../api/client";
-import type { Thread, UpdateStatus, WorkspaceStatus } from "../../api/types";
-import { useWorkspace } from "./workspace";
+import { api } from "../../../api/client";
+import type { Thread, UpdateStatus, WorkspaceStatus } from "../../../api/types";
+import { useWorkspace } from "../workspace";
 
 const thread = { id: "chat", project_id: "project", title: "Stable" } as Thread;
 const ready = <T,>(data: T) => ({ data, error: null, loading: false });
