@@ -71,11 +71,15 @@ impl Core {
 
     fn refresh_binding_after_removal(&self, instance: &ProviderInstance) -> Result<()> {
         let saved = self.saved_aliases_for(instance)?;
-        let Some(record) = self.bindings().get(&instance.id).map_err(keychain_error)? else {
+        self.sync_binding_aliases(&instance.id, &saved)
+    }
+
+    fn sync_binding_aliases(&self, instance_id: &str, saved: &[String]) -> Result<()> {
+        let Some(record) = self.bindings().get(instance_id).map_err(keychain_error)? else {
             return Ok(());
         };
         if saved.is_empty() {
-            let _ = self.bindings().clear(&instance.id);
+            self.bindings().clear(instance_id).map_err(keychain_error)?;
             return Ok(());
         }
         let aliases: Vec<String> = record
@@ -84,11 +88,11 @@ impl Core {
             .filter(|alias| saved.contains(alias))
             .collect();
         if aliases.is_empty() {
-            let _ = self.bindings().clear(&instance.id);
+            self.bindings().clear(instance_id).map_err(keychain_error)?;
         } else {
-            let _ = self
-                .bindings()
-                .set(&instance.id, record.endpoint.as_deref(), &aliases);
+            self.bindings()
+                .set(instance_id, record.endpoint.as_deref(), &aliases)
+                .map_err(keychain_error)?;
         }
         Ok(())
     }
@@ -120,27 +124,7 @@ impl Core {
         self.claude_router_token_remove(instance_id)
             .map_err(credential_error)?;
         let saved = self.saved_aliases(instance_id, true)?;
-        let record = self.bindings().get(instance_id).map_err(keychain_error)?;
-        let Some(record) = record else {
-            return Ok(());
-        };
-        if saved.is_empty() {
-            let _ = self.bindings().clear(instance_id);
-        } else {
-            let aliases: Vec<String> = record
-                .credential_aliases
-                .into_iter()
-                .filter(|alias| saved.contains(alias))
-                .collect();
-            if aliases.is_empty() {
-                let _ = self.bindings().clear(instance_id);
-            } else {
-                let _ = self
-                    .bindings()
-                    .set(instance_id, record.endpoint.as_deref(), &aliases);
-            }
-        }
-        Ok(())
+        self.sync_binding_aliases(instance_id, &saved)
     }
 }
 
@@ -357,5 +341,98 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn remove_connection_secret_propagates_keychain_binding_update_errors() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use zeroize::Zeroizing;
+
+        use crate::credentials::{Failure, SecretBackend};
+
+        struct FailBindingWrites {
+            inner: MemoryBackend,
+            fail_writes: AtomicBool,
+        }
+
+        impl SecretBackend for FailBindingWrites {
+            fn get(
+                &self,
+                service: &str,
+                account: &str,
+            ) -> std::result::Result<Option<Zeroizing<Vec<u8>>>, Failure> {
+                self.inner.get(service, account)
+            }
+
+            fn set(
+                &self,
+                service: &str,
+                account: &str,
+                bytes: &[u8],
+            ) -> std::result::Result<(), Failure> {
+                if self.fail_writes.load(Ordering::SeqCst) && service.contains("connection-binding")
+                {
+                    return Err(Failure::Unusable);
+                }
+                self.inner.set(service, account, bytes)
+            }
+
+            fn delete(&self, service: &str, account: &str) -> std::result::Result<(), Failure> {
+                if self.fail_writes.load(Ordering::SeqCst) && service.contains("connection-binding")
+                {
+                    return Err(Failure::Unusable);
+                }
+                self.inner.delete(service, account)
+            }
+        }
+
+        let dir = crate::testing::TempDir::new();
+        let backend = Arc::new(FailBindingWrites {
+            inner: MemoryBackend::default(),
+            fail_writes: AtomicBool::new(false),
+        });
+        let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        cfg.engines.lookup_latest = false;
+        let mut core = Core::open(cfg).unwrap();
+        core.credentials = Credentials::new(backend.clone(), DEV_SERVICE);
+
+        let id = "deepseek-binding-fail-test";
+        let instance = ProviderInstance {
+            id: id.into(),
+            driver: "deepseek".into(),
+            name: Some("DeepSeek Work".into()),
+            enabled: true,
+            ..ProviderInstance::default()
+        };
+        let value = serde_json::to_string(&vec![instance]).unwrap();
+        core.store
+            .change_settings(|_| {
+                Ok((
+                    (),
+                    vec![crate::store::scoped_settings::SettingWrite::Global {
+                        key: "pref:provider_instances".into(),
+                        value: Some(value),
+                    }],
+                ))
+            })
+            .unwrap();
+
+        core.save_connection_secret(id, "API_KEY", "sk-one")
+            .unwrap();
+        core.save_connection_secret(id, "EXTRA_KEY", "sk-two")
+            .unwrap();
+
+        // Failing binding set when one alias remains must propagate instead of swallowing.
+        backend.fail_writes.store(true, Ordering::SeqCst);
+        let set_err = core
+            .remove_connection_secret(id, "EXTRA_KEY")
+            .expect_err("binding set failure must propagate");
+        assert_eq!(set_err.code(), "keychain_unavailable");
+
+        // Failing binding clear when the last alias is removed must also propagate.
+        let clear_err = core
+            .remove_connection_secret(id, "API_KEY")
+            .expect_err("binding clear failure must propagate");
+        assert_eq!(clear_err.code(), "keychain_unavailable");
     }
 }

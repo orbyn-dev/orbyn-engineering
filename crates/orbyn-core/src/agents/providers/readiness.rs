@@ -575,14 +575,14 @@ impl Core {
         generation: u64,
     ) -> Result<(ProviderReadiness, Option<EngineStartIssue>)> {
         let status = self.engines.status(id).await?;
-        let models = self.engine_models(id, refresh).await.ok();
-        let started = session_started(&status, models.as_ref());
+        let models = self.engine_models(id, refresh).await?;
+        let started = session_started(&status, Some(&models));
         let probed_at = crate::util::now();
         let issue = status.start_issue.clone();
         Ok((
             provider_readiness_with_registry(
                 &status,
-                models.as_ref(),
+                Some(&models),
                 started,
                 generation,
                 "local",
