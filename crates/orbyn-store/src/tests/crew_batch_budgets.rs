@@ -329,3 +329,176 @@ fn crew_merge_and_review_batch_loaders_parity() {
         (4, 1, 1)
     );
 }
+
+#[test]
+fn misc_store_batch_o1_and_parity() {
+    let f = fixture();
+    let s = &f.store;
+    let project: String = s
+        .reader()
+        .query_row(
+            "SELECT project_id FROM threads WHERE id = ?1",
+            [&f.thread],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let c0 = "crew-msg";
+    let (m0, m1, m2) = (h("m0"), h("m1"), h("m2"));
+    let (t0, t1, t2) = (h("tm0"), h("tm1"), h("tm2"));
+    {
+        let mut conn = s.writer();
+        conn.execute_batch("PRAGMA foreign_keys = OFF").unwrap();
+        let tx = conn.transaction().unwrap();
+        let put = |q: &str, p: &[&dyn ToSql]| {
+            tx.execute(q, p).unwrap();
+        };
+        for (i, (tid, mid, snd, rec)) in [
+            (&t0, &m0, "lead", "w0"),
+            (&t1, &m1, "lead", "w1"),
+            (&t2, &m2, "w1", "lead"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let ts = format!("2026-01-01T00:00:0{i}Z");
+            put(
+                "INSERT INTO crew_tasks (id,crew_id,run_id,state,created_at,updated_at) VALUES (?1,?2,?3,'running',?4,?4)",
+                &[&tid.as_str(), &c0, &format!("rm-{i}"), &ts],
+            );
+            if i < 2 {
+                put(
+                    "INSERT INTO crew_runs (task_id,lead_thread_id,member) VALUES (?1,?2,?3)",
+                    &[&tid.as_str(), &f.thread, &format!("m-{i}")],
+                );
+            }
+            let body = format!("{{\"created_at\":\"{ts}\",\"in_reply_to\":null}}");
+            put(
+                "INSERT INTO crew_messages (id,task_id,recipient,kind,body,sender) VALUES (?1,?2,?3,'tell',?4,?5)",
+                &[&mid.as_str(), &tid.as_str(), &rec, &body, &snd],
+            );
+        }
+        put(
+            "INSERT INTO crew_deliveries (message_id,recipient,thread_id,mode,at) VALUES (?1,'w1','th','held','2026-01-01T00:00:01Z')",
+            &[&m1.as_str()],
+        );
+        put(
+            "INSERT INTO crew_deliveries (message_id,recipient,thread_id,mode,at) VALUES (?1,'w1','th','live','2026-01-01T00:00:02Z')",
+            &[&m1.as_str()],
+        );
+        put(
+            "INSERT INTO crew_deliveries (message_id,recipient,thread_id,mode,at) VALUES (?1,'w2','th','live','2026-01-01T00:00:03Z')",
+            &[&m1.as_str()],
+        );
+        put(
+            "INSERT INTO crew_deliveries (message_id,recipient,thread_id,mode,at) VALUES (?1,'w1','th','held','2026-01-01T00:00:04Z')",
+            &[&m2.as_str()],
+        );
+        put(
+            "INSERT INTO crew_deliveries (message_id,recipient,thread_id,mode,at) VALUES (?1,'w2','th','live','2026-01-01T00:00:05Z')",
+            &[&m2.as_str()],
+        );
+        put(
+            "INSERT INTO task_runs (id,task_id,source,started_at,started_unix,thread_id,status,queued_id) VALUES ('tr1','st1','cron','t1',10,NULL,'started','q1')",
+            &[],
+        );
+        put(
+            "INSERT INTO task_runs (id,task_id,source,started_at,started_unix,thread_id,status,queued_id) VALUES ('tr2','st1','cron','t2',9,NULL,'started','q2')",
+            &[],
+        );
+        put(
+            "INSERT INTO task_runs (id,task_id,source,started_at,started_unix,thread_id,status,queued_id) VALUES ('tr3','st1','cron','t3',8,NULL,'started','q3')",
+            &[],
+        );
+        put(
+            "INSERT INTO task_runs (id,task_id,source,started_at,started_unix,thread_id,status,queued_id) VALUES ('tr4','st1','cron','t4',7,NULL,'skipped',NULL)",
+            &[],
+        );
+        put(
+            "INSERT INTO runs (id,thread_id,engine,state,owner_epoch,started_at,ended_at,queued_message_id) VALUES ('r1',?1,'claude','running','e','t1',NULL,'q1')",
+            &[&f.thread],
+        );
+        put(
+            "INSERT INTO runs (id,thread_id,engine,state,owner_epoch,started_at,ended_at,queued_message_id) VALUES ('r2',?1,'claude','completed','e','t1','t2','q1')",
+            &[&f.thread],
+        );
+        put(
+            "INSERT INTO queued_messages (id,thread_id,prompt,attachment_ids,created_at) VALUES ('q2',?1,'hi','[]','t2')",
+            &[&f.thread],
+        );
+
+        for i in 0..10 {
+            let th = format!("plan-th-{i:02}");
+            let ts = format!("2026-01-01T00:00:{i:02}Z");
+            put(
+                "INSERT INTO threads (id,project_id,title,engine,cwd,created_at,updated_at) VALUES (?1,?2,'t','claude','/repo',?3,?3)",
+                &[&th, &project, &ts],
+            );
+            let pl = format!(
+                "{{\"steps\":[{{\"id\":\"s{i}\",\"title\":\"Step item {i}\",\"completed\":false}}]}}"
+            );
+            put(
+                "INSERT INTO session_plan_revisions (thread_id,revision,project_id,plan_id,payload,created_at) VALUES (?1,1,?2,?3,?4,?5)",
+                &[&th, &project, &format!("p{i}"), &pl, &ts],
+            );
+        }
+        tx.commit().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+    }
+
+    s.reset_batch_query_count();
+    let (edges, _) = s.crew_message_edges(c0, 50, 200).unwrap();
+    let (labels, total) = s.crew_message_labels(c0, None, 50, 0).unwrap();
+    let tasks = s.crew_tasks_in_crew(c0).unwrap();
+    let trs = s.task_runs("st1").unwrap();
+    let plan_hits = s
+        .search_plan_steps(
+            &project,
+            &orbyn_contracts::SessionPlanStepSearch {
+                query: "step".into(),
+                selection: None,
+            },
+        )
+        .unwrap();
+    let q_total = s.batch_query_count();
+    assert!(
+        q_total <= 8,
+        "expected O(1) <= 8 batch queries, got {q_total}"
+    );
+
+    assert_eq!((total, edges.len(), tasks.len()), (3, 3, 2));
+    let l_m1 = labels.iter().find(|l| l.id == m1.as_str()).unwrap();
+    assert_eq!(
+        (
+            l_m1.mode.as_deref(),
+            l_m1.delivered_at.as_deref(),
+            l_m1.recipients
+        ),
+        (Some("live"), Some("2026-01-01T00:00:03Z"), 2)
+    );
+    let l_m2 = labels.iter().find(|l| l.id == m2.as_str()).unwrap();
+    assert_eq!(
+        (
+            l_m2.mode.as_deref(),
+            l_m2.delivered_at.as_deref(),
+            l_m2.recipients
+        ),
+        (None, None, 2)
+    );
+    let l_m0 = labels.iter().find(|l| l.id == m0.as_str()).unwrap();
+    assert_eq!(
+        (
+            l_m0.mode.as_deref(),
+            l_m0.delivered_at.as_deref(),
+            l_m0.recipients
+        ),
+        (None, None, 0)
+    );
+
+    let outcomes: Vec<&str> = trs.iter().map(|r| r.outcome.as_str()).collect();
+    assert_eq!(
+        outcomes,
+        vec!["completed", "queued", "cancelled", "skipped"]
+    );
+    assert_eq!(plan_hits.matches.len(), 10);
+    assert_eq!(plan_hits.matches[0].thread_id, "plan-th-09");
+}
