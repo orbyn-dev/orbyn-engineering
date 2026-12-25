@@ -235,20 +235,20 @@ const PLAN_E_ATTEMPTS = [
   { attempt_id: "attempt-4", at: new Date(2026, 11, 16, 10, 31, 0).toISOString(), engine: "claude", context_sent: true, after_compaction: false, instructions_state: "partial", instructions_complete: false, omitted: ["docs/CLAUDE.md"], required_restored: [], source_count: 4, brief_digest: PLAN_E_BRIEF_DIGEST, inventory_digest: PLAN_E_INVENTORY_DIGEST, added_count: 0, changed_count: 0, removed_count: 1 },
   { attempt_id: "trace-replay-1", at: PLAN_E_AT, engine: "claude", context_sent: true, after_compaction: true, instructions_state: "complete", instructions_complete: true, omitted: [], required_restored: ["worker_plan"], source_count: 4, brief_digest: PLAN_E_BRIEF_DIGEST, inventory_digest: PLAN_E_INVENTORY_DIGEST, added_count: 1, changed_count: 2, removed_count: 0 },
 ];
-export const PLAN_E_CONTEXT = {
+export const PLAN_E_CONTEXT: SessionContext = {
   at: PLAN_E_AT, schema: 1, attempt_id: "trace-replay-1", engine: "claude", context_sent: true, after_compaction: true,
   instructions_state: "complete", instructions_complete: true, omitted: [], required_restored: ["worker_plan"],
   sources: [
-    { kind: "restored_plan", name: "worker_plan", origin: "orbyn", version: PLAN_E_INVENTORY_DIGEST, count: 8, evidence: "included_by_orbyn", included: true },
+    { kind: "restored_plan", name: "worker_plan", origin: "orbyn", version: PLAN_E_INVENTORY_DIGEST, count: big(8), evidence: "included_by_orbyn", included: true },
     { kind: "brief", name: "attempt_brief", origin: "crew", evidence: "included_by_orbyn", included: true },
     { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", included: true },
-    { kind: "skills", name: "selected_skills", origin: "orbyn", version: PLAN_E_INVENTORY_DIGEST, count: 4, evidence: "included_by_orbyn", included: true, inventory_complete: true },
+    { kind: "skills", name: "selected_skills", origin: "orbyn", version: PLAN_E_INVENTORY_DIGEST, count: big(4), evidence: "included_by_orbyn", included: true },
   ],
   attempts: PLAN_E_ATTEMPTS,
   history_complete: false,
   attempts_omitted: 2,
-} as unknown as SessionContext;
-export const PLAN_E_EMPTY_CONTEXT = {
+};
+export const PLAN_E_EMPTY_CONTEXT: SessionContext = {
   at: new Date(2026, 11, 16, 10, 12, 0).toISOString(), schema: 1, attempt_id: "approval-attempt", engine: "claude", context_sent: true, after_compaction: false,
   instructions_state: "complete", instructions_complete: true, omitted: [], required_restored: [],
   sources: [
@@ -256,7 +256,7 @@ export const PLAN_E_EMPTY_CONTEXT = {
     { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", included: true },
   ],
   attempts: [], history_complete: true, attempts_omitted: 0,
-} as unknown as SessionContext;
+};
 
 /** K3-a receipts + a latest context injection with selected skills + provider compaction rows (crew-plan-e only). */
 export function appendPlanEEvents(events: readonly WireThreadEvent[], threadId: string): WireThreadEvent[] {
@@ -392,12 +392,14 @@ const restoredItemSource = (item: { kind: string; label: string | null; source_d
 const RESTORE_APPLIED_ITEMS = restoreItemsFor(RESTORE_SELECTION_IDS);
 
 /** Applied worker context: F5 plan restored once + selected recorded context rows (metadata only). */
-export const RESTORE_APPLIED_CONTEXT = (() => {
-  const base = structuredClone(PLAN_E_CONTEXT) as unknown as Record<string, unknown> & { sources?: unknown[]; required_restored?: string[] };
-  base.required_restored = ["worker_plan", "recorded_context"];
-  base.sources = [...(base.sources ?? []), ...RESTORE_APPLIED_ITEMS.map(restoredItemSource)];
-  return base as unknown as SessionContext;
-})();
+export const RESTORE_APPLIED_CONTEXT: SessionContext = {
+  ...PLAN_E_CONTEXT,
+  required_restored: ["worker_plan", "recorded_context"],
+  sources: [
+    ...(PLAN_E_CONTEXT.sources ?? []),
+    ...RESTORE_APPLIED_ITEMS.map((item) => ({ ...restoredItemSource(item), bytes: big(item.bytes) })),
+  ],
+};
 
 export function appendRestoreEvents(events: readonly WireThreadEvent[], threadId: string, scenario: string): WireThreadEvent[] {
   const kind = restoreScenarioKind(scenario);

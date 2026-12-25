@@ -59,9 +59,6 @@ export interface AgentDeviceApiMock extends AgentApi {
   holdNextWrite(): () => void;
 }
 
-/** The short name for callers that read this mock beside the `agentApi` client. */
-export const createAgentMock = createAgentDeviceApiMock;
-
 export function createAgentDeviceApiMock(init: {
   access?: boolean;
   request?: AgentDeviceRequest | null;

@@ -136,9 +136,6 @@ export interface DeviceToolsApiMock extends DeviceToolsApi {
   holdNextWrite(): () => void;
 }
 
-/** The short name for callers that read this mock beside the `toolsApi` client. */
-export const createToolsMock = createDeviceToolsApiMock;
-
 export function createDeviceToolsApiMock(init: {
   platform?: Platform;
   state?: Partial<DeviceToolsState>;
