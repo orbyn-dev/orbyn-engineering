@@ -7,6 +7,34 @@ use super::*;
 #[cfg(target_os = "macos")]
 mod macos_tests;
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(super) fn seed_fixture_data(data: &Path) -> Confinement {
+    for dir in [
+        "runs/mine",
+        "runs/other",
+        "workspace/repo/p",
+        "workspace/lib",
+    ] {
+        std::fs::create_dir_all(data.join(dir)).unwrap();
+    }
+    for (file, text) in [
+        ("orbyn.sqlite3", "store"),
+        ("service.json", "{}"),
+        ("runs/mine/mcp.json", "mine"),
+        ("runs/other/mcp.json", "other"),
+        ("workspace/lib/skill.md", "skill"),
+    ] {
+        std::fs::write(data.join(file), text).unwrap();
+    }
+    Confinement::new(
+        data,
+        &data.join("runs/mine"),
+        &[&data.join("workspace/lib")],
+        &[&data.join("workspace/repo/p")],
+    )
+    .unwrap()
+}
+
 /// The message of a refusal to confine a worker; any other result fails the test.
 pub(super) fn refused<T: std::fmt::Debug>(result: Result<T>) -> String {
     match result {
