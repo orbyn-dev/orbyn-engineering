@@ -6,9 +6,12 @@
   padding: 0;
   container-type: inline-size;
 }
-.crew-chief-plan-actions {
-  width: min(calc(100% - 88px), calc(var(--reading-w, 760px) - 32px));
-  margin: 0 auto;
+.crew-todo-footer {
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border);
+}
+.crew-todo-footer .crew-workflow-links {
+  margin: 0;
 }
 .crew-todo-host,
 .crew-run-status-host {
@@ -81,8 +84,8 @@
   line-height: 20px;
   font-weight: 400;
   color: var(--color-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
 }
 .crew-todo-pill .crew-todo-chev {
   width: 16px;
@@ -196,10 +199,19 @@
 
 @container (max-width: 520px) {
   .crew-todo-pill,
-  .crew-chief-plan-actions,
   .crew-run-status {
     width: calc(100% - 40px);
   }
+}
+
+@container (max-width: 360px) {
+  .crew-todo-pill .crew-todo-lead { display: none; }
+  .crew-todo-pill .crew-todo-head { gap: 6px; }
+}
+
+/* Leave room for the conversation above an expanded plan on short screens. */
+@media (max-height: 640px) {
+  .crew-todo-pill .crew-todo-list { max-height: 20dvh; }
 }
 
 .crew-pane-stats {

@@ -172,3 +172,77 @@ fn recording_a_request_prunes_expired_rows_in_the_same_transaction() {
     assert!(recorded);
     assert_eq!(keys(&f.store), ["new"]);
 }
+
+#[test]
+fn prune_rejects_invalid_timestamp() {
+    let f = fixture();
+    let err = f
+        .store
+        .prune_usage_requests("not-a-timestamp")
+        .expect_err("non-RFC3339 timestamp must fail");
+    assert!(
+        matches!(err, crate::error::CoreError::Invalid(_)),
+        "expected CoreError::Invalid, got {err:?}"
+    );
+}
+
+#[test]
+fn startup_prune_handles_expired_and_over_cap_recent_rows_together() {
+    let f = fixture();
+    let recent = now();
+    let max_rows = crate::runs::usage_retention::MAX_USAGE_REQUEST_ROWS;
+    let extra_recent = 4;
+    let expired_count = 3;
+    {
+        let mut conn = f.store.writer();
+        let tx = conn.transaction().unwrap();
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO usage_requests
+                 (request_key, account, harness, at, day, evidence, created_at)
+                 VALUES (?1, 'acct', 'claude', '2026-12-10T01:00:00Z',
+                         '2026-12-10', 'provider_response', ?2)",
+            )
+            .unwrap();
+        for index in 0..expired_count {
+            insert
+                .execute(params![format!("old-{index}"), OLD])
+                .unwrap();
+        }
+        for index in 0..(max_rows + extra_recent) {
+            insert
+                .execute(params![format!("recent-{index}"), recent])
+                .unwrap();
+        }
+        drop(insert);
+        tx.commit().unwrap();
+    }
+    let path = f.path.clone();
+    drop(f.store);
+
+    let reopened = Store::open(&path, "epoch-b").unwrap();
+    let conn = reopened.reader();
+    let remaining: i64 = conn
+        .query_row("SELECT COUNT(*) FROM usage_requests", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        remaining, max_rows,
+        "startup prunes both expired rows and over-cap recent rows"
+    );
+    let remaining_expired: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM usage_requests WHERE created_at = ?1",
+            [OLD],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining_expired, 0);
+    let oldest_surviving: String = conn
+        .query_row(
+            "SELECT request_key FROM usage_requests ORDER BY id ASC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(oldest_surviving, format!("recent-{extra_recent}"));
+}

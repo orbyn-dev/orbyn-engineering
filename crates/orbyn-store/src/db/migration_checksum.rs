@@ -6,6 +6,7 @@
 //! the open immediately instead of running against a drifted schema.
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use rusqlite::Connection;
 
@@ -13,9 +14,36 @@ use crate::error::{CoreError, Result};
 use crate::migrations::MIGRATIONS;
 use crate::util::sha256_hex;
 
+static EXPECTED_CHECKSUMS: OnceLock<HashMap<i64, String>> = OnceLock::new();
+
+fn expected_checksums() -> &'static HashMap<i64, String> {
+    EXPECTED_CHECKSUMS.get_or_init(|| {
+        MIGRATIONS
+            .iter()
+            .map(|(version, sql)| (*version, checksum(sql)))
+            .collect()
+    })
+}
+
 pub(crate) fn checksum(sql: &str) -> String {
     let normalized = sql.replace("\r\n", "\n");
     sha256_hex(normalized.as_bytes())
+}
+
+pub(crate) fn has_table(conn: &Connection, table: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [table],
+        |row| row.get(0),
+    )?)
+}
+
+pub(crate) fn has_index(conn: &Connection, index: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+        [index],
+        |row| row.get(0),
+    )?)
 }
 
 pub(crate) fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
@@ -43,10 +71,7 @@ pub(crate) fn ensure_checksum_column(conn: &Connection) -> Result<()> {
 /// Verifies every checksummed ledger row against this build's migration SQL before any
 /// migration or recovery runs. Legacy rows with NULL checksums stay unverified.
 pub(crate) fn verify_recorded(conn: &Connection) -> Result<()> {
-    let expected: HashMap<i64, String> = MIGRATIONS
-        .iter()
-        .map(|(version, sql)| (*version, checksum(sql)))
-        .collect();
+    let expected = expected_checksums();
     let mut statement =
         conn.prepare("SELECT version, checksum FROM schema_migrations WHERE checksum IS NOT NULL")?;
     let rows = statement.query_map([], |row| {

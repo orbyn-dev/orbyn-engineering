@@ -3,14 +3,10 @@ import type { BrowserProfile } from "../../api/types";
 import type { DeviceToolList } from "../../generated/DeviceToolList";
 
 export { ApiFailure, api } from "../../api/client";
+export { queryPreferences, updatePreferences } from "../../api/preferences";
 export { semStatus } from "../../api/sem";
 
 const q = encodeURIComponent;
-
-/** Lists named browser profiles managed by the service. */
-export function listBrowserProfiles(signal?: AbortSignal) {
-  return request<BrowserProfile[]>("GET", "/api/browser-profiles", undefined, signal);
-}
 
 /** Creates a named browser profile. */
 export function createBrowserProfile(name: string) {

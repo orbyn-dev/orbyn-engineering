@@ -1,27 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NETWORK_ERROR, request } from "./client";
 import { LANE_TIMEOUT_MS, asBackground, SLOW_LANE_CAP, laneFor, reserveStreamConnection, resetLanesForTests } from "./lanes";
-
-interface Pending {
-  path: string;
-  signal: AbortSignal | undefined;
-  answer: (body: unknown) => void;
-}
-
-/** A fetch whose answers the test gives by hand, so what is in flight can be counted. */
-function holdFetch() {
-  const pending: Pending[] = [];
-  const fetchMock = vi.fn((url: string, init?: RequestInit) => {
-    const signal = init?.signal ?? undefined;
-    return new Promise<Response>((resolve, reject) => {
-      const path = url.replace(/^https?:\/\/[^/]+/, "");
-      signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
-      pending.push({ path, signal, answer: (body) => resolve(new Response(JSON.stringify(body), { status: 200 })) });
-    });
-  });
-  vi.stubGlobal("fetch", fetchMock);
-  return { pending, fetchMock, inFlight: () => pending.filter((entry) => !entry.signal?.aborted) };
-}
+import { holdFetch, type PendingFetch } from "./tests/test-support";
 
 // Flush pending microtasks without waiting on a real timer.
 const tick = async () => {
@@ -29,7 +9,7 @@ const tick = async () => {
 };
 
 /** Answers everything that starts, including what only starts once a slot frees up. */
-async function finishAll(pending: Pending[]) {
+async function finishAll(pending: PendingFetch[]) {
   for (let round = 0; round < 10; round += 1) {
     const before = pending.length;
     for (const entry of [...pending]) entry.answer({});
@@ -57,6 +37,14 @@ describe("laneFor", () => {
       "/api/usage?days=30",
       "/api/limits",
       "/api/projects/p1/pulls/12/checks",
+      "/api/crew/threads/bots-summary?ids=t1,t2",
+      "/api/crew/needs-you",
+      "/api/crew/flow/crews",
+      "/api/tasks",
+      "/api/tasks/task-1/runs",
+      "/api/threads/t1/session",
+      "/api/threads/t1/session-plan",
+      "/api/threads/t1/session-plan/history",
     ]) {
       expect(laneFor("GET", path), path).toBe("slow");
     }
@@ -69,6 +57,10 @@ describe("laneFor", () => {
     expect(laneFor("GET", "/api/updates")).toBe("interactive");
     expect(laneFor("GET", "/api/threads?project_id=p1")).toBe("interactive");
     expect(laneFor("GET", "/api/threads/t1")).toBe("interactive");
+    expect(laneFor("GET", "/api/threads/t1/messages")).toBe("interactive");
+    expect(laneFor("GET", "/api/crew/threads/t1/channel/stream")).toBe("interactive");
+    expect(laneFor("POST", "/api/crew/threads/t1/channel/post")).toBe("interactive");
+    expect(laneFor("POST", "/api/tasks/t1/run")).toBe("interactive");
     expect(laneFor("POST", "/api/pulls/details")).toBe("interactive");
     expect(laneFor("POST", "/api/usage/refresh?days=30")).toBe("interactive");
     expect(laneFor("PATCH", "/api/threads/t1")).toBe("interactive");

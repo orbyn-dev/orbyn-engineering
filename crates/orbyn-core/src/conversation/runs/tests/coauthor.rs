@@ -34,6 +34,7 @@ fn sample_context(coauthor_attribution: bool, library_thread: bool) -> String {
         files: &[],
         handoff: None,
         crew_coordinator: None,
+        computer_use: None,
     })
 }
 

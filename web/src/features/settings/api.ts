@@ -37,6 +37,12 @@ import type { RedactionSettings } from "../../generated/RedactionSettings";
 import type { RedactionSurfaceChange } from "../../generated/RedactionSurfaceChange";
 import type { TextGenerators } from "../../generated/TextGenerators";
 import type { TriagePlaybook } from "../../generated/TriagePlaybook";
+import type { VaultCreateItemInput } from "../../generated/VaultCreateItemInput";
+import type { VaultItemCategory } from "../../generated/VaultItemCategory";
+import type { VaultItemSummary } from "../../generated/VaultItemSummary";
+import type { VaultListResponse } from "../../generated/VaultListResponse";
+import type { VaultRevealResponse } from "../../generated/VaultRevealResponse";
+import type { VaultUpdateItemInput } from "../../generated/VaultUpdateItemInput";
 
 const q = encodeURIComponent;
 
@@ -152,11 +158,6 @@ export function engineInstalls(engineId: string, signal?: AbortSignal) {
   return request<EngineInstalls>("GET", `/api/engines/${q(engineId)}/installs`, undefined, signal);
 }
 
-/** Installs a missing engine using its official non-interactive installer. */
-export function installEngine(engineId: string) {
-  return api.installEngine(engineId);
-}
-
 export function addRegistryEntry(id: string, distribution: string | undefined) {
   return request("POST", `/api/acp/registry/${q(id)}`, { distribution });
 }
@@ -258,6 +259,7 @@ export function listForges(signal?: AbortSignal) {
 }
 
 export { checkRepositoryAccess, setRepositoryForge } from "../../api/forgeAccess";
+export { forgeIdentityEndpoints } from "../../api/endpoints/forgeIdentities";
 
 export function nativeSessionCapabilities(engineId: string, signal?: AbortSignal) {
   return request<AcpSessionCapabilities>("GET", `/api/engines/${q(engineId)}/native-sessions/capabilities`, undefined, signal);
@@ -318,10 +320,13 @@ export function readSecretPattern(id: string, signal?: AbortSignal) {
   return request<RedactionPatternDetail>("GET", `/api/settings/secrets/patterns/${q(id)}`, undefined, signal);
 }
 
-/** The named browser profiles: a folder each, held by one Browser tab at a time. */
-export function listBrowserProfiles(signal?: AbortSignal) {
-  return request<BrowserProfile[]>("GET", "/api/browser-profiles", undefined, signal);
-}
+// 100% local encrypted Vault (#4638); list/create/update return masked previews only.
+export const listVaultItems = (category?: VaultItemCategory | "all", signal?: AbortSignal) =>
+  request<VaultListResponse>("GET", `/api/vault/items${category && category !== "all" ? `?category=${q(category)}` : ""}`, undefined, signal);
+export const createVaultItem = (input: VaultCreateItemInput) => request<VaultItemSummary>("POST", "/api/vault/items", input);
+export const updateVaultItem = (id: string, input: VaultUpdateItemInput) => request<VaultItemSummary>("PATCH", `/api/vault/items/${q(id)}`, input);
+export const deleteVaultItem = (id: string) => request<void>("DELETE", `/api/vault/items/${q(id)}`);
+export const revealVaultItem = (id: string) => request<VaultRevealResponse>("POST", `/api/vault/items/${q(id)}/reveal`, {});
 
 export function createBrowserProfile(name: string) {
   return request<BrowserProfile>("POST", "/api/browser-profiles", { name });

@@ -1,6 +1,6 @@
 use orbyn_contracts::{
-    CREW_MAX_DEPTH, CrewBotConfig, CrewBotRole, CrewWorkMode, ModelSelection, ProjectCrewProfile,
-    ProjectCrewProfileState, Thread, ThreadChannelState,
+    CREW_MAX_DEPTH, ChiefCommsMode, CrewBotConfig, CrewBotRole, CrewWorkMode, ModelSelection,
+    ProjectCrewProfile, ProjectCrewProfileState, Thread, ThreadChannelState,
 };
 use serde_json::{Value, json};
 
@@ -14,6 +14,7 @@ use crate::crew::counterexamples::{COUNTEREXAMPLE_DISPATCH_TOOL, COUNTEREXAMPLE_
 use crate::crew::profile::selection::provider_wire_id;
 use crate::crew::profile::{ProjectCrewStore, goal_roster_readiness};
 use crate::crew::{DELEGATE_TOOL, START_TOOL, delegate_tool_spec, tool, tool_specs_for_thread};
+use crate::tools::mcp::McpBinding;
 
 pub(super) fn append_writer_guidance(
     text: &mut String,
@@ -149,7 +150,11 @@ impl Core {
     /// Channel-delegated bots never see legacy lead-only `crew_start` / `crew_route` /
     /// `crew_review` / `crew_merge_*` tools; `depth = 0` Task Leads see only `crew_delegate`,
     /// and `depth >= 1` helpers see no Crew delegation tools at all (`StrictDepthOne`).
-    pub(crate) fn crew_tool_specs_for_thread(&self, thread_id: &str) -> Vec<Value> {
+    pub(crate) fn crew_tool_specs_for_thread(
+        &self,
+        thread_id: &str,
+        binding: &McpBinding,
+    ) -> Vec<Value> {
         if self.is_channel_bot_thread(thread_id) {
             let can_delegate_helper = {
                 let reg = self
@@ -234,13 +239,28 @@ impl Core {
                 }
             }
         }
+        if binding.scope.thread_id == thread_id && self.should_expose_tell_user_tool(binding) {
+            tools.push(crate::crew::channel_runner::chief_comms::tell_user_tool_spec());
+        }
         tools
     }
 
     /// Returns the `<chief_of_staff_coordinator>` context block for a Team-mode parent thread
     /// when its project Crew profile is `Ready`, or `None` for Solo mode / non-ready profiles /
     /// subagents / Crew workers.
+    #[cfg(test)]
     pub(crate) fn chief_of_staff_context(&self, thread: &Thread) -> Option<String> {
+        let mode = self.resolve_chief_comms_mode(thread).effective;
+        self.chief_of_staff_context_for_mode(thread, mode)
+    }
+
+    /// Renders `<chief_of_staff_coordinator>` for an explicitly resolved per-run `ChiefCommsMode`
+    /// so session-loss retries keep the run's immutable committed communication mode.
+    pub(crate) fn chief_of_staff_context_for_mode(
+        &self,
+        thread: &Thread,
+        comms_mode: ChiefCommsMode,
+    ) -> Option<String> {
         if !self.crew_enabled() {
             return None;
         }
@@ -254,6 +274,16 @@ impl Core {
         }
 
         let profile = self.ready_team_profile_for_thread(thread)?;
+        let auto_wake_line = if comms_mode == ChiefCommsMode::ToolOnly {
+            super::chief_comms::CHIEF_TOOL_ONLY_AUTO_WAKE_LINE
+        } else {
+            "- **Auto-wake (do NOT poll):** After dispatching all ready workers via `crew_delegate`, briefly tell the user what you \
+             delegated and **end your turn immediately**. Do **NOT** poll or block with `orbyn_thread_wait`, \
+             `sleep`, or repeated status reads — Orbyn automatically wakes you in a follow-up turn with a \
+             consolidated `<crew-bot-results>` summary once every bot delegated in this turn settles. \
+             An active Crew goal can wake earlier when a prerequisite unlocks more work. \
+             Check current attempts before assigning new work. Leave running siblings alone.\n"
+        };
 
         let mut text = String::from(
             "<chief_of_staff_coordinator>\n\
@@ -272,14 +302,11 @@ impl Core {
              locate and invoke `crew_delegate` through that MCP tool layer (for example \
              `tools.orbyn_engineering.crew_delegate`).\n\
              - Do **NOT** call legacy `crew_route` (or `crew_start`) for Project Crew bots — dispatch directly \
-             via `crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`.\n\
-             - **Auto-wake (do NOT poll):** After dispatching all ready workers via `crew_delegate`, briefly tell the user what you \
-             delegated and **end your turn immediately**. Do **NOT** poll or block with `orbyn_thread_wait`, \
-             `sleep`, or repeated status reads — Orbyn automatically wakes you in a follow-up turn with a \
-             consolidated `<crew-bot-results>` summary once every bot delegated in this turn settles. \
-             An active Crew goal can wake earlier when a prerequisite unlocks more work. \
-             Check current attempts before assigning new work. Leave running siblings alone.\n\
-             - **Structural scoping (`sem_*`):** Before splitting work across parallel `Builder` bots \
+             via `crew_delegate(bot=\"<bot_id>\", prompt=\"...\")`.\n",
+        );
+        text.push_str(auto_wake_line);
+        text.push_str(
+            "- **Structural scoping (`sem_*`):** Before splitting work across parallel `Builder` bots \
              alongside `SingleWriteLease`, use `sem_impact` / `sem_find` when available to map entity \
              boundaries and affected tests; instruct delegated `Researcher`, `Builder`, and `Reviewer` \
              bots to prefer built-in `sem_find`, `sem_diff`, `sem_impact`, and `sem_certify` tools when \
@@ -372,26 +399,13 @@ impl Core {
         }
 
         self.append_goal_context(thread, &profile, &mut text);
-        if let Ok(cu) = self.store.computer_use_config()
-            && cu.enabled
-            && cu.mode != orbyn_contracts::ComputerMode::Off
-        {
-            let mode_label = match cu.mode {
-                orbyn_contracts::ComputerMode::GuideOnly => {
-                    "Guide-only (read desktop state, inspect windows, and draw click-through overlay annotations; physical input clicks and typing are disabled)"
-                }
-                orbyn_contracts::ComputerMode::Controlled => {
-                    "Controlled (full desktop and browser control subject to per-app consent and approvals)"
-                }
-                orbyn_contracts::ComputerMode::Off => unreachable!(),
-            };
-            text.push_str(&format!(
-                "\n<computer_use>\nActive mode: {mode_label}\n\
-                 Priority 1 — Code, files, Git, tests, APIs: Always use normal code, terminal, MCP, and Crew tools; never drive a GUI for tasks a CLI or API can perform.\n\
-                 Priority 2 — Localhost & web checks: Prefer headless/CDP browser tools over moving the physical cursor.\n\
-                 Priority 3 — Native GUI apps & visual guidance: Use `computer_*` tools only when the user explicitly references a desktop app or visible screen, or when a task requires a GUI app with no CLI/API.\n\
-                 </computer_use>\n"
-            ));
+        if comms_mode == ChiefCommsMode::ToolOnly {
+            text.push_str(super::chief_comms::CHIEF_TOOL_ONLY_COMMS_BLOCK);
+        }
+        if let Some(block) = self.computer_use_prompt_block(true) {
+            text.push('\n');
+            text.push_str(&block);
+            text.push('\n');
         }
         text.push_str("</chief_of_staff_coordinator>");
         Some(text)

@@ -42,6 +42,8 @@ const STATES: Record<string, { word: string; tone: "ok" | "fail" | "run" | "stop
 };
 
 export interface RunPageFinding {
+  path: string;
+  line: number;
   where: string;
   claim: string;
   who: string;
@@ -338,15 +340,20 @@ export function runPageModel(detail: FlowTaskDetail, now: string, run?: FlowRunP
     purpose: cleanText(detail.brief.purpose, 600),
     files: detail.brief.files.slice(0, LIST_CAP).map((file) => cleanText(file, CAP.line)),
     budget: `${detail.brief.budget_turns} turns · ${detail.brief.budget_minutes} min`,
-    findings: detail.findings.slice(0, LIST_CAP).map((one) => ({
-      where: cleanText(`${one.path}${one.line > 0 ? `:${one.line}` : ""}`, CAP.line),
-      claim: cleanText(one.claim, CAP.line),
-      who: cleanText(`${one.lane} · round ${one.round}`, CAP.short),
-      severity: cleanText(one.severity, 20),
-      check: checkWord(cleanText(one.check, 30)),
-      status: findingStatusWord(cleanText(one.status, 30)),
-      blocks: one.blocks,
-    })),
+    findings: detail.findings.slice(0, LIST_CAP).map((one) => {
+      const line = typeof one.line === "number" && Number.isSafeInteger(one.line) && one.line > 0 ? one.line : 0;
+      return {
+        path: cleanText(one.path, CAP.line),
+        line,
+        where: cleanText(`${one.path}${line > 0 ? `:${line}` : ""}`, CAP.line),
+        claim: cleanText(one.claim, CAP.line),
+        who: cleanText(`${one.lane} · round ${one.round}`, CAP.short),
+        severity: cleanText(one.severity, 20),
+        check: checkWord(cleanText(one.check, 30)),
+        status: findingStatusWord(cleanText(one.status, 30)),
+        blocks: one.blocks,
+      };
+    }),
     findingsOmitted: Math.max(0, detail.findings.length - LIST_CAP),
     confirmed,
     gates: detail.gates.slice(0, LIST_CAP).map((gate) => cleanText(`${gate.stage}: ${plain(gate.decision)} · decided by ${decidedBy(gate)}`, CAP.line)),

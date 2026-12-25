@@ -1,10 +1,7 @@
-/**
- * A file dragged from the computer can be dropped anywhere in the window. Rendered app, real drag events:
- * what a person sees over the window, and where the file ends up.
- */
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
+import { useIdeMode } from "../../../features/ide";
 import { setTranscriptsApi } from "../../../features/thread/composer/transcripts/transcriptDrop";
 import { useDraftStore } from "../../../product/state/draftStore";
 import { useUi } from "../../../product/state/ui";
@@ -23,13 +20,10 @@ beforeEach(() => {
   useUi.getState().setPrefs({ welcomeDone: true });
   useDraftStore.setState({ files: [], snapShots: [], dropped: {}, launch: null, missingAttachments: false });
 });
-afterEach(() => {
-  vi.restoreAllMocks();
-});
+afterEach(() => { vi.restoreAllMocks(); });
 
 const file = (name: string) => new File(["x"], name);
 
-/** What the browser hands over while files are held: types and item kinds, and on the drop the files themselves. */
 function held(files: File[], folders: string[] = []) {
   const items = [
     ...files.map((one) => ({ kind: "file", type: one.type, getAsFile: () => one, webkitGetAsEntry: () => ({ isDirectory: false }) })),
@@ -41,16 +35,23 @@ function held(files: File[], folders: string[] = []) {
 const layer = () => document.querySelector<HTMLElement>(".file-drop:not([data-closing])");
 const gone = () => waitFor(() => expect(document.querySelector(".file-drop")).toBeNull());
 const attachments = () => screen.findByRole("list", { name: "Attachments" });
+const over = (dataTransfer: ReturnType<typeof held>, target: Element = document.body) => fireEvent.dragOver(target, { dataTransfer });
+const drop = (dataTransfer: ReturnType<typeof held>, target: Element = document.body) => fireEvent.drop(target, { dataTransfer });
+const mockUpload = () => vi.spyOn(api, "uploadAttachment").mockImplementation(async (_, one) => ({ id: one.name, name: one.name }) as never);
 
-/** The screen can be seen a moment before the window is listening: React runs the effects after it paints. */
+async function expectFiles(...names: string[]) {
+  const list = within(await attachments());
+  for (const name of names) expect(list.getByText(name)).toBeInTheDocument();
+}
+
 const settled = () => act(async () => {});
 
-async function openThread(id = THREAD) {
-  window.location.hash = `#/threads/${id}`;
+async function openThread() {
+  window.location.hash = `#/threads/${THREAD}`;
   render(<App />);
   await screen.findByRole("textbox", { name: /^Message / });
   await settled();
-  return useWorkspace.getState().threads[id]!.title;
+  return useWorkspace.getState().threads[THREAD]!.title;
 }
 
 async function openSkills() {
@@ -60,21 +61,44 @@ async function openSkills() {
   await settled();
 }
 
+describe("window drop ownership", () => {
+  it.each(["desktop", "code"])("leaves %s drops to the native or IDE handler", async (owner) => {
+    await openThread();
+    const upload = vi.spyOn(api, "uploadAttachment");
+    const previous = useIdeMode.getState();
+    try {
+      if (owner === "desktop") {
+        vi.stubGlobal("__TAURI_INTERNALS__", { invoke: vi.fn().mockResolvedValue(null) });
+        act(() => useUi.setState((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })));
+      } else {
+        act(() => useIdeMode.setState({ localMode: "ide", status: null }));
+      }
+      const data = held([file("notes.md")], ["src"]);
+      over(data);
+      expect(layer()).toBeNull();
+      drop(data);
+      expect(useDraftStore.getState().dropped).toEqual({});
+      expect(useDraftStore.getState().files).toEqual([]);
+      expect(upload).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      act(() => useIdeMode.setState(previous, true));
+    }
+  });
+});
+
 describe("on a thread screen", () => {
   it("frames the window, names the thread and the count, and attaches the files to its message box", async () => {
-    const upload = vi.spyOn(api, "uploadAttachment").mockImplementation(async (_thread, one) => ({ id: one.name, name: one.name }) as never);
+    const upload = mockUpload();
     const title = await openThread();
     const data = held([file("error.log"), file("trace.txt")]);
-    fireEvent.dragOver(document.body, { dataTransfer: data });
+    over(data);
     expect(layer()).toHaveTextContent(`Attach to ${title}`);
     expect(layer()).toHaveTextContent("2 files");
     expect(data.dropEffect).toBe("copy");
 
-    // Not prevented would mean the browser opens the file instead.
-    expect(fireEvent.drop(document.body, { dataTransfer: data })).toBe(false);
-    const list = await attachments();
-    expect(within(list).getByText("error.log")).toBeInTheDocument();
-    expect(within(list).getByText("trace.txt")).toBeInTheDocument();
+    expect(drop(data)).toBe(false);
+    await expectFiles("error.log", "trace.txt");
     await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
     expect(upload.mock.calls[0]?.[0]).toBe(THREAD);
     await gone();
@@ -83,9 +107,9 @@ describe("on a thread screen", () => {
   it("attaches a transcript as a transcript, as the message box does", async () => {
     const read = vi.fn().mockResolvedValue({ id: "tr1", title: "Redirect loop on logout", message_count: 214 });
     setTranscriptsApi({ read });
-    const upload = vi.spyOn(api, "uploadAttachment").mockResolvedValue({ id: "a1", name: "error.log" } as never);
+    const upload = mockUpload();
     await openThread();
-    fireEvent.drop(document.body, { dataTransfer: held([file("loop.orbyn.json")]) });
+    drop(held([file("loop.orbyn.json")]));
     expect(await screen.findByText("Redirect loop on logout")).toBeInTheDocument();
     expect(read).toHaveBeenCalledTimes(1);
     expect(upload).not.toHaveBeenCalled();
@@ -97,12 +121,12 @@ describe("on a screen with no thread", () => {
     const upload = vi.spyOn(api, "uploadAttachment");
     await openSkills();
     const data = held([file("brief.pdf")]);
-    fireEvent.dragOver(document.body, { dataTransfer: data });
+    over(data);
     expect(layer()).toHaveTextContent("Start a new thread");
     expect(layer()).toHaveTextContent("1 file");
-    fireEvent.drop(document.body, { dataTransfer: data });
+    drop(data);
     await waitFor(() => expect(window.location.hash).toBe("#/new"));
-    expect(within(await attachments()).getByText("brief.pdf")).toBeInTheDocument();
+    await expectFiles("brief.pdf");
     expect(upload).not.toHaveBeenCalled();
   });
 
@@ -110,63 +134,38 @@ describe("on a screen with no thread", () => {
     render(<App />);
     await screen.findByRole("textbox", { name: "Message" });
     await settled();
-    fireEvent.drop(document.body, { dataTransfer: held([file("one.txt")]) });
-    fireEvent.drop(document.body, { dataTransfer: held([file("two.txt")]) });
-    const list = await attachments();
-    expect(within(list).getByText("one.txt")).toBeInTheDocument();
-    expect(within(list).getByText("two.txt")).toBeInTheDocument();
+    drop(held([file("one.txt")]));
+    drop(held([file("two.txt")]));
+    await expectFiles("one.txt", "two.txt");
     expect(window.location.hash).toBe("");
   });
 });
 
-describe("over a target that already takes files", () => {
-  it("hands the message box its own drag and drop, attaching once", async () => {
-    const upload = vi.spyOn(api, "uploadAttachment").mockResolvedValue({ id: "a1", name: "error.log" } as never);
-    await openThread();
-    const box = document.querySelector<HTMLElement>(".composer-box")!;
-    const data = held([file("error.log")]);
-    fireEvent.dragOver(document.body, { dataTransfer: data });
-    expect(layer()).not.toBeNull();
-    fireEvent.dragOver(box, { dataTransfer: data });
-    expect(layer()).toBeNull();
-    fireEvent.drop(box, { dataTransfer: data });
-    await gone();
-    await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
-    expect(within(await attachments()).getAllByText("error.log")).toHaveLength(1);
+it.each([
+  ["composer", ".composer-box", "error.log"],
+  ["sidebar", `[data-thread-item="${THREAD}"]`, "error.log"],
+  ["project", ".folder-head", "loop.orbyn.json"],
+])("leaves the drop to the %s target", async (target, selector, name) => {
+  const upload = mockUpload();
+  if (target === "composer") await openThread();
+  else await openSkills();
+  const row = await waitFor(() => {
+    const element = document.querySelector<HTMLElement>(selector);
+    expect(element).not.toBeNull();
+    return element!;
   });
-
-  it("leaves a sidebar thread row's drop to that row", async () => {
-    vi.spyOn(api, "uploadAttachment").mockResolvedValue({ id: "a1", name: "error.log" } as never);
-    await openSkills();
-    const row = await waitFor(() => {
-      const found = document.querySelector<HTMLElement>(`[data-thread-item="${THREAD}"]`);
-      expect(found).not.toBeNull();
-      return found!;
-    });
-    const data = held([file("error.log")]);
-    fireEvent.dragOver(document.body, { dataTransfer: data });
-    fireEvent.dragOver(row, { dataTransfer: data });
-    expect(layer()).toBeNull();
-    fireEvent.drop(row, { dataTransfer: data });
-    await waitFor(() => expect(window.location.hash).toBe(`#/threads/${THREAD}`));
-    expect(within(await attachments()).getByText("error.log")).toBeInTheDocument();
-    expect(useDraftStore.getState().files).toEqual([]);
-  });
-
-  it("drops its frame over a project row that takes a transcript", async () => {
-    await openSkills();
-    const row = await waitFor(() => {
-      const found = document.querySelector<HTMLElement>(".folder-head");
-      expect(found).not.toBeNull();
-      return found!;
-    });
-    const data = held([file("loop.orbyn.json")]);
-    fireEvent.dragOver(document.body, { dataTransfer: data });
-    expect(layer()).not.toBeNull();
-    // The row keeps the event to itself, so the window only learns from not hearing of it.
-    fireEvent.dragOver(row, { dataTransfer: data });
-    await waitFor(() => expect(layer()).toBeNull());
-  });
+  const data = held([file(name)]);
+  over(data);
+  expect(layer()).not.toBeNull();
+  over(data, row);
+  await waitFor(() => expect(layer()).toBeNull());
+  if (target === "project") return;
+  drop(data, row);
+  await gone();
+  await waitFor(() => expect(upload).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(window.location.hash).toBe(`#/threads/${THREAD}`));
+  expect(within(await attachments()).getAllByText(name)).toHaveLength(1);
+  expect(useDraftStore.getState().files).toEqual([]);
 });
 
 describe("drags that must not attach", () => {
@@ -175,33 +174,25 @@ describe("drags that must not attach", () => {
     fireEvent.dragOver(document.body, { dataTransfer: { types: ["application/x-orbyn-file"], files: [] } });
     expect(document.querySelector(".file-drop")).toBeNull();
 
-    // A picture dragged from the page says "Files" too.
     const picture = document.body.appendChild(document.createElement("img"));
     fireEvent.dragStart(picture);
     const data = held([file("picture.png")]);
-    expect(fireEvent.dragOver(document.body, { dataTransfer: data })).toBe(false);
+    expect(over(data)).toBe(false);
     expect(document.querySelector(".file-drop")).toBeNull();
-    fireEvent.drop(document.body, { dataTransfer: data });
+    drop(data);
     expect(useDraftStore.getState().files).toEqual([]);
     fireEvent.dragEnd(picture);
-    fireEvent.dragOver(document.body, { dataTransfer: data });
+    over(data);
     expect(layer()).not.toBeNull();
     picture.remove();
   });
 
-  it("refuses a folder with a short message and attaches nothing from it", async () => {
+  it.each([[], ["notes.md"]].map((names) => ({ names })))("refuses a folder while preserving $names", async ({ names }) => {
     await openSkills();
-    fireEvent.drop(document.body, { dataTransfer: held([], ["src"]) });
+    drop(held(names.map(file), ["src"]));
     expect(await screen.findByText("Folders can’t be attached.")).toBeInTheDocument();
-    expect(useDraftStore.getState().files).toEqual([]);
-    expect(window.location.hash).toBe("#/skills");
-  });
-
-  it("attaches the files dropped beside a folder", async () => {
-    await openSkills();
-    fireEvent.drop(document.body, { dataTransfer: held([file("notes.md")], ["src"]) });
-    expect(await screen.findByText("Folders can’t be attached.")).toBeInTheDocument();
-    expect(useDraftStore.getState().files.map((one) => one.name)).toEqual(["notes.md"]);
+    expect(useDraftStore.getState().files.map((one) => one.name)).toEqual(names);
+    if (!names.length) expect(window.location.hash).toBe("#/skills");
   });
 
   it("is ignored while a dialog is open, without letting the browser open the file", async () => {
@@ -209,20 +200,20 @@ describe("drags that must not attach", () => {
     act(() => useUi.getState().setPalette("search"));
     await screen.findByRole("dialog");
     const data = held([file("error.log")]);
-    expect(fireEvent.dragOver(document.body, { dataTransfer: data })).toBe(false);
+    expect(over(data)).toBe(false);
     expect(data.dropEffect).toBe("none");
     expect(document.querySelector(".file-drop")).toBeNull();
-    expect(fireEvent.drop(document.body, { dataTransfer: data })).toBe(false);
+    expect(drop(data)).toBe(false);
     expect(useDraftStore.getState().files).toEqual([]);
   });
 
-  it.each(["side", "crew"] as const)("refuses a drop on a %s record with no message box", (relation) => {
+  it.each(["side", "crew", "loading"] as const)("refuses a drop on a %s record with no message box", (relation) => {
     const threads = useWorkspace.getState().threads;
     const record = { id: "record-1", title: "Record", lifecycle: { relation, archived_at: null } } as Thread;
-    useWorkspace.setState({ threads: { ...threads, [record.id]: record } });
+    if (relation !== "loading") useWorkspace.setState({ threads: { ...threads, [record.id]: record } });
     try {
       render(<FileDrop route={{ name: "thread", id: record.id }} draftShown={false} />);
-      fireEvent.drop(document.body, { dataTransfer: held([file("error.log")]) });
+      drop(held([file("error.log")]));
       expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("This thread can’t take files.");
       expect(useDraftStore.getState().dropped).toEqual({});
     } finally {
@@ -231,29 +222,17 @@ describe("drags that must not attach", () => {
   });
 });
 
-describe("the frame does not stay behind", () => {
-  it("goes when the drag leaves the window, but not when it moves between parts of it", async () => {
-    await openSkills();
-    fireEvent.dragOver(document.body, { dataTransfer: held([file("a.txt")]) });
+it.each(["leave", "escape", "silence"])("clears the frame on %s", async (reason) => {
+  await openSkills();
+  over(held([file("a.txt")]));
+  expect(layer()).not.toBeNull();
+  if (reason === "leave") {
     const inside = createEvent.dragLeave(document.body, { dataTransfer: held([]) });
     Object.defineProperty(inside, "relatedTarget", { value: document.querySelector("main") });
     fireEvent(document.body, inside);
     expect(layer()).not.toBeNull();
     fireEvent.dragLeave(document.body, { dataTransfer: held([]) });
-    await gone();
-  });
-
-  it("goes on Escape", async () => {
-    await openSkills();
-    fireEvent.dragOver(document.body, { dataTransfer: held([file("a.txt")]) });
-    fireEvent.keyDown(document.body, { key: "Escape" });
-    await gone();
-  });
-
-  it("goes when the drag falls silent", async () => {
-    await openSkills();
-    fireEvent.dragOver(document.body, { dataTransfer: held([file("a.txt")]) });
-    expect(layer()).not.toBeNull();
-    await gone();
-  });
+  }
+  if (reason === "escape") fireEvent.keyDown(document.body, { key: "Escape" });
+  await gone();
 });

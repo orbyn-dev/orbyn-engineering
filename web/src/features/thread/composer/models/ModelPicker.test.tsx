@@ -58,6 +58,17 @@ it("draws the designs' down chevron on the model chip, so the chip says it opens
   expect(trigger.querySelector("svg.lucide-chevron-down")).not.toBeNull();
 });
 
+it("keeps an unlisted saved model visible without checking the default", async () => {
+  const user = userEvent.setup();
+  const onPick = vi.fn();
+  render(<ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: "saved-model" }} onPick={onPick} />);
+  await user.click(screen.getByRole("button", { name: "saved-model" }));
+  const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+  expect(within(picker).getByRole("option", { name: /Small model/ })).toHaveAttribute("aria-selected", "false");
+  expect(within(picker).queryByRole("option", { selected: true })).toBeNull();
+  expect(onPick).not.toHaveBeenCalled();
+});
+
 it("shows the supplied Mixed or Automatic label without changing the underlying selection", async () => {
   const props = { engines, selected: { engine: "codex", model: "small" }, onPick: vi.fn() };
   const { rerender } = render(<ModelPickerTrigger {...props} triggerLabel="Mixed" />);
@@ -86,11 +97,17 @@ it("Shift+Tab from the chips goes to the search field, and from the search field
   expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
 });
 
-it("Tab reaches the chips and available Recheck actions before closing past the trigger", async () => {
+it("Tab reaches the chips, collapsed readiness toggle, and expanded Recheck actions before closing past the trigger", async () => {
   const { user, chip, search } = await openWithNeighbours();
   expect(search).toHaveFocus();
   await user.keyboard("{Tab}");
   expect(chip).toHaveFocus();
+  const review = await screen.findByRole("button", { name: /1 provider issue/i });
+  expect(review).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("button", { name: "Recheck Codex" })).toBeNull();
+  await user.keyboard("{Tab}");
+  expect(review).toHaveFocus();
+  await user.keyboard("{Enter}");
   const recheck = await screen.findByRole("button", { name: "Recheck Codex" });
   await user.keyboard("{Tab}");
   expect(recheck).toHaveFocus();
@@ -100,6 +117,8 @@ it("Tab reaches the chips and available Recheck actions before closing past the 
 
 it.each(["success", "failure"])("keeps keyboard focus in the picker during Recheck and after %s", async (outcome) => {
   const { user, chip, search } = await openWithNeighbours();
+  const review = await screen.findByRole("button", { name: /1 provider issue/i });
+  await user.click(review);
   const recheck = await screen.findByRole("button", { name: "Recheck Codex" });
   const record = await api.readiness("codex");
   let finish!: () => void;
@@ -110,7 +129,8 @@ it.each(["success", "failure"])("keeps keyboard focus in the picker during Reche
     return { ...record, first_failing_step: undefined, actions: [], stages: record.stages.map(({ step }) => ({ step, status: "ready" })) };
   });
   try {
-    await user.keyboard("{Tab}{Tab}");
+    search.focus();
+    await user.keyboard("{Tab}{Tab}{Tab}");
     expect(recheck).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(recheck).toBeDisabled();
@@ -495,7 +515,8 @@ it("renders DeepSeek Preview pill, deepseek ProviderLogo, and reasoning_effort t
   expect(deepseekGroup.querySelector(".model-preview-pill")).toHaveTextContent("Preview");
 
   const reasonerOption = within(deepseekGroup).getByRole("option", { name: /DeepSeek Reasoner/ });
-  expect(reasonerOption.querySelector(".model-option-tag")).toHaveTextContent("reasoning_effort");
+  expect(reasonerOption.querySelector(".model-option-tag")).toHaveTextContent("Reasoning effort");
+  expect(reasonerOption.textContent).not.toContain("reasoning_effort");
 
   const plainOption = within(deepseekGroup).getByRole("option", { name: /DeepSeek Plain/ });
   expect(plainOption.querySelector(".model-option-tag")).toBeNull();
@@ -525,7 +546,7 @@ it("renders reasoning_effort tag when config:reasoning_effort is exposed at the 
     options: [
       {
         id: "config:reasoning_effort",
-        label: "Reasoning effort",
+        label: "reasoning_effort",
         values: [
           { id: "low", label: "Low", default: false },
           { id: "high", label: "High", default: true },
@@ -547,7 +568,8 @@ it("renders reasoning_effort tag when config:reasoning_effort is exposed at the 
   const picker = await screen.findByRole("dialog", { name: "Choose a model" });
   const deepseekGroup = within(picker).getByRole("group", { name: "DeepSeek" });
   const chatOption = within(deepseekGroup).getByRole("option", { name: /DeepSeek Chat/ });
-  expect(chatOption.querySelector(".model-option-tag")).toHaveTextContent("reasoning_effort");
+  expect(chatOption.querySelector(".model-option-tag")).toHaveTextContent("Reasoning effort");
+  expect(chatOption.textContent).not.toContain("reasoning_effort");
 });
 
 it("takes hidden models and order from the service catalog rather than browser-local preferences", async () => {

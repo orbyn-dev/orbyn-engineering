@@ -8,6 +8,7 @@ import type { ThreadSessionView } from "../../../../../generated/ThreadSessionVi
 import { useConnection } from "../../../../../product/state/connection";
 import { useThreadLogs } from "../../../../../product/state/threadLogs";
 import { useUi } from "../../../../../product/state/ui";
+import { useActivityTarget } from "../../../../panels/activity/activityTarget";
 import { SessionPanel } from "../SessionPanel";
 
 const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -167,8 +168,8 @@ describe("SessionPanel clean Solo and disclosure", () => {
       status_label: "Stopped · Stopped by you", stop_code: "stopped_by_you", turns_used: 20,
       last_activity_at: ago(1), context_percent: 51, cumulative_tokens: 5_800_000 as unknown as bigint,
       policy: {
-        saved_policy: { mode: "finite", version: 1 },
-        effective_policy: { mode: "finite", version: 1 },
+        saved_policy: { mode: "continuous", version: 1 },
+        effective_policy: { mode: "continuous", version: 1 },
         fallback: false,
         turn_budget: 20,
         chief_wake_ceiling: 4,
@@ -251,5 +252,20 @@ describe("SessionPanel clean Solo and disclosure", () => {
     expect(screen.queryByRole("region", { name: "Shared tasks" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Deliverables" })).toBeNull();
     expect(document.querySelectorAll(".crew-sp-scroll > details.crew-sp-details")).toHaveLength(1);
+  });
+
+  it("shows a quiet Chief work log jump row separate from Workers and opens Activity -> Work log in one click", async () => {
+    const user = userEvent.setup();
+    useActivityTarget.setState({ pending: null, workLogTarget: null });
+    panel();
+    const workers = await screen.findByRole("region", { name: "Workers" });
+    const jump = screen.getByRole("button", { name: /Chief work log/i });
+    expect(jump).toBeVisible();
+    // Never conflates Chief with delegated child workers inside the Workers section.
+    expect(within(workers).queryByRole("button", { name: /Chief work log/i })).toBeNull();
+
+    await user.click(jump);
+    expect(useUi.getState()).toMatchObject({ panelOpen: true, panelTab: "activity" });
+    expect(useActivityTarget.getState().pending).toMatchObject({ threadId: "lead", section: "worklog" });
   });
 });

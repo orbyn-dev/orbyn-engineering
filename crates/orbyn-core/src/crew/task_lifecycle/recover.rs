@@ -37,9 +37,12 @@ impl Core {
     }
 
     pub(crate) async fn recover_crew_tasks(self: &Arc<Self>) {
+        let restart_at = crate::util::unix_now();
         let Ok(tasks) = self.store.crew_tasks_in_flight() else {
             return;
         };
+        // Recovery can itself put a task on hold. Credit only the holds that predate this pass.
+        self.excuse_held_downtime(restart_at);
         for (task, run) in tasks {
             if self
                 .store
@@ -86,7 +89,7 @@ impl Core {
                     .ok()
                     .flatten()
                     .or_else(|| crate::util::parse_time(&task.updated_at))
-                    .unwrap_or_else(crate::util::unix_now);
+                    .unwrap_or(restart_at);
                 let left = budget_left_after_downtime(
                     &task.created_at,
                     u64::from(brief.budget.minutes),
@@ -94,7 +97,7 @@ impl Core {
                     run.downtime_secs,
                 );
                 // Excused only after the allowance above was read from the earlier restarts' downtime.
-                let off = crate::util::unix_now().saturating_sub(last);
+                let off = restart_at.saturating_sub(last);
                 if let Err(error) = self.store.excuse_crew_downtime(&task.id, off) {
                     tracing::warn!(%error, task = %task.id, "could not record a crew task's off time");
                 }
@@ -151,14 +154,13 @@ impl Core {
                 }
             }
         }
-        self.excuse_held_downtime();
     }
 
     /// Credits the off time of the tasks waiting for a person. A held task has no budget timer across a restart and no
     /// recovery picks it up, so its minutes would otherwise count the whole window the app was off: when the lead resumes
     /// it, the remaining minutes are read from the run and that credit is what keeps them right. The credit's own audit row
     /// is the next restart's boundary (`excuse_crew_downtime`), so no off time is credited twice.
-    fn excuse_held_downtime(&self) {
+    fn excuse_held_downtime(&self, restart_at: i64) {
         let Ok(tasks) = self.store.crew_tasks_held() else {
             return;
         };
@@ -169,8 +171,8 @@ impl Core {
                 .ok()
                 .flatten()
                 .or_else(|| crate::util::parse_time(&task.updated_at))
-                .unwrap_or_else(crate::util::unix_now);
-            let off = crate::util::unix_now().saturating_sub(last);
+                .unwrap_or(restart_at);
+            let off = restart_at.saturating_sub(last);
             if let Err(error) = self.store.excuse_crew_downtime(&task.id, off) {
                 tracing::warn!(%error, task = %task.id, "could not record a held crew task's off time");
             }

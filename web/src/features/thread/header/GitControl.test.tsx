@@ -1,15 +1,22 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { createReposMock } from "../../../../mock/repos";
 import { api, ApiFailure } from "../../../api/client";
 import type { Thread } from "../../../api/types";
+import { useWorkspace } from "../../../product/state/workspace";
+import { chooseRepo, setReposApi } from "../../repos";
 import { BranchRow, GitActions } from "./GitControl";
 
 const thread: Thread = { id: "writing", project_id: "project", title: "Task", engine: "claude", model: "chosen",
   cwd: "/checkout", worktree: null, skill_profile: null, active_run: null, last_run_state: null,
   created_at: "", updated_at: "", scratch: false };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  chooseRepo("writing", null);
+  setReposApi(null);
+  vi.restoreAllMocks();
+});
 
 async function open(label: string) {
   const user = userEvent.setup();
@@ -154,4 +161,43 @@ it("keeps keyboard focus in Git through loading, cancellation, failure and retry
   expect(screen.getByRole("menuitem", { name: "Commit" })).toBeDisabled();
   await user.keyboard("{Escape}");
   expect(trigger).toHaveFocus();
+});
+
+it("folds the current branch into the Git button while preserving its accessible name and Switch branch… action", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api, "branches").mockResolvedValue([{ name: "feat/topbar", current: true, remote: false }] as never);
+  render(<GitActions thread={thread} branch="feat/topbar" />);
+  const trigger = screen.getByRole("button", { name: "Git" });
+  expect(trigger).toHaveTextContent("feat/topbar");
+  expect(trigger).toHaveAttribute("aria-description", "Current branch · feat/topbar");
+  expect(trigger).toHaveAttribute("title", "Git · feat/topbar");
+  await user.click(trigger);
+  await user.click(await screen.findByRole("menuitem", { name: "Switch branch…" }));
+  expect(await screen.findByRole("dialog", { name: "Switch branch" })).toBeVisible();
+});
+
+it("folds the current branch and updates .git-trigger when switching repositories in a multi-repo thread", async () => {
+  const user = userEvent.setup();
+  useWorkspace.setState({ threads: { writing: thread as never } });
+  setReposApi(
+    createReposMock({
+      threads: {
+        writing: [
+          { repo_id: "project", name: "app", branch: "feat/primary", added: 0, deleted: 0, trusted: true },
+          { repo_id: "planner", name: "orbyn-planner", branch: "feat/planner", added: 0, deleted: 0, trusted: true },
+        ],
+      },
+    }),
+  );
+  render(<GitActions thread={thread} branch="feat/primary" />);
+  const trigger = screen.getByRole("button", { name: "Git" });
+  await waitFor(() => expect(trigger).toHaveTextContent("feat/primary"));
+  expect(trigger).toHaveAttribute("aria-description", "Current branch · feat/primary");
+
+  await user.click(await screen.findByRole("button", { name: "Repository: app" }));
+  await user.click(await screen.findByRole("menuitem", { name: "orbyn-planner" }));
+
+  await waitFor(() => expect(trigger).toHaveTextContent("feat/planner"));
+  expect(trigger).toHaveAttribute("aria-description", "Current branch · feat/planner");
+  expect(trigger).toHaveAttribute("title", "Git · feat/planner");
 });

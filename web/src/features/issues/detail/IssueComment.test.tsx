@@ -241,3 +241,124 @@ it.each([false, true])("rechecks a lost reply without repeating a committed POST
   expect(area).toHaveValue("Do not repeat this");
   expect(comment).toHaveBeenCalledTimes(1);
 });
+
+it.each([false, true])("keeps a resize selection unless focus moved during the detail read (moved %s)", async (moved) => {
+  setViewportWidth(1400);
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  window.location.hash = ISSUE;
+  const page = () => <QueueScope><button data-sidebar-toggle>Show sidebar</button><IssuesPage /></QueueScope>;
+  const view = render(page());
+  const original = await box();
+  fireEvent.change(original, { target: { value: "One reply" } });
+  original.focus();
+  original.setSelectionRange(1, 5, "backward");
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  const read = mock.get;
+  const get = vi.spyOn(mock, "get").mockImplementationOnce(async (...args) => {
+    await pending;
+    return read(...args);
+  });
+  setViewportWidth(375);
+  view.rerender(page());
+  await waitFor(() => expect(get).toHaveBeenCalled());
+  const toggle = screen.getByRole("button", { name: "Show sidebar" });
+  const replacement = await box();
+  expect(replacement).not.toBe(original);
+  expect(replacement).toHaveFocus();
+  expect([replacement.selectionStart, replacement.selectionEnd, replacement.selectionDirection]).toEqual([1, 5, "backward"]);
+  expect(commentButton()).toBeDisabled();
+  fireEvent.submit(replacement.closest("form")!);
+  expect(mock.writes).toEqual([]);
+  const user = userEvent.setup();
+  if (moved) await user.click(toggle);
+  else await user.keyboard("ur r");
+  await act(async () => { release(); });
+  await waitFor(() => expect(commentButton()).toBeEnabled());
+  expect(await box()).toBe(replacement);
+  expect(mock.writes).toEqual([]);
+  if (moved) expect(toggle).toHaveFocus();
+  else {
+    expect(replacement).toHaveFocus();
+    expect(replacement).toHaveValue("Our reply");
+    expect(replacement.selectionStart).toBe(5);
+  }
+});
+
+it("allows typing but blocks a comment on a cached issue until the fresh read succeeds", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  const cached = () => (
+    <QueueScope>
+      <IssueDetail tracker="github" scope="orbyn-dev/orbyn-engineering" issueKey="412" cacheScope="comment-refresh" />
+    </QueueScope>
+  );
+  const { rerender } = render(cached());
+  fireEvent.change(await box(), { target: { value: "Local draft" } });
+  rerender(<QueueScope>{null}</QueueScope>);
+  const get = mock.get;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  vi.spyOn(mock, "get").mockImplementationOnce(async (...args) => {
+    await gate;
+    return get(...args);
+  });
+  rerender(cached());
+  const field = await box();
+  expect(field).toHaveValue("Local draft");
+  expect(field).toBeEnabled();
+  fireEvent.change(field, { target: { value: "Updated draft" } });
+  expect(commentButton()).toBeDisabled();
+  fireEvent.submit(field.closest("form")!);
+  expect(mock.writes).toEqual([]);
+  await act(async () => { release(); });
+  await waitFor(() => expect(commentButton()).toBeEnabled());
+  expect(await box()).toHaveValue("Updated draft");
+  expect(mock.writes).toEqual([]);
+});
+
+it.each([
+  { status: 404, code: "not_found", message: "No such issue.", hint: "This issue isn’t available. Your draft is kept here so you can copy it.", retryable: false },
+  { status: 409, code: "wrong_issue", message: "This answer belongs to another issue.", hint: "Retry loading the issue to post.", retryable: true },
+])("replaces the loading hint on a failed resize reload ($status) without nesting .iss-main", async ({ status, code, message, hint, retryable }) => {
+  setViewportWidth(1400);
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  window.location.hash = ISSUE;
+  const page = () => <QueueScope><button data-sidebar-toggle>Show sidebar</button><IssuesPage /></QueueScope>;
+  const view = render(page());
+  const original = await box();
+  expect(view.container.querySelectorAll(".iss-main")).toHaveLength(1);
+  expect(view.container.querySelector(".iss-main .iss-main")).toBeNull();
+  fireEvent.change(original, { target: { value: "Unsaved reply" } });
+  original.focus();
+
+  let fail!: (error: ApiFailure) => void;
+  const pending = new Promise<never>((_, reject) => { fail = reject; });
+  const get = vi.spyOn(mock, "get").mockImplementationOnce(() => pending);
+  setViewportWidth(375);
+  view.rerender(page());
+  await waitFor(() => expect(get).toHaveBeenCalled());
+  expect(await screen.findByText("You can post once this issue loads.")).toBeVisible();
+
+  await act(async () => { fail(new ApiFailure(code, message, status)); });
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.queryByText("You can post once this issue loads.")).toBeNull();
+  expect(await box()).toHaveValue("Unsaved reply");
+  expect(screen.getByRole("status")).toHaveTextContent(hint);
+  expect(commentButton()).toBeDisabled();
+
+  if (retryable) {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(commentButton()).toBeEnabled());
+    expect(await box()).toHaveValue("Unsaved reply");
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(view.container.querySelectorAll(".iss-main")).toHaveLength(1);
+    expect(view.container.querySelector(".iss-main .iss-main")).toBeNull();
+  } else {
+    fireEvent.change(await box(), { target: { value: "" } });
+    expect(screen.queryByRole("textbox", { name: "Comment" })).toBeNull();
+  }
+});

@@ -11,6 +11,7 @@ fn proof(kind: &str) -> GoalProof {
         baseline: "base123".into(),
         checks: vec!["cargo test".into()],
         failed: false,
+        policy_violation: None,
         calls: Default::default(),
     }
 }
@@ -445,4 +446,102 @@ async fn candidate_must_include_both_writers_and_retries_cannot_adopt_a_rejected
     );
     assert_eq!(clean_head(worker).await.unwrap(), rejected);
     assert!(path.join("unexpected.txt").exists());
+}
+
+#[test]
+fn read_only_tester_proof_rejects_write_tools_and_unlisted_commands() {
+    let mut with_write_tool = proof("check");
+    command(&mut with_write_tool, "cargo test", 0);
+    with_write_tool.observe(&AgUiEvent::ToolCallStart {
+        tool_call_id: "edit-1".into(),
+        tool_call_name: "MultiEdit".into(),
+    });
+    assert_eq!(
+        with_write_tool.verify("VERDICT: PASS"),
+        Err("Read-only verification role invoked a disallowed tool.")
+    );
+
+    let mut review_with_edit = proof("review");
+    command(&mut review_with_edit, "git diff base123...HEAD", 0);
+    review_with_edit.observe(&AgUiEvent::ToolCallStart {
+        tool_call_id: "edit-2".into(),
+        tool_call_name: "str_replace_editor".into(),
+    });
+    assert_eq!(
+        review_with_edit.verify("VERDICT: APPROVE"),
+        Err("Read-only verification role invoked a disallowed tool.")
+    );
+
+    let mut with_unlisted_cmd = proof("check");
+    command(&mut with_unlisted_cmd, "cargo test", 0);
+    with_unlisted_cmd.observe(&AgUiEvent::ToolCallStart {
+        tool_call_id: "extra-cmd".into(),
+        tool_call_name: "run_command".into(),
+    });
+    with_unlisted_cmd.observe(&AgUiEvent::ToolCallArgs {
+        tool_call_id: "extra-cmd".into(),
+        delta: json!({"command": "touch hacked.txt", "cwd": "/repo"}).to_string(),
+    });
+    with_unlisted_cmd.observe(&AgUiEvent::Custom {
+        name: "tool.finished".into(),
+        value: json!({"toolCallId": "extra-cmd", "exitCode": 0}),
+    });
+    assert!(with_unlisted_cmd.verify("VERDICT: PASS").is_err());
+}
+
+#[test]
+fn completion_proof_rejects_self_reviewed_work() {
+    use orbyn_contracts::{CrewGoalAttempt, CrewGoalPlan};
+    let plan: CrewGoalPlan = serde_json::from_value(json!({
+        "objective": "Verify independent review at completion proof",
+        "acceptance": "Independent review passes",
+        "delivery": "patch",
+        "steps": [
+            {"id": "work", "title": "Work", "kind": "work", "depends_on": []},
+            {"id": "check", "title": "Check", "kind": "check", "depends_on": ["work"]},
+            {"id": "review", "title": "Review", "kind": "review", "depends_on": ["work"]}
+        ]
+    }))
+    .unwrap();
+    let head = "c".repeat(40);
+    let make_attempt = |step: &str, task: &str, bot: &str, evidence: String| CrewGoalAttempt {
+        task_id: task.into(),
+        step_id: step.into(),
+        attempt_number: Some(1),
+        bot_id: bot.into(),
+        bot_name: bot.into(),
+        reason: "step".into(),
+        wait_reason: None,
+        provider: Some("codex".into()),
+        model: Some("gpt-5.4".into()),
+        effort: None,
+        state: "succeeded".into(),
+        queued_at: "2026-12-21T00:00:00Z".into(),
+        started_at: Some("2026-12-21T00:01:00Z".into()),
+        ended_at: Some("2026-12-21T00:02:00Z".into()),
+        evidence: Some(evidence),
+        writer_head: (step == "work").then(|| head.clone()),
+        superseded_at: None,
+    };
+
+    let mut self_reviewed = orbyn_crew::goal::new(plan.clone(), None).unwrap();
+    self_reviewed.attempts = vec![
+        make_attempt("work", "t-w", "bot-author", "RESULT: DONE".into()),
+        make_attempt(
+            "check",
+            "t-c",
+            "bot-tester",
+            format!("Verified HEAD {head}\nVERDICT: PASS"),
+        ),
+        make_attempt(
+            "review",
+            "t-r",
+            "bot-author",
+            format!("Verified HEAD {head}\nVERDICT: APPROVE"),
+        ),
+    ];
+    assert!(super::require_verified(&self_reviewed, &head, true).is_err());
+
+    self_reviewed.attempts[2].bot_id = "bot-reviewer".into();
+    assert!(super::require_verified(&self_reviewed, &head, true).is_ok());
 }

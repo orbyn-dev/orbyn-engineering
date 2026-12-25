@@ -8,8 +8,9 @@
   color: var(--color-danger);
 }
 .set-pill.ok {
-  background: var(--color-greenSoft);
-  color: var(--color-green);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
 }
 .eh-table {
   container-type: inline-size;
@@ -62,21 +63,14 @@
     gap: 8px 12px;
     padding-block: 10px;
   }
-  .eh-table .set-tr > :nth-child(2) {
-    min-width: 0;
-  }
   .eh-table .set-tr > :nth-child(3) {
     grid-column: 2;
     justify-self: start;
     justify-content: flex-start;
-    min-width: 0;
-    max-width: 100%;
   }
   .eh-table .set-tr > :nth-child(4) {
     grid-column: 2;
     justify-self: start;
-    min-width: 0;
-    max-width: 100%;
   }
   .eh-table .set-tr > :nth-child(4):empty {
     display: none;
@@ -111,12 +105,12 @@
   border-left: 1px solid var(--color-borderStrong);
   margin: 2px 0 10px 2px;
   padding-left: 12px;
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 .eh-chain-kind {
   padding-bottom: 2px;
   color: var(--color-muted);
-  font-size: 12px;
+  font-size: var(--text-meta);
 }
 .eh-chain ol {
   list-style: none;
@@ -148,12 +142,12 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--color-textSoft);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .eh-stack-label {
   padding-top: 6px;
   color: var(--color-muted);
-  font-size: 12px;
+  font-size: var(--text-meta);
 }
 .eh-row-error {
   grid-column: 1 / -1;
@@ -188,7 +182,7 @@
   display: grid;
   gap: 4px;
   margin: 10px 0 4px;
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 .eh-key input {
   width: 100%;

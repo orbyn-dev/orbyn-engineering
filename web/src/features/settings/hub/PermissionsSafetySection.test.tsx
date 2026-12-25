@@ -1,0 +1,77 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installMockFetch } from "../../../test-support";
+import { useComputerControlStore } from "../../computer";
+import { resetPluginsStore, usePluginsStore } from "../../plugins";
+import { PermissionsSafetySection } from "./PermissionsSafetySection";
+
+function clearTauriBridge() {
+  delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+}
+
+describe("PermissionsSafetySection", () => {
+  beforeEach(() => {
+    clearTauriBridge();
+    resetPluginsStore();
+    useComputerControlStore.getState().reset();
+    installMockFetch();
+  });
+
+  afterEach(() => {
+    clearTauriBridge();
+    resetPluginsStore();
+    useComputerControlStore.getState().reset();
+    vi.restoreAllMocks();
+  });
+
+  it("exposes #general-screen-recording anchor and delegates Computer Use safety toggles to Plugins › Computer Use", async () => {
+    const invoke = vi.fn(async (command: string) => {
+      if (command === "computer_permissions_status") {
+        return {
+          platform: "macos",
+          accessibility: false,
+          screen_recording: true,
+          microphone: true,
+          all_granted: false,
+          polling: false,
+          panes: [],
+        };
+      }
+      if (command === "computer_use_tcc_status") {
+        return {
+          supported: true,
+          accessibility: false,
+          screen_recording: true,
+          all_granted: false,
+          open: false,
+        };
+      }
+      return null;
+    });
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = { invoke };
+
+    const { container } = render(<PermissionsSafetySection />);
+
+    const screenRecRow = container.querySelector("#general-screen-recording");
+    expect(screenRecRow).not.toBeNull();
+    expect(screenRecRow).toHaveTextContent("Screen Recording");
+    expect(await screen.findByText("Granted")).toBeVisible();
+    await waitFor(() => expect(usePluginsStore.getState().permissions).not.toBeNull());
+
+    expect(screen.getByRole("link", { name: "Configure" })).toHaveAttribute("href", "#/plugins/computer_use");
+    expect(screen.queryByRole("switch", { name: "Auto-pause on pointer movement" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Double-Esc panic abort" })).toBeNull();
+  });
+
+  it("avoids duplicate Protected apps blocklist heading and omits duplicate Computer Use safety toggles", async () => {
+    const { container } = render(<PermissionsSafetySection />);
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+
+    expect(screen.queryByRole("switch", { name: "Auto-pause on pointer movement" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Double-Esc panic abort" })).toBeNull();
+
+    const headings = [...container.querySelectorAll("h2")].map((el) => el.textContent?.trim());
+    expect(headings).not.toContain("Protected apps blocklist");
+    expect(container.querySelector("#safety-protected-apps")).toHaveTextContent("Protected apps blocklist");
+  });
+});

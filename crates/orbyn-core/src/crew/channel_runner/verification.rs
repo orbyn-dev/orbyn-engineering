@@ -479,7 +479,6 @@ mod tests {
             execution_policy: Default::default(),
             turns_used: 1,
             step_count: 0,
-            turn_budget_hit: false,
         };
 
         let stamp = Stamper {

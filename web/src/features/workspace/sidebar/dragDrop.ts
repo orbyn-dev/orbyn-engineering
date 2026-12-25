@@ -81,8 +81,11 @@ export async function finishDrop(
     return;
   }
   try {
-    if (from === "pinned" && target.section === "active") await unpinThreads([thread]);
-    else putThread(await api.patchThread(thread.id, patch));
+    if (from === "pinned" && target.section === "active") {
+      if (!(await unpinThreads([thread]))) return;
+    } else {
+      putThread(await api.patchThread(thread.id, patch));
+    }
     await reorderThreads(ordered);
   } catch (failure) {
     pushToast(`Couldn't move the thread. ${toFailure(failure).message}`);

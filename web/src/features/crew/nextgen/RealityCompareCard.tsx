@@ -11,33 +11,45 @@ export interface RealityCompareCardProps {
   disabled?: boolean;
 }
 
-function hardGateScore(
-  candidate: CrewRealityCandidate,
-  criteria: RealityEvaluationCriteria,
-): { passed: number; total: number } {
-  const checks: boolean[] = [
+function evaluated(candidate: CrewRealityCandidate): boolean {
+  return candidate.status === "passed" || candidate.status === "failed";
+}
+
+function withinLimit(value: number | undefined, limit: number): boolean {
+  return value !== undefined && Number.isInteger(value) && value >= 0 && value <= limit;
+}
+
+// Keep the required checks aligned with orbyn-store/src/crew_reality/evaluate.rs.
+function hardGates(candidate: CrewRealityCandidate, criteria: RealityEvaluationCriteria): JSX.Element {
+  if (!evaluated(candidate)) {
+    const labels: Partial<Record<CrewRealityCandidate["status"], string>> = { queued: "Queued", running: "Running", timed_out: "Timed out", cancelled: "Cancelled" };
+    return <span className="cng-tag cng-tag-muted">{labels[candidate.status] ?? "Unknown"}</span>;
+  }
+  const checks = [
     candidate.functionalPassed,
     candidate.existingTestsPassed,
     candidate.migrationCompatible,
     candidate.securityPassed,
   ];
-  if (candidate.offlineCompatible !== undefined || criteria.requireOfflineCompatible) {
-    checks.push(candidate.offlineCompatible === true);
+  if (criteria.requireOfflineCompatible) checks.push(candidate.offlineCompatible === true);
+  if (criteria.requireAccessibilityPassed) checks.push(candidate.accessibilityPassed === true);
+  if (criteria.maxLatencyP95Ms !== undefined) checks.push(withinLimit(candidate.latencyP95Ms, criteria.maxLatencyP95Ms));
+  if (criteria.maxMemoryPeakMb !== undefined) checks.push(withinLimit(candidate.memoryPeakMb, criteria.maxMemoryPeakMb));
+
+  const passed = checks.filter((value) => value === true).length;
+  if (passed === checks.length && candidate.status === "failed") {
+    return <span className="cng-tag cng-tag-red">Failed</span>;
   }
-  if (candidate.accessibilityPassed !== undefined || criteria.requireAccessibilityPassed) {
-    checks.push(candidate.accessibilityPassed === true);
-  }
-  return {
-    passed: checks.filter(Boolean).length,
-    total: checks.length,
-  };
+  const success = passed === checks.length;
+  return <span className={success ? "cng-tag" : "cng-tag cng-tag-red"}>{success ? "Pass" : "Fail"} · {passed}/{checks.length}</span>;
 }
 
-function optionalGateCell(value: boolean | undefined, required: boolean): JSX.Element {
+function gateCell(candidate: CrewRealityCandidate, value: boolean | undefined, required = true): JSX.Element {
+  if (!evaluated(candidate)) return <span className="cng-tag cng-tag-muted">—</span>;
   if (value === undefined) {
     return <span className="cng-tag cng-tag-muted">{required ? "Unknown" : "N/A"}</span>;
   }
-  return <span className={value ? undefined : "cng-red-txt"}>{value ? "Pass" : "Fail"}</span>;
+  return <span className={value || !required ? undefined : "cng-red-txt"}>{value ? "Pass" : "Fail"}</span>;
 }
 
 function outcomeTitle(run: CrewRealityRun): string {
@@ -73,11 +85,11 @@ export function RealityCompareCard({
           <h3 className="cng-title">{outcomeTitle(run)}</h3>
           <div className="cng-tags">
             <span className="cng-tag cng-tag-muted">Base rev {run.baseRevision}</span>
-            <span className="cng-tag cng-tag-muted">Fixture {run.fixtureDigest}</span>
+            <span className="cng-tag cng-tag-muted">Same test suite</span>
           </div>
         </div>
         <p className="cng-body">
-          Compare the reported results for this base revision and fixture. {run.requirement}
+          Compare the reported results for this base revision. {run.requirement}
         </p>
       </div>
 
@@ -104,20 +116,12 @@ export function RealityCompareCard({
             <tbody>
               <tr>
                 <th scope="row">Hard gates</th>
-                {run.candidates.map((candidate) => {
-                  const score = hardGateScore(candidate, run.criteria);
-                  const allPassed = score.passed === score.total;
-                  return (
-                    <td key={candidate.id}>
-                      <span className={allPassed ? "cng-tag" : "cng-tag cng-tag-red"}>
-                        {allPassed ? "Pass" : "Fail"} · {score.passed}/{score.total}
-                      </span>
-                    </td>
-                  );
-                })}
+                {run.candidates.map((candidate) => (
+                  <td key={candidate.id}>{hardGates(candidate, run.criteria)}</td>
+                ))}
               </tr>
               <tr>
-                <th scope="row">p95 latency</th>
+                <th scope="row">p95 latency{run.criteria.maxLatencyP95Ms !== undefined && <> ≤ {run.criteria.maxLatencyP95Ms} ms</>}</th>
                 {run.candidates.map((candidate) => (
                   <td key={candidate.id}>
                     {candidate.latencyP95Ms !== undefined ? `${candidate.latencyP95Ms} ms` : "—"}
@@ -125,7 +129,7 @@ export function RealityCompareCard({
                 ))}
               </tr>
               <tr>
-                <th scope="row">Peak memory</th>
+                <th scope="row">Peak memory{run.criteria.maxMemoryPeakMb !== undefined && <> ≤ {run.criteria.maxMemoryPeakMb} MB</>}</th>
                 {run.candidates.map((candidate) => (
                   <td key={candidate.id}>
                     {candidate.memoryPeakMb !== undefined ? `${candidate.memoryPeakMb} MB` : "—"}
@@ -136,9 +140,7 @@ export function RealityCompareCard({
                 <th scope="row">Migration</th>
                 {run.candidates.map((candidate) => (
                   <td key={candidate.id}>
-                    <span className={candidate.migrationCompatible ? undefined : "cng-red-txt"}>
-                      {candidate.migrationCompatible ? "Pass" : "Fail"}
-                    </span>
+                    {gateCell(candidate, candidate.migrationCompatible)}
                   </td>
                 ))}
               </tr>
@@ -146,7 +148,7 @@ export function RealityCompareCard({
                 <th scope="row">Offline</th>
                 {run.candidates.map((candidate) => (
                   <td key={candidate.id}>
-                    {optionalGateCell(candidate.offlineCompatible, run.criteria.requireOfflineCompatible)}
+                    {gateCell(candidate, candidate.offlineCompatible, run.criteria.requireOfflineCompatible)}
                   </td>
                 ))}
               </tr>
@@ -154,7 +156,7 @@ export function RealityCompareCard({
                 <th scope="row">Accessibility</th>
                 {run.candidates.map((candidate) => (
                   <td key={candidate.id}>
-                    {optionalGateCell(candidate.accessibilityPassed, run.criteria.requireAccessibilityPassed)}
+                    {gateCell(candidate, candidate.accessibilityPassed, run.criteria.requireAccessibilityPassed)}
                   </td>
                 ))}
               </tr>
@@ -162,9 +164,7 @@ export function RealityCompareCard({
                 <th scope="row">Security</th>
                 {run.candidates.map((candidate) => (
                   <td key={candidate.id}>
-                    <span className={candidate.securityPassed ? undefined : "cng-red-txt"}>
-                      {candidate.securityPassed ? "Pass" : "Fail"}
-                    </span>
+                    {gateCell(candidate, candidate.securityPassed)}
                   </td>
                 ))}
               </tr>

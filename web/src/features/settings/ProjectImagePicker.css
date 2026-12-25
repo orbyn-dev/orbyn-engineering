@@ -1,7 +1,9 @@
 .project-image-dialog { width: min(36rem, calc(100vw - 32px)); max-height: calc(100dvh - 32px); border: 1px solid var(--color-border); border-radius: var(--radius-xl); padding: 0; color: var(--color-text); background: var(--color-raised); box-shadow: 0 16px 48px var(--color-shadow); }
 .project-image-dialog::backdrop { background: var(--color-backdrop); backdrop-filter: blur(4px); }
 .project-image-picker { display: flex; flex-direction: column; max-height: inherit; }
-.project-image-picker > input { border: 0; border-bottom: 1px solid var(--color-border); border-radius: 0; padding: 16px; width: 100%; flex-shrink: 0; }
+.project-image-picker > input,
+.settings-main .project-image-picker > input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]) { border: 0; border-bottom: 1px solid var(--color-border); border-radius: 0; padding: 16px; width: 100%; flex-shrink: 0; }
+.settings-main .project-image-picker > input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]):where(:hover:not(:disabled)) { border-color: transparent transparent var(--color-border); }
 .project-image-results { min-height: 120px; max-height: min(34rem, 65vh); overflow: auto; padding: 4px; }
 .project-image-group { padding: 8px 10px; color: var(--color-muted); font-size: var(--text-small); }
 .project-image-option { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: inherit; text-align: left; font: inherit; }

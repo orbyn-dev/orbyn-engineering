@@ -1,5 +1,6 @@
 /* The window: one title bar over the sidebar, and the main sheet beside it. */
 .shell {
+  --tbi-size: 28px;
   position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
@@ -56,16 +57,16 @@
   pointer-events: none;
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) {
-  --bar-lead: calc(16px + 4 * 28px + 3 * 2px + 12px);
+  --bar-lead: calc(16px + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px);
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-lights]) {
-  --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px);
+  --bar-lead: calc(16px + var(--lights-w) + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px);
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-focus]) {
-  --bar-lead: calc(16px + 4 * 28px + 3 * 2px + 12px + 100px);
+  --bar-lead: calc(16px + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px + 100px);
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-focus][data-lights]) {
-  --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px + 100px);
+  --bar-lead: calc(16px + var(--lights-w) + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px + 100px);
 }
 .shell[data-nav="hidden"]:has(> .titlebar[data-bar="float"]) {
   grid-template-rows: minmax(0, 1fr);
@@ -117,6 +118,15 @@
   color: var(--color-muted);
   cursor: pointer;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .shell {
+    --tbi-size: 44px;
+  }
+  .tbi {
+    width: 44px;
+    height: 44px;
+  }
 }
 .tbi[aria-pressed="true"],
 .tbi:hover:not([data-dim]) {
@@ -209,39 +219,151 @@
 .main-view {
   display: contents;
 }
-.main:focus {
+.main:focus:not(:focus-visible) {
   outline: none;
 }
 
-.titlebar .code-project-title {
-  display: inline-flex;
-  align-items: center;
+/* Unified draggable Code topbar (single 44px row, zero stacked chrome). */
+.titlebar[data-code="true"] {
   gap: 8px;
-  min-width: 0;
-  max-width: calc(100% - var(--bar-end-w, 0px) - 28px);
-  pointer-events: none;
-  color: var(--color-text);
-  font-weight: 550;
-}
-.code-project-title > span {
-  min-width: 0;
+  padding: 0 10px 0 12px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
-@media (max-width: 500px) {
-  .titlebar[data-frame="windows"] .code-project-title { display: none; }
+.titlebar[data-code="true"][data-lights] {
+  padding-left: 16px;
+}
+.titlebar[data-code="true"] > .titlebar-drag {
+  z-index: 0;
+}
+.titlebar[data-code="true"] > .titlebar-lights {
+  pointer-events: none;
+}
+.titlebar[data-code="true"] > .titlebar-end {
+  position: relative;
+  top: auto;
+  right: auto;
+  z-index: 1;
+  flex: none;
+  margin-left: auto;
+  gap: 6px;
+  pointer-events: none;
+}
+.titlebar[data-code="true"] > .titlebar-end > * {
+  pointer-events: auto;
+}
+
+/* Native macOS Effect::Sidebar vibrancy and Windows Mica/Acrylic translucency. */
+html.window-translucent[data-platform="macos"] body,
+html.window-translucent[data-platform="macos"] .shell,
+html.window-translucent[data-platform="windows"] body,
+html.window-translucent[data-platform="windows"] .shell,
+html.window-translucent .shell[data-ide-integrated="true"] {
+  background: transparent;
+}
+html.window-translucent[data-platform="macos"] .sidebar {
+  background: var(--surface-vibrancy);
+}
+html.window-translucent .titlebar[data-code="true"] {
+  background: var(--surface-vibrancy-titlebar);
+}
+html.window-translucent .shell[data-ide-integrated="true"]:not([data-settings="true"]) .main {
+  background: transparent;
+}
+
+/* Integrated Code + live docked Thread stage (keeps RouteView mounted across Chat <-> Code switches). */
+.shell[data-ide-integrated="true"]:not([data-settings="true"]) .main {
+  overflow: hidden;
+}
+.ide-stage:not([data-ide-active="true"]),
+.ide-stage:not([data-ide-active="true"]) > .ide-stage-panes,
+.ide-stage:not([data-ide-active="true"]) > .ide-stage-panes > .ide-thread-pane,
+.ide-stage:not([data-ide-active="true"]) > .ide-stage-panes > .ide-thread-pane > .ide-thread-body {
+  display: contents;
+}
+.ide-stage[data-ide-active="true"] {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.ide-stage[data-ide-active="true"] > .ide-stage-panes {
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.ide-workspace-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.ide-workspace-pane[hidden] {
+  display: none;
+}
+.ide-dock-splitter {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  margin-inline: -2px;
+  z-index: 2;
+}
+.ide-stage[data-ide-active="true"] .ide-thread-pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-width: 300px;
+  max-width: min(560px, 50vw);
+  min-height: 0;
+  background: var(--color-background);
+  border-left: 1px solid var(--color-border);
+  overflow: hidden;
+}
+.ide-stage[data-ide-active="true"] .ide-thread-pane[hidden] {
+  display: none;
+}
+.ide-stage[data-ide-active="true"] .ide-thread-pane[data-drop-active="true"] {
+  box-shadow: inset 0 0 0 1px var(--color-blue);
+}
+.ide-stage[data-ide-active="true"] .ide-thread-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+.ide-stage[data-ide-active="true"][data-narrow="true"] .ide-thread-pane {
+  flex: 1 1 0;
+  width: 100% !important;
+  min-width: 0;
+  max-width: 100%;
+  border-left: 0;
 }
 
 .archive-history {
   box-sizing: border-box;
   overflow: auto;
-  width: min(100%, 840px);
-  margin-inline: auto;
-  padding: calc(var(--titlebar-h) + 12px) clamp(16px, 4vw, 40px) 40px;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: 16px 32px 32px;
+}
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) .archive-history {
+  padding-top: calc(var(--titlebar-h) + 12px);
 }
 .shell[data-layout="phone"] .archive-history {
-  padding-top: 20px;
+  padding: 16px 16px 32px;
 }
 .archive-history-head {
   display: flex;
@@ -274,4 +396,96 @@
   margin: 0;
   font-size: var(--text-small);
   color: var(--color-muted);
+}
+
+/* Connection states. Offline is neutral because nothing is broken; a service that does not answer is red. */
+.conn-status {
+  gap: 7px;
+  color: var(--color-muted);
+}
+.conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-size: var(--text-label);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.conn-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.conn-pill[data-tone="err"] {
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+}
+.conn-pill[data-tone="info"] {
+  background: var(--color-blueSoft);
+  color: var(--color-blue);
+}
+.conn-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  width: min(var(--reading-w), calc(100% - 32px));
+  margin: 0 auto 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-14);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-size: var(--text-nav);
+}
+.conn-banner > svg {
+  flex: none;
+}
+.conn-banner[data-tone="err"] {
+  background: var(--color-dangerSoft);
+}
+.conn-banner[data-tone="err"] > svg {
+  color: var(--color-danger);
+}
+.conn-banner[data-tone="info"] {
+  background: var(--color-blueSoft);
+}
+.conn-banner[data-tone="info"] > svg {
+  color: var(--color-blue);
+}
+.conn-banner-end {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.conn-banner b {
+  font-weight: 500;
+}
+.conn-panel-banner {
+  margin: 12px 14px 0;
+  width: auto;
+  max-width: none;
+}
+.conn-wait {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 20px 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-sunken);
+}
+.conn-wait b {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.conn-wait span {
+  color: var(--color-muted);
+  font-size: var(--text-nav);
 }

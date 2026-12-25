@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import { useAsync } from "../../../../lib/useAsync";
+import { navigate } from "../../../../product/state/route";
 import { ErrorState, Loading } from "../../../../product/ui/states";
+import { Button } from "../../../../ui/controls";
 import { needsApi } from "../../needsyou/api";
 import { mergeQueueOf } from "./liveMergeQueue";
 import { MergeQueueList } from "./MergeQueue";
@@ -16,18 +18,42 @@ import { EmptyState } from "./Parts";
 export function MergeQueueView({
   compact,
   onOpenInCrew,
+  onBack,
 }: {
   compact?: boolean;
   onOpenInCrew?(row?: MergeQueueRow): void;
+  onBack?(): void;
 } = {}) {
   const read = useAsync("review-merge-queue-live", (signal) => needsApi.mergeQueue(signal), { keep: true });
   const data = useMemo(() => (read.status === "ready" ? mergeQueueOf(read.data) : null), [read]);
+  const exit = () => (onBack ? onBack() : navigate({ name: "crew", tab: "activity" }));
   if (read.status === "loading") return <Loading label="Reading the merge queue" rows={3} />;
   if (read.status === "error") return <ErrorState compact={compact} title="Can’t read the merge queue" failure={read.error} onRetry={() => void read.reload()} />;
   if (!data || data.rows.length === 0) {
     return (
-      <EmptyState heading="Nothing in the merge queue" />
+      <EmptyState
+        heading="Nothing in the merge queue"
+        text={!compact ? "Queued pull requests appear here once checks start." : undefined}
+        action={
+          !compact ? (
+            <Button small tone="secondary" onClick={exit}>
+              ← Back to Activity
+            </Button>
+          ) : undefined
+        }
+      />
     );
   }
-  return <MergeQueueList data={data} compact={compact} onOpenInCrew={onOpenInCrew} />;
+  return (
+    <>
+      {!compact ? (
+        <div className="ch-subview-bar">
+          <Button small tone="quiet" onClick={exit}>
+            ← Back to Activity
+          </Button>
+        </div>
+      ) : null}
+      <MergeQueueList data={data} compact={compact} onOpenInCrew={onOpenInCrew} />
+    </>
+  );
 }

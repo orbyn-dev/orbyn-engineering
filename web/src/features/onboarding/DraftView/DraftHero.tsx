@@ -2,6 +2,7 @@ import { Logo } from "../../../product/ui/Logo";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { Project } from "../../../api/types";
 import { SkillsNotice } from "../SkillsNotice";
+import { PointAndChatTip } from "../pointAndChat/PointAndChatTip";
 import { StarterPrompts } from "../../../product/ui/StarterPrompts";
 
 /** Hero heading, project picker trigger, skills notice, and starter prompt suggestions. */
@@ -70,6 +71,7 @@ export function DraftHero({
         )}
       </p>
       <SkillsNotice />
+      <PointAndChatTip />
       {(project || pending) && !prompt && !naming ? (
         <details className="draft-ideas">
           <summary>

@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
 import { ApiFailure, request } from "../../api/client";
+import { createApiSlot } from "../../lib/async/apiSlot";
 import { useAsync } from "../../lib/useAsync";
 import { loadDevMock } from "../../product/devMocks";
 import type { CursorThreadApi, NoticeState } from "./contract";
@@ -25,9 +25,7 @@ const real: CursorThreadApi = {
     request<unknown>("POST", `/api/threads/${encodeURIComponent(threadId)}/send-without-approvals`, { prompt: body.prompt, attachment_ids: body.attachment_ids ?? [] }),
 };
 
-let current: CursorThreadApi = real;
-let version = 0;
-const listeners = new Set<() => void>();
+const slot = createApiSlot<CursorThreadApi>(real);
 
 // Dev only: `#/preview/cursor-thread` installs the mock so the screens can be seen before the routes exist. In a production build
 // the flag is false, this branch is dead code and the mock is never emitted.
@@ -37,29 +35,16 @@ if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.start
   });
 }
 
-export const cursorThreadApi = (): CursorThreadApi => current;
+export const cursorThreadApi = (): CursorThreadApi => slot.get();
 
 /** Tests and the dev-only preview install the mock here; `null` puts the real client back. */
 export function setCursorThreadApi(next: CursorThreadApi | null): void {
-  current = next ?? real;
-  version += 1;
-  for (const listener of listeners) listener();
-}
-
-function useApiVersion(): number {
-  const [seen, setSeen] = useState(version);
-  useEffect(() => {
-    const listener = () => setSeen(version);
-    listeners.add(listener);
-    listener();
-    return () => { listeners.delete(listener); };
-  }, []);
-  return seen;
+  slot.set(next);
 }
 
 /** Whether the project has answered the engine's notice; `null` while unread or when the service has no notice for this engine. */
 export function useEngineNotice(projectId: string, engine: string, enabled = true): NoticeState | null {
-  const seen = useApiVersion();
+  const seen = slot.useVersion();
   const on = enabled && projectId !== "";
   const read = useAsync(`engine-notice:${projectId}:${engine}:${on}:${seen}`, (signal) => (on ? cursorThreadApi().notice(projectId, engine, signal) : Promise.resolve(null)));
   return read.status === "ready" ? read.data : null;

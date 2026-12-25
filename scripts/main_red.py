@@ -192,8 +192,8 @@ def retry_pending(run: dict, jobs: list[dict]) -> bool:
 
 def newer_red_run(ctx: Context, run: dict) -> dict | None:
     """A later CI run on main that finished red: an older run going green must not close the issue."""
-    path = f"repos/{ctx.repo}/actions/runs?branch=main&status=completed&per_page={PAGE}"
-    for other in pages(ctx.gh, path, "workflow_runs")[:PAGE]:
+    data = api_get(ctx.gh, f"repos/{ctx.repo}/actions/runs?branch=main&status=completed&per_page={PAGE}&page=1")
+    for other in (data or {}).get("workflow_runs", [])[:PAGE]:
         if other.get("id") == run.get("id") or other.get("name") != run.get("name"):
             continue
         if other.get("event") in ("pull_request", "pull_request_target"):

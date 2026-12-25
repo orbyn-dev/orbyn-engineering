@@ -64,10 +64,6 @@ impl Core {
     }
 
     pub fn browser_profiles(&self) -> Result<Vec<BrowserProfile>> {
-        self.browser_profiles_original()
-    }
-
-    pub(crate) fn browser_profiles_original(&self) -> Result<Vec<BrowserProfile>> {
         Ok(self
             .stored_profiles()?
             .into_iter()

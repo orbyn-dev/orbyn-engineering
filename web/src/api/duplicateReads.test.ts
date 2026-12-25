@@ -61,12 +61,13 @@ describe("duplicate initial reads", () => {
     for (const answer of answers) expect(answer).toEqual(answers[0]);
   });
 
-  it("keeps different bodies and the plain preference read separate", async () => {
+  it("coalesces same-scope preference queries while keeping different scopes and plain reads separate", async () => {
     installMockFetch();
     const settled = (call: Promise<unknown>) => call.catch(() => undefined);
     await Promise.all([
       settled(queryPreferences({ scope: {}, keys: ["default_thread_env_mode"] })),
       settled(queryPreferences({ scope: {}, keys: ["terminal_attention_enabled"] })),
+      settled(queryPreferences({ scope: { selection: { kind: "checkout", group_key: "g", project_id: "p-app" } }, keys: ["auto_pull"] })),
       settled(readPreferences()),
       settled(readPreferences()),
     ]);

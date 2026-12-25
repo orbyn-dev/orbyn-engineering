@@ -24,6 +24,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/window-capacity/pause",
+        "core crew_set_project_window_capacity_paused: Preview, existing project, pauses or resumes operating-window admission with bounded optional reason; in-flight runs settle cleanly; no agent tool; local only",
+    ),
+    (
+        "POST",
         "/api/crew/flow/tasks/{id}/lanes",
         "core crew_add_review_lane: local only, person transport, Preview, valid role/lane and optional bounded instructions/engine/tier/when, secret/leak screened, standard tier refused on security or locked lanes, distinct-engine 409 conflict, 64-lane cap, removed/merged/stopped/cancelled 409 refused, audited in same transaction; no model tool",
     ),

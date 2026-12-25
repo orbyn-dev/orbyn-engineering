@@ -1,7 +1,18 @@
 import type { JsonValue, WireThreadEvent } from "../../../api/types";
-import type { BackgroundTaskState, RunSpan, SentAttachment, SubagentActivity, ThreadItem, ThreadLog, TimelineEntry, ToolHeartbeat } from "../types";
+import type { BackgroundTaskState, ChiefInternalTextItem, ChiefMessageMeta, RunSpan, SentAttachment, SubagentActivity, ThreadItem, ThreadLog, TimelineEntry, ToolHeartbeat } from "../types";
 
 const MAX_SEEN_DEPTH = 64;
+
+export function jsonRecord(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+
+export function readText(body: { [key in string]?: JsonValue }, key: string): string | null {
+  const value = body[key];
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 export const emptyLog: ThreadLog = {
   events: [],
@@ -15,6 +26,7 @@ export const emptyLog: ThreadLog = {
   toolHeartbeat: null,
   usage: null,
   sent: {},
+  internalWork: {},
 };
 
 /**
@@ -113,6 +125,13 @@ export interface Fold {
   /** What each run's message carried, by run id. */
   sent: Record<string, readonly SentAttachment[]>;
   sentCloned: boolean;
+  /** Private Chief scratchpad entries by run id; never placed into `items`. */
+  internalWork: Record<string, readonly ChiefInternalTextItem[]>;
+  internalWorkCloned: boolean;
+  /** Implicit run id tracked from `RUN_STARTED` when `wire.run_id === null` (e.g. forked threads). */
+  openRunId: string | null;
+  /** `crew.chief_message` metadata buffered until its paired `TEXT_MESSAGE_START` arrives. */
+  pendingChiefMessages: Map<string, ChiefMessageMeta>;
   suppressedMessages: Set<string>;
   botResultTaskIds: Set<string>;
 }
@@ -128,6 +147,8 @@ export interface LogMeta {
   itemIndex: Map<string, number>;
   suppressedMessages: Set<string>;
   botResultTaskIds: Set<string>;
+  openRunId: string | null;
+  pendingChiefMessages: Map<string, ChiefMessageMeta>;
 }
 
 export const logMeta = new WeakMap<ThreadLog, LogMeta>();
@@ -137,15 +158,21 @@ export function createFold(threadId: string, log: ThreadLog, incremental: boolea
   let index: Map<string, number>;
   let suppressedMessages: Set<string>;
   let botResultTaskIds: Set<string>;
+  let openRunId: string | null;
+  let pendingChiefMessages: Map<string, ChiefMessageMeta>;
 
   if (incremental && reusedMeta) {
     index = reusedMeta.itemIndex;
     suppressedMessages = reusedMeta.suppressedMessages;
     botResultTaskIds = reusedMeta.botResultTaskIds;
+    openRunId = reusedMeta.openRunId;
+    pendingChiefMessages = reusedMeta.pendingChiefMessages;
   } else {
     index = new Map<string, number>();
     suppressedMessages = new Set<string>();
     botResultTaskIds = new Set<string>();
+    openRunId = null;
+    pendingChiefMessages = new Map<string, ChiefMessageMeta>();
     if (incremental) {
       for (let i = 0; i < log.items.length; i += 1) {
         const item = log.items[i]!;
@@ -174,6 +201,10 @@ export function createFold(threadId: string, log: ThreadLog, incremental: boolea
     usage: baseLog.usage,
     sent: incremental ? (baseLog.sent as Record<string, readonly SentAttachment[]>) : {},
     sentCloned: !incremental,
+    internalWork: incremental ? ((baseLog.internalWork ?? {}) as Record<string, readonly ChiefInternalTextItem[]>) : {},
+    internalWorkCloned: !incremental,
+    openRunId,
+    pendingChiefMessages,
     suppressedMessages,
     botResultTaskIds,
   };
@@ -202,6 +233,11 @@ export function mutableBackgroundTasks(fold: Fold): Record<string, BackgroundTas
 export function mutableSent(fold: Fold): Record<string, readonly SentAttachment[]> {
   if (!fold.sentCloned) { fold.sent = { ...fold.sent }; fold.sentCloned = true; }
   return fold.sent;
+}
+
+export function mutableInternalWork(fold: Fold): Record<string, readonly ChiefInternalTextItem[]> {
+  if (!fold.internalWorkCloned) { fold.internalWork = { ...fold.internalWork }; fold.internalWorkCloned = true; }
+  return fold.internalWork;
 }
 
 export function removeItemByKey(fold: Fold, key: string): void {

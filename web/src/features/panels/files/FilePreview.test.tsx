@@ -3,7 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { FilePreview, parseDelimited, previewKind } from "./FilePreview";
+import { FilePreview, parseDelimited, previewKind } from "../../../product/filePreview/FilePreview";
+import { Markdown, Mermaid } from "../../content";
+
+const renderMarkdown = (text: string, repoId?: string) => <Markdown text={text} {...(repoId === undefined ? {} : { repoId })} />;
+const renderMermaid = (code: string) => <Mermaid code={code} />;
 
 it.each([
   ["notes.md", "markdown"],
@@ -77,20 +81,20 @@ it("draws Markdown and gives a relative file link the repository the preview was
   const user = userEvent.setup();
   window.location.hash = "#/threads/t";
   useWorkspace.setState({ threads: { t: { id: "t", cwd: "/repo" } as never } });
-  const first = render(<FilePreview kind="markdown" text={"# Plan\n\nSee [open](src/a.ts:3)."} repoId="planner" />);
+  const first = render(<FilePreview kind="markdown" text={"# Plan\n\nSee [open](src/a.ts:3)."} repoId="planner" renderMarkdown={renderMarkdown} />);
   expect(screen.getByRole("heading", { name: "Plan" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "open" }));
   expect(useUi.getState().fileReveal).toMatchObject({ path: "src/a.ts", line: 3, threadId: "t", cwd: "/repo", repoId: "planner" });
 
   first.unmount();
-  render(<FilePreview kind="markdown" text="Plain text" />);
+  render(<FilePreview kind="markdown" text="Plain text" renderMarkdown={renderMarkdown} />);
   expect(screen.getByText("Plain text")).toBeVisible();
 });
 
 it("draws Mermaid source until the diagram has settled", () => {
   vi.useFakeTimers();
   try {
-    const { container } = render(<FilePreview kind="mermaid" text="graph TD; A-->B" />);
+    const { container } = render(<FilePreview kind="mermaid" text="graph TD; A-->B" renderMermaid={renderMermaid} />);
     expect(container.querySelector(".md-diagram")).toBeNull();
     expect(screen.getByText("graph TD; A-->B")).toBeVisible();
     expect(screen.getByText("mermaid")).toBeVisible();
@@ -116,7 +120,7 @@ it("draws Markdown and code notebook cells with their outputs, joining array sou
       { cell_type: "code" },
     ],
   });
-  const { container } = render(<FilePreview kind="notebook" text={notebook} repoId="planner" />);
+  const { container } = render(<FilePreview kind="notebook" text={notebook} repoId="planner" renderMarkdown={renderMarkdown} />);
   expect(screen.getByRole("heading", { name: "Notebook" })).toBeVisible();
   expect(screen.getByText(/print\('hi'\)/)).toBeVisible();
   expect(container.querySelectorAll("pre.tool-output")).toHaveLength(1);
@@ -136,4 +140,15 @@ it("draws an empty notebook as an empty notebook, not as an unreadable one", () 
   const { container } = render(<FilePreview kind="notebook" text={JSON.stringify({ cells: [] })} />);
   expect(container.querySelector(".file-notebook")).toBeEmptyDOMElement();
   expect(screen.queryByText("This notebook can't be read.")).toBeNull();
+});
+
+it.each([
+  JSON.stringify({ cells: {} }),
+  JSON.stringify({ cells: "bad" }),
+  JSON.stringify({ cells: 1 }),
+  JSON.stringify({ cells: [null] }),
+  "null",
+])("shows an unreadable notebook message instead of crashing for malformed notebook JSON: %s", (text) => {
+  render(<FilePreview kind="notebook" text={text} />);
+  expect(screen.getByText("This notebook can't be read.")).toBeVisible();
 });

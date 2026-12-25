@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDevicesMock, createDevicesPlannedMock, stateFixture } from "../../../mock/devices";
 import { auditA11y } from "../crew/shared/a11yAudit.test-support";
@@ -9,7 +9,7 @@ import { setDevicesPlannedApi } from "./planned";
 import type { DeviceState } from "./contract";
 import { stateLabel } from "./model";
 
-afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); });
 
 /** The Devices panel in each state the service reports, audited for names, heading order, ids and references. */
 describe("the Devices panel passes the structural audit in every device state", () => {

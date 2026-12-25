@@ -51,7 +51,7 @@ test("copied chips paste as chips in another composer, files refetch, and text s
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill("README.md");
-  await palette.getByRole("button", { name: /README\.md/ }).first().click();
+  await palette.getByRole("option", { name: /README\.md/ }).first().click();
   await page.locator(".files-viewer").getByRole("button", { name: "Add file to message" }).click();
   await expect(chips(page).locator("li[data-kind]")).toHaveCount(2);
 

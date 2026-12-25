@@ -33,6 +33,7 @@ fn selection_store_save_is_atomic_audited_and_prunes_stale_keys() {
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![chief.clone(), build.clone()],
         max_parallel_bots: 4,
@@ -44,6 +45,7 @@ fn selection_store_save_is_atomic_audited_and_prunes_stale_keys() {
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     store.save_project_crew_profile(&profile, "person").unwrap();
 
@@ -189,6 +191,7 @@ fn removing_or_deleting_a_project_prunes_only_its_crew_selections() {
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![chief.clone(), build.clone()],
         max_parallel_bots: 4,
@@ -200,6 +203,7 @@ fn removing_or_deleting_a_project_prunes_only_its_crew_selections() {
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     let record = stored_record("claude", "m", ("high", "High"), "1.0.0");
     for project_id in [one.as_str(), two.as_str()] {

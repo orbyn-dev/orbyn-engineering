@@ -5,6 +5,7 @@ import { NativeButton } from "../../../ui/native";
 import { accountApi } from "../api";
 import { Failure } from "../Card";
 import { onAccountChange } from "../changes";
+import { useAccount } from "../useAccount";
 
 type Snapshot = "idle" | "loading" | "error" | AccountCompute;
 
@@ -62,4 +63,16 @@ export function ComputeStatus() {
       </div>
     </>
   );
+}
+
+/**
+ * Compute status gated on a fresh, signed-in, verified account session on localhost.
+ * Mounted inside System & About › Service & diagnostics.
+ */
+export function AccountComputeStatus() {
+  const account = useAccount();
+  const view = account.data;
+  const stale = account.status === "error" || account.error !== null;
+  if (!view?.available || stale || !view.session || view.approval || view.needs_second_factor) return null;
+  return <ComputeStatus key={JSON.stringify([view.session.email, view.session.device_name])} />;
 }

@@ -4,13 +4,13 @@ import { ApiFailure } from "../../../api/client";
 import type { FlowCell } from "../../../generated/FlowCell";
 import type { FlowStage } from "../../../generated/FlowStage";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
+import { useActivityReconnect, visibleTaskWrite } from "../writes/useActivityReconnect";
 import { useConnection } from "../../../product/state/connection";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button, IconButton } from "../../../ui/controls";
 import { BotFace, type BotFaceStyle, type BotRole as CanonicalBotRole } from "../bot-faces";
-import { toCanonicalBotRole } from "./botRole";
 import { ReviewConsents } from "../flow/live/ReviewConsent";
 import { taskFinal } from "../flow/live/model";
 import { useFlowTask } from "../flow/live/useFlow";
@@ -25,7 +25,8 @@ import {
   inferCanonicalBotRole,
   type PlainStatusKey,
 } from "./crewFormat";
-import { useCrewProfiles } from "./crewProfileStore";
+import { isClickableCrewPath, openCrewPathInCode } from "../runpage/link";
+import { resolveConfiguredBotAvatar, useCrewProfiles } from "./crewProfileStore";
 
 export interface CrewTaskDetailDrawerProps {
   taskId: string | null;
@@ -138,16 +139,23 @@ export function CrewTaskDetailDrawer({
 }: CrewTaskDetailDrawerProps): JSX.Element | null {
   const enabled = Boolean(taskId);
   const read = useFlowTask(taskId ?? "", enabled);
-  const detail = read.data;
-  const botAnimations = useCrewProfiles((state) => state.global.botAnimations);
+  // A failed refresh retains the previous payload in useAsync. Never offer actions on that snapshot.
+  const detail = read.status === "ready" && read.data.row.id === taskId ? read.data : null;
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const botAnimations = globalProfile.botAnimations;
   const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
-  const globalRoles = useCrewProfiles((state) => state.global.roles);
-  const globalDefaultFaceStyle = useCrewProfiles((state) => state.global.defaultFaceStyle);
   const uiAnimations = useUi((state) => state.botAnimations);
   const animated = uiAnimations && botAnimations !== "off";
   const remote = useConnection((state) => state.remote);
   const ops = useWrites((state) => state.ops);
-  const [confirmRetry, setConfirmRetry] = useState(false);
+  const op = taskId ? ops[taskId] : undefined;
+  const offline = useActivityReconnect(enabled ? read.reloadNow : undefined);
+  const busy = offline || read.refreshing || op?.phase === "busy";
+  const [retryTarget, setRetryTarget] = useState<string | null>(null);
+  const confirmRetry = Boolean(retryTarget && retryTarget === taskId && !busy && !remote && detail?.row.could_not_start);
+  useEffect(() => {
+    if (retryTarget && !confirmRetry) setRetryTarget(null);
+  }, [retryTarget, confirmRetry]);
 
   const closeBtnRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
@@ -165,7 +173,7 @@ export function CrewTaskDetailDrawer({
   }, []);
 
   const handleClose = useCallback(() => {
-    setConfirmRetry(false);
+    setRetryTarget(null);
     consentReloadRef.current = false;
     restoreFocus();
     onClose();
@@ -183,7 +191,7 @@ export function CrewTaskDetailDrawer({
       }
       return;
     }
-    setConfirmRetry(false);
+    setRetryTarget(null);
     consentReloadRef.current = false;
     if (wasOpenRef.current) {
       restoreFocus();
@@ -220,38 +228,21 @@ export function CrewTaskDetailDrawer({
 
   if (!taskId) return null;
 
-  const missing =
-    read.status === "error" &&
-    read.error instanceof ApiFailure &&
-    read.error.status === 404;
-  const plainStatus: PlainStatusKey =
-    read.status === "error" && missing
-      ? "failed"
-      : detail
-        ? plainStatusForDetail(detail)
-        : read.status === "error"
-          ? "failed"
-          : "working";
+  const missing = read.status === "error" && read.error instanceof ApiFailure && [401, 403, 404].includes(read.error.status);
+  const plainStatus: PlainStatusKey = detail ? plainStatusForDetail(detail) : read.status === "error" ? "failed" : "working";
   const statusInfo = PLAIN_STATUS[plainStatus];
   const resolvedRole: CanonicalBotRole =
     botRole ??
     inferCanonicalBotRole(botName ?? detail?.row.owner ?? detail?.row.kind, "builder");
   const resolvedBotName = friendlyBotName(botName ?? detail?.row.owner, resolvedRole);
-  const resolvedFaceStyle = botFaceStyle ?? (() => {
-    const roles = projectProfile && !projectProfile.useGlobalDefaults ? projectProfile.roles : globalRoles;
-    const match = roles.find((entry) =>
-      (botName && entry.name.toLowerCase() === botName.toLowerCase()) ||
-      toCanonicalBotRole(entry.role) === resolvedRole,
-    );
-    if (!match) return undefined;
-    return (projectProfile && !projectProfile.useGlobalDefaults) || match.faceStyle !== globalDefaultFaceStyle
-      ? match.faceStyle
-      : undefined;
-  })();
-  const title =
-    detail && !(read.status === "error" && missing)
-      ? friendlyTaskTitle(detail.row.name, "Team task")
-      : "Task details";
+  const resolvedAvatar = resolveConfiguredBotAvatar(
+    globalProfile,
+    projectProfile,
+    resolvedRole,
+    undefined,
+    { botName: botName ?? detail?.row.owner, ...(botFaceStyle ? { face_style: botFaceStyle } : {}) },
+  );
+  const title = detail ? friendlyTaskTitle(detail.row.name, "Team task") : "Task details";
 
   const setupHref = routeHref({
     name: "crew",
@@ -259,8 +250,6 @@ export function CrewTaskDetailDrawer({
     ...(projectId ? { repo: projectId } : {}),
   });
 
-  const op = ops[taskId];
-  const busy = op?.phase === "busy";
   const isActive = detail
     ? !["passed", "stopped", "cancelled"].includes(detail.row.state)
     : false;
@@ -280,7 +269,7 @@ export function CrewTaskDetailDrawer({
   const summaryLine = [resolvedBotName, ...runtimeParts].join(" · ");
   const notice = detail ? detailNotice(detail, plainStatus) : null;
   const purpose = detail ? formatScrubbedError(detail.brief.purpose) : null;
-  const remoteWhy = remote ? "Not available from another computer" : undefined;
+  const remoteWhy = remote ? "Not available from another computer" : offline ? "Reconnect to continue" : undefined;
 
   const triggerReload = () => {
     void read.reload();
@@ -311,18 +300,23 @@ export function CrewTaskDetailDrawer({
           <div className="ch-drawer-title-group">
             <BotFace
               role={resolvedRole}
-              faceStyle={resolvedFaceStyle}
+              faceStyle={resolvedAvatar.faceStyle}
+              shape={resolvedAvatar.silhouetteShape}
+              color={resolvedAvatar.color}
+              sunglasses={resolvedAvatar.sunglasses}
               phaseSeed={botName ?? detail?.row.owner ?? resolvedRole}
-              state={read.status === "loading" ? "idle" : botStateForPlainStatus(plainStatus)}
+              state={detail ? botStateForPlainStatus(plainStatus) : "idle"}
               size={28}
               halo
               animated={animated}
             />
             <div className="ch-drawer-titles">
               <h2 className="ch-drawer-title">{title}</h2>
-              <span className="ch-status-pill" data-tone={statusInfo.key}>
-                {!missing && detail?.row.state === "stopped" ? "Stopped" : statusInfo.label}
-              </span>
+              {detail ? (
+                <span className="ch-status-pill" data-tone={statusInfo.key}>
+                  {detail.row.state === "stopped" ? "Stopped" : statusInfo.label}
+                </span>
+              ) : null}
             </div>
           </div>
           <IconButton
@@ -337,9 +331,9 @@ export function CrewTaskDetailDrawer({
         <div className="ch-drawer-body">
           {read.status === "loading" ? (
             <Loading label="Reading task details" rows={3} />
-          ) : read.status === "error" && (!detail || missing) ? (
+          ) : !detail ? (
             <div className="ch-drawer-missing">
-              {missing ? (
+              {read.status !== "error" || missing ? (
                 <p className="ch-drawer-empty-copy">
                   This task is no longer available
                 </p>
@@ -354,7 +348,7 @@ export function CrewTaskDetailDrawer({
                 Back to Activity
               </Button>
             </div>
-          ) : detail ? (
+          ) : (
             <>
               <p className="ch-drawer-summary">{summaryLine}</p>
 
@@ -362,6 +356,65 @@ export function CrewTaskDetailDrawer({
                 <section className="ch-drawer-section" aria-label="Goal">
                   <h3 className="ch-drawer-label">Goal</h3>
                   <p className="ch-drawer-copy">{purpose}</p>
+                </section>
+              ) : null}
+
+              {detail.brief.files.length > 0 ? (
+                <section className="ch-drawer-section" aria-label="Files">
+                  <h3 className="ch-drawer-label">Files</h3>
+                  <p className="ch-drawer-copy">
+                    {detail.brief.files.map((file, index) => (
+                      <span key={`${file}:${index}`}>
+                        {index > 0 ? ", " : null}
+                        {isClickableCrewPath(file) ? (
+                          <button
+                            type="button"
+                            className="linkish"
+                            title={`Open ${file} in Code`}
+                            onClick={() => openCrewPathInCode(file, { projectId, threadId })}
+                          >
+                            <code>{file}</code>
+                          </button>
+                        ) : (
+                          <code>{file}</code>
+                        )}
+                      </span>
+                    ))}
+                  </p>
+                </section>
+              ) : null}
+
+              {detail.findings.length > 0 ? (
+                <section className="ch-drawer-section" aria-label="Findings">
+                  <h3 className="ch-drawer-label">Findings</h3>
+                  <ul className="ch-drawer-stages">
+                    {detail.findings.slice(0, 6).map((finding) => {
+                      const where = `${finding.path}${finding.line > 0 ? `:${finding.line}` : ""}`;
+                      return (
+                        <li key={finding.id} className="ch-drawer-stage">
+                          <span className="ch-drawer-stage-name">{finding.claim}</span>
+                          {finding.path && isClickableCrewPath(finding.path) ? (
+                            <button
+                              type="button"
+                              className="linkish"
+                              title={`Open ${where} in Code`}
+                              onClick={() =>
+                                openCrewPathInCode(finding.path, {
+                                  projectId,
+                                  threadId,
+                                  line: finding.line > 0 ? finding.line : null,
+                                })
+                              }
+                            >
+                              <code>{where}</code>
+                            </button>
+                          ) : (
+                            <code>{where}</code>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </section>
               ) : null}
 
@@ -405,7 +458,7 @@ export function CrewTaskDetailDrawer({
                 </section>
               ) : null}
 
-              <WriteStatus id={detail.row.id} op={op} />
+              <WriteStatus id={detail.row.id} op={visibleTaskWrite(op, detail.row.state)} />
 
               <div className="ch-drawer-actions">
                 {threadId ? (
@@ -422,7 +475,7 @@ export function CrewTaskDetailDrawer({
                 ) : null}
                 {isActive ? (
                   <Button
-                    tone="quiet"
+                    tone="danger"
                     small
                     disabled={busy || remote}
                     title={remoteWhy}
@@ -441,7 +494,7 @@ export function CrewTaskDetailDrawer({
                     disabled={busy || remote}
                     title={remoteWhy}
                     aria-description={remoteWhy}
-                    onClick={() => setConfirmRetry(true)}
+                    onClick={() => setRetryTarget(taskId)}
                   >
                     Retry
                   </Button>
@@ -458,16 +511,16 @@ export function CrewTaskDetailDrawer({
                 </p>
               </details>
             </>
-          ) : null}
+          )}
         </div>
 
         {confirmRetry && detail ? (
           <ConfirmWrite
             kind="retry"
             name={title}
-            onClose={() => setConfirmRetry(false)}
+            onClose={() => setRetryTarget(null)}
             onConfirm={(reason) => {
-              setConfirmRetry(false);
+              setRetryTarget(null);
               void runWrite("retry", detail.row.id, reason, triggerReload);
             }}
           />

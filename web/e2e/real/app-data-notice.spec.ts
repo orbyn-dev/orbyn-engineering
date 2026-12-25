@@ -36,7 +36,7 @@ test("from Welcome, Settings > About opens the storage notice and keeps keyboard
   await expect(page.getByRole("heading", { name: "Welcome to Orbyn Engineering", level: 1 })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("pre").filter({ hasText: "APP DATA-HANDLING NOTICE" })).toHaveCount(0);
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Settings", exact: true }).click();
-  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "About", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "System & About", exact: true }).click();
   const open = page.getByRole("button", { name: "Read the app data notice" });
   await expect(open).toHaveAttribute("aria-expanded", "false");
   await open.press("Enter");

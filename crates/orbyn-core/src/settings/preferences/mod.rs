@@ -98,7 +98,6 @@ const QUIT: &[&str] = &["direct", "hold", "double_press"];
 const NAMING: &[&str] = &["static", "semantic", "custom"];
 const ENV_MODE: &[&str] = &["local", "worktree"];
 const MERGE: &[&str] = &["", "merge", "squash", "rebase"];
-const IDLE: &[&str] = &["on_return", "before_cache_expiry", "never"];
 
 const DEFINITIONS: &[Definition] = defs![
     "response_streaming_mode" Kind::OneOf(STREAMING), "paragraph", false;
@@ -106,6 +105,8 @@ const DEFINITIONS: &[Definition] = defs![
     "continue_threads_after_update" Kind::Bool, true, true;
     // Order 3 Slice 3: opt-in automatic host-triggered compaction. Default OFF; per project or global.
     "context_recovery_host_trigger" Kind::Bool, false, true;
+    "context_handoff_token_cap" Kind::Number, 16_000, true;
+    "context_handoff_auto_rotate" Kind::Bool, true, true;
     "enable_agent_browser_access" Kind::Bool, true, true;
     "preview_zoom" Kind::Number, 1, false;
     "preview_appearance" Kind::OneOf(&["system", "light", "dark"]), "system", false;
@@ -151,7 +152,6 @@ const DEFINITIONS: &[Definition] = defs![
     "review_guide_instructions" Kind::Text, "", true;
     "review_guide_model" Kind::Text, "", true;
     "pull_request_merge_method" Kind::OneOf(MERGE), "", true;
-    "idle_compaction" Kind::OneOf(IDLE), "never", false;
     "snooze_limited_threads" Kind::Bool, false, false;
     "auto_resume_limited_threads" Kind::Bool, false, false;
     "background_activity_profile" Kind::OneOf(BACKGROUND), "balanced", false;
@@ -161,6 +161,7 @@ const DEFINITIONS: &[Definition] = defs![
     "default_theme_set_at" Kind::Number, 0, false;
     "environment_icon" Kind::OneOf(ENVIRONMENT_ICONS), "", false;
     "observability" Kind::Object, {}, false;
+    // Runtime cleanup reads global `storage_cleanup` only; `project: true` preserves legacy project rows & isolation tests.
     "storage_cleanup" Kind::Object, {}, true;
     "worktree_cleanup" Kind::Object, {}, true;
     "favorite_models" Kind::List, [], false;
@@ -194,6 +195,42 @@ pub(crate) const CREW_MIN_FREE_GB: &str = "crew_min_free_gb";
 
 /// Catalog key `crew_backtest_settings` (lanes, per-engine token caps, history days).
 pub(crate) const CREW_BACKTEST_SETTINGS: &str = "crew_backtest_settings";
+
+/// Token budget for portable context handoffs (`1024..=64000`, default `16000`).
+pub(crate) const CONTEXT_HANDOFF_TOKEN_CAP: &str = "context_handoff_token_cap";
+
+pub(crate) const CONTEXT_HANDOFF_TOKEN_CAP_MIN: u64 = 1024;
+pub(crate) const CONTEXT_HANDOFF_TOKEN_CAP_MAX: u64 = 64_000;
+
+const MAX_HANDOFF_PIN_CHARS: usize = 4000;
+
+impl crate::app::Core {
+    /// Appends a user-pinned constraint (`CUSTOM "context.pin"`) to a thread's event log
+    /// so future context handoffs preserve it.
+    pub fn pin_handoff_constraint(
+        &self,
+        thread_id: &str,
+        text: &str,
+        pinned_at: &str,
+    ) -> Result<orbyn_contracts::ThreadEvent> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::Invalid("Enter a constraint to pin.".into()));
+        }
+        if trimmed.chars().count() > MAX_HANDOFF_PIN_CHARS {
+            return Err(CoreError::Invalid("Constraint is too long.".into()));
+        }
+        self.store.thread(thread_id)?;
+        let event = orbyn_contracts::AgUiEvent::Custom {
+            name: "context.pin".to_owned(),
+            value: json!({
+                "text": trimmed,
+                "pinned_at": pinned_at,
+            }),
+        };
+        self.store.append_thread_event(thread_id, &event)
+    }
+}
 
 /// Keys the service writes itself; a client edit names them only through their owner.
 const SERVICE_OWNED: &[&str] = &[
@@ -364,6 +401,15 @@ fn check(definition: &Definition, value: &Value) -> Result<()> {
         // Whole gigabytes from 1 to 500; an old install's 0 no longer switches the floor off.
         return Err(CoreError::Invalid("Enter a number from 1 to 500.".into()));
     }
+    if definition.key == CONTEXT_HANDOFF_TOKEN_CAP
+        && value.as_u64().is_none_or(|tokens| {
+            !(CONTEXT_HANDOFF_TOKEN_CAP_MIN..=CONTEXT_HANDOFF_TOKEN_CAP_MAX).contains(&tokens)
+        })
+    {
+        return Err(CoreError::Invalid(
+            "Enter a whole token budget from 1024 to 64000.".into(),
+        ));
+    }
     if fits && definition.key == crate::agents::attention::QUIET_PREFERENCE {
         let allowed = value.as_u64().is_some_and(|seconds| {
             (crate::agents::attention::QUIET_MIN_SECS..=crate::agents::attention::QUIET_MAX_SECS)
@@ -520,3 +566,34 @@ mod core;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod context_handoff_tests {
+    use super::*;
+
+    #[test]
+    fn context_handoff_preferences_defaults_and_bounds() {
+        let cap = definition(CONTEXT_HANDOFF_TOKEN_CAP).unwrap();
+        assert_eq!((cap.default)(), json!(16_000));
+        assert!(cap.project);
+        for valid in [1024, 16_000, 64_000] {
+            assert!(check(cap, &json!(valid)).is_ok(), "{valid}");
+        }
+        for bad in [
+            json!(0),
+            json!(1023),
+            json!(64_001),
+            json!(-1),
+            json!(1.5),
+            json!("16000"),
+            Value::Null,
+        ] {
+            assert!(check(cap, &bad).is_err(), "{bad}");
+        }
+        let rotate = definition("context_handoff_auto_rotate").unwrap();
+        assert_eq!((rotate.default)(), json!(true));
+        assert!(rotate.project);
+        assert!(check(rotate, &json!(true)).is_ok() && check(rotate, &json!(false)).is_ok());
+        assert!(check(rotate, &json!("true")).is_err());
+    }
+}

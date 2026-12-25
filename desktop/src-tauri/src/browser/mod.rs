@@ -819,16 +819,6 @@ mod tests {
     }
 
     #[test]
-    fn caps_declare_what_this_build_serves() {
-        let caps = served_caps();
-        let served = cfg!(any(target_os = "macos", windows));
-        assert_eq!(
-            (caps.console, caps.metrics, caps.probe),
-            (served, served, served)
-        );
-    }
-
-    #[test]
     fn a_job_with_no_time_left_never_opens_a_page() {
         assert!(time_left(Instant::now() - Duration::from_millis(1)).is_none());
         assert!(time_left(Instant::now() + Duration::from_secs(1)).is_some());

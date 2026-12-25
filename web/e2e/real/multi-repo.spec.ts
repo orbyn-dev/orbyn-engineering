@@ -252,7 +252,7 @@ test("a thread in two repositories gets one task folder and one branch in each, 
   const projectRepos = await service.api<{ repositories: RepoRow[] }>("GET", `/api/projects/${projectId}/repos`);
   expect(projectRepos.repositories.map((repo) => repo.name)).toEqual(["my-repo", "second-repo", "third-repo"]);
 
-  // The repositories list carries each repository's own branch, the thread's one.
+  // The repositories list carries each repository's own branch ("main"), not the thread's branch.
   await page.goto(await projectSettingsUrl(service, projectId));
   const section = repositories(page);
   await expect(section.getByRole("listitem")).toHaveCount(3);

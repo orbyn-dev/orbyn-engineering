@@ -183,7 +183,7 @@ export function SessionSummary({
       <Disclosure
         title="Bots"
         count={threadBots.length}
-        meta={workingBots > 0 ? `${workingBots} working` : "Click row to open tab"}
+        meta={workingBots > 0 ? `${workingBots} working` : "Select a row to open its tab"}
         defaultOpen
       >
         <ul className="sp-bot-list">
@@ -209,7 +209,7 @@ export function SessionSummary({
                     className="sp-bot-face"
                   />
                   <span className="sp-bot-info">
-                    <span className="sp-bot-name">{bot.bot_name}</span>
+                    <span className="sp-bot-name" title={bot.bot_name}>{bot.bot_name}</span>
                     {sublabel ? <span className="sp-bot-sub">{sublabel}</span> : null}
                   </span>
                   <span className={`sp-pill sp-pill-${pill.tone}`}>

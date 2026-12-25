@@ -1,12 +1,21 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { api } from "../../../api/client";
+import { pullsApi } from "../../../api/pulls";
+import { createReposMock } from "../../../../mock/repos";
 import type { Thread } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
 import { useConnection } from "../../../product/state/connection";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useCrewProfiles } from "../../crew";
+import { useThreadPulls } from "../../pulls";
+import { setReposApi } from "../../repos";
+import { clearInitialThreadModes, rememberInitialThreadMode } from "../crew/useComposerCrew";
 import * as actions from "../../workspace/sidebar/threadActions";
 import * as clipboard from "../../../product/ui/copyText";
 import { ArchivedBanner } from "../ThreadStates";
@@ -88,10 +97,11 @@ describe("the thread header menu", () => {
     await waitFor(() => expect(api.settings).toHaveBeenCalledOnce());
   });
 
-  it("thread-header-menu: starts with Session, Settle and Snooze…, then a divider, then the existing items, and no other actions", async () => {
+  it("thread-header-menu: starts with Session, Linked threads, privacy toggle, Settle and Snooze…, then the existing items, and no other actions", async () => {
     const { menu } = await open(base);
     const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());
-    expect(names).toEqual(["Session", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread"]);
+    expect(names).toEqual(["Session", "Linked threads", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread"]);
+    expect(within(menu).getByRole("menuitemcheckbox", { name: /Screen-sharing privacy mode/i })).toBeVisible();
     for (const absent of ["Copy link", "Open in new window", "Pin", "Fork", "Move to worktree", "Open in terminal"]) {
       expect(within(menu).queryByRole("menuitem", { name: absent })).toBeNull();
     }
@@ -128,7 +138,7 @@ describe("the thread header menu", () => {
     const menu = await screen.findByRole("menu", { name: "Thread menu" });
     const names = within(menu).getAllByRole("menuitem").map((item) => item.textContent?.trim());
     expect(names).toEqual([
-      "Session", "Details", "Terminal", "Memory", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread",
+      "Session", "Linked threads", "Details", "Terminal", "Memory", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread",
     ]);
     const settle = within(menu).getByRole("menuitem", { name: "Settle" });
     expect(settle.previousElementSibling?.tagName).toBe("HR");
@@ -310,4 +320,260 @@ it("eng2-session: the Session menu entry reads only this thread’s plan and sho
   expect(summary).not.toHaveTextContent("other.csv");
   expect(summary).not.toHaveTextContent("Bots");
   expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual(["/api/threads/t-done/session-plan"]);
+});
+
+it("gives .popup-menu enough vertical budget so Delete thread is not clipped on tall menus", () => {
+  const css = readFileSync(join(process.cwd(), "src/product/ui/styles/popovers-toasts.css"), "utf8");
+  expect(css).toMatch(/\.popup-menu\s*\{[^}]*max-height:\s*min\(520px,\s*calc\(100dvh - 16px\)\);/s);
+});
+
+describe("Quiet Chief (comms only) toggle in ThreadHeaderMenu", () => {
+  const readyProject = () => {
+    const { global } = useCrewProfiles.getState();
+    useCrewProfiles.setState({
+      projects: {
+        p: {
+          projectId: "p", status: "ready", useGlobalDefaults: true, workMode: "isolated",
+          maxParallelBots: global.maxParallelBots, checks: [], roles: global.roles, defaultThreadMode: "team",
+        },
+      },
+    });
+  };
+
+  it("toggles Quiet Chief via PUT /api/crew/threads/{id}/comms-mode, handles downgrade toast, and stays clean on failure", async () => {
+    useConnection.setState({ crewPreview: true });
+    clearInitialThreadModes();
+    readyProject();
+    useUi.setState({ toasts: [] });
+    useWorkspace.setState({
+      threads: { t: base },
+      engines: { data: [{ id: "codex", name: "Codex", installed: true, capabilities: { mcp: true } } as never], loading: false, error: null },
+    });
+    let replyMode: "ok" | "downgrade" | "fail" = "ok";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input) === "/api/crew/threads/t/comms-mode" && init?.method === "PUT") {
+        if (replyMode === "fail") {
+          return new Response(JSON.stringify({ code: "forbidden", message: "Desktop required" }), { status: 403, headers: { "Content-Type": "application/json" } });
+        }
+        const body = JSON.parse(String(init.body)) as { mode: "standard" | "tool_only" | null };
+        const downgraded = replyMode === "downgrade";
+        return new Response(
+          JSON.stringify({
+            thread_id: "t", state: "idle", bots: [],
+            chief_comms_mode: body.mode,
+            effective_chief_comms_mode: downgraded ? "standard" : (body.mode ?? "standard"),
+            chief_comms_downgrade_reason: downgraded ? "mcp_bridge_unavailable" : null,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ snooze_presets: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const onRefresh = vi.fn();
+    try {
+      const user = userEvent.setup();
+      // Failed PUT (403) pushes error toast without mutating toggle state.
+      replyMode = "fail";
+      const view = render(<ThreadHeaderMenu thread={base} chiefComms={{ mode: null, effectiveMode: "standard", downgradeReason: null, onRefresh }} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" }));
+      await waitFor(() => expect(useUi.getState().toasts.some((t) => /Couldn’t update Quiet Chief mode/.test(t.text))).toBe(true));
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      expect(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" })).toHaveAttribute("aria-checked", "false");
+
+      // Successful PUT updates local fallback snapshot when onSnapshot is absent.
+      replyMode = "ok";
+      await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" }));
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith("/api/crew/threads/t/comms-mode", expect.objectContaining({ method: "PUT", body: JSON.stringify({ mode: "tool_only" }) })));
+      await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      const checked = within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" });
+      expect(checked).toHaveAttribute("aria-checked", "true");
+      expect(checked).toHaveTextContent("On · applies next turn");
+
+      // Server-side downgrade response pushes explicit toast explaining why it stayed on Standard.
+      useUi.setState({ toasts: [] });
+      replyMode = "downgrade";
+      const onSnapshot = vi.fn();
+      view.rerender(<ThreadHeaderMenu thread={base} chiefComms={{ mode: null, effectiveMode: "standard", downgradeReason: null, onSnapshot, onRefresh }} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" }));
+      await waitFor(() => expect(onSnapshot).toHaveBeenCalledOnce());
+      expect(useUi.getState().toasts.some((t) => /MCP bridge is unavailable/.test(t.text))).toBe(true);
+
+      // In-flight PUT from thread A must not mutate state or toast after switching to thread B.
+      let resolveStale!: (res: Response) => void;
+      fetchSpy.mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveStale = resolve; }));
+      useUi.setState({ toasts: [] });
+      const staleSnapshot = vi.fn();
+      view.rerender(<ThreadHeaderMenu thread={base} chiefComms={{ mode: null, effectiveMode: "standard", downgradeReason: null, onSnapshot: staleSnapshot }} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      await user.click(within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" }));
+      view.rerender(<ThreadHeaderMenu thread={{ ...base, id: "t-other" }} chiefComms={{ mode: null, effectiveMode: "standard", downgradeReason: null, onSnapshot: staleSnapshot }} />);
+      await act(async () => {
+        resolveStale(new Response(JSON.stringify({ thread_id: "t", state: "idle", bots: [], chief_comms_mode: "tool_only", effective_chief_comms_mode: "standard", chief_comms_downgrade_reason: "engine_without_mcp" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+        await Promise.resolve();
+      });
+      expect(staleSnapshot).not.toHaveBeenCalled();
+      expect(useUi.getState().toasts).toHaveLength(0);
+    } finally {
+      fetchSpy.mockRestore();
+      clearInitialThreadModes();
+      useCrewProfiles.setState({ projects: {} });
+      useConnection.setState({ crewPreview: false });
+    }
+  });
+
+  it("disables Quiet Chief when engine lacks MCP, and hides on Solo, non-Ready, and worker/side threads", async () => {
+    useConnection.setState({ crewPreview: true });
+    clearInitialThreadModes();
+    readyProject();
+    useWorkspace.setState({
+      threads: { t: { ...base, engine: "harness" } },
+      engines: { data: [{ id: "harness", name: "Orbyn Harness", installed: true, capabilities: { mcp: false } } as never], loading: false, error: null },
+    });
+    try {
+      const user = userEvent.setup();
+      const first = render(<ThreadHeaderMenu thread={{ ...base, engine: "harness" }} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      const item = within(await screen.findByRole("menu", { name: "Thread menu" })).getByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" });
+      expect(item).toBeDisabled();
+      expect(item).toHaveAttribute("aria-checked", "false");
+      expect(item).toHaveTextContent("Uses Standard · engine lacks MCP");
+      expect(item).toHaveAttribute("title", expect.stringMatching(/Requires MCP/));
+      first.unmount();
+
+      // Solo thread hides Quiet Chief toggle even on a Ready project.
+      rememberInitialThreadMode("t", "solo");
+      const solo = render(<ThreadHeaderMenu thread={base} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      expect(within(await screen.findByRole("menu", { name: "Thread menu" })).queryByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" })).toBeNull();
+      solo.unmount();
+      clearInitialThreadModes();
+
+      // Non-Ready project hides Quiet Chief toggle.
+      useCrewProfiles.setState({ projects: {} });
+      const unready = render(<ThreadHeaderMenu thread={base} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      expect(within(await screen.findByRole("menu", { name: "Thread menu" })).queryByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" })).toBeNull();
+      unready.unmount();
+
+      // Worker / side threads hide Quiet Chief toggle even when project is Ready.
+      readyProject();
+      render(<ThreadHeaderMenu thread={child("side-1", false)} />);
+      await user.click(screen.getByRole("button", { name: "Thread menu" }));
+      expect(within(await screen.findByRole("menu", { name: "Thread menu" })).queryByRole("menuitemcheckbox", { name: "Quiet Chief (comms only)" })).toBeNull();
+    } finally {
+      clearInitialThreadModes();
+      useCrewProfiles.setState({ projects: {} });
+      useConnection.setState({ crewPreview: false });
+    }
+  });
+});
+
+describe("phone header actions in ThreadHeaderMenu", () => {
+  it("surfaces Branch, Git… and Pull requests when phoneActions is passed and opens their flows", async () => {
+    const user = userEvent.setup();
+    const onOpenBranch = vi.fn();
+    vi.spyOn(api, "branches").mockResolvedValue([{ name: "wt/mobile", current: true, remote: true }]);
+    render(<ThreadHeaderMenu thread={base} phoneActions={{ branch: "wt/mobile", onOpenBranch }} />);
+
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    const menu = await screen.findByRole("menu", { name: "Thread menu" });
+    const branchItem = within(menu).getByRole("menuitem", { name: "Branch" });
+    expect(branchItem).toHaveTextContent("wt/mobile");
+    await user.click(branchItem);
+    expect(onOpenBranch).toHaveBeenCalledOnce();
+
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    const reopened = await screen.findByRole("menu", { name: "Thread menu" });
+    const gitItem = within(reopened).getByRole("menuitem", { name: "Git…" });
+    gitItem.focus();
+    await user.keyboard("{ArrowRight}");
+    const gitSub = await screen.findByRole("menu", { name: "Git…" });
+    await waitFor(() => expect(within(gitSub).getByRole("menuitem", { name: "Commit" })).toBeEnabled());
+    await user.click(within(gitSub).getByRole("menuitem", { name: "Commit" }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    const prMenu = await screen.findByRole("menu", { name: "Thread menu" });
+    await user.click(within(prMenu).getByRole("menuitem", { name: "Pull requests" }));
+    expect(await screen.findByRole("dialog", { name: "Pull requests" })).toBeVisible();
+  });
+
+  it("shows multi-repo PRs even while active_run is live, keeps focus inside sheet on unlink-last, and releases retained PRs", async () => {
+    const user = userEvent.setup();
+    useThreadPulls.setState({ byThread: {} });
+    setReposApi(createReposMock({
+      threads: {
+        t: [
+          { repo_id: "p", name: "app", branch: "main", added: 0, deleted: 0, trusted: true },
+          { repo_id: "r2", name: "planner", branch: "feat/plan", added: 0, deleted: 0, trusted: true },
+        ],
+      },
+    }));
+    vi.spyOn(pullsApi, "linked").mockImplementation(async (_threadId, _signal, repoId) =>
+      repoId === "r2"
+        ? [{ number: 31, title: "Planner PR", state: "open", draft: false, head: "feat/plan", base: "main", author: "ada", updated_at: null, labels: [], review_state: null, url: "https://github.com/org/planner/pull/31", checks_state: "pass" }]
+        : [],
+    );
+    const unlinkSpy = vi.spyOn(pullsApi, "unlink").mockImplementation(async () => {
+      vi.mocked(pullsApi.linked).mockResolvedValue([]);
+    });
+
+    const running: Thread = {
+      ...base,
+      active_run: { id: "r-1", thread_id: "t", state: "running", error: null, started_at: "", ended_at: null } as unknown as Thread["active_run"],
+    };
+    const view = render(<ThreadHeaderMenu thread={running} phoneActions={{ branch: "main" }} />);
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    const menu = await screen.findByRole("menu", { name: "Thread menu" });
+    expect(within(menu).queryByRole("menuitem", { name: "Git…" })).toBeNull();
+    await user.click(within(menu).getByRole("menuitem", { name: "Pull requests" }));
+
+    const sheet = await screen.findByRole("dialog", { name: "Pull requests" });
+    expect(await within(sheet).findByRole("button", { name: "planner #31 Planner PR" })).toBeVisible();
+    await user.click(within(sheet).getByRole("button", { name: "Unlink #31" }));
+    await waitFor(() => expect(unlinkSpy).toHaveBeenCalledWith("t", 31, "r2"));
+    await waitFor(() => expect(within(sheet).queryByRole("button", { name: "planner #31 Planner PR" })).toBeNull());
+    expect(within(sheet).getByRole("button", { name: /Link a pull request/ })).toHaveFocus();
+
+    view.unmount();
+    await waitFor(() => expect(useThreadPulls.getState().byThread["t"]).toBeUndefined());
+    setReposApi(null);
+  });
+
+  it("shows multi-repo switcher and visible loading/error status inside phone Git… submenu", async () => {
+    const user = userEvent.setup();
+    setReposApi(createReposMock({
+      threads: {
+        t: [
+          { repo_id: "p", name: "app", branch: "main", added: 0, deleted: 0, trusted: true },
+          { repo_id: "r2", name: "planner", branch: "feat/plan", added: 0, deleted: 0, trusted: true },
+        ],
+      },
+    }));
+    let resolveBranches!: (v: { name: string; current: boolean; remote: boolean }[]) => void;
+    const branchSpy = vi.spyOn(api, "branches")
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveBranches = resolve; }))
+      .mockRejectedValueOnce(new Error("no git"));
+
+    render(<ThreadHeaderMenu thread={base} phoneActions={{ branch: "main" }} />);
+    await user.click(screen.getByRole("button", { name: "Thread menu" }));
+    const menu = await screen.findByRole("menu", { name: "Thread menu" });
+    const gitTrigger = await within(menu).findByRole("menuitem", { name: "Git…" });
+    expect(gitTrigger).toHaveTextContent("app");
+    gitTrigger.focus();
+    await user.keyboard("{ArrowRight}");
+
+    const sub = await screen.findByRole("menu", { name: "Git…" });
+    expect(within(sub).getByRole("menuitem", { name: "Checking branches…" })).toBeDisabled();
+    const plannerRadio = within(sub).getByRole("menuitemradio", { name: "planner" });
+    await user.click(plannerRadio);
+    await waitFor(() => expect(branchSpy).toHaveBeenCalledWith("t", expect.any(AbortSignal), "r2"));
+    expect(await within(sub).findByRole("menuitem", { name: "Git isn’t available in this repository." })).toBeDisabled();
+    resolveBranches([]);
+    setReposApi(null);
+  });
 });

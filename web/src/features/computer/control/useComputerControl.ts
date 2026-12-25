@@ -1,8 +1,34 @@
 import { useEffect } from "react";
 import { create } from "zustand";
-import { bridge } from "../../../api/bridge";
+import { listenBridgeEvent } from "../../../api/bridge";
 import { api } from "../../../api/client";
 import type { ComputerMode, ComputerUseConfig } from "../../../api/types";
+import { isRecord } from "../../../lib/storage";
+import {
+  computerOverlayClear,
+  computerSafetyConfigure,
+  computerSafetyPanicStop,
+  computerSafetyStart,
+  computerSafetyStop,
+  hasComputerSafetyBridge,
+  installDoubleEscListener,
+  isComputerSafetyHelperOwned,
+  setComputerSafetyHelperOwned,
+  subscribeComputerSafetyHelperOwned,
+} from "./computerSafety";
+import {
+  COMPUTER_PREVIEW_THUMBNAIL_EVENT,
+  COMPUTER_TCC_UPDATED_EVENT,
+  parseTccStatus,
+  readOptionalString,
+  safePreviewDataUrl as safeThumbnailUrl,
+  type TccCompanionStatus,
+} from "./computerTccBridge";
+import {
+  CLEARED_PREVIEW_STATE,
+  reducePreviewThumbnail,
+  type PreviewStateSlice,
+} from "./useComputerPreview";
 import { toFailure } from "../../../lib/useAsync";
 import {
   OVERLAY_COMMAND_EVENT,
@@ -21,6 +47,8 @@ export const COMPUTER_CONTROL_EVENTS = {
   pausedByHuman: COMPUTER_PAUSED_EVENT,
   interrupted: COMPUTER_INTERRUPTED_EVENT,
   aborted: COMPUTER_ABORTED_EVENT,
+  previewThumbnail: COMPUTER_PREVIEW_THUMBNAIL_EVENT,
+  tccUpdated: COMPUTER_TCC_UPDATED_EVENT,
 } as const;
 
 const DEFAULT_CONFIG: ComputerUseConfig = {
@@ -32,14 +60,9 @@ const DEFAULT_CONFIG: ComputerUseConfig = {
 
 const DEFAULT_PAUSE_REASON = "Pointer movement or key input paused agent control";
 
-type TauriEventBridge = {
-  invoke?: (command: string, args?: Record<string, unknown>) => unknown;
-  transformCallback?: (callback: (event: unknown) => void, once?: boolean) => number;
-  unregisterCallback?: (id: number) => void;
-};
-
-export interface ComputerControlState {
+export interface ComputerControlState extends PreviewStateSlice {
   visible: boolean;
+  operating: boolean;
   activeAppName: string | null;
   activeAppId: string | null;
   mode: ComputerMode;
@@ -47,17 +70,15 @@ export interface ComputerControlState {
   pausedByHuman: boolean;
   resumeMode: ComputerMode;
   pauseReason: string | null;
-  previewThumbnailUrl: string | null;
+  tccStatus: TccCompanionStatus | null;
   busy: boolean;
   error: string | null;
   syncConfig(config: ComputerUseConfig): void;
-  setActiveApp(app: {
-    appId?: string | null;
-    appName?: string | null;
-    previewThumbnailUrl?: string | null;
-  }): void;
+  setActiveApp(app: { appId?: string | null; appName?: string | null; previewThumbnailUrl?: string | null }): void;
   applyOverlayMode(mode: ComputerMode): void;
   applyOverlayCommand(payload: unknown): void;
+  applyPreviewThumbnail(payload: unknown): void;
+  applyTccStatus(payload: unknown): void;
   handleInterrupted(): void;
   pause(reason?: string): Promise<void>;
   resume(): Promise<void>;
@@ -65,124 +86,43 @@ export interface ComputerControlState {
   reset(): void;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readOptionalString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function safeThumbnailUrl(value: unknown): string | null {
-  const str = readOptionalString(value);
-  return str && str.startsWith("data:image/") ? str : null;
-}
-
-function unwrapEventPayload(message: unknown): unknown {
-  if (isRecord(message) && "payload" in message) {
-    return message.payload;
-  }
-  return message;
-}
-
 function computeVisible(
-  config: ComputerUseConfig,
   pausedByHuman: boolean,
   activeAppName: string | null,
+  operating: boolean,
+  error: string | null,
 ): boolean {
-  return (config.enabled && config.mode !== "off") || pausedByHuman || activeAppName !== null;
+  return pausedByHuman || operating || activeAppName !== null || error !== null;
 }
 
-function getBridge(): TauriEventBridge | undefined {
-  if (typeof window === "undefined") return undefined;
-  return bridge() as TauriEventBridge | undefined;
-}
+let safetyArmed = false;
+let safetyArmGen = 0;
 
-async function invokeBridge(command: string, args?: Record<string, unknown>): Promise<void> {
-  const internals = getBridge();
-  if (typeof internals?.invoke !== "function") return;
-  try {
-    await Promise.resolve(internals.invoke.call(internals, command, args));
-  } catch {
-    // Desktop command failures should not trap the UI controls in a stale busy state.
-  }
-}
-
-/**
- * Subscribes to a Tauri event via `window.__TAURI_INTERNALS__` without `@tauri-apps/*`.
- * Matches `permissionsBridge.ts` (`target: { kind: "Any" }`) and safely no-ops in Vitest/browsers.
- */
-function listenComputerEvent(
-  eventName: string,
-  handler: (payload: unknown) => void,
-): () => void {
-  const internals = getBridge();
-  const invoke = internals?.invoke;
-  const transform = internals?.transformCallback;
-  if (typeof invoke !== "function" || typeof transform !== "function") {
-    return () => undefined;
-  }
-
-  let disposed = false;
-  let unregistered = false;
-  let resolvedEventId: number | null = null;
-
-  const callbackId = transform.call(internals, (message) => {
-    if (disposed) return;
-    handler(unwrapEventPayload(message));
+function armSafetyIfControlled(config: ComputerUseConfig): void {
+  if (!config.enabled || config.mode !== "controlled" || safetyArmed || isComputerSafetyHelperOwned()) return;
+  const gen = ++safetyArmGen;
+  safetyArmed = true;
+  void computerSafetyStart(
+    {
+      pointerPause: config.pointer_pause,
+      doubleEscAbort: config.double_esc_abort,
+    },
+    { throwOnError: true },
+  ).catch(() => {
+    if (safetyArmGen === gen) safetyArmed = false;
   });
-
-  const unregisterCallback = internals?.unregisterCallback;
-  const unregister = () => {
-    if (unregistered) return;
-    unregistered = true;
-    if (typeof unregisterCallback === "function") {
-      try {
-        unregisterCallback.call(internals, callbackId);
-      } catch {
-        // Ignore bridge cleanup errors after disposal.
-      }
-    }
-  };
-
-  const detach = (eventId: number) => {
-    unregister();
-    void Promise.resolve(
-      invoke.call(internals, "plugin:event|unlisten", { event: eventName, eventId }),
-    ).catch(() => undefined);
-  };
-
-  void Promise.resolve(
-    invoke.call(internals, "plugin:event|listen", {
-      event: eventName,
-      target: { kind: "Any" },
-      handler: callbackId,
-    }),
-  )
-    .then((result) => {
-      const eventId = typeof result === "number" ? result : callbackId;
-      if (disposed) {
-        detach(eventId);
-      } else {
-        resolvedEventId = eventId;
-      }
-    })
-    .catch(() => {
-      unregister();
-    });
-
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    if (resolvedEventId !== null) {
-      detach(resolvedEventId);
-    } else {
-      unregister();
-    }
-  };
 }
+
+function disarmSafetyIfArmed(): void {
+  if (!safetyArmed) return;
+  safetyArmGen += 1;
+  safetyArmed = false;
+  void computerSafetyStop();
+}
+
+subscribeComputerSafetyHelperOwned((owned) => {
+  if (owned) disarmSafetyIfArmed();
+});
 
 async function disableControl(config: ComputerUseConfig): Promise<ComputerUseConfig> {
   const saved = await api.updateComputerConfig({ ...config, enabled: false, mode: "off" });
@@ -208,6 +148,7 @@ async function finishControlChange(stopping = false): Promise<void> {
 
 export const useComputerControlStore = create<ComputerControlState>((set, get) => ({
   visible: false,
+  operating: false,
   activeAppName: null,
   activeAppId: null,
   mode: "off",
@@ -215,26 +156,58 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
   pausedByHuman: false,
   resumeMode: "off",
   pauseReason: null,
-  previewThumbnailUrl: null,
+  ...CLEARED_PREVIEW_STATE,
+  tccStatus: null,
   busy: false,
   error: null,
 
   syncConfig(config) {
     mutationSeq += 1;
+    const prev = get();
+    const wasControlled = prev.config.enabled && prev.config.mode === "controlled";
+    const isControlled = config.enabled && config.mode === "controlled";
     set((state) => {
+      const pausedByHuman = !config.enabled && state.pausedByHuman;
+      const operating = config.enabled ? state.operating : false;
+      const activeAppName = config.enabled || pausedByHuman ? state.activeAppName : null;
+      const activeAppId = config.enabled || pausedByHuman ? state.activeAppId : null;
+      const keepPreview = config.enabled || pausedByHuman;
       const mode: ComputerMode = config.enabled
         ? config.mode
-        : state.pausedByHuman || state.activeAppName !== null
+        : pausedByHuman
           ? state.mode
           : "off";
       return {
         config,
         mode,
-        pausedByHuman: !config.enabled && state.pausedByHuman,
+        operating,
+        activeAppName,
+        activeAppId,
+        ...(keepPreview ? {} : CLEARED_PREVIEW_STATE),
+        pausedByHuman,
         resumeMode: config.enabled ? "off" : state.resumeMode,
-        visible: computeVisible(config, !config.enabled && state.pausedByHuman, state.activeAppName),
+        visible: computeVisible(pausedByHuman, activeAppName, operating, state.error),
       };
     });
+    if (!isControlled && (wasControlled || safetyArmed)) {
+      safetyArmGen += 1;
+      safetyArmed = false;
+      void computerSafetyStop();
+    } else if (isControlled && safetyArmed) {
+      if (isComputerSafetyHelperOwned()) {
+        disarmSafetyIfArmed();
+      } else if (
+        prev.config.pointer_pause !== config.pointer_pause ||
+        prev.config.double_esc_abort !== config.double_esc_abort
+      ) {
+        void computerSafetyConfigure({
+          pointerPause: config.pointer_pause,
+          doubleEscAbort: config.double_esc_abort,
+        });
+      }
+    } else if (isControlled && (prev.operating || prev.activeAppName !== null) && !prev.pausedByHuman) {
+      armSafetyIfControlled(config);
+    }
   },
 
   setActiveApp(app) {
@@ -247,31 +220,46 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         app.previewThumbnailUrl !== undefined
           ? safeThumbnailUrl(app.previewThumbnailUrl)
           : state.previewThumbnailUrl;
+      const operating = activeAppName !== null;
       return {
+        operating,
         activeAppName,
         activeAppId,
         previewThumbnailUrl,
-        visible: computeVisible(state.config, state.pausedByHuman, activeAppName),
+        visible: computeVisible(state.pausedByHuman, activeAppName, operating, state.error),
       };
     });
+    const next = get();
+    if (next.operating && !next.pausedByHuman) {
+      armSafetyIfControlled(next.config);
+    } else if (!next.operating) {
+      disarmSafetyIfArmed();
+    }
   },
 
   applyOverlayMode(mode) {
     mutationSeq += 1;
-    set((state) => ({
-      mode,
-      // Overlay events are display hints, never authorization to resume a stronger mode.
-      visible: computeVisible(
-        state.config.enabled ? { ...state.config, mode } : state.config,
-        state.pausedByHuman,
-        state.activeAppName,
-      ),
-    }));
+    set((state) => {
+      const operating = mode === "off" ? false : state.operating;
+      return {
+        mode,
+        operating,
+        // Overlay events are display hints, never authorization to resume a stronger mode.
+        visible: computeVisible(state.pausedByHuman, state.activeAppName, operating, state.error),
+      };
+    });
+    const next = get();
+    if (mode === "off") {
+      disarmSafetyIfArmed();
+    } else if (next.operating && !next.pausedByHuman) {
+      armSafetyIfControlled(next.config);
+    }
   },
 
   applyOverlayCommand(payload) {
-    mutationSeq += 1;
     const parsed = parseOverlayCommandEvent(payload);
+    if (!parsed) return;
+    mutationSeq += 1;
     const rawObj = isRecord(payload) ? payload : null;
     const cmdObj = rawObj && isRecord(rawObj.command) ? rawObj.command : rawObj;
 
@@ -287,21 +275,36 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       safeThumbnailUrl(cmdObj?.preview_thumbnail_url);
 
     set((state) => {
-      const nextMode = parsed?.mode ?? state.mode;
-      const isClear = parsed?.command.kind === "clear";
-      const activeAppName = isClear ? state.activeAppName : incomingName ?? state.activeAppName;
-      const activeAppId = isClear ? state.activeAppId : incomingId ?? state.activeAppId;
+      const nextMode = parsed.mode ?? state.mode;
+      const isClear = parsed.command.kind === "clear";
+      const operating = !isClear;
+      const activeAppName = isClear ? null : incomingName ?? state.activeAppName;
+      const activeAppId = isClear ? null : incomingId ?? state.activeAppId;
       const previewThumbnailUrl = isClear ? null : incomingThumb ?? state.previewThumbnailUrl;
       return {
         mode: nextMode,
+        operating,
         activeAppName,
         activeAppId,
         previewThumbnailUrl,
-        visible: computeVisible(state.config, state.pausedByHuman, activeAppName),
+        visible: computeVisible(state.pausedByHuman, activeAppName, operating, state.error),
       };
     });
+    const next = get();
+    if (next.operating && !next.pausedByHuman) {
+      armSafetyIfControlled(next.config);
+    } else if (!next.operating) {
+      disarmSafetyIfArmed();
+    }
   },
 
+  applyPreviewThumbnail(payload) {
+    set((state) => reducePreviewThumbnail(state, payload) ?? state);
+  },
+  applyTccStatus(payload) {
+    const p = parseTccStatus(payload);
+    if (p) set({ tccStatus: p });
+  },
   handleInterrupted() {
     mutationSeq += 1;
     set((state) => ({
@@ -322,14 +325,18 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       // The gateway checks this setting again after approval. Local hooks alone
       // cannot prevent execution. A restart during a pause must leave it off.
       const saved = await disableControl(config);
+      safetyArmGen += 1;
+      safetyArmed = false;
       set({
         config: saved,
+        operating: false,
         resumeMode: config.mode,
         pausedByHuman: true,
         pauseReason: reason,
+        ...CLEARED_PREVIEW_STATE,
         visible: true,
       });
-      await Promise.allSettled([invokeBridge("computer_safety_stop"), invokeBridge("computer_overlay_clear")]);
+      await Promise.allSettled([computerSafetyStop(), computerOverlayClear()]);
     } catch (failure) {
       set({ error: toFailure(failure).message, visible: true });
     } finally {
@@ -345,10 +352,18 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
     set({ busy: true, error: null });
     let attemptedEnable = false;
     try {
-      const shell = getBridge();
-      if (shell?.invoke) await shell.invoke("computer_safety_start", {});
+      if (hasComputerSafetyBridge() && !isComputerSafetyHelperOwned()) {
+        const gen = ++safetyArmGen;
+        await computerSafetyStart(
+          { pointerPause: config.pointer_pause, doubleEscAbort: config.double_esc_abort },
+          { throwOnError: true },
+        );
+        if (safetyArmGen === gen) safetyArmed = true;
+      }
       if (pendingTakeover) {
-        void invokeBridge("computer_safety_stop");
+        safetyArmGen += 1;
+        safetyArmed = false;
+        void computerSafetyStop();
         return;
       }
       attemptedEnable = true;
@@ -357,6 +372,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       set({
         config: saved,
         mode: saved.mode,
+        operating: true,
         pausedByHuman: false,
         resumeMode: "off",
         pauseReason: null,
@@ -367,10 +383,15 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
         // The service may have committed the enable before its response was lost.
         try {
           const saved = await disableControl(config);
-          set({ config: saved, pausedByHuman: true });
-          void invokeBridge("computer_safety_stop");
+          safetyArmGen += 1;
+          safetyArmed = false;
+          set({ config: saved, operating: false, pausedByHuman: true });
+          void computerSafetyStop();
         } catch {
+          safetyArmGen += 1;
+          safetyArmed = false;
           set({
+            operating: false,
             pausedByHuman: false,
             resumeMode: "off",
             visible: true,
@@ -378,6 +399,9 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
           });
           return;
         }
+      } else {
+        safetyArmGen += 1;
+        safetyArmed = false;
       }
       set({ error: toFailure(failure).message });
     } finally {
@@ -388,8 +412,10 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
 
   async stopPanic(fromShell = false) {
     // Release native input immediately, even when a service write stalls or fails.
-    if (!fromShell) void invokeBridge("computer_safety_panic_stop");
-    void invokeBridge("computer_overlay_clear");
+    safetyArmGen += 1;
+    safetyArmed = false;
+    if (!fromShell) void computerSafetyPanicStop();
+    void computerOverlayClear();
     if (get().busy) {
       pendingTakeover = { stop: true };
       return;
@@ -401,12 +427,13 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       set({
         config: saved,
         mode: "off",
+        operating: false,
         pausedByHuman: false,
         resumeMode: "off",
         pauseReason: null,
         activeAppName: null,
         activeAppId: null,
-        previewThumbnailUrl: null,
+        ...CLEARED_PREVIEW_STATE,
         visible: false,
       });
     } catch (failure) {
@@ -419,9 +446,12 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
 
   reset() {
     pendingTakeover = null;
+    safetyArmGen += 1;
+    safetyArmed = false;
     mutationSeq += 1;
     set({
       visible: false,
+      operating: false,
       activeAppName: null,
       activeAppId: null,
       mode: "off",
@@ -429,16 +459,13 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       pausedByHuman: false,
       resumeMode: "off",
       pauseReason: null,
-      previewThumbnailUrl: null,
+      ...CLEARED_PREVIEW_STATE,
+      tccStatus: null,
       busy: false,
       error: null,
     });
   },
 }));
-
-export function resetComputerControlStore(): void {
-  useComputerControlStore.getState().reset();
-}
 
 export interface UseComputerControlOptions {
   disableTauriBridge?: boolean;
@@ -455,36 +482,26 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
 
     const fetchConfig = (fromUpdateEvent: boolean) => {
       const seqAtStart = mutationSeq;
-      void api
-        .computerConfig()
-        .then((cfg) => {
-          if (
-            cancelled ||
-            seqAtStart !== mutationSeq ||
-            useComputerControlStore.getState().busy
-          ) {
-            return;
-          }
-          const current = useComputerControlStore.getState();
-          if (!fromUpdateEvent) {
-            const alreadyActiveLocally =
-              current.visible ||
-              current.config.enabled ||
-              current.pausedByHuman ||
-              current.activeAppName !== null;
-            if (!cfg.enabled && alreadyActiveLocally) return;
-          }
-          current.syncConfig(cfg);
-        })
+      void api.computerConfig().then((cfg) => {
+        if (cancelled || seqAtStart !== mutationSeq || useComputerControlStore.getState().busy) return;
+        const current = useComputerControlStore.getState();
+        if (!fromUpdateEvent) {
+          const alreadyActiveLocally =
+            current.visible || current.config.enabled || current.pausedByHuman || current.activeAppName !== null;
+          if (!cfg.enabled && alreadyActiveLocally) return;
+        }
+        current.syncConfig(cfg);
+      }).catch(() => undefined);
+    };
+
+    if (hasComputerSafetyBridge()) {
+      void api.computerPermissions()
+        .then((perms) => { if (!cancelled) setComputerSafetyHelperOwned(Boolean(perms.helper_installed)); })
         .catch(() => undefined);
-    };
-
+    }
     fetchConfig(false);
-    const onPluginsUpdated = () => {
-      fetchConfig(true);
-    };
+    const onPluginsUpdated = () => fetchConfig(true);
     window.addEventListener("orbyn:plugins-updated", onPluginsUpdated);
-
     return () => {
       cancelled = true;
       window.removeEventListener("orbyn:plugins-updated", onPluginsUpdated);
@@ -500,78 +517,24 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
 
   useEffect(() => {
     if (!doubleEscEnabled) return;
-    const DOUBLE_ESC_WINDOW_MS = 600;
-    let lastEscapeAt = 0;
-    let resetTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const clearResetTimer = () => {
-      if (resetTimer !== null) {
-        clearTimeout(resetTimer);
-        resetTimer = null;
-      }
-    };
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.repeat || event.defaultPrevented) return;
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      const now = Date.now();
-      if (lastEscapeAt > 0 && now - lastEscapeAt <= DOUBLE_ESC_WINDOW_MS) {
-        lastEscapeAt = 0;
-        clearResetTimer();
-        event.preventDefault();
-        void useComputerControlStore.getState().stopPanic();
-        return;
-      }
-      lastEscapeAt = now;
-      clearResetTimer();
-      resetTimer = setTimeout(() => {
-        resetTimer = null;
-        lastEscapeAt = 0;
-      }, DOUBLE_ESC_WINDOW_MS);
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      clearResetTimer();
-    };
+    return installDoubleEscListener(() => {
+      void useComputerControlStore.getState().stopPanic();
+    });
   }, [doubleEscEnabled]);
 
   useEffect(() => {
     if (disableTauriBridge) return;
-    const store = useComputerControlStore.getState();
-
-    const unlistenMode = listenComputerEvent(OVERLAY_MODE_EVENT, (payload) => {
-      const mode = parseOverlayModePayload(payload);
-      if (mode === "guide_only" || mode === "controlled") {
-        store.applyOverlayMode(mode);
-      }
-    });
-
-    const unlistenCommand = listenComputerEvent(OVERLAY_COMMAND_EVENT, (payload) => {
-      store.applyOverlayCommand(payload);
-    });
-
-    const unlistenPaused = listenComputerEvent(COMPUTER_PAUSED_EVENT, (payload) => {
-      const msg = isRecord(payload) ? readOptionalString(payload.message) : null;
-      void store.pause(msg ?? DEFAULT_PAUSE_REASON);
-    });
-
-    const unlistenInterrupted = listenComputerEvent(COMPUTER_INTERRUPTED_EVENT, () => {
-      store.handleInterrupted();
-    });
-
-    const unlistenAborted = listenComputerEvent(COMPUTER_ABORTED_EVENT, () => {
-      void store.stopPanic(true);
-    });
-
-    return () => {
-      unlistenMode();
-      unlistenCommand();
-      unlistenPaused();
-      unlistenInterrupted();
-      unlistenAborted();
-    };
+    const s = useComputerControlStore.getState();
+    const off = [
+      listenBridgeEvent(OVERLAY_MODE_EVENT, (p) => { const m = parseOverlayModePayload(p); if (m === "guide_only" || m === "controlled") s.applyOverlayMode(m); }),
+      listenBridgeEvent(OVERLAY_COMMAND_EVENT, (p) => s.applyOverlayCommand(p)),
+      listenBridgeEvent(COMPUTER_PAUSED_EVENT, (p) => void s.pause((isRecord(p) ? readOptionalString(p.message) : null) ?? DEFAULT_PAUSE_REASON)),
+      listenBridgeEvent(COMPUTER_INTERRUPTED_EVENT, () => s.handleInterrupted()),
+      listenBridgeEvent(COMPUTER_ABORTED_EVENT, () => void s.stopPanic(true)),
+      listenBridgeEvent(COMPUTER_PREVIEW_THUMBNAIL_EVENT, (p) => s.applyPreviewThumbnail(p)),
+      listenBridgeEvent(COMPUTER_TCC_UPDATED_EVENT, (p) => s.applyTccStatus(p)),
+    ];
+    return () => { for (const u of off) u(); };
   }, [disableTauriBridge]);
 
   return state;

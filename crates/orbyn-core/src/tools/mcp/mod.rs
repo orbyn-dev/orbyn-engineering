@@ -4,7 +4,7 @@
 pub mod apps;
 mod classify;
 pub(crate) mod code;
-mod computer;
+pub(crate) mod computer;
 mod flight;
 mod instructions_read;
 mod results;
@@ -381,7 +381,7 @@ impl McpService {
                     return Err((METHOD_NOT_FOUND, format!("Unknown tool {other}.")));
                 };
                 match self.computer.act(Caller::Run(&binding.scope), action).await {
-                    Ok(result) => Ok(text_result(&json!(result).to_string(), false)),
+                    Ok(result) => Ok(computer::format_tool_result(other, result)),
                     Err(error) => Ok(text_result(&error.public_message(), true)),
                 }
             }
@@ -568,7 +568,7 @@ fn list_tools(service: &McpService, binding: &McpBinding) -> Vec<Value> {
     let mut tools = tool_list(binding.permission_prompt, service.devices_available());
     if service.crew_enabled() {
         if let Some(core) = service.host.get().and_then(Weak::upgrade) {
-            tools.extend(core.crew_tool_specs_for_thread(&binding.scope.thread_id));
+            tools.extend(core.crew_tool_specs_for_thread(&binding.scope.thread_id, binding));
             tools.extend(core.crew_accept_step_spec(binding));
         } else {
             tools.extend(crate::crew::tool_specs_for_thread(true));

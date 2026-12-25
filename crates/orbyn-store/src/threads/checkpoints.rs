@@ -1,9 +1,21 @@
 //! Checkpoints and the conversation handoff that carries a thread across engine
 //! sessions: rewinds, forks and engine switches all use it.
 
+/// Token-aware handoff budget calculation.
+pub(crate) mod budget;
+/// Typed AG-UI event extraction into normalized historical items.
+mod extract;
+pub mod fork_lineage;
 mod handoff;
-
+mod ledger;
+mod read_items;
+/// Priority-tiered history selection and rendering.
+pub(crate) mod selector;
 use orbyn_contracts::{AgUiEvent, Checkpoint, ModelSelection, Thread};
+pub use read_items::{
+    DEFAULT_MAX_CHARS_PER_ITEM, ThreadItemPage, ThreadSummaryOmissions,
+    format_omitted_recovery_hint,
+};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::error::{CoreError, Result};
@@ -14,7 +26,6 @@ use crate::{
 
 /// The most conversation a handoff carries. Older text is dropped first.
 pub const HANDOFF_BUDGET_CHARS: usize = 16_000;
-
 fn checkpoint_row(row: &Row<'_>) -> rusqlite::Result<Checkpoint> {
     Ok(Checkpoint {
         run_id: row.get("run_id")?,
@@ -31,7 +42,6 @@ pub struct RepositoryCheckpoint {
     pub end: Option<String>,
     pub created_at: String,
 }
-
 fn repository_checkpoint_row(row: &Row<'_>) -> rusqlite::Result<RepositoryCheckpoint> {
     Ok(RepositoryCheckpoint {
         start: row.get("start_sha")?,
@@ -39,13 +49,50 @@ fn repository_checkpoint_row(row: &Row<'_>) -> rusqlite::Result<RepositoryCheckp
         created_at: row.get("created_at")?,
     })
 }
-
 /// What a native rollback updated when the engine moved the thread to a new session
 /// id/file (for example, Pi's fork-based rollback).
 pub struct NativeSessionMove<'a> {
     pub before_run_id: &'a str,
     pub old_session: &'a str,
     pub new_session: &'a str,
+}
+fn select_run_reply(
+    messages: &[(i64, String, String)],
+    last_tool_seq: impl FnOnce(i64, i64) -> Result<Option<i64>>,
+) -> Result<Option<(String, String)>> {
+    if let Some((_, id, text)) = messages
+        .iter()
+        .rev()
+        .find(|(_, id, _)| id.starts_with("chief-msg-"))
+    {
+        return Ok(Some((id.clone(), text.clone())));
+    }
+    if messages.len() <= 1 {
+        return Ok(messages
+            .first()
+            .map(|(_, id, text)| (id.clone(), text.clone())));
+    }
+    let tool_seq = last_tool_seq(messages[0].0, messages[messages.len() - 1].0)?;
+    let selected: Vec<&(i64, String, String)> = match tool_seq {
+        Some(seq) => {
+            let after: Vec<_> = messages.iter().filter(|(s, _, _)| *s > seq).collect();
+            if after.is_empty() {
+                messages.last().into_iter().collect()
+            } else {
+                after
+            }
+        }
+        None => messages.iter().collect(),
+    };
+    let Some((_, last_id, _)) = selected.last() else {
+        return Ok(None);
+    };
+    let joined = selected
+        .iter()
+        .map(|(_, _, text)| text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    Ok((!joined.is_empty()).then_some((last_id.clone(), joined)))
 }
 
 impl Store {
@@ -225,71 +272,59 @@ impl Store {
     }
 
     /// Extracts only the `assistant` reply produced during `run_id` on `thread_id`.
-    /// Never includes `user:` prompts or output from earlier runs on a reused child thread.
-    /// When a run contains multiple assistant messages separated by tool calls, returns the
-    /// assistant text emitted after the final tool call (falling back to the latest non-empty
-    /// assistant message for `run_id`).
+    /// Never includes `user:` prompts, private `chief.internal_text` scratchpad, or output from
+    /// earlier runs on a reused child thread. Returns `Ok(None)` on silent delegation handoffs;
+    /// prefers the latest non-empty `chief-msg-*` message regardless of subsequent tool calls;
+    /// otherwise preserves standard post-tool assistant reply selection.
     pub fn run_assistant_reply(&self, thread_id: &str, run_id: &str) -> Result<Option<String>> {
-        if run_id.is_empty() {
+        Ok(self
+            .run_assistant_reply_with_id(thread_id, run_id)?
+            .map(|(_, text)| text))
+    }
+
+    /// Same lookup as [`Store::run_assistant_reply`], returning `(message_id, text)` so
+    /// Voice/TTS consumers can deduplicate already-announced `chief-msg-*` replies by ID.
+    pub fn run_assistant_reply_with_id(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+    ) -> Result<Option<(String, String)>> {
+        if run_id.is_empty() || self.run_is_silent_handoff(run_id)? {
             return Ok(None);
         }
         let conn = self.reader();
         let mut statement = conn.prepare_cached(
-            "SELECT seq, text FROM thread_messages
+            "SELECT seq, message_id, text FROM thread_messages
              WHERE thread_id = ?1 AND run_key = ?2 AND role = 'assistant'
              ORDER BY seq ASC",
         )?;
-        let indexed: Vec<(i64, String)> = statement
+        let indexed: Vec<(i64, String, String)> = statement
             .query_map(params![thread_id, run_id], |row| {
-                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?
-            .collect::<std::result::Result<Vec<_>, _>>()?
+            .collect::<std::result::Result<Vec<(i64, String, String)>, _>>()?
             .into_iter()
-            .filter_map(|(seq, text)| {
+            .filter_map(|(seq, message_id, text)| {
                 let trimmed = text.trim();
-                (!trimmed.is_empty()).then(|| (seq, trimmed.to_owned()))
+                (!trimmed.is_empty()).then(|| (seq, message_id, trimmed.to_owned()))
             })
             .collect();
 
         if !indexed.is_empty() {
-            if indexed.len() == 1 {
-                return Ok(indexed.into_iter().next().map(|(_, text)| text));
-            }
-            let first_seq = indexed.first().map_or(0, |(seq, _)| *seq);
-            let last_seq = indexed.last().map_or(0, |(seq, _)| *seq);
-            let last_tool_seq: Option<i64> = conn.query_row(
-                "SELECT MAX(seq) FROM thread_events
-                 WHERE thread_id = ?1
-                   AND seq > ?2
-                   AND seq < ?3
-                   AND run_id = ?4
-                   AND json_extract(event, '$.type') IN ('TOOL_CALL_START', 'TOOL_CALL_END')",
-                params![thread_id, first_seq, last_seq, run_id],
-                |row| row.get(0),
-            )?;
-            let selected: Vec<&str> = match last_tool_seq {
-                Some(tool_seq) => {
-                    let after: Vec<&str> = indexed
-                        .iter()
-                        .filter(|(seq, _)| *seq > tool_seq)
-                        .map(|(_, text)| text.as_str())
-                        .collect();
-                    if after.is_empty() {
-                        indexed
-                            .last()
-                            .map(|(_, text)| vec![text.as_str()])
-                            .unwrap_or_default()
-                    } else {
-                        after
-                    }
-                }
-                None => indexed.iter().map(|(_, text)| text.as_str()).collect(),
-            };
-            let joined = selected.join("\n\n");
-            return Ok((!joined.is_empty()).then_some(joined));
+            return select_run_reply(&indexed, |first_seq, last_seq| {
+                Ok(conn.query_row(
+                    "SELECT MAX(seq) FROM thread_events
+                     WHERE thread_id = ?1 AND seq > ?2 AND seq < ?3 AND run_id = ?4
+                       AND json_extract(event, '$.type') IN ('TOOL_CALL_START', 'TOOL_CALL_END')",
+                    params![thread_id, first_seq, last_seq, run_id],
+                    |row| row.get(0),
+                )?)
+            });
         }
 
         // Fallback to raw run events when `thread_messages` has no indexed assistant rows.
+        // Intentionally reads only `TextMessageStart`/`TextMessageContent` (never `Custom`
+        // events such as `chief.internal_text`).
         let mut event_stmt = conn.prepare_cached(
             "SELECT seq, event FROM thread_events
              WHERE thread_id = ?1 AND run_id = ?2
@@ -301,10 +336,9 @@ impl Store {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
-        let mut roles: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut roles = std::collections::HashMap::<String, String>::new();
         let mut messages: Vec<(i64, String, String)> = Vec::new();
-        let mut message_pos: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
+        let mut message_pos = std::collections::HashMap::<String, usize>::new();
         let mut tool_seqs: Vec<i64> = Vec::new();
 
         for (seq, raw) in rows {
@@ -316,12 +350,7 @@ impl Store {
                     roles.insert(message_id, role);
                 }
                 AgUiEvent::TextMessageContent { message_id, delta } => {
-                    let is_assistant = roles
-                        .get(&message_id)
-                        .map(String::as_str)
-                        .unwrap_or("assistant")
-                        == "assistant";
-                    if !is_assistant {
+                    if roles.get(&message_id).is_some_and(|r| r != "assistant") {
                         continue;
                     }
                     if let Some(&idx) = message_pos.get(&message_id) {
@@ -339,45 +368,19 @@ impl Store {
             }
         }
 
-        let non_empty: Vec<(i64, String)> = messages
+        let non_empty: Vec<(i64, String, String)> = messages
             .into_iter()
-            .filter_map(|(seq, _, text)| {
+            .filter_map(|(seq, message_id, text)| {
                 let trimmed = text.trim();
-                (!trimmed.is_empty()).then(|| (seq, trimmed.to_owned()))
+                (!trimmed.is_empty()).then(|| (seq, message_id, trimmed.to_owned()))
             })
             .collect();
-        if non_empty.is_empty() {
-            return Ok(None);
-        }
-        if non_empty.len() == 1 {
-            return Ok(non_empty.into_iter().next().map(|(_, text)| text));
-        }
-        let first_seq = non_empty.first().map_or(0, |(seq, _)| *seq);
-        let last_seq = non_empty.last().map_or(0, |(seq, _)| *seq);
-        let last_tool_seq = tool_seqs
-            .into_iter()
-            .filter(|seq| *seq > first_seq && *seq < last_seq)
-            .max();
-        let selected: Vec<&str> = match last_tool_seq {
-            Some(tool_seq) => {
-                let after: Vec<&str> = non_empty
-                    .iter()
-                    .filter(|(seq, _)| *seq > tool_seq)
-                    .map(|(_, text)| text.as_str())
-                    .collect();
-                if after.is_empty() {
-                    non_empty
-                        .last()
-                        .map(|(_, text)| vec![text.as_str()])
-                        .unwrap_or_default()
-                } else {
-                    after
-                }
-            }
-            None => non_empty.iter().map(|(_, text)| text.as_str()).collect(),
-        };
-        let joined = selected.join("\n\n");
-        Ok((!joined.is_empty()).then_some(joined))
+        select_run_reply(&non_empty, |first_seq, last_seq| {
+            Ok(tool_seqs
+                .into_iter()
+                .filter(|seq| *seq > first_seq && *seq < last_seq)
+                .max())
+        })
     }
 
     /// Ends the engine session and leaves `handoff` for the next run.
@@ -561,11 +564,10 @@ impl Store {
     ) -> Result<Thread> {
         let id = new_id();
         let stamp = now();
-        let handoff = if engine_session.is_some() {
-            None
-        } else {
-            Some(self.handoff_text(&parent.id, through)?)
-        };
+        let handoff = engine_session
+            .is_none()
+            .then(|| self.handoff_text(&parent.id, through))
+            .transpose()?;
         let options = serde_json::to_string(&parent.options)?;
         let new = NewThread {
             project_id: parent.project_id.clone(),
@@ -631,7 +633,6 @@ impl Store {
         with_run_state(&conn, thread)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use orbyn_contracts::{AgUiEvent, RunState};
@@ -653,24 +654,18 @@ mod tests {
             .unwrap();
         f.store.mark_starting(&r1.id).unwrap();
         f.store.mark_running(&r1.id).unwrap();
-        f.store
-            .append_run_event(
-                &r1.id,
-                &AgUiEvent::TextMessageStart {
-                    message_id: "m-t1".into(),
-                    role: "assistant".into(),
-                },
-            )
-            .unwrap();
-        f.store
-            .append_run_event(
-                &r1.id,
-                &AgUiEvent::TextMessageContent {
-                    message_id: "m-t1".into(),
-                    delta: "Task 1 review: found issue A.".into(),
-                },
-            )
-            .unwrap();
+        for ev in [
+            AgUiEvent::TextMessageStart {
+                message_id: "m-t1".into(),
+                role: "assistant".into(),
+            },
+            AgUiEvent::TextMessageContent {
+                message_id: "m-t1".into(),
+                delta: "Task 1 review: found issue A.".into(),
+            },
+        ] {
+            f.store.append_run_event(&r1.id, &ev).unwrap();
+        }
         f.store
             .finish_run(&r1.id, RunState::Completed, None)
             .unwrap();

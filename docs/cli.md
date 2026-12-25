@@ -15,9 +15,9 @@ from a GitHub release: `orbyn`, `orbynd`, the UI and the library snapshot go to
 `~/.local/share/orbyn/cli`, and a launcher to `~/.local/bin/orbyn` (`orbyn.cmd` on
 Windows). `ORBYN_VERSION` pins an exact release (`v` optional), `ORBYN_CHANNEL=nightly`
 takes the `nightly` release, and `ORBYN_INSTALL_DIR` and `ORBYN_HOME` move the two
-folders. The archive must match its `.sha256`, or nothing changes; an earlier install
-stays until the new one is unpacked. Neither script edits `PATH`; each says when
-`~/.local/bin` is missing from it. The release workflow packs
+folders. Both installers keep the previous command if the checksum fails, either
+binary is missing or the browser entry point `ui/index.html` is missing or empty.
+Both scripts report when `~/.local/bin` is missing from `PATH` and leave it unchanged. The release workflow packs
 `orbyn-cli-<target>.tar.gz` with `scripts/pack-cli.mjs`. No release has published
 these assets yet, and the macOS binaries in the archive carry no Developer ID
 signature of their own.

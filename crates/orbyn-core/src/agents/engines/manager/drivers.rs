@@ -213,11 +213,6 @@ impl EngineManager {
             if let Some(driver) = self.native_driver_with_program(id, &program) {
                 return Ok(Some(driver));
             }
-            if let Some(known) = self.known_engine_for(id) {
-                return self
-                    .custom_driver_for(known.as_custom_for(&program), id)
-                    .map(Some);
-            }
             if let Some(mut own) = self
                 .store
                 .list_custom_engines()?
@@ -226,6 +221,11 @@ impl EngineManager {
             {
                 own.target = program;
                 return self.custom_driver(own).map(Some);
+            }
+            if let Some(known) = self.known_engine_for(id) {
+                return self
+                    .custom_driver_for(known.as_custom_for(&program), id)
+                    .map(Some);
             }
         }
         if let Some(driver) = lock(&self.drivers)
@@ -511,10 +511,7 @@ impl EngineManager {
             drivers.push(driver);
         }
         for engine in KNOWN_ENGINES {
-            let overridden = self
-                .executable_override_for(engine.id, engine.id)
-                .ok()
-                .flatten();
+            let overridden = self.executable_override_for(engine.id, engine.id)?;
             if self
                 .config
                 .known_engine_ids

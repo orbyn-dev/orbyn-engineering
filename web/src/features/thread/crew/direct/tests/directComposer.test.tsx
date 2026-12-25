@@ -1,14 +1,10 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Thread } from "../../../../../api/types";
 import type { DirectBotMessage } from "../../../../../generated/DirectBotMessage";
-import type { DirectBotAction } from "../../../../../generated/DirectBotAction";
 import type { DirectBotMessageStatus } from "../../../../../generated/DirectBotMessageStatus";
 import { useComposerChips } from "../../../../../product/state/composerChipStore";
 import { useConnection } from "../../../../../product/state/connection";
 import { useUi } from "../../../../../product/state/ui";
-import { useWorkspace } from "../../../../../product/state/workspace";
 import {
   DIRECT_DRAFT_STORE_KEY,
   clearDirectStoreForTest,
@@ -20,54 +16,28 @@ import {
   type DirectQuote,
 } from "../directStore";
 import { directQuoteBlock, directQuoteKey, quoteChipHeader } from "../directQuote";
-import { DirectComposer, type DirectComposerProps } from "../DirectComposer";
-
-const parent: Thread = {
-  id: "lead",
-  project_id: "p1",
-  title: "Remember notifications",
-  engine: "claude",
-  model: "sonnet-4-6",
-  cwd: "/repo",
-  worktree: null,
-  skill_profile: null,
-  scratch: false,
-  created_at: "2026-12-16T09:00:00Z",
-  updated_at: "2026-12-16T10:00:00Z",
-  active_run: null,
-  last_run_state: null,
-};
+import {
+  directMessageFor,
+  directTextbox as textbox,
+  installDirectComposerFetch,
+  json,
+  renderDirectComposer as setup,
+  type DirectPostBody,
+} from "../../support/directComposerHarness";
 
 interface PostRecord {
-  body: { project_id: string; client_message_id: string; text: string; action: DirectBotAction; attachment_ids?: string[] };
+  body: DirectPostBody;
 }
 
 let posts: PostRecord[];
 let gets: number;
 let uploads: string[];
 let serverMessages: DirectBotMessage[];
-let postHandler: (body: PostRecord["body"]) => Promise<Response> | Response;
+let postHandler: (body: DirectPostBody) => Promise<Response> | Response;
 let uploadHandler: ((name: string) => Promise<Response> | Response) | null;
 
-function messageFor(body: PostRecord["body"], status: DirectBotMessageStatus, reason: string | null = null): DirectBotMessage {
-  return {
-    id: "m-" + body.client_message_id,
-    thread_id: "lead",
-    project_id: "p1",
-    bot_id: "U2",
-    client_message_id: body.client_message_id,
-    action: body.action,
-    status,
-    attachments: [],
-    task_id: null,
-    worker_thread_id: null,
-    reason,
-    created_at: "2026-12-16T10:00:00Z",
-    updated_at: "2026-12-16T10:00:00Z",
-  };
-}
-
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const messageFor = (body: DirectPostBody, status: DirectBotMessageStatus, reason: string | null = null) =>
+  directMessageFor(body, status, "U2", reason);
 
 beforeEach(() => {
   posts = [];
@@ -76,44 +46,22 @@ beforeEach(() => {
   serverMessages = [];
   uploadHandler = null;
   postHandler = (body) => json({ message: messageFor(body, "queued"), replayed: false, delegated_bots: [] });
-  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
-    const method = init?.method ?? "GET";
-    if (input === "/api/crew/threads/lead/bots/U2/attachments") {
-      return json({ supported: true, kinds: ["file", "image"], max_count: 10, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800, max_total_bytes: 83_886_080 });
-    }
-    if (input.startsWith("/api/threads/lead/attachments")) {
-      const name = new URL(input, "http://local").searchParams.get("name") ?? "file";
+  installDirectComposerFetch({
+    onGet: () => { gets += 1; },
+    getMessages: () => serverMessages,
+    onUpload: (name) => {
       uploads.push(name);
       if (uploadHandler) return uploadHandler(name);
       return json({ id: "att-" + uploads.length, thread_id: "lead", name, mime: "", size: 1, created_at: "2026-12-16T10:00:00Z" }, 201);
-    }
-    if (input === "/api/crew/threads/lead/bots/U2/messages") {
-      if (method === "GET") {
-        gets += 1;
-        return json({ thread_id: "lead", bot_id: "U2", messages: serverMessages });
-      }
-      const body = JSON.parse(String(init?.body ?? "{}")) as PostRecord["body"];
+    },
+    onPost: (body) => {
       posts.push({ body });
-      const response = await postHandler(body);
-      // The service stores the durable record before answering; the next GET sees it.
-      try {
-        const parsed = (await response.clone().json()) as { message?: DirectBotMessage };
-        if (parsed.message) {
-          const stored = parsed.message;
-          serverMessages = [...serverMessages.filter((entry) => entry.client_message_id !== stored.client_message_id), stored];
-        }
-      } catch {
-        // Error bodies carry no record.
-      }
-      return response;
-    }
-    return json({ code: "not_found", message: "Not found" }, 404);
-  }));
-  clearDirectStoreForTest();
-  useComposerChips.setState({ chips: {} });
-  useUi.setState({ panelOpen: true, panelTab: "bot:U2", drafts: {} });
-  useWorkspace.setState({ threads: { lead: parent }, missingThreads: {} });
-  useConnection.setState({ offline: false, serviceDown: false, crewPreview: true });
+      return postHandler(body);
+    },
+    onStored: (stored) => {
+      serverMessages = [...serverMessages.filter((entry) => entry.client_message_id !== stored.client_message_id), stored];
+    },
+  });
 });
 
 afterEach(() => {
@@ -122,44 +70,17 @@ afterEach(() => {
   clearDirectStoreForTest();
 });
 
-function setup(props: Partial<DirectComposerProps> = {}) {
-  const user = userEvent.setup();
-  const onStop = vi.fn();
-  const onRefreshBots = vi.fn();
-  const onSent = vi.fn();
-  const view = render(
-    <DirectComposer
-      threadId="lead"
-      projectId="p1"
-      botId="U2"
-      botName="U2"
-      botState="dormant"
-      hasSession={false}
-      workerThreadId={null}
-      attemptId={null}
-      onStop={onStop}
-      onRefreshBots={onRefreshBots}
-      onSent={onSent}
-      {...props}
-    />,
-  );
-  return { ...view, user, onStop, onRefreshBots, onSent };
-}
-
-const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
-
 describe("DirectComposer", () => {
-  it("shows the recipient before typing and keeps independent drafts per route", async () => {
+  it("uses one clean message input with an Ask Chief instead chip and keeps independent drafts per route", async () => {
     const { user, onSent } = setup();
-    expect(screen.getByRole("radio", { name: "Message U2 directly" })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("radio", { name: "Ask Chief about U2" })).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByText("The Chief won’t take a turn.")).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getByRole("button", { name: "Ask Chief instead" })).toBeVisible();
+    expect(screen.queryByText("The Chief won’t take a turn.")).toBeNull();
     expect(screen.queryByText(/Files stay with this draft/)).toBeNull();
     expect(textbox()).toHaveAccessibleName("Message U2");
     await user.type(textbox(), "hello U2");
 
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
-    expect(screen.getByText("Enter adds this to your Chief draft with a reference to U2. Review it before sending.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     expect(screen.queryByText("The Chief won’t take a turn.")).toBeNull();
     expect(screen.queryByText("Your message starts a new session.")).toBeNull();
     expect(textbox()).toHaveAccessibleName("Ask Chief about U2");
@@ -167,41 +88,24 @@ describe("DirectComposer", () => {
     expect(screen.getByRole("button", { name: "Ask Chief about history" })).toBeInTheDocument();
     await user.type(textbox(), "check the keyboard check");
 
-    await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
+    await user.click(screen.getByRole("button", { name: "Message U2" }));
     expect(textbox().value).toBe("hello U2");
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     expect(textbox().value).toBe("check the keyboard check");
     expect(posts).toHaveLength(0);
     expect(onSent).not.toHaveBeenCalled();
   });
 
-  it("tabs once through the recipient group and routes keyboard drafts only to the selected recipient", async () => {
+  it("routes keyboard drafts only to the active recipient when toggling Ask Chief instead", async () => {
     const { user } = setup();
-    const direct = screen.getByRole("radio", { name: "Message U2 directly" });
-    const chief = screen.getByRole("radio", { name: "Ask Chief about U2" });
-    await user.tab();
-    expect(direct).toHaveFocus();
-    await user.tab();
-    expect(chief).not.toHaveFocus();
     await user.type(textbox(), "bot only");
-    direct.focus();
-    await user.keyboard("{ArrowRight}");
-    expect(chief).toHaveFocus();
-    expect(chief).toBeChecked();
-    expect(direct).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     expect(screen.getByRole("group", { name: "Ask Chief about U2" })).toBeVisible();
     expect(textbox()).toHaveValue("");
     await user.type(textbox(), "chief only{Enter}");
     expect(useUi.getState().drafts.lead).toBe("chief only");
     expect(posts).toHaveLength(0);
-    chief.focus();
-    await user.keyboard("{ArrowDown}");
-    expect(direct).toHaveFocus();
-    await user.keyboard("{ArrowUp}");
-    expect(chief).toHaveFocus();
-    await user.keyboard("{ArrowLeft}");
-    expect(direct).toHaveFocus();
-    expect(direct).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Message U2" }));
     expect(screen.getByRole("group", { name: "Direct message to U2" })).toBeVisible();
     expect(textbox()).toHaveValue("bot only");
     expect(posts).toHaveLength(0);
@@ -229,11 +133,11 @@ describe("DirectComposer", () => {
     expect(gets).toBeGreaterThanOrEqual(2);
   });
 
-  it("offers Steer with explicit Queue and Stop while running; Enter matches the visible primary and Stop only targets U2", async () => {
+  it("offers one single Send button (steering while running) and Stop while running", async () => {
     const { user, onStop } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
-    expect(screen.getByRole("button", { name: "Steer U2" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Queue for U2" })).toBeInTheDocument();
-    expect(screen.getByText("Press Enter to steer U2.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Steer U2" })).toHaveTextContent("Send");
+    expect(screen.queryByRole("button", { name: "Queue for U2" })).toBeNull();
+    expect(screen.queryByText("Press Enter to steer U2.")).toBeNull();
     await user.type(textbox(), "keep Escape returning focus");
     expect(screen.getByRole("button", { name: "Steer U2" })).toBeEnabled();
     await user.keyboard("{Enter}");
@@ -241,11 +145,6 @@ describe("DirectComposer", () => {
     expect(posts[0]!.body.action).toBe("steer");
     expect(posts[0]!.body.text).toBe("keep Escape returning focus");
     await waitFor(() => expect(textbox().value).toBe(""));
-
-    await user.type(textbox(), "queue this too");
-    await user.click(screen.getByRole("button", { name: "Queue for U2" }));
-    await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1]!.body.action).toBe("queue");
 
     await user.click(screen.getByRole("button", { name: "Stop U2" }));
     expect(onStop).toHaveBeenCalledTimes(1);
@@ -342,13 +241,20 @@ describe("DirectComposer", () => {
     expect(textbox().value).toBe("did you get this?");
     expect(screen.getByText("Uncertain")).toBeInTheDocument();
     const row = screen.getByText("Send · did you get this?").closest("[role='listitem']") as HTMLElement;
-    const retry = within(row).getByRole("button", { name: "Retry" });
-
     postHandler = (body) => json({ message: messageFor(body, "delivered"), replayed: false, delegated_bots: [] });
-    await user.click(retry);
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
+    await user.type(textbox(), "did you get this?");
+    expect(within(row).queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(within(row).getByText("Switch to U2 to retry.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Message U2" }));
+    expect(posts).toHaveLength(1);
+    await user.click(within(row).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(posts).toHaveLength(2));
-    expect(posts[1]!.body.client_message_id).toBe(posts[0]!.body.client_message_id);
+    expect(posts[1]!.body).toEqual(posts[0]!.body);
     expect(await screen.findAllByText("Delivered to U2.")).not.toHaveLength(0);
+    expect(textbox().value).toBe("");
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
+    expect(textbox().value).toBe("did you get this?");
   });
 
   it("marks a server uncertain ack and offers Send again with a fresh id", async () => {
@@ -368,11 +274,10 @@ describe("DirectComposer", () => {
 
   it("asks the Chief by carrying an addressed draft and citation into the Chief composer, leaving the bot draft alone", async () => {
     const { user, onSent } = setup({ botState: "executing", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
-    await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
     await user.type(textbox(), "direct draft stays");
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     await user.type(textbox(), "Please check the keyboard check with U2.");
-    await user.click(screen.getByRole("button", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief" }));
     expect(posts).toHaveLength(0);
     expect(onSent).not.toHaveBeenCalled();
     expect(useComposerChips.getState().chips.lead).toEqual([
@@ -420,9 +325,9 @@ describe("DirectComposer", () => {
 
   it("continues a paused session instead of offering a send the backend declines", async () => {
     const { user } = setup({ botState: "paused", hasSession: true, workerThreadId: "w2", attemptId: "a2" });
-    expect(screen.getByRole("button", { name: "Continue U2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Continue U2" })).toHaveTextContent("Send");
     expect(screen.queryByRole("button", { name: "Steer U2" })).toBeNull();
-    expect(textbox()).toHaveAccessibleName("Continue U2");
+    expect(textbox()).toHaveAccessibleName("Message U2");
     await user.type(textbox(), "resume with this");
     await user.click(screen.getByRole("button", { name: "Continue U2" }));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -442,9 +347,9 @@ describe("DirectComposer", () => {
     setup();
     expect(textbox().value).toBe("focus the dialog after reload");
 
-    await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
     expect(textbox().value).toBe("");
-    await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
+    await user.click(screen.getByRole("button", { name: "Message U2" }));
     expect(textbox().value).toBe("focus the dialog after reload");
     expect(posts).toHaveLength(0);
   });
@@ -517,12 +422,12 @@ describe("DirectComposer", () => {
       expect(screen.queryByText(quoteChipHeader(u3Quote))).toBeNull();
       expect(screen.queryByText(quoteChipHeader(chiefRouteQuote))).toBeNull();
 
-      await user.click(screen.getByRole("radio", { name: "Ask Chief about U2" }));
+      await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
       expect(screen.getByText(quoteChipHeader(chiefRouteQuote))).toBeInTheDocument();
       expect(screen.queryByText(quoteChipHeader(quote))).toBeNull();
       expect(textbox().value).toBe("");
 
-      await user.click(screen.getByRole("radio", { name: "Message U2 directly" }));
+      await user.click(screen.getByRole("button", { name: "Message U2" }));
       expect(screen.getByText(quoteChipHeader(quote))).toBeInTheDocument();
       expect(textbox().value).toBe("U2 direct text");
       expect(useUi.getState().drafts.lead).toBe("Chief draft stays");

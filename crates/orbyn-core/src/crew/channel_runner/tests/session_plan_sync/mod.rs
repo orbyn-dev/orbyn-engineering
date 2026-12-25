@@ -137,7 +137,6 @@ async fn finish_fake_bot_run(
                 execution_policy: Default::default(),
                 turns_used: 1,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     core.crew_channel_run_ended(&child.id, &run.id).await;

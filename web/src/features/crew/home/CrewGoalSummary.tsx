@@ -1,49 +1,161 @@
 import type { CrewGoal } from "../../../generated/CrewGoal";
-import { summarizeGoalParallelism } from "./goalOverlap";
+import {
+  PARALLEL_UNIT_LABELS,
+  formatOverlapDuration,
+  summarizeGoalParallelism,
+  type ParallelUnitState,
+} from "./goalOverlap";
+import { goalTime } from "./goalRows";
 
-export function CrewGoalSummary({ goal }: { goal: CrewGoal }) {
+const STATE_ORDER: readonly ParallelUnitState[] = [
+  "executing",
+  "failed",
+  "complete",
+  "verified",
+  "unknown",
+];
+
+export function CrewGoalSummary({ goal, stale = false }: { goal: CrewGoal; stale?: boolean }) {
   const updatedMs = Date.parse(goal.updated_at);
-  const liveNow = goal.state === "active" || goal.state === "paused"
+  const live = !stale && (goal.state === "active" || goal.state === "paused");
+  const liveNow = live
     ? Math.max(Date.now(), Number.isFinite(updatedMs) ? updatedMs : 0)
     : undefined;
-  const summary = summarizeGoalParallelism(goal, liveNow);
+  const summary = summarizeGoalParallelism(goal, liveNow, stale);
   const goalSummary = goal.summary?.trim() || null;
   const showGoalSummary = Boolean(goalSummary && goalSummary !== summary.detail);
   const hasVerifiers = summary.reviewerCount > 0 || summary.qaCount > 0;
   const hasDisclosure = summary.totalWriterAttempts > 0 || summary.verification.length > 0;
+  const showWriters = summary.mode === "parallel" || (summary.mode === "interrupted" && summary.distinctWriters > 0);
+  const activeStates = STATE_ORDER.filter((state) =>
+    summary.stateCounts[state] > 0 && (state !== "executing" || summary.stateCounts[state] !== summary.activeExecutingCount),
+  );
+  const overlapState = summary.mode === "interrupted" ? "interrupted"
+    : summary.mode === "timing_omitted" ? "omitted"
+    : summary.mode === "parallel" ? "measured" : "none";
 
   return (
     <div className="cg-sum-box">
-      <div className="cg-sum-head">
-        <h3>{summary.headline}</h3>
-        {summary.badge && (
-          <span className="cg-sum-badge" data-tone={summary.badgeTone ?? "neutral"}>
-            {summary.badge}
+      <div
+        className="cg-overlap-strip"
+        role="status"
+        aria-label="Parallel run overlap and blocker summary"
+        data-parallel-summary={summary.mode}
+        data-overlap-source="actual-events"
+      >
+        <div className="cg-overlap-row">
+          {stale ? <b>Last update</b> : <b>
+            {summary.activeExecutingCount > 1
+              ? `${summary.activeExecutingCount} executing in parallel`
+              : summary.activeExecutingCount === 1 ? "1 bot executing" : "0 executing"}
+          </b>}
+          {live && summary.waitingCount > 0 && (
+            <span className="cg-state-pill" data-parallel-state="waiting">
+              {summary.waitingCount} waiting
+            </span>
+          )}
+          {live && summary.queuedCount > 0 && (
+            <span className="cg-state-pill" data-parallel-state="queued">
+              {summary.queuedCount} queued
+            </span>
+          )}
+          {summary.badge && (
+            <span className="cg-sum-badge" data-tone={summary.badgeTone} data-overlap-state={overlapState}>
+              {summary.badge}
+            </span>
+          )}
+          {summary.overlapMs !== null && summary.overlapMs > 0 && (
+            <span className="cg-state-pill" data-overlap-state={overlapState}>
+              Overlap {formatOverlapDuration(summary.overlapMs)}
+            </span>
+          )}
+        </div>
+        {summary.overlapWindow && (
+          <span className="cg-overlap-window">
+            {summary.overlapWindow.windowCount > 1
+              ? `${summary.overlapWindow.windowCount} windows within `
+              : null}
+            <code>{goalTime(summary.overlapWindow.startIso)}–{goalTime(summary.overlapWindow.endIso)}</code>
+            {" · actual events only"}
           </span>
         )}
       </div>
 
+      <div className="cg-sum-head">
+        <h3>{summary.headline}</h3>
+      </div>
+
       {summary.detail && <p className="cg-sum-copy">{summary.detail}</p>}
       {showGoalSummary && <p className="cg-sum-copy">{goalSummary}</p>}
+      {(summary.interruptedCount > 0 || summary.recoveredCount > 0) && (
+        <p className="cg-sum-copy" data-recovery-summary="true">
+          {summary.interruptedCount > 0
+            ? `${summary.interruptedCount} interrupted · recorded changes and receipts kept.`
+            : null}
+          {summary.interruptedCount > 0 && summary.recoveredCount > 0 ? " " : null}
+          {summary.recoveredCount > 0
+            ? `${summary.recoveredCount} recovered after restart or retry.`
+            : null}
+        </p>
+      )}
 
-      <div className="cg-role-bar" role="group" aria-label="Role counts">
-        <div className="cg-role-pills">
-          <span className="cg-role-pill" data-role="writer">
-            <span className="cg-role-dot" aria-hidden="true" />
-            {summary.distinctWriters === 1 ? "1 active writer" : `${summary.distinctWriters} active writers`}
-          </span>
-          {hasVerifiers && <span className="cg-role-sep" aria-hidden="true" />}
-          {summary.reviewerCount > 0 && (
-            <span className="cg-role-pill">
-              {summary.reviewerCount === 1 ? "1 Reviewer" : `${summary.reviewerCount} Reviewers`}
+      {activeStates.length > 0 && (
+        <div className="cg-state-strip" role="group" aria-label="Parallel run unit states">
+          {activeStates.map((state) => (
+            <span key={state} className="cg-state-pill" data-parallel-state={state}>
+              {summary.stateCounts[state]} {state === "executing" ? "tasks executing" : PARALLEL_UNIT_LABELS[state]}
             </span>
-          )}
-          {summary.qaCount > 0 && (
-            <span className="cg-role-pill">{summary.qaCount} QA</span>
-          )}
+          ))}
         </div>
-        <span className="cg-role-note">Queue time excluded</span>
-      </div>
+      )}
+
+      {summary.dependencyChains.length > 0 && (
+        <div className="cg-dep-card" data-dependency-chain="true">
+          <div className="cg-dep-head">
+            <b>Dependency chain</b>
+            <span className="cg-role-note">Task prerequisites</span>
+          </div>
+          {summary.dependencyChains.map((chain, chainIndex) => (
+            <div className="cg-dep-chain" key={chain.map((n) => n.id).join("->") + ":" + chainIndex} aria-label="Dependency chain">
+              {chain.map((node, idx) => (
+                <span className="cg-dep-step" key={node.id + ":" + idx}>
+                  {idx > 0 && <span className="cg-dep-arrow" aria-hidden="true">→</span>}
+                  <span
+                    className="cg-state-pill"
+                    data-parallel-state={node.cycle ? "failed" : node.state}
+                    data-dependency-cycle={node.cycle ? "true" : undefined}
+                  >
+                    {node.title}
+                    {node.owner ? ` · ${node.owner}` : ""}
+                    {` (${node.stateLabel})`}
+                  </span>
+                </span>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {(showWriters || hasVerifiers) && (
+        <div className="cg-role-bar" role="group" aria-label="Role counts">
+          <div className="cg-role-pills">
+            {showWriters && (
+              <span className="cg-role-pill" data-role="writer">
+                <span className="cg-role-dot" aria-hidden="true" />
+                {summary.distinctWriters === 1 ? "1 writer" : `${summary.distinctWriters} writers`}
+              </span>
+            )}
+            {showWriters && hasVerifiers && <span className="cg-role-sep" aria-hidden="true" />}
+            {summary.reviewerCount > 0 && (
+              <span className="cg-role-pill">
+                {summary.reviewerCount === 1 ? "1 Reviewer" : `${summary.reviewerCount} Reviewers`}
+              </span>
+            )}
+            {summary.qaCount > 0 && <span className="cg-role-pill">{summary.qaCount} QA</span>}
+          </div>
+          {summary.mode === "parallel" && <span className="cg-role-note">Queue time excluded</span>}
+        </div>
+      )}
 
       {hasDisclosure && (
         <details className="cg-disc">
@@ -73,9 +185,20 @@ export function CrewGoalSummary({ goal }: { goal: CrewGoal }) {
                     <span className="cg-att-bot">{group.primary.botName}</span>
                     <span className="cg-att-title">{group.primary.stepTitle}</span>
                   </div>
-                  <span className="cg-att-pill" data-state={group.primary.state}>
-                    {group.primary.stateLabel}
-                  </span>
+                  <div className="cg-att-pills">
+                    <span className="cg-att-pill" data-state={group.primary.state}>
+                      {group.primary.stateLabel}
+                    </span>
+                    {!group.primary.superseded && group.primary.state === "succeeded" && (
+                      <span
+                        className="cg-state-pill"
+                        data-parallel-state={group.primary.parallelState}
+                        data-evidence-state={group.primary.parallelState}
+                      >
+                        {group.primary.parallelStateLabel}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {group.prior.map((sub) => (
@@ -114,9 +237,20 @@ export function CrewGoalSummary({ goal }: { goal: CrewGoal }) {
                         {showBotName && <span className="cg-att-bot">{item.botName}</span>}
                         <span className="cg-att-title">{item.stepTitle}</span>
                       </div>
-                      <span className="cg-att-pill" data-state={item.state}>
-                        {item.stateLabel}
-                      </span>
+                      <div className="cg-att-pills">
+                        <span className="cg-att-pill" data-state={item.state}>
+                          {item.stateLabel}
+                        </span>
+                        {item.state === "succeeded" && (
+                          <span
+                            className="cg-state-pill"
+                            data-parallel-state={item.parallelState}
+                            data-evidence-state={item.parallelState}
+                          >
+                            {item.parallelStateLabel}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -124,7 +258,7 @@ export function CrewGoalSummary({ goal }: { goal: CrewGoal }) {
             )}
 
             <p className="cg-calm-note">
-              Overlap computed from union of intervals with at least 2 distinct active writers; superseded attempts stay in history.
+              Overlap counts time when at least two writers worked at once. Superseded attempts stay in history.
             </p>
           </div>
         </details>

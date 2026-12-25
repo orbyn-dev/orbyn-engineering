@@ -80,18 +80,21 @@
   font-size: var(--text-small);
 }
 
-/* Search results float under the find field, over the open section. */
-.settings-page {
+/* Search results anchor directly beneath the sidebar find field. */
+.settings-search-wrap {
   position: relative;
+  flex-shrink: 0;
+  z-index: 7;
+  margin: 6px 0 8px;
 }
 .settings-search-menu {
   position: absolute;
-  z-index: 7;
-  top: 56px;
-  left: calc(var(--sidebar-w, 260px) - 4px);
-  width: 340px;
-  max-width: calc(100% - 16px);
-  max-height: calc(100% - var(--titlebar-h) - 64px);
+  z-index: 8;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  width: 100%;
+  max-height: min(440px, calc(100dvh - max(var(--titlebar-h, 44px), 44px) - 104px));
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -99,24 +102,25 @@
   padding: 5px;
   border-radius: var(--radius-lg);
   background: var(--color-background);
-  box-shadow: 0 10px 30px var(--color-shadow), 0 0 0 1px var(--color-borderStrong);
+  box-shadow: 0 10px 28px var(--color-shadow), 0 0 0 1px var(--color-borderStrong);
   font-size: var(--text-nav);
 }
 .settings-search-menu .mh {
   margin: 0;
   padding: 6px 9px 3px;
   color: var(--color-muted);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .settings-search-menu a {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 2px 6px;
+  min-height: 36px;
   padding: 6px 9px;
   border-radius: var(--radius-md);
   color: var(--color-textSoft);
   text-decoration: none;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .settings-search-menu a svg {
   grid-column: 2;
@@ -124,9 +128,8 @@
   align-self: center;
   color: var(--color-muted);
 }
-.settings-search-menu a:hover,
 .settings-search-menu a:focus-visible,
-.settings-search-menu:not(:has(a:hover, a:focus-visible)) a:first-of-type {
+.settings-search-menu a[data-active="true"] {
   background: var(--color-selected);
   color: var(--color-text);
 }
@@ -139,16 +142,43 @@
   padding: 8px 9px;
   color: var(--color-muted);
 }
+/* UX-109: desktop Settings search replaces the nav list in place so no sibling links peek behind a floating menu. */
+.settings-side .settings-search-wrap[data-searching="true"] {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.settings-side .settings-search-wrap[data-searching="true"] .settings-search-menu {
+  position: static;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  margin-top: 6px;
+  padding: 2px 0 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.settings-search-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  color: var(--color-muted);
+}
+.settings-search-empty p {
+  margin: 0;
+  font-size: var(--text-nav);
+  color: var(--color-textSoft);
+}
+.settings-search-empty small {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
 @media (max-width: 640px) {
-  .settings-search-menu {
-    left: 10px;
-    width: calc(100% - 20px);
-    top: calc(var(--titlebar-h) + 80px);
-    max-height: calc(100% - var(--titlebar-h) - 92px);
-  }
   .shell[data-layout="phone"] .settings-search-menu {
-    top: 86px;
-    max-height: calc(100% - 98px);
+    max-height: min(440px, calc(100dvh - 104px));
   }
 }
 
@@ -193,24 +223,77 @@
   color: var(--color-textSoft);
 }
 .theme-preview-grid {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+  max-width: 400px;
+  width: 100%;
   padding: 8px 0 12px;
 }
-.setting-toggle-bare {
-  gap: 0;
+.theme-preview-grid .native-theme-card {
+  width: 100%;
+  min-width: 0;
 }
-.setting-toggle-bare .native-toggle-copy {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
+.theme-preview-grid .native-theme-thumb {
+  width: 100%;
+  max-width: 112px;
+  height: auto;
+  aspect-ratio: 112 / 70;
+}
+.theme-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 100%;
+}
+.theme-preset-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid var(--color-border);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-family: inherit;
+  font-size: var(--text-meta);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color var(--m-fast) var(--m-io), background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.theme-preset-chip:hover {
+  border-color: var(--color-borderHover);
+  color: var(--color-text);
+}
+.theme-preset-chip[data-selected="true"] {
+  border-color: var(--color-focus);
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+.theme-preset-chip:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.theme-preset-swatch {
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid var(--color-borderStrong);
+  flex-shrink: 0;
+}
+.theme-preset-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+}
+@media (max-width: 640px) {
+  .theme-preset-chips {
+    justify-content: flex-start;
+  }
 }
 .native-toggle-track[data-checked="mixed"] {
   background: var(--color-sendIdle);
@@ -219,14 +302,6 @@
   transform: translateX(7px);
 }
 
-/* Titled groups take the one section-heading style (Components v30, type-scale-pages): 13/500 in ink, as Usage's sections. */
-.settings-page .setting-group > h2 {
-  padding: 18px 0 4px;
-  color: var(--color-text);
-  font-size: var(--text-small);
-  font-weight: 500;
-  line-height: 19px;
-}
 .set-hosts-head {
   display: flex;
   align-items: center;
@@ -236,18 +311,6 @@
 .set-hosts-head b {
   font-size: var(--text-small);
   font-weight: 500;
-}
-.set-add {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding-top: 10px;
-}
-.set-add input {
-  width: 160px;
-  max-width: 100%;
-  flex: 1 1 120px;
 }
 .settings-page .setting-line-control .t3 {
   color: var(--color-muted);
@@ -350,55 +413,10 @@
   gap: 6px;
 }
 
-/* Theme editor: one row per colour token. */
-.tokg {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 24px;
-}
-.tkn {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 18px minmax(110px, 150px);
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-}
-.tkn b {
-  font-weight: 400;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.tkn .swc {
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-5);
-  box-shadow: inset 0 0 0 1px var(--color-borderStrong);
-}
-.tkn input {
-  min-width: 0;
-  width: 100%;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-}
-.tkn.error input {
-  border-color: var(--color-danger);
-}
-.tkn .err {
-  grid-column: 1 / -1;
-  color: var(--color-danger);
-  font-size: 11.5px;
-}
-@media (max-width: 720px) {
-  .tokg { grid-template-columns: minmax(0, 1fr); }
-}
-
 /* The scope bar: two inline selects under the page title. */
 .settings-page .settings-scope-line select {
   width: auto;
   max-width: 220px;
-}
-.set-inuse-head {
-  white-space: nowrap;
 }
 
 /* Where a value comes from sits left of the control, ten pixels from it (s-x-inherit). */

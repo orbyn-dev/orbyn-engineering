@@ -155,14 +155,21 @@ test("a damaged WebP is refused through the real convert route with the damaged-
   expect(await service.api<unknown[]>("GET", `/api/threads/${id}/attachments`)).toEqual([]);
 });
 
-test("a queued message goes back to the composer, is removed, or waits held after a stop", async ({ page }) => {
+test("a queued message edits in place, is removed, or waits held after a stop", async ({ page }) => {
   const id = await started(page, "[hang]");
   await expect(page.getByRole("button", { name: "Stop" })).toBeVisible({ timeout: 15_000 });
   await expect.poll(async () => (await service.api<{ active_run: { state: string } | null }>("GET", `/api/threads/${id}`)).active_run?.state).toBe("running");
   await box(page).fill("edit me");
   await box(page).press("Enter");
+  await expect(page.getByRole("button", { name: "Edit: edit me" })).toBeVisible();
+  await box(page).fill("separate draft");
   await page.getByRole("button", { name: "Edit: edit me" }).click();
-  await expect(box(page)).toHaveValue("edit me");
+  const editor = page.getByLabel("Edit queued message", { exact: true });
+  await expect(editor).toHaveValue("edit me");
+  await editor.fill("revised");
+  await page.getByLabel("Queued messages").getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Remove: revised" }).click();
+  await expect(box(page)).toHaveValue("separate draft");
   await expect(page.getByLabel("Queued messages")).toBeHidden();
 
   await box(page).fill("remove me");
@@ -295,7 +302,7 @@ test("another thread's finish reaches you as a toast, a sound and a system alert
   });
   await page.goto(`${service.page}#/settings/general`);
   await page.getByRole("radiogroup", { name: "Thread notifications" }).getByRole("radio", { name: "Both" }).click();
-  await page.getByRole("switch", { name: "In-app notifications" }).check();
+  await page.getByRole("switch", { name: "In-app toasts" }).check();
   const other = await service.api<{ id: string }>("POST", "/api/threads", {
     project_id: projectId,
     engine: "codex",

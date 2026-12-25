@@ -1,11 +1,13 @@
 import { Pencil, Plus } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { createStore, useStore } from "zustand";
+import { useQueuePlace } from "../../../lib/useQueueReturn";
 import { ApiFailure } from "../../../api/client";
 import { Button } from "../../../ui/controls";
 import { issuesApi, markNotOffered } from "../api";
-import type { IssueCandidates, IssueDetail, IssuePerson, TrackerKind } from "../contract";
+import { TRACKER_NAMES, type IssueCandidates, type IssueDetail, type IssuePerson, type TrackerKind } from "../contract";
 import { ASSIGNEES_MAX, BODY_MAX, LABELS_MAX, assigneeChoice, byteLength, routeAbsent, updateProblem } from "../model/edit";
-import { capText, reasonOf, trackerName } from "../model/model";
+import { capped, reasonOf } from "../model/model";
 
 /**
  * The editors of an issue page (issue-write-title, issue-write-description, -description-refused, -labels, -assignees, -not-offered): the title, the description, and
@@ -42,30 +44,58 @@ function failureWords(failure: unknown): string {
   return `${reasonOf(failure)} Nothing changed.`;
 }
 
-/** The description's pencil and, while it is open, its editor. Hands back the pencil for the header and the editor for the body. */
-export function useDescriptionEditor({ issue, offered, write, writing }: EditProps) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [error, setError] = useState<string | null>(null);
+interface Draft { original: string; value: string; error: string | null }
+// Both editors mount together. Each needs its own queue slot from the first render.
+const titleDrafts = () => createStore<Record<string, Draft>>(() => ({}));
+const descriptionDrafts = () => createStore<Record<string, Draft>>(() => ({}));
+export type TextEdit = EditProps & { writeKey: string; refreshing: boolean };
+
+// The queue outlives layout switches. Use the same host, client and issue identity as the write guard.
+function useTextDraft({ issue, writeKey: key, writing, write, offered, refreshing }: TextEdit, field: "title" | "body") {
+  const drafts = useQueuePlace(field === "title" ? titleDrafts : descriptionDrafts);
+  const entry = useStore(drafts, (all) => all[key]);
+  const current = issue[field];
+  const draft = entry?.value ?? "";
+  const changed = !!entry && entry.original !== current;
+  const error = changed ? "This field changed elsewhere. Copy your draft and cancel to see the latest version." : entry?.error;
+  const problem = updateProblem(field === "title" ? { title: draft } : { body: draft });
+  const blocked = refreshing || !offered || !entry || changed || problem !== null || draft === current;
+  const start = () => drafts.setState({ [key]: { original: current, value: current, error: null } });
+  const setDraft = (value: string) => {
+    if (entry) drafts.setState({ [key]: { ...entry, value } });
+  };
+  const cancel = () => {
+    const next = { ...drafts.getState() };
+    delete next[key];
+    drafts.setState(next, true);
+  };
+  const save = async () => {
+    if (writing || blocked || !entry) return;
+    const pending = entry.error ? { ...entry, error: null } : entry;
+    try {
+      const done = await write(() => {
+        // Clear the previous failure only when the page accepts this retry.
+        if (pending !== entry) drafts.setState({ [key]: pending });
+        return issuesApi().update(issue, field === "title" ? { title: draft } : { body: draft });
+      });
+      if (done && drafts.getState()[key] === pending) cancel();
+    } catch (failure) {
+      if (drafts.getState()[key] === pending) drafts.setState({ [key]: { ...pending, error: failureWords(failure) } });
+    }
+  };
+  return { editing: !!entry, draft, error, problem, blocked, start, setDraft, cancel, save };
+}
+
+/** The description pencil and the inline editor replace each other in the issue body. */
+export function useDescriptionEditor(props: TextEdit) {
+  const { offered, writing } = props;
+  const { editing, draft, error, problem, blocked, start, setDraft, cancel, save } = useTextDraft(props, "body");
   const field = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (editing) area.current?.focus(); }, [editing]);
   const bytes = byteLength(draft);
-  const problem = updateProblem({ body: draft });
-  const unchanged = draft === issue.body;
-  const save = async () => {
-    if (writing || problem || unchanged) return;
-    setError(null);
-    try {
-      const done = await write(() => issuesApi().update(issue, { body: draft }));
-      if (done) setEditing(false);
-    } catch (failure) {
-      // The draft stays exactly as it was typed.
-      setError(failureWords(failure));
-    }
-  };
   const pencil = !offered && !editing ? null : (
-    <button type="button" className="iss-icb" aria-label="Edit description" aria-expanded={editing} disabled={editing || writing} onClick={() => { setDraft(issue.body); setError(null); setEditing(true); }}>
+    <button type="button" className="iss-icb" aria-label="Edit description" aria-expanded={editing} disabled={editing || writing} onClick={start}>
       <Pencil size={13} aria-hidden />
     </button>
   );
@@ -80,12 +110,14 @@ export function useDescriptionEditor({ issue, offered, write, writing }: EditPro
         disabled={writing}
         aria-invalid={problem !== null || undefined}
         onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Escape" && !writing) { event.stopPropagation(); setEditing(false); } }}
+        onKeyDown={(event) => { if (event.key === "Escape" && !writing) { event.stopPropagation(); cancel(); } }}
       />
       <div className="iss-edit-foot">
-        <span className={problem ? "iss-edit-count iss-edit-over" : "iss-edit-count iss-quiet"}>{Math.ceil(bytes / 1024)} of {BODY_MAX / 1024} KiB</span>
-        <Button small onClick={() => setEditing(false)} disabled={writing}>Cancel</Button>
-        <Button small tone="primary" type="submit" busy={writing} disabled={problem !== null || unchanged}>Save</Button>
+        {problem !== null || bytes >= BODY_MAX * 0.8 ? (
+          <span className={problem ? "iss-edit-count iss-edit-over" : "iss-edit-count iss-quiet"}>{Math.ceil(bytes / 1024)} of {BODY_MAX / 1024} KiB</span>
+        ) : null}
+        <Button small onClick={cancel} disabled={writing}>Cancel</Button>
+        <Button small tone="primary" type="submit" busy={writing} disabled={blocked}>Save</Button>
       </div>
       {problem ? <p className="iss-edit-error" role="alert">{problem}</p> : null}
       {error ? <p className="iss-edit-error" role="alert">{error}</p> : null}
@@ -100,31 +132,17 @@ export function useDescriptionEditor({ issue, offered, write, writing }: EditPro
  * so it shares the one-write-at-a-time rule with the description and the pickers, and a draft stays beside its refusal.
  * The panel tab stays read only: its comment says the tracker is where an issue is written.
  */
-export function IssueTitle({ issue, offered, write, writing }: EditProps) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [error, setError] = useState<string | null>(null);
+export function IssueTitle(props: TextEdit) {
+  const { issue, offered, writing } = props;
+  const { editing, draft, error, problem, blocked, start, setDraft, cancel, save } = useTextDraft(props, "title");
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { if (editing) input.current?.focus(); }, [editing]);
-  const problem = updateProblem({ title: draft });
-  const unchanged = draft === issue.title;
-  const save = async () => {
-    if (writing || problem || unchanged) return;
-    setError(null);
-    try {
-      const done = await write(() => issuesApi().update(issue, { title: draft }));
-      if (done) setEditing(false);
-    } catch (failure) {
-      // The draft stays exactly as it was typed.
-      setError(failureWords(failure));
-    }
-  };
   if (editing) {
     return (
       <form
         className="iss-title-form"
         onSubmit={(event) => { event.preventDefault(); void save(); }}
-        onKeyDown={(event) => { if (event.key === "Escape" && !writing) { event.stopPropagation(); setEditing(false); } }}
+        onKeyDown={(event) => { if (event.key === "Escape" && !writing) { event.stopPropagation(); cancel(); } }}
       >
         <input
           ref={input}
@@ -134,21 +152,21 @@ export function IssueTitle({ issue, offered, write, writing }: EditProps) {
           aria-invalid={problem !== null || undefined}
           onChange={(event) => setDraft(event.target.value)}
         />
-        <Button small tone="primary" type="submit" busy={writing} disabled={problem !== null || unchanged}>Save</Button>
-        <Button small onClick={() => setEditing(false)} disabled={writing}>Cancel</Button>
+        <Button small tone="primary" type="submit" busy={writing} disabled={blocked}>Save</Button>
+        <Button small onClick={cancel} disabled={writing}>Cancel</Button>
         {problem ? <p className="iss-edit-error" role="alert">{problem}</p> : null}
         {error ? <p className="iss-edit-error" role="alert">{error}</p> : null}
       </form>
     );
   }
   const pencil = !offered ? null : (
-    <button type="button" className="iss-icb" aria-label="Edit title" aria-expanded={false} disabled={writing} onClick={() => { setDraft(issue.title); setError(null); setEditing(true); }}>
+    <button type="button" className="iss-icb" aria-label="Edit title" aria-expanded={false} disabled={writing} onClick={start}>
       <Pencil size={13} aria-hidden />
     </button>
   );
   return (
     <span className="iss-title-line">
-      <h1 tabIndex={-1} data-page-title>{issue.title}</h1>
+      <h1 tabIndex={-1} data-page-title title={issue.title}>{issue.title}</h1>
       {pencil}
     </span>
   );
@@ -203,7 +221,6 @@ interface PickerProps {
   busy: boolean;
   /** The plus's accessible name and the picker's heading, in the frame's words ("Change labels", "Choose labels"). */
   label: string;
-  heading: string;
   /** Called with the whole new set on Apply and the candidates it was resolved from; a rejection is shown as the page does and keeps the picker open. */
   save(choice: PickChoice, candidates: readonly IssuePerson[]): Promise<boolean> | boolean;
 }
@@ -213,7 +230,7 @@ interface PickerProps {
  * reopen drops the one still on its way), and the whole new set goes to `save` on Apply. The issue page writes it and the
  * new-issue dialog holds it, so the reading, filtering, limits and refusals live in one place.
  */
-export function Picker({ kind, target, current, mine, offered, busy, label, heading, save }: PickerProps) {
+export function Picker({ kind, target, current, mine, offered, busy, label, save }: PickerProps) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState<{ status: "loading" } | { status: "error"; message: string } | { status: "ready"; data: IssueCandidates }>({ status: "loading" });
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -290,7 +307,7 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
     <>
       {button}
       <form className="iss-edit iss-pick-form" role="group" aria-labelledby={group} onSubmit={(event) => { event.preventDefault(); void apply(); }} onKeyDown={(event) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); close(); } }}>
-        <b id={group}>{single ? "Assign one person" : heading}</b>
+        <b id={group}>{single ? "Assign one person" : label}</b>
         {read.status === "loading" ? <p className="iss-quiet" role="status">Loading {noun}…</p> : null}
         {read.status === "error" ? (
           <div className="iss-start-fail" role="alert">
@@ -316,12 +333,12 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
                     {single
                       ? <input type="radio" name={group} checked={picked.has(item.id)} disabled={busy} onChange={() => pickOne(item.id)} />
                       : <input type="checkbox" checked={picked.has(item.id)} disabled={busy} onChange={() => toggle(item.id)} />}
-                    <span>{capText(item.name, 80)}</span>
+                    <span>{capped(item.name, 80)}</span>
                   </label>
                 </li>
               ))}
             </ul>
-            {replaced ? <p className="iss-quiet">Choosing {replaced.to} replaces {replaced.from}. Only one person can be assigned on {trackerName(target.tracker)}.</p> : null}
+            {replaced ? <p className="iss-quiet">Choosing {replaced.to} replaces {replaced.from}. Only one person can be assigned on {TRACKER_NAMES[target.tracker]}.</p> : null}
             {read.data.truncated ? <p className="iss-quiet">The list is cut short. One that is missing may still exist.</p> : null}
           </>
         ) : null}
@@ -347,7 +364,6 @@ export function PickerEditor({ kind, issue, offered, write, writing }: EditProps
       offered={offered}
       busy={writing}
       label={kind === "labels" ? "Change labels" : "Change assignees"}
-      heading={kind === "labels" ? "Change labels" : "Change assignees"}
       save={async (choice, candidates) => {
         const input = kind === "labels" ? { labels: choice.labels ?? [] } : { assignees: (choice.assignees ?? []).map((who) => who.id) };
         return (await write(() => issuesApi().update(issue, input, candidates))) !== null;

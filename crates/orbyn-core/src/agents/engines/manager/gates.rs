@@ -75,7 +75,7 @@ impl EngineManager {
         }
     }
 
-    /// Ends every warm process, as the service stops.
+    /// Ends every idle warm process (on shutdown or when MCP tool exposure changes).
     pub fn end_warm(&self) {
         let warm = std::mem::take(&mut *lock(&self.warm));
         drop(warm);

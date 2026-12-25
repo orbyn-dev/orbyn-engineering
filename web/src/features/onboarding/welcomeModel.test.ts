@@ -18,6 +18,32 @@ describe("agentRow", () => {
     expect(agentRow(engine({ auth: "logged_out" }))).toMatchObject({ state: "signin", status: "Needs sign-in", detail: "Not signed in" });
     expect(agentRow(engine({ installed: false }))).toMatchObject({ state: "missing", status: "Not found", detail: "Not installed" });
   });
+  it("gates engines below the minimum supported version or with compatibility/start problems out of Ready", () => {
+    expect(agentRow(engine({
+      id: "gemini",
+      name: "Gemini CLI",
+      tier: "acp",
+      auth: "unknown",
+      version: "0.9.2",
+      support: "below_minimum",
+      problem: "Version 0.9.2 is below the minimum Orbyn supports, 0.10.0.",
+    }))).toMatchObject({
+      state: "update",
+      status: "Needs update",
+      detail: "0.9.2 · Version 0.9.2 is below the minimum Orbyn supports, 0.10.0.",
+    });
+    expect(agentRow(engine({
+      compatibility: { status: "unsupported", message: "Unsupported version." },
+    }))).toMatchObject({ state: "update", status: "Needs update", detail: "2.1.318 · Unsupported version." });
+    expect(agentRow(engine({
+      compatibility: { status: "broken", message: "Broken protocol version." },
+    }))).toMatchObject({ state: "update", status: "Needs update", detail: "2.1.318 · Broken protocol version." });
+    expect(agentRow(engine({
+      compatibility: { status: "graceful", message: "Minor features unavailable on this version." },
+    }))).toMatchObject({ state: "ready", status: "Ready" });
+    expect(noEngineReady([engine({ support: "below_minimum", problem: "Too old" })])).toBe(true);
+    expect(noEngineReady([engine({ compatibility: { status: "graceful", message: "Works gracefully." } })])).toBe(false);
+  });
 });
 
 describe("listing", () => {

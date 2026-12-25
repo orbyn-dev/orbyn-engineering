@@ -7,6 +7,7 @@ use orbyn_crew::capacity::coverage as coverage_mod;
 pub use orbyn_crew::capacity::{backpressure, batch, sampling};
 mod hooks;
 mod provenance;
+mod window;
 
 pub use backpressure::{StartDecision, start_allowed, waiting_count};
 pub(crate) use batch::{BATCH_SIZE, close_batch, sample_after_merge};
@@ -23,5 +24,9 @@ pub use provenance::{
 pub use sampling::{Seeded, choose, plan_size};
 
 pub use orbyn_crew::capacity::{
-    CapacitySettings, DEFAULT_LIMIT, PausedKind, PausedTrigger, Priority, Sampling,
+    CapacityDecision, CapacityLedgerSnapshot, CapacityReservation, CapacityReservationRequest,
+    CapacityResource, CapacitySettings, CapacitySettlement, CapacitySettlementError,
+    CapacitySettlementReceipt, CommittedUsage, DEFAULT_LIMIT, OperatingWindowBudget,
+    OperatingWindowLedger, PausedKind, PausedTrigger, Priority, ReservedUsage, Sampling,
+    WindowOverride,
 };

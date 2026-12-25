@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiFailure, attachmentBlob, authHeaders, failureFrom, NETWORK_ERROR, request, setSlowRequestHandler, setUnauthorizedHandler } from "./client";
 
 type Call = [string, RequestInit];
+type FetchMock = { mock: { calls: unknown[][] } };
 
 const answer = (status: number, body?: string) => vi.fn(async () => new Response(body ?? null, { status }));
 const json = (status: number, body: unknown) => answer(status, JSON.stringify(body));
-const calls = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls as unknown as Call[];
+const calls = (fetchMock: FetchMock) => fetchMock.mock.calls as unknown as Call[];
 const path = (url: string) => url.replace(/^.*?(?=\/api|\/auth)/, "");
 
 afterEach(() => {
@@ -207,7 +208,7 @@ describe("uploadAttachment", () => {
 });
 
 describe("api calls", () => {
-  const sent = (fetchMock: ReturnType<typeof vi.fn>) =>
+  const sent = (fetchMock: FetchMock) =>
     calls(fetchMock).map(([url, init]) => [init.method, path(url), init.body === undefined ? undefined : JSON.parse(String(init.body))]);
 
   it("encodes ids into the path and the right verb", async () => {
@@ -215,12 +216,22 @@ describe("api calls", () => {
     vi.stubGlobal("fetch", fetchMock);
     await api.runTask("a/b");
     await api.removeQueued("q 1");
+    await api.removeQueued("q 1", "old prompt");
+    await api.editQueued("q 1", "new");
+    await api.editQueued("q 1", "new", "old");
+    await api.reorderQueue("t/1", "q2", "q1", ["q1", "q2"]);
+    await api.reorderQueue("t/1", "q1", null, ["q1", "q2"]);
     await api.cancelRun("r1");
     await api.deleteThread("t/1");
     await api.bringBack("s1");
     expect(sent(fetchMock)).toEqual([
       ["POST", "/api/tasks/a%2Fb/run", undefined],
       ["DELETE", "/api/queue/q%201", undefined],
+      ["DELETE", "/api/queue/q%201?expected_prompt_sha256=af7d6b9c88d227363a4e2ce2f928071c9582d90499be1fd273414350195a3b10", undefined],
+      ["PATCH", "/api/queue/q%201", { prompt: "new" }],
+      ["PATCH", "/api/queue/q%201", { prompt: "new", expected_prompt: "old" }],
+      ["POST", "/api/threads/t%2F1/queue/reorder", { id: "q2", before_id: "q1", expected_ids: ["q1", "q2"] }],
+      ["POST", "/api/threads/t%2F1/queue/reorder", { id: "q1", before_id: null, expected_ids: ["q1", "q2"] }],
       ["POST", "/api/runs/r1/cancel", undefined],
       ["DELETE", "/api/threads/t%2F1", undefined],
       ["POST", "/api/threads/s1/bring-back", undefined],
@@ -310,9 +321,9 @@ describe("api calls", () => {
     await api.usage(7);
     await api.refreshUsage(30);
     await api.usageScan();
-    const result = await api.updateSettings((current) => ({ ...current, b: 2 }) as never);
+    const result = await api.updateSettings((current) => ({ ...current, background_update_checks: false }));
     expect(result).toEqual({ merged: true });
-    expect(sent(fetchMock as never).map(([method, url]) => `${method} ${url}`)).toEqual([
+    expect(sent(fetchMock).map(([method, url]) => `${method} ${url}`)).toEqual([
       "GET /api/threads?project_id=p%201",
       "GET /api/search/messages?q=a%20b&limit=20",
       "GET /api/usage?days=7",
@@ -321,7 +332,7 @@ describe("api calls", () => {
       "GET /api/settings",
       "PUT /api/settings",
     ]);
-    expect(JSON.parse(String(calls(fetchMock as never)[6]?.[1].body))).toEqual({ a: 1, b: 2 });
+    expect(JSON.parse(String(calls(fetchMock)[6]?.[1].body))).toEqual({ a: 1, background_update_checks: false });
   });
 
   it("forks a thread for a rewind point, before it, or as a side chat", async () => {
@@ -336,6 +347,27 @@ describe("api calls", () => {
       { run_id: "r1", before: true },
       { side: true },
       { run_id: "r1", restore_files: true },
+    ]);
+  });
+
+  it("reads, writes, and deletes forge identity rules and project overrides", async () => {
+    const fetchMock = json(200, {});
+    vi.stubGlobal("fetch", fetchMock);
+    await api.forgeIdentityRules();
+    await api.upsertForgeIdentityRule({ provider: "github", host: "github.com", scope: "owner", target: "team", account: "blue" });
+    await api.deleteForgeIdentityRule("rule/1");
+    await api.projectForgeIdentity("p/1");
+    await api.projectForgeIdentity("p/1", "r 2");
+    await api.setProjectForgeIdentity("p/1", { account: "red", origin_id: "o1" });
+    await api.setProjectForgeIdentity("p/1", { account: null }, "r 2");
+    expect(sent(fetchMock)).toEqual([
+      ["GET", "/api/settings/forge-identities", undefined],
+      ["PUT", "/api/settings/forge-identities", { provider: "github", host: "github.com", scope: "owner", target: "team", account: "blue" }],
+      ["DELETE", "/api/settings/forge-identities/rule%2F1", undefined],
+      ["GET", "/api/projects/p%2F1/forge-identity", undefined],
+      ["GET", "/api/projects/p%2F1/forge-identity?repo_id=r%202", undefined],
+      ["PUT", "/api/projects/p%2F1/forge-identity", { account: "red", origin_id: "o1" }],
+      ["PUT", "/api/projects/p%2F1/forge-identity?repo_id=r%202", { account: null }],
     ]);
   });
 });

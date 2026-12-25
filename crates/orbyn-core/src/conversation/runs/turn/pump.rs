@@ -16,6 +16,8 @@ impl RunManager {
         stops: &Stops,
         expects_reply: bool,
         is_compact: bool,
+        chief_comms_mode: orbyn_contracts::ChiefCommsMode,
+        is_nudge_turn: bool,
     ) -> EngineOutcome {
         let cancel = &stops.cancel;
         let mut cancelling = false;
@@ -62,6 +64,10 @@ impl RunManager {
                     .contains(&orbyn_contracts::SkillDelivery::NativeSkillRoot)
             });
         let wait_tracker = HumanWaitTracker::new(crew.clone(), scope.thread_id.clone());
+        let scratchpad =
+            (chief_comms_mode == orbyn_contracts::ChiefCommsMode::ToolOnly).then(|| {
+                crate::crew::channel_runner::chief_comms::ChiefScratchpad::new(scope.run_id.clone())
+            });
         let mut state = PumpState {
             replied: false,
             user_messages: std::collections::HashSet::new(),
@@ -80,6 +86,9 @@ impl RunManager {
             last_step: LastStepTracker::default(),
             native_reads: NativeReads::new(native_skill_route),
             is_compact,
+            chief_comms_mode,
+            is_nudge_turn,
+            scratchpad,
             requests: Default::default(),
             saw_context_usage: false,
             recovery: Default::default(),
@@ -143,6 +152,7 @@ impl RunManager {
         } else {
             loop {
                 let text_due = state.shaper.due();
+                let scratch_due = state.scratchpad.as_ref().and_then(|s| s.due());
                 tokio::select! {
                     biased;
                     () = stops.force.cancelled() => {
@@ -151,6 +161,7 @@ impl RunManager {
                     }
                     () = cancel.cancelled(), if !cancelling => {
                         cancelling = true;
+                        let _ = self.write_events(scope, state.shaper.flush());
                         stop_deadline
                             .as_mut()
                             .reset(tokio::time::Instant::now() + STOP_TIMEOUT);
@@ -210,6 +221,11 @@ impl RunManager {
                             break outcome;
                         }
                     }
+                    () = sleep_until_due(scratch_due), if scratch_due.is_some() => {
+                        if let Some(outcome) = state.flush_scratchpad(self, scope) {
+                            break outcome;
+                        }
+                    }
                     event = events.recv() => {
                         silence.as_mut().reset(tokio::time::Instant::now() + SILENCE_LIMIT);
                         let Some(event) = event else {
@@ -222,10 +238,13 @@ impl RunManager {
                         // A leftover turn's events are shown like any other, but are not the engine answering.
                         let (event, own_turn) = split_leftover(event);
                         // Anything else keeps its place after the text before it.
-                        if !matches!(event, EngineEvent::Agui(_))
-                            && let Some(outcome) = self.write_events(scope, state.shaper.flush())
-                        {
-                            break outcome;
+                        if !matches!(event, EngineEvent::Agui(_)) {
+                            if let Some(outcome) = self.write_events(scope, state.shaper.flush()) {
+                                break outcome;
+                            }
+                            if let Some(outcome) = state.flush_scratchpad(self, scope) {
+                                break outcome;
+                            }
                         }
                         state.replied |= shows_work(&event, &mut state.user_messages) && own_turn;
                         match event {
@@ -259,6 +278,14 @@ impl RunManager {
                                 if let Err(error) = self.store.set_engine_session(&scope.run_id, &session) {
                                     tracing::warn!(%error, "could not store the engine session");
                                 } else {
+                                    if self.store.run_owns_engine(&scope.run_id).unwrap_or(false) {
+                                        super::transition_policy::record_session_watermark(
+                                            &self.store,
+                                            &thread.id,
+                                            &scope.engine,
+                                            &session,
+                                        );
+                                    }
                                     let current = crate::agents::context_recovery::current_generation(
                                         &self.store,
                                         &thread.id,
@@ -352,7 +379,10 @@ impl RunManager {
                             }
                             EngineEvent::Leftover(_) => {}
                             EngineEvent::Finished(EngineOutcome::Completed)
-                                if expects_reply && !state.replied =>
+                                if expects_reply
+                                    && !state.replied
+                                    && state.chief_comms_mode
+                                        != orbyn_contracts::ChiefCommsMode::ToolOnly =>
                             {
                                 break EngineOutcome::Failed(NO_REPLY.into());
                             }
@@ -377,29 +407,38 @@ impl RunManager {
             .await
     }
 
-    /// Writes events in order. Returns how the run ends if it can no longer write.
-    pub(super) fn write_events(
+    /// Writes events in order in a single store transaction. Returns how the run ends if it can no longer write.
+    pub(crate) fn write_events(
         &self,
         scope: &RunScope,
         events: Vec<AgUiEvent>,
     ) -> Option<EngineOutcome> {
-        for event in events {
-            // Only the service may attest a skill read, context, plan, attachment block,
-            // monitoring notice delivery/clearance or restored-context record.
-            if let AgUiEvent::Custom { name, .. } = &event
-                && service_attested(name)
-            {
-                continue;
-            }
-            match self.store.append_run_event(&scope.run_id, &event) {
-                Ok(_) => {}
-                Err(CoreError::RunClosed | CoreError::StaleOwner) => {
-                    return Some(EngineOutcome::Cancelled);
-                }
-                Err(error) => return Some(EngineOutcome::Failed(error.public_message())),
-            }
+        let filtered: Vec<AgUiEvent> = events
+            .into_iter()
+            .filter(|event| {
+                // Only the service may attest a skill read, context, plan, attachment block,
+                // monitoring notice delivery/clearance or restored-context record.
+                !matches!(event, AgUiEvent::Custom { name, .. } if service_attested(name))
+            })
+            .collect();
+        self.write_service_events(scope, filtered)
+    }
+
+    /// Persists Core-constructed, service-attested events directly to the run log in one batch
+    /// transaction without applying the engine-spoof `service_attested` drop filter.
+    pub(crate) fn write_service_events(
+        &self,
+        scope: &RunScope,
+        events: Vec<AgUiEvent>,
+    ) -> Option<EngineOutcome> {
+        if events.is_empty() {
+            return None;
         }
-        None
+        match self.store.append_run_events(&scope.run_id, &events) {
+            Ok(_) => None,
+            Err(CoreError::RunClosed | CoreError::StaleOwner) => Some(EngineOutcome::Cancelled),
+            Err(error) => Some(EngineOutcome::Failed(error.public_message())),
+        }
     }
 
     /// Runs the gate on its own task so a long wait does not stall the event log.
@@ -457,12 +496,21 @@ pub(super) fn service_attested(name: &str) -> bool {
             | "crew.delegated_work"
             | "crew.delegated_work.shown"
             | "crew.wake_suppressed"
+            | orbyn_contracts::CHIEF_COMMS_MODE_EVENT
+            | orbyn_contracts::CHIEF_MESSAGE_EVENT
+            | orbyn_contracts::CHIEF_INTERNAL_TEXT_EVENT
+            | orbyn_contracts::CHIEF_SILENT_HANDOFF_EVENT
+            | orbyn_contracts::CHIEF_EMPTY_NOTICE_EVENT
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::service_attested;
+    use orbyn_contracts::{
+        CHIEF_COMMS_MODE_EVENT, CHIEF_EMPTY_NOTICE_EVENT, CHIEF_INTERNAL_TEXT_EVENT,
+        CHIEF_MESSAGE_EVENT, CHIEF_SILENT_HANDOFF_EVENT,
+    };
 
     #[test]
     fn provider_copies_of_service_attested_events_are_dropped() {
@@ -479,6 +527,11 @@ mod tests {
             "crew.context_restore",
             "crew.delegated_work",
             "crew.delegated_work.shown",
+            CHIEF_COMMS_MODE_EVENT,
+            CHIEF_MESSAGE_EVENT,
+            CHIEF_INTERNAL_TEXT_EVENT,
+            CHIEF_SILENT_HANDOFF_EVENT,
+            CHIEF_EMPTY_NOTICE_EVENT,
         ] {
             assert!(service_attested(name), "{name} is service-attested");
         }

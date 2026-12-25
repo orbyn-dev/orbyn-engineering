@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineStatus, ModelInfo, PermissionMode } from "../../../../api/types";
-import { EffortTrigger, offeredModes, oneModeReason, refusalSentence, refusedModes, shownAccess, useTraitsMenu } from "./ComposerTraits";
+import { offeredModes, oneModeReason, refusalSentence, refusedModes, shownAccess } from "../../../../product/composer/access";
+import { EffortTrigger, useTraitsMenu } from "./ComposerTraits";
 
 const withModes = (permission_modes?: PermissionMode[]) =>
   ({ capabilities: { permission_modes } }) as unknown as EngineStatus;
@@ -40,12 +43,25 @@ function Menu({ modes }: { modes: PermissionMode[] }) {
   );
 }
 
-it("lists only the offered modes in the permissions menu", () => {
-  render(<Menu modes={["supervised", "auto"]} />);
+it("lists only the offered modes in the permissions menu with visible text labels and >= 36px touch targets", () => {
+  render(<Menu modes={["supervised", "auto_edits", "auto", "full_access"]} />);
   fireEvent.click(screen.getByRole("button", { name: "open" }));
   const group = screen.getByRole("group", { name: "Permissions" });
-  const labels = [...group.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
-  expect(labels).toEqual(["Supervised", "Auto"]);
+  const buttons = [...group.querySelectorAll("button")];
+  expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Supervised",
+    "Auto-accept edits",
+    "Auto",
+    "Full access",
+  ]);
+  expect(buttons.map((button) => button.textContent?.trim())).toEqual([
+    "Supervised",
+    "Auto edits",
+    "Auto",
+    "Full access",
+  ]);
+  const css = readFileSync(join(process.cwd(), "src/styles/model-picker.css"), "utf8");
+  expect(css).toMatch(/\.access-segment button\s*\{[^}]*min-height:\s*(?:3[6-9]|4\d)px;/s);
 });
 
 const withEffort = (values: { id: string; label: string; default?: boolean }[]) =>
@@ -97,12 +113,12 @@ describe("an engine that never asks before acting", () => {
     expect(refusalSentence("kiro", "Kiro", ["supervised"])).toBe("Orbyn cannot ask before Kiro acts. Supervised is not available here.");
   });
 
-  it("draws the refused modes dimmed with the reason, and a press on one changes nothing and says why", () => {
+  it.each(["auto", "supervised"] as const)("focuses an offered mode and explains refused choices with %s saved", (access) => {
     const onAccess = vi.fn();
     const onRefused = vi.fn();
     function Open() {
       const traits = useTraitsMenu({
-        model: null, effort: null, extras: {}, access: "auto", modes: offeredModes(cursor),
+        model: null, effort: null, extras: {}, access, modes: offeredModes(cursor),
         refused: { modes: refusedModes(cursor), sentence: refusalSentence("cursor", "Cursor", refusedModes(cursor)), onPick: onRefused },
         onEffort: () => {}, onOption: () => {}, onAccess,
       });
@@ -116,6 +132,8 @@ describe("an engine that never asks before acting", () => {
     const supervised = screen.getByRole("menuitemradio", { name: "Supervised" });
     expect(supervised).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("menuitemradio", { name: "Auto" })).not.toHaveAttribute("aria-disabled");
+    expect(screen.getByRole("menuitemradio", { name: "Auto" })).toHaveFocus();
+    expect(onAccess).not.toHaveBeenCalled();
     expect(screen.getByText("Cursor does not ask before acting, so Supervised and Auto-accept edits are not available here.")).toBeVisible();
     fireEvent.click(supervised);
     expect(onAccess).not.toHaveBeenCalled();
@@ -143,6 +161,7 @@ it("keeps EffortTrigger and TraitsMenu in sync for config:reasoning_effort optio
   const onOption = vi.fn();
   const deepseekModel = {
     options: [
+      { id: "style", label: "Style", values: [{ id: "plain", label: "Plain", default: true }] },
       {
         id: "config:reasoning_effort",
         label: "Reasoning effort",
@@ -186,6 +205,7 @@ it("keeps EffortTrigger and TraitsMenu in sync for config:reasoning_effort optio
   render(<Harness />);
   const trigger = screen.getByRole("button", { name: "Effort: Medium" });
   await user.click(trigger);
+  expect(screen.getByRole("menuitemradio", { name: /Medium/ })).toHaveFocus();
   await user.click(screen.getByRole("menuitemradio", { name: "High" }));
 
   expect(onEffort).not.toHaveBeenCalled();

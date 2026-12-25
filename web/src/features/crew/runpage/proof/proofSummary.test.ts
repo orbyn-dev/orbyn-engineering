@@ -1,33 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { proofSummary, SIGN_FINAL_ONLY } from "./proofSummary";
-import { runPage, runningRunPage, taskDetail } from "../fixture";
-
-const HEAD = `a41c9e2${"0".repeat(33)}`;
-const NOW = `e7d03bb${"1".repeat(33)}`;
-
-const proofOn = (head: string, passed = true) => ({
-  head,
-  outcome: passed ? "passed" : "failed",
-  at: "2026-11-07T15:10:00Z",
-  checks: [
-    { label: "unit", outcome: "pass", exit_code: 0, duration_ms: 1200, proves: "Unit tests pass.", commit: head.slice(0, 7) },
-    { label: "keyboard", outcome: "pass", exit_code: 0, duration_ms: 900, proves: "Keyboard access passes.", commit: head.slice(0, 7) },
-    { label: "docs", outcome: passed ? "pass" : "fail", exit_code: passed ? 0 : 1, duration_ms: 600, proves: "Docs match.", commit: head.slice(0, 7) },
-  ],
-});
-
-const withProof = (head: string, passed = true, over = {}) =>
-  runPage({
-    pull: {
-      number: 142,
-      branch: "crew/task-redirect",
-      commit: HEAD,
-      url: "https://forge.example/acme/app/pull/142",
-      head,
-      proof: proofOn(head, passed),
-    },
-    ...over,
-  });
+import { PROOF_HEAD as HEAD, PROOF_NOW as NOW, proofOn, runPage, runningRunPage, taskDetail, withProof } from "../fixture";
 
 const verify = (status: "verified" | "mismatch" | "unsigned", signedAt: string | null = null) => ({ status, signedAt });
 
@@ -126,6 +99,9 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
 
   it("signs only the final work task: a running task cannot sign and is never green", () => {
     const running = runningRunPage({ commit: HEAD });
+    // Older services may send final-only text while verification is still running.
+    running.checks[0]!.label = "internal acceptance command";
+    running.checks[0]!.proves = "internal acceptance criterion";
     const s = proofSummary({
       detail: taskDetail({ row: { ...taskDetail().row, state: "verifying" } }),
       run: running,
@@ -137,10 +113,14 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
     expect(s.verifyDisabledReason).toBe(SIGN_FINAL_ONLY);
     expect(s.green).toBe(false);
     expect(s.claimStatus).toBe("not-final");
+    expect(s.claimTitle).toContain("Not final");
+    expect(s.bannerBody).toContain("This task is not final");
+    expect(s.claimFailed).toBe(false);
     expect(s.verifyClass).toBe("rp-muted");
     expect(s.signedText).toContain("the task is not final");
     expect(s.receiptNote).toContain("before it is final");
     expect(s.verifiedPill).toBe("Verified · not final");
+    expect(JSON.stringify(s)).not.toContain("internal acceptance");
     expect(s.checks.map((one) => one.label)).toEqual(["Check 1", "Check 2"]);
     expect(s.checks[0]?.proves).toBe("Withheld until the task is final");
   });

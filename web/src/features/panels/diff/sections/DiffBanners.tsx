@@ -135,8 +135,7 @@ export function DiffEmptyOrError({
   return (
     <div className="x2empty">
       <DiffIcon size={22} aria-hidden />
-      <h4>No changes in {scopeLabel}.</h4>
-      {source === "worktree" ? <span>Everything is committed.</span> : source === "staged" ? <span>Nothing is staged.</span> : null}
+      <h4>No {scopeLabel.toLowerCase()} changes</h4>
       <button type="button" className="linkish" onClick={() => onSource(NEAREST[source])}>
         Show {DIFF_SOURCES.find((entry) => entry.id === NEAREST[source])?.label} changes
       </button>
@@ -150,7 +149,7 @@ export function DiffConflictBanner({ conflicts, threadId }: { conflicts: number;
     <div className="x2banner">
       <span>{conflicts === 1 ? "Merge conflict in 1 file." : `Merge conflict in ${conflicts} files.`} Resolve them in the editor, then refresh.</span>
       <span className="sp" />
-      <Button small tone="quiet" onClick={() => void openInEditor(threadId, ".")}>Open in editor</Button>
+      <Button small tone="quiet" onClick={() => void openInEditor(threadId, ".")}>Open in External Editor</Button>
     </div>
   );
 }

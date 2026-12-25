@@ -96,8 +96,14 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   // Crew skill proposals (docs/crew-lessons.md, KC9): both writes are Person-class; the read is Local.
   ["POST", "/api/crew/skill-proposals/{id}/approve"],
   ["POST", "/api/crew/skill-proposals/{id}/dismiss"],
+  // Crew reviewable project rule proposals (#4578): all four writes are Person-class; the read is Local.
+  ["POST", "/api/crew/projects/{id}/rule-proposals"],
+  ["POST", "/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve"],
+  ["POST", "/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject"],
+  ["POST", "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable"],
   ["POST", "/api/crew/projects/{id}/pinned-ref/confirm"],
   ["POST", "/api/crew/projects/{id}/pinned-ref/reset"],
+  ["POST", "/api/crew/projects/{id}/window-capacity/pause"],
   ["POST", "/api/crew/projects/{id}/worker-provider/set"],
   ["PUT", "/api/crew/settings"],
   ["POST", "/api/crew/projects/{id}/always-on/observations/{obs_id}/dismiss"],
@@ -106,6 +112,10 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/projects/{id}/routines/{routine_id}/link"],
   ["DELETE", "/api/crew/projects/{id}/routines/{routine_id}"],
   ["DELETE", "/api/crew/projects/{id}/workflows/{workflow_id}"],
+  ["POST", "/api/crew/projects/{id}/workflow-changes/preview"],
+  ["POST", "/api/crew/projects/{id}/workflow-changes/{proposal_id}/apply"],
+  ["POST", "/api/crew/projects/{id}/workflow-changes/{proposal_id}/reject"],
+  ["POST", "/api/crew/projects/{id}/workflow-changes/{proposal_id}/undo"],
   ["POST", "/api/crew/projects/{id}/maintenance/features"],
   ["POST", "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher"],
   ["POST", "/api/crew/projects/{id}/maintenance/features/{feature_id}/repair"],
@@ -169,6 +179,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/crew/threads/{id}/session/deliverables"],
   ["POST", "/api/crew/threads/{id}/session/deliverables/remove"],
   ["POST", "/api/crew/threads/{id}/stop-all"],
+  ["PUT", "/api/crew/threads/{id}/comms-mode"],
   ["POST", "/api/crew/flow/tasks/{id}/lanes"],
   ["POST", "/api/crew/flow/tasks/{id}/lanes/cancel"],
   ["POST", "/api/crew/review/{task_id}/consent"],
@@ -242,6 +253,9 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/engines/{id}/codex-auth/mcp-oauth"],
   ["POST", "/api/engines/{id}/codex-auth/install-managed"],
   ["POST", "/api/shell/actions"],
+  ["POST", "/api/ide/handoff"],
+  ["POST", "/api/ide/mode"],
+  ["POST", "/api/ide/open"],
   ["POST", "/api/updates/app/apply"],
   ["POST", "/api/updates/app/download"],
   ["POST", "/api/updates/apply-all"],
@@ -249,6 +263,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/workspace/setup"],
   ["POST", "/api/workspace/update"],
   // Preferences, policy and redaction.
+  ["POST", "/api/diagnostics/storage-hygiene/prune"],
   ["POST", "/api/keybindings/reset"],
   ["POST", "/api/policy/rules"],
   ["DELETE", "/api/policy/rules/{id}"],
@@ -272,8 +287,17 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/projects/{project_id}/behavior/role-defaults/{role}"],
   ["PUT", "/api/engines/{id}/executable"],
   ["DELETE", "/api/engines/{id}/executable"],
+  ["POST", "/api/harness/discover-models"],
+  ["POST", "/api/harness/profiles"],
+  ["DELETE", "/api/harness/profiles/{id}"],
+  ["PUT", "/api/harness/profiles/{id}/secret"],
+  ["POST", "/api/harness/profiles/{id}/revoke"],
+  ["POST", "/api/harness/profiles/{id}/test"],
+  ["PUT", "/api/harness/effective-model"],
   ["DELETE", "/api/settings/provider-instances/{id}/secrets/{key}"],
   ["PUT", "/api/settings/preferences"],
+  ["PUT", "/api/settings/forge-identities"],
+  ["DELETE", "/api/settings/forge-identities/{id}"],
   ["POST", "/api/settings/reset-app"],
   ["PUT", "/api/settings/secrets/formats/{id}"],
   ["POST", "/api/settings/secrets/patterns"],
@@ -282,10 +306,15 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PUT", "/api/settings/secrets/patterns/{id}"],
   ["PUT", "/api/settings/secrets/projects/{id}"],
   ["PUT", "/api/settings/secrets/surfaces"],
+  ["POST", "/api/vault/items"],
+  ["PATCH", "/api/vault/items/{id}"],
+  ["DELETE", "/api/vault/items/{id}"],
+  ["POST", "/api/vault/items/{id}/reveal"],
   // Projects, approvals and questions.
   ["POST", "/api/approvals/{id}/decide"],
   ["GET", "/api/projects/{id}/forge-access"],
   ["PUT", "/api/projects/{id}/forge-access"],
+  ["PUT", "/api/projects/{id}/forge-identity"],
   ["POST", "/api/projects/{id}/git/init"],
   ["POST", "/api/projects/{id}/issue-tracker"],
   ["POST", "/api/projects/{id}/publish"],
@@ -337,10 +366,11 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["POST", "/api/threads/{id}/terminals"],
   ["POST", "/api/threads/{id}/vcs/refs"],
   ["POST", "/api/threads/{id}/vcs/refs/switch"],
-  // Field-level routes (`FIELD_LEVEL` in classes.rs): `Local` as a whole, and the service reads the key for part of the body only.
-  // File actions: the key is read for every action except a plain read.
+  ["POST", "/api/threads/{id}/worktree/restore"],
+  // Checkout file actions, content edits, external editor reveal/open, staging, and checkout terminals (all enforced Person routes).
   ["POST", "/api/projects/{id}/worktrees/{worktree}/file-actions"],
   ["PUT", "/api/projects/{id}/worktrees/{worktree}/files/content"],
+  ["POST", "/api/projects/{id}/worktrees/{worktree}/files/open-outside"],
   ["POST", "/api/projects/{id}/worktrees/{worktree}/stage"],
   ["GET", "/api/projects/{id}/worktrees/{worktree}/terminals"],
   ["POST", "/api/projects/{id}/worktrees/{worktree}/terminals"],
@@ -348,6 +378,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}"],
   ["GET", "/api/projects/{id}/worktrees/{worktree}/terminals/{terminal}/scrollback"],
   ["GET", "/ws/projects/{id}/worktrees/{worktree}/terminals/{terminal}"],
+  // Field-level routes (`FIELD_LEVEL` in classes.rs): `Local` as a whole, and the service reads the key for part of the body only.
   // Pull checkout: only when the body has `worktree: false`, which switches the project's own checkout. The web sends the key for both.
   ["POST", "/api/projects/{id}/pulls/{number}/checkout"],
   // Runs and AG-UI resume: only when the body raises `permission_mode` (or has a non-empty `resume`).
@@ -373,7 +404,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/profiles/{id}"],
   ["PUT", "/api/threads/{id}/profile"],
   ["POST", "/api/crew/profile/apply"],
-  // Multi-repository projects (docs/multi-repo.md): the project repository writes. The thread ones are still pending below.
+  // Multi-repository projects (docs/multi-repo.md): the project and thread repository writes.
   ["POST", "/api/projects/{id}/repos/add-folder"],
   ["POST", "/api/projects/{id}/repos/create"],
   ["POST", "/api/projects/{id}/repos/clone"],
@@ -417,6 +448,8 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   // Session plans influence future prompts. Only the write needs the person key.
   ["POST", "/api/threads/{id}/session-plan"],
   ["POST", "/api/threads/{id}/session-plan/continue"],
+  // Context handoff pins carry user-authored constraints into future handoffs.
+  ["POST", "/api/threads/{id}/handoff-pin"],
   // Persistent memory: every write, approve, forget and restore is Person-class; reads are Local.
   ["POST", "/api/memory"],
   ["PATCH", "/api/memory/{id}"],
@@ -437,19 +470,19 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["PUT", "/api/computer/config"],
   ["PUT", "/api/computer/grants"],
   ["DELETE", "/api/computer/grants/{app_id}"],
+  ["POST", "/api/computer/permissions/open"],
+  ["POST", "/api/computer/helper/restart"],
   ["PUT", "/api/voice/config"],
+  ["POST", "/api/voice/live/audio"],
+  ["POST", "/api/voice/live/interrupt"],
+  ["POST", "/api/voice/live/mute"],
+  ["POST", "/api/voice/live/start"],
+  ["POST", "/api/voice/live/stop"],
+  ["POST", "/api/voice/live/transcript"],
+  ["POST", "/api/voice/preview"],
   ["POST", "/api/voice/start"],
   ["POST", "/api/voice/stop"],
-];
-
-/**
- * Person routes of service slices that are not merged: the multi-repository writes of docs/multi-repo.md. They are not in `routes.json` yet, so they cannot be in `PERSON_ROUTES`, which the test
- * holds to that table exactly. They send the key all the same, so the day the service enforces them the page already does.
- * `personKey.test.ts` fails once `routes.json` lists one: move that line into `PERSON_ROUTES` then.
- */
-export const PENDING_PERSON_ROUTES: readonly (readonly [method: string, pattern: string])[] = [
-  // Multi-repository projects (docs/multi-repo.md, PR #923): every write is Person-class. The reads (`GET .../repos`) are not.
-  // Folder scan and `.code-workspace` import (docs/multi-repo.md, "Folder scan"): Person-class although it writes nothing, because it reads a folder the person picked.
+  ["POST", "/api/voice/tts/stop"],
 ];
 
 /** The service's route pattern as a matcher: each `{name}` is one non-empty path segment. */
@@ -461,7 +494,7 @@ function matcher(pattern: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
-const COMPILED = [...PERSON_ROUTES, ...PENDING_PERSON_ROUTES].map(([method, pattern]) => [method, matcher(pattern)] as const);
+const COMPILED = PERSON_ROUTES.map(([method, pattern]) => [method, matcher(pattern)] as const);
 
 /** Whether a request to this method and path carries the person key. A query string is not part of the route. */
 export function sendsPersonKey(method: string, path: string): boolean {
@@ -497,6 +530,7 @@ export async function readPersonKey(): Promise<string | null> {
   if (cached) return cached;
   if (!canSendPersonKey()) return null;
   const invoke = bridge()?.invoke;
+  // Keep the compile-time __ORBYN_PREVIEWS__ guard here so production builds strip MOCK_KEY (assert-no-mock.mjs).
   if (typeof invoke !== "function") return __ORBYN_PREVIEWS__ ? MOCK_KEY : null;
   let answer: unknown;
   try {

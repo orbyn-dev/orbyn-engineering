@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BackgroundCards, BackgroundPageView, type BackgroundCrew } from "./autopilot/approvals/Background";
 
 /**
@@ -25,8 +25,6 @@ const crews: BackgroundCrew[] = [
   { id: "ci", name: "Fix failing CI", template: "fix_ci", startsWhen: "When CI fails on main", lastRun: "Sat 7 Nov, 15:11 · 12 turns, 9 min", enabled: true, status: "Needs review", mode: "full" },
   { id: "sec", name: "Security advisories", template: "security_advisory", startsWhen: "When a dependency update opens", lastRun: null, enabled: false, status: "Idle", mode: "off" },
 ];
-
-afterEach(() => vi.unstubAllGlobals());
 
 describe("Background crews table", () => {
   it("names every switch by its crew, and each name is distinct", () => {

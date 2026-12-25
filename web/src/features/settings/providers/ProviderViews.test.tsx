@@ -10,7 +10,6 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { wireWrites } from "../../../wire.test-support";
 import { AcpRegistryView } from "./AcpRegistry";
-import { ProviderDetail } from "./ProviderDetail";
 import { ProviderTable } from "./ProviderTable";
 import { HistoryImportView } from "./ProviderViews";
 
@@ -95,7 +94,7 @@ it("install-registry: lists binary, npx, and uvx registry agents, installs only 
   const vibeMark = vibe.querySelector<HTMLElement>(".set-mark")!;
   expect(vibeMark).toHaveAttribute("title", "Mistral Vibe");
   const vibeLogo = vibeMark.querySelector<SVGElement>("svg.provider-logo")!;
-  expect(vibeLogo).toHaveAttribute("data-provider", "custom");
+  expect(vibeLogo).toHaveAttribute("data-provider", "mistral-vibe");
   expect(vibeLogo).toHaveAttribute("aria-hidden", "true");
   expect(vibeLogo).toHaveAttribute("width", "16");
   expect(within(vibe).getByText("Runs with uvx · downloads when you start it")).toBeVisible();
@@ -246,33 +245,9 @@ it("shows DeepSeek Harness Preview pill, install hint when uninstalled, and KeyS
   expect(within(row).getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
   expect(within(row).getByText("npm install -g --ignore-scripts @deepseek-ai/dsh")).toBeVisible();
   unmount();
-
-  const detail = render(
-    <ProviderDetail
-      engine={uninstalledDeepSeek}
-      store={emptyStore}
-      onBack={() => undefined}
-      onEdit={() => undefined}
-    />,
-  );
-  expect(screen.getByRole("heading", { name: "DeepSeek Harness" })).toBeVisible();
-  expect(screen.getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
-  expect(screen.queryByText(/zero keys stored in Orbyn/i)).toBeNull();
-  expect(screen.getByText("Not connected · API key required")).toBeVisible();
-  expect(screen.getByText("npm install -g --ignore-scripts @deepseek-ai/dsh")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Copy install command" })).toBeVisible();
-  expect(await screen.findByText("API key", { selector: ".setting-line-title" })).toBeVisible();
-  expect(screen.getByText("DEEPSEEK_API_KEY")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Choose…" })).toBeVisible();
-  detail.rerender(<ProviderDetail
-    engine={{ ...uninstalledDeepSeek, installed: true, sign_in_command: "dsh login" }}
-    store={emptyStore} onBack={() => undefined} onEdit={() => undefined}
-  />);
-  expect(screen.getByText("Connect DeepSeek to see available models.")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
 });
 
-it("does not show @deepseek-ai/dsh install hint or zero-key DSH_PERMISSION_MODE on a custom non-deepseek engine named DeepSeek via Ollama", async () => {
+it("does not show @deepseek-ai/dsh install hint on a custom non-deepseek engine named DeepSeek via Ollama", async () => {
   const customEngine: EngineStatus = {
     ...stubEngine("deepseek-ollama", "DeepSeek via Ollama"),
     tier: "acp",
@@ -295,15 +270,4 @@ it("does not show @deepseek-ai/dsh install hint or zero-key DSH_PERMISSION_MODE 
   const row = within(table).getByText("DeepSeek via Ollama", { selector: ".name" }).closest("[role=row]") as HTMLElement;
   expect(within(row).queryByText("npm install -g --ignore-scripts @deepseek-ai/dsh")).toBeNull();
   unmount();
-
-  render(
-    <ProviderDetail
-      engine={customEngine}
-      store={emptyStore}
-      onBack={() => undefined}
-      onEdit={() => undefined}
-    />,
-  );
-  expect(screen.queryByText("DSH_PERMISSION_MODE")).toBeNull();
-  expect(screen.queryByText("npm install -g --ignore-scripts @deepseek-ai/dsh")).toBeNull();
 });

@@ -46,9 +46,8 @@ export const useModelStore = create<ModelState>((set, get) => ({
       const known = favouritesOf(current);
       const nextFavorites = read.favorites ?? known ?? [...favorites];
       const nextModels = read.models ?? current.models;
-      // `favorites` is always present on W10's EngineModels; the cast keeps this module compiling before the generated type lands.
       return {
-        byEngine: { ...state.byEngine, [engine]: { ...current, models: nextModels, favorites: nextFavorites } as EngineModels },
+        byEngine: { ...state.byEngine, [engine]: { ...current, models: nextModels, favorites: nextFavorites } },
         labels: rememberModelLabels(state.labels, engine, nextModels),
       };
     });
@@ -133,9 +132,49 @@ export function defaultModel(models: readonly ModelInfo[]): ModelInfo | null {
   return models.find((model) => model.is_default) ?? models[0] ?? null;
 }
 
+function normalizeModelToken(value: string): string {
+  return value.trim().toLowerCase().replace(/^[^/]+\//, "").replace(/^claude[ -]/, "").replace(/[\s_.]+/g, "-");
+}
+
+const VERSION_SUFFIX = /^(?:-\d+)+$/;
+const DATE_SUFFIX = /^-\d{8}$/;
+const ENDS_WITH_VERSION = /(?:^|-)\d+$/;
+
+function isValidVersionAlias(candidate: string, target: string): boolean {
+  if (!candidate || !target.startsWith(`${candidate}-`)) return false;
+  const suffix = target.slice(candidate.length);
+  if (DATE_SUFFIX.test(suffix)) return true;
+  if (ENDS_WITH_VERSION.test(candidate)) return false;
+  return VERSION_SUFFIX.test(suffix);
+}
+
+/** Resolves which listed model id in the selected engine matches a saved or aliased selection. */
+export function matchSelectedModelId(selectedModel: string | null, models: readonly ModelInfo[]): string | null {
+  if (models.length === 0) return null;
+  if (selectedModel === null) return defaultModel(models)?.id ?? null;
+  const exact = models.find((model) => model.id === selectedModel);
+  if (exact) return exact.id;
+  const lower = selectedModel.trim().toLowerCase();
+  const byLabel = models.find((model) => model.id.toLowerCase() === lower || model.label.toLowerCase() === lower);
+  if (byLabel) return byLabel.id;
+  const target = normalizeModelToken(selectedModel);
+  if (!target) return null;
+  const exactNormalized = models.filter((model) => normalizeModelToken(model.id) === target);
+  if (exactNormalized.length === 1) return exactNormalized[0]!.id;
+  const aliasMatches = models
+    .map((model) => ({ model, candidate: normalizeModelToken(model.id) }))
+    .filter(({ candidate }) => isValidVersionAlias(candidate, target))
+    .sort((a, b) => b.candidate.length - a.candidate.length);
+  if (aliasMatches.length === 0) return null;
+  if (aliasMatches.length > 1 && aliasMatches[0]!.candidate.length === aliasMatches[1]!.candidate.length) return null;
+  return aliasMatches[0]!.model.id;
+}
+
 export function resolveModel(models: EngineModels | null, id: string | null): ModelInfo | null {
   if (!models) return null;
-  const found = models.models.find((model) => model.id === id) ?? defaultModel(models.models);
+  // An incomplete catalog cannot tell us the label or capabilities of an unlisted saved model.
+  const matchedId = matchSelectedModelId(id, models.models);
+  const found = matchedId ? models.models.find((model) => model.id === matchedId) ?? null : null;
   if (!found || !models.options?.length) return found;
   const seen = new Set(found.options.map((option) => option.id));
   const inherited = models.options.filter((option) => !seen.has(option.id));

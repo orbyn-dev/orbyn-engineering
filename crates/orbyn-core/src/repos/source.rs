@@ -28,7 +28,7 @@ pub(crate) fn check_source(source: &str) -> Result<&str> {
         return Err(refused("it starts with a dash"));
     }
     let lower = text.to_ascii_lowercase();
-    if lower.contains("::") || lower.starts_with("file:") || lower.starts_with("fd:") {
+    if lower.starts_with("file:") || lower.starts_with("fd:") {
         return Err(refused("it names a Git helper or a local file"));
     }
     if let Some(rest) = lower
@@ -36,14 +36,43 @@ pub(crate) fn check_source(source: &str) -> Result<&str> {
         .or_else(|| lower.strip_prefix("ssh://"))
     {
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let tail = &rest[authority.len()..];
+        if tail.contains("::") {
+            return Err(refused("it names a Git helper or a local file"));
+        }
         let (user, host) = authority.rsplit_once('@').unwrap_or(("", authority));
-        let host = host.rsplit_once(':').map_or(host, |(host, port)| {
-            if port.bytes().all(|b| b.is_ascii_digit()) {
-                host
+        let host = if let Some(end) = host.find(']').filter(|&i| host.starts_with('[') && i > 1) {
+            let inner = &host[1..end];
+            let literal = &host[..=end];
+            let suffix = &host[end + 1..];
+            let ipv6_ok = inner.contains(':')
+                && inner
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'));
+            if !ipv6_ok {
+                ""
+            } else if suffix.is_empty() {
+                literal
+            } else if let Some(port) = suffix.strip_prefix(':')
+                && !port.is_empty()
+                && port.bytes().all(|b| b.is_ascii_digit())
+            {
+                literal
             } else {
                 ""
             }
-        });
+        } else if host.starts_with('[') || host.contains(']') {
+            ""
+        } else {
+            host.rsplit_once(':').map_or(host, |(h, port)| {
+                if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && !h.contains(':')
+                {
+                    h
+                } else {
+                    ""
+                }
+            })
+        };
         if user.contains(':') {
             return Err(refused("it holds a password"));
         }
@@ -51,6 +80,9 @@ pub(crate) fn check_source(source: &str) -> Result<&str> {
             return Err(refused("it has no host or no path"));
         }
         return Ok(text);
+    }
+    if lower.contains("::") {
+        return Err(refused("it names a Git helper or a local file"));
     }
     if lower.contains("://") {
         return Err(refused("only https, ssh and user@host:path are allowed"));
@@ -117,6 +149,9 @@ mod tests {
             "ssh://git@host.example:2222/a/b.git",
             "git@github.com:a/b.git",
             "https://user@host.example/a/b",
+            "https://[::1]/a/b",
+            "https://[::1]:8443/a/b",
+            "ssh://git@[2001:db8::1]/a/b.git",
         ] {
             assert!(check_source(ok).is_ok(), "{ok}");
         }
@@ -144,6 +179,13 @@ mod tests {
             "https://host/a b",
             "a@b:-x",
             "https://-host/a",
+            "https://host:/a/b",
+            "ssh://git@host:/a/b",
+            "https://[::1]:/a/b",
+            "https://[::1]:abc/a/b",
+            "https://[]/a/b",
+            "https://[::1/a/b",
+            "https://host/ext::sh",
         ] {
             assert!(check_source(bad).is_err(), "{bad:?}");
         }

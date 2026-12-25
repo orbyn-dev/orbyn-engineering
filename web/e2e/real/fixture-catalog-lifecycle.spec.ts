@@ -1,9 +1,26 @@
 //! Controlled ACP catalog ownership; never invokes an installed provider.
-import { expect, test } from "@playwright/test";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { expect, test as base } from "@playwright/test";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { startService } from "./service";
+
+const test = base.extend<{ control: string }>({
+  control: async ({ page }, provide, info) => {
+    await page.goto("about:blank");
+    const control = mkdtempSync(join(tmpdir(), "orbyn-catalog-"));
+    try {
+      await provide(control);
+    } finally {
+      const events = join(control, "events.jsonl");
+      try {
+        if (existsSync(events)) await info.attach("controlled-catalog-events", { path: events, contentType: "application/jsonl" });
+      } finally {
+        rmSync(control, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      }
+    }
+  },
+});
 
 /** The same .cjs entrypoint, through launchers Core can resolve on either platform. */
 function controlledProvider(control: string, source: string) {
@@ -28,11 +45,9 @@ function restorePath(original: string | undefined) {
   else process.env.PATH = original;
 }
 
-test("stopping a fixture terminates its pending controlled ACP catalog writer", async ({ page }, info) => {
-  const control = mkdtempSync(join(tmpdir(), "orbyn-catalog-owner-"));
+test("stopping a fixture terminates its pending controlled ACP catalog writer", async ({ control }) => {
   const events = join(control, "events.jsonl");
   writeFileSync(events, "");
-  await page.goto("about:blank");
   controlledProvider(control, `const fs=require('node:fs'),path=require('node:path');
 const log=${JSON.stringify(events)};
 const home=process.env.HOME;
@@ -78,16 +93,16 @@ setInterval(()=>{fs.mkdirSync(path.join(home,'.config','controlled-catalog'),{re
     expect(records().filter((row) => row.kind === "write" && row.time > stopped)).toEqual([]);
     expect(existsSync(writer.home)).toBe(false);
   } finally {
-    if (!stopAttempted) await service.stop();
-    abort.abort();
-    await pending;
-    await info.attach("controlled-catalog-events", {path:events,contentType:"application/jsonl"});
+    try {
+      if (!stopAttempted) await service.stop();
+    } finally {
+      abort.abort();
+      await pending;
+    }
   }
 });
 
-test("ordinary fixtures exclude ambient known providers without launching them", async ({ page }, info) => {
-  await page.goto("about:blank");
-  const control = mkdtempSync(join(tmpdir(), "orbyn-catalog-exclude-"));
+test("ordinary fixtures exclude ambient known providers without launching them", async ({ control }, info) => {
   const marker = join(control, "unexpected-provider-launch");
   controlledProvider(control, `require('node:fs').writeFileSync(${JSON.stringify(marker)},'launched');\n`);
   const original = process.env.PATH;

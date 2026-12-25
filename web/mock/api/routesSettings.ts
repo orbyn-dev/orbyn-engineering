@@ -7,7 +7,8 @@ import type { TextGeneratorEngine } from "../../src/generated/TextGeneratorEngin
 import type { TextGenerators } from "../../src/generated/TextGenerators.ts";
 import * as fixtures from "../fixtures.ts";
 import { acpRegistry, historyScan } from "../history.ts";
-import { cleanupPreview, cleanupSummary, diagnostics, onlyKinds } from "../maintenance.ts";
+import { cleanupPreview, cleanupSummary, diagnostics, onlyKinds, storageHygieneReply } from "../maintenance.ts";
+import { handleForgeIdentitySettings, handleProjectForgeIdentity } from "./forge/identities.ts";
 import type { MockContext } from "./state.ts";
 import { err, resolveTextModel, TEXT_GENERATOR_SAMPLES, type MockResponse } from "./types.ts";
 import {
@@ -205,7 +206,8 @@ export function handleSettingsRoutes(
         }
         break;
       case "GET /api/preferences": {
-        const projectId = query.get("project_id");
+        const rawProjectId = query.get("project_id");
+        const projectId = rawProjectId ? (ctx.projects.find((entry) => entry.id === rawProjectId || entry.name === rawProjectId)?.id ?? rawProjectId) : null;
         const scope: ProjectScopesQuery = projectId ? { selection: { kind: "checkout", group_key: groupKeyOf(ctx, projectId), project_id: projectId } } : {};
         if (scopedPreferences(ctx, scope, []).catalog.selection.kind === "unavailable") return err(404, "not_found", "Project not found.");
         const rows = preferenceViews(ctx, scope);
@@ -248,6 +250,9 @@ export function handleSettingsRoutes(
         return { status: 200, body: { engines } satisfies TextGenerators };
       }
       case "PUT /api/projects": {
+        if (seg[3] === "forge-identity" && seg.length === 4) {
+          return handleProjectForgeIdentity(ctx, "PUT", seg[2] ?? "", query.get("repo_id"), data);
+        }
         if (seg[3] !== "preferences") break;
         const projectId = seg[2] ?? "";
         if (!ctx.projects.some((project) => project.id === projectId)) return err(404, "not_found", "Project not found.");
@@ -404,8 +409,10 @@ export function handleSettingsRoutes(
         break;
       }
       case "GET /api/diagnostics":
+        if (seg[2] === "storage-hygiene" && seg.length === 3) return storageHygieneReply(query.get("retention_days") ?? "30", true);
         return { status: 200, body: seg[2] === "trace" ? ctx.recentRequests : { ...diagnostics(Date.now()), ...ctx.diagnosticsPatch } };
       case "POST /api/diagnostics":
+        if (seg[2] === "storage-hygiene" && seg[3] === "prune" && seg.length === 4) return storageHygieneReply(data.retention_days ?? 0, Boolean(data.dry_run));
         return seg[2] === "otlp" ? { status: 200, body: { ok: true, status: 200, message: null } } : { status: 204 };
       // No desktop app is attached to this service.
       case "GET /api/shell":
@@ -426,11 +433,14 @@ export function handleSettingsRoutes(
           const kept = { ...report, entries };
           return { status: 200, body: query.get("dry_run") === "true" ? kept : { ...kept, dry_run: false } };
         }
-      case "GET /api/settings":
+      case "GET /api/settings": {
+        const forgeReply = handleForgeIdentitySettings(ctx, "GET", seg, data);
+        if (forgeReply) return forgeReply;
         if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg.length === 5) {
           return { status: 200, body: { available: true, keys: [...instanceSecretsFor(ctx, seg[3])].sort() } };
         }
         return { status: 200, body: ctx.settings };
+      }
       // Where a kept attachment came from (docs/snapshots.md): the service answers for a Local image route.
       case "PUT /api/attachments":
         if (seg[3] !== "source") break;
@@ -446,7 +456,9 @@ export function handleSettingsRoutes(
         ctx.savedFiles.set(key, { content, revision, count: (ctx.savedFiles.get(key)?.count ?? 0) + 1 });
         return { status: 200, body: { path, content, revision, size: content.length, binary: false, truncated: false } };
       }
-      case "PUT /api/settings":
+      case "PUT /api/settings": {
+        const forgeReply = handleForgeIdentitySettings(ctx, "PUT", seg, data);
+        if (forgeReply) return forgeReply;
         if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg[5] && seg.length === 6) {
           const secretKey = seg[5];
           if (!VALID_SECRET_KEY.test(secretKey)) return err(400, "invalid_key", "Invalid environment variable name.");
@@ -494,13 +506,17 @@ export function handleSettingsRoutes(
         }
         ctx.settings = data as ServerSettings;
         return { status: 200, body: ctx.settings };
-      case "DELETE /api/settings":
+      }
+      case "DELETE /api/settings": {
+        const forgeReply = handleForgeIdentitySettings(ctx, "DELETE", seg, data);
+        if (forgeReply) return forgeReply;
         if (seg[2] === "provider-instances" && seg[3] && seg[4] === "secrets" && seg[5] && seg.length === 6) {
           const keys = instanceSecretsFor(ctx, seg[3]);
           keys.delete(seg[5]);
           return { status: 200, body: { available: true, keys: [...keys].sort() } };
         }
         break;
+      }
       case "GET /api/workspace":
         return { status: 200, body: workspaceBody(ctx) };
       case "POST /api/workspace":
@@ -527,6 +543,7 @@ export function handleSettingsRoutes(
         }
         break;
       case "DELETE /api/projects": {
+        if (seg[3] === "security-reviews") break;
         const project = ctx.projects.find((entry) => entry.id === seg[2]);
         if (!project) return err(404, "not_found", "Project not found.");
         if (ctx.threads.some((thread) => thread.project_id === project.id && thread.active_run)) {
@@ -560,9 +577,13 @@ export function handleSettingsRoutes(
       case "POST /api/keybindings":
         if (seg[2] === "reset") return ctx.keybindingsMock.reset(data as unknown as KeybindingReset);
         return ctx.keybindingsMock.save(data as unknown as KeybindingRule);
-      // No engine host is reported: the real client reads a 404 as "nothing reported".
       case "GET /api/engine-host":
-        return err(404, "not_found", "Not found.");
+        return { status: 200, body: ctx.engineHostMock.list() };
+      case "POST /api/engine-host":
+        if (seg[2] && (seg[3] === "stop" || seg[3] === "restart") && !seg[4]) {
+          return ctx.engineHostMock.control(seg[2], seg[3]);
+        }
+        break;
       case "GET /api/info":
         return { status: 200, body: { ...fixtures.info, ...(ctx.scenario.startsWith("platform-") ? { platform: ctx.scenario.slice("platform-".length) } : {}), ...ctx.infoPatch, remote: ctx.scenario === "remote", ...(ctx.scenario === "crew" || ctx.scenario.startsWith("crew-") ? { crew_preview: true } : {}) } };
       case "POST /auth/session":

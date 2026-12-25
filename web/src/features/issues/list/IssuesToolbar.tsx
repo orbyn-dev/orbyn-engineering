@@ -23,10 +23,8 @@ export interface ToolbarProps {
   labels: { name: string; count: number }[];
   shown: number | null;
   phone: boolean;
-  loading: boolean;
 }
 
-const badge = (tracker: TrackerKind | null) => (tracker === null ? "All" : TRACKER_BADGES[tracker]);
 const countText = (value: number | undefined) => (value === undefined ? "–" : String(value));
 
 function TrackerGroup({ query, trackers, onPick, dismiss }: { query: IssueQuery; trackers: TrackerRow[]; onPick(tracker: TrackerKind | null): void; dismiss?(): void }) {
@@ -41,16 +39,16 @@ function TrackerGroup({ query, trackers, onPick, dismiss }: { query: IssueQuery;
       {trackers.map((row) => (
         <div key={row.tracker} className="iss-pick-row">
           <button type="button" className="iss-pick" aria-pressed={query.tracker === row.tracker} onClick={() => { onPick(row.tracker); dismiss?.(); }}>
-            <span className="iss-badge" aria-hidden>{badge(row.tracker)}</span>
+            <span className="iss-badge" aria-hidden>{TRACKER_BADGES[row.tracker]}</span>
             <span className="iss-pick-name"><b>{TRACKER_NAMES[row.tracker]}</b><span>{row.connected ? `${row.scope ?? ""}${row.scope ? " · " : ""}Connected` : "Not connected"}</span></span>
             {query.tracker === row.tracker ? <Check size={14} aria-hidden /> : null}
           </button>
           {row.connected ? null : (
-            <Button small onClick={() => { navigate({ name: "settings", section: "source-control" }); dismiss?.(); }}>Connect</Button>
+            <Button small onClick={() => { navigate({ name: "settings", section: "source-control", tab: "forges" }); dismiss?.(); }}>Connect</Button>
           )}
         </div>
       ))}
-      <button type="button" className="iss-pop-foot" onClick={() => navigate({ name: "settings", section: "source-control" })}>Manage trackers in Settings</button>
+      <button type="button" className="iss-pop-foot" onClick={() => navigate({ name: "settings", section: "source-control", tab: "forges" })}>Manage trackers in Settings</button>
     </div>
   );
 }
@@ -134,19 +132,19 @@ export function IssuesToolbar(props: ToolbarProps) {
       <div className="iss-tabs" role="group" aria-label="State">
         {STATES.map(([id, word]) => (
           <button key={id} type="button" aria-pressed={query.state === id} onClick={() => onQuery({ ...query, state: id })}>
-            {id === "all" ? word : `${word} · ${countText(counts?.[id])}`}
+            {id === "all" ? word : <>{word} <span className="iss-tab-count">{countText(counts?.[id])}</span></>}
           </button>
         ))}
       </div>
       <form className="iss-search" role="search" onSubmit={submit}>
         <Search size={14} aria-hidden />
-        <input ref={input} type="search" aria-label="Search issues" placeholder={props.compact ? "Filter issues" : "Search, or label:bug"} value={text} onChange={(event) => setText(event.target.value)} />
-        {phone ? null : <kbd aria-hidden>/</kbd>}
+        <input ref={input} type="search" aria-label="Search issues" placeholder={props.compact ? "Filter…" : "Search, or label:bug"} value={text} onChange={(event) => setText(event.target.value)} />
+        {phone || props.compact ? null : <kbd aria-hidden>/</kbd>}
       </form>
       <div className="iss-ctls">
         {phone ? <span className="iss-quiet">{trackerLabel}</span> : (
           <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "tracker"} aria-label={`Tracker: ${trackerLabel}`} onClick={(event) => toggle("tracker", event.currentTarget)}>
-            {!props.compact && query.tracker ? <span className="iss-badge" aria-hidden>{badge(query.tracker)}</span> : null}{trackerLabel}<ChevronDown size={12} aria-hidden />
+            {!props.compact && query.tracker ? <span className="iss-badge" aria-hidden>{TRACKER_BADGES[query.tracker]}</span> : null}{trackerLabel}<ChevronDown size={12} aria-hidden />
           </button>
         )}
         <button type="button" className="iss-ctl" aria-haspopup="dialog" aria-expanded={menu?.kind === "filters"} onClick={(event) => toggle("filters", event.currentTarget)}>
@@ -205,7 +203,7 @@ export function IssuesToolbar(props: ToolbarProps) {
         </div>
       ) : null}
       {menu ? (
-        <ToolbarPopover anchor={menu.anchor} label={menu.kind === "tracker" ? "Tracker" : menu.kind === "views" ? "Views" : "Filters"} layout={sheet ? "sheet" : "popover"} width={menu.kind === "tracker" ? 320 : menu.kind === "views" ? 320 : 280} onClose={() => setMenu(null)}>
+        <ToolbarPopover anchor={menu.anchor} align={menu.kind === "tracker" ? "start" : "end"} label={menu.kind === "tracker" ? "Tracker" : menu.kind === "views" ? "Views" : "Filters"} layout={sheet ? "sheet" : "popover"} width={menu.kind === "tracker" ? 320 : menu.kind === "views" ? 320 : 280} onClose={() => setMenu(null)}>
           {(dismiss) =>
             menu.kind === "tracker" ? (
               <TrackerGroup query={query} trackers={trackers} onPick={(tracker) => onQuery({ ...query, tracker })} dismiss={dismiss} />

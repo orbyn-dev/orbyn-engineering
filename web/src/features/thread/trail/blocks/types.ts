@@ -20,7 +20,8 @@ export interface BlockContext {
   stopped: ReactNode;
   /** Projected nested subagent activity matching this call, when present. */
   subagent?: SubagentActivity;
-  revealFile: ReturnType<typeof useUi.getState>["revealFile"];
+  revealFile(path: string, line: number | null, from: { threadId: string; cwd: string }, repoId?: string, endLine?: number | null): void;
+  peekFile?(path: string, line: number | null, endLine?: number | null, repoId?: string): void;
   revealDiff: ReturnType<typeof useUi.getState>["revealDiff"];
   showInBrowser: ReturnType<typeof useUi.getState>["showInBrowser"];
   /** The footer line: the parts given, then the duration. */

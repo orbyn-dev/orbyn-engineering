@@ -50,9 +50,13 @@ const K_CG_EVENT_RIGHT_MOUSE_DRAGGED: u32 = 7;
 const K_CG_EVENT_KEY_DOWN: u32 = 10;
 const K_CG_EVENT_OTHER_MOUSE_DRAGGED: u32 = 27;
 const K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
+const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
 const K_CG_KEYBOARD_EVENT_AUTOREPEAT: u32 = 8;
 const K_CG_KEYBOARD_EVENT_KEYCODE: u32 = 9;
+const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
 const K_VK_ESCAPE: u16 = 53;
+
+use orbyn_contracts::ORBYN_SYNTHETIC_EVENT_TAG;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
@@ -109,6 +113,14 @@ struct TapContext {
     stopped: Arc<AtomicBool>,
 }
 
+#[inline]
+fn should_reenable_tap(event_type: u32) -> bool {
+    matches!(
+        event_type,
+        K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT | K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT
+    )
+}
+
 unsafe extern "C" fn tap_callback(
     _proxy: CGEventTapProxy,
     event_type: u32,
@@ -124,10 +136,38 @@ unsafe extern "C" fn tap_callback(
         return event;
     }
 
-    if event_type == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT {
+    if should_reenable_tap(event_type) {
         if !ctx.tap_port.is_null() {
-            // SAFETY: re-enables our own tap if macOS disabled it due to transient load.
+            // SAFETY: re-enables our own tap if macOS disabled it due to timeout or user input.
             unsafe { CGEventTapEnable(ctx.tap_port, true) };
+        }
+        return event;
+    }
+
+    if event.is_null() {
+        return event;
+    }
+
+    // Ignore cross-process synthetic events posted by `orbyn-computer`, while advancing the
+    // pointer anchor so human takeover (> 16px) is measured relative to the agent's cursor.
+    // SAFETY: `event` is a valid CGEventRef passed by CoreGraphics.
+    let user_data = unsafe { CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA) };
+    if user_data == ORBYN_SYNTHETIC_EVENT_TAG {
+        match event_type {
+            K_CG_EVENT_MOUSE_MOVED
+            | K_CG_EVENT_LEFT_MOUSE_DRAGGED
+            | K_CG_EVENT_RIGHT_MOUSE_DRAGGED
+            | K_CG_EVENT_OTHER_MOUSE_DRAGGED => {
+                // SAFETY: `event` is a valid pointer CGEventRef passed by CoreGraphics.
+                let point = unsafe { CGEventGetLocation(event) };
+                if let Ok(mut guard) = ctx.state.lock() {
+                    guard.advance_anchor(PointerPos {
+                        x: point.x,
+                        y: point.y,
+                    });
+                }
+            }
+            _ => {}
         }
         return event;
     }
@@ -329,5 +369,18 @@ impl MacInputHook {
         {
             let _ = handle.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reenables_tap_on_both_timeout_and_user_input_disable() {
+        assert!(should_reenable_tap(K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT));
+        assert!(should_reenable_tap(K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT));
+        assert!(!should_reenable_tap(K_CG_EVENT_MOUSE_MOVED));
+        assert!(!should_reenable_tap(K_CG_EVENT_KEY_DOWN));
     }
 }

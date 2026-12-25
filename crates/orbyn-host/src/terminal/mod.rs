@@ -4,6 +4,7 @@
 //! one a plain socket opens; the others are named by the client.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use orbyn_contracts::TerminalInfo;
@@ -11,6 +12,7 @@ use orbyn_contracts::TerminalInfo;
 use crate::blocks::BlockStore;
 use orbyn_util::error::{CoreError, Result};
 
+pub mod browser;
 mod pty;
 mod shell;
 mod spawn;
@@ -26,6 +28,8 @@ use pty::lock;
 use spawn::spawn;
 
 const MAX_TERMINALS: usize = 32;
+const MAX_RETAINED_TERMINALS: usize = 64;
+const MAX_TITLE_CHARS: usize = 80;
 
 /// The terminal a thread's plain socket and a terminal-tier run use.
 pub const MAIN_TERMINAL: &str = "main";
@@ -33,6 +37,7 @@ pub const MAIN_TERMINAL: &str = "main";
 struct Entry {
     info: TerminalInfo,
     session: Arc<PtySession>,
+    seq: u64,
 }
 
 type Key = (String, String);
@@ -43,6 +48,7 @@ pub struct TerminalManager {
     /// The command-block store shared by every terminal; `None` in tests that
     /// only exercise PTY output.
     blocks: Option<Arc<BlockStore>>,
+    next_seq: AtomicU64,
 }
 
 /// What a new terminal is called and where it sits.
@@ -73,11 +79,21 @@ impl TerminalManager {
         Self {
             sessions: Mutex::new(HashMap::new()),
             blocks: Some(blocks),
+            next_seq: AtomicU64::new(0),
         }
     }
 
     /// Returns the thread's live main terminal, or starts one from `spec`.
     pub fn open(&self, thread_id: &str, spec: PtySpec) -> Result<Arc<PtySession>> {
+        self.open_main(thread_id, spec, false)
+    }
+
+    pub fn open_main(
+        &self,
+        thread_id: &str,
+        spec: PtySpec,
+        browser: bool,
+    ) -> Result<Arc<PtySession>> {
         let mut sessions = lock(&self.sessions);
         if let Some(existing) = sessions
             .get(&key(thread_id, MAIN_TERMINAL))
@@ -94,7 +110,9 @@ impl TerminalManager {
             .as_ref()
             .map(|blocks| blocks.terminal(thread_id, MAIN_TERMINAL));
         let cwd = cwd_of(&spec.cwd);
-        let session = spawn(spec, None, blocks)?;
+        let session = spawn(spec, None, blocks, browser)?;
+        prune_exited(&mut sessions, thread_id, MAIN_TERMINAL);
+        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         insert(
             &mut sessions,
             thread_id,
@@ -102,6 +120,7 @@ impl TerminalManager {
             label,
             cwd,
             session.clone(),
+            seq,
         );
         Ok(session)
     }
@@ -127,21 +146,33 @@ impl TerminalManager {
         spec: PtySpec,
         secrets: Option<RunSecrets>,
     ) -> Result<TerminalInfo> {
+        self.open_named_shell(thread_id, id, label, spec, secrets, false)
+    }
+
+    /// Verifies that opening `id` under `thread_id` will not exceed the active terminal limit.
+    pub fn check_capacity(&self, thread_id: &str, id: &str) -> Result<()> {
+        check_capacity_locked(&lock(&self.sessions), thread_id, id)
+    }
+
+    pub fn open_named_shell(
+        &self,
+        thread_id: &str,
+        id: &str,
+        mut label: TerminalLabel,
+        spec: PtySpec,
+        secrets: Option<RunSecrets>,
+        browser: bool,
+    ) -> Result<TerminalInfo> {
         if secrets.is_some() && spec.engine {
             return Err(CoreError::Invalid(
                 "An environment set attaches to a workflow run, never to an engine.".into(),
             ));
         }
-        let mut sessions = lock(&self.sessions);
-        let open = sessions
-            .keys()
-            .filter(|(owner, _)| owner == thread_id)
-            .count();
-        if open >= MAX_TERMINALS {
-            return Err(CoreError::Invalid(format!(
-                "A thread can hold {MAX_TERMINALS} terminals."
-            )));
+        if let Some(title) = label.title {
+            label.title = Some(validate_title(&title)?);
         }
+        let mut sessions = lock(&self.sessions);
+        check_capacity_locked(&sessions, thread_id, id)?;
         if let Some(entry) = sessions.remove(&key(thread_id, id)) {
             entry.session.kill();
         }
@@ -150,8 +181,10 @@ impl TerminalManager {
             .as_ref()
             .map(|blocks| blocks.terminal(thread_id, id));
         let cwd = cwd_of(&spec.cwd);
-        let session = spawn(spec, secrets, blocks)?;
-        let info = insert(&mut sessions, thread_id, id, label, cwd, session);
+        let session = spawn(spec, secrets, blocks, browser && label.script.is_none())?;
+        prune_exited(&mut sessions, thread_id, id);
+        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
+        let info = insert(&mut sessions, thread_id, id, label, cwd, session, seq);
         Ok(info)
     }
 
@@ -187,11 +220,12 @@ impl TerminalManager {
     }
 
     pub fn rename(&self, thread_id: &str, id: &str, title: &str) -> Result<TerminalInfo> {
+        let title = validate_title(title)?;
         let mut sessions = lock(&self.sessions);
         let entry = sessions
             .get_mut(&key(thread_id, id))
             .ok_or_else(|| CoreError::NotFound("terminal".into()))?;
-        title.clone_into(&mut entry.info.title);
+        entry.info.title = title;
         Ok(current(entry))
     }
 
@@ -234,6 +268,57 @@ impl TerminalManager {
     }
 }
 
+pub fn validate_title(raw: &str) -> Result<String> {
+    if raw.chars().any(char::is_control) {
+        return Err(CoreError::Invalid(
+            "Terminal title cannot contain control characters.".into(),
+        ));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::Invalid("Terminal title cannot be empty.".into()));
+    }
+    let capped: String = trimmed.chars().take(MAX_TITLE_CHARS).collect();
+    Ok(capped.trim_end().to_owned())
+}
+
+fn check_capacity_locked(sessions: &HashMap<Key, Entry>, thread_id: &str, id: &str) -> Result<()> {
+    let open = sessions
+        .iter()
+        .filter(|((owner, existing_id), entry)| {
+            owner == thread_id && existing_id != id && entry.session.is_alive()
+        })
+        .count();
+    if open >= MAX_TERMINALS {
+        return Err(CoreError::Invalid(format!(
+            "This workspace already has {MAX_TERMINALS} active terminals."
+        )));
+    }
+    Ok(())
+}
+
+fn prune_exited(sessions: &mut HashMap<Key, Entry>, thread_id: &str, keep_id: &str) {
+    let total = sessions
+        .keys()
+        .filter(|(owner, existing_id)| owner == thread_id && existing_id != keep_id)
+        .count();
+    let excess = (total + 1).saturating_sub(MAX_RETAINED_TERMINALS);
+    if excess == 0 {
+        return;
+    }
+    let mut exited: Vec<(u64, String)> = sessions
+        .iter()
+        .filter(|((owner, existing_id), entry)| {
+            owner == thread_id && existing_id != keep_id && !entry.session.is_alive()
+        })
+        .map(|((_, existing_id), entry)| (entry.seq, existing_id.clone()))
+        .collect();
+    exited.sort_unstable_by_key(|(seq, _)| *seq);
+    for (_, stale_id) in exited.into_iter().take(excess) {
+        sessions.remove(&key(thread_id, &stale_id));
+    }
+}
+
 pub(super) fn cwd_of(path: &std::path::Path) -> Option<String> {
     let cwd = path.to_string_lossy();
     (!cwd.is_empty()).then(|| cwd.into_owned())
@@ -246,6 +331,7 @@ fn insert(
     label: TerminalLabel,
     cwd: Option<String>,
     session: Arc<PtySession>,
+    seq: u64,
 ) -> TerminalInfo {
     let info = TerminalInfo {
         id: id.to_owned(),
@@ -260,7 +346,7 @@ fn insert(
         created_at: orbyn_util::util::now(),
         cwd,
     };
-    let entry = Entry { info, session };
+    let entry = Entry { info, session, seq };
     let shown = current(&entry);
     sessions.insert(key(thread_id, id), entry);
     shown

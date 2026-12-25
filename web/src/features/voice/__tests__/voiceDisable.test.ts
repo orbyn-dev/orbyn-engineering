@@ -1,0 +1,236 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../../api/client";
+import * as hub from "../../../api/streamHub";
+import { useVoiceStore } from "../state/voiceStore";
+
+function pluginsOverviewPayload(voiceEnabled: boolean) {
+  return {
+    plugins: [],
+    computer_use: { enabled: false, mode: "off" as const, pointer_pause: true, double_esc_abort: true },
+    voice: {
+      enabled: voiceEnabled,
+      engine: "builtin_sherpa" as const,
+      hotkey: "Option+Space",
+      floating_pill: true,
+      tts_replies: false,
+      include_active_window_default: false,
+      mode: "dictation" as const,
+      live_provider: "local_hybrid" as const,
+    },
+  };
+}
+
+describe("useVoiceStore disable lifecycle", () => {
+  beforeEach(() => {
+    useVoiceStore.getState().reset();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    useVoiceStore.getState().reset();
+    vi.restoreAllMocks();
+  });
+
+  it("resets active voice UI state and closes active stream when bootstrap reports voiceEnabled: false, then re-opens on re-enable", async () => {
+    hub.withoutSharedStream();
+    const closeStream1 = vi.fn();
+    const closeStream2 = vi.fn();
+    const subscribeSpy = vi
+      .spyOn(api, "subscribeVoiceStream")
+      .mockReturnValueOnce(closeStream1)
+      .mockReturnValueOnce(closeStream2);
+    const overviewSpy = vi
+      .spyOn(api, "pluginsOverview")
+      .mockResolvedValueOnce(pluginsOverviewPayload(false))
+      .mockResolvedValueOnce(pluginsOverviewPayload(true));
+    vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: true,
+      engine: "builtin_sherpa",
+      model_installed: true,
+      listening: false,
+    });
+
+    const stopMount = useVoiceStore.getState().subscribeStream();
+    expect(subscribeSpy).toHaveBeenCalledTimes(1);
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      modelReady: true,
+      phase: "listening",
+      paused: true,
+      pillOpen: true,
+      vadActive: true,
+      partialText: "live capture",
+      finalText: "previous text",
+      activeSessionId: "vs-live-disable",
+      routedByServerSessionId: "vs-live-disable",
+    });
+
+    await useVoiceStore.getState().bootstrap();
+
+    expect(closeStream1).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState()).toMatchObject({
+      voiceEnabled: false,
+      phase: "idle",
+      paused: false,
+      pillOpen: false,
+      vadActive: false,
+      partialText: "",
+      finalText: "",
+      activeSessionId: null,
+      routedByServerSessionId: null,
+    });
+
+    await useVoiceStore.getState().bootstrap();
+    expect(overviewSpy).toHaveBeenCalledTimes(2);
+    expect(useVoiceStore.getState().voiceEnabled).toBe(true);
+    expect(subscribeSpy).toHaveBeenCalledTimes(2);
+
+    stopMount();
+    expect(closeStream2).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not enter thinking or deliver transcript when stopListening races with bootstrap(voiceEnabled: false)", async () => {
+    let resolveStop!: (value: {
+      stopped: boolean;
+      session_id: string | null;
+      last_transcript: string | null;
+    }) => void;
+    vi.spyOn(api, "voiceStop").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveStop = resolve;
+        }),
+    );
+    const startRunSpy = vi.spyOn(api, "startRun");
+    vi.spyOn(api, "pluginsOverview").mockResolvedValue(pluginsOverviewPayload(false));
+    vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: false,
+      engine: "builtin_sherpa",
+      model_installed: true,
+      listening: false,
+    });
+
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      modelReady: true,
+      phase: "listening",
+      pillOpen: true,
+      vadActive: true,
+      activeSessionId: "vs-race-disable",
+      activeThreadId: "t-race-disable",
+      finalText: "Do not send after disable",
+    });
+
+    const stopPromise = useVoiceStore.getState().stopListening({ send: true });
+    await useVoiceStore.getState().bootstrap();
+
+    resolveStop({
+      stopped: true,
+      session_id: "vs-race-disable",
+      last_transcript: "Do not send after disable",
+    });
+    const ok = await stopPromise;
+
+    expect(ok).toBe(false);
+    expect(startRunSpy).not.toHaveBeenCalled();
+    expect(useVoiceStore.getState()).toMatchObject({
+      voiceEnabled: false,
+      phase: "idle",
+      paused: false,
+      pillOpen: false,
+      vadActive: false,
+      finalText: "",
+      activeSessionId: null,
+    });
+  });
+
+  it("preserves active voice session when bootstrap config fetch fails transiently while status succeeds", async () => {
+    vi.spyOn(api, "pluginsOverview").mockRejectedValue(new Error("transient 503"));
+    vi.spyOn(api, "voiceConfig").mockRejectedValue(new Error("transient 503"));
+    vi.spyOn(api, "computerConfig").mockRejectedValue(new Error("transient 503"));
+    vi.spyOn(api, "voiceStatus").mockResolvedValue({
+      ready: true,
+      engine: "builtin_sherpa",
+      model_installed: true,
+      listening: true,
+    });
+
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      modelReady: true,
+      phase: "listening",
+      pillOpen: true,
+      vadActive: true,
+      activeSessionId: "vs-keep-alive",
+    });
+
+    await useVoiceStore.getState().bootstrap();
+
+    expect(useVoiceStore.getState()).toMatchObject({
+      voiceEnabled: true,
+      phase: "listening",
+      pillOpen: true,
+      vadActive: true,
+      activeSessionId: "vs-keep-alive",
+    });
+  });
+
+  it("closePill and dismissTray do not clobber a new session started while stopListening is in flight", async () => {
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    let resolveStop!: (v: { stopped: boolean; session_id: string | null; last_transcript: string | null }) => void;
+    vi.spyOn(api, "voiceStop").mockImplementation(
+      () => new Promise((resolve) => { resolveStop = resolve; }),
+    );
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-new", listening: true, engine: "builtin_sherpa", ready: true, error: null,
+    });
+    useVoiceStore.setState({
+      voiceEnabled: true,
+      modelReady: true,
+      pillOpen: true,
+      phase: "listening",
+      activeSessionId: "vs-old",
+    });
+
+    const closing = useVoiceStore.getState().closePill();
+    const starting = useVoiceStore.getState().startListening("t-new");
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "listening", pillOpen: true });
+
+    resolveStop({ stopped: true, session_id: "vs-old", last_transcript: null });
+    await Promise.all([closing, starting]);
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "listening", activeSessionId: "vs-new", pillOpen: true });
+
+    vi.spyOn(api, "voiceStop").mockImplementation(
+      () => new Promise((resolve) => { resolveStop = resolve; }),
+    );
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-new-2", listening: true, engine: "builtin_sherpa", ready: true, error: null,
+    });
+    const dismissing = useVoiceStore.getState().dismissTray();
+    const starting2 = useVoiceStore.getState().startListening("t-new-2");
+    resolveStop({ stopped: true, session_id: "vs-new", last_transcript: null });
+    await Promise.all([dismissing, starting2]);
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "listening", activeSessionId: "vs-new-2" });
+
+    // Racing closePill/dismissTray when an inFlightStopPromise is already pending.
+    vi.spyOn(api, "voiceStop").mockImplementation(
+      () => new Promise((resolve) => { resolveStop = resolve; }),
+    );
+    vi.spyOn(api, "voiceStart").mockResolvedValue({
+      session_id: "vs-new-3", listening: true, engine: "builtin_sherpa", ready: true, error: null,
+    });
+    const inFlightStop = useVoiceStore.getState().stopListening({ send: false, cancel: true });
+    const joinedClose = useVoiceStore.getState().closePill();
+    const starting3 = useVoiceStore.getState().startListening("t-new-3");
+    resolveStop({ stopped: true, session_id: "vs-new-2", last_transcript: null });
+    await Promise.all([inFlightStop, joinedClose, starting3]);
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "listening", activeSessionId: "vs-new-3", pillOpen: true });
+
+    // Uncontested dismissTray and closePill reset state cleanly to idle / closed.
+    vi.spyOn(api, "voiceStop").mockResolvedValue({ stopped: true, session_id: "vs-new-3", last_transcript: null });
+    await useVoiceStore.getState().dismissTray();
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "idle", activeSessionId: null, pillOpen: true });
+    await useVoiceStore.getState().closePill();
+    expect(useVoiceStore.getState()).toMatchObject({ phase: "idle", activeSessionId: null, pillOpen: false });
+  });
+});

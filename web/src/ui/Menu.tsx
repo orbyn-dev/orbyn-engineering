@@ -17,6 +17,8 @@ export interface MenuItem {
   heading?: string;
   /** Shown right-aligned, such as the key that runs the same command. */
   shortcut?: string;
+  /** Muted summary of the active setting shown before a submenu chevron. */
+  value?: string;
   /** A checkable item: choosing it toggles at once and the menu stays open. */
   keepOpen?: boolean;
   /** A checkable option that closes the menu once chosen: announced as a checkbox, with a plain check on the right when on. */
@@ -75,7 +77,8 @@ function MenuList({
   onBack?(): void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState<{ item: MenuItem; x: number; y: number } | null>(null);
+  const [open, setOpen] = useState<{ label: string; x: number; y: number } | null>(null);
+  const activeItem = open ? items.find((entry) => entry.label === open.label && entry.children) : undefined;
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(hoverTimer.current), []);
   useEffect(() => {
@@ -102,11 +105,11 @@ function MenuList({
   const openSubmenu = (item: MenuItem, button: HTMLElement) => {
     const rect = button.getBoundingClientRect();
     const fits = rect.right + 200 < window.innerWidth;
-    setOpen({ item, x: fits ? rect.right + 4 : rect.left - 204, y: rect.top - 4 });
+    setOpen({ label: item.label, x: fits ? rect.right + 4 : rect.left - 204, y: rect.top - 4 });
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (open) return;
+    if (activeItem) return;
     const buttons = [...(ref.current?.querySelectorAll<HTMLElement>(":scope > button:not(:disabled)") ?? [])];
     const at = buttons.indexOf(document.activeElement as HTMLElement);
     if (event.key === "Escape") {
@@ -160,13 +163,14 @@ function MenuList({
               role={item.keepOpen ? (item.radio ? "menuitemradio" : "menuitemcheckbox") : item.checkbox ? "menuitemcheckbox" : "menuitem"}
               aria-checked={item.keepOpen || item.checkbox ? item.selected === true : undefined}
               data-label={item.label}
-              aria-label={item.content ? item.label : undefined}
+              aria-label={item.content || item.value ? item.label : undefined}
+              aria-description={item.value || undefined}
               data-destructive={item.destructive || undefined}
               aria-haspopup={item.children ? "menu" : undefined}
-              aria-expanded={item.children ? open?.item === item : undefined}
+              aria-expanded={item.children ? activeItem?.label === item.label : undefined}
               disabled={item.disabled}
               aria-disabled={item.disabled || undefined}
-              title={item.title}
+              title={item.title ?? (item.value ? `${item.label}: ${item.value}` : undefined)}
               aria-current={item.keepOpen || item.checkbox ? undefined : item.selected || undefined}
               data-checked={item.keepOpen && item.selected ? "" : undefined}
               data-option-on={item.checkbox && item.selected ? "" : undefined}
@@ -194,6 +198,7 @@ function MenuList({
               ) : null}
               {item.icon}
               {item.content ?? <span>{item.label}</span>}
+              {item.value ? <span className="menu-value">{item.value}</span> : null}
               {item.shortcut ? <kbd className="menu-shortcut">{item.shortcut}</kbd> : null}
               {(item.keepOpen || item.checkbox) && item.selected && !item.leadCheck ? <Check size={14} className="menu-check" aria-hidden /> : null}
               {item.children ? <ChevronRight size={14} className="menu-chev" aria-hidden /> : null}
@@ -202,18 +207,18 @@ function MenuList({
         ))}
         {footer ? <div className="menu-heading" role="presentation">{footer}</div> : null}
       </div>
-      {open?.item.children ? (
+      {open && activeItem?.children ? (
         <MenuList
           x={open.x}
           y={open.y}
           origin="top left"
-          label={open.item.label}
-          items={open.item.children}
+          label={activeItem.label}
+          items={activeItem.children}
           submenu
           closing={closing}
           onClose={onClose}
           onBack={() => {
-            const label = open.item.label;
+            const label = activeItem.label;
             setOpen(null);
             ref.current?.querySelector<HTMLElement>(`[data-label="${CSS.escape(label)}"]`)?.focus();
           }}

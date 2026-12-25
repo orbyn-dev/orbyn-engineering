@@ -3,12 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use orbyn_contracts::{
-    ConfigEdit, ConfigMcpAction, ConfigMcpEdit, ConfigMcpTransport, ProviderConfigPreviewRequest,
-    ProviderConfigView,
-};
+use orbyn_contracts::{ConfigEdit, ConfigMcpAction, ConfigMcpEdit, ConfigMcpTransport};
 
 use super::super::*;
+use super::mcp_edit::{assert_no_secret, codex_view, preview as preview_mcp};
 use crate::testing::TempDir;
 
 const CONFIG: &str = r#"# kept comment
@@ -49,16 +47,6 @@ fn codex_plan(dir: &TempDir, admin: bool, shared: bool, forced_read_only: bool) 
     }
 }
 
-fn codex_view(plan: &ProfilePlan) -> ProviderConfigView {
-    plan.preview(&ProviderConfigPreviewRequest {
-        edits: Vec::new(),
-        mcp_edits: Vec::new(),
-        reset: false,
-    })
-    .unwrap()
-    .config
-}
-
 fn add_docs() -> ConfigMcpEdit {
     ConfigMcpEdit {
         action: ConfigMcpAction::Add,
@@ -68,34 +56,6 @@ fn add_docs() -> ConfigMcpEdit {
         command: Some("secret-command".into()),
         args: Some(vec!["secret-arg".into()]),
         url: None,
-    }
-}
-
-fn preview_mcp(plan: &ProfilePlan, mcp_edits: Vec<ConfigMcpEdit>) -> Result<ProviderConfigPreview> {
-    plan.preview(&ProviderConfigPreviewRequest {
-        edits: Vec::new(),
-        mcp_edits,
-        reset: false,
-    })
-}
-
-fn assert_no_secret(value: &impl serde::Serialize) {
-    let text = serde_json::to_string(value).unwrap();
-    for secret in [
-        "npx",
-        "secret-mcp-arg",
-        "@modelcontextprotocol",
-        "secret-mcp-env",
-        "API_KEY",
-        "secret-url.example",
-        "Bearer",
-        "secret-header",
-        "secret-command",
-        "secret-arg",
-        "command =",
-        "args =",
-    ] {
-        assert!(!text.contains(secret), "leaked {secret:?}: {text}");
     }
 }
 

@@ -14,7 +14,7 @@ export interface ToolTrace {
 
 const READ = /^(read|view|cat|open|image_view|notebookread)/i;
 const EDIT = /^(edit|multiedit|write|notebookedit|apply_patch|file_change)/i;
-const CODE_SEARCH = /^(grep|glob|ls|find|search_files)/i;
+const CODE_SEARCH = /^(grep|glob|ls|find|search_files|search$)/i;
 const WEB = /^(web_?search|web_?fetch)/i;
 const BROWSER = /(^|[._])(browser|preview)/i;
 const COMMAND = /^(command|bash|shell|exec|powershell)/i;
@@ -170,8 +170,9 @@ export function summarizeWork(items: readonly (ToolItem | ReasoningItem)[]): Wor
       failed: false,
     };
   }
-  const groups = new Map<ToolAction, { calls: number; weight: number; order: number }>();
+  const groups = new Map<ToolAction, { calls: number; weight: number; succeededCalls: number; failedCalls: number; order: number }>();
   const reads: ToolItem[] = [];
+  const failedCommands: ToolItem[] = [];
   let failed = 0;
   let succeeded = 0;
   let unknown = 0;
@@ -180,6 +181,7 @@ export function summarizeWork(items: readonly (ToolItem | ReasoningItem)[]): Wor
     const outcome = callOutcome(tool);
     if (outcome === "failed") {
       failed += 1;
+      if (COMMAND.test(tool.name) && tool.exitCode !== null && tool.exitCode !== 0) failedCommands.push(tool);
       continue;
     }
     if (outcome === "unknown") {
@@ -197,21 +199,48 @@ export function summarizeWork(items: readonly (ToolItem | ReasoningItem)[]): Wor
     if (group) {
       group.calls += 1;
       group.weight += weight;
+      group.succeededCalls += 1;
     } else {
-      groups.set(action, { calls: 1, weight, order: groups.size });
+      groups.set(action, { calls: 1, weight, succeededCalls: 1, failedCalls: 0, order: groups.size });
+    }
+  }
+  // A command that exited non-zero still ran, so count it with the run's commands when other work
+  // succeeded (matching expanded `Ran N commands · F failed` and the total tool-call footer).
+  if (succeeded > 0 && failedCommands.length > 0) {
+    const existing = groups.get("command");
+    if (existing) {
+      existing.calls += failedCommands.length;
+      existing.weight += failedCommands.length;
+      existing.failedCalls += failedCommands.length;
+    } else {
+      groups.set("command", {
+        calls: failedCommands.length,
+        weight: failedCommands.length,
+        succeededCalls: 0,
+        failedCalls: failedCommands.length,
+        order: groups.size,
+      });
     }
   }
   const picked = [...groups]
     .sort(([a, x], [b, y]) => PRIORITY[a] - PRIORITY[b] || x.order - y.order)
     .slice(0, 2)
     .sort(([, x], [, y]) => x.order - y.order);
-  const labels = picked.map(([action, group]) => actionSentence(action, group.weight, reads));
-  const rest = succeeded - picked.reduce((sum, [, group]) => sum + group.calls, 0);
+  const labels = picked.map(([action, group]) => {
+    const base = actionSentence(action, group.weight, reads);
+    return group.failedCalls > 0 ? `${base} (${group.failedCalls} failed)` : base;
+  });
+  const rest = succeeded - picked.reduce((sum, [, group]) => sum + group.succeededCalls, 0);
   if (rest > 0) labels.push(`Performed ${rest} other ${pluralWord(rest, "action", "actions")}`);
   const sentence = labels.map((label, at) => (at === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1)));
   const work =
     sentence.length < 3 ? sentence.join(" and ") : `${sentence.slice(0, -1).join(", ")}, and ${sentence.at(-1)}`;
-  const summary = [work, failed ? `${failed} tool ${pluralWord(failed, "call", "calls")} failed` : "",
+  const inlineFailed = picked.reduce((sum, [, group]) => sum + group.failedCalls, 0);
+  const remainingFailed = failed - inlineFailed;
+  const failedText = remainingFailed
+    ? `${remainingFailed} ${inlineFailed > 0 ? "other " : ""}tool ${pluralWord(remainingFailed, "call", "calls")} failed`
+    : "";
+  const summary = [work, failedText,
     pending ? `${pending} tool ${pluralWord(pending, "call", "calls")} with no result reported` : "",
     unknown ? `${unknown} tool ${pluralWord(unknown, "call", "calls")} with outcome unknown` : ""].filter(Boolean).join("; ");
   return {

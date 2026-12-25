@@ -12,7 +12,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { ModelPickerTrigger } from "../../thread";
 import { useEngineModels, useModelStore } from "../../../product/state/modelStore";
 import { PreferenceGroups } from "../rows/PreferenceRows";
-import { PreferenceInheritance } from "../rows/PreferenceInheritance";
+import { hasActiveInheritance, PreferenceInheritance } from "../rows/PreferenceInheritance";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { LABEL_TEXT } from "../providers/providerLabels";
 import { ModelResetReview } from "./ModelResetReview";
@@ -92,31 +92,35 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
     : !selected.model ? "Automatic" : !listedModel ? selected.model : undefined;
   const inheritance = (row: NonNullable<(typeof rows)[number]>, title: string) => <PreferenceInheritance key={row.key}
     row={{ key: row.key, title }} view={row.members[0]?.view ?? row.environment} global={row.environment} members={row.members}
-    mixed={row.mixed} overrides={all ? row.overrides : []} disabled={blocked}
+    mixed={row.mixed} overrides={all ? row.overrides : []} all={all} disabled={blocked}
     onResetOverrides={(ids) => setReview({ reset: ids })}
     onOpenOverride={(id) => {
       const group = data.catalog.groups.find((entry) => entry.members.some((member) => member.project_id === id));
       if (group) scope?.select({ kind: "checkout", group_key: group.key, project_id: id });
     }} />;
   const hasOwnOverride = (row: NonNullable<(typeof rows)[number]>) =>
-    row.mixed || row.overrides.length > 0 || row.members.some((member) => member.view.source === "project");
+    row.mixed || (all && row.overrides.length > 0) || row.members.some((member) => member.view.source === "project");
   const primaryModelInheritance = !hasOwnOverride(modelRow) && hasOwnOverride(engineRow) ? engineRow : modelRow;
   const primaryTuningInheritance = !hasOwnOverride(effortRow) && hasOwnOverride(optionsRow) ? optionsRow : effortRow;
+  const showModelInheritance = hasActiveInheritance(all, primaryModelInheritance.mixed, all ? primaryModelInheritance.overrides : []);
+  const showTuningInheritance = (Boolean(selected.model) || hasOwnOverride(effortRow) || hasOwnOverride(optionsRow))
+    && hasActiveInheritance(all, primaryTuningInheritance.mixed, all ? primaryTuningInheritance.overrides : []);
   const overrides = [...new Set(rows.flatMap((row) => row?.overrides.map((entry) => entry.project_id) ?? []))];
   const hasOverride = rows.some((row) => row?.members.some((member) => member.view.source === "project"));
+  const showModelActions = showModelInheritance || (!all && hasOverride) || (all && overrides.length > 0);
   const affected = review === "inherit" ? [...new Set(rows.flatMap((row) =>
     row?.members.flatMap(({ project_id, view }) => project_id && view.source === "project" ? [project_id] : []) ?? []))]
     : review?.reset ?? [];
   return <SettingGroup>
     {review && <ModelResetReview result={data} ids={affected} disabled={blocked || !affected.length}
       onCancel={() => setReview(null)} onConfirm={() => { setReview(null); void commit(review); }} />}
-    <SettingRow title="Default model" description={all ? "Default model for new threads. Projects can override it." : "Overrides General"} actions={
-      <div className="setting-inheritance-actions">
-        {inheritance(primaryModelInheritance, "Default model")}
+    <SettingRow title="Default model" description={all ? "Default model for new threads. Projects can override it." : hasOverride ? "Overrides All projects" : "Default for new threads in this project."} actions={
+      showModelActions ? <div className="setting-inheritance-actions">
+        {showModelInheritance ? inheritance(primaryModelInheritance, "Default model") : null}
         {!all && hasOverride ? <NativeButton size="sm" variant="ghost" disabled={blocked} onClick={() => setReview("inherit")}>Inherit</NativeButton> : null}
         {all && overrides.length > 0 ? <NativeButton size="sm" variant="ghost" disabled={blocked}
           onClick={() => setReview({ reset: overrides })}>Reset all</NativeButton> : null}
-      </div>
+      </div> : undefined
     }>
       <fieldset className="preference-control" disabled={blocked} aria-busy={saving || undefined}>
         {representative ? <ModelPickerTrigger engines={engines} selected={{ engine: representative.id, model: selected.model }} disabled={blocked}
@@ -133,7 +137,7 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
     </SettingRow>
     {unmanagedSentence ? <p className="setting-line-desc">{unmanagedSentence}</p> : null}
     <ModelTuning engine={representative?.id ?? null} selected={selected} mixed={tuningMixed} disabled={blocked}
-      inheritance={inheritance(primaryTuningInheritance, "Effort and options")}
+      inheritance={showTuningInheritance ? inheritance(primaryTuningInheritance, "Effort and options") : null}
       onChange={(next) => { void commit(next); }} />
     {error || result.error ? <div className="field-error" role="alert">
       {error ?? result.error?.message}
@@ -167,7 +171,7 @@ function ModelTuning({ engine, selected, mixed, disabled, inheritance, onChange 
   const description = !selected.model ? "Choose a model to set its effort and options."
     : choices.length === 0 ? "This model offers no effort or options." : "Saved with the default model.";
   return <SettingRow title="Effort and options" description={description} actions={
-    <div className="setting-inheritance-actions">{inheritance}</div>
+    inheritance ? <div className="setting-inheritance-actions">{inheritance}</div> : undefined
   }>
     <fieldset className="preference-control" disabled={disabled || choices.length === 0}>
       {choices.map((option) => {

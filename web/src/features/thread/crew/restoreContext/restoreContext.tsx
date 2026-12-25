@@ -132,10 +132,8 @@ function itemsOf(value: unknown): RestoreItem[] {
 
 /** Reads W5's SessionWorker.context_restore (latest selection for the worker's current episode). */
 export function restoreSummaryOf(worker: unknown): RestoreSummary | null {
-  const body = asRecord(worker as never);
-  const raw = body?.context_restore;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const value = asRecord(raw as never);
+  const body = asRecord(worker);
+  const value = asRecord(body?.context_restore);
   if (!value) return null;
   const state = stateOf(value.state);
   const episode = textOf(value.episode, 80);

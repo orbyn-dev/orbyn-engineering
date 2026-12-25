@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it } from "vitest";
 import { createDeviceToolsApiMock, stateFixture } from "../../../../mock/devices";
@@ -7,7 +7,7 @@ import { setDeviceToolsApi } from "../toolsApi";
 import { DeviceToolsDrawer, type ToolTab } from "./DeviceTools";
 import { textStepName } from "./textSteps";
 
-afterEach(() => { setDeviceToolsApi(null); });
+afterEach(() => { cleanup(); setDeviceToolsApi(null); });
 
 const iphone = () => stateFixture("booted");
 const pixel = () => stateFixture("booted", "android");

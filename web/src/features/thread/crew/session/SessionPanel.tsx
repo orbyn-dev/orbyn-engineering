@@ -9,9 +9,8 @@ import { botTabId, useUi } from "../../../../product/state/ui";
 import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { IconButton } from "../../../../ui/controls";
 import { api } from "../../../../api/client";
-import { AWAKE, topics } from "../../../../lib/dataRefresh";
 import { useAsync } from "../../../../lib/useAsync";
-import { onSessionPlanChanged, readSessionPlan } from "../../api";
+import { useSharedSessionPlan } from "../../session-plan/threadSessionStore";
 import { SessionPlanDialog } from "../../session-plan/SessionPlanDialog";
 import { QuestionList } from "../questions/QuestionList";
 import { questionCountSummary, questionOutlineOf } from "../questions/questionOutline";
@@ -45,9 +44,14 @@ import type { SectionKey } from "./sessionTypes";
 import { sessionMonitoringOf, sessionWakeSuppressedOf } from "./sessionTypes";
 import { TaskSection } from "./TaskSection";
 import { todoStateOf } from "../todos/ToDoDock";
-import { sessionStatsOf } from "./progress/sessionProgress";
+import { sessionStatsOf, sessionStatsStateOf } from "./progress/sessionProgress";
 import { SessionStatsGrid } from "./progress/SessionStatsGrid";
-import { useThreadSessionView } from "./useThreadSessionView";
+import { usePendingTaskFocus, useThreadSessionView } from "./useThreadSessionView";
+import {
+  formatOverlapDuration,
+  summarizeSessionParallelism,
+} from "../../../crew";
+import { ChiefWorkLogJumpRow } from "../chiefComms/ChiefWorkLogView";
 import { WorkerSection } from "./WorkerSection";
 import "./sessionPanel.css";
 
@@ -175,6 +179,12 @@ export function SessionPanel({
   const workerRows = useMemo(() => (view ? buildWorkerRows(view.workers, view.shared_tasks, now) : []), [view, now]);
   const taskRows = useMemo(() => (view ? buildTaskRows(view.shared_tasks) : []), [view]);
   const jobRows = useMemo(() => (view ? buildJobRows(view.background_jobs, view.workers, view.shared_tasks) : []), [view]);
+  const parallelSummary = useMemo(
+    () => (view && (view.workers.length > 0 || view.shared_tasks.length > 0)
+      ? summarizeSessionParallelism({ workers: view.workers, tasks: view.shared_tasks, goal, nowMs: now })
+      : null),
+    [view, goal, now],
+  );
   const fold: PanelFold = useMemo(
     () => foldPanelSections(workerRows, taskRows, jobRows, expandedSections),
     [workerRows, taskRows, jobRows, expandedSections],
@@ -207,9 +217,10 @@ export function SessionPanel({
       if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "center" });
     });
   }, []);
+  usePendingTaskFocus(thread.id, view, taskIds, refreshing, refresh, openQuestionTask);
   const contextRecord = view?.context ?? null;
   const sessionStats = sessionStatsOf(view?.stats);
-  const sessionStatsState = sessionStats === null ? "absent" : sessionStats.unknown ? "unknown" : sessionStats.measured_zero ? "measured_zero" : "recorded";
+  const sessionStatsState = sessionStatsStateOf(sessionStats);
   const threadContext = useMemo(() => (contextRecord ? contextEvidenceFromSession(contextRecord) : null), [contextRecord]);
   // Context rows are evidence: never shown for an untrusted, imported, scratch or removed-project thread.
   const contextTrusted = Boolean(view?.environment.trusted) && !thread.imported_at && !thread.scratch && !thread.project_removed;
@@ -236,34 +247,23 @@ export function SessionPanel({
     ),
   );
   const solo = view !== null && !team;
-  const planRead = useAsync(
-    "session-panel-plan:" + thread.id,
-    (signal) => readSessionPlan(thread.id, signal),
-    { enabled: solo, refreshOn: topics(AWAKE, "session-plan:" + thread.id) },
-  );
-  const reloadPlan = planRead.reloadNow;
-  useEffect(() => {
-    if (!solo) return;
-    return onSessionPlanChanged((id) => {
-      if (id === thread.id) void reloadPlan();
-    });
-  }, [solo, thread.id, reloadPlan]);
+  const planRead = useSharedSessionPlan(thread.id, { enabled: solo });
   const diffRead = useAsync(
     "session-panel-diff:" + thread.id,
     (signal) => api.diff(thread.id, signal),
     { enabled: solo },
   );
-  const plan = planRead.status === "ready" ? planRead.data.plan : null;
+  const plan = planRead.status === "ready" ? (planRead.data?.plan ?? null) : null;
   const planSteps = plan?.steps ?? [];
   const changedFiles = useMemo(
     () => (diffRead.status === "ready" ? changedFileRowsOf(diffRead.data) : []),
     [diffRead],
   );
   // All-Unknown session stats are noise; only recorded readings are shown.
-  const showSessionStats = Boolean(view && sessionStats && !sessionStats.unknown);
+  const showSessionStats = sessionStatsState === "recorded" || sessionStatsState === "measured_zero";
   const questionRows = questionOutline.rows.length;
   return (
-    <aside className="crew-session-panel" role="complementary" aria-label="Session panel">
+    <section className="crew-session-panel">
       <div className="crew-sp-bar">
         {!solo || planSteps.length === 0 ? (
           <button
@@ -360,8 +360,92 @@ export function SessionPanel({
             ) : null}
           </>
         ) : null}
+        {view && env ? <ChiefWorkLogJumpRow thread={thread} team={team} /> : null}
         {view && env && team ? (
           <>
+            {parallelSummary ? (
+              <div
+                className="crew-sp-parallel-strip"
+                role="status"
+                aria-label="Parallel run overlap and blocker summary"
+                data-parallel-summary={parallelSummary.mode}
+                data-overlap-source="actual-events"
+              >
+                <div className="crew-sp-parallel-row">
+                  <b>
+                    {parallelSummary.activeExecutingCount > 1
+                      ? `${parallelSummary.activeExecutingCount} executing in parallel`
+                      : parallelSummary.activeExecutingCount === 1
+                        ? "1 executing"
+                        : "0 executing"}
+                  </b>
+                  {parallelSummary.waitingCount > 0 ? (
+                    <span className="crew-sp-pstate" data-parallel-state="waiting">
+                      {parallelSummary.waitingCount} waiting
+                    </span>
+                  ) : null}
+                  {parallelSummary.queuedCount > 0 ? (
+                    <span className="crew-sp-pstate" data-parallel-state="queued">
+                      {parallelSummary.queuedCount} queued
+                    </span>
+                  ) : null}
+                  {(() => {
+                    const overlap = parallelSummary.mode === "interrupted"
+                      ? { state: "failed" as const, ov: "interrupted", label: "Interrupted" }
+                      : parallelSummary.incompleteTiming
+                        ? { state: "unknown" as const, ov: "omitted", label: "Timing omitted" }
+                        : parallelSummary.overlapMs !== null && parallelSummary.overlapMs > 0
+                          ? { state: "executing" as const, ov: "active", label: "Overlap " + formatOverlapDuration(parallelSummary.overlapMs) }
+                          : { state: undefined, ov: "none", label: "No overlap" };
+                    return (
+                      <span className="crew-sp-pstate" data-parallel-state={overlap.state} data-overlap-state={overlap.ov}>
+                        {overlap.label}
+                      </span>
+                    );
+                  })()}
+                </div>
+                {parallelSummary.overlapWindow ? (
+                  <small className="crew-sp-parallel-meta">
+                    Elapsed overlap from actual events (
+                    {parallelSummary.overlapWindow.windowCount > 1
+                      ? `${parallelSummary.overlapWindow.windowCount} windows within `
+                      : null}
+                    {shortClock(parallelSummary.overlapWindow.startIso)}–{shortClock(parallelSummary.overlapWindow.endIso)}
+                    ) · queue time excluded
+                  </small>
+                ) : null}
+                {parallelSummary.dependencyChains.length > 0 ? (
+                  [...parallelSummary.dependencyChains]
+                    .sort((a, b) => Number(b.some((n) => n.state === "waiting")) - Number(a.some((n) => n.state === "waiting")))
+                    .map((chain, chainIdx) => (
+                      <div
+                        key={chain.map((n) => n.id).join("->") + ":" + chainIdx}
+                        className="crew-sp-dep-chain"
+                        data-dependency-chain="true"
+                        aria-label="Dependency chain"
+                      >
+                        {chain.map((node, idx) => (
+                          <span className="crew-sp-dep-step" key={node.id + ":" + idx}>
+                            {idx > 0 ? <span aria-hidden="true">→</span> : null}
+                            <span
+                              className="crew-sp-pstate"
+                              data-parallel-state={node.cycle ? "failed" : node.state}
+                              data-dependency-cycle={node.cycle ? "true" : undefined}
+                            >
+                              {node.title} ({node.stateLabel})
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    ))
+                ) : null}
+                {parallelSummary.activeExecutingCount > 0 ? (
+                  <small className="crew-sp-stop-scope" data-stop-scope="explicit">
+                    Stop all below · open a worker to stop one.
+                  </small>
+                ) : null}
+              </div>
+            ) : null}
             {view.workers.length > 0 ? (
               <SpSection label="Workers" count={String(view.workers.length)}>
                 <WorkerSection rows={fold.workers.rows} onOpenBot={openBot} threadId={thread.id} trusted={contextTrusted} onRefresh={refresh} policy={view.policy ?? null} projectId={thread.project_id} goalActive={goalActive} />
@@ -493,6 +577,6 @@ export function SessionPanel({
         ) : null}
       </div>
       {planOpen ? <SessionPlanDialog key={thread.id} threadId={thread.id} bots={bots} onClose={() => setPlanOpen(false)} /> : null}
-    </aside>
+    </section>
   );
 }

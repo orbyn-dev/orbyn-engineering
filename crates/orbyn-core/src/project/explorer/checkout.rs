@@ -26,7 +26,7 @@ pub(super) fn revision(path: &Path) -> Result<String> {
         format!("{}:{}:{:?}", meta.dev(), meta.ino(), meta.created().ok())
     };
     #[cfg(not(unix))]
-    let identity = format!("{:?}", meta.created()?);
+    let identity = format!("{:?}", meta.created().ok());
     Ok(sha256_hex(
         format!("{}:{identity}", path.display()).as_bytes(),
     ))
@@ -143,7 +143,9 @@ impl CodeCheckout {
         write::refuse_active_sessions(
             &self.core.store,
             &self.core.terminals,
+            &self.target.project.id,
             std::slice::from_ref(&self.target.path),
+            self.managed_owner.as_deref(),
         )
     }
 

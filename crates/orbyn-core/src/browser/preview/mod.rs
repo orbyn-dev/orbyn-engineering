@@ -15,14 +15,21 @@ pub(crate) mod recording;
 mod servers;
 mod tabs;
 pub(crate) mod trace;
+mod worker_privacy;
+pub mod worker_stream;
+#[cfg(test)]
+mod worker_stream_tests;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{PreviewPointer, PreviewTab};
+use orbyn_contracts::{
+    PointerPhase, PreviewPointer, PreviewTab, SessionWorkspaceMode, WorkerPointerEvent,
+    WorkerPreviewFrame,
+};
 use tokio::sync::{broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -47,6 +54,55 @@ const RECORDING_SAFE_FOCUS: &str = r"(() => {
     !el.closest('[contenteditable], [autocomplete=one-time-code]') &&
     ['BUTTON', 'A'].includes(el.tagName));
 })()";
+
+// Single-roundtrip isolated-world surface probe returning live URL, title, scroll offsets,
+// and shadow-DOM / same-origin-iframe-piercing password focus state.
+const WORKER_SURFACE_PROBE: &str = r#"(() => {
+  const deepActive = (doc) => {
+    let el = doc && doc.activeElement;
+    for (let i = 0; i < 8 && el; i++) {
+      if (el.shadowRoot && el.shadowRoot.activeElement) {
+        el = el.shadowRoot.activeElement;
+        continue;
+      }
+      if (el.tagName === 'IFRAME') {
+        try {
+          if (el.contentDocument && el.contentDocument.activeElement) {
+            el = el.contentDocument.activeElement;
+            continue;
+          }
+        } catch {
+          return el;
+        }
+      }
+      break;
+    }
+    return el;
+  };
+  const el = deepActive(document);
+  let passwordFocus = false;
+  if (el) {
+    if (el.tagName === 'INPUT') {
+      const t = (el.getAttribute('type') || '').toLowerCase();
+      const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+      if (t === 'password' || ac.includes('password') || ac === 'one-time-code') {
+        passwordFocus = true;
+      }
+    }
+    if (!passwordFocus && el.closest) {
+      passwordFocus = Boolean(
+        el.closest('[autocomplete="one-time-code"], [autocomplete="current-password"], [autocomplete="new-password"]')
+      );
+    }
+  }
+  return {
+    url: String(location.href || ''),
+    title: String(document.title || ''),
+    scrollX: Number(window.scrollX || 0),
+    scrollY: Number(window.scrollY || 0),
+    passwordFocus,
+  };
+})()"#;
 
 const DEFAULT_SIZE: (u32, u32) = (1280, 800);
 /// A closed tab's profile is removed after the browser using it was stopped, which can
@@ -84,6 +140,10 @@ pub(crate) struct Tab {
     pub(crate) info: Mutex<PreviewTab>,
     pub(crate) session: tokio::sync::Mutex<BrowserSession>,
     frames: broadcast::Sender<Arc<str>>,
+    pub(crate) worker_frames: broadcast::Sender<WorkerPreviewFrame>,
+    pub(crate) worker_frame_sequence: AtomicU64,
+    pub(crate) worker_pointers: broadcast::Sender<WorkerPointerEvent>,
+    pub(crate) worker_pointer_sequence: AtomicU64,
     initial_frame_pending: AtomicBool,
     pointers: broadcast::Sender<PreviewPointer>,
     trace: Mutex<crate::browser::preview_trace::Trace>,
@@ -102,6 +162,19 @@ pub(crate) struct Tab {
     pub(crate) bridge: Mutex<Bridge>,
     /// The tab's own folder for chosen and downloaded files, gone with the tab.
     pub(crate) files: PathBuf,
+    /// Per-viewer adaptive cadence tracker (`None` effective keeps legacy `FRAME_EVERY`).
+    pub(crate) cadence_tracker: Mutex<worker_stream::PreviewCadenceTracker>,
+    /// Monotonically incremented on navigation, reload, resize, zoom, document change, and crash recovery.
+    pub(crate) viewport_epoch: AtomicU64,
+    /// True while a navigation or history step is in flight; causes worker preview capture to fail closed.
+    pub(crate) in_flight_navigation: AtomicBool,
+    /// Optional workspace isolation mode enforced at input boundaries.
+    pub(crate) workspace_mode: Option<SessionWorkspaceMode>,
+    /// Workspace lease identity for worker preview frame metadata.
+    pub(crate) workspace_id: String,
+    pub(crate) workspace_generation: u64,
+    pub(crate) worker_id: String,
+    pub(crate) worker_name: String,
 }
 
 #[derive(Default)]
@@ -131,6 +204,68 @@ impl Tab {
             && let Some(recording) = lock(&self.recording).as_ref()
         {
             recording.mouse(x * info.zoom, y * info.zoom);
+        }
+        if let Some(mode) = self.workspace_mode
+            && let Some(kind) = worker_stream::pointer_kind_for_workspace(mode)
+        {
+            let typed_phase = match phase {
+                "click" => Some(PointerPhase::Click),
+                "move" => Some(PointerPhase::Move),
+                "clear" => Some(PointerPhase::Clear),
+                _ => None,
+            };
+            if let Some(typed_phase) = typed_phase {
+                let seq = self
+                    .worker_pointer_sequence
+                    .fetch_add(1, Ordering::AcqRel)
+                    .saturating_add(1);
+                let zoom = if info.zoom.is_finite() && info.zoom > 0.0 {
+                    info.zoom
+                } else {
+                    1.0
+                };
+                let css_width = (f64::from(info.width) / zoom).round().max(1.0) as u32;
+                let css_height = (f64::from(info.height) / zoom).round().max(1.0) as u32;
+                let event = WorkerPointerEvent {
+                    workspace_id: self.workspace_id.clone(),
+                    generation: self.workspace_generation,
+                    surface_id: info.id.clone(),
+                    viewport_epoch: self.viewport_epoch.load(Ordering::Acquire),
+                    sequence: seq,
+                    captured_at_ms: worker_stream::now_unix_ms(),
+                    x,
+                    y,
+                    width: css_width,
+                    height: css_height,
+                    scale: zoom,
+                    worker_id: self.worker_id.clone(),
+                    worker_name: self.worker_name.clone(),
+                    kind,
+                    phase: typed_phase,
+                    acknowledged: true,
+                    action_label: None,
+                };
+                if typed_phase == PointerPhase::Clear || worker_stream::is_verified_pointer(&event)
+                {
+                    let _ = self.worker_pointers.send(event);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn bump_viewport_epoch(&self) -> u64 {
+        let mut current = self.viewport_epoch.load(Ordering::Acquire);
+        loop {
+            let next = current.saturating_add(1);
+            match self.viewport_epoch.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return next,
+                Err(observed) => current = observed,
+            }
         }
     }
 
@@ -237,6 +372,7 @@ impl Tab {
         let mut info = lock(&self.info);
         if !history.url.is_empty() {
             if info.url != history.url {
+                self.bump_viewport_epoch();
                 lock(&self.trace).emit(
                     &self.pointers,
                     "clear",
@@ -270,6 +406,11 @@ pub struct OpenHow {
     pub profile: Option<String>,
     /// Base directory owned by a Crew role workspace; each tab gets an isolated subdirectory.
     pub workspace_profile: Option<PathBuf>,
+    /// Optional worker workspace isolation mode enforced at input boundaries.
+    pub workspace_mode: Option<SessionWorkspaceMode>,
+    /// Optional worker workspace lease identifier and generation for frame metadata.
+    pub workspace_id: Option<String>,
+    pub workspace_generation: u64,
 }
 
 /// A page action an agent asked for, once its arguments are checked.

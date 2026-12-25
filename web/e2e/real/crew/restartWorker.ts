@@ -9,7 +9,7 @@ interface Daemon {
   api<T>(method: string, path: string, body?: unknown): Promise<T>;
 }
 
-export async function startWorker(daemon: Daemon, project: string, outcome: string) {
+export async function startWorker(daemon: Daemon, project: string, outcome: string, sibling?: string) {
   const workspace = await daemon.api<{
     library?: { snapshot?: boolean };
   }>("GET", "/api/workspace");
@@ -33,12 +33,12 @@ export async function startWorker(daemon: Daemon, project: string, outcome: stri
     engine: "codex",
     title: "Crew lead",
   });
-  const call = {
+  const call = (outcome: string, path: string) => ({
     brief: {
       kind: "implement",
-      outcome: outcome,
+      outcome,
       inputs: [],
-      files: [{ path: "restart.txt", mode: "write" }],
+      files: [{ path, mode: "write" }],
       allowed_effects: ["read_repo", "write_leased"],
       stop_when: ["The file is committed."],
       budget: { turns: 10, minutes: 30 },
@@ -55,9 +55,11 @@ export async function startWorker(daemon: Daemon, project: string, outcome: stri
       ],
       protected_paths: [],
     },
-  };
+  });
+  const calls = [call(outcome, "restart.txt")];
+  if (sibling) calls.push(call(sibling, "sibling.txt"));
   await daemon.api("POST", `/api/threads/${lead.id}/runs`, {
-    prompt: `[mcp-call:crew_start]${JSON.stringify(call)}[/mcp-call]`,
+    prompt: calls.map((item) => `[mcp-call:crew_start]${JSON.stringify(item)}[/mcp-call]`).join("\n"),
   });
   await expect
     .poll(
@@ -95,7 +97,8 @@ export async function startWorker(daemon: Daemon, project: string, outcome: stri
     )
     .toBe("running");
 
-  return { added, taskId, leadId: lead.id };
+  const siblingId = board.columns.flatMap((column) => column.cards).find((one) => one.name === sibling)?.id;
+  return { added, taskId, leadId: lead.id, siblingId };
 }
 
 const pending = (daemon: Daemon, id: string) =>
@@ -145,4 +148,35 @@ export async function expectCancelled(daemon: Daemon, cancelled: Awaited<ReturnT
     { id: leadId },
     { id: workerId, active_run: null, lifecycle: { parent_thread_id: leadId, relation: "subagent" } },
   ]);
+}
+
+export async function cancelOneWorker(daemon: Daemon, project: string, outcome: string) {
+  const sibling = outcome.replaceAll("restart.txt", "sibling.txt");
+  const { leadId, taskId, siblingId } = await startWorker(daemon, project, outcome, sibling);
+  if (!siblingId || siblingId === taskId) throw new Error("Expected two separate tasks");
+  const detail = (id: string) => daemon.api<FlowTaskDetail>("GET", `/api/crew/flow/tasks/${id}`);
+  const family = async () => (await daemon.api<ThreadFamily>("GET", `/api/threads/${leadId}/family`))
+    .threads.filter((thread) => thread.id !== leadId);
+  await expect.poll(async () => (await detail(siblingId)).row.state, { timeout: 30_000 }).toBe("running");
+  await expect.poll(async () => (await family()).filter((t) => t.active_run).length).toBe(2);
+  const workers = await family();
+  const lifecycle = { parent_thread_id: leadId, relation: "subagent" };
+  let original: { id: string; run: string; inputs: string[] } | undefined;
+  for (const worker of workers) {
+    expect(worker.lifecycle).toMatchObject(lifecycle);
+    const messages = await daemon.api<{ role: string; text: string }[]>("GET", `/api/threads/${worker.id}/messages`);
+    if (!messages.some((m) => m.role === "user" && m.text.includes("sibling.txt"))) continue;
+    const inputs = await inputIds(daemon, worker.id);
+    expect(inputs.length).toBeGreaterThan(0);
+    original = { id: worker.id, run: worker.active_run!.id, inputs };
+  }
+  if (!original) throw new Error("Missing sibling worker input");
+  const receipt = await daemon.api("POST", `/api/crew/tasks/${taskId}/cancel`, { reason: "Stop one worker" });
+  expect(receipt).toEqual({ task: taskId, state: "cancelled", already: false });
+  await expect.poll(async () => (await family()).filter((t) => t.active_run).length).toBe(1);
+  expect(await detail(taskId)).toMatchObject({ crew: leadId, row: { state: "cancelled" } });
+  expect(await detail(siblingId)).toMatchObject({ crew: leadId, row: { state: "running", resumed: false } });
+  const survivor = (await family()).find((t) => t.active_run)!;
+  expect(survivor).toMatchObject({ id: original.id, lifecycle, active_run: { id: original.run } });
+  expect(await inputIds(daemon, survivor.id)).toEqual(original.inputs);
 }

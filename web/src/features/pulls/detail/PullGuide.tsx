@@ -81,11 +81,11 @@ export function PullGuide({ projectId, number, headSha }: { projectId: string; n
         ) : (
           <LinkButton
             small
-            href={routeHref({ name: "settings", section: "diffs" })}
+            href={routeHref({ name: "settings", section: "source-control", row: "review-guides" })}
             onClick={(event) => {
               if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
-              navigate({ name: "settings", section: "diffs" });
+              navigate({ name: "settings", section: "source-control", row: "review-guides" });
             }}
           >
             Open Settings

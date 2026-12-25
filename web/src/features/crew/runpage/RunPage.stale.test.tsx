@@ -1,6 +1,8 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { FlowRunProof } from "../../../generated/FlowRunProof";
+import type { FlowRunPull } from "../../../generated/FlowRunPull";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWrites } from "../writes/store";
@@ -14,7 +16,7 @@ const NOW = `e7d03bb${"1".repeat(33)}`;
 
 const answer = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status });
-const publishedPull = {
+const publishedPull: FlowRunPull = {
   number: 142,
   branch: "crew/task-redirect",
   commit: "a41c9e2",
@@ -23,7 +25,7 @@ const publishedPull = {
 };
 
 /** A proof as the run read carries it once a person ran the checks on `head`: two checks, the second failing when `passed` is false. */
-const proofOn = (head: string, passed = true) => ({
+const proofOn = (head: string, passed = true): FlowRunProof => ({
   head,
   outcome: passed ? "passed" : "failed",
   at: "2026-11-07T15:10:00Z",
@@ -50,13 +52,13 @@ const done = (gate: "pass" | "fail" | "none" = "pass", head = NOW) => ({
  */
 function serve(
   options: {
-    pull?: unknown;
-    stored?: ReturnType<typeof proofOn>;
+    pull?: FlowRunPull;
+    stored?: FlowRunProof;
     prove?: () => Response | Promise<Response>;
   } = {},
 ) {
-  const base = (options.pull ?? publishedPull) as Record<string, unknown>;
-  let proof: ReturnType<typeof proofOn> | null = null;
+  const base: FlowRunPull = options.pull ?? publishedPull;
+  let proof: FlowRunProof | null = null;
   const fetchStub = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
       if (String(url).endsWith("/prove-head")) {
@@ -66,7 +68,7 @@ function serve(
       }
       return answer({ ran: 2, total: 2, passed: 2, refused: 0, skipped: 0, gate: "pass" });
     }
-    return answer(runPage({ pull: (proof ? { ...base, proof } : base) as never }));
+    return answer(runPage({ pull: proof ? { ...base, proof } : base }));
   });
   vi.stubGlobal("fetch", fetchStub);
   return fetchStub;
@@ -102,6 +104,31 @@ describe("runpage-stale", () => {
         "This pull request has new commits since this run. The proof covers a41c9e2; the pull request is now at e7d03bb. The checks below are from the earlier commit.",
       ),
     ).toBeVisible();
+  });
+
+  it.each(["task", "head", "access", "eligibility", "offline"] as const)("drops an open proof confirmation when %s changes", async (change) => {
+    serve();
+    const user = userEvent.setup();
+    const view = await open(NOW);
+    await user.click(screen.getByRole("button", { name: "Run the checks again" }));
+    const confirm = { name: "Run the checks" };
+    expect(await screen.findByRole("button", confirm)).toBeVisible();
+    const detail = taskDetail();
+    if (change === "task") detail.row.id = "another-task";
+    if (change === "eligibility") detail.row.state = "running";
+    try {
+      if (change === "access" || change === "offline") {
+        act(() => useConnection.setState({ remote: change === "access", offline: change === "offline" }));
+      } else {
+        view.rerender(<RunPage detail={detail} pull={142} currentHead={change === "head" ? NOW.slice(0, -1) + "2" : NOW} />);
+      }
+      expect(screen.queryByRole("button", confirm)).toBeNull();
+    } finally {
+      act(() => useConnection.setState({ remote: false, offline: false }));
+    }
+    view.rerender(<RunPage detail={taskDetail()} pull={142} currentHead={NOW} />);
+    expect(screen.queryByRole("button", confirm)).toBeNull();
+    expect(posts()).toHaveLength(0);
   });
 
   it("runpage-stale: offers Run the checks again, which asks first and then runs the checks on the pull request's current head", async () => {

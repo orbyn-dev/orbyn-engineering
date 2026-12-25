@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { EngineLimits, LimitsOverview, UsageReport } from "../../api/types";
+import type { LimitsOverview, UsageReport } from "../../api/types";
 import { dataChanged } from "../../api/shell";
 import { COALESCE_MS, startDataRefresh } from "../../lib/dataRefresh";
 import { LIMITS_STALE_MS, engineLimitsKey, limitsAnsweredAt, resetLimitsStore } from "../../lib/limitsStore";
@@ -346,7 +346,7 @@ it("usage-claude-windows: renders Claude Code reported windows when available an
   expect(screen.queryByText("Not reported")).toBeNull();
 });
 
-it("usage-claude-windows-near, usage-claude-windows-reached: shows a Codex window with its percentage and reset time, neutral at the cap and never amber", async () => {
+it("usage-claude-windows-near, usage-claude-windows-reached: shows a Codex window with its percentage and reset time, amber at near-limit and red at the cap", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     const soon = new Date(Date.now() + 38 * 60_000);
@@ -368,15 +368,14 @@ it("usage-claude-windows-near, usage-claude-windows-reached: shows a Codex windo
     const five = await screen.findByRole("group", { name: "5-hour window" });
     expect(five).toHaveTextContent("93% used");
     expect(five).toHaveTextContent("Resets in 38 min");
-    expect(five).toHaveTextContent("Near the limit");
+    expect(five).toHaveTextContent("Near the limit"); expect(five).toHaveAttribute("data-limit-tone", "warn");
     const week = screen.getByRole("group", { name: "Weekly limit" });
     expect(week).toHaveTextContent("100% used");
-    expect(week).toHaveTextContent("Limit reached");
+    expect(week).toHaveTextContent("Limit reached"); expect(week).toHaveAttribute("data-limit-tone", "danger");
     expect(week).toHaveTextContent(/Resets (Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{1,2} [A-Z][a-z]{2}/);
-    // Only the one Not reported row is Claude Code's.
     expect(screen.getAllByText("Not reported")).toHaveLength(1);
     const css = (await import("node:fs")).readFileSync("src/features/usage/usage.css", "utf8");
-    expect(css.slice(css.indexOf("/* Limits: a group per engine"), css.indexOf("@media (max-width: 899px)"))).not.toMatch(/warn|amber/);
+    expect(css.slice(css.indexOf("/* Limits: a group per engine"), css.indexOf("@media (max-width: 599px)"))).toMatch(/data-limit-tone="warn"[^\n]*--color-amberSolid/);
   } finally {
     vi.useRealTimers();
   }
@@ -427,7 +426,7 @@ it("usage-providers-error: says a Codex read failed with no last figure, and Try
 it("keeps the retried engine's answer for the panel and details row that show it", async () => {
   resetLimitsStore();
   server.setLimits(limitsOf([], [{ engine: "codex", reason: "boom" }]))
-    .onEngineLimits(() => ({ engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow()] }) as unknown as EngineLimits);
+    .onEngineLimits(() => ({ engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow()] }));
   setEngines(engine("codex", "Codex"));
   await openLimits();
   await screen.findByText("Couldn\u2019t read the limit.");
@@ -470,7 +469,7 @@ for (const used of [62, 100]) {
   it(`usage-limits-unreported: keeps the full Claude Code line collapsed under Other providers with Codex at ${used}%`, async () => {
     server.setLimits(limitsOf([{ engine: "claude", checked_at: "", limits: {}, plan: null, windows: [] }, { engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: used })] }]));
     await openLimits();
-    expect(within(await expandOtherProviders(1)).getByText(/Claude doesn\u2019t report one\. Usage is on the Usage tab\./)).toBeVisible();
+    expect(within(await expandOtherProviders(1)).getByText(/Claude doesn\u2019t report a limit\. See Tokens for usage\./)).toBeVisible();
   });
 }
 
@@ -601,7 +600,7 @@ it("usage-providers, usage-providers-unsupported: collapses Not reported provide
   await openLimits();
   expect(screen.queryByText(/Orbyn reads a limit through the engine\u2019s own CLI/)).toBeNull();
   const disclosure = await expandOtherProviders(4);
-  for (const [name, brand] of [["OpenCode Go", "opencode"], ["Antigravity", "antigravity"], ["Cursor", "cursor"], ["Grok", "custom"]] as const) {
+  for (const [name, brand] of [["OpenCode Go", "opencode"], ["Antigravity", "antigravity"], ["Cursor", "cursor"], ["Grok", "grok"]] as const) {
     const rowOf = within(disclosure).getByText(name).closest(".limit-prow") as HTMLElement;
     expect(within(rowOf).getByText("No supported route yet")).toBeVisible(); expect(within(rowOf).getByText("Not reported")).toBeVisible();
     expect(rowOf.querySelector(`.provider-logo[data-provider="${brand}"]`)).not.toBeNull();

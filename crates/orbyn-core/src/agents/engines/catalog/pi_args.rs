@@ -119,11 +119,6 @@ pub(crate) fn check(args: &[String]) -> Result<()> {
                 return Err(extension_refused(flag));
             }
             if takes_value(flag) {
-                if is_reserved(flag) {
-                    return Err(CoreError::Invalid(format!(
-                        "Pi launch argument '{flag}' is controlled by Orbyn."
-                    )));
-                }
                 record_model_flags(flag, &mut has_provider, &mut has_model);
                 i += 1;
                 continue;

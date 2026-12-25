@@ -1,5 +1,3 @@
-import { THEME_TOKENS } from "../../styles/themes";
-import { isMacClient } from "../../lib/platform";
 import type { SettingsSection } from "../../product/state/route";
 
 export interface SettingSearchItem {
@@ -10,9 +8,7 @@ export interface SettingSearchItem {
   desktopOnly?: boolean;
   /** The row is drawn only on macOS, where its behaviour exists. */
   macosOnly?: boolean;
-  /** The row is drawn only when the client itself is a Mac. */
-  macClientOnly?: boolean;
-  availability?: "cli" | "accessibility" | "screen_recording";
+  availability?: "cli" | "accessibility";
 }
 
 /** Labels shared by the actual rows and search; dynamic records are not settings. */
@@ -20,20 +16,12 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "projects-actions", "title": "Actions", "section": "projects", "keywords": "commands scripts reusable"},
   {"id": "general-welcome-steps", "title": "Welcome steps", "section": "general"},
   {"id": "general-thread-notifications", "title": "Thread notifications", "section": "general", "keywords": "alerts sound ping"},
-  {"id": "general-in-app-notifications", "title": "In-app notifications", "section": "general", "keywords": "toast popup alert"},
+  {"id": "general-in-app-notifications", "title": "In-app toasts", "section": "general", "keywords": "in-app notifications toast popup alert"},
+  {"id": "general-scheduled-run-alerts", "title": "Scheduled run alerts", "section": "general", "keywords": "scheduled tasks runs notifications alerts"},
   {"id": "general-terminal-agents-waiting", "title": "Terminal agents waiting for you", "section": "general", "keywords": "bell chime alert idle"},
-  {"id": "general-terminal-agents-quiet-time", "title": "Quiet time before it counts as waiting", "section": "general", "keywords": "delay timeout wait"},
-  {"id": "general-rows", "title": "Details tab rows", "section": "general"},
-  {"id": "general-working-section", "title": "Working section", "section": "general"},
-  {"id": "general-project-grouping", "title": "Project grouping", "section": "general"},
-  {"id": "general-project-order", "title": "Project order", "section": "general"},
-  {"id": "general-thread-order", "title": "Thread order", "section": "general"},
   {"id": "general-activity-profile", "title": "Activity profile", "section": "general", "keywords": "battery cpu refresh"},
-  {"id": "general-git-fetch-interval-minutes", "title": "Git fetch interval", "section": "general", "keywords": "sync remote refresh poll"},
-  {"id": "general-provider-health-interval-minutes", "title": "Provider health interval", "section": "general", "keywords": "status check poll"},
-  {"id": "general-prefer-saved-login", "title": "Prefer saved logins", "section": "general", "keywords": "api key credentials environment cli sign in login"},
-  {"id": "general-snap-shot", "title": "Snap Shot", "section": "general", "keywords": "screenshot capture screen window plugins"},
-  {"id": "general-crew-turn-budget", "title": "Crew turn budget", "section": "general", "keywords": "limit max turns"},
+  {"id": "providers-prefer-saved-login", "title": "Prefer saved logins", "section": "providers", "keywords": "api key credentials environment cli sign in login"},
+  {"id": "crew-turn-budget", "title": "Crew turn budget", "section": "crew", "keywords": "limit max turns"},
   {"id": "crew-default-new-thread-mode", "title": "Default mode for new threads", "section": "crew", "keywords": "chief of staff team solo default new thread mode"},
   {"id": "crew-auto-setup-new-projects", "title": "Auto-setup new projects", "section": "crew", "keywords": "chief of staff scan detect propose"},
   {"id": "crew-bot-face-animations", "title": "Bot face animations", "section": "crew", "keywords": "agent agents bots motion subtle expressive reduced"},
@@ -41,127 +29,91 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "crew-default-team-template", "title": "Default team template", "section": "crew", "keywords": "roles agents bots chief of staff builder reviewer researcher provider model"},
   {"id": "crew-per-project-teams", "title": "Per-project teams", "section": "crew", "keywords": "overrides repository setup custom"},
   {"id": "crew-max-parallel-bots", "title": "Max parallel bots", "section": "crew", "keywords": "agents concurrency workers limit advanced"},
-  {"id": "crew-turn-limit-per-task", "title": "Turn limit per task", "section": "crew", "keywords": "turns budget pause limit advanced"},
   {"id": "crew-clean-up-bot-worktrees", "title": "Clean up bot worktrees", "section": "crew", "keywords": "worktree cleanup archive complete advanced"},
-  {"id": "crew-execution-policy", "title": "Execution policy", "section": "crew", "keywords": "crew chief finite continuous wake limit ceiling"},
-  {"id": "crew-chief-wake-ceiling", "title": "Chief wake ceiling", "section": "crew", "keywords": "crew execution policy wake ceiling limit"},
+  {"id": "crew-chief-wake-ceiling", "title": "Chief wake ceiling", "section": "crew", "keywords": "crew chief wake ceiling limit safety advanced"},
+  {"id": "crew-review-capacity", "title": "Review capacity", "section": "crew", "keywords": "review queue limit pause low priority advanced"},
+  {"id": "crew-use-lessons", "title": "Use lessons", "section": "crew", "keywords": "lessons learned brief memory repository advanced"},
   {"id": "crew-device-notifications", "title": "Device notifications", "section": "crew", "keywords": "alerts questions approvals digest notifications"},
   {"id": "general-keep-the-computer-awake-during-runs", "title": "Keep the computer awake during runs", "section": "general", "keywords": "sleep power caffeine"},
-  {"id": "general-check-providers-for-updates", "title": "Check providers for updates", "section": "general", "keywords": "upgrade version cli"},
-  {"id": "threads-continue-after-update", "title": "Continue threads after an update", "section": "threads"},
-  {"id": "general-base-directory", "title": "Base directory", "section": "general", "keywords": "folder projects path"},
-  {"id": "general-unpin-confirmation", "title": "Unpin confirmation", "section": "general"},
-  {"id": "general-archive-confirmation", "title": "Archive confirmation", "section": "general"},
-  {"id": "general-delete-confirmation", "title": "Delete confirmation", "section": "general"},
+  {"id": "providers-check-providers-for-updates", "title": "Check providers for updates", "section": "providers", "keywords": "upgrade version cli"},
+  {"id": "maintenance-continue-after-update", "title": "Continue threads after an update", "section": "maintenance", "keywords": "resume threads restart update"},
+  {"id": "projects-base-directory", "title": "Base directory", "section": "projects", "keywords": "folder projects path"},
   {"id": "general-quit-confirmation", "title": "Quit confirmation", "section": "general", "macosOnly": true, "keywords": "close exit shortcut"},
-  {"id": "general-quick-launcher", "title": "Quick launcher", "section": "general", "desktopOnly": true, "keywords": "hotkey shortcut command palette"},
-  {"id": "threads-import-history", "title": "Import history", "section": "threads"},
-  {"id": "about-triage", "title": "Triage a problem", "section": "about"},
-  {"id": "chat-chat-width", "title": "Chat width", "section": "chat", "keywords": "column reading width narrow wide"},
-  {"id": "chat-timestamp-format", "title": "Timestamp format", "section": "chat", "keywords": "time clock 12 24"},
-  {"id": "chat-word-wrap", "title": "Word wrap", "section": "chat", "keywords": "line wrap scroll"},
-  {"id": "chat-math-rendering", "title": "Render maths", "section": "chat", "keywords": "latex katex equations"},
-  {"id": "chat-open-changes-after-large-turns", "title": "Open Changes after large turns", "section": "chat", "keywords": "diff panel auto"},
-  {"id": "chat-search-engine", "title": "Search engine", "section": "chat"},
-  {"id": "threads-agent-browser-access", "title": "Let agents use the browser", "section": "threads"},
-  {"id": "chat-open-links-in", "title": "Open links in", "section": "chat", "keywords": "external browser tab"},
-  {"id": "chat-open-links-from-other-apps", "title": "Open links from other apps here", "section": "chat", "macClientOnly": true, "keywords": "default browser macos"},
-  {"id": "chat-float-pages-agents-open", "title": "Float pages agents open", "section": "chat", "keywords": "preview popup overlay"},
-  {"id": "chat-keep-checkout-and-branch-visible", "title": "Keep checkout and branch visible", "section": "chat", "keywords": "folder path composer"},
-  {"id": "chat-show-skills-in-the-slash-menu", "title": "Show skills in the slash menu", "section": "chat", "keywords": "commands autocomplete"},
-  {"id": "chat-send-shortcut", "title": "Send shortcut", "section": "chat", "keywords": "enter key submit"},
-  {"id": "chat-while-a-turn-runs-enter", "title": "While a turn runs, Enter", "section": "chat", "keywords": "queue steer interrupt"},
-  {"id": "chat-default-access-mode", "title": "Default access mode", "section": "chat", "keywords": "permissions approval trust"},
-  {"id": "chat-show-answers", "title": "Show answers", "section": "chat", "keywords": "streaming response output"},
-  {"id": "chat-warm-next-turn", "title": "Warm the next turn", "section": "chat", "keywords": "prewarm process claude start early"},
-  {"id": "chat-snooze-until-limits-reset", "title": "Snooze until limits reset", "section": "chat", "keywords": "rate limit pause wait"},
-  {"id": "chat-resume-after-usage-limits", "title": "Resume after usage limits", "section": "chat", "keywords": "rate limit continue auto"},
-  {"id": "diffs-diff-view", "title": "Diff view", "section": "diffs"},
-  {"id": "diffs-ignore-whitespace-changes", "title": "Ignore whitespace changes", "section": "diffs"},
-  {"id": "diffs-open-pull-request-links-here", "title": "Open pull request links here", "section": "diffs"},
-  {"id": "diffs-merge-method", "title": "Merge method", "section": "diffs", "keywords": "pull request"},
-  {"id": "diffs-remove-agent-credits-on-merge", "title": "Remove agent credits on merge", "section": "diffs", "keywords": "pull request"},
-  {"id": "diffs-review-guides", "title": "Review guides", "section": "diffs", "keywords": "pull request"},
-  {"id": "diffs-guide-instructions", "title": "Guide instructions", "section": "diffs", "keywords": "pull request"},
-  {"id": "diffs-guide-model", "title": "Guide model", "section": "diffs", "keywords": "pull request"},
-  {"id": "general-poll-pull-requests", "title": "Poll pull requests in the background", "section": "general", "keywords": "pull request linked poll network refresh"},
-  {"id": "general-new-threads-start-in", "title": "New threads start in", "section": "general", "keywords": "folder directory workspace copy"},
-  {"id": "browser-profiles", "title": "Browser profiles", "section": "browser", "keywords": "cookies login session sign in"},
-  {"id": "worktrees-start-from-origin", "title": "Start from origin", "section": "worktrees"},
-  {"id": "worktrees-submodules", "title": "Submodules", "section": "worktrees"},
-  {"id": "worktrees-naming", "title": "Branch naming", "section": "worktrees"},
-  {"id": "worktrees-branch-prefix", "title": "Branch prefix", "section": "worktrees"},
-  {"id": "worktrees-branch-name-instructions", "title": "Branch name instructions", "section": "worktrees"},
-  {"id": "source-control-coauthor-attribution", "title": "Co-authored attribution", "section": "source-control", "keywords": "co-author co-authored-by attribution trailer credits commit pull request issue"},
-  {"id": "source-control-automatic-pull", "title": "Automatically pull", "section": "source-control"},
-  {"id": "source-control-repository-access", "title": "Repository access", "section": "source-control", "keywords": "check host Azure DevOps Forgejo automatic detection"},
-  {"id": "source-control-writing-style", "title": "Writing style", "section": "source-control"},
-  {"id": "labs-context-window-indicator", "title": "Context window indicator", "section": "labs"},
-  {"id": "tasks-skip-near-limit", "title": "Skip a run when a limit is near", "section": "tasks"},
-  {"id": "tasks-notify-runs", "title": "Notify when a run finishes or fails", "section": "tasks"},
-  {"id": "appearance-interface-size", "title": "Interface size", "section": "appearance", "keywords": "zoom text scale"},
-  {"id": "appearance-chat-size", "title": "Chat size", "section": "appearance", "keywords": "font text message size"},
-  {"id": "appearance-code-size", "title": "Code size", "section": "appearance", "keywords": "font text diff size"},
-  {"id": "appearance-terminal-size", "title": "Terminal size", "section": "appearance", "keywords": "font text console size"},
-  {"id": "appearance-interface-font", "title": "Interface font", "section": "appearance", "keywords": "typeface family ui"},
-  {"id": "appearance-code-font", "title": "Code font", "section": "appearance", "keywords": "typeface monospace family"},
-  {"id": "appearance-theme", "title": "Theme", "section": "appearance", "keywords": "dark light dim mode colour color"},
-  {"id": "appearance-layout", "title": "Show sidebar", "section": "appearance", "keywords": "layout sidebar panels columns reading console ledger focus"},
-  {"id": "appearance-wrap-titles", "title": "Wrap long chat titles", "section": "appearance", "keywords": "sidebar density compact multiline"},
-  {"id": "appearance-contrast", "title": "Contrast", "section": "appearance", "keywords": "high borders readability"},
-  {"id": "appearance-font-smoothing", "title": "Font smoothing", "section": "appearance", "macClientOnly": true, "keywords": "antialiasing crisp text"},
-  {"id": "appearance-environment-identification", "title": "Environment identification", "section": "appearance"},
-  {"id": "appearance-default-theme", "title": "Default theme", "section": "appearance"},
-  {"id": "appearance-environment-icon", "title": "Environment icon", "section": "appearance"},
-  {"id": "appearance-effort-display", "title": "Effort display", "section": "appearance", "keywords": "thinking reasoning composer"},
-  {"id": "threads-group-by-project", "title": "Group threads by project", "section": "threads"},
-  {"id": "threads-add-a-preset", "title": "Add a preset", "section": "threads"},
-  {"id": "threads-settle-idle-threads", "title": "Settle idle threads", "section": "threads"},
-  {"id": "threads-settle-on-merge", "title": "Settle on merge", "section": "threads"},
-  {"id": "threads-keep-pull-requests", "title": "Keep threads with open pull requests", "section": "threads"},
-  {"id": "threads-title-instructions", "title": "Title instructions", "section": "threads"},
-  {"id": "threads-name-new-threads", "title": "Name new threads automatically", "section": "threads"},
-  {"id": "threads-recover-context", "title": "Recover context automatically", "section": "threads", "keywords": "host trigger compaction context recovery memory summarize"},
-  {"id": "threads-text-generators", "title": "Text generators", "section": "threads"},
+  {"id": "maintenance-shortcuts", "title": "Keyboard shortcuts", "section": "keybindings", "keywords": "shortcuts keybindings hotkeys dictate point and chat"},
+  {"id": "keybindings-quick-launcher", "title": "Quick launcher", "section": "keybindings", "desktopOnly": true, "keywords": "hotkey shortcut command palette"},
+  {"id": "chat-import-history", "title": "Import history", "section": "general", "keywords": "threads conversations sessions claude codex"},
+  {"id": "maintenance-triage", "title": "Triage a problem", "section": "maintenance", "keywords": "support bug report about"},
+  {"id": "chat-chat-width", "title": "Chat width", "section": "general", "keywords": "column reading width narrow wide"},
+  {"id": "chat-word-wrap", "title": "Word wrap", "section": "general", "keywords": "line wrap scroll"},
+  {"id": "chat-open-changes-after-large-turns", "title": "Open Changes after large turns", "section": "general", "keywords": "diff panel auto"},
+  {"id": "chat-context-window-indicator", "title": "Context window indicator", "section": "general", "keywords": "composer meter token usage"},
+  {"id": "chat-send-shortcut", "title": "Send shortcut", "section": "general", "keywords": "enter key submit"},
+  {"id": "chat-enter-while-running", "title": "Enter while running", "section": "general", "keywords": "while a turn runs queue steer interrupt"},
+  {"id": "chat-default-access-mode", "title": "Default access mode", "section": "safety", "keywords": "permissions approval trust"},
+  {"id": "chat-new-threads-start-in", "title": "New threads start in", "section": "safety", "keywords": "folder directory workspace copy worktree checkout"},
+  {"id": "chat-name-new-threads", "title": "Name new threads automatically", "section": "general", "keywords": "threads titles auto title instructions prompt"},
+  {"id": "chat-settle-idle-threads", "title": "Settle idle threads", "section": "general", "keywords": "threads auto settle inactive"},
+  {"id": "chat-settle-on-merge", "title": "Settle on merge", "section": "general", "keywords": "threads pull request merged"},
+  {"id": "chat-keep-pull-requests", "title": "Keep threads with open pull requests", "section": "general", "keywords": "threads settle pr open"},
+  {"id": "chat-snooze-until-limits-reset", "title": "Snooze until limits reset", "section": "general", "keywords": "threads rate limit pause wait"},
+  {"id": "chat-resume-after-usage-limits", "title": "Resume after usage limits", "section": "general", "keywords": "threads rate limit continue auto"},
+  {"id": "chat-recover-context", "title": "Recover context automatically", "section": "general", "keywords": "threads host trigger compaction context recovery memory summarize"},
+  {"id": "source-control-writing-style", "title": "Writing style", "section": "providers", "keywords": "git commit message description"},
+  {"id": "source-control-pr-templates", "title": "Use PR / MR templates", "section": "providers", "keywords": "pull request merge request template follow change request templates"},
+  {"id": "source-control-coauthor-attribution", "title": "Agent attribution", "section": "providers", "keywords": "co-author co-authored-by attribution trailer credits remove agent credits on merge commit pull request issue"},
+  {"id": "source-control-automatic-pull", "title": "Automatically pull", "section": "providers", "keywords": "git auto pull fetch sync branch"},
+  {"id": "source-control-merge-method", "title": "Merge method", "section": "providers", "keywords": "pull request squash rebase merge"},
+  {"id": "source-control-open-pull-request-links-here", "title": "Open pull request links here", "section": "providers", "keywords": "pull request browser app host"},
+  {"id": "source-control-poll-pull-requests", "title": "Poll pull requests in the background", "section": "providers", "keywords": "pull request linked poll network refresh"},
+  {"id": "source-control-review-guides", "title": "Review guides", "section": "providers", "keywords": "pull request walkthrough checklist guide instructions guide model review model"},
+  {"id": "source-control-start-from-origin", "title": "Start from origin", "section": "providers", "keywords": "worktree worktrees remote branch"},
+  {"id": "source-control-submodules", "title": "Submodules", "section": "providers", "keywords": "worktree worktrees git submodule"},
+  {"id": "source-control-branch-naming", "title": "Branch naming", "section": "providers", "keywords": "worktree worktrees semantic static custom"},
+  {"id": "source-control-branch-prefix", "title": "Branch prefix", "section": "providers", "keywords": "worktree worktrees"},
+  {"id": "source-control-branch-name-instructions", "title": "Branch name instructions", "section": "providers", "keywords": "worktree worktrees"},
+  {"id": "source-control-automatic-worktree-cleanup", "title": "Automatic worktree cleanup", "section": "providers", "keywords": "worktree worktrees settled merged unchanged cleanup"},
+  {"id": "source-control-delete-settled-worktrees", "title": "Delete settled worktrees", "section": "providers", "keywords": "worktree worktrees remove disk cleanup"},
+  {"id": "source-control-repository-access", "title": "Repository access", "section": "providers", "keywords": "check host Azure DevOps Forgejo automatic detection account override"},
+  {"id": "source-control-issue-trackers", "title": "Issue trackers", "section": "providers", "keywords": "linear jira github tracker token api"},
+  {"id": "appearance-interface-size", "title": "Interface scale", "section": "general", "keywords": "zoom text scale size"},
+  {"id": "appearance-chat-size", "title": "Chat size", "section": "general", "keywords": "font text message size"},
+  {"id": "appearance-code-size", "title": "Code size", "section": "general", "keywords": "font text diff size"},
+  {"id": "appearance-terminal-size", "title": "Terminal size", "section": "general", "keywords": "font text console size"},
+  {"id": "appearance-interface-font", "title": "Interface font", "section": "general", "keywords": "typeface family ui"},
+  {"id": "appearance-code-font", "title": "Code font", "section": "general", "keywords": "typeface monospace family"},
+  {"id": "appearance-theme", "title": "Theme", "section": "general", "keywords": "system dark light dim mode colour color"},
+  {"id": "appearance-wrap-titles", "title": "Wrap long chat titles", "section": "general", "keywords": "sidebar density compact multiline"},
+  {"id": "appearance-contrast", "title": "Contrast", "section": "general", "keywords": "high borders readability"},
+  {"id": "maintenance-default-theme", "title": "Default theme", "section": "maintenance", "keywords": "this device remote viewer theme"},
+  {"id": "maintenance-environment-icon", "title": "Environment icon", "section": "maintenance", "keywords": "this device remote viewer icon"},
+  {"id": "secrets-vault", "title": "Local encrypted Vault", "section": "secrets", "keywords": "vault keychain encrypted env secret api token login contact"},
   {"id": "secrets-terminal-blocks", "title": "Terminal blocks", "section": "secrets"},
-  {"id": "secrets-what-agents-read", "title": "What agents read", "section": "secrets"},
-  {"id": "secrets-crew-ledger", "title": "Crew ledger and Crew objects", "section": "secrets"},
-  {"id": "secrets-projects-off", "title": "Projects with redaction off", "section": "secrets"},
+  {"id": "secrets-projects-off", "title": "Projects with redaction off", "section": "secrets", "keywords": "what agents read mask redact"},
   {"id": "maintenance-traces", "title": "Traces", "section": "maintenance"},
   {"id": "maintenance-metrics", "title": "Metrics", "section": "maintenance"},
   {"id": "maintenance-logs", "title": "Logs", "section": "maintenance"},
-  {"id": "worktrees-automatic-cleanup", "title": "Automatic worktree cleanup", "section": "worktrees"},
-  {"id": "worktrees-delete-settled", "title": "Delete settled worktrees", "section": "worktrees"},
-  {"id": "maintenance-crew-free-disk-space", "title": "Free disk space Crew needs", "section": "maintenance", "keywords": "storage minimum GB worktrees"},
+  {"id": "crew-free-disk-space", "title": "Free disk space Crew needs", "section": "crew", "keywords": "storage minimum GB worktrees"},
   {"id": "maintenance-browser-artifacts-days", "title": "Delete old browser artifacts", "section": "maintenance"},
   {"id": "maintenance-logs-days", "title": "Delete old rotated logs", "section": "maintenance"},
   {"id": "maintenance-run-the-rules", "title": "Delete now", "section": "maintenance"},
   {"id": "maintenance-database", "title": "Database", "section": "maintenance"},
   {"id": "maintenance-check-for-updates", "title": "Check for updates", "section": "maintenance"},
-  { id: "maintenance-sem-status", title: "Semantic VCS (sem)", section: "maintenance", keywords: "sem semantic diff impact certify local offline" },
-  {"id": "maintenance-background-checks", "title": "Background checks", "section": "maintenance"},
+  {"id": "maintenance-app-update-mode", "title": "Update mode", "section": "maintenance", "keywords": "app updates automatic notify check manual off background checks update app restart about"},
   { id: "maintenance-reset-app-data", title: "Reset app data", section: "maintenance", keywords: "reset wipe erase factory fresh start clear all data danger" },
-  {"id": "about-check-for-updates-automatically", "title": "Check for updates automatically", "section": "about"},
-  {"id": "about-app-update-mode", "title": "Install app updates", "section": "about", "keywords": "automatic notify off update app restart"},
-  {"id": "projects-default-model", "title": "Default model", "section": "projects", "keywords": "provider model automatic inheritance"},
-  {"id": "projects-effort-and-options", "title": "Effort and options", "section": "projects", "keywords": "effort reasoning options service tier speed"},
-  {"id": "projects-fallback-model", "title": "Fallback model", "section": "projects", "keywords": "backup model unavailable"},
-  {"id": "browser-preview-zoom", "title": "Preview zoom", "section": "browser", "keywords": "browser page zoom scale"},
-  {"id": "browser-preview-appearance", "title": "Preview appearance", "section": "browser", "keywords": "browser page appearance light dark system theme"},
-  {"id": "general-command-line-tool", "title": "Command line tool", "section": "general", "desktopOnly": true, "availability": "cli"},
-  {"id": "appearance-dark-theme", "title": "Dark theme", "section": "appearance", "keywords": "preset palette scheme"},
-  {"id": "appearance-light-theme", "title": "Light theme", "section": "appearance", "keywords": "preset palette scheme"},
-  {"id": "general-accessibility", "title": "Accessibility", "section": "general", "desktopOnly": true, "availability": "accessibility"},
-  {"id": "general-screen-recording", "title": "Screen Recording", "section": "general", "desktopOnly": true, "availability": "screen_recording"},
-  { id: "appearance-panel-animations", title: "Panel animations", section: "appearance", keywords: "motion reduce slide speed" },
-  { id: "connections-view", title: "Connection states", section: "connections" },
-  { id: "connections-device-network", title: "Device network", section: "connections" },
-  { id: "connections-orbyn-service", title: "Orbyn service", section: "connections" },
-  { id: "connections-engine-hosts", title: "Engine hosts", section: "connections" },
-  { id: "connections-installed-providers", title: "Installed providers", section: "connections", keywords: "agents claude codex gemini cli deepseek dsh" },
-  { id: "tools-streaming-voice", title: "Streaming Voice", section: "tools", keywords: "voice microphone speech dictation streaming input" },
-  { id: "tools-computer-use", title: "Computer Use", section: "tools", keywords: "computer use desktop control screen automation input" },
-  ...THEME_TOKENS.map(([token, title]) => ({ id: `appearance-color-${token.replace(/^--/, "")}`, title, section: "appearance" as const })),
+  {"id": "projects-default-model", "title": "Default model", "section": "providers", "keywords": "provider model automatic inheritance"},
+  {"id": "projects-effort-and-options", "title": "Effort and options", "section": "providers", "keywords": "effort reasoning options service tier speed"},
+  {"id": "projects-fallback-model", "title": "Fallback model", "section": "providers", "keywords": "backup model unavailable"},
+  {"id": "general-command-line-tool", "title": "Command line tool", "section": "maintenance", "desktopOnly": true, "availability": "cli"},
+  {"id": "appearance-dark-theme", "title": "Dark theme", "section": "general", "keywords": "preset palette scheme"},
+  {"id": "appearance-light-theme", "title": "Light theme", "section": "general", "keywords": "preset palette scheme"},
+  {"id": "general-accessibility", "title": "Accessibility", "section": "safety", "desktopOnly": true, "availability": "accessibility"},
+  {"id": "general-screen-recording", "title": "Screen Recording", "section": "safety", "keywords": "snapshot snap shot screen capture permissions macos tcc"},
+  {"id": "safety-protected-apps", "title": "Protected apps blocklist", "section": "safety", "keywords": "excluded apps blocklist password manager keychain"},
+  {"id": "safety-guardrails", "title": "Safety guardrails", "section": "safety", "keywords": "wake ceiling stall crash loop panic abort"},
+  { id: "appearance-panel-animations", title: "Reduce motion", section: "general", keywords: "motion reduce animations panel slide speed" },
+  { id: "harness-default-model", title: "Orbyn Harness status", section: "providers", keywords: "orbyn harness built-in rust coding agent default model scope readiness status" },
+  { id: "harness-providers", title: "Orbyn Harness API providers", section: "providers", keywords: "orbyn harness api key openai anthropic deepseek api gemini api openrouter ollama local model custom endpoint connect" },
+  { id: "harness-coding-tools", title: "Coding tools verification", section: "providers", keywords: "orbyn harness verify coding tools tool probe file edits shell commands crew worker" },
 ];
 
 export function settingsLabel(id: string): string {
@@ -174,12 +126,40 @@ export function settingSearchId(section: SettingsSection, title: string): string
   return SETTINGS.find((item) => item.section === section && item.title === title)?.id;
 }
 
+const SECTION_LABELS: Readonly<Record<SettingsSection, string>> = {
+  general: "general", crew: "crew & bots", providers: "providers & models",
+  projects: "projects", keybindings: "keybindings",
+  safety: "permissions & safety", secrets: "vault", maintenance: "system",
+};
+
+const wordMatches = (text: string, word: string) =>
+  text.includes(word) || ((word === "pr" || word === "prs") && text.includes("pull request"));
+
+function matchRank(item: SettingSearchItem, title: string, query: string, words: readonly string[]): number {
+  if (title === query) return 0;
+  if (title.startsWith(query)) return 1;
+  if (title.includes(query)) return 2;
+  if (words.every((w) => wordMatches(title, w))) return 3;
+  const sectionText = `${item.section} ${SECTION_LABELS[item.section]}`;
+  if (sectionText.includes(query) || words.every((w) => wordMatches(sectionText, w))) return 4;
+  return words.every((w) => wordMatches(`${title} ${sectionText}`, w)) ? 5 : 6;
+}
+
 /** `macos` is the platform the service reports, from `api.info()`: a macOS-only row is left out everywhere else. */
 export function searchSettings(query: string, desktop: boolean, available?: ReadonlySet<SettingSearchItem["availability"]>, macos = false): readonly SettingSearchItem[] {
   const words = query.normalize("NFKC").toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
+  const normalized = words.join(" ");
   // A short initialism must not also match every occurrence of “project” and “provider”.
-  return SETTINGS.filter((item) => (!item.desktopOnly || desktop) && (!item.macosOnly || macos) && (!item.macClientOnly || isMacClient()) && (!item.availability || !available || available.has(item.availability)) && words.every((word) =>
-    word === "pr" || word === "prs" ? item.title.toLocaleLowerCase().includes("pull request") || item.keywords?.includes("pull request") :
-    `${item.title} ${item.keywords ?? ""} ${item.section}`.normalize("NFKC").toLocaleLowerCase().includes(word)));
+  const matched = SETTINGS.flatMap((item, index) => {
+    if ((item.desktopOnly && !desktop) || (item.macosOnly && !macos)) return [];
+    if (item.availability && available && !available.has(item.availability)) return [];
+    const title = item.title.normalize("NFKC").toLocaleLowerCase();
+    const keywords = (item.keywords ?? "").normalize("NFKC").toLocaleLowerCase();
+    const haystack = `${title} ${keywords} ${item.section}`;
+    const ok = words.every((w) => (w === "pr" || w === "prs" ? title.includes("pull request") || keywords.includes("pull request") : haystack.includes(w)));
+    return ok ? [{ item, index, rank: matchRank(item, title, normalized, words) }] : [];
+  });
+  matched.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  return matched.map((entry) => entry.item);
 }

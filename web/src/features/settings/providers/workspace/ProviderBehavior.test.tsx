@@ -1,36 +1,20 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { MockApi } from "../../../../../mock/api";
-import { useConnection } from "../../../../product/state/connection";
+import { describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { installMockFetch } from "../../../../test-support";
-import { wire, wireWrites } from "../../../../wire.test-support";
 import { ProvidersSection } from "../Providers";
+import { BehaviorArea } from "./areas/providerBehaviorArea";
+import { ApiFailure, api as settingsApi } from "../../api";
+import * as readiness from "../../../../product/engines/readiness";
+import { useModelStore } from "../../../../product/state/modelStore";
+import { installProvidersMockLifecycle, mutationWrites as writes, openProvider, openWorkspaceTab as openTab } from "./tests/test-support";
 
-/** provider-behavior, provider-behavior-stale: live requested/sent/confirmed readback, account-default writes, role defaults. */
-let mock: MockApi;
-beforeEach(async () => {
-  mock = installMockFetch();
-  mock.reset("providers");
-  useConnection.setState({ offline: false });
-  useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "Orbyn App" }, { id: "p-two", name: "Second" }] as never, error: null, loading: false } });
-  await useWorkspace.getState().refreshEngines();
+/** Account default behavior readback and writes inside Advanced; RoleDefaults and NativePolicySection are retired from provider tabs. */
+const mock = installProvidersMockLifecycle({
+  onBeforeRefresh: () => {
+    useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "Orbyn App" }, { id: "p-two", name: "Second" }] as never, error: null, loading: false } });
+  },
 });
-afterEach(() => {
-  useConnection.setState({ offline: false });
-});
-
-const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
-};
-const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("tab", { name }));
-  return screen.findByRole("tabpanel");
-};
-const writes = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query"));
 
 describe("behavior readback and account defaults", () => {
   it("provider-behavior: requested comes from the saved account default, sent/confirmed from the last actual turn; save and clear write the service", async () => {
@@ -133,104 +117,258 @@ describe("behavior readback and account defaults", () => {
     expect(screen.queryByText("Account default updated")).toBeNull();
   });
 
-  it("provider-behavior: project role defaults are listed, saved with the provider selection record, previewed as a layer and removed", async () => {
+  it("does not render retired RoleDefaults or NativePolicySection inside the provider Advanced tab", async () => {
     mock.reset("providers");
     await useWorkspace.getState().refreshEngines();
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "Claude Code");
-    await openTab(user, "Behavior");
-    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
-    await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
-    const roles = await screen.findByRole("table", { name: "Project role defaults" });
-    expect(within(roles).getByText("reviewer", { selector: "b" })).toBeVisible();
-    expect(within(roles).getByText(/opus-4\.6 · high/)).toBeVisible();
-
-    // Preview the project-role layer for reviewer: it replaces the account default's effort and model.
-    await user.selectOptions(screen.getByRole("combobox", { name: "Layer preview role" }), "reviewer");
-    await waitFor(() => expect(wire().some((call) => call.path.includes("/behavior?") && call.path.includes("role=reviewer"))).toBe(true));
-    const reviewerDetails = (await screen.findByText("Resolution details", { selector: "summary" })).closest("details")!;
-    if (!reviewerDetails.open) await user.click(within(reviewerDetails).getByText("Resolution details", { selector: "summary" }));
-    const layers = await screen.findByRole("table", { name: "Selection layers" });
-    const layerRow = (name: string) => within(layers).getByText(name, { selector: "b" }).closest("tr") as HTMLElement;
-    await waitFor(() => expect(within(layerRow("Project role")).getByText("Applied")).toBeVisible());
-    expect(within(layerRow("Account default")).getByText("Not applied")).toBeVisible();
-    expect(within(layerRow("Project role")).getByText(/opus-4\.6 · high/)).toBeVisible();
-
-    // Save a role default: PUT with a version-2 selection record naming the provider.
-    await user.type(screen.getByLabelText("Role slug"), "builder");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Role default model" }), "opus-4.6");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Role default effort" }), "high");
-    await user.click(screen.getByRole("button", { name: "Save role default" }));
-    await waitFor(() => expect(screen.getByText("Role default saved for builder.")).toBeVisible());
-    const save = writes().find((call) => call.method === "PUT" && call.path === "/api/projects/p-app/behavior/role-defaults/builder");
-    expect(save?.body).toEqual({ selection: { version: 2, provider: "claude", model: "opus-4.6", effort: { id: "high" }, options: {} } });
-    const after = await screen.findByRole("table", { name: "Project role defaults" });
-    expect(within(after).getByText("builder", { selector: "b" })).toBeVisible();
-
-    // A bad role slug is refused before any request.
-    await user.type(screen.getByLabelText("Role slug"), "Bad Role");
-    await user.click(screen.getByRole("button", { name: "Save role default" }));
-    expect(await screen.findByText("A role is lowercase letters, digits, - or _, at most 32 characters.")).toBeVisible();
-    expect(writes().filter((call) => call.path.includes("/role-defaults/"))).toHaveLength(1);
-
-    // Remove the seeded reviewer role.
-    await user.click(screen.getByRole("button", { name: "Remove role default reviewer" }));
-    await waitFor(() => expect(screen.getByText("Role default removed for reviewer.")).toBeVisible());
-    expect(writes().some((call) => call.method === "DELETE" && call.path === "/api/projects/p-app/behavior/role-defaults/reviewer")).toBe(true);
+    await openTab(user, "Advanced");
+    await screen.findByRole("heading", { name: "Account default" });
+    expect(screen.queryByRole("table", { name: "Project role defaults" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Permissions & MCP" })).toBeNull();
   });
 
-  it("provider-role-defaults: the applied role's row reads Replacement required only when the role layer is applied and its saved choice is unavailable", async () => {
-    mock.reset("providers-role-defaults");
+  it("shows Warm the next turn in Claude Code's Advanced tab only and saves warm_next_turn", async () => {
+    mock.reset("providers");
     await useWorkspace.getState().refreshEngines();
     const user = userEvent.setup();
     render(<ProvidersSection />);
-    await openProvider(user, "Pi");
-    await openTab(user, "Behavior");
-    await user.click(await screen.findByText("Resolution details", { selector: "summary" }));
-    await screen.findByRole("table", { name: "Requested, sent and confirmed values" });
-    await screen.findByRole("table", { name: "Project role defaults" });
-    // Re-query after each layer change: the behavior read reloads and the section remounts.
-    const table = () => screen.getByRole("table", { name: "Project role defaults" });
-    const row = (name: string) => within(table()).getByText(name, { selector: "b" }).closest("tr") as HTMLElement;
-    // The three Pi role defaults preserve their saved selections; nothing is applied until a layer preview role is chosen.
-    expect(within(row("reviewer")).getByText("example/atlas-coder-2 · high")).toBeVisible();
-    expect(within(row("builder")).getByText("example/atlas-coder-2 · max")).toBeVisible();
-    expect(within(row("chief")).getByText("example/atlas-coder-2 · low")).toBeVisible();
-    expect(within(row("builder")).queryByText("Replacement required")).toBeNull();
-    expect(within(row("reviewer")).queryByText("Layer preview")).toBeNull();
 
-    // Previewing builder applies the project-role layer; its saved Max is no longer offered, so the row reads Replacement required.
-    const preview = screen.getByRole("combobox", { name: "Layer preview role" });
-    await user.selectOptions(preview, "builder");
-    expect(await within(row("builder")).findByText("Replacement required")).toBeVisible();
-    expect(within(row("builder")).getByText("Layer preview")).toBeVisible();
-    expect(within(row("reviewer")).queryByText("Replacement required")).toBeNull();
-    expect(screen.getByText("Saved choice Max isn’t offered for example/atlas-coder-2")).toBeVisible();
-    const openDetails = async () => {
-      const details = (await screen.findByText("Resolution details", { selector: "summary" })).closest("details")!;
-      if (!details.open) await user.click(within(details).getByText("Resolution details", { selector: "summary" }));
+    await openProvider(user, "Claude Code");
+    await openTab(user, "Advanced");
+    const toggle = await screen.findByRole("switch", { name: "Warm the next turn" });
+    expect(toggle).toBeVisible();
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(writes()).toContainEqual(
+        expect.objectContaining({
+          method: "PUT",
+          path: "/api/settings/preferences",
+          body: expect.objectContaining({ edits: { warm_next_turn: { op: "set", value: true } } }),
+        }),
+      ),
+    );
+
+    await user.click(screen.getByRole("button", { name: "All providers" }));
+    await openProvider(user, "Codex");
+    await openTab(user, "Advanced");
+    await screen.findByRole("heading", { name: "Account default" });
+    expect(screen.queryByRole("switch", { name: "Warm the next turn" })).toBeNull();
+  });
+
+  it("Pi BehaviorArea prefers selected instance base_url over base engine endpoint_origin and reads thinking exclusions from effectiveMatrix", async () => {
+    const basePi = {
+      id: "pi",
+      name: "Pi",
+      available: true,
+      endpoint_origin: "https://base.pi.example",
+      account: null,
+      instance_of: null,
+    } as never;
+    const altPi = {
+      id: "pi-alt",
+      name: "Pi Alt",
+      available: true,
+      endpoint_origin: "https://alt.pi.example",
+      account: "alt",
+      instance_of: "pi",
+    } as never;
+    const altInstance = {
+      id: "pi-alt",
+      engine: "pi",
+      name: "Pi Alt",
+      base_url: "https://custom.alt.example",
+      server_url: null,
+    } as never;
+    const baseMatrix = {
+      engine: "pi",
+      family: "pi",
+      reasoning: { values: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
+      controls: [],
+    } as never;
+    const altMatrix = {
+      engine: "pi-alt",
+      family: "pi",
+      reasoning: { values: [{ id: "low", label: "Low" }, { id: "xhigh", label: "Extra high" }] },
+      controls: [],
+    } as never;
+    const prevModels = useModelStore.getState().byEngine;
+    useModelStore.setState((state) => ({
+      ...state,
+      byEngine: {
+        ...state.byEngine,
+        "pi-alt": {
+          engine: "pi-alt",
+          checked_at: "2026-12-01T00:00:00Z",
+          source: "engine",
+          models: [
+            {
+              id: "acme/pi-model",
+              label: "acme/pi-model",
+              options: [{ id: "effort", label: "Reasoning effort", values: [{ id: "low", label: "Low" }] }],
+            },
+          ],
+        } as never,
+      },
+    }));
+    const behaviorSpy = vi.spyOn(settingsApi, "providerBehavior").mockResolvedValue({
+      engine: "pi",
+      account: "pi-alt",
+      model: "acme/pi-model",
+      options: [],
+      selection: { schema_version: 1, provider: "pi", model: "acme/pi-model", options: {} },
+      generation: "g1",
+      layers: [],
+      readback: "none",
+      applies: "next_turn",
+    } as never);
+    const capSpy = vi.spyOn(readiness, "useEngineCapabilities").mockImplementation((id) => ({
+      entry: id === "pi-alt" ? altMatrix : baseMatrix,
+      loading: false,
+      error: null,
+    }));
+    let mounted: ReturnType<typeof render> | null = null;
+    try {
+      mounted = render(
+        <BehaviorArea
+          engine={basePi}
+          engines={[basePi, altPi]}
+          instances={[altInstance]}
+          matrix={baseMatrix}
+          record={null}
+          onOpenModels={() => undefined}
+          onRefreshModels={() => undefined}
+        />,
+      );
+      await screen.findByText("https://custom.alt.example");
+      expect(screen.queryByText("https://base.pi.example")).toBeNull();
+      const table = screen.getByRole("table", { name: "Thinking values per model" });
+      expect((await within(table).findAllByText("Extra high excluded")).length).toBeGreaterThan(0);
+      expect(within(table).queryByText("High excluded")).toBeNull();
+    } finally {
+      mounted?.unmount();
+      useModelStore.setState({ byEngine: prevModels });
+      behaviorSpy.mockRestore();
+      capSpy.mockRestore();
+    }
+  });
+
+  it("reports post-save and stale-generation refresh failures instead of swallowing them", async () => {
+    const engine = { id: "codex", name: "Codex", tier: "native", installed: true, auth: "logged_in", capabilities: {} } as never;
+    const initialView = {
+      engine: "codex",
+      model: "gpt-6-astra",
+      options: [{ id: "model", label: "Model", offered: ["gpt-6-astra"], requested: "gpt-6-astra" }],
+      selection: { schema_version: 1, provider: "codex", model: "gpt-6-astra", options: {} },
+      generation: "g1",
+      layers: [],
+      readback: "none",
+      applies: "next_turn",
     };
-    await openDetails();
-    const layerRow = (name: string) => within(screen.getByRole("table", { name: "Selection layers" })).getByText(name, { selector: "b" }).closest("tr") as HTMLElement;
-    await waitFor(() => expect(within(layerRow("Project role")).getByText("Applied")).toBeVisible());
-    expect(within(layerRow("Account default")).getByText("Not applied")).toBeVisible();
-    expect(wire().some((call) => call.path.includes("behavior?") && call.path.includes("role=builder"))).toBe(true);
+    const behaviorSpy = vi.spyOn(settingsApi, "providerBehavior")
+      .mockResolvedValueOnce(initialView as never)
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Behavior refresh offline.", 503))
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Stale refresh offline.", 503));
+    const saveSpy = vi.spyOn(settingsApi, "setProviderBehavior")
+      .mockResolvedValueOnce({} as never)
+      .mockRejectedValueOnce(new ApiFailure("model_generation_stale", "stale", 409));
+    try {
+      const user = userEvent.setup();
+      render(
+        <BehaviorArea
+          engine={engine}
+          engines={[engine]}
+          instances={[]}
+          matrix={null}
+          record={null}
+          onOpenModels={() => undefined}
+          onRefreshModels={() => undefined}
+        />,
+      );
+      const saveBtn = await screen.findByRole("button", { name: "Save account default" });
+      await user.click(saveBtn);
+      expect(await screen.findByText("Account default updated")).toBeVisible();
+      expect(screen.queryByText("Account default wasn’t saved")).toBeNull();
+      expect(await screen.findByText("Couldn’t refresh behavior view")).toBeVisible();
+      expect(screen.getByText("Behavior refresh offline.")).toBeVisible();
 
-    // Previewing reviewer applies a role whose High is offered: no Replacement required and no warning. The behavior read
-    // remounts the section, so the preview select is queried fresh each time.
-    await user.selectOptions(screen.getByRole("combobox", { name: "Layer preview role" }), "reviewer");
-    await waitFor(() => expect(within(row("reviewer")).getByText("Layer preview")).toBeVisible());
-    await waitFor(() => expect(screen.queryByText(/Saved choice Max isn’t offered/)).toBeNull());
-    expect(within(row("reviewer")).queryByText("Replacement required")).toBeNull();
-    expect(within(row("builder")).queryByText("Replacement required")).toBeNull();
+      await user.click(saveBtn);
+      expect(await screen.findByText("Account default wasn’t saved")).toBeVisible();
+      expect(screen.getByText(/refreshing the latest view failed/i)).toBeVisible();
+      expect(screen.queryByText(/The new view is shown/)).toBeNull();
 
-    // With no preview role the layer is not applied: the account default's Max is still unavailable, but no role row is marked.
-    await user.selectOptions(screen.getByRole("combobox", { name: "Layer preview role" }), "");
-    await waitFor(() => expect(screen.getByText("Saved choice Max isn’t offered for example/atlas-coder-2")).toBeVisible());
-    expect(within(row("builder")).queryByText("Replacement required")).toBeNull();
-    expect(within(row("reviewer")).queryByText("Layer preview")).toBeNull();
-    await openDetails();
-    await waitFor(() => expect(within(layerRow("Project role")).getByText("Not applied")).toBeVisible());
+      // Clicking Retry after a stale-generation refresh failure clears both the refresh warning and the stale-refresh error.
+      behaviorSpy.mockResolvedValueOnce({ ...initialView, generation: "g2" } as never);
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(screen.queryByText("Couldn’t refresh behavior view")).toBeNull());
+      expect(screen.queryByText(/refreshing the latest view failed/i)).toBeNull();
+    } finally {
+      behaviorSpy.mockRestore();
+      saveSpy.mockRestore();
+    }
+  });
+
+  it("ignores a late reloadView failure from account A after switching to account B", async () => {
+    const accountA = { id: "codex", name: "Codex A", tier: "native", installed: true, auth: "logged_in", account: "a@example.com", capabilities: {} } as never;
+    const accountB = { id: "codex-b", name: "Codex B", tier: "native", installed: true, auth: "logged_in", account: "b@example.com", instance_of: "codex", capabilities: {} } as never;
+    const viewFor = (model: string, account?: string) => ({
+      engine: "codex",
+      ...(account ? { account } : {}),
+      model,
+      options: [{ id: "model", label: "Model", offered: [model], requested: model }],
+      selection: { schema_version: 1, provider: "codex", model, options: {} },
+      generation: "g1",
+      layers: [],
+      readback: "none",
+      applies: "next_turn",
+    }) as never;
+
+    const deferredA: { reject: ((reason?: unknown) => void) | null } = { reject: null };
+    let reloadASignal: AbortSignal | undefined;
+    let accountACalls = 0;
+    const behaviorSpy = vi.spyOn(settingsApi, "providerBehavior").mockImplementation((_engineId, query, signal) => {
+      if (query?.account === "codex-b") return Promise.resolve(viewFor("gpt-6-b", "codex-b"));
+      accountACalls += 1;
+      if (accountACalls === 1) return Promise.resolve(viewFor("gpt-6-a"));
+      reloadASignal = signal;
+      return new Promise((_, reject) => {
+        deferredA.reject = reject;
+      });
+    });
+    const saveSpy = vi.spyOn(settingsApi, "setProviderBehavior").mockResolvedValueOnce({} as never);
+    try {
+      const user = userEvent.setup();
+      render(
+        <BehaviorArea
+          engine={accountA}
+          engines={[accountA, accountB]}
+          instances={[]}
+          matrix={null}
+          record={null}
+          onOpenModels={() => undefined}
+          onRefreshModels={() => undefined}
+        />,
+      );
+      const saveBtn = await screen.findByRole("button", { name: "Save account default" });
+      await user.click(saveBtn);
+      await waitFor(() => expect(deferredA.reject).not.toBeNull());
+
+      // Switch to Account B while Account A's post-save reloadView is still pending.
+      await user.click(screen.getByRole("button", { name: "Codex B" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Codex B" })).toHaveAttribute("aria-pressed", "true"));
+      expect(reloadASignal?.aborted).toBe(true);
+
+      // Even if Account A's underlying promise rejects late, Account B must not show A's refreshError.
+      deferredA.reject?.(new ApiFailure("unavailable", "Account A reload exploded.", 503));
+      await Promise.resolve();
+      await Promise.resolve();
+      await waitFor(() => expect(screen.getByRole("combobox", { name: "Account default model" })).toHaveValue("gpt-6-b"));
+      expect(screen.queryByText("Couldn’t refresh behavior view")).toBeNull();
+      expect(screen.queryByText("Account A reload exploded.")).toBeNull();
+    } finally {
+      behaviorSpy.mockRestore();
+      saveSpy.mockRestore();
+    }
   });
 });

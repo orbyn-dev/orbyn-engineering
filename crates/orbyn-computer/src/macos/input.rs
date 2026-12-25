@@ -1,26 +1,29 @@
-//! macOS pointer, keyboard, window activation, and ownership-checked clipboard paste via
-//! CoreGraphics (`CGEvent`) and AppKit (`NSRunningApplication`, `NSPasteboard`).
+//! macOS pointer, keyboard, and window activation via CoreGraphics (`CGEvent`) and AppKit.
 
 use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::{ClassType, msg_send};
-use objc2_app_kit::{
-    NSApplicationActivationOptions, NSPasteboard, NSPasteboardTypeString, NSRunningApplication,
-};
-use objc2_foundation::NSString;
+use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
 
-use super::ax::{raise_window_ax, read_focused_element_value};
+use super::ax::raise_window_ax;
 use super::cf::{CFTypeRef, CGPoint, Cf};
+pub use super::keymap::{chunk_utf16_surrogate_safe, key_name_to_keycode};
 use crate::normalize::denormalize_point;
 use crate::types::{
-    ComputerError, KeyAction, KeyModifier, NativeWindow, PASTE_RESTORE_REFUSED_MESSAGE,
-    PasteOptions, PasteResult, PointerAction, PointerButton,
+    ComputerError, KeyAction, KeyModifier, NativeWindow, PointerAction, PointerButton,
 };
 
 const K_CG_HID_EVENT_TAP: u32 = 0;
 const K_CG_MOUSE_EVENT_CLICK_STATE: u32 = 1;
+const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
 const K_CG_SCROLL_EVENT_UNIT_PIXEL: u32 = 0;
+
+pub use orbyn_contracts::ORBYN_SYNTHETIC_EVENT_TAG;
+
+const POINTER_STEP_DELAY: Duration = Duration::from_millis(20);
+const FOCUS_SETTLE_TIMEOUT: Duration = Duration::from_millis(150);
+const FOCUS_SETTLE_POLL_INTERVAL: Duration = Duration::from_millis(15);
 
 const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
 const K_CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
@@ -42,18 +45,7 @@ pub const K_CG_EVENT_FLAG_MASK_CONTROL: u64 = 0x0004_0000;
 pub const K_CG_EVENT_FLAG_MASK_ALTERNATE: u64 = 0x0008_0000;
 pub const K_CG_EVENT_FLAG_MASK_COMMAND: u64 = 0x0010_0000;
 
-const KEYCODE_V: u16 = 9;
 const MAX_UNICODE_CHUNK_UTF16: usize = 20;
-const PASTE_POLL_INTERVAL: Duration = Duration::from_millis(25);
-
-/// Plain-text pasteboard types whose text can be written back as UTF-8 without losing content.
-/// macOS reports both the modern UTI and the legacy alias for a plain string pasteboard.
-const RESTORABLE_PLAIN_TEXT_TYPES: &[&str] = &[
-    "public.utf8-plain-text",
-    "public.utf16-plain-text",
-    "public.utf16-external-plain-text",
-    "NSStringPboardType",
-];
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -80,7 +72,21 @@ unsafe extern "C" {
     );
     fn CGEventSetFlags(event: CFTypeRef, flags: u64);
     fn CGEventSetIntegerValueField(event: CFTypeRef, field: u32, value: i64);
+    #[cfg(test)]
+    fn CGEventGetIntegerValueField(event: CFTypeRef, field: u32) -> i64;
     fn CGEventPost(tap: u32, event: CFTypeRef);
+}
+
+fn tag_synthetic_event(event: CFTypeRef) {
+    // SAFETY: `event` is a live `CGEventRef`; tagging field 42 lets the desktop safety
+    // `CGEventTap` distinguish Orbyn's synthetic input from physical human input.
+    unsafe {
+        CGEventSetIntegerValueField(
+            event,
+            K_CG_EVENT_SOURCE_USER_DATA,
+            ORBYN_SYNTHETIC_EVENT_TAG,
+        );
+    }
 }
 
 fn button_codes(button: PointerButton) -> (u32, u32, u32, u32) {
@@ -125,6 +131,7 @@ fn post_mouse_event(
             CGEventSetIntegerValueField(event.as_ptr(), K_CG_MOUSE_EVENT_CLICK_STATE, clicks);
         }
     }
+    tag_synthetic_event(event.as_ptr());
     // SAFETY: `event` is a live `CGEventRef` posted to the HID event tap.
     unsafe {
         CGEventPost(K_CG_HID_EVENT_TAP, event.as_ptr());
@@ -132,8 +139,23 @@ fn post_mouse_event(
     Ok(())
 }
 
+fn check_accessibility(granted: bool) -> Result<(), ComputerError> {
+    if !granted {
+        return Err(ComputerError::PermissionDenied {
+            permission: "accessibility".to_string(),
+            detail: "macOS Accessibility permission is not granted. Enable Accessibility (and Device Control / Data Access if prompted) in System Settings > Privacy & Security so pointer and keyboard input is not silently dropped.".to_string(),
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn require_accessibility_permission() -> Result<(), ComputerError> {
+    check_accessibility(super::cf::accessibility_granted())
+}
+
 /// Executes a normalized `0..=1000` pointer action against `window`.
 pub fn perform_pointer(window: &NativeWindow, action: &PointerAction) -> Result<(), ComputerError> {
+    require_accessibility_permission()?;
     match *action {
         PointerAction::Move { x, y } => {
             let (sx, sy) = denormalize_point(x, y, window.bounds)?;
@@ -153,23 +175,33 @@ pub fn perform_pointer(window: &NativeWindow, action: &PointerAction) -> Result<
             let (sx, sy) = denormalize_point(x, y, window.bounds)?;
             let pt = CGPoint { x: sx, y: sy };
             let (down, up, _, btn) = button_codes(button);
+            // Move cursor first with a tagged event so `CGEventTap` advances its anchor.
+            post_mouse_event(K_CG_EVENT_MOUSE_MOVED, pt, K_CG_MOUSE_BUTTON_LEFT, None)?;
             let clicks = click_count.max(1);
             for n in 1..=clicks {
+                if n > 1 {
+                    std::thread::sleep(POINTER_STEP_DELAY);
+                }
                 let state = Some(i64::from(n));
                 post_mouse_event(down, pt, btn, state)?;
+                std::thread::sleep(POINTER_STEP_DELAY);
                 post_mouse_event(up, pt, btn, state)?;
             }
             Ok(())
         }
         PointerAction::Down { x, y, button } => {
             let (sx, sy) = denormalize_point(x, y, window.bounds)?;
+            let pt = CGPoint { x: sx, y: sy };
             let (down, _, _, btn) = button_codes(button);
-            post_mouse_event(down, CGPoint { x: sx, y: sy }, btn, Some(1))
+            post_mouse_event(K_CG_EVENT_MOUSE_MOVED, pt, K_CG_MOUSE_BUTTON_LEFT, None)?;
+            post_mouse_event(down, pt, btn, Some(1))
         }
         PointerAction::Up { x, y, button } => {
             let (sx, sy) = denormalize_point(x, y, window.bounds)?;
+            let pt = CGPoint { x: sx, y: sy };
             let (_, up, _, btn) = button_codes(button);
-            post_mouse_event(up, CGPoint { x: sx, y: sy }, btn, Some(1))
+            post_mouse_event(K_CG_EVENT_MOUSE_MOVED, pt, K_CG_MOUSE_BUTTON_LEFT, None)?;
+            post_mouse_event(up, pt, btn, Some(1))
         }
         PointerAction::Drag {
             from_x,
@@ -181,9 +213,12 @@ pub fn perform_pointer(window: &NativeWindow, action: &PointerAction) -> Result<
             let (fx, fy) = denormalize_point(from_x, from_y, window.bounds)?;
             let (tx, ty) = denormalize_point(to_x, to_y, window.bounds)?;
             let (down, up, dragged, btn) = button_codes(button);
-            post_mouse_event(down, CGPoint { x: fx, y: fy }, btn, Some(1))?;
+            let start = CGPoint { x: fx, y: fy };
+            post_mouse_event(K_CG_EVENT_MOUSE_MOVED, start, K_CG_MOUSE_BUTTON_LEFT, None)?;
+            post_mouse_event(down, start, btn, Some(1))?;
             const STEPS: usize = 4;
             for step in 1..=STEPS {
+                std::thread::sleep(POINTER_STEP_DELAY);
                 let t = step as f64 / STEPS as f64;
                 let pt = CGPoint {
                     x: fx + (tx - fx) * t,
@@ -191,6 +226,7 @@ pub fn perform_pointer(window: &NativeWindow, action: &PointerAction) -> Result<
                 };
                 post_mouse_event(dragged, pt, btn, None)?;
             }
+            std::thread::sleep(POINTER_STEP_DELAY);
             post_mouse_event(up, CGPoint { x: tx, y: ty }, btn, Some(1))
         }
         PointerAction::Scroll {
@@ -231,6 +267,7 @@ pub fn perform_pointer(window: &NativeWindow, action: &PointerAction) -> Result<
             .ok_or_else(|| {
                 ComputerError::PlatformError("failed to create CGEvent scroll event".into())
             })?;
+            tag_synthetic_event(event.as_ptr());
             // SAFETY: `event` is a live `CGEventRef`.
             unsafe {
                 CGEventPost(K_CG_HID_EVENT_TAP, event.as_ptr());
@@ -254,87 +291,11 @@ pub fn modifiers_to_flags(modifiers: &[KeyModifier]) -> u64 {
     flags
 }
 
-/// Maps a key name (case-insensitive) to a macOS ANSI virtual keycode.
-pub fn key_name_to_keycode(key: &str) -> Option<u16> {
-    match key.to_ascii_lowercase().as_str() {
-        "a" => Some(0),
-        "s" => Some(1),
-        "d" => Some(2),
-        "f" => Some(3),
-        "h" => Some(4),
-        "g" => Some(5),
-        "z" => Some(6),
-        "x" => Some(7),
-        "c" => Some(8),
-        "v" => Some(9),
-        "b" => Some(11),
-        "q" => Some(12),
-        "w" => Some(13),
-        "e" => Some(14),
-        "r" => Some(15),
-        "y" => Some(16),
-        "t" => Some(17),
-        "1" => Some(18),
-        "2" => Some(19),
-        "3" => Some(20),
-        "4" => Some(21),
-        "6" => Some(22),
-        "5" => Some(23),
-        "=" | "equal" => Some(24),
-        "9" => Some(25),
-        "7" => Some(26),
-        "-" | "minus" => Some(27),
-        "8" => Some(28),
-        "0" => Some(29),
-        "]" | "bracketright" => Some(30),
-        "o" => Some(31),
-        "u" => Some(32),
-        "[" | "bracketleft" => Some(33),
-        "i" => Some(34),
-        "p" => Some(35),
-        "return" | "enter" => Some(36),
-        "l" => Some(37),
-        "j" => Some(38),
-        "'" | "quote" => Some(39),
-        "k" => Some(40),
-        ";" | "semicolon" => Some(41),
-        "\\" | "backslash" => Some(42),
-        "," | "comma" => Some(43),
-        "/" | "slash" => Some(44),
-        "n" => Some(45),
-        "m" => Some(46),
-        "." | "period" => Some(47),
-        "tab" => Some(48),
-        " " | "space" => Some(49),
-        "`" | "backquote" | "grave" => Some(50),
-        "backspace" | "delete" => Some(51),
-        "escape" | "esc" => Some(53),
-        "f1" => Some(122),
-        "f2" => Some(120),
-        "f3" => Some(99),
-        "f4" => Some(118),
-        "f5" => Some(96),
-        "f6" => Some(97),
-        "f7" => Some(98),
-        "f8" => Some(100),
-        "f9" => Some(101),
-        "f10" => Some(109),
-        "f11" => Some(103),
-        "f12" => Some(111),
-        "home" => Some(115),
-        "pageup" => Some(116),
-        "forwarddelete" => Some(117),
-        "end" => Some(119),
-        "pagedown" => Some(121),
-        "left" | "arrowleft" => Some(123),
-        "right" | "arrowright" => Some(124),
-        "down" | "arrowdown" => Some(125),
-        "up" | "arrowup" => Some(126),
-        _ => None,
-    }
-}
-
-fn post_key_event(keycode: u16, key_down: bool, flags: u64) -> Result<(), ComputerError> {
+pub(super) fn post_key_event(
+    keycode: u16,
+    key_down: bool,
+    flags: u64,
+) -> Result<(), ComputerError> {
     // SAFETY: `CGEventCreateKeyboardEvent` returns a new +1 `CGEventRef` or null.
     let event =
         Cf::owned(unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), keycode, key_down) })
@@ -347,6 +308,7 @@ fn post_key_event(keycode: u16, key_down: bool, flags: u64) -> Result<(), Comput
             CGEventSetFlags(event.as_ptr(), flags);
         }
     }
+    tag_synthetic_event(event.as_ptr());
     // SAFETY: `event` is a live `CGEventRef`.
     unsafe {
         CGEventPost(K_CG_HID_EVENT_TAP, event.as_ptr());
@@ -356,6 +318,7 @@ fn post_key_event(keycode: u16, key_down: bool, flags: u64) -> Result<(), Comput
 
 /// Executes a keyboard action via CoreGraphics `CGEvent`.
 pub fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
+    require_accessibility_permission()?;
     match action {
         KeyAction::Press { key, modifiers } => {
             let code = key_name_to_keycode(key)
@@ -375,8 +338,7 @@ pub fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
             post_key_event(code, false, modifiers_to_flags(modifiers))
         }
         KeyAction::TypeText { text } => {
-            let utf16: Vec<u16> = text.encode_utf16().collect();
-            for chunk in utf16.chunks(MAX_UNICODE_CHUNK_UTF16) {
+            for chunk in chunk_utf16_surrogate_safe(text, MAX_UNICODE_CHUNK_UTF16) {
                 for key_down in [true, false] {
                     // SAFETY: `CGEventCreateKeyboardEvent` returns a new +1 `CGEventRef` or null.
                     let event = Cf::owned(unsafe {
@@ -392,6 +354,10 @@ pub fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
                             chunk.len(),
                             chunk.as_ptr(),
                         );
+                    }
+                    tag_synthetic_event(event.as_ptr());
+                    // SAFETY: `event` is a live `CGEventRef`.
+                    unsafe {
                         CGEventPost(K_CG_HID_EVENT_TAP, event.as_ptr());
                     }
                 }
@@ -401,7 +367,38 @@ pub fn perform_key(action: &KeyAction) -> Result<(), ComputerError> {
     }
 }
 
-/// Brings `window`'s owning application to the foreground and raises `window` via AX if permitted.
+fn frontmost_app_pid() -> Option<i32> {
+    autoreleasepool(|_| {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|app| {
+                // SAFETY: `NSRunningApplication` responds to `-processIdentifier` returning `pid_t`.
+                unsafe { msg_send![&*app, processIdentifier] }
+            })
+    })
+}
+
+fn wait_for_frontmost_pid(
+    target_pid: i32,
+    mut current_pid: impl FnMut() -> Option<i32>,
+    timeout: Duration,
+    poll_interval: Duration,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if current_pid() == Some(target_pid) {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep((deadline - now).min(poll_interval));
+    }
+}
+
+/// Brings `window`'s owning application to the foreground, raises `window` via AX if permitted,
+/// and waits boundedly for `frontmostApplication` to settle on `window.pid` before returning.
 pub fn activate_window(window: &NativeWindow) -> Result<(), ComputerError> {
     autoreleasepool(|_| {
         let pid = i32::try_from(window.pid)
@@ -420,147 +417,15 @@ pub fn activate_window(window: &NativeWindow) -> Result<(), ComputerError> {
             )));
         }
         let _ = raise_window_ax(window.pid, window.id);
+        let _ = wait_for_frontmost_pid(
+            pid,
+            frontmost_app_pid,
+            FOCUS_SETTLE_TIMEOUT,
+            FOCUS_SETTLE_POLL_INTERVAL,
+        );
         Ok(())
     })
 }
-
-fn pasteboard_type_names(pasteboard: &NSPasteboard) -> Vec<String> {
-    let Some(types) = pasteboard.types() else {
-        return Vec::new();
-    };
-    (0..types.count())
-        .map(|index| types.objectAtIndex(index).to_string())
-        .collect()
-}
-
-fn pasteboard_item_count(pasteboard: &NSPasteboard) -> usize {
-    // SAFETY: `pasteboardItems` returns an autoreleased array inspected synchronously
-    // inside the caller's autorelease pool and while the pasteboard is unchanged.
-    let entries: *mut objc2::runtime::AnyObject = unsafe { msg_send![pasteboard, pasteboardItems] };
-    if entries.is_null() {
-        0
-    } else {
-        // SAFETY: `entries` is a non-null NSArray of NSPasteboardItem.
-        unsafe { msg_send![entries, count] }
-    }
-}
-
-/// A clipboard can be restored only when it is empty, or holds one plain-text item with only
-/// text aliases (macOS reports both a UTI and the legacy `NSStringPboardType` for plain text).
-/// Rich, file, or private formats are refused rather than lossily overwritten with plain text.
-fn restore_formats_are_safe(types: &[String], item_count: usize, has_text: bool) -> bool {
-    if !has_text {
-        return types.is_empty() && item_count == 0;
-    }
-    item_count == 1
-        && !types.is_empty()
-        && types
-            .iter()
-            .all(|name| RESTORABLE_PLAIN_TEXT_TYPES.contains(&name.as_str()))
-}
-
-/// Safely pastes `text` into the active window using `Cmd+V`, verifying consumption without
-/// blind retries and restoring the previous clipboard only if `changeCount` still matches.
-pub fn safe_paste(
-    window: &NativeWindow,
-    text: &str,
-    options: &PasteOptions,
-) -> Result<PasteResult, ComputerError> {
-    autoreleasepool(|_| {
-        let pasteboard = NSPasteboard::generalPasteboard();
-        // SAFETY: `NSPasteboardTypeString` is a static Cocoa constant string.
-        let string_type = unsafe { NSPasteboardTypeString };
-        let initial_count = pasteboard.changeCount();
-        let previous = pasteboard.stringForType(string_type).map(|s| s.to_string());
-        if options.restore_clipboard {
-            let formats = pasteboard_type_names(&pasteboard);
-            let items = pasteboard_item_count(&pasteboard);
-            if !restore_formats_are_safe(&formats, items, previous.is_some())
-                || pasteboard.changeCount() != initial_count
-            {
-                return Err(ComputerError::ClipboardError(
-                    PASTE_RESTORE_REFUSED_MESSAGE.into(),
-                ));
-            }
-        }
-
-        let restore = || {
-            pasteboard.clearContents();
-            match &previous {
-                Some(prev) => pasteboard.setString_forType(&NSString::from_str(prev), string_type),
-                None => true,
-            }
-        };
-        let cleared = pasteboard.clearContents();
-        let ns_text = NSString::from_str(text);
-        if !pasteboard.setString_forType(&ns_text, string_type) {
-            if options.restore_clipboard && pasteboard.changeCount() == cleared {
-                restore();
-            }
-            return Err(ComputerError::ClipboardError(
-                "failed to write string to NSPasteboard".to_string(),
-            ));
-        }
-        let written_count = pasteboard.changeCount();
-
-        let before_value = read_focused_element_value(window.pid);
-
-        let dispatch = post_key_event(KEYCODE_V, true, K_CG_EVENT_FLAG_MASK_COMMAND)
-            .and_then(|()| post_key_event(KEYCODE_V, false, K_CG_EVENT_FLAG_MASK_COMMAND));
-        if let Err(error) = dispatch {
-            if options.restore_clipboard && pasteboard.changeCount() == written_count {
-                restore();
-            }
-            return Err(error);
-        }
-
-        let deadline = Instant::now() + Duration::from_millis(options.paste_read_timeout_ms);
-        let mut consumed = false;
-        let mut reason = String::new();
-
-        loop {
-            if pasteboard.changeCount() != written_count {
-                consumed = true;
-                break;
-            }
-            if let Some(after) = read_focused_element_value(window.pid)
-                && before_value.as_deref() != Some(after.as_str())
-            {
-                consumed = true;
-                break;
-            }
-            if Instant::now() >= deadline {
-                reason = if before_value.is_none() {
-                    "AX focused value unavailable or secure; paste consumption unverified"
-                        .to_string()
-                } else {
-                    format!(
-                        "focused element value did not change within {}ms",
-                        options.paste_read_timeout_ms
-                    )
-                };
-                break;
-            }
-            std::thread::sleep(PASTE_POLL_INTERVAL);
-        }
-
-        let restored = if options.restore_clipboard && pasteboard.changeCount() == written_count {
-            restore()
-        } else {
-            false
-        };
-
-        if consumed {
-            Ok(PasteResult::Consumed { restored })
-        } else {
-            Ok(PasteResult::PasteNotConsumed { restored, reason })
-        }
-    })
-}
-
-#[cfg(test)]
-#[path = "paste_tests.rs"]
-mod paste_tests;
 
 #[cfg(test)]
 mod tests {
@@ -593,5 +458,63 @@ mod tests {
                 | K_CG_EVENT_FLAG_MASK_CONTROL
                 | K_CG_EVENT_FLAG_MASK_ALTERNATE
         );
+    }
+
+    #[test]
+    fn synthetic_event_tag_roundtrips_in_cg_event_user_data() {
+        let event = Cf::owned(unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), 0, true) })
+            .expect("create CGEvent");
+        tag_synthetic_event(event.as_ptr());
+        let read_back =
+            unsafe { CGEventGetIntegerValueField(event.as_ptr(), K_CG_EVENT_SOURCE_USER_DATA) };
+        assert_eq!(read_back, ORBYN_SYNTHETIC_EVENT_TAG);
+        assert_eq!(&ORBYN_SYNTHETIC_EVENT_TAG.to_be_bytes(), b"ORBYNSYN");
+    }
+
+    #[test]
+    fn accessibility_guard_rejects_untrusted_process_with_clear_permission_error() {
+        assert!(check_accessibility(true).is_ok());
+        let err = check_accessibility(false).unwrap_err();
+        match err {
+            ComputerError::PermissionDenied { permission, detail } => {
+                assert_eq!(permission, "accessibility");
+                assert!(detail.contains("Accessibility"), "{detail}");
+                assert!(detail.contains("Device Control"), "{detail}");
+            }
+            other => panic!("expected PermissionDenied, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn focus_settle_wait_polls_until_target_pid_becomes_frontmost_or_times_out() {
+        let mut polls = 0;
+        let step = Duration::from_millis(5);
+        assert!(wait_for_frontmost_pid(
+            4242,
+            || {
+                polls += 1;
+                Some(if polls < 3 { 1000 } else { 4242 })
+            },
+            Duration::from_millis(150),
+            step
+        ));
+        assert_eq!(polls, 3);
+        let mut fast = 0;
+        assert!(wait_for_frontmost_pid(
+            4242,
+            || {
+                fast += 1;
+                Some(4242)
+            },
+            Duration::from_millis(150),
+            step
+        ));
+        assert_eq!(fast, 1);
+        assert!(!wait_for_frontmost_pid(
+            4242,
+            || Some(9999),
+            Duration::from_millis(20),
+            step
+        ));
     }
 }

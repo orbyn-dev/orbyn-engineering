@@ -189,8 +189,10 @@ impl Core {
         self.terminals.close_all();
         self.code_terminals.close_all();
         self.previews.close_all();
+        self.stop_live_talker().await;
         self.computer.shutdown().await;
         crate::operations::telemetry_export::finish().await;
+        self.store.optimize();
     }
 
     fn cursor_host_pool(&self) -> Result<std::sync::Arc<crate::agents::driver::host::Pool>> {

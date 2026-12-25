@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import { DirectStopNotice } from "../DirectStopNotice";
 import { StoppedRunCard } from "../StoppedRunCard";
-import { clearLiveHumanStop, clearLiveHumanStopsForTest, markLiveHumanStop } from "../liveStop";
+import { clearLiveHumanStop, clearLiveHumanStopsForTest, markLiveHumanStop } from "../../../../crew";
 import { auditA11y } from "../../../../crew/shared/a11yAudit.test-support";
 const continuous = (): CrewPolicyRead => ({
   saved_policy: { mode: "continuous", version: 2 },
@@ -19,13 +19,21 @@ const worker = {
 };
 afterEach(() => clearLiveHumanStopsForTest());
 describe("Order 5 S2 direct stopped labels", () => {
-  it("shows the live human-stop label with the reload caveat, policy and worker readings", () => {
+  it("shows the live human-stop label with the reload caveat, policy and worker readings inside collapsible Details", () => {
     markLiveHumanStop("t1", "u2");
-    render(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Retired" policy={continuous()} worker={worker} contextPercent={51} />);
+    const { container } = render(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Retired" policy={continuous()} worker={worker} contextPercent={51} />);
     const note = screen.getByRole("status", { name: "Stopped bot" });
+    expect(note).toHaveAttribute("data-run-state", "stopped-changes-kept");
     expect(note).toHaveAttribute("data-stop-label", "stopped_by_you");
     expect(note).toHaveAttribute("data-stop-caveat", "true");
     expect(note).toHaveTextContent("Stopped · Changes kept");
+    const details = container.querySelector("details.cng-stopnote-details") as HTMLDetailsElement | null;
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+    expect(auditA11y(container)).toEqual([]);
+    fireEvent.click(screen.getByText("Details"));
+    expect(details?.open).toBe(true);
+    expect(auditA11y(container)).toEqual([]);
     expect(note).toHaveTextContent("Stop label: Stopped · Stopped by you");
     expect(note).toHaveTextContent("shown during the live session; after reload, a generic Stopped label is shown unless a specific stop cause was saved");
     expect(note).not.toHaveTextContent(/live copy|closed cause|bare Stopped/);
@@ -55,17 +63,6 @@ describe("Order 5 S2 direct stopped labels", () => {
     expect(closed).toHaveAttribute("data-stop-caveat", "false");
     expect(closed).not.toHaveTextContent("after reload");
     rerender(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Building" policy={continuous()} />);
-    expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
-  });
-  it("does not show the stopped-bot notice for a paused-at-turn-budget worker", () => {
-    render(<DirectStopNotice threadId="t1" botId="u2" statusLabel="Paused" stopCode="turn_budget" policy={continuous()} />);
-    expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
-  });
-  it("does not render the stopped notice for the real P0 paused-at-budget label, even with a stale live mark", () => {
-    markLiveHumanStop("t1", "u2");
-    const { rerender } = render(<DirectStopNotice threadId="t1" botId="u2" botState="paused" statusLabel="Stopped · turn budget" stopCode="turn_budget" policy={continuous()} />);
-    expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
-    rerender(<DirectStopNotice threadId="t1" botId="u2" botState="paused" statusLabel="Stopped · turn budget" stopCode={null} policy={continuous()} />);
     expect(screen.queryByRole("status", { name: "Stopped bot" })).toBeNull();
   });
   it("shows Failed with its danger heading only for a failed stop", () => {
@@ -105,40 +102,57 @@ describe("Order 5 S2 direct stopped labels", () => {
     expect(auto).not.toHaveTextContent("Stopped by you");
   });
 describe("Order 5 S2 cancelled run row", () => {
-  it("keeps changes with the reload caveat, G4 copy, policy and actions", () => {
+  it("renders a compact summary with inline actions and keeps caveat, G4 copy, and policy in collapsible Details", () => {
     const onReview = vi.fn();
     const onChecks = vi.fn();
-    render(<StoppedRunCard policy={continuous()} onReviewChanges={onReview} onViewChecks={onChecks} />);
+    const { container } = render(<StoppedRunCard policy={continuous()} onReviewChanges={onReview} onViewChecks={onChecks} />);
     const row = screen.getByRole("status", { name: "Stopped run · Changes kept" });
     expect(row).toHaveAttribute("data-run-state", "stopped-changes-kept");
+    expect(row).toHaveAttribute("data-stop-caveat", "true");
     expect(row).toHaveTextContent("Stopped · Changes kept");
+    expect(row).toHaveTextContent("Builder stopped before verification · edits kept");
+    expect(row).not.toHaveTextContent("design-ahead read projection");
+
+    const details = container.querySelector("details.cng-cancelled-details") as HTMLDetailsElement | null;
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+    expect(screen.getByText("Details")).toBeVisible();
+
+    fireEvent.click(screen.getByText("Details"));
+    expect(details?.open).toBe(true);
     expect(row).toHaveTextContent("Stop label: Stopped (after reload, a generic Stopped label is shown unless a specific stop cause was saved)");
     expect(row).toHaveTextContent("Stop ended the active run; recorded changes, checks and receipts are kept.");
-    expect(row).toHaveTextContent("Builder stopped before verification. The local edits are still in your checkout. Nothing is marked verified.");
+    expect(row).toHaveTextContent("The local edits are still in your checkout. Nothing is marked verified.");
     expect(row).toHaveTextContent("Policy: Continuous · no turn limit");
-    expect(row).not.toHaveTextContent("design-ahead read projection");
+
     fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
     expect(onReview).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "View checks" }));
     expect(onChecks).toHaveBeenCalled();
   });
-  it("uses the live human-stop label when observed and keeps the caveat", () => {
+  it("uses the live human-stop label when observed and keeps the caveat in Details", () => {
     render(<StoppedRunCard policy={continuous()} targetName="U2" liveHumanStop />);
     const row = screen.getByRole("status", { name: "Stopped run · Changes kept" });
+    expect(row).toHaveTextContent("U2 stopped before verification · edits kept");
+    fireEvent.click(screen.getByText("Details"));
     expect(row).toHaveTextContent("Stop label: Stopped · Stopped by you (shown during the live session; after reload, a generic Stopped label is shown unless a specific stop cause was saved).");
-    expect(row).toHaveTextContent("U2 stopped before verification.");
   });
   it("uses closed stopped_by_you without a live caveat, and generic Stopped otherwise", () => {
     const { rerender } = render(<StoppedRunCard policy={continuous()} stopCode="stopped_by_you" />);
     const closed = screen.getByRole("status", { name: "Stopped run · Changes kept" });
+    expect(closed).toHaveAttribute("data-stop-caveat", "false");
+    fireEvent.click(screen.getByText("Details"));
     expect(closed).toHaveTextContent("Stop label: Stopped · Stopped by you.");
     expect(closed).not.toHaveTextContent("after reload");
     rerender(<StoppedRunCard policy={continuous()} stopCode="stopped" />);
     const generic = screen.getByRole("status", { name: "Stopped run · Changes kept" });
+    expect(generic).toHaveAttribute("data-stop-caveat", "true");
     expect(generic).toHaveTextContent("Stop label: Stopped (after reload, a generic Stopped label is shown unless a specific stop cause was saved).");
   });
-  it("passes the a11y audit", () => {
+  it("passes the a11y audit both collapsed and expanded", () => {
     const { container } = render(<StoppedRunCard policy={continuous()} onReviewChanges={() => {}} onViewChecks={() => {}} />);
+    expect(auditA11y(container)).toEqual([]);
+    fireEvent.click(screen.getByText("Details"));
     expect(auditA11y(container)).toEqual([]);
   });
 });

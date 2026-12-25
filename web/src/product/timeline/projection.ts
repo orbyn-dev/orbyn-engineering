@@ -1,21 +1,29 @@
 import { applyBackgroundTaskEvent, parseToolHeartbeat, readStoppedTask } from "./backgroundTasks";
 import { botReviewNotice, matchesLegacyBotResultMessage, readBotResult, readCounterexampleComparison, readCounterexampleFinding } from "./botResult";
 import { compactedUsage, compactingActivity, compactionSettledNotice, isRunningCompactionActivity } from "./compaction";
+import { formatHandoffSummary, readContextHandoff } from "./handoff";
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
-import { createFold, emptyLog, extendSeen, logMeta, mutableBackgroundTasks, mutableItems, mutableRuns, mutableSent, mutableTimeline, patch, put, removeItemByKey, type Fold, type LogMeta } from "./state/projectionState";
+import { applyChiefCommsEvent, seedChiefCommsMeta, takePendingChiefMessage } from "./state/chiefCommsProjection";
+import { createFold, emptyLog, extendSeen, jsonRecord as record, logMeta, mutableBackgroundTasks, mutableItems, mutableRuns, mutableSent, mutableTimeline, patch, put, removeItemByKey, type Fold, type LogMeta } from "./state/projectionState";
+import { parseSignInRequirement, readEventEngine, seedAttribution, type RunErrorAttribution } from "./state/runAttribution";
 import { approvalFromContent, diffFiles, outcomeType, planSteps } from "./snapshots";
 import { applySubagentActivity, settleSubagentForTool } from "./subagent";
-import type { RunSpan, SentAttachment, SignInRequirement, ThreadLog, TimelineEntry, WorkflowState } from "./types";
+import type { RunSpan, SentAttachment, ThreadLog, TimelineEntry, WorkflowState } from "./types";
 import type { AgUiEvent, JsonValue, WireThreadEvent } from "../../api/types";
 
 export { approvalFromContent, emptyLog };
 
 const WORKFLOW_STATES: readonly string[] = ["running", "completed", "failed", "stopped"];
 
-function record(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
-  if (value === undefined) return null;
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+function suppressFallbackMessage(
+  fold: Fold,
+  scoped: (prefix: string, id: string) => string,
+  fallbackMessageId: string | null | undefined,
+): void {
+  if (!fallbackMessageId) return;
+  fold.suppressedMessages.add(fallbackMessageId);
+  removeItemByKey(fold, scoped("msg", fallbackMessageId));
 }
 
 /** True when `text` is a complete standalone JSON object (never a partial streaming chunk). */
@@ -87,67 +95,42 @@ function warningText(value: JsonValue): string {
   return text || "The engine reported a warning.";
 }
 
-const isBundledEngineId = (id: string | null | undefined): boolean =>
-  Boolean(id && (id === "deepseek" || id.startsWith("deepseek:")));
-
-function parseSignInRequirement(value: JsonValue): SignInRequirement {
-  const body = record(value);
-  const command = typeof body?.command === "string" ? body.command : null;
-  const engine = typeof body?.engine === "string" && body.engine.trim() ? body.engine.trim() : null;
-  return { command, engine, bundled: body?.bundled === true || isBundledEngineId(engine) };
-}
-
-const readEventEngine = (event: AgUiEvent): string | null => {
-  const raw = (event as { engine?: unknown }).engine;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
-};
-
-interface RunErrorAttribution { signInByRun: Map<string, SignInRequirement>; runEngineByRun: Map<string, string>; }
-
-function seedAttribution(events: readonly WireThreadEvent[]): RunErrorAttribution {
-  const signInByRun = new Map<string, SignInRequirement>();
-  const runEngineByRun = new Map<string, string>();
-  const closedRuns = new Set<string>();
-  let seenTerminal = false;
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const { run_id: runId, event: ev } = events[i]!;
-    const runKey = runId ?? "";
-    if (ev.type === "RUN_FINISHED" || ev.type === "RUN_ERROR") { seenTerminal = true; if (runKey) closedRuns.add(runKey); continue; }
-    if ((runKey && closedRuns.has(runKey)) || (!runKey && seenTerminal)) continue;
-    if (ev.type === "CUSTOM" && ev.name === "engine.sign_in_required" && !signInByRun.has(runKey)) {
-      const req = parseSignInRequirement(ev.value);
-      signInByRun.set(runKey, req);
-      if (req.engine && !runEngineByRun.has(runKey)) runEngineByRun.set(runKey, req.engine);
-    } else if (ev.type === "RUN_STARTED") {
-      const engine = readEventEngine(ev);
-      if (engine && !runEngineByRun.has(runKey)) runEngineByRun.set(runKey, engine);
-    }
-  }
-  return { signInByRun, runEngineByRun };
-}
-
 function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null, attribution: RunErrorAttribution): void {
-  // Terminal runs are immutable: late or duplicate frames for a closed run_id cannot revive or mutate it.
-  if (wire.run_id && fold.runs[wire.run_id]?.endedAt != null) return;
   const event: AgUiEvent = wire.event;
-  const base = { seq: wire.seq, ts: wire.ts, runId: wire.run_id };
+  // Forked threads copy parent events with wire.run_id = null; track openRunId from RUN_STARTED..RUN_FINISHED/ERROR.
+  const eventRunId = (event.type === "RUN_STARTED" || event.type === "RUN_FINISHED") && event.runId ? event.runId : null;
+  const effectiveRunId = wire.run_id ?? eventRunId ?? fold.openRunId;
+  // Terminal runs are immutable: late or duplicate frames for a closed run_id cannot revive or mutate it.
+  if (effectiveRunId && fold.runs[effectiveRunId]?.endedAt != null) return;
+  // Keep base.runId strictly wire.run_id so forked parent items never pose as local runs in Activity/MessageActions.
+  const base = {
+    seq: wire.seq,
+    ts: wire.ts,
+    runId: wire.run_id,
+    ...(wire.run_id === null && effectiveRunId !== null ? { implicitRunId: effectiveRunId } : {}),
+  };
   // Engines reuse ids between runs; each run keeps its own rows.
-  const scoped = (kind: string, id: string) => `${kind}:${wire.run_id ?? ""}:${id}`;
+  const scoped = (kind: string, id: string) => `${kind}:${effectiveRunId ?? ""}:${id}`;
   const log = (label: string, detail: string | null, tone: TimelineEntry["tone"] = "neutral", call?: string) =>
     mutableTimeline(fold).push({ seq: wire.seq, ts: wire.ts, label, detail, tone, ...(call ? { call } : {}) });
   const endRun = (outcome: RunSpan["outcome"]) => {
-    const id = wire.run_id;
+    const id = effectiveRunId;
     if (!id) return;
     const runs = mutableRuns(fold);
     const span = runs[id];
-    runs[id] = { startedAt: span?.startedAt ?? wire.ts, endedAt: wire.ts, outcome };
+    runs[id] = { ...span, startedAt: span?.startedAt ?? wire.ts, endedAt: wire.ts, outcome };
   };
 
   switch (event.type) {
     case "RUN_STARTED": {
-      if (wire.run_id) mutableRuns(fold)[wire.run_id] = { startedAt: wire.ts, endedAt: null, outcome: null };
+      fold.openRunId = wire.run_id === null && event.runId ? event.runId : null;
+      if (effectiveRunId) {
+        const runs = mutableRuns(fold);
+        const prev = runs[effectiveRunId];
+        runs[effectiveRunId] = { ...prev, startedAt: wire.ts, endedAt: null, outcome: null };
+      }
       const runEngine = readEventEngine(event);
-      if (runEngine) attribution.runEngineByRun.set(wire.run_id ?? "", runEngine);
+      if (runEngine) attribution.runEngineByRun.set(effectiveRunId ?? "", runEngine);
       log("Run started", null);
       break;
     }
@@ -155,7 +138,8 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       fold.toolHeartbeat = null;
       const outcome = outcomeType(event.outcome);
       endRun(outcome === "cancelled" ? "cancelled" : "success");
-      const runKey = wire.run_id ?? "";
+      fold.openRunId = null;
+      const runKey = effectiveRunId ?? "";
       attribution.runEngineByRun.delete(runKey);
       attribution.signInByRun.delete(runKey);
       if (outcome === "cancelled") {
@@ -167,7 +151,8 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
     case "RUN_ERROR": {
       fold.toolHeartbeat = null;
       endRun("failed");
-      const runKey = wire.run_id ?? "";
+      fold.openRunId = null;
+      const runKey = effectiveRunId ?? "";
       const signIn = attribution.signInByRun.get(runKey) ?? (runKey !== "" ? attribution.signInByRun.get("") : undefined);
       if (signIn) { attribution.signInByRun.delete(runKey); if (runKey !== "") attribution.signInByRun.delete(""); }
       const runEngine = readEventEngine(event) ?? signIn?.engine
@@ -183,10 +168,13 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
     }
     case "TEXT_MESSAGE_START": {
       if (fold.suppressedMessages.has(event.messageId)) break;
-      const carried = event.role === "user" && wire.run_id ? fold.sent[wire.run_id] : undefined;
+      const key = scoped("msg", event.messageId);
+      const carried = event.role === "user" && effectiveRunId ? fold.sent[effectiveRunId] : undefined;
+      const chiefMessage = takePendingChiefMessage(fold, key, event.messageId);
       put(fold, {
-        ...base, key: scoped("msg", event.messageId), kind: "message", role: event.role, text: "", done: false,
+        ...base, key, kind: "message", role: event.role, text: "", done: false,
         ...(carried && carried.length > 0 ? { attachments: carried } : {}),
+        ...(chiefMessage ? { chiefMessage } : {}),
       });
       break;
     }
@@ -273,6 +261,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       break;
     }
     case "CUSTOM": {
+      if (applyChiefCommsEvent(fold, wire, effectiveRunId, base, log)) break;
       const warning = event.name === "engine.warning" ? warningText(event.value) : null;
       const note = lifecycleNote(event.name, event.value, engineName);
       if (warning !== null) {
@@ -299,10 +288,10 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
             }]
             : [];
         });
-        if (wire.run_id) mutableSent(fold)[wire.run_id] = sent;
+        if (effectiveRunId) mutableSent(fold)[effectiveRunId] = sent;
         if (sent.length > 0) {
           const at = fold.items.findIndex(
-            (item) => item.kind === "message" && item.role === "user" && item.runId === wire.run_id,
+            (item) => item.kind === "message" && item.role === "user" && (item.runId ?? item.implicitRunId ?? null) === effectiveRunId,
           );
           if (at >= 0) {
             const item = fold.items[at];
@@ -314,10 +303,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         if (result) {
           put(fold, result);
           fold.botResultTaskIds.add(result.taskId);
-          if (result.fallbackMessageId) {
-            fold.suppressedMessages.add(result.fallbackMessageId);
-            removeItemByKey(fold, scoped("msg", result.fallbackMessageId));
-          }
+          suppressFallbackMessage(fold, scoped, result.fallbackMessageId);
           const review = botReviewNotice(result);
           log(
             `${result.botName} (${result.status})`,
@@ -327,7 +313,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         }
       } else if (event.name === "engine.sign_in_required") {
         const req = parseSignInRequirement(event.value);
-        const runKey = wire.run_id ?? "";
+        const runKey = effectiveRunId ?? "";
         attribution.signInByRun.set(runKey, req);
         if (req.engine) attribution.runEngineByRun.set(runKey, req.engine);
       } else if (event.name === "engine.retrying") {
@@ -337,20 +323,14 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         const finding = readCounterexampleFinding(event.value, base);
         if (finding) {
           put(fold, finding);
-          if (finding.fallbackMessageId) {
-            fold.suppressedMessages.add(finding.fallbackMessageId);
-            removeItemByKey(fold, scoped("msg", finding.fallbackMessageId));
-          }
+          suppressFallbackMessage(fold, scoped, finding.fallbackMessageId);
           log(`Counterexample: ${finding.title}`, finding.summary, "attention");
         }
       } else if (event.name === "crew.counterexample_comparison") {
         const comparison = readCounterexampleComparison(event.value, base);
         if (comparison) {
           put(fold, comparison);
-          if (comparison.fallbackMessageId) {
-            fold.suppressedMessages.add(comparison.fallbackMessageId);
-            removeItemByKey(fold, scoped("msg", comparison.fallbackMessageId));
-          }
+          suppressFallbackMessage(fold, scoped, comparison.fallbackMessageId);
           log(`Counterexample comparison: ${comparison.question ?? comparison.title ?? "four versions"}`, null, "attention");
         }
       } else if (event.name === "pi.notify") {
@@ -434,7 +414,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       } else if (event.name === "subagent.activity") {
         fold.subagents = applySubagentActivity(fold.subagents, event.value);
       } else if (event.name === "context.compacting") {
-        const { key, content } = compactingActivity(event.value, wire.run_id);
+        const { key, content } = compactingActivity(event.value, effectiveRunId);
         put(fold, { ...base, key, kind: "activity", activityType: "context-compaction", content });
       } else if (event.name === "context.compacted" || event.name === "context.compaction_failed") {
         if (fold.items.some(isRunningCompactionActivity)) {
@@ -446,6 +426,12 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         put(fold, { ...base, key: `notice:${wire.seq}`, kind: "notice", ...notice });
         if (event.name === "context.compacted") fold.usage = compactedUsage(event.value, fold.usage);
         log(notice.text, null, notice.tone === "error" ? "error" : "neutral");
+      } else if (event.name === "context.handoff") {
+        const handoff = readContextHandoff(event.value, base);
+        if (handoff) {
+          put(fold, handoff);
+          log("Context handoff", formatHandoffSummary(handoff));
+        }
       } else if (event.name === "usage") {
         fold.usage = event.value;
       } else if (event.name === "background.task.started" || event.name === "background.task.progress" || event.name === "background.task.ended") {
@@ -457,7 +443,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
       } else if (event.name === "background.stopped") {
         const task = readStoppedTask(event.value);
         if (task) {
-          const key = "stopped:" + (wire.run_id ?? "");
+          const key = "stopped:" + (effectiveRunId ?? "");
           const at = fold.index.get(key);
           if (at === undefined) put(fold, { ...base, key, kind: "stopped", tasks: [task] });
           else {
@@ -501,19 +487,29 @@ export function withoutRewound(events: readonly WireThreadEvent[]): readonly Wir
 }
 
 interface FoldResult {
-  projected: Pick<ThreadLog, "items" | "timeline" | "runs" | "subagents" | "backgroundTasks" | "toolHeartbeat" | "usage" | "sent">;
+  projected: Pick<ThreadLog, "items" | "timeline" | "runs" | "subagents" | "backgroundTasks" | "toolHeartbeat" | "usage" | "sent" | "internalWork">;
   itemIndex: Map<string, number>;
   suppressedMessages: Set<string>;
   botResultTaskIds: Set<string>;
+  openRunId: string | null;
+  pendingChiefMessages: Fold["pendingChiefMessages"];
 }
 
 function fold(threadId: string, log: ThreadLog, events: readonly WireThreadEvent[], incremental: boolean, engineName: string | null, reusedMeta: LogMeta | null): FoldResult {
   const working = createFold(threadId, log, incremental, reusedMeta);
+  if (incremental && !reusedMeta) seedChiefCommsMeta(working, withoutRewound(log.events));
   const activeEvents = incremental ? events : withoutRewound(events);
   const attribution = incremental ? seedAttribution(log.events) : { signInByRun: new Map(), runEngineByRun: new Map() };
   for (let i = 0; i < activeEvents.length; i += 1) applyEvent(working, activeEvents[i]!, engineName, attribution);
-  const { items, timeline, runs, subagents, backgroundTasks, toolHeartbeat, usage, sent } = working;
-  return { projected: { items, timeline, runs, subagents, backgroundTasks, toolHeartbeat, usage, sent }, itemIndex: working.index, suppressedMessages: working.suppressedMessages, botResultTaskIds: working.botResultTaskIds };
+  const { items, timeline, runs, subagents, backgroundTasks, toolHeartbeat, usage, sent, internalWork } = working;
+  return {
+    projected: { items, timeline, runs, subagents, backgroundTasks, toolHeartbeat, usage, sent, internalWork },
+    itemIndex: working.index,
+    suppressedMessages: working.suppressedMessages,
+    botResultTaskIds: working.botResultTaskIds,
+    openRunId: working.openRunId,
+    pendingChiefMessages: working.pendingChiefMessages,
+  };
 }
 
 /**
@@ -562,7 +558,7 @@ export function applyEvents(threadId: string, log: ThreadLog, incoming: readonly
   const rewound = fresh.some((event) => rewoundThrough(event) !== null);
   const events = inOrder ? log.events.concat(fresh) : log.events.concat(fresh).sort((a, b) => a.seq - b.seq);
   const incremental = inOrder && !rewound;
-  const { projected, itemIndex, suppressedMessages, botResultTaskIds } = incremental
+  const { projected, itemIndex, suppressedMessages, botResultTaskIds, openRunId, pendingChiefMessages } = incremental
     ? fold(threadId, log, fresh, true, engineName, canTakeOwnership ? meta : null)
     : fold(threadId, emptyLog, events, false, engineName, null);
 
@@ -578,6 +574,6 @@ export function applyEvents(threadId: string, log: ThreadLog, incoming: readonly
     lastSeq: Math.max(log.lastSeq, fresh.at(-1)?.seq ?? 0),
     ...projected,
   };
-  logMeta.set(next, { owned: true, itemIndex, suppressedMessages, botResultTaskIds });
+  logMeta.set(next, { owned: true, itemIndex, suppressedMessages, botResultTaskIds, openRunId, pendingChiefMessages });
   return next;
 }

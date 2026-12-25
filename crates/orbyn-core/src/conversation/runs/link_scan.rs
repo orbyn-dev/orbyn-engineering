@@ -515,9 +515,9 @@ mod tests {
             files: &[],
             handoff: None,
             crew_coordinator: None,
+            computer_use: None,
         });
-        assert!(prompt_ctx.contains("orbyn_pull_link"));
-        assert!(prompt_ctx.contains("orbyn_issue_link"));
+        assert!(prompt_ctx.contains("orbyn_pull_link") && prompt_ctx.contains("orbyn_issue_link"));
         assert!(prompt_ctx.contains("orbyn_pull_watch"));
         assert!(prompt_ctx.contains("orbyn_issue_watch"));
 

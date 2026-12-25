@@ -1,23 +1,16 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { PreviewTab } from "../../../api/types";
 import { BrowserView } from "./BrowserPanel";
-
-class FakeSocket {
-  onmessage: ((event: { data: string }) => void) | null = null;
-  close() {}
-}
+import { FakePreviewSocket as FakeSocket, makePreviewTab } from "./tests/test-support";
 
 beforeEach(() => { vi.stubGlobal("WebSocket", FakeSocket); });
 
 function serve(recording: boolean) {
-  const tab: PreviewTab = {
+  const tab = makePreviewTab({
     id: "first", thread_id: "thread", url: "http://fixture/", title: "Synthetic page",
     control: "none", recording, viewers: 0, width: 400, height: 200,
-    can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
-    mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle",
-  };
+  });
   let readsFail = false;
   const writes: string[] = [];
   let failedReads = 0;

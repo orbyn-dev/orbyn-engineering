@@ -5,12 +5,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
-import type { PullFile, PullRequestDetail } from "../../../api/types";
+import type { Project, PullFile, PullRequestDetail } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
-import { fileTabId, useUi } from "../../../product/state/ui";
+import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as codeNavigation from "../../../product/state/navigation/codeNavigation";
-import { numberedPatch, PullCode } from "./PullCode";
+import { PullCode } from "./PullCode";
 import { useReviewRevision } from "./reviewRevision";
 import { PullRepoScope } from "./pullRepo";
 
@@ -50,42 +50,20 @@ function Shared({ load, onReviewed = vi.fn(), reviewHead }: {
 }
 
 const flush = () => act(async () => void (await Promise.resolve()));
+const project = (over: Partial<Project> = {}): Project => ({ id: "p", name: "proj", path: "/p", trusted: true, is_git: true, created_at: "2026-01-01T00:00:00Z", managed: false, scratch: false, ...over });
 
 beforeEach(() => {
   window.location.hash = "";
   useUi.setState({ toasts: [], panelOpen: false, panelTab: null, panelTabOrder: ["diff"] });
-  useWorkspace.setState({ projects: { status: "ready", data: [{ id: "p", name: "proj", path: "/p", trusted: true }], error: null } } as never);
+  useWorkspace.setState({ projects: { loading: false, data: [project()], error: null } });
   vi.spyOn(pullsApi, "revisions").mockResolvedValue([]);
   vi.spyOn(pullsApi, "files").mockResolvedValue([]);
   vi.spyOn(pullsApi, "review").mockResolvedValue(undefined);
   vi.spyOn(pullsApi, "setViewed").mockResolvedValue(undefined);
   vi.spyOn(pullsApi, "projectRepos").mockResolvedValue([]);
-  vi.spyOn(pullsApi, "projectWorktrees").mockResolvedValue({
-    project_id: "p",
-    git: true,
-    worktrees: [{ id: "wt-main", name: "p", path: "/p", branch: "main", detached: false, head: "abc", is_main: true, is_subfolder: false, read_only: false, read_only_reason: null, threads: [], dirty: null }],
-  });
+  vi.spyOn(pullsApi, "projectWorktrees").mockResolvedValue({ project_id: "p", git: true, worktrees: [{ id: "wt-main", name: "p", path: "/p", branch: "main", detached: false, head: "abc", is_main: true, is_subfolder: false, read_only: false, read_only_reason: null, threads: [], dirty: null }] });
 });
 afterEach(() => vi.restoreAllMocks());
-
-describe("numbering a patch", () => {
-  it("numbers the new file's lines and leaves the hunk headers and removed lines unnumbered", () => {
-    expect(numberedPatch("@@ -1,3 +10,3 @@\n context\n-old\n+new\n tail")).toEqual([
-      { text: "@@ -1,3 +10,3 @@", line: null },
-      { text: " context", line: 10 },
-      { text: "-old", line: null },
-      { text: "+new", line: 11 },
-      { text: " tail", line: 12 },
-    ]);
-  });
-
-  it("starts at zero when a patch opens without a hunk header", () => {
-    expect(numberedPatch("+first\n+second")).toEqual([
-      { text: "+first", line: 0 },
-      { text: "+second", line: 1 },
-    ]);
-  });
-});
 
 describe("the changed files", () => {
   it("pr-detail-files: shows each file's diff and counts, the viewed marks and the files with no diff", async () => {
@@ -349,52 +327,52 @@ describe("reading the files", () => {
 });
 
 describe("opening a file from the pull request", () => {
-  it("opens the file in Code from the pulls page without toggling the diff details", async () => {
+  it("opens the file in Code from the pulls page with worktreePath and line without toggling diff details", async () => {
     const open = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
     const user = userEvent.setup();
     render(<Shared load={async () => [file()]} />);
     await screen.findByText("auth/login.ts");
     const disclosure = screen.getByText("auth/login.ts").closest(".native-disclosure")!;
     expect(disclosure).toHaveAttribute("data-open", "true");
-    await user.click(screen.getByRole("button", { name: "Open the file auth/login.ts" }));
+    await user.click(screen.getByRole("button", { name: "Open in Code: auth/login.ts" }));
     expect(pullsApi.projectWorktrees).toHaveBeenCalledWith("p", undefined);
     await waitFor(() => {
-      expect(open).toHaveBeenCalledWith({ project_id: "p", worktreeId: "wt-main", path: "auth/login.ts", line: null, column: null, switch_to_ide: true });
+      expect(open).toHaveBeenCalledWith({ project_id: "p", worktreeId: "wt-main", worktreePath: "/p", path: "auth/login.ts", line: null, column: null, switch_to_ide: true });
+    });
+    await user.click(screen.getByRole("button", { name: "Open auth/login.ts at line 2 in Code" }));
+    await waitFor(() => {
+      expect(open).toHaveBeenLastCalledWith({ project_id: "p", worktreeId: "wt-main", worktreePath: "/p", path: "auth/login.ts", line: 2, column: null, switch_to_ide: true });
+    });
+    await user.click(screen.getByRole("radio", { name: "Split" }));
+    await user.click(screen.getByRole("button", { name: "Open auth/login.ts at line 3 in Code" }));
+    await waitFor(() => {
+      expect(open).toHaveBeenLastCalledWith({ project_id: "p", worktreeId: "wt-main", worktreePath: "/p", path: "auth/login.ts", line: 3, column: null, switch_to_ide: true });
     });
     expect(disclosure).toHaveAttribute("data-open", "true");
   });
 
-  it("opens the file as a thread file tab when viewed inside a thread, and passes repo_id when multi-repo", async () => {
+  it("opens the file in Code when viewed inside a thread, preserving worktreePath and repo_id", async () => {
     window.location.hash = "#/threads/t1";
+    const open = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
     const user = userEvent.setup();
     const { rerender } = render(<Shared load={async () => [file()]} />);
     await screen.findByText("auth/login.ts");
-    await user.click(screen.getByRole("button", { name: "Open the file auth/login.ts" }));
-    expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "auth/login.ts" }));
+    await user.click(screen.getByRole("button", { name: "Open in Code: auth/login.ts" }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith({ project_id: "p", worktreeId: "wt-main", worktreePath: "/p", path: "auth/login.ts", line: null, column: null, switch_to_ide: true }));
 
-    rerender(
-      <PullRepoScope repoId="r2">
-        <Shared load={async () => [file()]} />
-      </PullRepoScope>,
-    );
-    await user.click(await screen.findByRole("button", { name: "Open the file auth/login.ts" }));
-    expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "auth/login.ts", repoId: "r2" }));
+    rerender(<PullRepoScope repoId="r2"><Shared load={async () => [file()]} /></PullRepoScope>);
+    await user.click(await screen.findByRole("button", { name: "Open in Code: auth/login.ts" }));
+    await waitFor(() => expect(open).toHaveBeenLastCalledWith({ project_id: "p", worktreeId: "wt-main", worktreePath: "/p", path: "auth/login.ts", repoId: "r2", line: null, column: null, switch_to_ide: true }));
   });
 
   it("passes repo_id to worktrees and Code for a multi-repo pull request page", async () => {
     const open = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
     const user = userEvent.setup();
-    render(
-      <PullRepoScope repoId="r2">
-        <Shared load={async () => [file()]} />
-      </PullRepoScope>,
-    );
+    render(<PullRepoScope repoId="r2"><Shared load={async () => [file()]} /></PullRepoScope>);
     await screen.findByText("auth/login.ts");
-    await user.click(screen.getByRole("button", { name: "Open the file auth/login.ts" }));
+    await user.click(screen.getByRole("button", { name: "Open in Code: auth/login.ts" }));
     expect(pullsApi.projectWorktrees).toHaveBeenCalledWith("p", "r2");
-    await waitFor(() =>
-      expect(open).toHaveBeenCalledWith({ project_id: "p", worktreeId: "wt-main", path: "auth/login.ts", repoId: "r2", line: null, column: null, switch_to_ide: true }),
-    );
+    await waitFor(() => expect(open).toHaveBeenCalledWith({ project_id: "p", worktreeId: "wt-main", worktreePath: "/p", path: "auth/login.ts", repoId: "r2", line: null, column: null, switch_to_ide: true }));
   });
 
   it("reports a failure when worktrees cannot be read", async () => {
@@ -402,21 +380,21 @@ describe("opening a file from the pull request", () => {
     const user = userEvent.setup();
     render(<Shared load={async () => [file()]} />);
     await screen.findByText("auth/login.ts");
-    await user.click(screen.getByRole("button", { name: "Open the file auth/login.ts" }));
+    await user.click(screen.getByRole("button", { name: "Open in Code: auth/login.ts" }));
     await waitFor(() =>
       expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Couldn't open the file. Untrusted folder."]),
     );
   });
 
-  it("disables Open the file with a tooltip when the file is deleted or the repository is untrusted", async () => {
+  it("disables Open in Code with a tooltip when the file is deleted or the repository is untrusted", async () => {
     const { rerender } = render(<Shared load={async () => [file({ status: "removed" })]} />);
-    const removedButton = await screen.findByRole("button", { name: "Open the file auth/login.ts" });
+    const removedButton = await screen.findByRole("button", { name: "Open in Code: auth/login.ts" });
     expect(removedButton).toBeDisabled();
     expect(removedButton).toHaveAttribute("title", "File was deleted");
 
-    useWorkspace.setState({ projects: { status: "ready", data: [{ id: "p", name: "proj", path: "/p", trusted: false }], error: null } } as never);
+    useWorkspace.setState({ projects: { loading: false, data: [project({ trusted: false })], error: null } });
     rerender(<Shared load={async () => [file()]} />);
-    const untrustedButton = await screen.findByRole("button", { name: "Open the file auth/login.ts" });
+    const untrustedButton = await screen.findByRole("button", { name: "Open in Code: auth/login.ts" });
     expect(untrustedButton).toBeDisabled();
     expect(untrustedButton).toHaveAttribute("title", "Repository is untrusted");
   });

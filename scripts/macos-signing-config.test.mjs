@@ -4,12 +4,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-// The per-binary entitlement contract for macOS: only orbyn-engine-host is signed with
-// engine-host/entitlements.plist, and the app and the other sidecars keep the default hardened runtime with
-// no entitlements. The signing scripts themselves need a Mac and real codesign, so sign-macos-release.test.mjs
-// and check-macos-entitlements.test.mjs skip everywhere else; these read the shipped files, so a plist, a
-// config or a release check that drifts away from the contract fails on Linux and Windows too, where the
-// release job never runs.
+// The per-binary entitlement contract for macOS: orbyn-engine-host is signed with
+// engine-host/entitlements.plist, the main app bundle is signed with desktop/src-tauri/entitlements.plist
+// (audio-input only for Microphone under hardened runtime), and the other sidecars keep the default
+// hardened runtime with no entitlements. The signing scripts themselves need a Mac and real codesign,
+// so sign-macos-release.test.mjs and check-macos-entitlements.test.mjs skip everywhere else; these read
+// the shipped files, so a plist, a config or a release check that drifts away from the contract fails on
+// Linux and Windows too, where the release job never runs.
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // A Windows checkout may write these files with CRLF; the assertions below are about their contents.
 const read = (...parts) => readFileSync(join(root, ...parts), "utf8").replaceAll("\r\n", "\n");
@@ -19,7 +20,9 @@ const read = (...parts) => readFileSync(join(root, ...parts), "utf8").replaceAll
 const JIT = "com.apple.security.cs.allow-jit";
 const MEMORY = "com.apple.security.cs.allow-unsigned-executable-memory";
 const LIBRARY = "com.apple.security.cs.disable-library-validation";
+const AUDIO_INPUT = "com.apple.security.device.audio-input";
 const HOST_KEYS = [JIT, MEMORY, LIBRARY].sort();
+const APP_KEYS = [AUDIO_INPUT];
 
 /** The plist's keys and boolean values, read from its text: enough for this file, with no parser dependency. */
 function plistBooleans(...parts) {
@@ -38,28 +41,45 @@ test("the host's entitlements are exactly its three keys, all true", () => {
   for (const [key, value] of Object.entries(entries)) assert.equal(value, true, key);
 });
 
+test("the main app's entitlements are only audio-input, true", () => {
+  const entries = plistBooleans("desktop", "src-tauri", "entitlements.plist");
+  assert.deepEqual(Object.keys(entries).sort(), APP_KEYS);
+  assert.equal(entries[AUDIO_INPUT], true);
+});
+
 test("the app declares no bundle-wide entitlements file and keeps the hardened runtime", () => {
   const config = JSON.parse(read("desktop", "src-tauri", "tauri.conf.json"));
-  // Tauri applies bundle.macOS.entitlements to the app and to every sidecar, so a file there would give the
-  // host's three keys to orbynd, orbyn and the shell as well. The release signer adds them per binary instead.
+  // Tauri applies bundle.macOS.entitlements to the app and to every sidecar, so a file there would stamp
+  // entitlements onto orbynd and orbyn as well. The release signer applies entitlements per binary instead.
   assert.equal(
     config.bundle.macOS.entitlements,
     undefined,
-    "bundle.macOS.entitlements is set again, so the app and every sidecar would inherit the host's entitlements",
+    "bundle.macOS.entitlements is set again, so sidecars would inherit bundle-wide entitlements",
   );
   assert.equal(config.bundle.macOS.hardenedRuntime, true, "the app keeps the default hardened runtime");
 });
 
-test("the release signer gives that plist to the host only", () => {
+test("the release signer gives the host plist to the host and the app plist to the app bundle only", () => {
   const signer = read("scripts", "sign-macos-release.sh");
   const entitled = signer.split("\n").filter((line) => line.includes("--entitlements"));
-  assert.equal(entitled.length, 1, "only the engine host is signed with an entitlements file");
-  // The whole command, so a line that names the plist without signing with it does not pass.
-  const [, reference] =
-    entitled.find((line) => line.includes('"$host"')).match(/^\s*sign_file --entitlements "\$\(dirname "\$0"\)\/([^"]+)" "\$host"$/) ?? [];
-  assert.ok(reference, `the plist goes to the host in a sign_file call, not: ${entitled[0]}`);
-  assert.equal(reference, "../engine-host/entitlements.plist", "the signer names the host's plist");
-  assert.doesNotThrow(() => read("scripts", reference), "the plist the signer names exists");
+  assert.equal(entitled.length, 2, "only the engine host and the main app bundle are signed with entitlements");
+
+  const hostLine = entitled.find((line) => line.includes('"$host"'));
+  assert.ok(hostLine, "a sign_file line entitles the engine host");
+  const [, hostReference] =
+    hostLine.match(/^\s*sign_file --entitlements "\$\(dirname "\$0"\)\/([^"]+)" "\$host"$/) ?? [];
+  assert.ok(hostReference, `the host plist goes to the host in a sign_file call, not: ${hostLine}`);
+  assert.equal(hostReference, "../engine-host/entitlements.plist", "the signer names the host's plist");
+  assert.doesNotThrow(() => read("scripts", hostReference), "the host plist the signer names exists");
+
+  const appLine = entitled.find((line) => line.includes('"$app"'));
+  assert.ok(appLine, "a codesign line entitles the main app bundle");
+  const [, appReference] =
+    appLine.match(/^\s*codesign "\$\{codesign_args\[@\]\}" --entitlements "\$\(dirname "\$0"\)\/([^"]+)" "\$app"$/) ?? [];
+  assert.ok(appReference, `the app plist goes to the app bundle in step d, not: ${appLine}`);
+  assert.equal(appReference, "../desktop/src-tauri/entitlements.plist", "the signer names the main app's plist");
+  assert.doesNotThrow(() => read("scripts", appReference), "the main app plist the signer names exists");
+
   assert.ok(!signer.includes("Resources/deepseek"), "no bundled DeepSeek runtime is signed");
   assert.match(
     signer,
@@ -68,23 +88,41 @@ test("the release signer gives that plist to the host only", () => {
   );
 });
 
-test("the release check allows the host exactly the keys its plist carries", () => {
+test("the release check allows the host and main app exactly the keys their plists carry", () => {
   const check = read("scripts", "check-macos-entitlements.sh");
-  const [, allowed] = check.match(/^host_allowed="([^"]*)"$/m) ?? [];
-  assert.ok(allowed, "the check lists the host's allowed entitlements");
-  assert.deepEqual(allowed.split(/\s+/).sort(), Object.keys(plistBooleans("engine-host", "entitlements.plist")).sort());
-  // The guarded assignment, so moving the allowed set to another binary's branch fails here.
+  const [, hostAllowed] = check.match(/^host_allowed="([^"]*)"$/m) ?? [];
+  assert.ok(hostAllowed, "the check lists the host's allowed entitlements");
+  assert.deepEqual(hostAllowed.split(/\s+/).sort(), Object.keys(plistBooleans("engine-host", "entitlements.plist")).sort());
+
+  const [, appAllowed] = check.match(/^app_allowed="([^"]*)"$/m) ?? [];
+  assert.ok(appAllowed, "the check lists the main app's allowed entitlements");
+  assert.deepEqual(
+    appAllowed.split(/\s+/).sort(),
+    Object.keys(plistBooleans("desktop", "src-tauri", "entitlements.plist")).sort(),
+  );
+
+  // The guarded assignments, so moving an allowed set to another binary's branch fails here.
   assert.equal(
     (check.match(/if \[ "\$name" = "orbyn-engine-host" \]; then\s+allowed="\$host_allowed"/g) ?? []).length,
     1,
-    "only the host branch is allowed an entitlements set",
+    "only the host branch is allowed the host entitlements set",
+  );
+  assert.equal(
+    (check.match(/elif \[ -n "\$main_executable" \] && \[ "\$file" = "\$app\/Contents\/MacOS\/\$main_executable" \]; then\s+allowed="\$app_allowed"/g) ?? []).length,
+    1,
+    "only the main app executable path branch is allowed the app entitlements set",
   );
   assert.ok(!check.includes("Resources/deepseek"), "no bundled DeepSeek runtime is checked");
-  // Every assignment that mentions the host's set, so a second binary or a widened set fails here as well.
+  // Every assignment that mentions host_allowed or app_allowed, so a widened set fails here as well.
   assert.deepEqual(
     check.match(/allowed="[^"]*host_allowed[^"]*"/g) ?? [],
     ['allowed="$host_allowed"'],
     "only the host's branch is given the host's allowed set, unchanged",
+  );
+  assert.deepEqual(
+    check.match(/allowed="[^"]*app_allowed[^"]*"/g) ?? [],
+    ['allowed="$app_allowed"'],
+    "only the main app's branch is given the main app's allowed set, unchanged",
   );
 });
 

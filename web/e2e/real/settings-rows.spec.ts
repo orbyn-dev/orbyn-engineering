@@ -25,7 +25,7 @@ test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 })
 
 test("Maintenance keeps diagnostics without a Network inventory", async ({ page }) => {
   await page.goto(`${service.page}#/settings/maintenance`);
-  await settings(page).getByRole("button", { name: "Diagnostics & processes", exact: true }).click();
+  await settings(page).getByRole("button", { name: "Service & diagnostics", exact: true }).click();
   await expect(settings(page).getByRole("heading", { name: "Diagnostics", exact: true })).toBeVisible();
   await expect(settings(page).getByRole("group", { name: "Service", exact: true })).toBeVisible();
   await expect(settings(page).getByRole("heading", { name: "Network", exact: true })).toHaveCount(0);
@@ -42,22 +42,27 @@ test("About lists its open source licences on request, and Worktrees shows branc
   await expect(settings(page).getByRole("radiogroup", { name: "Branch naming" })).toBeVisible();
 });
 
-test("Labs has no Plan mode switch, and Shift+Tab does not switch the thread's mode", async ({ page }) => {
+test("Chat and Labs have no Plan mode switch, and Shift+Tab does not switch the thread's mode", async ({ page }) => {
   const id = await fresh(page);
   await settled(service, id);
   await box(page).focus();
   await page.keyboard.press("Shift+Tab");
   await expect(page.getByRole("button", { name: "Plan", exact: true })).toHaveCount(0);
   expect((await service.api<{ lifecycle: { plan_mode?: boolean } }>("GET", `/api/threads/${id}`)).lifecycle.plan_mode).toBeUndefined();
-  await page.goto(`${service.page}#/settings/labs`);
+  await page.goto(`${service.page}#/settings/chat`);
+  await expect(settings(page).getByRole("switch", { name: "Context window indicator" })).toBeVisible();
+  await settings(page).getByRole("button", { name: "Advanced" }).click();
   await expect(settings(page).getByRole("switch", { name: "Plan mode" })).toHaveCount(0);
+  await page.goto(`${service.page}#/plugins/labs`);
+  await expect(page.getByRole("heading", { name: "Labs" })).toBeVisible();
+  await expect(page.getByRole("switch", { name: "Plan mode" })).toHaveCount(0);
 });
 
 test("new worktrees use the fixed sibling location without a custom-location setting", async ({ page }) => {
   await page.goto(`${service.page}#/settings/worktrees`);
   await expect(settings(page).getByLabel("Worktree location")).toHaveCount(0);
-  await page.getByRole("searchbox", { name: "Search settings" }).fill("Worktree location");
-  await expect(page.getByRole("link", { name: "Worktree location · Worktrees", exact: true })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Search settings" }).fill("Worktree location");
+  await expect(page.getByRole("option", { name: "Worktree location · Worktrees", exact: true })).toHaveCount(0);
   const preferences = await service.api<{ key: string }[]>("GET", "/api/preferences");
   expect(preferences.some((row) => row.key === "worktree_location")).toBe(false);
   await expect(service.api("PUT", "/api/preferences", { values: { worktree_location: join(service.dataDir, "elsewhere") } })).rejects.toThrow(/400/);

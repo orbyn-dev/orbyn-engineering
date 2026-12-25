@@ -18,7 +18,7 @@ function assistantTail(previous: Rows, items: readonly ThreadItem[]): MessageIte
   const old = previous.items.at(-1);
   if (items.length !== previous.items.length || old?.kind !== "message" || old.role !== "assistant" ||
     old !== previous.entries.at(-1) || tail?.kind !== "message" || tail.role !== old.role ||
-    tail.key !== old.key || tail.ts !== old.ts || tail.runId !== old.runId) return null;
+    tail.key !== old.key || tail.ts !== old.ts || tail.runId !== old.runId || tail.implicitRunId !== old.implicitRunId) return null;
   for (let i = 0; i < items.length - 1; i++) if (items[i] !== previous.items[i]) return null;
   return tail;
 }

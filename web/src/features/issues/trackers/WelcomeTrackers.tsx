@@ -3,7 +3,7 @@ import { navigate } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import { useTrackers } from "../api";
 import { TRACKER_NAMES } from "../contract";
-import { knownTrackers, trackerDetail, trackerLine, trackerMark, trackerStatus } from "../model/model";
+import { TRACKER_BADGES, knownTrackers, trackerDetail, trackerLine, trackerStatus } from "../model/model";
 import { StatusChip } from "./TrackerTokens";
 import "./trackers.css";
 
@@ -17,7 +17,7 @@ export function WelcomeTrackers() {
   if (rows === null) return null;
   const list = knownTrackers(rows);
   const failing = list.find((row) => trackerStatus(row) === "attention");
-  const toSettings = () => navigate({ name: "settings", section: "source-control" });
+  const toSettings = () => navigate({ name: "settings", section: "source-control", tab: "forges" });
   return (
     <section aria-labelledby="welcome-trackers">
       <h2 id="welcome-trackers">Issue trackers</h2>
@@ -31,7 +31,7 @@ export function WelcomeTrackers() {
           const showLine = row.tracker === "github" || status !== "not_connected" || Boolean(trackerDetail(row));
           return (
             <li key={row.tracker}>
-              <span className="set-mark" aria-hidden>{trackerMark(row.tracker)}</span>
+              <span className="set-mark" aria-hidden>{TRACKER_BADGES[row.tracker]}</span>
               <span><b>{name}</b>{showLine ? <small>{trackerLine(row)}</small> : null}</span>
               <StatusChip status={status} />
               {row.tracker !== "github" && status === "not_connected" ? <Button small aria-label={`Add a token for ${name}`} onClick={toSettings}>Add token…</Button> : null}

@@ -278,9 +278,17 @@
 /* Standalone Review gate history (Pass 551: t-gate-log). */
 .gate-hist-page {
   width: 100%;
+  max-width: none;
   min-width: 0;
-  padding: calc(var(--titlebar-h) + 12px) 28px 40px;
+  margin: 0;
+  padding: 16px 32px 32px;
   container-type: inline-size;
+}
+.shell:has(> .titlebar[data-nav="shown"][data-bar="float"]) .gate-hist-page > .gate-hist-head {
+  padding-right: max(0px, calc(var(--bar-end-w, 0px) + 14px + 12px - 32px));
+}
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) .gate-hist-page {
+  padding-top: calc(var(--titlebar-h) + 12px);
 }
 .gate-hist-head {
   display: flex;
@@ -288,6 +296,11 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+.gate-hist-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .gate-hist-title {
   display: flex;

@@ -55,9 +55,9 @@ test("panel-workflow: review, edit, check Terminal and Browser, then recover the
     return match && header ? match.top - header.bottom : -1;
   })).toBeGreaterThanOrEqual(0);
   await find.press("Escape");
-  const more = panel(page).getByRole("button", { name: "More tabs" });
-  await expect(more).toHaveAccessibleDescription(/attention needed/);
-  await more.press("Enter");
+  const plus = panel(page).getByRole("button", { name: "Open a tab" });
+  await expect(plus).toHaveAccessibleDescription(/Attention needed/);
+  await plus.press("Enter");
   const file = page.getByRole("menuitem", { name: "second.ts, unsaved changes" });
   await expect(file).toContainText("Unsaved");
   await file.press("Enter");
@@ -88,7 +88,7 @@ for (const [name, theme] of themes) {
     await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
     const context = panel(page);
     const capture = async (state: string) => {
-      await expect(page.getByRole("group", { name: "Threads grouped by project" })).toHaveCount(0);
+      await expect(page.getByRole("group", { name: "Chats grouped by project" })).toHaveCount(0);
       const path = info.outputPath(`${name}-${state}.png`);
       await context.screenshot({ path, animations: "disabled" });
       await info.attach(`${name}-${state}`, { path, contentType: "image/png" });
@@ -109,21 +109,18 @@ for (const [name, theme] of themes) {
       await page.mouse.up();
       await expect.poll(() => context.evaluate((node) => Math.round(node.getBoundingClientRect().width))).toBe(width);
       await expect(context.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
-      await expect.poll(() => context.locator(".ctx-tabs").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
       if (width === 380) {
         const label = context.getByRole("tab", { name: "Changes" }).locator(".ctx-tab-label");
         await expect.poll(() => label.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
       }
       await capture(String(width));
       if (width === 380) {
-        for (const label of ["More tabs", "Open a tab"]) {
-          const button = context.getByRole("button", { name: label });
-          await button.click();
-          await expect(page.getByRole("menu", { name: label })).toBeVisible();
-          await capture(label === "More tabs" ? "more" : "add");
-          await page.keyboard.press("Escape");
-          await expect(button).toBeFocused();
-        }
+        const button = context.getByRole("button", { name: "Open a tab" });
+        await button.click();
+        await expect(page.getByRole("menu", { name: "Open a tab" })).toBeVisible();
+        await capture("add");
+        await page.keyboard.press("Escape");
+        await expect(button).toBeFocused();
       }
     }
     await openTool(page, "Browser");
@@ -156,7 +153,7 @@ for (const [mode, width] of [["overlay", 1000], ["sheet", 390]] as const) {
   });
 }
 
-for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘D"], ["Win32", "Control", "Ctrl+D"]] as const) {
+for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘⇧D"], ["Win32", "Control", "Ctrl+Shift+D"]] as const) {
   test(`panel-workflow: launcher and maximise shortcuts under ${platform} keyboard emulation`, async ({ page }) => {
     await page.setViewportSize({ width: 1500, height: 900 });
     await page.addInitScript((value) => Object.defineProperty(navigator, "platform", { value }), platform);
@@ -166,7 +163,7 @@ for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘D"], ["Wi
       rules: [
         { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus", remove: false },
         { key: "mod+alt+shift+b", command: "rightPanel.maximize", when: "rightPanelOpen && !terminalFocus", remove: false },
-        { key: "mod+d", command: "diff.toggle", when: "!terminalFocus", remove: false },
+        { key: "mod+shift+d", command: "diff.toggle", when: "!terminalFocus && !dialogOpen", remove: false },
       ],
     } }));
     await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");

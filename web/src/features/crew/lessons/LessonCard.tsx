@@ -51,9 +51,6 @@ interface Failure {
   detail: string;
 }
 
-/** The service's `stale` answer: the lesson changed since it was read, so the next write needs the fresh revision. */
-const isStale = (error: { code: string }): boolean => error.code === "stale";
-
 /**
  * One lesson's card (KC5, part B): the whole lesson as the read carries it, where it came from, how it is used, and the
  * person's own edit, turn off or on, promote, move back and delete. Every act here is a Person route: only a click of the
@@ -108,7 +105,7 @@ function Loaded({ read, repo, name }: { read: LessonReader & { status: "ready" }
   };
   /** A write the service refused as stale: read the lesson again, so what is drawn and the next write use its revision. */
   const reloadIfStale = (error: { code: string }) => {
-    if (isStale(error)) void read.reload();
+    if (error.code === "stale") void read.reload();
   };
   const startEdit = () => {
     setSaved(null);

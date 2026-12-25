@@ -136,9 +136,9 @@ export function buildProofRows(projectId: string, candidates: readonly ProofCand
         claimFailed: false,
         passClaim: "not-passed",
         pillTone: "unknown",
-        activityMeta: `Current head Unknown; not shown as Fresh · ${checksText}`,
+        activityMeta: `Current head unavailable · ${checksText}`,
         briefingLabel: "Proof unknown",
-        briefingMeta: `Current head Unknown; not shown as Fresh · ${checksText}`,
+        briefingMeta: `Current head unavailable · ${checksText}`,
         briefingAction: "Open proof",
       });
       continue;

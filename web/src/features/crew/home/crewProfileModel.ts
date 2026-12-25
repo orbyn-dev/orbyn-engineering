@@ -1,11 +1,21 @@
 import type { EngineModels, EngineStatus, ModelInfo } from "../../../api/types";
-import { DEFAULT_BOT_FACE_STYLE, type BotFaceStyle, type BotRole } from "../bot-faces";
+import type { BotFaceShape } from "../../../generated/BotFaceShape";
+import {
+  DEFAULT_BOT_FACE_STYLE,
+  normalizeBotSilhouette,
+  resolveBotColor,
+  type AccessibleEyeInk,
+  type BotFaceStyle,
+  type BotRole,
+  type BotSilhouetteId,
+} from "../bot-faces";
 import { toCanonicalBotRole, type HomeBotRole } from "./botRole";
 import {
   DEFAULT_CREW_MODEL,
   defaultEffortForModel,
   isAuthoritativeEngineModels,
   isDefaultCrewModel,
+  isLegacyDefaultBabyBoss,
   toWireProvider,
 } from "./crewProfileCodec";
 import { DEFAULT_CHIEF_WAKE_CEILING, continuousExecutionPolicy } from "./execution/crewExecutionPolicy";
@@ -24,22 +34,20 @@ export interface CrewModelOption {
   unrecognized?: boolean;
 }
 
-export const PROVIDER_MODELS: Record<string, readonly string[]> = {
-  "Claude SDK": [],
-  Codex: [],
-  OpenCode: [],
-  Antigravity: [],
-  DeepSeek: [],
-};
-
-export const CREW_PROVIDERS: readonly string[] = Object.keys(PROVIDER_MODELS);
+export const CREW_PROVIDERS: readonly string[] = [
+  "Claude SDK",
+  "Codex",
+  "OpenCode",
+  "Antigravity",
+  "DeepSeek",
+  "Orbyn Harness",
+];
 
 export function defaultModelForProvider(liveModels?: readonly ModelInfo[]): string {
   return (liveModels?.find((m) => m.is_default) ?? liveModels?.[0])?.id ?? DEFAULT_CREW_MODEL;
 }
 
 export function modelOptionsForProvider(
-  _provider: string,
   currentModel?: string,
   liveModels?: readonly ModelInfo[],
 ): CrewModelOption[] {
@@ -69,11 +77,10 @@ export function modelOptionsForProvider(
 }
 
 export function modelsForProvider(
-  provider: string,
   currentModel?: string,
   liveModels?: readonly ModelInfo[],
 ): string[] {
-  return modelOptionsForProvider(provider, currentModel, liveModels).map((o) => o.value);
+  return modelOptionsForProvider(currentModel, liveModels).map((o) => o.value);
 }
 
 export function formatCrewModelLabel(
@@ -141,8 +148,9 @@ export const cloneRoles = (roles: readonly CrewRoleConfig[]): CrewRoleConfig[] =
 
 export const DEFAULT_CREW_GLOBAL: CrewGlobalDefaults = {
   defaultThreadMode: "team",
+  chiefCommsMode: "standard",
   autoSetupProjects: true,
-  botAnimations: "subtle",
+  botAnimations: "expressive",
   defaultFaceStyle: DEFAULT_BOT_FACE_STYLE,
   maxParallelBots: 3,
   turnLimit: 40,
@@ -161,6 +169,7 @@ export function normalizeProviderName(input: EngineProbeInput): string {
   if (key.includes("antigravity") || /\bagy\b/.test(key)) return "Antigravity";
   if (key.includes("gemini")) return "Gemini CLI";
   if (key.includes("deepseek") || key === "dsh") return "DeepSeek";
+  if (key === "orbyn-harness" || key.includes("orbyn harness") || key === "harness") return "Orbyn Harness";
   return typeof input === "string" ? input : input.name || input.id;
 }
 
@@ -270,4 +279,58 @@ export function resolveConfiguredFaceStyle(
   const byRole = roles.find((entry) => toCanonicalBotRole(entry.role) === canonical);
   if (byRole) return byRole.faceStyle;
   return global.defaultFaceStyle;
+}
+
+export interface ConfiguredBotAvatar {
+  faceStyle: BotFaceStyle;
+  shape: BotSilhouetteId;
+  /** Defined when rendering the organic 14-silhouette avatar; undefined when a legacy character style overrides it. */
+  silhouetteShape: BotSilhouetteId | undefined;
+  color: string;
+  colorHex: string;
+  eyeInk: AccessibleEyeInk;
+  sunglasses: boolean;
+}
+
+export interface WireBotAvatarOverride {
+  face_shape?: BotFaceShape | null;
+  face_color?: string | null;
+  face_style?: BotFaceStyle | null;
+  sunglasses?: boolean | null;
+  botName?: string | null;
+}
+
+export function resolveConfiguredBotAvatar(
+  global: CrewGlobalDefaults,
+  profile: ProjectCrewProfile | undefined,
+  role: BotRole | string,
+  botId?: string,
+  override?: WireBotAvatarOverride,
+): ConfiguredBotAvatar {
+  const roles = resolveEffectiveRoles(global, profile);
+  const canonical = toCanonicalBotRole(role as HomeBotRole | BotRole);
+  const lowerName = override?.botName?.trim().toLowerCase();
+  const entry =
+    (botId ? roles.find((candidate) => candidate.id === botId) : undefined)
+    ?? (lowerName ? roles.find((candidate) => candidate.name.trim().toLowerCase() === lowerName) : undefined)
+    ?? roles.find((candidate) => toCanonicalBotRole(candidate.role) === canonical);
+
+  const rawFaceStyle: BotFaceStyle = override?.face_style ?? entry?.faceStyle ?? global.defaultFaceStyle;
+  const sunglasses = override?.sunglasses ?? entry?.sunglasses ?? false;
+  const faceStyle: BotFaceStyle = override?.face_style == null && isLegacyDefaultBabyBoss(global.defaultFaceStyle, roles, global.defaultFaceStyleExplicit) ? DEFAULT_BOT_FACE_STYLE : rawFaceStyle;
+  const wireColor = override?.face_color?.trim() || undefined;
+  const rawShape = override?.face_shape ?? entry?.savedFace?.face_shape ?? undefined;
+  const rawColor = wireColor ?? entry?.savedFace?.face_color ?? undefined;
+  const shape = normalizeBotSilhouette(rawShape, canonical);
+  const resolvedColor = resolveBotColor(rawColor, canonical);
+
+  return {
+    faceStyle,
+    shape,
+    silhouetteShape: faceStyle === "mochi" ? shape : undefined,
+    color: resolvedColor.id ?? resolvedColor.bg,
+    colorHex: resolvedColor.bg,
+    eyeInk: resolvedColor.ink,
+    sunglasses,
+  };
 }

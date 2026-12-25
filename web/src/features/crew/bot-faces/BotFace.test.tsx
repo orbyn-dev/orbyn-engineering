@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 describe("BotFace", () => {
-  it.each(ROLES)("renders %s role with Baby-Founder geometry, data-face-style, and role metadata", (role) => {
+  it.each(ROLES)("renders %s role with expressive open eyes by default (no opaque shades)", (role) => {
     const { container } = render(<BotFace role={role} label={ROLE_META[role].label} />);
     const root = screen.getByRole("img", { name: ROLE_META[role].label });
     expect(root).toHaveAttribute("data-role", role);
@@ -67,7 +67,8 @@ describe("BotFace", () => {
     expect(svg).toHaveAttribute("width", "40");
     expect(svg).toHaveAttribute("height", "40");
     expect(container.querySelector(".bf-halo")).not.toBeNull();
-    expect(container.querySelector(".bf-eyes.bb-shades")).not.toBeNull();
+    expect(container.querySelector('.bf-eyes[data-eye-style="open"]')).not.toBeNull();
+    expect(container.querySelector(".bb-shades")).toBeNull();
   });
 
   it.each(BOT_FACE_STYLE_IDS)("renders Baby-Founder style %s cleanly", (style: BotFaceStyle) => {
@@ -75,16 +76,18 @@ describe("BotFace", () => {
     const root = screen.getByRole("img", { name: `Style ${style}` });
     expect(root).toHaveAttribute("data-face-style", style);
     expect(container.querySelector(".bb-head")).not.toBeNull();
-    expect(container.querySelector(".bf-eyes.bb-shades")).not.toBeNull();
+    if (style === "baby_boss") {
+      expect(container.querySelector('.bf-eyes.bb-shades[data-eye-style="shades"]')).not.toBeNull();
+    } else {
+      expect(container.querySelector('.bf-eyes[data-eye-style="open"]')).not.toBeNull();
+      expect(container.querySelector(".bb-shades")).toBeNull();
+    }
     if (style === "pixel") {
       expect(container.querySelector(".bb-head")).toHaveAttribute("shape-rendering", "crispEdges");
     }
     if (style === "peek_a_boo") {
-      const irises = [...container.querySelectorAll('.bb-head > circle[r="4.3"]')];
-      expect(irises).toHaveLength(2);
-      for (const iris of irises) {
-        expect(iris).toHaveAttribute("fill", "#18181b");
-      }
+      expect(container.querySelector('[data-low-shades="true"]')).not.toBeNull();
+      expect(container.querySelectorAll(".bb-eye")).toHaveLength(2);
     }
     if (style === "mochi") {
       expect(container.querySelector(".bb-sprout")).toHaveAttribute("stroke", "var(--bb-mochi-stroke)");
@@ -117,15 +120,15 @@ describe("BotFace", () => {
   it("reflects role glints (reviewer blue, qa emerald) and custom color glint without tinting face skin", () => {
     const { container, rerender } = render(<BotFace role="reviewer" label="Reviewer" />);
     const reviewerGlint = container.querySelector(".bb-glint");
-    expect(reviewerGlint?.getAttribute("stroke")).toBe("#93c5fd");
+    expect(reviewerGlint?.getAttribute("fill")).toBe("#93c5fd");
 
     rerender(<BotFace role="qa" label="QA" />);
     const qaGlint = container.querySelector(".bb-glint");
-    expect(qaGlint?.getAttribute("stroke")).toBe("#4ade80");
+    expect(qaGlint?.getAttribute("fill")).toBe("#4ade80");
 
     rerender(<BotFace role="custom" color="#e11d48" label="Custom" />);
     const customGlint = container.querySelector(".bb-glint");
-    expect(customGlint?.getAttribute("stroke")).toBe("#e11d48");
+    expect(customGlint?.getAttribute("fill")).toBe("#e11d48");
     const headPath = container.querySelector(".bb-head > path");
     expect(headPath?.getAttribute("fill")).not.toBe("#e11d48");
   });
@@ -148,35 +151,31 @@ describe("BotFace", () => {
     expect(root).toHaveAttribute("data-halo", size === 16 ? "true" : "false");
   });
 
-  it.each(STATES)("renders state %s cleanly and shows crooked × lenses on failed", (state) => {
+  it.each(STATES)("renders state %s cleanly with expressive eyes and no X X dead eyes", (state) => {
     const { container } = render(<BotFace role="chief_of_staff" state={state} />);
-    const root = container.querySelector(".bf-root");
-    expect(root).toHaveAttribute("data-state", state);
-    const eyes = container.querySelector(".bf-eyes.bb-shades");
+    expect(container.querySelector(".bf-root")).toHaveAttribute("data-state", state);
+    const eyes = container.querySelector('.bf-eyes[data-eye-style="open"]');
     expect(eyes).not.toBeNull();
-
+    expect(container.querySelectorAll('[data-lens-mark="error"]')).toHaveLength(0);
+    expect(container.querySelector('[data-shades-failed="true"]')).toBeNull();
     if (state === "failed") {
-      const errorMarks = eyes!.querySelectorAll('[data-lens-mark="error"]');
-      expect(errorMarks).toHaveLength(2);
-      expect(errorMarks[0]).toHaveAttribute("stroke", "#f87171");
-      const crookedGroup = eyes!.querySelector('[data-shades-failed="true"]');
-      expect(crookedGroup?.getAttribute("transform")).toContain("rotate(6");
+      expect(eyes).toHaveAttribute("data-eye-expression", "concerned");
+      expect(container.querySelector('[data-failed-dot="true"]')).not.toBeNull();
     } else {
-      expect(eyes!.querySelectorAll('[data-lens-mark="error"]')).toHaveLength(0);
       expect(eyes!.querySelectorAll(".bb-glint")).toHaveLength(2);
     }
   });
 
-  it("renders green ✓ lenses and .bf-smile on success reaction in idle", () => {
+  it("renders happy ^ ^ smiling eye arches and .bf-smile on verified reaction in idle", () => {
     const { container } = render(
-      <BotFace role="builder" state="idle" reaction={{ id: "done-1", kind: "success" }} />,
+      <BotFace role="builder" state="idle" reaction={{ id: "done-1", kind: "verified" }} />,
     );
     const root = container.querySelector(".bf-root");
     expect(root).toHaveAttribute("data-reaction", "verified");
     expect(container.querySelector(".bf-smile")).toBeInTheDocument();
-    const checks = container.querySelectorAll('[data-lens-mark="success"]');
-    expect(checks).toHaveLength(2);
-    expect(checks[0]).toHaveAttribute("stroke", "#4ade80");
+    const happyGroup = container.querySelector('.bb-eyes-happy[data-eye-mark="happy"]');
+    expect(happyGroup).not.toBeNull();
+    expect(happyGroup!.querySelectorAll("path")).toHaveLength(2);
   });
 
   it("keeps same-role identities distinct and only carries a live tool into working motion", () => {
@@ -208,22 +207,22 @@ describe("BotFace", () => {
     }
   });
 
-  it("does not react to hydration, repeats, interruption, or a tiny icon", () => {
+  it("does not react to hydration, repeats, or interruption, and still reacts on 24px compact faces", () => {
     const { container, rerender } = render(<BotFace role="builder" state="waiting" />);
     const face = container.querySelector(".bf-root");
     expect(face).not.toHaveAttribute("data-reaction");
-    const success = { id: "fresh-task", kind: "success" } as const;
-    rerender(<BotFace role="builder" state="idle" reaction={success} />);
+    const verified = { id: "fresh-task", kind: "verified" } as const;
+    rerender(<BotFace role="builder" state="idle" reaction={verified} />);
     expect(face).toHaveAttribute("data-reaction", "verified");
     expect(container.querySelector(".bf-smile")).toBeInTheDocument();
-    rerender(<BotFace role="builder" state="failed" reaction={success} />);
+    rerender(<BotFace role="builder" state="failed" reaction={verified} />);
     expect(face).not.toHaveAttribute("data-reaction");
     expect(container.querySelector(".bf-smile")).toBeNull();
-    rerender(<BotFace role="builder" state="idle" reaction={success} />);
+    rerender(<BotFace role="builder" state="idle" reaction={verified} />);
     expect(face).not.toHaveAttribute("data-reaction");
-    rerender(<BotFace role="builder" state="waiting" size={24} reaction={{ id: "another", kind: "look-up" }} />);
-    expect(face).not.toHaveAttribute("data-reaction");
-    expect(face).not.toHaveAttribute("data-reaction-static");
+    rerender(<BotFace role="builder" state="waiting" size={24} reaction={{ id: "another", kind: "waiting" }} />);
+    expect(face).toHaveAttribute("data-compact", "true");
+    expect(face).toHaveAttribute("data-reaction", "waiting");
   });
 
   it("renders the custom role without role metadata and honours its face style", () => {
@@ -251,25 +250,29 @@ describe("BotFace", () => {
   it("uses the static alternative under reduced motion with no animation", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     try {
-      const { container } = render(<BotFace role="reviewer" state="waiting" reaction={{ id: "request", kind: "look-up" }} />);
+      const { container } = render(<BotFace role="reviewer" state="waiting" reaction={{ id: "request", kind: "waiting" }} />);
       const face = container.querySelector(".bf-root");
       expect(face).not.toHaveAttribute("data-reaction");
-      // Legacy look-up is canonical waiting; the static alternative keeps the event visible without motion.
       expect(face).toHaveAttribute("data-reaction-static", "waiting");
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it("marks compact faces (size <= 24, including 17-23px) static with data-compact and data-animated='false'", () => {
+  it("keeps compact faces (size <= 24) animated with data-compact and respects animated=false", () => {
+    useUi.setState({ botAnimations: true, botAnimMode: "expressive" });
     for (const size of [16, 20, 24] as const) {
-      const { container, unmount } = render(<BotFace role="builder" state="working" size={size as BotSize} animated />);
+      const { container, unmount } = render(<BotFace role="builder" state="working" size={size as BotSize} />);
       const face = container.querySelector(".bf-root");
       expect(face).toHaveAttribute("data-compact", "true");
-      expect(face).toHaveAttribute("data-animated", "false");
-      expect(face).toHaveAttribute("data-anim-mode", "off");
+      expect(face).toHaveAttribute("data-animated", "true");
+      expect(face).toHaveAttribute("data-anim-mode", "expressive");
       unmount();
     }
+    const { container: still } = render(<BotFace role="builder" state="working" size={16} animated={false} />);
+    expect(still.querySelector(".bf-root")).toHaveAttribute("data-animated", "false");
+    expect(still.querySelector(".bf-root")).toHaveAttribute("data-anim-mode", "off");
+
     const { container } = render(<BotFace role="builder" state="working" size={28} animated />);
     const full = container.querySelector(".bf-root");
     expect(full).not.toHaveAttribute("data-compact");
@@ -387,6 +390,7 @@ describe("botFaces.css animation and token rules", () => {
     const expected = [
       "type", "look", "halo-think", "bob", "halo-work", "dot-pulse", "compact", "spin",
       "scan", "tilt", "sheen", "crown", "visor", "accent", "eye-focus", "halo-compact",
+      "halo-wait", "think-dot",
     ];
     expect(keyframeBlocks.map((match) => match[1]).sort()).toEqual(expected.map((name) => `bf-${name}`).sort());
     for (const [, name, body = ""] of keyframeBlocks) {
@@ -431,8 +435,8 @@ describe("babyFounder.css animation and theme rules", () => {
   it("defines only GPU-composited transform and opacity inside @keyframes", () => {
     const keyframeBlocks = [...babyCssText.matchAll(/@keyframes\s+([a-z0-9-]+)\s*\{([\s\S]*?\})\s*\}/gi)];
     const expected = [
-      "bb-squish-idle",
-      "bb-sprout-wiggle",
+      "bb-eye-blink",
+      "bb-eye-glance-right",
       "bb-think-tilt",
       "bb-hop",
       "bb-glint-sweep",
@@ -450,24 +454,26 @@ describe("babyFounder.css animation and theme rules", () => {
     }
   });
 
-  it("defines Light/Dark/Dim palettes, overflow visible, and halts motion on off/failed/reduced-motion", () => {
+  it("defines Light/Dark/Dim palettes, overflow visible, verified celebration, blink, and halts motion on off/failed/reduced-motion", () => {
     expect(babyCssText).toContain(":root {");
     expect(babyCssText).toContain(':root[data-theme="dark"]');
     expect(babyCssText).toContain(':root[data-theme="dark"][data-preset="dim"]');
     expect(babyCssText).toContain("overflow: visible;");
-    expect(babyCssText).toContain('[data-state="compacting"] .bf-head');
-    expect(babyCssText).toContain('[data-state="working"][data-activity="run"] .bf-head');
+    expect(babyCssText).toContain('[data-reaction="verified"]');
+    expect(babyCssText).not.toContain('[data-reaction="success"]');
+    expect(babyCssText).toContain("bb-eye-blink");
+    expect(babyCssText).toContain("bb-eye-glance-right");
     expect(babyCssText).toContain('[data-animated="false"]');
     expect(babyCssText).toContain('[data-anim-mode="off"]');
     expect(babyCssText).toContain('[data-anim-mode="expressive"]');
     expect(babyCssText).toContain('[data-state="failed"]');
-    expect(babyCssText).toContain('[data-size="16"]');
-    expect(babyCssText).toContain('[data-size="24"]');
     expect(babyCssText).toContain('[data-compact="true"]');
     expect(babyCssText).toContain("[data-offscreen]");
     expect(babyCssText).toContain("[data-background]");
     expect(babyCssText).toContain(".main-view[hidden]");
-    expect(babyCssText).not.toMatch(/\[data-state="idle"\][^}]*animation:\s*bb-/);
+    // Must not kill compact (16px/24px) animations with animation: none !important.
+    expect(babyCssText).not.toMatch(/\[data-compact="true"\][^}]*animation:\s*none\s*!important/);
+    expect(babyCssText).not.toMatch(/\[data-size="16"\][^}]*animation:\s*none\s*!important/);
     expect(babyCssText).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*animation:\s*none\s*!important/);
     const faintToken = ["--color", "faint"].join("-");
     expect(babyCssText).not.toContain(faintToken);

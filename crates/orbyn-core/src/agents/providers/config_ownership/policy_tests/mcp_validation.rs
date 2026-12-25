@@ -1,12 +1,8 @@
 //! Round-28: Codex MCP validation, bounds and no-echo error messages.
 
-use std::collections::BTreeMap;
+use orbyn_contracts::{ConfigMcpEdit, ConfigMcpTransport};
 
-use orbyn_contracts::{
-    ConfigMcpAction, ConfigMcpEdit, ConfigMcpTransport, ProviderConfigPreviewRequest,
-};
-
-use super::super::*;
+use super::mcp_edit::{add, codex_plan, preview, remove, update};
 use crate::testing::TempDir;
 
 const CONFIG: &str = r#"# Codex profile, kept by hand.
@@ -21,80 +17,6 @@ env = { API_KEY = "secret-mcp-env" }
 [mcp_servers.notion]
 url = "https://secret-url.example/mcp"
 "#;
-
-fn codex_plan(dir: &TempDir) -> ProfilePlan {
-    ProfilePlan {
-        engine: "codex".into(),
-        connection: None,
-        kind: AdapterKind::CodexToml,
-        path: dir.path().join("config.toml"),
-        orbyn_defaults: BTreeMap::new(),
-        managed_policy: None,
-        admin: None,
-        shared: false,
-        shared_warning: None,
-        forced_read_only: None,
-        scope_note: None,
-        data_dir: dir.path().join("data"),
-    }
-}
-
-fn preview(plan: &ProfilePlan, mcp_edits: Vec<ConfigMcpEdit>) -> Result<ProviderConfigPreview> {
-    plan.preview(&ProviderConfigPreviewRequest {
-        edits: Vec::new(),
-        mcp_edits,
-        reset: false,
-    })
-}
-
-fn add(
-    name: &str,
-    transport: ConfigMcpTransport,
-    command: Option<&str>,
-    args: Option<&[&str]>,
-    url: Option<&str>,
-) -> ConfigMcpEdit {
-    ConfigMcpEdit {
-        action: ConfigMcpAction::Add,
-        name: name.into(),
-        rename_to: None,
-        transport: Some(transport),
-        command: command.map(str::to_owned),
-        args: args.map(|args| args.iter().map(|arg| (*arg).to_owned()).collect()),
-        url: url.map(str::to_owned),
-    }
-}
-
-fn update(
-    name: &str,
-    rename_to: Option<&str>,
-    transport: Option<ConfigMcpTransport>,
-    command: Option<&str>,
-    args: Option<&[&str]>,
-    url: Option<&str>,
-) -> ConfigMcpEdit {
-    ConfigMcpEdit {
-        action: ConfigMcpAction::Update,
-        name: name.into(),
-        rename_to: rename_to.map(str::to_owned),
-        transport,
-        command: command.map(str::to_owned),
-        args: args.map(|args| args.iter().map(|arg| (*arg).to_owned()).collect()),
-        url: url.map(str::to_owned),
-    }
-}
-
-fn remove(name: &str) -> ConfigMcpEdit {
-    ConfigMcpEdit {
-        action: ConfigMcpAction::Remove,
-        name: name.into(),
-        rename_to: None,
-        transport: None,
-        command: None,
-        args: None,
-        url: None,
-    }
-}
 
 #[test]
 fn mcp_validation_rejects_bad_shapes_and_never_echoes_values() {

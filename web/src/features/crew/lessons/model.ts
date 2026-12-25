@@ -38,13 +38,11 @@ export const MAX_TEXT = 300;
 /** The contract fixes the brief at most 5 lessons; a lesson's card is read without the list's own cap. */
 export const BRIEF_LESSONS = 5;
 
-const briefs = (n: number) => `${n} ${n === 1 ? "brief" : "briefs"}`;
+/** A count of briefs as the card says it: "1 brief" or "3 briefs". */
+export const briefsWord = (n: number): string => `${n} ${n === 1 ? "brief" : "briefs"}`;
 
 /** How many briefs a lesson was left out of, in the design's words. */
-export const leftOutWords = (n: number): string => `${briefs(n)}: it matched that task’s checks.`;
-
-/** A count of briefs as the card says it: "1 brief" or "3 briefs". */
-export const briefsWord = (n: number): string => briefs(n);
+export const leftOutWords = (n: number): string => `${briefsWord(n)}: it matched that task’s checks.`;
 
 /** One word with its first letter capitalised, for a kind the contract does not name. */
 const capitalised = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1);
@@ -85,7 +83,7 @@ export function moment(iso: string): string {
 /** What a lesson reached: its briefs and the last one, or nothing yet. */
 export function usedWords(lesson: Lesson): string {
   return lesson.last_used_at
-    ? `Used in ${briefs(lesson.uses)} · last ${moment(lesson.last_used_at)}`
+    ? `Used in ${briefsWord(lesson.uses)} · last ${moment(lesson.last_used_at)}`
     : "Not used yet";
 }
 

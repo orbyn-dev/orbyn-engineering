@@ -4,4 +4,4 @@
  * Closed stop/pause causes the read model can honestly distinguish. Unknown is represented by
  * `None`, never a fabricated human stop or generic code.
  */
-export type CrewStopCode = "turn_budget" | "repeated_failure" | "unacknowledged_stall" | "write_outcome_unknown" | "stalled" | "stopped_by_you" | "restart_interrupted" | "paused_for_owner" | "failed" | "stopped" | "wake_ceiling_reached" | "no_progress_after_corrective_turn" | "invalid_plan" | "attempt_budget_exhausted" | "stale_wait" | "missing_wake_condition";
+export type CrewStopCode = "repeated_failure" | "unacknowledged_stall" | "write_outcome_unknown" | "stalled" | "stopped_by_you" | "restart_interrupted" | "paused_for_owner" | "failed" | "stopped" | "wake_ceiling_reached" | "no_progress_after_corrective_turn" | "invalid_plan" | "attempt_budget_exhausted" | "stale_wait" | "missing_wake_condition";

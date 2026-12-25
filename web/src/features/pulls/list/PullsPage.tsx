@@ -1,6 +1,7 @@
 import { RefreshCw, Search, X } from "lucide-react";
 import "../pulls.css";
 import "../pullsWorkspace.css";
+import "../styles/pulls-pages.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agoWords, relativeTime } from "../../../lib/format";
 import { useQueuePlace, useQueuePreview, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
@@ -140,6 +141,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   const detailsFailed = blocked && details.status === "failed" && !rateLimited;
   const paused = blocked && rateLimited;
   const filterWaiting = blocked && !detailsFailed && !paused;
+  const anyRateLimited = details.paused.length > 0;
   // Without a creation time the number orders by date, which only means something inside one repository.
   const oneRepo =
     has.createdAt ||
@@ -154,13 +156,14 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
     if (repoPulls.active) repoPulls.reload();
     else void list.reload();
   };
+  const currentRefresh = useRef(refresh);
+  currentRefresh.current = refresh;
   // Coming back from a pull request, by any way, reads the list again: what it did may have changed a row.
   const wasOpen = useRef(false);
   const open = addressed !== null;
   useEffect(() => {
-    if (wasOpen.current && !open) refresh();
+    if (wasOpen.current && !open) currentRefresh.current();
     wasOpen.current = open;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   /** The row may leave the list: focus goes to the row now in its place, or else the heading. */
   const afterRowAction = (entry: PullRowEntry) => {
@@ -224,8 +227,6 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
       (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`),
     );
   };
-  const currentRefresh = useRef(refresh);
-  currentRefresh.current = refresh;
   const closePicked = async () => {
     if (closingPicked || !picked.length) return;
     setClosingPicked(true);
@@ -309,7 +310,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   };
   const refreshButton = (
     <IconButton label="Refresh" aria-busy={loading || refreshing || undefined} onClick={refreshByPerson}>
-      {loading || refreshing ? <i className="pulls-refresh-spin spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}
+      {loading || refreshing ? <i className="pull-spin spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}
     </IconButton>
   );
   const emptyCols = emptyColumns(rows, details.byKey, viewers);
@@ -338,14 +339,12 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
       </div>
     );
   }
-  // A plain Reviews address previews the first match without adding a history entry.
-  // Direct links keep their exact repository even when the list is still arriving.
+  // A plain Reviews address previews the first match without adding a history entry; direct links keep their repo.
   const split = threeCol && (!table || open);
   const first = split && scopeReady && !signedOut ? preview : undefined;
   const selected = addressed ?? (first ? { project: first.project_id, number: first.pull.number, repo: first.repo_id } : null);
-  if (selected || !table) {
-    return (
-      <ReviewWorkspace
+  if (selected || !table) return (
+    <ReviewWorkspace
         wide={threeCol} selected={selected} run={openOnRun}
         onOpen={(number) => { if (selected) setSelected({ ...selected, number }); }}
         signedOut={signedOut} forge={forgeLabel} checking={forges.status === "loading"}
@@ -354,21 +353,21 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
         onTable={() => { setTable(true); if (open) setSelected(null); }}
         onRefresh={refreshByPerson} refreshing={refreshing} filters={filters}
         onFilters={(next) => { setFilters(next); setTable(false); if (open) setSelected(null); }}
-        openCount={count((pull) => pull.state === "open")}
-        draftCount={count((pull) => pull.state === "open" && pull.draft)}
+        openCount={signedOut ? null : count((pull) => pull.state === "open")}
+        draftCount={signedOut ? null : count((pull) => pull.state === "open" && pull.draft)}
         loading={loading || !scopeReady} onRetry={failure || unreachable ? refreshByPerson : undefined}
+        paused={details.paused} resumeAt={details.resumeAt} stillLimited={details.stillLimited} nextCheckAt={details.nextCheckAt}
         projectName={nameOf} onSelect={(entry) => openRow(entry)}
-      />
-    );
-  }
+    />
+  );
 
   return (
     <div className="pulls-page">
       <PageBar
         actions={
-          phone ? <button type="button" className="btn btn-small" onClick={() => setTable(false)}>Reviews</button> : (
+          phone ? <><button type="button" className="btn btn-small" onClick={() => setTable(false)}>Reviews</button><button type="button" className="btn btn-quiet btn-small" onClick={() => navigate({ name: "pulls", tab: "gate" })}>Review gate</button></> : (
             <>
-              <button type="button" className="btn btn-small" onClick={() => setTable(false)}>Back to Reviews</button>
+              <button type="button" className="btn btn-small" onClick={() => setTable(false)}>Back to Reviews</button><button type="button" className="btn btn-quiet btn-small" onClick={() => navigate({ name: "pulls", tab: "gate" })}>Review gate</button>
               {details.status === "failed" ? (
                 <span className="pulls-upd pulls-upd-details">
                   Details unavailable {"\u00b7"}{" "}
@@ -392,7 +391,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
       {signedOut ? (
         <SignedOut
           forge={forgeLabel}
-          onSignIn={() => navigate({ name: "settings", section: "source-control" })}
+          onSignIn={() => navigate({ name: "settings", section: "source-control", tab: "forges" })}
           onLater={() => (window.history.length > 1 ? window.history.back() : navigate({ name: "home" }))}
         />
       ) : (
@@ -449,7 +448,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
               </button>
             </p>
           ) : null}
-          {paused ? <RateLimitBanner forge={forgeLabel} resumeAt={details.resumeAt} still={details.stillLimited} nextCheckAt={details.nextCheckAt} /> : null}
+          {anyRateLimited ? <RateLimitBanner forge={forgeLabel} paused={details.paused} resumeAt={details.resumeAt} still={details.stillLimited} nextCheckAt={details.nextCheckAt} /> : null}
           {partialRepoFailed.map((repo) => (
             <RepoReadFailedBanner
               key={repo.id}

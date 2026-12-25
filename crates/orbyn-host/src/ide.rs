@@ -112,6 +112,9 @@ impl IdeState {
     pub fn open_file(&self, shell: &ShellBridge, req: IdeOpenFileRequest) -> Result<IdeStatus> {
         validate_path(&req.path)?;
         validate_optional_field(req.project_id.as_deref(), "Project ID", MAX_ID_CHARS)?;
+        validate_optional_field(req.worktree_id.as_deref(), "Worktree ID", MAX_ID_CHARS)?;
+        validate_optional_field(req.repo_id.as_deref(), "Repository ID", MAX_ID_CHARS)?;
+        validate_worktree_path(req.worktree_path.as_deref())?;
         if req.line == Some(0) {
             return Err(CoreError::Invalid("Line must be at least 1.".to_owned()));
         }
@@ -126,8 +129,17 @@ impl IdeState {
             if !status.available {
                 return Err(CoreError::Invalid(IDE_UNAVAILABLE_REASON.to_owned()));
             }
+            let project_changed = req
+                .project_id
+                .as_ref()
+                .is_some_and(|id| status.project_id.as_ref() != Some(id));
             if let Some(project_id) = &req.project_id {
                 status.project_id = Some(project_id.clone());
+            }
+            if let Some(worktree_path) = &req.worktree_path {
+                status.worktree_path = Some(worktree_path.clone());
+            } else if project_changed {
+                status.worktree_path = None;
             }
             status.active_file = Some(IdeFileLocation {
                 path: req.path.clone(),
@@ -220,6 +232,34 @@ fn validate_optional_field(value: Option<&str>, label: &str, max_chars: usize) -
         return Err(CoreError::Invalid(format!(
             "{label} must not contain control characters."
         )));
+    }
+    Ok(())
+}
+
+fn validate_worktree_path(path: Option<&str>) -> Result<()> {
+    let Some(path) = path else {
+        return Ok(());
+    };
+    validate_optional_field(Some(path), "Worktree path", MAX_PATH_CHARS)?;
+    if path.trim().is_empty() {
+        return Err(CoreError::Invalid(
+            "Worktree path must not be empty.".to_owned(),
+        ));
+    }
+    let parsed = Path::new(path);
+    if !parsed.is_absolute() {
+        return Err(CoreError::Invalid(
+            "Worktree path must be absolute.".to_owned(),
+        ));
+    }
+    if path.split(['/', '\\']).any(|segment| segment == "..")
+        || parsed
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(CoreError::Invalid(
+            "Worktree path must not contain parent directory traversal.".to_owned(),
+        ));
     }
     Ok(())
 }

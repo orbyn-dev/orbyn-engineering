@@ -7,17 +7,14 @@ use std::collections::BTreeSet;
 use orbyn_contracts::{AgUiEvent, ThreadUsage};
 use serde_json::{Value, json};
 
+use super::TurnState;
 use crate::agents::driver::EngineEvent;
 
 /// What a Muse run sends, in item order. An item id names one message, so a repeated
 /// start or completion cannot open or close it twice.
 #[derive(Default)]
 pub(crate) struct MuseMapper {
-    text: Option<String>,
-    reasoning: Option<String>,
-    /// Open tool calls in start order, for a run that ends mid-tool.
-    tools: Vec<(String, String)>,
-    completed: BTreeSet<String>,
+    turn: TurnState,
     streamed_text: BTreeSet<String>,
     usage: (u64, u64),
     context_window: Option<u64>,
@@ -79,22 +76,8 @@ impl MuseMapper {
     /// do: its row then reads `No result reported · ended without one` when the run ended normally
     /// and `Outcome unknown · run interrupted` when it was stopped (C4 rows, #1701).
     pub(crate) fn finish(&mut self) -> Vec<EngineEvent> {
-        let mut events = Vec::new();
-        self.close_text(&mut events);
-        self.close_reasoning(&mut events);
-        for (call_id, _) in std::mem::take(&mut self.tools) {
-            self.completed.insert(call_id.clone());
-            events.push(
-                AgUiEvent::ToolCallEnd {
-                    tool_call_id: call_id,
-                }
-                .into(),
-            );
-        }
-        if let Some(event) = self.usage_event() {
-            events.push(event);
-        }
-        events
+        let usage = self.usage_event();
+        self.turn.finish_open(usage)
     }
 
     fn agent_message(&mut self, method: &str, item: &Value, events: &mut Vec<EngineEvent>) {
@@ -103,19 +86,12 @@ impl MuseMapper {
         };
         let message_id = text_id(item_id);
         if method == "item/completed" {
-            if self.text.as_deref() == Some(message_id.as_str()) {
-                self.close_text(events);
-            }
-            if self.streamed_text.insert(item_id.to_owned())
-                && let Some(text) = field(item, "text").filter(|text| !text.is_empty())
-            {
-                events.push(
-                    AgUiEvent::TextMessageStart {
-                        message_id: message_id.clone(),
-                        role: "assistant".into(),
-                    }
-                    .into(),
-                );
+            let already_open = self.turn.text.as_deref() == Some(message_id.as_str());
+            let first_text = self.streamed_text.insert(item_id.to_owned());
+            if first_text && let Some(text) = field(item, "text").filter(|text| !text.is_empty()) {
+                if !already_open {
+                    self.turn.open_text(message_id.clone(), events);
+                }
                 events.push(
                     AgUiEvent::TextMessageContent {
                         message_id: message_id.clone(),
@@ -123,13 +99,15 @@ impl MuseMapper {
                     }
                     .into(),
                 );
-                events.push(AgUiEvent::TextMessageEnd { message_id }.into());
+                self.turn.close_text(events);
+            } else if already_open {
+                self.turn.close_text(events);
             }
             return;
         }
         if method == "item/started" {
-            self.close_reasoning(events);
-            self.open_text(message_id, events);
+            self.turn.close_reasoning(events);
+            self.turn.open_text(message_id, events);
         }
     }
 
@@ -139,14 +117,14 @@ impl MuseMapper {
         };
         let message_id = reasoning_id(item_id);
         if method == "item/completed" {
-            if self.reasoning.as_deref() == Some(message_id.as_str()) {
-                self.close_reasoning(events);
+            if self.turn.reasoning.as_deref() == Some(message_id.as_str()) {
+                self.turn.close_reasoning(events);
             }
             return;
         }
         if method == "item/started" {
-            self.close_text(events);
-            self.open_reasoning(message_id, events);
+            self.turn.close_text(events);
+            self.turn.open_reasoning(message_id, events);
         }
     }
 
@@ -163,8 +141,8 @@ impl MuseMapper {
         if name == "text" {
             let message_id = text_id(item_id);
             self.streamed_text.insert(item_id.to_owned());
-            self.close_reasoning(events);
-            self.open_text(message_id.clone(), events);
+            self.turn.close_reasoning(events);
+            self.turn.open_text(message_id.clone(), events);
             events.push(
                 AgUiEvent::TextMessageContent {
                     message_id,
@@ -174,8 +152,8 @@ impl MuseMapper {
             );
         } else if name.starts_with("summary") {
             let message_id = reasoning_id(item_id);
-            self.close_text(events);
-            self.open_reasoning(message_id.clone(), events);
+            self.turn.close_text(events);
+            self.turn.open_reasoning(message_id.clone(), events);
             events.push(
                 AgUiEvent::ReasoningMessageContent {
                     message_id,
@@ -191,13 +169,13 @@ impl MuseMapper {
             return;
         };
         if method == "item/completed" {
-            if self.completed.contains(call_id) {
+            if self.turn.completed.contains(call_id) {
                 return;
             }
-            self.close_turn(events);
+            self.turn.close_turn(events);
             self.open_tool(call_id, item, events);
-            self.completed.insert(call_id.to_owned());
-            self.tools.retain(|(open, _)| open != call_id);
+            self.turn.completed.insert(call_id.to_owned());
+            self.turn.tools.retain(|open| open != call_id);
             events.push(
                 AgUiEvent::ToolCallEnd {
                     tool_call_id: call_id.to_owned(),
@@ -233,17 +211,19 @@ impl MuseMapper {
             return;
         }
         if method == "item/started" {
-            self.close_turn(events);
+            self.turn.close_turn(events);
             self.open_tool(call_id, item, events);
         }
     }
 
     fn open_tool(&mut self, call_id: &str, item: &Value, events: &mut Vec<EngineEvent>) {
-        if self.completed.contains(call_id) || self.tools.iter().any(|(open, _)| open == call_id) {
+        if self.turn.completed.contains(call_id)
+            || self.turn.tools.iter().any(|open| open == call_id)
+        {
             return;
         }
         let name = field(item, "tool").unwrap_or("tool").to_owned();
-        self.tools.push((call_id.to_owned(), name.clone()));
+        self.turn.tools.push(call_id.to_owned());
         events.push(
             AgUiEvent::ToolCallStart {
                 tool_call_id: call_id.to_owned(),
@@ -258,53 +238,6 @@ impl MuseMapper {
             }
             .into(),
         );
-    }
-
-    fn open_text(&mut self, message_id: String, events: &mut Vec<EngineEvent>) {
-        if self.text.as_deref() == Some(message_id.as_str()) {
-            return;
-        }
-        self.close_text(events);
-        self.text = Some(message_id.clone());
-        events.push(
-            AgUiEvent::TextMessageStart {
-                message_id,
-                role: "assistant".into(),
-            }
-            .into(),
-        );
-    }
-
-    fn close_text(&mut self, events: &mut Vec<EngineEvent>) {
-        if let Some(message_id) = self.text.take() {
-            events.push(AgUiEvent::TextMessageEnd { message_id }.into());
-        }
-    }
-
-    fn open_reasoning(&mut self, message_id: String, events: &mut Vec<EngineEvent>) {
-        if self.reasoning.as_deref() == Some(message_id.as_str()) {
-            return;
-        }
-        self.close_reasoning(events);
-        self.reasoning = Some(message_id.clone());
-        events.push(
-            AgUiEvent::ReasoningMessageStart {
-                message_id,
-                role: "reasoning".into(),
-            }
-            .into(),
-        );
-    }
-
-    fn close_reasoning(&mut self, events: &mut Vec<EngineEvent>) {
-        if let Some(message_id) = self.reasoning.take() {
-            events.push(AgUiEvent::ReasoningMessageEnd { message_id }.into());
-        }
-    }
-
-    fn close_turn(&mut self, events: &mut Vec<EngineEvent>) {
-        self.close_text(events);
-        self.close_reasoning(events);
     }
 
     fn compaction(&mut self, method: &str, item: &Value, events: &mut Vec<EngineEvent>) {
@@ -322,7 +255,7 @@ impl MuseMapper {
         if method != "item/completed" || field(item, "status") == Some("inProgress") {
             return;
         }
-        self.close_turn(events);
+        self.turn.close_turn(events);
         let status = field(item, "status");
         let outcome = field(item, "outcome");
         if status == Some("cancelled") {

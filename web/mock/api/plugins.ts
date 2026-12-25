@@ -10,38 +10,33 @@ import type {
   SystemPermissionStatus,
   VoiceConfig,
   VoiceEngineKind,
+  VoiceInputMode,
 } from "../../src/api/types.ts";
 import { validateVoiceHotkey } from "../../src/features/voice/api/voiceHotkey.ts";
-import { consentDemoGrants, consentDemoHistory } from "./consentDemo.ts";
+import { consentDemoGrants, consentDemoHistory, defaultRunningApps } from "./consentDemo.ts";
 import { err, type MockResponse } from "./types.ts";
-import { createVoicePluginMock, type VoiceStreamFrame } from "./voicePlugin.ts";
+import {
+  createVoicePluginMock,
+  defaultVoiceConfig,
+  isLiveTalkerProvider,
+  type VoiceStreamFrame,
+} from "./voicePlugin.ts";
 
 export type { VoiceStreamFrame };
 
 const PROTECTED_APP_MARKERS = [
-  "com.apple.keychainaccess",
-  "keychainaccess",
-  "com.apple.passwords",
-  "com.apple.securityagent",
-  "securityagent",
-  "com.apple.coreservicesuiagent",
-  "coreservicesuiagent",
-  "consent.exe",
-  "credentialuibroker.exe",
-  "com.agilebits.onepassword",
-  "1password",
-  "com.bitwarden.desktop",
-  "bitwarden",
-  "org.keepassxc.keepassxc",
-  "keepassxc",
-  "com.dashlane",
-  "dashlane",
-  "com.lastpass",
-  "lastpass",
+  "com.apple.keychainaccess", "keychainaccess", "com.apple.passwords",
+  "com.apple.securityagent", "securityagent", "com.apple.coreservicesuiagent",
+  "coreservicesuiagent", "consent.exe", "credentialuibroker.exe",
+  "com.agilebits.onepassword", "1password", "com.bitwarden.desktop",
+  "bitwarden", "org.keepassxc.keepassxc", "keepassxc",
+  "com.dashlane", "dashlane", "com.lastpass", "lastpass",
 ] as const;
 
 const COMPUTER_MODES = new Set<ComputerMode>(["off", "guide_only", "controlled"]);
+const PERMISSION_PANES = new Set(["accessibility", "screen_recording", "microphone"]);
 const VOICE_ENGINES = new Set<VoiceEngineKind>(["builtin_sherpa", "os_native"]);
+const VOICE_MODES = new Set<VoiceInputMode>(["dictation", "push_to_talk", "continuous"]);
 const CONSENT_DECISIONS = new Set<AppConsentDecision>(["allow_once", "always_allow", "deny"]);
 const MAX_ICON_DATA_URL_BYTES = 32_768;
 
@@ -63,23 +58,7 @@ function isProtectedComputerApp(value: string): boolean {
 }
 
 function defaultComputerUse(): ComputerUseConfig {
-  return {
-    enabled: false,
-    mode: "off",
-    pointer_pause: true,
-    double_esc_abort: true,
-  };
-}
-
-function defaultVoice(): VoiceConfig {
-  return {
-    enabled: false,
-    engine: "builtin_sherpa",
-    hotkey: "Option+Space",
-    floating_pill: true,
-    tts_replies: false,
-    include_active_window_default: false,
-  };
+  return { enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true };
 }
 
 function defaultHistory(): ComputerHistoryEntry[] {
@@ -199,23 +178,30 @@ function normalizeComputerConfig(next: ComputerUseConfig): ComputerUseConfig {
   return next;
 }
 
-export function createPluginsMock() {
-  let computerUse: ComputerUseConfig = defaultComputerUse();
-  let voice: VoiceConfig = defaultVoice();
-  let overrides = new Map<string, boolean>();
-  let pluginConfigs = new Map<string, Record<string, unknown>>();
-  let grants = new Map<string, AppConsentGrant>();
-  let history: ComputerHistoryEntry[] = defaultHistory();
-  let permissions: SystemPermissionStatus = {
+function defaultPermissions(): SystemPermissionStatus {
+  return {
     accessibility: false,
     screen_recording: false,
     microphone: false,
     platform: "macos",
     detail: "OS permission status is queried by the desktop shell.",
   };
+}
+
+export function createPluginsMock() {
+  let computerUse: ComputerUseConfig = defaultComputerUse();
+  let voice: VoiceConfig = defaultVoiceConfig();
+  let overrides = new Map<string, boolean>();
+  let pluginConfigs = new Map<string, Record<string, unknown>>();
+  let grants = new Map<string, AppConsentGrant>();
+  let history: ComputerHistoryEntry[] = defaultHistory();
+  let permissions: SystemPermissionStatus = defaultPermissions();
   let stampCounter = 0;
   let overviewError: string | null = null;
-  const voiceRuntime = createVoicePluginMock(() => voice);
+  const voiceRuntime = createVoicePluginMock(
+    () => voice,
+    () => computerUse.enabled && computerUse.mode !== "off",
+  );
 
   const nextUpdatedAt = () =>
     new Date(Date.UTC(2026, 11, 16, 12, 0, ++stampCounter)).toISOString();
@@ -233,18 +219,12 @@ export function createPluginsMock() {
 
   function reset(): void {
     computerUse = defaultComputerUse();
-    voice = defaultVoice();
+    voice = defaultVoiceConfig();
     overrides = new Map();
     pluginConfigs = new Map();
     grants = new Map();
     history = defaultHistory();
-    permissions = {
-      accessibility: false,
-      screen_recording: false,
-      microphone: false,
-      platform: "macos",
-      detail: "OS permission status is queried by the desktop shell.",
-    };
+    permissions = defaultPermissions();
     stampCounter = 0;
     overviewError = null;
     voiceRuntime.reset();
@@ -344,6 +324,16 @@ export function createPluginsMock() {
             return err(400, "invalid_input", "voice.include_active_window_default must be a boolean.");
           }
           next.include_active_window_default = configObj.include_active_window_default;
+        }
+        if (configObj.mode !== undefined) {
+          if (typeof configObj.mode !== "string" || !VOICE_MODES.has(configObj.mode as VoiceInputMode)) {
+            return err(400, "invalid_input", "Invalid voice mode.");
+          }
+          next.mode = configObj.mode as VoiceInputMode;
+        }
+        if (configObj.live_provider !== undefined) {
+          if (!isLiveTalkerProvider(configObj.live_provider)) return err(400, "invalid_input", "Invalid live_provider.");
+          next.live_provider = configObj.live_provider;
         }
       }
       const trimmedHotkey = next.hotkey.trim();
@@ -457,6 +447,24 @@ export function createPluginsMock() {
     if (hotkeyError) {
       return err(400, "invalid_input", hotkeyError);
     }
+    if (
+      body.mode !== undefined &&
+      (typeof body.mode !== "string" || !VOICE_MODES.has(body.mode as VoiceInputMode))
+    ) {
+      return err(400, "invalid_input", "Invalid Streaming Voice mode.");
+    }
+    if (body.live_provider !== undefined && !isLiveTalkerProvider(body.live_provider)) {
+      return err(400, "invalid_input", "Invalid Streaming Voice live_provider.");
+    }
+    const routingMode =
+      body.routing_mode === "fast_companion" || body.routing_mode === "direct_thread"
+        ? body.routing_mode
+        : body.routing_mode === undefined ? undefined : null;
+    if (routingMode === null) return err(400, "invalid_input", "Invalid Streaming Voice routing_mode.");
+    const fastModel = typeof body.fast_talker_model === "string" && body.fast_talker_model.trim() ? body.fast_talker_model.trim() : undefined;
+    if (fastModel && (fastModel.length > 128 || fastModel.includes("..") || !/^(?:models\/)?[A-Za-z0-9._:-]+$/.test(fastModel))) {
+      return err(400, "invalid_input", "Invalid Streaming Voice fast_talker_model.");
+    }
     voice = {
       enabled: body.enabled,
       engine: body.engine as VoiceEngineKind,
@@ -464,6 +472,10 @@ export function createPluginsMock() {
       floating_pill: body.floating_pill,
       tts_replies: body.tts_replies,
       include_active_window_default: body.include_active_window_default,
+      mode: (body.mode as VoiceInputMode | undefined) ?? voice.mode,
+      live_provider: isLiveTalkerProvider(body.live_provider) ? body.live_provider : voice.live_provider,
+      ...(routingMode ? { routing_mode: routingMode } : {}),
+      ...(fastModel ? { fast_talker_model: fastModel } : {}),
     };
     return { status: 200, body: structuredClone(voice) };
   }
@@ -499,8 +511,33 @@ export function createPluginsMock() {
         if (method === "GET") return { status: 200, body: structuredClone(computerUse) };
         if (method === "PUT") return handleComputerConfigPut(body);
       }
+      if (method === "GET" && seg[2] === "apps" && seg.length === 3) {
+        return { status: 200, body: defaultRunningApps() };
+      }
       if (method === "GET" && seg[2] === "permissions" && seg.length === 3) {
         return { status: 200, body: structuredClone(permissions) };
+      }
+      if (method === "POST" && seg[2] === "permissions" && seg[3] === "open" && seg.length === 4) {
+        const pane = isRecord(body) && typeof body.pane === "string" ? body.pane : "";
+        if (!PERMISSION_PANES.has(pane)) {
+          return err(400, "invalid_input", "Invalid permission pane.");
+        }
+        return { status: 200, body: { ok: true, pane } };
+      }
+      if (method === "POST" && seg[2] === "helper" && seg[3] === "restart" && seg.length === 4) {
+        if (permissions.helper_installed !== true) {
+          return err(422, "helper_unavailable", "Orbyn Computer Use.app helper is not installed.");
+        }
+        permissions = { ...permissions, helper_running: true };
+        return {
+          status: 200,
+          body: {
+            installed: true, staged: true, running: true, pid: 4242,
+            bundle_id: permissions.helper_bundle_id ?? null,
+            bundle_path: permissions.helper_bundle_path ?? null,
+            ad_hoc_signed: permissions.ad_hoc_signed ?? null,
+          },
+        };
       }
       if (seg[2] === "grants") {
         if (method === "GET" && seg.length === 3) {
@@ -532,16 +569,7 @@ export function createPluginsMock() {
         if (method === "GET") return { status: 200, body: structuredClone(voice) };
         if (method === "PUT") return handleVoiceConfigPut(body);
       }
-      if (method === "GET" && seg[2] === "status" && seg.length === 3) {
-        return { status: 200, body: voiceRuntime.voiceSnapshot() };
-      }
-      if (method === "POST" && seg[2] === "start" && seg.length === 3) {
-        return voiceRuntime.handleStart(body);
-      }
-      if (method === "POST" && seg[2] === "stop" && seg.length === 3) {
-        return voiceRuntime.handleStop();
-      }
-      return null;
+      return voiceRuntime.handleRoute(method, seg, body);
     }
 
     return null;
@@ -555,6 +583,9 @@ export function createPluginsMock() {
     handle,
     subscribeVoice: voiceRuntime.subscribeVoice,
     voiceSnapshot: voiceRuntime.voiceSnapshot,
+    liveSnapshot: voiceRuntime.liveSnapshot,
+    subscribeLiveVoice: voiceRuntime.subscribeLiveVoice,
+    emitLiveVoiceEvent: voiceRuntime.emitLiveVoiceEvent,
     seedConsentDemo,
     emitVoiceTranscript: voiceRuntime.emitVoiceTranscript,
     emitVoiceStatus: voiceRuntime.emitVoiceStatus,

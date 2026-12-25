@@ -55,7 +55,7 @@ function countOf(value: unknown): number {
 }
 
 function attemptOf(raw: unknown, index: number): ContextAttemptRow | null {
-  const body = asRecord(raw as never);
+  const body = asRecord(raw);
   if (!body) return null;
   if (typeof body.at !== "string" || !body.at.trim()) return null;
   const state = typeof body.instructions_state === "string" && body.instructions_state.trim() ? body.instructions_state.trim() : null;
@@ -85,7 +85,7 @@ function attemptOf(raw: unknown, index: number): ContextAttemptRow | null {
  * older payloads (and existing pre-route fixtures) do not grow an empty section.
  */
 export function contextAttemptsOf(context: unknown): ContextAttemptsModel {
-  const body = asRecord(context as never);
+  const body = asRecord(context);
   const rawAttempts = body?.attempts;
   const applicable = Array.isArray(rawAttempts) || typeof body?.history_complete === "boolean" || typeof body?.attempts_omitted === "number";
   if (!Array.isArray(rawAttempts)) {
@@ -165,8 +165,8 @@ export function ContextAttemptsCompare({ model }: { model: ContextAttemptsModel 
       </div>
     );
   }
-  const safeLeft = Math.min(Math.max(leftIndex, 0), last);
-  const safeRight = rightIndex >= 0 ? Math.min(rightIndex, last) : -1;
+  const safeLeft = leftIndex < 0 ? last : Math.min(leftIndex, last);
+  const safeRight = last < 1 ? -1 : rightIndex >= 0 ? Math.min(rightIndex, last) : Math.max(0, last - 1);
   const left = model.attempts[safeLeft]!;
   const right = safeRight >= 0 ? model.attempts[safeRight]! : null;
   const rows = metadataRows(left, right);

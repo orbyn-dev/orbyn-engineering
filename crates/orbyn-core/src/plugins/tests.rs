@@ -100,6 +100,9 @@ fn computer_use_and_streaming_voice_toggles_are_strictly_decoupled() {
         floating_pill: false,
         tts_replies: true,
         include_active_window_default: true,
+        mode: orbyn_contracts::VoiceInputMode::Continuous,
+        live_provider: orbyn_contracts::LiveTalkerProvider::LocalHybrid,
+        ..VoiceConfig::default()
     };
     core.set_voice_config(custom_voice.clone()).unwrap();
 
@@ -319,8 +322,8 @@ fn list_computer_history_redacts_sensitive_targets() {
     assert!(!entry.target.contains(&long_secret));
 }
 
-#[test]
-fn validation_and_sub_apis_work_as_specified() {
+#[tokio::test]
+async fn validation_and_sub_apis_work_as_specified() {
     let dir = TempDir::new();
     let core = test_core(&dir);
 
@@ -411,10 +414,8 @@ fn validation_and_sub_apis_work_as_specified() {
             .enabled
     );
 
-    // Permissions return without subprocesses.
-    let perms = core.computer_permissions();
-    assert!(!perms.accessibility);
-    assert!(!perms.screen_recording);
+    // Permissions probe natively or fall back without spawning subprocesses.
+    let perms = core.computer_permissions().await;
     assert!(!perms.microphone);
     assert_eq!(perms.platform, std::env::consts::OS);
 

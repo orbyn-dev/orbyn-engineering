@@ -7,15 +7,20 @@ import {
   LAYOUT_CHOICES,
   cleanTabs,
   isPanelTab,
+  type BotEditorPrefs,
+  type BotPermissionMode,
   type CrewNotificationTriggers,
+  type CustomMcpServerPref,
   type DevicesPrefs,
   type LayoutChoice,
   type Prefs,
+  type SpendCapsPrefs,
   type ThreadLayout,
 } from "./types";
 import { PREFS_KEY, defaults } from "./defaults";
 
 const MIGRATED_KEY = "orbyn.prefs.migrated";
+const SHORTCUT_SPLIT_MIGRATED_KEY = "orbyn.prefs.shortcutSplit.v1";
 const OLD_SIDEBAR_WIDTH = 208;
 /** Hidden and ordered models moved from browser-local UI state to the service's hidden_models and model_order preferences. */
 export const LEGACY_MODEL_PREFS_KEY = "orbyn.prefs.legacyModelVisibility";
@@ -85,7 +90,6 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   sidebarWidth: state.sidebarWidth,
   sidebarWidthCustom: state.sidebarWidthCustom,
   groups: state.groups,
-  leftBarView: state.leftBarView,
   explorerOpen: state.explorerOpen,
   projectFilter: state.projectFilter,
   projectFolders: state.projectFolders,
@@ -109,7 +113,6 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   proactivePanels: state.proactivePanels,
   recentUrls: recentPages(state.recentUrls),
   linkTarget: state.linkTarget,
-  autoFloatPreview: state.autoFloatPreview,
   diffFilesCollapsed: state.diffFilesCollapsed,
   diffIgnoreWhitespace: state.diffIgnoreWhitespace,
   diffHideTests: state.diffHideTests,
@@ -155,6 +158,12 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   snapshotFlash: state.snapshotFlash,
   snapshotAnimations: state.snapshotAnimations,
   snapshotExcludedApps: state.snapshotExcludedApps,
+  language: state.language,
+  launchAtLogin: state.launchAtLogin,
+  pointAndChatTipDismissed: state.pointAndChatTipDismissed,
+  spendCaps: state.spendCaps,
+  customMcpServers: state.customMcpServers,
+  botCustomizations: state.botCustomizations,
 });
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -181,6 +190,63 @@ function migratePrefs(saved: Partial<Prefs>): Partial<Prefs> {
   }
   // Only a previous explicit choice needs an undo. Partial first-run settings also live here.
   foldersMigrated = saved.projectFolders === false;
+  return next;
+}
+
+const isChordObj = (value: unknown): value is Prefs["snapshotShortcut"] =>
+  isPlainObject(value) && value.kind === "chord" && typeof value.key === "string";
+
+const normalizeChordKey = (key: string): string => {
+  const lower = key.toLowerCase();
+  return key === " " || lower === "space" ? "space" : lower;
+};
+
+const chordsEqual = (a: unknown, b: Prefs["snapshotShortcut"]): boolean =>
+  isChordObj(a)
+  && normalizeChordKey(a.key) === normalizeChordKey(b.key)
+  && (a.mod === true) === b.mod
+  && (a.shift === true) === b.shift
+  && (a.alt === true) === b.alt
+  && (a.ctrl === true) === b.ctrl;
+
+const LEGACY_QUICK_LAUNCHER_DEFAULT: Prefs["snapshotShortcut"] = {
+  kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false,
+};
+const LEGACY_SNAPSHOT_DEFAULT: Prefs["snapshotShortcut"] = {
+  kind: "chord", key: "9", mod: true, shift: true, alt: false, ctrl: false,
+};
+
+/**
+ * One-time upgrade migration for the Point & Chat (`Alt+Space`) / Quick Launcher (`Mod+Shift+K`)
+ * shortcut split. Migrates uncustomized legacy defaults while preserving custom chords and avoiding collisions.
+ */
+function migrateShortcutSplitPrefs(saved: Partial<Prefs>): Partial<Prefs> {
+  try {
+    if (localStorage.getItem(SHORTCUT_SPLIT_MIGRATED_KEY) === "1") return saved;
+  } catch {
+    return saved;
+  }
+  const next: Partial<Prefs> = { ...saved };
+  let changed = false;
+  const qlWasLegacy = chordsEqual(saved.quickLauncherShortcut, LEGACY_QUICK_LAUNCHER_DEFAULT);
+  const snapWasLegacy = chordsEqual(saved.snapshotShortcut, LEGACY_SNAPSHOT_DEFAULT);
+  const snapUsesNewQl = chordsEqual(saved.snapshotShortcut, defaults.quickLauncherShortcut);
+  if (qlWasLegacy && !snapUsesNewQl) {
+    next.quickLauncherShortcut = { ...defaults.quickLauncherShortcut };
+    changed = true;
+  }
+  const effectiveQl = next.quickLauncherShortcut ?? defaults.quickLauncherShortcut;
+  if (snapWasLegacy && !chordsEqual(effectiveQl, defaults.snapshotShortcut)) {
+    next.snapshotShortcut = { ...defaults.snapshotShortcut };
+    changed = true;
+    if (saved.snapshotEnabled === false) next.snapshotEnabled = true;
+  }
+  try {
+    if (changed) localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    localStorage.setItem(SHORTCUT_SPLIT_MIGRATED_KEY, "1");
+  } catch {
+    return saved;
+  }
   return next;
 }
 
@@ -293,10 +359,12 @@ export function savedPrefs(): Partial<Prefs> {
       writeJson(PREFS_KEY, raw);
     }
   }
-  const saved = retainLegacyModelPrefs(migratePrefs(raw));
+  const saved = retainLegacyModelPrefs(migrateShortcutSplitPrefs(migratePrefs(raw)));
   // The favourites list was removed; an old save still carries it.
   delete (saved as Record<string, unknown>).modelFavorites;
   delete (saved as Record<string, unknown>).detailsOpen;
+  delete (saved as Record<string, unknown>).leftBarView;
+  delete (saved as Record<string, unknown>).autoFloatPreview;
   // The card's collapsed state had a key of its own; the popover has no such state.
   try {
     sessionStorage.removeItem("orbyn.details.collapsed");
@@ -323,7 +391,6 @@ export function savedPrefs(): Partial<Prefs> {
       ([, mode]) => mode === "repository" || mode === "repository_path" || mode === "separate",
     ),
   );
-  const leftBarView = saved.leftBarView === "files" ? "files" : "threads";
   const explorerOpen = Object.fromEntries(
     Object.entries(isPlainObject(saved.explorerOpen) ? saved.explorerOpen : {}).filter(([, open]) => typeof open === "boolean"),
   );
@@ -342,19 +409,53 @@ export function savedPrefs(): Partial<Prefs> {
     projectGrouping,
     projectGroupingOverrides,
     workspaceLayout,
-    leftBarView,
     explorerOpen,
-    sidebarWidth: saved.sidebarWidth === 224 && !saved.sidebarWidthCustom ? DEFAULT_SIDEBAR_WIDTH : saved.sidebarWidth ?? defaults.sidebarWidth,
+    sidebarWidth:
+      (saved.sidebarWidth === 224 || saved.sidebarWidth === 260) && !saved.sidebarWidthCustom
+        ? DEFAULT_SIDEBAR_WIDTH
+        : saved.sidebarWidth ?? defaults.sidebarWidth,
     sidebarWidthCustom: saved.sidebarWidthCustom === true,
     crewNotificationTriggers: cleanCrewNotificationTriggers(saved.crewNotificationTriggers),
     botAnimations: saved.botAnimations !== false,
     botAnimMode:
-      saved.botAnimMode === "expressive" || saved.botAnimMode === "off"
+      saved.botAnimMode === "subtle" || saved.botAnimMode === "expressive" || saved.botAnimMode === "off"
         ? saved.botAnimMode
-        : "subtle",
+        : defaults.botAnimMode,
     botFaceStyle: isBotFaceStyle(saved.botFaceStyle) ? saved.botFaceStyle : defaults.botFaceStyle,
+    language: typeof saved.language === "string" && saved.language.trim() ? saved.language.trim().slice(0, 16) : defaults.language,
+    launchAtLogin: saved.launchAtLogin === true,
+    pointAndChatTipDismissed: saved.pointAndChatTipDismissed === true,
+    spendCaps: cleanSpendCaps(saved.spendCaps),
+    customMcpServers: cleanMcpServers(saved.customMcpServers),
+    botCustomizations: cleanBotCustomizations(saved.botCustomizations),
   };
 }
+
+const VALID_BOT_PERMS: ReadonlySet<BotPermissionMode> = new Set(["inherit", "supervised", "auto_edits", "auto", "full_access"]);
+const cleanSpendCaps = (value: unknown): SpendCapsPrefs => {
+  const raw = isPlainObject(value) ? value : {};
+  const cap = (v: unknown, fb: number | null) => v === null ? null : typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 100_000 ? Math.round(v * 100) / 100 : fb;
+  const pct = typeof raw.alertAtPercent === "number" && Number.isFinite(raw.alertAtPercent) ? Math.min(100, Math.max(10, Math.round(raw.alertAtPercent))) : defaults.spendCaps.alertAtPercent;
+  return { dailyCapUsd: cap(raw.dailyCapUsd, defaults.spendCaps.dailyCapUsd), monthlyCapUsd: cap(raw.monthlyCapUsd, defaults.spendCaps.monthlyCapUsd), alertAtPercent: pct, pauseCrewAtLimit: raw.pauseCrewAtLimit === true };
+};
+const cleanMcpServers = (value: unknown): CustomMcpServerPref[] => !Array.isArray(value) ? [] : value.filter(isPlainObject).slice(0, 64).flatMap((e) => {
+  const id = typeof e.id === "string" ? e.id.trim().slice(0, 120) : "", name = typeof e.name === "string" ? e.name.trim().slice(0, 120) : "";
+  const transport = e.transport === "http" ? "http" : e.transport === "stdio" ? "stdio" : null;
+  if (!id || !name || !transport) return [];
+  const env = Array.isArray(e.env) ? e.env.filter(isPlainObject).slice(0, 32).flatMap((x) => typeof x.key === "string" && x.key.trim() ? [{ key: x.key.trim().slice(0, 120), valueRef: typeof x.valueRef === "string" ? x.valueRef.trim().slice(0, 256) : "" }] : []) : [];
+  return [{ id, name, transport, ...(typeof e.command === "string" && e.command.trim() ? { command: e.command.trim().slice(0, 1024) } : {}), ...(typeof e.url === "string" && e.url.trim() ? { url: e.url.trim().slice(0, 2048) } : {}), env, enabled: e.enabled !== false }];
+});
+const cleanBotCustomizations = (value: unknown): Record<string, BotEditorPrefs> => {
+  if (!isPlainObject(value)) return {};
+  return Object.fromEntries(Object.entries(value).slice(0, 32).flatMap(([id, raw]) => !id.trim() || !isPlainObject(raw) ? [] : [[id, {
+    systemInstructions: typeof raw.systemInstructions === "string" ? raw.systemInstructions.slice(0, 4000) : "",
+    voiceName: typeof raw.voiceName === "string" && raw.voiceName.trim() ? raw.voiceName.trim().slice(0, 40) : "sage",
+    voiceSpeed: typeof raw.voiceSpeed === "number" && Number.isFinite(raw.voiceSpeed) ? Math.min(1.5, Math.max(0.75, Math.round(raw.voiceSpeed * 20) / 20)) : 1.0,
+    voiceLanguage: typeof raw.voiceLanguage === "string" && raw.voiceLanguage.trim() ? raw.voiceLanguage.trim().slice(0, 16) : "auto",
+    permissionMode: typeof raw.permissionMode === "string" && VALID_BOT_PERMS.has(raw.permissionMode as BotPermissionMode) ? (raw.permissionMode as BotPermissionMode) : "inherit",
+    attachedRoutines: Array.isArray(raw.attachedRoutines) ? [...new Set(raw.attachedRoutines.filter((x): x is string => typeof x === "string" && x.trim().length > 0).map((x) => x.trim().slice(0, 120)))].slice(0, 24) : [],
+  } satisfies BotEditorPrefs]]));
+};
 
 /** Parses a saved keyboard chord pref defensively, falling back to `fallback` when missing or invalid. */
 function cleanChordPref(chord: unknown, fallback: Prefs["snapshotShortcut"]): Prefs["snapshotShortcut"] {
@@ -374,7 +475,7 @@ function cleanSnapshotPrefs(saved: Partial<Prefs>): Pick<Prefs,
     ? [...new Set(saved.snapshotExcludedApps.filter((id): id is string => typeof id === "string").map((id) => id.trim()).filter((id) => id !== "" && id.length <= 255))].slice(0, 64)
     : [];
   return {
-    snapshotEnabled: saved.snapshotEnabled === true,
+    snapshotEnabled: saved.snapshotEnabled !== false,
     snapshotShortcut: shortcut,
     snapshotIncludeAccessibility: saved.snapshotIncludeAccessibility === true,
     snapshotPlaySound: saved.snapshotPlaySound !== false,

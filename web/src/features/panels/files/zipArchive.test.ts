@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { crc32 as checksum } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
-import { buildZipArchive as buildZip } from "./zipArchive.test-support";
-import { MAX_ARCHIVE_BYTES, MAX_ENTRY_BYTES, METHOD_DEFLATED, METHOD_STORED, ZipError, buildZipTree, crc32, decodeCp437, decodeEntryName, decodeEntryText, entryDataRange, findEndOfCentralDirectory, looksBinary, readEntryBytes, readZipArchive, sanitizeEntryName, storedEntryBytes, type ZipEntry, type ZipReadResult } from "./zipArchive";
+import { buildZipArchive as buildZip } from "../../../product/filePreview/zipArchive.test-support";
+import { MAX_ARCHIVE_BYTES, MAX_ENTRY_BYTES, METHOD_DEFLATED, METHOD_STORED, ZipError, buildZipTree, crc32, decodeCp437, decodeEntryName, decodeEntryText, entryDataRange, findEndOfCentralDirectory, looksBinary, readEntryBytes, readZipArchive, sanitizeEntryName, storedEntryBytes, type ZipEntry, type ZipReadResult } from "../../../product/filePreview/zipArchive";
 import { formatBytes } from "../../../lib/format";
 
 /** The entries of an archive the reader accepted. */
@@ -385,7 +385,6 @@ describe("names and sizes", () => {
 
   it("decodes legacy names through code page 437", () => {
     expect(decodeCp437(new Uint8Array([0x41, 0x81, 0x8e]))).toBe("AüÄ");
-    expect(new Uint8Array([0x41])).toHaveLength(1);
   });
 
   it("honours the UTF-8 flag even when the legacy reading would differ", () => {

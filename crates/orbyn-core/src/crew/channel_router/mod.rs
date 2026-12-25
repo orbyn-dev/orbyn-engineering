@@ -11,6 +11,7 @@
 //! - `NoSidebarSpam`: delegated bot sessions belong strictly to `parent_thread_id` and are
 //!   surfaced only via per-thread `DelegatedBotSummary` records + SSE broadcasts.
 
+mod bus;
 mod checkpoint;
 mod delegation;
 mod dispatch;
@@ -43,9 +44,9 @@ use crate::crew::bot_drain::BotDrainScheduler;
 use crate::error::{CoreError, Result};
 use crate::store::Store;
 
+use bus::ThreadEventBus;
 use state::{
-    CHANNEL_BROADCAST_CAPACITY, ThreadChannelRecord, TrackedTask, is_builder_writer,
-    status_label_for, summary_from_config,
+    ThreadChannelRecord, TrackedTask, is_builder_writer, status_label_for, summary_from_config,
 };
 
 type StopAllHook = Arc<dyn Fn(&str) + Send + Sync>;
@@ -53,6 +54,9 @@ type StopAllHook = Arc<dyn Fn(&str) + Send + Sync>;
 /// Owner of Region B (`ThreadChannelState`), deterministic-first routing, and `IndependentReviewGate`.
 pub struct ThreadChannelService {
     threads: Mutex<HashMap<String, ThreadChannelRecord>>,
+    /// High-water sequence numbers preserved across `retire_thread` so retiring a thread and
+    /// emitting its final event (or recreating state for the same id) never resets `seq`.
+    retired_seqs: Mutex<HashMap<String, u64>>,
     /// Persisted per-(thread, task) turn window counters, loaded across daemon restarts.
     /// Bounded to 1024 entries; over-cap eviction is deterministic lexicographic by
     /// `(thread_id, task_id)` key (not insertion order). All mutations and their full-map
@@ -62,7 +66,7 @@ pub struct ThreadChannelService {
     /// that build the service without a store.
     store: Option<Arc<Store>>,
     scheduler: Arc<BotDrainScheduler>,
-    events: broadcast::Sender<ThreadChannelEvent>,
+    events: ThreadEventBus,
     on_stop_all: OnceLock<StopAllHook>,
 }
 
@@ -79,13 +83,13 @@ impl ThreadChannelService {
     }
 
     fn build(scheduler: Arc<BotDrainScheduler>, store: Option<Arc<Store>>) -> Self {
-        let (events, _) = broadcast::channel(CHANNEL_BROADCAST_CAPACITY);
         Self {
             threads: Mutex::new(HashMap::new()),
+            retired_seqs: Mutex::new(HashMap::new()),
             task_turns: Mutex::new(HashMap::new()),
             store,
             scheduler,
-            events,
+            events: ThreadEventBus::new(),
             on_stop_all: OnceLock::new(),
         }
     }
@@ -171,8 +175,20 @@ impl ThreadChannelService {
         let _ = self.on_stop_all.set(hook);
     }
 
+    /// Subscribes to every thread's channel events (wildcard stream).
     pub fn subscribe(&self) -> broadcast::Receiver<ThreadChannelEvent> {
-        self.events.subscribe()
+        self.events.subscribe_all()
+    }
+
+    /// Subscribes to channel events for one `thread_id` on its isolated shard so bursts on
+    /// other threads never cause `RecvError::Lagged` for this subscriber.
+    pub fn subscribe_thread(&self, thread_id: &str) -> broadcast::Receiver<ThreadChannelEvent> {
+        self.events.subscribe_thread(thread_id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn bus_shard_count(&self) -> usize {
+        self.events.shard_count()
     }
 
     fn emit(&self, thread_id: &str, state: ThreadChannelState, bots: Vec<DelegatedBotSummary>) {
@@ -186,50 +202,75 @@ impl ThreadChannelService {
         bots: Vec<DelegatedBotSummary>,
         handoff: Option<orbyn_contracts::ThreadChannelHandoff>,
     ) {
+        let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+        let mut retired = self
+            .retired_seqs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let floor = retired.get(thread_id).copied().unwrap_or(0);
+        let rec = threads.entry(thread_id.to_owned()).or_default();
+        let next_seq = rec.seq.max(floor).saturating_add(1);
+        rec.seq = next_seq;
+        retired.insert(thread_id.to_owned(), next_seq);
         let event = ThreadChannelEvent {
             handoff,
             thread_id: thread_id.to_owned(),
             state,
             bots,
             timestamp: crate::util::now(),
+            seq: Some(next_seq),
         };
-        let _ = self.events.send(event);
+        // Broadcast send is non-blocking; sending under the lock preserves strict FIFO seq order.
+        self.events.send(event);
+    }
+
+    /// Current monotonic channel sequence for `thread_id` (`0` before any update is emitted).
+    pub fn channel_seq(&self, thread_id: &str) -> u64 {
+        let threads = self.threads.lock().expect("channel_router mutex poisoned");
+        let active = threads.get(thread_id).map_or(0, |rec| rec.seq);
+        let retired = self
+            .retired_seqs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(thread_id)
+            .copied()
+            .unwrap_or(0);
+        active.max(retired)
     }
 
     /// Reads the current channel state and nested delegated bot summaries for `thread_id`.
     pub fn thread_bots(&self, thread_id: &str) -> ThreadBotsResponse {
         let threads = self.threads.lock().expect("channel_router mutex poisoned");
         match threads.get(thread_id) {
-            Some(rec) => ThreadBotsResponse {
-                goal: None,
-                policy: None,
-                goal_status: None,
-                thread_id: thread_id.to_owned(),
-                state: rec.state,
-                bots: rec.sorted_bots(),
-            },
-            None => ThreadBotsResponse {
-                goal: None,
-                policy: None,
-                goal_status: None,
-                thread_id: thread_id.to_owned(),
-                state: ThreadChannelState::Idle,
-                bots: Vec::new(),
-            },
+            Some(rec) => thread_bots_response(thread_id, rec.state, rec.sorted_bots()),
+            None => thread_bots_response(thread_id, ThreadChannelState::Idle, Vec::new()),
         }
     }
 
     /// Reconciles persisted bot summaries into `thread_id` without overwriting live in-memory
-    /// summaries or emitting SSE traffic, returning the merged sorted `ThreadBotsResponse`.
-    pub fn merge_persisted_bots(
+    /// summaries or emitting SSE traffic, returning the merged sorted `ThreadBotsResponse` and
+    /// current monotonic `seq` read atomically under the same lock.
+    pub fn merge_persisted_bots_with_seq(
         &self,
         thread_id: &str,
         persisted: Vec<DelegatedBotSummary>,
-    ) -> ThreadBotsResponse {
-        if persisted.is_empty() {
-            return self.thread_bots(thread_id);
-        }
+    ) -> (ThreadBotsResponse, u64) {
         let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+        let retired = self
+            .retired_seqs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(thread_id)
+            .copied()
+            .unwrap_or(0);
+        if persisted.is_empty() {
+            let response = match threads.get(thread_id) {
+                Some(rec) => thread_bots_response(thread_id, rec.state, rec.sorted_bots()),
+                None => thread_bots_response(thread_id, ThreadChannelState::Idle, Vec::new()),
+            };
+            let seq = threads.get(thread_id).map_or(0, |r| r.seq).max(retired);
+            return (response, seq);
+        }
         let rec = threads.entry(thread_id.to_owned()).or_default();
         for bot in persisted {
             if bot.bot_id.eq_ignore_ascii_case("chief") {
@@ -250,32 +291,56 @@ impl ThreadChannelService {
             rec.known_roles
                 .entry(bot.bot_id.clone())
                 .or_insert(bot.role);
+            if let Some(ws) = bot.workspace.as_ref() {
+                rec.record_workspace_generation(&bot.bot_id, ws.generation);
+            }
             rec.bots.insert(bot.bot_id.clone(), bot);
         }
-        ThreadBotsResponse {
-            goal: None,
-            policy: None,
-            goal_status: None,
-            thread_id: thread_id.to_owned(),
-            state: rec.state,
-            bots: rec.sorted_bots(),
-        }
+        let seq = rec.seq.max(retired);
+        (
+            thread_bots_response(thread_id, rec.state, rec.sorted_bots()),
+            seq,
+        )
+    }
+
+    /// Reconciles persisted bot summaries into `thread_id` without overwriting live in-memory
+    /// summaries or emitting SSE traffic, returning the merged sorted `ThreadBotsResponse`.
+    pub fn merge_persisted_bots(
+        &self,
+        thread_id: &str,
+        persisted: Vec<DelegatedBotSummary>,
+    ) -> ThreadBotsResponse {
+        self.merge_persisted_bots_with_seq(thread_id, persisted).0
     }
 
     /// Reuse the channel invalidation signal. Full goal evidence is fetched via the thread snapshot.
     pub(super) fn notify_goal(&self, thread_id: &str) {
-        let _ = self.events.send(self.snapshot_event(thread_id));
+        let current = self.thread_bots(thread_id);
+        self.emit(thread_id, current.state, current.bots);
     }
 
-    /// Builds a fresh snapshot `ThreadChannelEvent` with a real RFC 3339 timestamp for SSE streams.
+    /// Builds a fresh snapshot `ThreadChannelEvent` with a real RFC 3339 timestamp for SSE streams,
+    /// reading `(state, bots, seq)` atomically under one lock to prevent snapshot tear.
     pub fn snapshot_event(&self, thread_id: &str) -> ThreadChannelEvent {
-        let current = self.thread_bots(thread_id);
+        let threads = self.threads.lock().expect("channel_router mutex poisoned");
+        let retired = self
+            .retired_seqs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(thread_id)
+            .copied()
+            .unwrap_or(0);
+        let (state, bots, seq) = match threads.get(thread_id) {
+            Some(rec) => (rec.state, rec.sorted_bots(), rec.seq.max(retired)),
+            None => (ThreadChannelState::Idle, Vec::new(), retired),
+        };
         ThreadChannelEvent {
             handoff: None,
-            thread_id: current.thread_id,
-            state: current.state,
-            bots: current.bots,
+            thread_id: thread_id.to_owned(),
+            state,
+            bots,
             timestamp: crate::util::now(),
+            seq: Some(seq),
         }
     }
 
@@ -460,6 +525,11 @@ impl ThreadChannelService {
                 bot.state = BotSessionState::Dormant;
                 bot.status_label = status_label_for(BotSessionState::Dormant);
                 bot.active_task_id = None;
+                bot.attempt_id = None;
+                bot.attempt_number = None;
+                bot.started_at = None;
+                bot.ended_at = None;
+                bot.workspace = None;
                 bot.queue_depth = 0;
                 bot.owned_paths.clear();
                 bot.active_tool_calls.clear();
@@ -480,7 +550,16 @@ impl ThreadChannelService {
         self.scheduler.stop_thread(thread_id);
         let removed = {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
-            threads.remove(thread_id)
+            let removed = threads.remove(thread_id);
+            if let Some(ref rec) = removed {
+                let mut retired = self
+                    .retired_seqs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let entry = retired.entry(thread_id.to_owned()).or_insert(0);
+                *entry = (*entry).max(rec.seq);
+            }
+            removed
         };
         let mut retired = Vec::new();
         if let Some(rec) = removed {
@@ -489,7 +568,29 @@ impl ThreadChannelService {
                 retired.push((bot_id, bot.worktree));
             }
             self.emit(thread_id, ThreadChannelState::Idle, Vec::new());
+            // Remove the temporary entry created by emit while preserving its incremented seq.
+            let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
+            threads.remove(thread_id);
         }
+        self.events.cleanup_thread(thread_id);
         retired
+    }
+}
+
+fn thread_bots_response(
+    thread_id: &str,
+    state: ThreadChannelState,
+    bots: Vec<DelegatedBotSummary>,
+) -> ThreadBotsResponse {
+    ThreadBotsResponse {
+        goal: None,
+        policy: None,
+        goal_status: None,
+        chief_comms_mode: None,
+        effective_chief_comms_mode: None,
+        chief_comms_downgrade_reason: None,
+        thread_id: thread_id.to_owned(),
+        state,
+        bots,
     }
 }

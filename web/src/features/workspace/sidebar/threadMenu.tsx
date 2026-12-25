@@ -10,6 +10,7 @@ import {
   GitBranch,
   Hash,
   Link,
+  Mail,
   MailOpen,
   Pencil,
   Pin,
@@ -33,6 +34,7 @@ import { Dialog } from "../../../ui/Dialog";
 import type { MenuItem } from "../../../ui/Menu";
 import { copyText } from "../../../product/ui/copyText";
 import { exportThreadTranscript } from "../../../product/state/transcriptExport";
+import { ensureTranscriptHost, hasTranscriptHostLoader, isTranscriptHostLoaded } from "../crewShell";
 import {
   archiveThreads,
   copyReference,
@@ -111,20 +113,20 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
         ]
       : []),
     lifecycle?.pinned_at
-      ? { label: "Unpin thread", icon: icon(PinOff), onSelect: () => void unpinThreads([thread]) }
-      : { label: "Pin thread", icon: icon(Pin), onSelect: () => void pinThreads([thread]) },
+      ? { label: "Unpin chat", icon: icon(PinOff), onSelect: () => void unpinThreads([thread]) }
+      : { label: "Pin chat", icon: icon(Pin), onSelect: () => void pinThreads([thread]) },
     lifecycle?.settled_at
-      ? { label: "Un-settle thread", icon: icon(CircleCheck), onSelect: () => void unsettleThreads([thread]) }
-      : { label: "Settle thread", icon: icon(CircleCheck), onSelect: () => void settleThreads([thread]) },
+      ? { label: "Un-settle chat", icon: icon(CircleCheck), onSelect: () => void unsettleThreads([thread]) }
+      : { label: "Settle chat", icon: icon(CircleCheck), onSelect: () => void settleThreads([thread]) },
     snoozed
-      ? { label: "Wake thread", icon: icon(Clock), onSelect: () => void wakeThreads([thread]) }
+      ? { label: "Wake chat", icon: icon(Clock), onSelect: () => void wakeThreads([thread]) }
       : {
           label: "Snooze",
           icon: icon(Clock),
           children: snoozeChildren([thread], presets, () => input.onCustomSnooze([thread])),
         },
     {
-      label: "Find in thread",
+      label: "Find in chat",
       icon: icon(Search),
       separatorBefore: true,
       onSelect: () => {
@@ -133,9 +135,11 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
         setTimeout(() => runHandlersOrQueue("chat.find"));
       },
     },
-    { label: "Rename thread", icon: icon(Pencil), separatorBefore: true, onSelect: input.onRename },
+    { label: "Rename chat", icon: icon(Pencil), separatorBefore: true, onSelect: input.onRename },
     { label: "Regenerate title", icon: icon(RefreshCw), onSelect: () => void regenerateTitles([thread]) },
-    { label: "Mark unread", icon: icon(MailOpen), onSelect: () => void setUnread([thread], true) },
+    lifecycle?.unread
+      ? { label: "Mark read", icon: icon(MailOpen), onSelect: () => void setUnread([thread], false) }
+      : { label: "Mark unread", icon: icon(Mail), onSelect: () => void setUnread([thread], true) },
     ...(thread.scratch
       ? [
           {
@@ -178,10 +182,22 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
         ...(branch
           ? [{ label: "Branch", icon: icon(GitBranch), onSelect: () => void copyText(branch, "Copied branch") }]
           : []),
-        { label: "Thread ID", icon: icon(Hash), onSelect: () => void copyText(thread.id, "Copied thread ID") },
+        { label: "Chat ID", icon: icon(Hash), onSelect: () => void copyText(thread.id, "Copied chat ID") },
       ],
     },
-    { label: "Export transcript", icon: icon(Download), onSelect: () => exportThreadTranscript(thread) },
+    {
+      label: "Export transcript",
+      icon: icon(Download),
+      onSelect: () => {
+        if (!hasTranscriptHostLoader() || isTranscriptHostLoaded()) {
+          exportThreadTranscript(thread);
+          return;
+        }
+        void ensureTranscriptHost().then((loaded) => {
+          if (loaded) exportThreadTranscript(thread);
+        });
+      },
+    },
     ...(thread.scratch
       ? []
       : [
@@ -192,7 +208,7 @@ export function threadMenuItems(input: ThreadMenuInput): MenuItem[] {
           },
         ]),
     {
-      label: "Archive thread",
+      label: "Archive chat",
       icon: icon(Archive),
       separatorBefore: true,
       disabled: running,
@@ -216,6 +232,8 @@ export function bulkMenuItems(
 ): MenuItem[] {
   const count = threads.length;
   const pinned = threads.filter((thread) => thread.lifecycle?.pinned_at);
+  const unread = threads.filter((thread) => thread.lifecycle?.unread);
+  const read = threads.filter((thread) => !thread.lifecycle?.unread);
   const settling = threads.filter((thread) => !thread.lifecycle?.settled_at);
   return [
     ...(pinned.length > 0
@@ -227,7 +245,8 @@ export function bulkMenuItems(
       children: snoozeChildren(threads, presets, () => onCustomSnooze(threads)),
     },
     { label: `Regenerate titles (${count})`, onSelect: () => void regenerateTitles(threads) },
-    { label: `Mark unread (${count})`, onSelect: () => void setUnread(threads, true) },
+    ...(unread.length ? [{ label: `Mark read (${unread.length})`, onSelect: () => void setUnread(unread, false) }] : []),
+    ...(read.length ? [{ label: `Mark unread (${read.length})`, onSelect: () => void setUnread(read, true) }] : []),
     {
       label: `Delete (${count})`,
       destructive: true,
@@ -253,7 +272,7 @@ export function RenameThreadDialog({ thread, onClose }: { thread: Thread; onClos
   };
   return (
     <Dialog
-      title="Rename thread"
+      title="Rename chat"
       onClose={onClose}
       footer={
         <>
@@ -273,7 +292,7 @@ export function RenameThreadDialog({ thread, onClose }: { thread: Thread; onClos
       >
         <input
           className="dialog-field"
-          aria-label="Thread title"
+          aria-label="Chat title"
           data-dialog-focus
           value={value}
           autoComplete="off"

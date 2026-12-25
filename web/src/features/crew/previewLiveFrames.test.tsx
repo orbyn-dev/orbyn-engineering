@@ -5,7 +5,6 @@ import { App } from "../../app/App";
 import { useConnection } from "../../product/state/connection";
 import { installMockFetch } from "../../test-support";
 import { WATCH_FRAMES } from "./autopilot/approvals/watchNames";
-import { BACKTEST_LIVE_FRAMES } from "./backtest/live/screens";
 import { CAPACITY_LIVE_FRAMES } from "./capacity/live/names";
 import { ESCAPE_LIVE_FRAMES } from "./escape/live/screens";
 import { FRAME_LOAD_TIMEOUT } from "./shared/test-support";
@@ -39,7 +38,6 @@ const escapeFrames: Record<(typeof ESCAPE_LIVE_FRAMES)[number], { route: string;
   "escape-check-withdraw": { route: "#/preview/crew/escape-check-withdraw?id=esc-proven", scenario: "crew-escapes-checks" },
   "escape-check-withdrawn": { route: "#/preview/crew/escape-check-withdrawn?id=esc-withdrawn", scenario: "crew-escapes-checks" },
   "escape-limit": { route: "#/preview/crew/escape-limit", scenario: "crew-escapes-limit" },
-  "escape-settings": { route: "#/preview/crew/escape-settings", scenario: "crew-escapes" },
   "escape-route-counts": { route: "#/preview/crew/escape-route-counts?area=web/auth", scenario: "crew-escapes" },
   "escape-route-shifted": { route: "#/preview/crew/escape-route-shifted?area=web/app", scenario: "crew-escapes" },
 };
@@ -48,9 +46,6 @@ const LIVE_FRAME_CASES: LiveFrame[] = [
   ...(Object.entries(escapeFrames) as [string, { route: string; scenario: Scenario }][]).map(([id, one]) => ({ id, ...one })),
   { id: "capacity-live-settings", route: "#/preview/crew/capacity-live-settings", scenario: "crew-capacity" },
   { id: "capacity-live-coverage", route: "#/preview/crew/capacity-live-coverage", scenario: "crew-capacity" },
-  { id: "backtest-estimate", route: "#/preview/crew/backtest-estimate", scenario: "crew-backtest" },
-  { id: "backtest-report", route: "#/preview/crew/backtest-report?id=run-4n", scenario: "crew-backtest-report" },
-  { id: "backtest-stopped", route: "#/preview/crew/backtest-stopped?id=run-stopped", scenario: "crew-backtest-stopped" },
   { id: "watch-history", route: "#/preview/crew/watch-history", scenario: "crew-background-watch-failing" },
   { id: "watch-could-not-start-reasons", route: "#/preview/crew/watch-could-not-start-reasons", scenario: "crew-background-watch-refused" },
 ];
@@ -77,7 +72,7 @@ async function expectLiveFrame(container: HTMLElement) {
 
 describe("live Crew preview frames opened by hash", () => {
   it("covers every live preview frame that reads the connection flag", () => {
-    const affected = [...ESCAPE_LIVE_FRAMES, ...CAPACITY_LIVE_FRAMES, ...BACKTEST_LIVE_FRAMES, ...WATCH_FRAMES];
+    const affected = [...ESCAPE_LIVE_FRAMES, ...CAPACITY_LIVE_FRAMES, ...WATCH_FRAMES];
     expect(new Set(LIVE_FRAME_CASES.map((one) => one.id))).toEqual(new Set(affected));
   });
 

@@ -4,9 +4,13 @@ use super::crash::{Crashes, bring_back};
 use super::favicon::{FAVICON, favicon_url};
 use super::load;
 use super::lock;
+use super::worker_stream::{
+    PreviewCadence, PrivacyDecision, WorkerPreviewFrameMeta, build_worker_frame,
+    classify_private_surface, now_unix_ms,
+};
 use super::{
     FRAME_EVERY, FRAME_QUALITY, HISTORY_TICKS, PROFILE_REMOVAL_DEADLINE, PROFILE_REMOVAL_RETRY,
-    RECORDING_SAFE_FOCUS, Tab,
+    RECORDING_SAFE_FOCUS, Tab, WORKER_SURFACE_PROBE,
 };
 use crate::browser::preview_bridge;
 use crate::browser::preview_recording::MAX_JPEG;
@@ -15,6 +19,46 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
+
+const DEFAULT_PUMP_TICK: Duration = Duration::from_millis(100);
+const FOCUSED_PUMP_TICK: Duration = Duration::from_millis(40);
+
+struct SurfaceProbe {
+    url: String,
+    title: String,
+    scroll_x: f64,
+    scroll_y: f64,
+    password_focus: bool,
+}
+
+fn parse_surface_probe(value: &serde_json::Value) -> Result<SurfaceProbe, &'static str> {
+    let url = value["url"]
+        .as_str()
+        .ok_or("Surface probe missing url")?
+        .to_owned();
+    let title = value["title"]
+        .as_str()
+        .ok_or("Surface probe missing title")?
+        .to_owned();
+    let scroll_x = value["scrollX"]
+        .as_f64()
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0);
+    let scroll_y = value["scrollY"]
+        .as_f64()
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0);
+    let password_focus = value["passwordFocus"]
+        .as_bool()
+        .ok_or("Surface probe missing passwordFocus")?;
+    Ok(SurfaceProbe {
+        url,
+        title,
+        scroll_x,
+        scroll_y,
+        password_focus,
+    })
+}
 
 /// How long one periodic read may take. A read sent as the page swaps documents can
 /// go unanswered, and the tab's session is held for the whole wait, so a lost reply
@@ -136,7 +180,8 @@ pub(super) async fn remove_profile(profile: &std::path::Path) -> std::io::Result
 /// and a tab that stops answering just skips that frame.
 pub(super) async fn pump(tab: Arc<Tab>) {
     let mut last = Vec::new();
-    let mut ticks = tokio::time::interval(Duration::from_millis(100));
+    let mut tick_period = DEFAULT_PUMP_TICK;
+    let mut ticks = tokio::time::interval(tick_period);
     let mut since_history = Instant::now();
     let mut last_view = Instant::now() - FRAME_EVERY;
     let mut crashes = Crashes::default();
@@ -174,12 +219,29 @@ pub(super) async fn pump(tab: Arc<Tab>) {
             None => false,
         };
         let viewers = tab.frames.receiver_count();
+        let worker_viewers = tab.worker_frames.receiver_count();
+        let any_viewers = viewers > 0 || worker_viewers > 0;
+        let effective_cadence = lock(&tab.cadence_tracker).effective();
+        let desired_tick = if effective_cadence == Some(PreviewCadence::Focused) {
+            FOCUSED_PUMP_TICK
+        } else {
+            DEFAULT_PUMP_TICK
+        };
+        if desired_tick != tick_period {
+            tick_period = desired_tick;
+            ticks = tokio::time::interval(tick_period);
+        }
+        let frame_interval = match effective_cadence {
+            Some(cadence) => cadence.interval(),
+            None => Some(FRAME_EVERY),
+        };
         // Consume before capture: a subscription during capture stays pending
         // for the next tick, even when the viewer count does not change.
         if tab.initial_frame_pending.swap(false, Ordering::AcqRel) {
             last.clear();
         }
-        let view_due = viewers > 0 && last_view.elapsed() >= FRAME_EVERY;
+        let view_due =
+            any_viewers && frame_interval.is_some_and(|interval| last_view.elapsed() >= interval);
         // The title and icon are the tab's own state, shown in its tab strip, so they are
         // refreshed even while nobody watches frames.
         if since_history.elapsed() >= FRAME_EVERY * HISTORY_TICKS {
@@ -193,23 +255,52 @@ pub(super) async fn pump(tab: Arc<Tab>) {
         if !view_due && !record_due {
             continue;
         }
+        let probe_worker_surface = view_due && worker_viewers > 0;
         // Capture owns its reply slot, so metadata and input can use the session
         // while the browser renders. Close cancels that slot before releasing Tab.
         let prepare = async {
             let mut session = tab.session.lock().await;
+            let pre_doc_gen = session.document_generation();
+            let pre_viewport_epoch = tab.viewport_epoch.load(Ordering::Acquire);
+            let pre_nav_in_flight = tab.in_flight_navigation.load(Ordering::Acquire);
+            let pre_probe = if probe_worker_surface {
+                Some(
+                    session
+                        .isolated_read_within(WORKER_SURFACE_PROBE, READ_TIMEOUT)
+                        .await
+                        .map_err(|_| "Live surface probe unavailable")
+                        .and_then(|value| parse_surface_probe(&value)),
+                )
+            } else {
+                None
+            };
             let request = if record_due && let Some(recording) = &recording {
                 let safe = !recording.keys_enabled()
                     || session
                         .isolated_read_within(RECORDING_SAFE_FOCUS, READ_TIMEOUT)
                         .await
                         .is_ok_and(|value| value == json!(true));
-                Some(recording.begin_capture(session.document_generation(), safe))
+                Some(recording.begin_capture(pre_doc_gen, safe))
             } else {
                 None
             };
-            (session.pending_frame(FRAME_QUALITY), request)
+            (
+                session.pending_frame(FRAME_QUALITY),
+                request,
+                pre_doc_gen,
+                pre_viewport_epoch,
+                pre_nav_in_flight,
+                pre_probe,
+            )
         };
-        let (capture, recording_request) = tokio::select! {
+        let (
+            capture,
+            recording_request,
+            pre_doc_gen,
+            pre_viewport_epoch,
+            pre_nav_in_flight,
+            pre_probe,
+        ) = tokio::select! {
             biased;
             () = tab.stop.cancelled() => continue 'frames,
             prepared = prepare => prepared,
@@ -238,6 +329,20 @@ pub(super) async fn pump(tab: Arc<Tab>) {
         };
         let complete = async {
             let mut session = tab.session.lock().await;
+            let post_doc_gen = session.document_generation();
+            let post_viewport_epoch = tab.viewport_epoch.load(Ordering::Acquire);
+            let post_nav_in_flight = tab.in_flight_navigation.load(Ordering::Acquire);
+            let post_probe = if probe_worker_surface {
+                Some(
+                    session
+                        .isolated_read_within(WORKER_SURFACE_PROBE, READ_TIMEOUT)
+                        .await
+                        .map_err(|_| "Live surface probe unavailable")
+                        .and_then(|value| parse_surface_probe(&value)),
+                )
+            } else {
+                None
+            };
             let captured = if let (Ok(frame), Some(request)) = (&frame, recording_request) {
                 let safe = if recording
                     .as_ref()
@@ -253,13 +358,20 @@ pub(super) async fn pump(tab: Arc<Tab>) {
                 // Reject the encoded size before allocating the decoded byte vector.
                 let jpeg = (frame.len() <= (MAX_JPEG / 3 + 1) * 4).then(|| decode_base64(frame));
                 let current = lock(&tab.recording).clone();
-                request.finish(jpeg, session.document_generation(), safe, current.as_ref())
+                request.finish(jpeg, post_doc_gen, safe, current.as_ref())
             } else {
                 None
             };
-            (frame, captured)
+            (
+                frame,
+                captured,
+                post_doc_gen,
+                post_viewport_epoch,
+                post_nav_in_flight,
+                post_probe,
+            )
         };
-        let (frame, captured) = tokio::select! {
+        let (frame, captured, post_doc_gen, post_viewport_epoch, post_nav_in_flight, post_probe) = tokio::select! {
             biased;
             () = tab.stop.cancelled() => continue 'frames,
             completed = complete => completed,
@@ -277,10 +389,88 @@ pub(super) async fn pump(tab: Arc<Tab>) {
         }
         if view_due {
             last_view = Instant::now();
-            let digest = Sha256::digest(frame.as_bytes()).to_vec();
-            if digest != last {
-                last = digest;
-                let _ = tab.frames.send(Arc::from(frame));
+            let (surface_id, info_url, info_title, width, height, scale) = {
+                let info = lock(&tab.info);
+                (
+                    info.id.clone(),
+                    info.url.clone(),
+                    info.title.clone(),
+                    info.width,
+                    info.height,
+                    info.zoom,
+                )
+            };
+            let (scroll_x, scroll_y) = match &post_probe {
+                Some(Ok(probe)) => (probe.scroll_x, probe.scroll_y),
+                _ => (0.0, 0.0),
+            };
+            let decision = if pre_doc_gen != post_doc_gen {
+                PrivacyDecision::Suppress {
+                    reason: "Document changed during capture".into(),
+                }
+            } else if pre_viewport_epoch != post_viewport_epoch {
+                PrivacyDecision::Suppress {
+                    reason: "Viewport changed during capture".into(),
+                }
+            } else if pre_nav_in_flight || post_nav_in_flight {
+                PrivacyDecision::Suppress {
+                    reason: "Navigation in progress".into(),
+                }
+            } else if probe_worker_surface {
+                match (&pre_probe, &post_probe) {
+                    (Some(Ok(pre)), Some(Ok(post))) => {
+                        let pre_decision =
+                            classify_private_surface(&pre.url, &pre.title, pre.password_focus);
+                        if pre_decision.is_suppressed() {
+                            pre_decision
+                        } else {
+                            classify_private_surface(&post.url, &post.title, post.password_focus)
+                        }
+                    }
+                    (Some(Err(reason)), _) | (_, Some(Err(reason))) => PrivacyDecision::Suppress {
+                        reason: (*reason).into(),
+                    },
+                    _ => PrivacyDecision::Suppress {
+                        reason: "Live surface probe unavailable".into(),
+                    },
+                }
+            } else {
+                classify_private_surface(&info_url, &info_title, false)
+            };
+
+            if worker_viewers > 0 {
+                let sequence = tab
+                    .worker_frame_sequence
+                    .fetch_add(1, Ordering::AcqRel)
+                    .saturating_add(1);
+                let meta = WorkerPreviewFrameMeta {
+                    workspace_id: tab.workspace_id.clone(),
+                    generation: tab.workspace_generation,
+                    surface_id,
+                    viewport_epoch: post_viewport_epoch,
+                    sequence,
+                    captured_at_ms: now_unix_ms(),
+                    width,
+                    height,
+                    scroll_x,
+                    scroll_y,
+                    scale,
+                    redacted: false,
+                    redact_reason: None,
+                };
+                let worker_frame = build_worker_frame(meta, Some(frame.clone()), decision.clone());
+                let _ = tab.worker_frames.send(worker_frame);
+            }
+
+            if decision.is_suppressed() {
+                last.clear();
+                tab.clear_pointer();
+            } else if viewers > 0 {
+                let digest = Sha256::digest(frame.as_bytes()).to_vec();
+                if digest != last {
+                    last = digest;
+                    let _ = tab.frames.send(Arc::from(frame));
+                }
             }
         }
     }

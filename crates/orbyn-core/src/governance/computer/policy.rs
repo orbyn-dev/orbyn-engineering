@@ -8,8 +8,12 @@ use crate::governance::approvals::ActionAsk;
 use crate::governance::policy as rule_policy;
 use crate::store::{AuditRecord, Store};
 
+pub(super) use super::policy_audit::{
+    ActAudit, record_act_audit, record_gate_deny_audit, record_result_audit,
+};
 use super::redact::{TEXT_ENTRY_ACTIONS, is_text_entry_action};
 pub use super::redact::{redact_args, redact_target};
+pub use super::risk::{ActionRiskTier, classify_computer_action};
 use super::{Caller, ResolvedAction, ResolvedTarget};
 
 const GUIDE_ONLY_ACTIONS: &[&str] = &[
@@ -20,7 +24,10 @@ const GUIDE_ONLY_ACTIONS: &[&str] = &[
     "desktop.screenshot",
     "desktop.status",
     "desktop.observe-window",
+    "desktop.find",
+    "desktop.wait",
     "overlay.annotate",
+    "overlay.draw",
     "overlay.clear",
     "overlay.stop",
     "browser.text",
@@ -32,6 +39,8 @@ const APP_TARGET_ACTIONS: &[&str] = &[
     "desktop.close-app",
     "desktop.list-windows",
     "desktop.observe-window",
+    "desktop.screenshot",
+    "desktop.find",
     "desktop.focus-window",
     "desktop.activate-window",
     "desktop.ax-action",
@@ -44,6 +53,17 @@ const APP_TARGET_ACTIONS: &[&str] = &[
     "desktop.maximize",
     "desktop.restore",
 ];
+
+/// Which phase of the Computer Use gateway is evaluating policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GatePhase {
+    /// Before `ApprovalGate::request`: in `Controlled` mode for `Caller::Run`, an app without a
+    /// consent grant returns `app_consent: Some("ask")` so `ComputerConsentCard` can be shown.
+    PreApproval,
+    /// After approval (or for `Caller::Direct`): in `Controlled` mode, mutating actions require
+    /// an explicit `AlwaysAllow` or `AllowOnce` grant.
+    PostApproval,
+}
 
 /// Outcome of the Computer Use gate prior to approval/execution.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -80,14 +100,31 @@ fn primary_app_target(action: &ComputerAction) -> Option<String> {
     if is_text_entry_action(&action.action, Some(&action.args)) {
         return None;
     }
-    super::string_args(&action.args)
+    string_args(&action.args)
         .into_iter()
         .map(|s| s.trim().to_owned())
         .find(|s| !s.is_empty())
 }
 
+pub(super) fn string_args(args: &Value) -> Vec<String> {
+    let items = match args {
+        Value::Array(items) => Some(items),
+        Value::Object(map) => map.get("argv").and_then(Value::as_array),
+        _ => None,
+    };
+    items
+        .into_iter()
+        .flatten()
+        .filter_map(|item| match item {
+            Value::String(text) => Some(text.clone()),
+            Value::Number(number) => Some(number.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn metadata_app_id(action: &ComputerAction) -> Option<String> {
-    for key in ["app_id", "bundle_or_aumid"] {
+    for key in ["app_id", "bundle_or_aumid", "app"] {
         if let Some(id) = action
             .args
             .get(key)
@@ -143,18 +180,80 @@ pub(super) fn build_ask(
     resolved: &ResolvedAction,
     redacted_target: &str,
     redacted_args: &Value,
+    resolved_target: Option<&ResolvedTarget>,
+    app_id: Option<&str>,
+    risk_tier: &ActionRiskTier,
 ) -> ActionAsk {
+    let mut detail = json!({
+        "action": action.action,
+        "target": redacted_target,
+        "args": redacted_args,
+        "risk_tier": risk_tier.as_str(),
+    });
+    if let Some(obj) = detail.as_object_mut() {
+        if let Some(reason) = risk_tier.reason() {
+            obj.insert("risk_reason".into(), json!(reason));
+        }
+        if let Some(id) = app_id.or_else(|| resolved_target.map(|rt| rt.app_id.as_str())) {
+            obj.insert("app_id".into(), json!(id));
+        }
+        if let Some(rt) = resolved_target {
+            if let Some(ref bundle) = rt.bundle_id {
+                obj.insert("bundle_or_aumid".into(), json!(bundle));
+            }
+            if let Some(ref name) = rt.app_name {
+                obj.insert("display_name".into(), json!(name));
+            }
+        }
+    }
     ActionAsk {
         kind: resolved.kind,
         target: redacted_target.to_owned(),
         summary: redact_target(&action.action, &resolved.summary),
-        detail: json!({
-            "action": action.action,
-            "target": redacted_target,
-            "args": redacted_args,
-        }),
+        detail,
         paths: Vec::new(),
     }
+}
+
+/// Classifies action risk, hard-blocks `Forbidden` targets, redacts payloads, and builds [`ActionAsk`].
+pub(super) fn prepare_action_ask(
+    store: &Store,
+    caller: &Caller<'_>,
+    action: &ComputerAction,
+    resolved: &ResolvedAction,
+    resolved_target: Option<&ResolvedTarget>,
+    app_id: Option<&str>,
+    target_label_hint: Option<&str>,
+) -> Result<(ActionRiskTier, String, Value, ActionAsk)> {
+    let risk_tier = if resolved.kind == ActionKind::Computer {
+        classify_computer_action(action, resolved_target, target_label_hint)
+    } else {
+        ActionRiskTier::Safe
+    };
+    if let ActionRiskTier::Forbidden { reason } = &risk_tier {
+        record_gate_deny_audit(
+            store,
+            caller,
+            action,
+            resolved,
+            app_id,
+            None,
+            "protected_target_blocked",
+        )?;
+        return Err(CoreError::PolicyDenied(reason.clone()));
+    }
+    let redacted_target = redact_target(&action.action, &resolved.target);
+    let redacted_args = redact_args(&action.action, &action.args);
+    let ask = build_ask(
+        action,
+        resolved,
+        &redacted_target,
+        &redacted_args,
+        resolved_target,
+        app_id,
+        &risk_tier,
+    );
+    Ok((risk_tier, redacted_target, redacted_args, ask))
 }
 
 pub(super) fn check_direct(
@@ -193,61 +292,6 @@ pub(super) fn check_direct(
     }
 }
 
-pub(super) struct ActAudit<'a> {
-    pub actor: &'a str,
-    pub thread_id: &'a str,
-    pub run_id: Option<&'a str>,
-    pub target: &'a str,
-    pub action: &'a str,
-    pub kind: ActionKind,
-    pub decision: &'a GateDecision,
-    pub redacted_args: &'a Value,
-}
-
-pub(super) fn record_act_audit(store: &Store, audit: &ActAudit<'_>) -> Result<()> {
-    store.append_audit(&AuditRecord {
-        actor: audit.actor.to_owned(),
-        action: "computer.act".into(),
-        target: audit.target.to_owned(),
-        decision: Some(PolicyEffect::Allow),
-        source: "gateway".into(),
-        thread_id: Some(audit.thread_id.to_owned()),
-        run_id: audit.run_id.map(str::to_owned),
-        detail: json!({
-            "action": audit.action,
-            "kind": audit.kind,
-            "app_id": audit.decision.app_id,
-            "app_consent": audit.decision.app_consent,
-            "args": audit.redacted_args,
-        }),
-    })?;
-    Ok(())
-}
-
-pub(super) fn record_result_audit(
-    store: &Store,
-    actor: &str,
-    thread_id: &str,
-    run_id: Option<&str>,
-    target: &str,
-    outcome: &Result<Value>,
-) -> Result<()> {
-    store.append_audit(&AuditRecord {
-        actor: actor.to_owned(),
-        action: "computer.result".into(),
-        target: target.to_owned(),
-        decision: None,
-        source: "gateway".into(),
-        thread_id: Some(thread_id.to_owned()),
-        run_id: run_id.map(str::to_owned),
-        detail: json!({
-            "ok": outcome.is_ok(),
-            "error": outcome.as_ref().err().map(ToString::to_string),
-        }),
-    })?;
-    Ok(())
-}
-
 pub(super) fn has_protected_target(
     action: &ComputerAction,
     resolved: &ResolvedAction,
@@ -259,7 +303,7 @@ pub(super) fn has_protected_target(
     {
         return true;
     }
-    let string_args = super::string_args(&action.args);
+    let string_args = string_args(&action.args);
     let args_blocked = if TEXT_ENTRY_ACTIONS.contains(&action.action.as_str()) {
         string_args
             .iter()
@@ -276,10 +320,12 @@ pub(super) fn has_protected_target(
     if args_blocked {
         return true;
     }
-    [
+    let direct_arg_blocked = [
         "app_id",
         "bundle_or_aumid",
         "target",
+        "from_target",
+        "to_target",
         "selector",
         "window_id",
     ]
@@ -290,42 +336,21 @@ pub(super) fn has_protected_target(
             .get(*key)
             .and_then(Value::as_str)
             .is_some_and(Store::is_protected_computer_target)
-    })
-}
-
-pub(super) fn record_gate_deny_audit(
-    store: &Store,
-    caller: &Caller<'_>,
-    action: &ComputerAction,
-    resolved: &ResolvedAction,
-    app_id: Option<&str>,
-    app_consent: Option<&str>,
-    reason: &str,
-) -> Result<()> {
-    let (actor, thread_id, run_id) = caller_identity(caller);
-    let redacted_args = redact_args(&action.action, &action.args);
-    let redacted_target = redact_target(&action.action, &resolved.target);
-    let mut detail = json!({
-        "action": action.action,
-        "kind": resolved.kind,
-        "app_id": app_id,
-        "reason": reason,
-        "args": redacted_args,
     });
-    if let Some(consent) = app_consent {
-        detail["app_consent"] = json!(consent);
+    if direct_arg_blocked {
+        return true;
     }
-    store.append_audit(&AuditRecord {
-        actor,
-        action: "computer.act".into(),
-        target: redacted_target,
-        decision: Some(PolicyEffect::Deny),
-        source: "gateway".into(),
-        thread_id,
-        run_id,
-        detail,
-    })?;
-    Ok(())
+    action
+        .args
+        .get("steps")
+        .and_then(Value::as_array)
+        .is_some_and(|steps| {
+            steps.iter().any(|step| {
+                step.get("target")
+                    .and_then(Value::as_str)
+                    .is_some_and(Store::is_protected_computer_target)
+            })
+        })
 }
 
 fn is_pid_ref(value: &str) -> bool {
@@ -392,6 +417,37 @@ pub(super) fn resolved_target_matches(rt: &ResolvedTarget, caller_app_id: &str) 
             .bundle_id
             .as_deref()
             .is_some_and(|b| b.eq_ignore_ascii_case(caller_app_id))
+        || rt
+            .app_name
+            .as_deref()
+            .is_some_and(|n| n.eq_ignore_ascii_case(caller_app_id))
+}
+
+/// Checks Layer 1 capability enablement and mode before resolving targets or waking helper IPC.
+pub(super) fn check_action_gate_enabled(
+    store: &Store,
+    kind: ActionKind,
+    action: &str,
+) -> Result<Option<ComputerMode>> {
+    let denied = |msg: &str| Err(CoreError::PolicyDenied(msg.into()));
+    match kind {
+        ActionKind::Computer => {
+            let cfg = store.computer_use_config()?;
+            if !cfg.enabled || cfg.mode == ComputerMode::Off {
+                return denied("Computer Use (Beta) is turned off.");
+            }
+            if cfg.mode == ComputerMode::GuideOnly && !is_guide_only_action(action) {
+                return denied(
+                    "Computer Use is in Guide-only mode; only read and overlay actions are allowed.",
+                );
+            }
+            Ok(Some(cfg.mode))
+        }
+        ActionKind::Browser if !store.get_plugin_state("browser")?.is_none_or(|s| s.enabled) => {
+            denied("Browser & Page Checks plugin is disabled.")
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Enforces the 4-layer Computer Use / Browser gate before any approval prompt or backend effect.
@@ -402,110 +458,99 @@ pub fn check_computer_gate(
     resolved: &ResolvedAction,
     resolved_target: Option<&ResolvedTarget>,
 ) -> Result<GateDecision> {
+    check_computer_gate_phase(
+        store,
+        caller,
+        action,
+        resolved,
+        resolved_target,
+        GatePhase::PostApproval,
+    )
+}
+
+/// Phase-aware Computer Use / Browser gate.
+///
+/// In `GatePhase::PreApproval` for `Caller::Run`, an app with no consent grant yet in `Controlled`
+/// mode returns `app_consent: Some("ask")` so the approval gate can present `ComputerConsentCard`
+/// instead of hard-denying up front. Protected apps, explicit `Deny` grants, and window mismatches
+/// remain hard-denied in both phases.
+pub fn check_computer_gate_phase(
+    store: &Store,
+    caller: &Caller<'_>,
+    action: &ComputerAction,
+    resolved: &ResolvedAction,
+    resolved_target: Option<&ResolvedTarget>,
+    phase: GatePhase,
+) -> Result<GateDecision> {
     match resolved.kind {
         ActionKind::Computer => {
-            let cfg = store.computer_use_config()?;
-            if !cfg.enabled || cfg.mode == ComputerMode::Off {
-                return Err(CoreError::PolicyDenied(
-                    "Computer Use (Beta) is turned off.".into(),
-                ));
-            }
-            if cfg.mode == ComputerMode::GuideOnly && !is_guide_only_action(&action.action) {
-                return Err(CoreError::PolicyDenied(
-                    "Computer Use is in Guide-only mode; only read and overlay actions are allowed."
-                        .into(),
-                ));
-            }
+            let mode = check_action_gate_enabled(store, ActionKind::Computer, &action.action)?
+                .unwrap_or(ComputerMode::Off);
+            let deny = |id: Option<&str>, consent: Option<&str>, reason: &str, msg: String| {
+                record_gate_deny_audit(store, caller, action, resolved, id, consent, reason)?;
+                Err(CoreError::PolicyDenied(msg))
+            };
+            const PROTECTED_MSG: &str = "Computer Use is blocked on protected password, keychain, and authentication targets.";
             let app_id = if let Some(rt) = resolved_target {
                 if is_protected_resolved_target(rt)
                     || has_protected_target(action, resolved, Some(&rt.app_id))
                 {
-                    record_gate_deny_audit(
-                        store,
-                        caller,
-                        action,
-                        resolved,
+                    return deny(
                         Some(&rt.app_id),
                         None,
                         "protected_target_blocked",
-                    )?;
-                    return Err(CoreError::PolicyDenied(
-                        "Computer Use is blocked on protected password, keychain, and authentication targets."
-                            .into(),
-                    ));
+                        PROTECTED_MSG.into(),
+                    );
                 }
                 if let Some(caller_app_id) = explicit_caller_app_id(action)?
                     && !resolved_target_matches(rt, &caller_app_id)
                 {
-                    record_gate_deny_audit(
-                        store,
-                        caller,
-                        action,
-                        resolved,
+                    return deny(
                         Some(&rt.app_id),
                         None,
                         "window_app_mismatch",
-                    )?;
-                    return Err(CoreError::PolicyDenied(
                         "Target window does not belong to the requested app.".into(),
-                    ));
+                    );
                 }
                 Some(rt.app_id.clone())
             } else {
                 let app_id = checked_app_id(action)?;
                 if has_protected_target(action, resolved, app_id.as_deref()) {
-                    record_gate_deny_audit(
-                        store,
-                        caller,
-                        action,
-                        resolved,
+                    return deny(
                         app_id.as_deref(),
                         None,
                         "protected_target_blocked",
-                    )?;
-                    return Err(CoreError::PolicyDenied(
-                        "Computer Use is blocked on protected password, keychain, and authentication targets."
-                            .into(),
-                    ));
+                        PROTECTED_MSG.into(),
+                    );
                 }
                 app_id
             };
-            if cfg.mode == ComputerMode::Controlled {
+            if let ActionRiskTier::Forbidden { reason } =
+                classify_computer_action(action, resolved_target, None)
+            {
+                return deny(app_id.as_deref(), None, "protected_target_blocked", reason);
+            }
+            if mode == ComputerMode::Controlled {
                 let mutating = !is_guide_only_action(&action.action);
                 let Some(ref id) = app_id else {
                     if mutating {
-                        record_gate_deny_audit(
-                            store,
-                            caller,
-                            action,
-                            resolved,
+                        return deny(
                             None,
                             None,
                             "app_id_required",
-                        )?;
-                        return Err(CoreError::PolicyDenied(
                             "Mutating Computer Use actions require an app_id for per-app consent."
                                 .into(),
-                        ));
+                        );
                     }
                     return Ok(GateDecision::default());
                 };
                 return match store.find_computer_app_grant(id)? {
-                    Some(grant) if grant.decision == AppConsentDecision::Deny => {
-                        record_gate_deny_audit(
-                            store,
-                            caller,
-                            action,
-                            resolved,
-                            Some(&grant.app_id),
-                            Some("deny"),
-                            "app_consent_denied",
-                        )?;
-                        Err(CoreError::PolicyDenied(format!(
-                            "Computer Use is denied for {}.",
-                            grant.display_name
-                        )))
-                    }
+                    Some(grant) if grant.decision == AppConsentDecision::Deny => deny(
+                        Some(&grant.app_id),
+                        Some("deny"),
+                        "app_consent_denied",
+                        format!("Computer Use is denied for {}.", grant.display_name),
+                    ),
                     Some(grant) if grant.decision == AppConsentDecision::AllowOnce => {
                         Ok(GateDecision {
                             app_id: Some(grant.app_id.clone()),
@@ -519,19 +564,17 @@ pub fn check_computer_gate(
                         consume_allow_once: None,
                     }),
                     None => {
-                        if mutating {
-                            record_gate_deny_audit(
-                                store,
-                                caller,
-                                action,
-                                resolved,
+                        let must_have_grant = phase == GatePhase::PostApproval
+                            || matches!(caller, Caller::Direct { .. });
+                        if mutating && must_have_grant {
+                            return deny(
                                 Some(id),
                                 None,
                                 "app_consent_missing",
-                            )?;
-                            return Err(CoreError::PolicyDenied(format!(
-                                "Computer Use requires an explicit per-app consent grant for {id}."
-                            )));
+                                format!(
+                                    "Computer Use requires an explicit per-app consent grant for {id}."
+                                ),
+                            );
                         }
                         Ok(GateDecision {
                             app_id: Some(id.clone()),
@@ -548,14 +591,7 @@ pub fn check_computer_gate(
             })
         }
         ActionKind::Browser => {
-            let enabled = store
-                .get_plugin_state("browser")?
-                .is_none_or(|state| state.enabled);
-            if !enabled {
-                return Err(CoreError::PolicyDenied(
-                    "Browser & Page Checks plugin is disabled.".into(),
-                ));
-            }
+            check_action_gate_enabled(store, ActionKind::Browser, &action.action)?;
             Ok(GateDecision::default())
         }
         _ => Ok(GateDecision::default()),

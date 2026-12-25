@@ -9,6 +9,7 @@ import type { SessionDurableProgress } from "./SessionDurableProgress";
 import type { SessionPlanItem } from "./SessionPlanItem";
 import type { SessionPlanRecovery } from "./SessionPlanRecovery";
 import type { SessionStats } from "./SessionStats";
+import type { SessionWorkspaceLease } from "./SessionWorkspaceLease";
 
 /**
  * One worker under this thread: a delegated bot session or a goal attempt.
@@ -117,4 +118,16 @@ turns_used?: number | null,
 /**
  * Closed stop/pause cause derived only from stored/live facts; absent when unknown.
  */
-stop_code?: CrewStopCode | null, };
+stop_code?: CrewStopCode | null, 
+/**
+ * RFC 3339 start time of the worker's active or latest attempt; absent when unknown.
+ */
+started_at?: string, 
+/**
+ * RFC 3339 end time of the worker's active or latest attempt; absent while running or unknown.
+ */
+ended_at?: string, 
+/**
+ * Isolated workspace lease bound to this worker when one exists in store/runtime.
+ */
+workspace?: SessionWorkspaceLease, };

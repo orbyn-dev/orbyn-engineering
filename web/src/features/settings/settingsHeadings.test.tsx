@@ -9,9 +9,6 @@ beforeEach(() => {
   window.location.hash = "";
 });
 
-/** Pages that are off on this device open General instead, with a note that says so (pb-k55-gated). */
-const OFF = new Set(["account", "crew"]);
-
 const headings = () => screen.getAllByRole("heading");
 
 describe("one h1 per Settings page", () => {
@@ -24,7 +21,7 @@ describe("one h1 per Settings page", () => {
     if (!title) return;
     expect(title).toHaveAttribute("data-page-title");
     expect(title).not.toHaveTextContent("");
-    expect(title).toHaveTextContent(OFF.has(section) ? labels.general : labels[section]);
+    expect(title).toHaveTextContent(labels[section]);
     // The page title is the settings page's own, not a section's and not a heading left over behind it.
     expect(title.closest(".settings-main")).not.toBeNull();
     expect(title.closest(".settings-body")).toBeNull();
@@ -39,10 +36,4 @@ describe("one h1 per Settings page", () => {
       expect(Number(heading.tagName.slice(1)), `${section}: ${heading.textContent}`).toBeGreaterThanOrEqual(2);
     }
   });
-
-  it("names the open sub-page as the h1, and leaves the page it came from with no h1 of its own", async () => {
-    render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
-    const h1s = await screen.findAllByRole("heading", { level: 1 });
-    expect(h1s).toHaveLength(1);
-    expect(h1s[0]?.textContent).toBe("Theme editor");
-  });});
+});

@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { ProjectScopeCatalog } from "../../src/generated/ProjectScopeCatalog";
 import type { ScopedPreferencesResult } from "../../src/generated/ScopedPreferencesResult";
 import { startProject, type Service } from "./service";
+import { holdFirstRoute } from "./service/helpers";
 
 const INITIAL = { traces_url: "http://collector.invalid/old-traces", metrics_url: "http://collector.invalid/old-metrics", logs_url: "", directory: "keep-directory", opaque: { keep: true } };
 async function openTelemetry(page: Page) {
@@ -104,20 +105,8 @@ test("a stale telemetry save retains its draft and does not resend a restored fi
 
 test("a late environment save cannot clear a new draft after scope navigation", async ({ page }) => {
   const { service, group } = await fixture();
-  let release = () => {};
-  let committed = () => {};
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  const written = new Promise<void>((resolve) => { committed = resolve; });
-  let first = true;
   const oldResponse = page.waitForResponse((response) => response.request().method() === "PUT" && new URL(response.url()).pathname === "/api/settings/preferences");
-  await page.route("**/api/settings/preferences", async (route) => {
-    if (route.request().method() !== "PUT" || !first) { await route.continue(); return; }
-    first = false;
-    const response = await route.fetch();
-    committed();
-    await held;
-    await route.fulfill({ response });
-  });
+  const { written, release } = await holdFirstRoute(page, "**/api/settings/preferences", "PUT");
   try {
     await page.goto(`${service.page}#/settings/maintenance`);
     await openTelemetry(page);
@@ -131,7 +120,7 @@ test("a late environment save cannot clear a new draft after scope navigation", 
     await page.evaluate((hash) => { window.location.hash = hash; }, `#/settings/projects?project=${encodeURIComponent(group.key)}`);
     await expect(page.getByRole("button", { name: /^Project scope:/ })).toBeEnabled();
     await expect(form(page)).toHaveCount(0);
-    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Maintenance", exact: true }).click();
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "System & About", exact: true }).click();
     await openTelemetry(page);
     await expect(form(page).getByLabel("Traces endpoint")).toHaveValue("http://collector.invalid/authorized-environment-write");
     const metrics = form(page).getByRole("textbox", { name: "Metrics endpoint", exact: true });

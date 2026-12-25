@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use orbyn_contracts::BotSessionState;
@@ -10,7 +11,8 @@ use tokio::sync::Notify;
 
 use super::super::wait_until;
 use super::support::{
-    ReplayPlan, TeamSetup, bot_results, lead_binding, setup, start_goal, worker_thread,
+    ReplayPlan, TeamSetup, active_snapshot, bot_results, effective_turns, lead_binding, setup,
+    start_goal, worker_thread,
 };
 
 async fn ready_builder(
@@ -224,8 +226,10 @@ async fn turn_window_hit_still_finishes_a_completed_goal_proof_handoff() {
     let held = gate.clone();
     let plan: Arc<dyn Fn(&str) -> ReplayPlan + Send + Sync> = Arc::new(move |prompt| {
         if prompt.contains("REPLAY-BOUNDARY") {
-            ReplayPlan::HoldText {
-                gate: held.clone(),
+            ReplayPlan::UsageBoundaryText {
+                before: 20,
+                release: held.clone(),
+                after: 5,
                 text: "Boundary work done.\nRESULT: DONE".into(),
             }
         } else {
@@ -261,13 +265,16 @@ async fn turn_window_hit_still_finishes_a_completed_goal_proof_handoff() {
     })
     .await
     .expect("goal worker executing");
-    {
-        let mut reg = s.core.crew.channel_runs.lock().unwrap();
-        reg.active_by_child
-            .get_mut(&worker)
-            .unwrap()
-            .turn_budget_hit = true;
-    }
+    let (step_count_20, turns_20, budget_20) = wait_until(2400, Duration::from_millis(10), || {
+        active_snapshot(&s.core, &worker).filter(|snapshot| snapshot.0 == 20)
+    })
+    .await
+    .expect("goal worker hits 20-step turn window");
+    assert_eq!(step_count_20, 20);
+    assert_eq!(budget_20, 20);
+    assert_eq!(effective_turns(turns_20, step_count_20), 20);
+    assert_eq!(s.emitted.load(Ordering::SeqCst), 20);
+
     gate.notify_one();
     wait_until(2400, Duration::from_millis(10), || {
         let goal = s.core.store.crew_goal(&s.lead_id).unwrap()?;
@@ -278,6 +285,7 @@ async fn turn_window_hit_still_finishes_a_completed_goal_proof_handoff() {
     })
     .await
     .expect("boundary goal proof handoff still finishes");
+    assert_eq!(s.emitted.load(Ordering::SeqCst), 25);
     let goal = s.core.store.crew_goal(&s.lead_id).unwrap().unwrap();
     let attempt = goal.attempts.iter().find(|a| a.task_id == task_id).unwrap();
     assert_eq!(attempt.state, "succeeded");

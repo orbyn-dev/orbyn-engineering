@@ -329,7 +329,6 @@ export const WORKSPACE_BINDING_SECRETS = [{ instance: "opencode_work", keys: ["O
 
 // ---------------------------------------------------------------- capability matrix (mirror of core declaration)
 
-const reasoning = (value: ReasoningControl): ReasoningControl => value;
 const values = (pairs: [string, string, boolean?][]): ModelOptionValue[] => pairs.map(([id, label, isDefault]) => level(id, label, isDefault === true));
 const enumControl = (optionId: string | undefined, label: string, pairs: [string, string, boolean?][], defaultId?: string): ReasoningControl => ({
   kind: "enumeration",
@@ -344,7 +343,7 @@ function matrixEntry(engineId: string, row: Omit<EngineControlMatrixEntry, "engi
 }
 
 const unknownRow = (engineId: string): EngineControlMatrixEntry => matrixEntry(engineId, {
-  reasoning: reasoning({ kind: "none", label: "", values: [] }),
+  reasoning: { kind: "none", label: "", values: [] },
   readback: "none",
   billing: "unknown",
   missing: ["reasoning", "service_tier", "model_readback"],
@@ -395,7 +394,7 @@ export function providerMatrix(engines: EngineStatus[]): EngineControlMatrix {
       missing: ["service_tier", "numeric_budget"],
     }, "1.5.31"),
     matrixEntry("opencode", {
-      reasoning: reasoning({ kind: "named_variant", option_id: "effort", label: "Variant", values: [] }),
+      reasoning: { kind: "named_variant", option_id: "effort", label: "Variant", values: [] },
       readback: "confirmed",
       billing: "unknown",
       missing: ["service_tier", "numeric_budget"],
@@ -492,7 +491,8 @@ export function providerReadiness(entry: EngineStatus, models: EngineModels | nu
           : stageOf("session_startable", "unknown", "No session has been started since the last probe."));
   const first = stages.find((stage) => stage.status !== "ready")?.step;
   const account = entry.account?.trim() ? entry.account.trim() : undefined;
-  const profile = entry.instance_of ? entry.id : undefined;
+  const splitName = entry.name.indexOf(" · ");
+  const profile = entry.instance_of ? (splitName >= 0 ? entry.name.slice(splitName + 3).trim() || entry.name : entry.name) : undefined;
   const key = `${entry.id}@local:${runtime.source}:${runtime.version ?? runtime.path ?? "-"}:${profile ?? "-"}:-:g1`;
   const evidence = models !== null && !models.fallback && models.error === null ? "live" : models !== null ? "cached" : "unverified";
   // Core sets last_good_at only for a live probe with no failed stage; a failing provider records none.

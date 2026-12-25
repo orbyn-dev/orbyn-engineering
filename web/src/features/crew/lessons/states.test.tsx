@@ -43,17 +43,20 @@ describe("the repository switch while its write runs", () => {
     const user = userEvent.setup();
     render(<LiveLessons view="list" initial="p-app" />);
     const control = await screen.findByRole("switch", { name: "Use lessons in orbyn-engineering-app" });
-    const toggle = control.closest("label")!;
+    const toggle = control.closest(".cx-lstoggle")!;
+    expect(control).toHaveClass("native-toggle-track");
     expect(toggle).toHaveTextContent("On");
 
     const release = hold("PUT", "/api/crew/lessons/settings");
     await user.click(control);
     await waitFor(() => expect(requests("PUT", "/api/crew/lessons/settings")).toHaveLength(1));
     await waitFor(() => expect(toggle).toHaveTextContent("Saving…"));
+    expect(toggle).toHaveAttribute("aria-busy", "true");
     expect(control).toBeDisabled();
 
     await act(async () => release());
     await waitFor(() => expect(toggle).toHaveTextContent("Off"));
+    expect(toggle).not.toHaveAttribute("aria-busy");
     expect(control).not.toBeChecked();
   });
 
@@ -62,17 +65,19 @@ describe("the repository switch while its write runs", () => {
     const user = userEvent.setup();
     render(<LiveLessons view="list" initial="p-app" />);
     const control = await screen.findByRole("switch", { name: "Use lessons in orbyn-engineering-app" });
-    const toggle = control.closest("label")!;
+    const toggle = control.closest(".cx-lstoggle")!;
     expect(toggle).toHaveTextContent("Off");
 
     const release = hold("PUT", "/api/crew/lessons/settings");
     await user.click(control);
     await waitFor(() => expect(requests("PUT", "/api/crew/lessons/settings")).toHaveLength(1));
     await waitFor(() => expect(toggle).toHaveTextContent("Saving…"));
+    expect(toggle).toHaveAttribute("aria-busy", "true");
     expect(control).toBeDisabled();
 
     await act(async () => release());
     await waitFor(() => expect(toggle).toHaveTextContent("On"));
+    expect(toggle).not.toHaveAttribute("aria-busy");
     expect(control).toBeChecked();
   });
 });

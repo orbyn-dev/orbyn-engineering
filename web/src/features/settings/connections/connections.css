@@ -50,8 +50,8 @@
 }
 
 .conn-def-pill[data-status="connected"] {
-  background: var(--color-greenSoft);
-  color: var(--color-green);
+  background: var(--color-selected);
+  color: var(--color-text);
 }
 
 .conn-def-pill[data-status="disconnected"] {
@@ -247,7 +247,7 @@
 .conn-disclosure > summary::before {
   content: "▸";
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: var(--text-caption);
 }
 .conn-disclosure[open] > summary::before {
   content: "▾";

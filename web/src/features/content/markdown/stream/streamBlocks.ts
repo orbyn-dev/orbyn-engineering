@@ -7,8 +7,8 @@ export function createBlockParser() {
   let previous = "";
   let offset = 0;
   let prefix: Block[] = [];
-  return (text: string): Block[] => {
-    const eligible = text.length >= 2048 && text.length <= 512 * 1024 && !text.includes("\r");
+  return (text: string, minLength = 2048): Block[] => {
+    const eligible = text.length >= minLength && text.length <= 512 * 1024 && !text.includes("\r");
     if (!eligible || !text.startsWith(previous)) {
       previous = "";
       offset = 0;

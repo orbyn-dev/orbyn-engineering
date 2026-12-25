@@ -125,7 +125,7 @@ test("cleanup removes by its rules and reports what happened", async ({ page }) 
 
 test("the database notice appears only past 1 GiB reclaimable", async ({ page }) => {
   await page.goto(`${service.page}#/settings/maintenance`);
-  await page.getByRole("button", { name: "Diagnostics & processes", exact: true }).click();
+  await page.getByRole("button", { name: "Service & diagnostics", exact: true }).click();
   await expect(page.getByRole("button", { name: "Repair database", exact: true })).toBeVisible();
   await expect(page.getByText(/can give back/)).toBeHidden();
   // The service's answer with one field raised, as a database that size takes too long to make.
@@ -136,7 +136,7 @@ test("the database notice appears only past 1 GiB reclaimable", async ({ page })
     await route.fulfill({ response, json: body });
   });
   await page.reload();
-  await page.getByRole("button", { name: "Diagnostics & processes", exact: true }).click();
+  await page.getByRole("button", { name: "Service & diagnostics", exact: true }).click();
   await expect(page.getByText(/can give back 2048\.0 MiB/)).toBeVisible();
 });
 
@@ -153,7 +153,7 @@ test("Maintenance lists the service's processes and can stop one", async ({ page
     // Only a process that has run over 2 s is listed, and the page reads the list when it opens.
     await expect.poll(async () => (await own.api<{ processes: { name: string; running_seconds: number }[] }>("GET", "/api/diagnostics")).processes.some((one) => one.name.includes("node") && one.running_seconds > 2), { timeout: 20_000 }).toBe(true);
     await page.goto(`${own.page}#/settings/maintenance`);
-    await page.getByRole("button", { name: "Diagnostics & processes", exact: true }).click();
+    await page.getByRole("button", { name: "Service & diagnostics", exact: true }).click();
     const processes = page.getByRole("list", { name: "Processes" });
     // The service itself is never listed as something to stop; its engine is.
     await expect(page.getByText(/^(No problems|Recent problems)$/)).toBeVisible();

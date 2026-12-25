@@ -76,7 +76,7 @@ test("a saved view stores the filters in this browser, applies after a reload, u
   await expect(rows(page).first()).toContainText("Retry the queue");
   await expect(page.getByRole("button", { name: "Views: Open bugs" })).toBeVisible();
 
-  // Removing the chip edits the view; Update this view stores the new filters (here: none, with the Created sort).
+  // Removing the chip edits the view; Update this view stores the new filters (here: none, with the Updated sort).
   await page.getByRole("button", { name: "Remove label:bug" }).click();
   await expect(rows(page)).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Views: Open bugs, edited" })).toBeVisible();

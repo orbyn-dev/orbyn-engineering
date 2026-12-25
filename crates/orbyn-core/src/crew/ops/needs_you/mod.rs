@@ -25,9 +25,7 @@
 //! open, so those reads pass a crew or repository scope the store narrows in SQL and never load every crew's records; the
 //! Inbox, the Review queue and the digest read the whole device.
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use orbyn_contracts as wire;
 use orbyn_contracts::ResultState;
@@ -42,11 +40,13 @@ mod reader;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::redaction::Redactor;
 use crate::util::parse_time;
 
 /// The most items one request may ask to announce.
 pub const NOTIFY_MAX: usize = 50;
+
+/// `ShellEvent::DataChanged` topic name for the Crew "needs you" inbox and held-command waits.
+pub const NEEDS_YOU_TOPIC: &str = "crew:needs-you";
 
 /// The typed stop detail a worker that stopped twice carries. Its `stop_reason` stays `engine_error`; another
 /// engineer writes the row, and this module only reads it.
@@ -196,6 +196,22 @@ pub(super) fn line(text: String) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// Deterministic version token for a Needs You wait from its authoritative source identity and `since`.
+pub(super) fn needs_you_version(item: &wire::NeedsYouItem) -> String {
+    match item.question_id.as_deref() {
+        Some(qid) if !qid.is_empty() => {
+            format!(
+                "v1:{}:{}:{}:{}",
+                wire_name(&item.kind),
+                item.id,
+                item.since,
+                qid
+            )
+        }
+        _ => format!("v1:{}:{}:{}", wire_name(&item.kind), item.id, item.since),
+    }
+}
+
 impl Core {
     /// A task's own scrubbed reason: its latest `needs_person` result. A task that could not start has the refusal there, a
     /// manual check has its own words, and a question has the briefer's sentence; the kind's fixed words stand in when this is
@@ -230,26 +246,6 @@ impl Core {
 }
 
 impl reader::NeedsYouReader<'_> {
-    /// The title of an item whose task is known: the brief's outcome line, scrubbed with the crew's scrub like every other text
-    /// here, on one line. Never the task's id: a task with no brief, or an outcome the scan emptied, has no title and the item
-    /// sends none, so a window words it itself instead of drawing an id.
-    pub(super) fn needs_you_title(
-        &self,
-        _person: &Arc<Redactor>,
-        scrubs: &mut BTreeMap<String, Scrub>,
-        task_id: &str,
-        crew_id: &str,
-    ) -> Result<Option<String>> {
-        let Some(brief) = self.store.crew_brief(task_id)? else {
-            return Ok(None);
-        };
-        let scrub = match scrubs.entry(crew_id.to_owned()) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(self.scrub(crew_id)?),
-        };
-        Ok(line(scrub.text(&brief.outcome, REASON_MAX)))
-    }
-
     /// Every item in `scope`, dismissed or not, before the cap and the order. The first rule for an id wins. The scope narrows
     /// each store read to its crew or repository, and is asked again per item before any facts, results or scrubs are loaded,
     /// so a read for one crew never pays for another's.
@@ -278,6 +274,11 @@ impl reader::NeedsYouReader<'_> {
             &mut items,
             &stopped,
         )?;
+        for item in &mut items {
+            if item.version.is_none() {
+                item.version = Some(needs_you_version(item));
+            }
+        }
         Ok(items)
     }
 
@@ -343,17 +344,17 @@ impl Core {
 
     /// Everything that waits for the person, across every crew: newest first, ties by id, at most 200.
     pub fn crew_needs_you(&self) -> Result<wire::NeedsYouList> {
-        self.crew_needs_you_original()
-    }
-
-    /// Original end-to-end needs-you read, kept intact as the independent fallback.
-    pub(crate) fn crew_needs_you_original(&self) -> Result<wire::NeedsYouList> {
         self.crew_preview_only()?;
         let items = self.needs_you_list()?;
         Ok(wire::NeedsYouList {
             count: u32::try_from(items.len()).unwrap_or(u32::MAX),
             items,
         })
+    }
+
+    /// Broadcast a live `DataChanged` shell event so connected windows refresh Needs You and held commands.
+    pub(crate) fn notify_needs_you_changed(&self) {
+        (self.shell.notifier())(NEEDS_YOU_TOPIC);
     }
 
     /// The person hides one dismissible item on this device. Only a dismissible kind that is currently an item of that kind is
@@ -365,6 +366,19 @@ impl Core {
         id: &str,
         actor: &str,
     ) -> Result<wire::NeedsYouDismissed> {
+        self.crew_needs_you_dismiss_versioned(kind, id, None, None, actor)
+    }
+
+    /// Version-checked dismissal: when `expected_since` or `expected_version` is supplied, rejects with `CoreError::Stale`
+    /// (HTTP 409) if the live wait changed, vanished, or was already dismissed at that version.
+    pub fn crew_needs_you_dismiss_versioned(
+        &self,
+        kind: wire::NeedsYouKind,
+        id: &str,
+        expected_since: Option<&str>,
+        expected_version: Option<&str>,
+        actor: &str,
+    ) -> Result<wire::NeedsYouDismissed> {
         self.crew_preview_only()?;
         if !dismissible(kind) {
             return Err(CoreError::Invalid(
@@ -372,17 +386,61 @@ impl Core {
             ));
         }
         valid_id(id)?;
+        let checked = expected_since.is_some() || expected_version.is_some();
         let item = self
             .needs_you_reader()?
             .needs_you_items(Scope::Device, None)?
             .into_iter()
             .find(|item| item.kind == kind && item.id == id)
-            .ok_or_else(|| CoreError::NotFound(format!("needs you item {id}")))?;
+            .ok_or_else(|| {
+                if checked {
+                    CoreError::Stale(
+                        "This request changed or is no longer waiting. Refresh and try again."
+                            .into(),
+                    )
+                } else {
+                    CoreError::NotFound(format!("needs you item {id}"))
+                }
+            })?;
         if !item.dismissible {
             return Err(CoreError::Invalid("this item cannot be dismissed".into()));
         }
-        self.store
-            .dismiss_crew_needs_you(&wire_name(&kind), id, &item.since, actor)?;
+        if let Some(expected) = expected_since
+            && item.since != expected
+        {
+            return Err(CoreError::Stale(
+                "This request changed since you last loaded it. Refresh and try again.".into(),
+            ));
+        }
+        if let Some(expected) = expected_version
+            && item.version.as_deref() != Some(expected)
+        {
+            return Err(CoreError::Stale(
+                "This request changed since you last loaded it. Refresh and try again.".into(),
+            ));
+        }
+        let kind_name = wire_name(&kind);
+        if checked
+            && self
+                .store
+                .crew_needs_you_dismissal(&kind_name, id)?
+                .is_some_and(|existing| !later(&item.since, &existing.since))
+        {
+            return Err(CoreError::Stale(
+                "This request was already dismissed. Refresh to see the latest list.".into(),
+            ));
+        }
+        let wrote = self
+            .store
+            .dismiss_crew_needs_you(&kind_name, id, &item.since, actor)?;
+        if !wrote && checked {
+            return Err(CoreError::Stale(
+                "This request was already dismissed. Refresh to see the latest list.".into(),
+            ));
+        }
+        if wrote {
+            self.notify_needs_you_changed();
+        }
         Ok(wire::NeedsYouDismissed { dismissed: true })
     }
 

@@ -15,7 +15,7 @@ use super::ownership::{
 };
 use super::providers_extra::{resolve_fx, resolve_muse, resolve_pi};
 use super::{
-    CLAUDE, InstallRoots, PackageSpec, home_dir, install_roots, is_nix_store_path, normalize,
+    CLAUDE, InstallRoots, PackageSpec, install_roots, is_nix_store_path, normalize,
     plan_from_paths, volta_home,
 };
 use crate::agents::driver::{EngineProbe, UpdatePlan};
@@ -89,12 +89,25 @@ pub fn read_claude_update_channel(
     read_claude_update_channel_from(&user_dir, &managed_dir)
 }
 
+pub(super) async fn resolve_macports_manual(
+    command: &Path,
+    real: &Path,
+    latest: Option<LatestVersionSource>,
+) -> Option<ResolvedMaintenance> {
+    let port = resolve_macports_owner(command, real, cfg!(windows)).await?;
+    let mut res = ResolvedMaintenance::manual(latest);
+    if !port.is_empty() {
+        res.manual_hint = Some(format!("sudo port upgrade {port}"));
+    }
+    Some(res)
+}
+
 async fn resolve_claude(
     probe: &EngineProbe,
     driver_plan: Option<UpdatePlan>,
 ) -> ResolvedMaintenance {
     let env = current_env();
-    let home = home_dir();
+    let home = crate::util::home_dir();
     let platform = current_platform();
     let npm_source = Some(LatestVersionSource::Npm(CLAUDE.npm_package.to_owned()));
     let Some(command) = &probe.path else {
@@ -104,11 +117,7 @@ async fn resolve_claude(
     if is_nix_store_path(&command.to_string_lossy()) || is_nix_store_path(&real.to_string_lossy()) {
         return ResolvedMaintenance::manual(npm_source);
     }
-    if let Some(port) = resolve_macports_owner(command, &real, cfg!(windows)).await {
-        let mut res = ResolvedMaintenance::manual(npm_source);
-        if !port.is_empty() {
-            res.manual_hint = Some(format!("sudo port upgrade {port}"));
-        }
+    if let Some(res) = resolve_macports_manual(command, &real, npm_source.clone()).await {
         return res;
     }
     if let Some(mise) = resolve_mise(
@@ -287,7 +296,7 @@ async fn resolve_antigravity(probe: &EngineProbe) -> ResolvedMaintenance {
     let Some(command) = &probe.path else {
         return ResolvedMaintenance::manual(None);
     };
-    let Some(user_home) = home_dir() else {
+    let Some(user_home) = crate::util::home_dir() else {
         return ResolvedMaintenance::manual(None);
     };
     let real = real_path(command);
@@ -440,11 +449,7 @@ async fn resolve_opencode(probe: &EngineProbe) -> ResolvedMaintenance {
     {
         return mise;
     }
-    if let Some(port) = resolve_macports_owner(command, &real, cfg!(windows)).await {
-        let mut res = ResolvedMaintenance::manual(latest);
-        if !port.is_empty() {
-            res.manual_hint = Some(format!("sudo port upgrade {port}"));
-        }
+    if let Some(res) = resolve_macports_manual(command, &real, latest.clone()).await {
         return res;
     }
     let spec = opencode_spec(generation);

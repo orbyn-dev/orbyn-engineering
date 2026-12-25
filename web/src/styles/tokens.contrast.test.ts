@@ -109,7 +109,7 @@ describe("text contrast of the theme tokens (Orbyn designs v101 shared contrast 
       expect(start, `${selector} in ${file}`).toBeGreaterThanOrEqual(0);
       return /color:\s*var\((--[A-Za-z-]+)\)/.exec(text.slice(start, text.indexOf("\n}", start)))?.[1];
     };
-    const tokens = { ".page-sub": colourOf("features/thread/styles/thread-core.css", ".page-sub"), ".limit-label": colourOf("styles/detailsCard.css", ".limit-label"), ".conn-status": colourOf("styles/browser.css", ".conn-status") };
+    const tokens = { ".page-sub": colourOf("features/thread/styles/thread-core.css", ".page-sub"), ".limit-label": colourOf("styles/detailsCard.css", ".limit-label"), ".conn-status": colourOf("styles/shell.css", ".conn-status") };
     expect(tokens).toEqual({ ".page-sub": "--color-muted", ".limit-label": "--color-warnText", ".conn-status": "--color-muted" });
     for (const theme of ["light", "dark", "dim"] as const) {
       for (const [selector, foreground] of Object.entries(tokens)) {

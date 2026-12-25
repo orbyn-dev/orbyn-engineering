@@ -48,7 +48,7 @@ describe("inline Activity receipts", () => {
     const region = screen.getByRole("region", { name: "Project records" });
     expect(await screen.findByText(/1 blocker · 1 challenged decision · 1 approval needed/)).toBeVisible();
     for (const text of [
-      /Builder paused after a provider disconnect/, /1 workspace · 1 grant · browser control idle/, /1 open observation · 1 runner lease/,
+      /Builder paused after a provider disconnect/, /1 workspace · 1 grant · browser control idle/, /1 open observation · 1 active runner/,
       /No winner · Inconclusive/, /1 at risk · 1 invalidated · 1 restored/,
     ]) expect(screen.getByText(text)).toBeVisible();
     expect(within(region).getAllByRole("listitem")).toHaveLength(6);
@@ -110,7 +110,7 @@ describe("inline Activity receipts", () => {
     });
     render(<ActivityRecords projectId="p1" />);
     for (const text of [
-      /No updates yet\./, /No paused checkpoints/, /No active workspaces or grants/, /0 open observations · 0 runner leases/,
+      /No updates yet\./, /No paused checkpoints/, /No active workspaces or grants/, /0 open observations · 0 active runners/,
       /No comparisons yet\./, /No maintained features registered for this project yet\./,
     ]) expect(await screen.findByText(text)).toBeVisible();
     expect(screen.getAllByRole("listitem").every((row) => row.getAttribute("data-state") === "empty")).toBe(true);
@@ -136,12 +136,12 @@ describe("inline Activity receipts", () => {
       },
     });
     render(<ActivityRecords projectId="p1" />);
-    await screen.findByText(/1 open observation · 1 runner lease/);
+    await screen.findByText(/1 open observation · 1 active runner/);
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(screen.getByRole("button", { name: "Dismissing…" })).toBeDisabled(); expect(screen.getByText(/Design drift open · 1 runner lease/).closest("[data-record='always-on']")).toHaveAttribute("data-state", "busy");
+    expect(screen.getByRole("button", { name: "Dismissing…" })).toBeDisabled(); expect(screen.getByText(/Design drift open · 1 active runner/).closest("[data-record='always-on']")).toHaveAttribute("data-state", "busy");
     expect(screen.getByRole("button", { name: "Open Always-On detail" })).toBeEnabled(); expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
     await act(async () => { releaseDismiss(); });
-    expect(await screen.findByText(/0 open observations · 1 runner lease/)).toBeVisible();
+    expect(await screen.findByText(/0 open observations · 1 active runner/)).toBeVisible();
   });
   it("keeps the last good summary after a failed write and clears the alert on Retry", async () => {
     const user = userEvent.setup();
@@ -151,11 +151,11 @@ describe("inline Activity receipts", () => {
       "POST /api/crew/projects/p1/always-on/observations/obs-1/dismiss": () => Promise.reject(new Error("write failed")),
     });
     render(<ActivityRecords projectId="p1" />);
-    await screen.findByText(/1 open observation · 1 runner lease/);
+    await screen.findByText(/1 open observation · 1 active runner/);
     await user.click(screen.getByRole("button", { name: "Dismiss" }));
-    expect(await screen.findByText(/Could not refresh always-on\./)).toBeVisible(); expect(screen.getByText(/1 open observation · 1 runner lease/)).toBeVisible();
+    expect(await screen.findByText(/Could not refresh always-on\./)).toBeVisible(); expect(screen.getByText(/1 open observation · 1 active runner/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(screen.queryByRole("alert")).toBeNull(); expect(screen.getByText(/1 open observation · 1 runner lease/)).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull(); expect(screen.getByText(/1 open observation · 1 active runner/)).toBeVisible();
     expect(gets).toBeGreaterThanOrEqual(2);
   });
   it("refreshes Continuity in place after Resume", async () => {

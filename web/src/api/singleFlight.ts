@@ -97,8 +97,3 @@ function copyOf<T>(value: T): T {
 export function forgetSharedReads(): void {
   flights.clear();
 }
-
-/** Test only: drops every read in flight. */
-export function resetSharedReadsForTests(): void {
-  flights.clear();
-}

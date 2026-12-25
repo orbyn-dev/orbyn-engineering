@@ -47,10 +47,10 @@
   outline-offset: 2px;
 }
 
-/* Reading: one calm column of about 680px with larger line spacing. */
+/* Reading: one calm column of 760px with larger line spacing. */
 :root[data-workspace="reading"] .thread-main,
 :root[data-workspace="reading"] .thread-main[data-chat-width] {
-  --reading-w: 680px;
+  --reading-w: 760px;
 }
 :root[data-workspace="reading"] .thread-stage {
   --details-reserve: 0px;
@@ -69,7 +69,7 @@
 }
 :root[data-workspace="reading"] .shell:is([data-layout="wide"], [data-layout="xwide"]) .context:not([data-maximized]) {
   position: absolute;
-  top: calc(var(--titlebar-h) + 8px);
+  top: var(--titlebar-h);
   right: 14px;
   bottom: 14px;
   z-index: 15;

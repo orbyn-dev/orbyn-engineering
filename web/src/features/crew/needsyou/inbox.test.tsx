@@ -81,7 +81,7 @@ describe("the Needs you inbox on live data", () => {
     expect(items[0]).toHaveTextContent("Watch on main · 9be4410");
     expect(items[0]).toHaveTextContent("Nothing has been reverted. Main stays as it is until you choose.");
     expect(items[1]).toHaveTextContent("Paused: budget reached");
-    expect(items[1]).toHaveTextContent("The run stopped at its budget. The budget cannot be changed; turn the crew off, or create a new crew with a bigger budget.");
+    expect(items[1]).toHaveTextContent("Budget limit reached (fixed at creation). Turn this crew off or create a new one with a higher budget.");
     expect(items[1]).toHaveTextContent("Background crew · Fix failing CI");
     expect(items[2]).toHaveTextContent("DELETE FROM sessions");
     expect(items[3]).toHaveTextContent("aws s3 rb");
@@ -116,7 +116,9 @@ describe("the Needs you inbox on live data", () => {
     await user.click(within(item).getByRole("button", { name: /^Dismiss/ }));
     await waitFor(() => expect(screen.queryByText("Stopped · too many denials")).toBeNull());
     const posts = vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === "/api/crew/needs-you/dismiss" && init?.method === "POST");
-    expect(posts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ kind: "tripwire_stop", id: "task-client" }]);
+    expect(posts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      expect.objectContaining({ kind: "tripwire_stop", id: "task-client", expected_since: expect.any(String) }),
+    ]);
     expect(window.localStorage.getItem("orbyn.needsyou.dismissedStops")).toBeNull();
     view.unmount();
     render(<NeedsYouInbox />);
@@ -224,15 +226,19 @@ describe("the Needs you inbox on live data", () => {
     await waitFor(() => expect(screen.queryByText(/moved from Full to On/)).toBeNull());
   });
 
-  it("a background run's Open goes to Activity; the break on main has no screen to open yet", async () => {
+  it("a background run's Open goes to Activity, and a break on main opens Activity filtered to Reviewer without false unavailable tooltips", async () => {
     const { user } = await open("crew");
     const run = (await screen.findByText("Paused: budget reached")).closest("li") as HTMLElement;
     await user.click(within(run).getByRole("button", { name: /^Open/ }));
     expect(window.location.hash).toBe("#/crew/activity");
     const main = screen.getByText("Main broke and the cause isn’t certain").closest("li") as HTMLElement;
     const openMain = within(main).getByRole("button", { name: /^Open/ });
-    expect(openMain).toBeDisabled();
-    expect(openMain).toHaveAttribute("aria-description", "Crew is not connected to this app yet");
+    expect(openMain).toBeEnabled();
+    expect(openMain).not.toHaveAttribute("aria-description", "Crew is not connected to this app yet");
+    expect(openMain).not.toHaveAttribute("title", "Crew is not connected to this app yet");
+    await user.click(openMain);
+    expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&task=task-redirect");
+    expect(writes()).toHaveLength(0);
   });
 
   it("keeps the project scope when opening Activity from an empty Inbox", async () => {
@@ -482,12 +488,12 @@ describe("the watch rows (KC6)", () => {
     );
     const failing = items.find((one) => one.textContent?.includes("Watch failing: Redirect tests"))!;
     expect(failing).toHaveTextContent("Watch · Redirect tests · turned failing");
-    expect(failing).toHaveTextContent("This is raised once for this change and is meant not to repeat while the check keeps failing.");
+    expect(failing).toHaveTextContent("Raised once for this change; clears automatically when a check passes.");
     const couldNotRun = items.find((one) => one.textContent?.includes("Watch could not run: Lockfile check"))!;
     expect(couldNotRun).toHaveTextContent("3 checks in a row could not run: timed out.");
     // The service's row time is the latest check, not the streak's first error: it is a "one row since" claim, not "3 since".
     expect(couldNotRun).toHaveTextContent("3 checks in a row · one row since ");
-    expect(couldNotRun).toHaveTextContent("One row for the whole stretch");
+    expect(couldNotRun).toHaveTextContent("Updates in place on later checks; clears automatically when a check passes.");
     const bar = screen.getByRole("group", { name: "Filter the inbox" });
     expect(within(bar).getAllByRole("button").map((one) => one.textContent)).toEqual(["Needs you 3", "Background 3"]);
     const { useWatchFocus } = await import("../autopilot/approvals/watchFocus");
@@ -550,7 +556,7 @@ describe("the Inbox tab of the Crew page", () => {
     const { CrewSurface } = await import("../autopilot/approvals/CrewSurface");
     mock.reset("default");
     useConnection.setState({ crewPreview: false });
-    const { container } = render(<CrewSurface tab="inbox" />);
+    render(<CrewSurface tab="inbox" />);
     expect(calls("/api/crew/")).toHaveLength(0);
     // Real wait: asserts that nothing more happens after a pause; there is no event to wait for.
     await act(async () => {
@@ -558,7 +564,8 @@ describe("the Inbox tab of the Crew page", () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByRole("heading", { level: 1, name: "Crew is turned off" })).toBeVisible();
   });
 
   it("keeps the list and shows no error when a periodic read fails after it was shown", async () => {

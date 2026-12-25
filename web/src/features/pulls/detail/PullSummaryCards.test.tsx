@@ -51,13 +51,24 @@ describe("the checks card", () => {
     expect(server.calls("GET", "/api/projects/p/pulls/7/checks")).toHaveLength(1);
   });
 
-  it("draws nothing while the checks load or when the pull request has none", async () => {
+  it("shows loading, empty, and retryable error states for GitHub checks instead of a blank panel", async () => {
+    const github = { forge: "github", pull: { url: "https://github.com/o/r/pull/7", number: 7 } } as PullRequestDetail;
     const pending = server.defer("GET", "/api/projects/p/pulls/7/checks", { once: true });
-    render(<Checks projectId="p" number={7} />);
+    const first = render(<PullHost.Provider value={github}><Checks projectId="p" number={7} /></PullHost.Provider>);
     await flush();
-    expect(screen.queryByText("Checks")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading checks");
     await act(async () => pending.resolveJson([]));
-    expect(screen.queryByText("Checks")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Checks" })).toBeVisible();
+    expect(screen.getByText("No checks reported for this pull request.")).toBeVisible();
+    first.unmount();
+
+    server.fail("GET", "/api/projects/p/pulls/7/checks", 503, "unavailable", "GitHub timed out.", { once: true });
+    server.checks = [check({ name: "ci", state: "pass" })];
+    const user = userEvent.setup();
+    render(<PullHost.Provider value={github}><Checks projectId="p" number={7} /></PullHost.Provider>);
+    expect(await screen.findByText("Checks unavailable")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("ci")).toBeVisible();
   });
 
   it("approves a waiting run, says so and reads the checks again", async () => {

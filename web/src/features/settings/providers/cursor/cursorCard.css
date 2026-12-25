@@ -50,9 +50,3 @@
   padding: 1px 5px;
   border-radius: var(--radius-xs);
 }
-
-.cursor-auth-notice {
-  font-size: var(--text-meta);
-  color: var(--color-muted);
-  margin: 0;
-}

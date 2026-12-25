@@ -759,6 +759,7 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
             state: ProjectCrewProfileState::Ready,
             stale_reasons: Vec::new(),
             default_thread_mode: Some(mode),
+            chief_comms_mode: None,
             work_mode: CrewWorkMode::Isolated,
             roster: vec![
                 CrewBotConfig {
@@ -804,10 +805,9 @@ async fn ready_team_profile_hides_crew_route_and_routes_via_profile_without_tier
             max_depth: 1,
             checks: Vec::new(),
             detected_stack: Vec::new(),
-            updated_at: None,
+            ..ProjectCrewProfile::unconfigured(project_id)
         }
     }
-
     let f = opencode_fixture(true, AuthState::NotApplicable);
 
     // 1. Unconfigured profile lists crew_route.

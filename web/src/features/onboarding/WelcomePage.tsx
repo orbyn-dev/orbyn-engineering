@@ -3,10 +3,11 @@ import { useState } from "react";
 import type { EngineStatus } from "../../api/types";
 import { relativeTime } from "../../lib/format";
 import { toFailure } from "../../lib/useAsync";
-import { navigate, routeHref } from "../../product/state/route";
+import { routeHref } from "../../product/state/route";
 import { reopenWelcome } from "../../product/state/welcomeSteps";
 import { useUi } from "../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
+import { isOrbynHarnessEngine } from "../../product/engines/harnessModel";
 import { UnmanagedLabel } from "../../product/engines/UnmanagedLabel";
 import { ProviderLogo } from "../../product/ui/ProviderLogo";
 import { ErrorState } from "../../product/ui/states";
@@ -52,7 +53,17 @@ function AgentRowView({ row, chosen, canChoose, onUse }: { row: AgentRow; chosen
             </NativeButton>
           )
         ) : row.state === "signin" ? (
-          engine.sign_in_command ? <NativeButton size="sm" onClick={() => void copy()}>Sign in</NativeButton> : <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>Sign in</a>
+          isOrbynHarnessEngine(engine.id) ? (
+            <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "harness" })}>Set up API key</a>
+          ) : engine.sign_in_command ? (
+            <NativeButton size="sm" onClick={() => void copy()}>Sign in</NativeButton>
+          ) : (
+            <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>Sign in</a>
+          )
+        ) : row.state === "update" ? (
+          <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>
+            {row.status === "Needs update" ? "Update" : "Review"}
+          </a>
         ) : (
           <a className="native-btn native-btn-secondary native-btn-sm" href={routeHref({ name: "settings", section: "providers" })}>How to install</a>
         )}
@@ -87,7 +98,6 @@ export function WelcomePage() {
       pushToast(`Couldn't change the engine. ${failure instanceof Error ? failure.message : toFailure(failure).message}`);
     }
   };
-  const open = (id: string, trusted: boolean) => navigate(trusted ? { name: "new", projectId: id } : { name: "trust", projectId: id, threadId: null });
   return (
     <div className="welcome-page" data-trackers={trackers.rows !== null || undefined}>
       <header>
@@ -115,7 +125,10 @@ export function WelcomePage() {
           <ul className="welcome-project-list">
             {recent.map(({ project, lastAt, threads: count }) => (
               <li key={project.id}>
-                <div className="welcome-project-row" role="link" tabIndex={0} onClick={() => open(project.id, project.trusted)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(project.id, project.trusted); } }}>
+                <a
+                  className="welcome-project-row"
+                  href={routeHref(project.trusted ? { name: "new", projectId: project.id } : { name: "trust", projectId: project.id, threadId: null })}
+                >
                   <ProjectBadge name={project.name} project={project} />
                   <span className="welcome-project-name">
                     <b>{project.name}</b>
@@ -123,7 +136,7 @@ export function WelcomePage() {
                   </span>
                   <span className="welcome-quiet">{relativeTime(lastAt)}</span>
                   <span className="welcome-quiet">{count} {count === 1 ? "thread" : "threads"}</span>
-                </div>
+                </a>
               </li>
             ))}
           </ul>
@@ -141,11 +154,14 @@ export function WelcomePage() {
         {agentError ? <ErrorState compact title="Couldn’t check agents" failure={agentError} onRetry={() => void refresh()} /> : engines === null ? (
           <p className="welcome-quiet" role="status">Looking for agents…</p>
         ) : (
-          <ul className="welcome-agent-list" aria-label="Agents on this computer">
-            {rows.map((row) => (
-              <AgentRowView key={row.engine.id} row={row} chosen={defaults.engine === row.engine.id} canChoose={defaults.loaded} onUse={use} />
-            ))}
-          </ul>
+          <>
+            {defaults.error ? <ErrorState compact title="Couldn’t load default engine" failure={defaults.error} onRetry={defaults.retry} /> : null}
+            <ul className="welcome-agent-list" aria-label="Agents on this computer">
+              {rows.map((row) => (
+                <AgentRowView key={row.engine.id} row={row} chosen={defaults.engine === row.engine.id} canChoose={defaults.loaded} onUse={use} />
+              ))}
+            </ul>
+          </>
         )}
       </section>
       <WelcomeTrackers />

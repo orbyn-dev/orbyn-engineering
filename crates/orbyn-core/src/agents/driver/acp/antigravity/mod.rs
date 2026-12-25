@@ -17,11 +17,9 @@ mod tests;
 #[cfg(test)]
 mod tests_interactions;
 
-#[allow(unused_imports)]
 pub(crate) use interactions::{
-    ElicitationForm, InteractionQuestion, answer_elicitation, answer_user_input,
-    extract_elicitation_form, extract_user_input_question, is_swarm_candidate,
-    is_user_input_request, merge_subagent_output, subagent_tool_name, tool_raw_input,
+    answer_elicitation, answer_user_input, extract_elicitation_form, extract_user_input_question,
+    is_swarm_candidate, merge_subagent_output, subagent_tool_name, tool_raw_input,
 };
 
 pub(crate) const FAMILY: &str = "antigravity";
@@ -108,17 +106,6 @@ pub(crate) fn resolved_env(
     env
 }
 
-#[cfg(test)]
-pub(in crate::agents::driver::acp) fn spawn_confined(
-    command: &ResolvedCommand,
-    args: &[OsString],
-    cwd: &Path,
-    env: &[(&str, &str)],
-    confine: Option<&Confinement>,
-) -> Result<EngineProcess> {
-    spawn_confined_with_secret(command, args, cwd, env, confine, None)
-}
-
 pub(in crate::agents::driver::acp) fn spawn_confined_with_secret(
     command: &ResolvedCommand,
     args: &[OsString],
@@ -142,7 +129,11 @@ pub(in crate::agents::driver::acp) fn spawn_confined_with_secret(
         builder.env_remove(key);
     }
     builder.env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+    crate::agents::driver::forge_env::strip_ambient_forge_env(builder.as_std_mut());
     builder.envs(env.iter().copied());
+    if env.iter().any(|(k, _)| *k == "GH_CONFIG_DIR") {
+        crate::agents::driver::forge_env::strip_ambient_forge_env(builder.as_std_mut());
+    }
     if let Some(c) = confine {
         c.scrub_env(builder.as_std_mut());
     }
@@ -363,7 +354,7 @@ pub(crate) fn first_non_blank_str<'a>(obj: Option<&'a Value>, keys: &[&str]) -> 
     keys.iter().find_map(|key| non_empty_str(map.get(*key)))
 }
 
-fn non_empty_str(value: Option<&Value>) -> Option<&str> {
+pub(in crate::agents::driver) fn non_empty_str(value: Option<&Value>) -> Option<&str> {
     value
         .and_then(Value::as_str)
         .map(str::trim)

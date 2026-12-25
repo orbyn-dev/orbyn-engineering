@@ -5,7 +5,21 @@ import { DROPPED_OUTPUT_LABEL, ENTRIES_SHOWN, isDroppedOutputNotice, pluralize }
 import { BlockHead, Dot, FooterText, MoreBar } from "./BlockParts";
 import { InspectItem } from "./InspectItem";
 
-export function ListBlock({ item, entries, duration, onOpen, shown }: { item: ToolItem; entries: string[]; duration: string | null; onOpen: (() => void) | null; shown: string | null }) {
+export function ListBlock({
+  item,
+  entries,
+  duration,
+  onOpen,
+  onOpenEntry,
+  shown,
+}: {
+  item: ToolItem;
+  entries: string[];
+  duration: string | null;
+  onOpen: (() => void) | null;
+  onOpenEntry?: ((entry: string, directory: boolean) => void) | null;
+  shown: string | null;
+}) {
   const [all, setAll] = useOpenState(`rows-all:${item.key}`, false);
   const dropped = isDroppedOutputNotice(item.result ?? item.output);
   return (
@@ -17,12 +31,32 @@ export function ListBlock({ item, entries, duration, onOpen, shown }: { item: To
         </div>
       ) : entries.length ? (
         <div className={`rs ${all ? "" : entries.length > ENTRIES_SHOWN ? "cap6" : ""}`}>
-          {entries.map((name, at) => (
-            <div key={at} className="r1 one">
-              {name.endsWith("/") ? <Folder size={14} aria-hidden /> : <FileText size={14} aria-hidden />}
-              <span>{name}</span>
-            </div>
-          ))}
+          {entries.map((name, at) => {
+            const isDir = name.endsWith("/");
+            if (onOpenEntry) {
+              return (
+                <a
+                  key={at}
+                  href="#code"
+                  className="r1 one"
+                  style={{ textDecoration: "none", cursor: "pointer" }}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    onOpenEntry(name, isDir);
+                  }}
+                >
+                  {isDir ? <Folder size={14} aria-hidden /> : <FileText size={14} aria-hidden />}
+                  <span>{name}</span>
+                </a>
+              );
+            }
+            return (
+              <div key={at} className="r1 one">
+                {isDir ? <Folder size={14} aria-hidden /> : <FileText size={14} aria-hidden />}
+                <span>{name}</span>
+              </div>
+            );
+          })}
         </div>
       ) : (
         <div className="co mute tool-empty">Nothing here</div>
@@ -44,7 +78,7 @@ export function ListBlock({ item, entries, duration, onOpen, shown }: { item: To
         {onOpen ? (
           <button type="button" className="bt" onClick={onOpen}>
             <FolderOpen size={14} aria-hidden />
-            <span>Open in Files</span>
+            <span>Open in Code</span>
           </button>
         ) : null}
         <InspectItem item={item} />

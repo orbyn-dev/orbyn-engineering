@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock, deviceFixtures } from "../../../mock/devices";
@@ -10,6 +10,8 @@ import { setDevicesPlannedApi } from "./planned";
 import { useUi } from "../../product/state/ui";
 
 afterEach(() => {
+  cleanup();
+  setAgentApi(null);
   setDevicesApi(null);
   setDevicesPlannedApi(null);
   useUi.setState({ devices: { open: [], active: null, names: {}, float: null } });
@@ -340,14 +342,6 @@ it("never types a device id: a thread-chosen id outside the list cannot be reach
   expect(screen.queryByRole("textbox")).toBeNull();
 });
 
-it("keeps the controls inside a phone-width panel", async () => {
-  setViewportWidth(320);
-  setDevicesApi(createDevicesMock());
-  render(<DevicesPanel />);
-  await open(/Pixel Fold/);
-  expect(await toolbar()).toBeVisible();
-});
-
 it("guards against two clicks in the same tick: one write, even before the panel redraws", async () => {
   const mock = createDevicesMock({ delayMs: 20 });
   setDevicesApi(mock);
@@ -377,7 +371,6 @@ it("opens the setup hub on step 1 from Setup and tools, and on Agent access from
   await user.click(entry);
   expect(await screen.findByRole("heading", { name: "Agent access" })).toBeVisible();
   expect(await screen.findByRole("switch", { name: "Let agents use devices" })).toBeVisible();
-  setAgentApi(null);
 });
 
 it("device-menu: draws its four entries, Tool versions opens the Tool versions page and All devices returns to the list", async () => {
@@ -429,6 +422,7 @@ it("device-fold-narrow: offers Fold, Unfold and Hinge angle in a 320 px panel wi
   const { container } = render(<DevicesPanel />);
   await open(/Pixel Fold/);
   const bar = await toolbar();
+  expect(bar).toBeVisible();
   expect(within(bar).getByRole("button", { name: "Fold" })).toBeEnabled();
   expect(within(bar).getByRole("button", { name: "Hinge angle" })).toBeEnabled();
   expect(screen.getByText("Open · 180°")).toBeVisible();

@@ -24,3 +24,24 @@
   width: 16px;
   height: 16px;
 }
+
+.provider-logo-20 {
+  width: 20px;
+  height: 20px;
+}
+
+.provider-logo [data-logo-fill="adaptive"] {
+  fill: var(--pl-light);
+}
+
+:root[data-theme="dark"] .provider-logo [data-logo-fill="adaptive"] {
+  fill: var(--pl-dark);
+}
+
+.provider-logo [data-logo-stroke="adaptive"] {
+  stroke: var(--pl-stroke-light);
+}
+
+:root[data-theme="dark"] .provider-logo [data-logo-stroke="adaptive"] {
+  stroke: var(--pl-stroke-dark);
+}

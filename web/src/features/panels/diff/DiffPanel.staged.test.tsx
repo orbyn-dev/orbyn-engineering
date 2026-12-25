@@ -1,47 +1,27 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api, ApiFailure } from "../../../api/client";
-import { pullsApi } from "../../../api/pulls";
+import { ApiFailure } from "../../../api/client";
 import type { FileDiff } from "../../../api/types";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { defaultPrefs, useUi } from "../../../product/state/ui";
-import { useWorkspace } from "../../../product/state/workspace";
-import * as panelsApi from "../api";
 import { DiffPanel } from "./DiffPanel";
+import { DIFF_HEADER as HEADER, DIFF_HUNK_1 as HUNK_1, awaitDiffPatch as awaitPatch, setupDiffTestSpies } from "./support/test-support";
 
-const HEADER = "diff --git a/auth/redirect.ts b/auth/redirect.ts\nindex 1111111..2222222 100644\n--- a/auth/redirect.ts\n+++ b/auth/redirect.ts\n";
-const HUNK_1 = "@@ -14,3 +14,4 @@ after(req)\n export function after(req) {\n-  return \"/home\"\n+  const next = req.query.next\n+  return inside(next) ? next : \"/\"\n }\n";
 const HUNK_2 = "@@ -30,2 +31,2 @@ inside(path)\n export function inside(path) {\n-  return path.startsWith(\"/\")\n+  return path.startsWith(\"/\") && !path.startsWith(\"//\")\n }\n";
 const WORKTREE_FILE: FileDiff = { path: "auth/redirect.ts", status: "modified", additions: 3, deletions: 2, patch: HEADER + HUNK_1 + HUNK_2, hunk_staging: ["staged", "none"] };
 const STAGED_FILE: FileDiff = { path: "auth/redirect.ts", status: "modified", additions: 2, deletions: 1, patch: HEADER + HUNK_1, hunk_staging: ["staged"] };
 const STAGED_TWO_HUNKS: FileDiff = { path: "auth/redirect.ts", status: "modified", additions: 3, deletions: 2, patch: HEADER + HUNK_1 + HUNK_2, hunk_staging: ["staged", "staged"] };
-const DISK = `${"// filler\n".repeat(13)}export function after(req) {\n  const next = req.query.next\n  return inside(next) ? next : "/"\n}\n`;
-
-const READY = { timeout: 3000 } as const;
-const awaitPatch = () => screen.findByRole("group", { name: "Patch" }, READY);
 
 function setup(options: { width?: number; worktreeFiles?: FileDiff[]; stagedFiles?: FileDiff[] } = {}) {
-  const diff = vi.spyOn(api, "diff").mockImplementation(async (_threadId, _signal, scope) =>
-    scope === "staged" ? (options.stagedFiles ?? [STAGED_FILE]) : (options.worktreeFiles ?? [WORKTREE_FILE]),
-  );
-  vi.spyOn(api, "checkpoints").mockResolvedValue([]);
-  vi.spyOn(api, "commits").mockResolvedValue([]);
-  vi.spyOn(api, "jjStatus").mockResolvedValue(null);
-  vi.spyOn(api, "branches").mockResolvedValue([{ name: "fix/login", current: true, remote: false }]);
-  vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
-  vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "auth/redirect.ts", repository_path: "auth/redirect.ts" });
-  const read = vi.spyOn(panelsApi, "readThreadFile").mockResolvedValue({ path: "auth/redirect.ts", content: DISK, revision: "r1", size: DISK.length, binary: false, truncated: false, max_bytes: 1048576, read_only: false });
-  const save = vi.spyOn(panelsApi, "saveThreadFile").mockResolvedValue({ revision: "r2" } as never);
-  const unstage = vi.spyOn(panelsApi, "unstageThreadHunk").mockResolvedValue(undefined);
-  useWorkspace.setState({ threads: { t: { id: "t", project_id: "p", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never } });
-  if (options.width) {
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const width = this.classList.contains("x2-pbody") ? options.width! : 0;
-      return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) };
-    });
-  }
-  return { diff, read, save, unstage };
+  const spies = setupDiffTestSpies({
+    width: options.width,
+    projectId: "p",
+    withUnstage: true,
+    diffImpl: async (_threadId, _signal, scope) =>
+      scope === "staged" ? (options.stagedFiles ?? [STAGED_FILE]) : (options.worktreeFiles ?? [WORKTREE_FILE]),
+  });
+  return { diff: spies.diff, read: spies.read, save: spies.save, unstage: spies.unstage! };
 }
 
 async function openStaged(user: ReturnType<typeof userEvent.setup>, options: Parameters<typeof setup>[0] = {}) {
@@ -191,11 +171,10 @@ it("changes-staged: with Ignore whitespace on, disables Unstage hunk with a tip 
   }
 });
 
-it("changes-staged: an empty Staged scope says Nothing is staged and offers Working tree", async () => {
+it("changes-staged: an empty Staged scope says No staged changes and offers Working tree", async () => {
   const user = userEvent.setup();
   await openStaged(user, { stagedFiles: [] });
-  expect(await screen.findByText("No changes in Staged.")).toBeInTheDocument();
-  expect(screen.getByText("Nothing is staged.")).toBeInTheDocument();
+  expect(await screen.findByText("No staged changes")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show Working tree changes" }));
   await screen.findByRole("button", { name: "Scope: Working tree" });
 });

@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SDK_VERSION } from "../../src/families/pi.mjs";
-import { extraArgs, replayPi } from "./replayPi.mjs";
 import { settle as settleMs } from "../support/harness.mjs";
-import { expectClean, fixture, MODEL, open, ready, run, summary } from "./piHelpers.mjs";
+import { expectClean, open, ready, run, summary } from "./piHelpers.mjs";
 
 test("hello names the family and the requests it implements", async () => {
   const { h } = await ready("simple").then((c) => ({ h: c.h }));

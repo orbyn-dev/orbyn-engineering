@@ -1,0 +1,390 @@
+//! Regression tests for mid-session Streaming Voice stop/disable settling.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use orbyn_contracts::{PluginToggleRequest, VoiceConfig};
+use orbyn_voice::asr::{AsrStream, FakeAsrBackend, VoiceEngine};
+use orbyn_voice::audio::FakeAudioSource;
+use orbyn_voice::vad::EnergyVad;
+use orbyn_voice::{
+    AsrCapabilities, FinalTranscript, PartialTranscript, VoiceEngineKind as PipelineEngineKind,
+    VoiceResult,
+};
+
+use super::{TranscriptRouteFn, VoiceStartRequest, VoiceStreamEvent};
+use crate::app::{Core, CoreConfig};
+use crate::testing::TempDir;
+
+struct GatedFinishAsr {
+    entered_tx: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    release_rx: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+struct GatedFinishStream {
+    session_id: String,
+    locale: String,
+    entered_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    release_rx: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+impl AsrStream for GatedFinishStream {
+    fn push_audio(
+        &mut self,
+        _samples: &[f32],
+        _ts_ms: u64,
+    ) -> VoiceResult<Option<PartialTranscript>> {
+        Ok(None)
+    }
+
+    fn finish(&mut self) -> VoiceResult<FinalTranscript> {
+        if let Some(tx) = self.entered_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(rx) = self.release_rx.take() {
+            let _ = rx.recv_timeout(Duration::from_secs(5));
+        }
+        Ok(FinalTranscript {
+            session_id: self.session_id.clone(),
+            text: "stale transcript after disable".into(),
+            duration_ms: 320,
+            engine: PipelineEngineKind::Fake,
+            locale: self.locale.clone(),
+        })
+    }
+
+    fn cancel(&mut self) {}
+}
+
+impl VoiceEngine for GatedFinishAsr {
+    fn kind(&self) -> PipelineEngineKind {
+        PipelineEngineKind::Fake
+    }
+    fn capabilities(&self) -> AsrCapabilities {
+        FakeAsrBackend::with_transcript("").capabilities()
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn start_stream(&self, session_id: &str, locale: &str) -> VoiceResult<Box<dyn AsrStream>> {
+        Ok(Box::new(GatedFinishStream {
+            session_id: session_id.to_owned(),
+            locale: locale.to_owned(),
+            entered_tx: self.entered_tx.lock().unwrap().take(),
+            release_rx: self.release_rx.lock().unwrap().take(),
+        }))
+    }
+}
+
+async fn assert_no_final_broadcast(
+    rx: &mut tokio::sync::broadcast::Receiver<VoiceStreamEvent>,
+    session_id: &str,
+) {
+    while let Ok(Ok(ev)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
+        assert!(
+            !(ev.session_id == session_id && ev.is_final),
+            "stale final event must not be broadcast after stop/disable: {ev:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn stopping_or_disabling_mid_session_suppresses_stale_routing_and_broadcasts() {
+    let dir = TempDir::new();
+    let mut core_cfg = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    core_cfg.engines.lookup_latest = false;
+    let core = Core::open(core_cfg).unwrap();
+    let enabled_cfg = core
+        .set_voice_config(VoiceConfig {
+            enabled: true,
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+
+    // 1. Disabling streaming_voice before Final is processed suppresses routing and broadcast.
+    let (finish_entered_tx, finish_entered_rx) = tokio::sync::oneshot::channel();
+    let (finish_release_tx, finish_release_rx) = std::sync::mpsc::channel();
+    let route_calls = Arc::new(AtomicUsize::new(0));
+    let route_calls_cb = Arc::clone(&route_calls);
+    let route_fn: TranscriptRouteFn = Arc::new(move |_tid, _tx, _win| {
+        route_calls_cb.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(Some("turn-stale".into())) })
+    });
+
+    let mut events_rx = core.voice.subscribe();
+    let started = core
+        .voice
+        .start_with_runtime(
+            &enabled_cfg,
+            VoiceStartRequest {
+                thread_id: Some("thread-1".into()),
+                ..VoiceStartRequest::default()
+            },
+            Box::new(FakeAudioSource::speech_with_silence(160, 320, 320)),
+            Box::new(GatedFinishAsr {
+                entered_tx: Mutex::new(Some(finish_entered_tx)),
+                release_rx: Mutex::new(Some(finish_release_rx)),
+            }),
+            Box::new(EnergyVad::new(0.05, 320)),
+            Some(route_fn),
+        )
+        .expect("start gated voice session");
+
+    tokio::time::timeout(Duration::from_secs(3), finish_entered_rx)
+        .await
+        .expect("timed out waiting for ASR finish")
+        .expect("finish_entered dropped");
+    core.toggle_plugin(
+        "streaming_voice",
+        PluginToggleRequest {
+            enabled: false,
+            config: None,
+        },
+    )
+    .unwrap();
+    let _ = finish_release_tx.send(());
+    assert_no_final_broadcast(&mut events_rx, &started.session_id).await;
+    assert_eq!(route_calls.load(Ordering::SeqCst), 0);
+
+    // 2. Stopping mid-route suppresses the stale is_final broadcast when route() returns.
+    let enabled_cfg = core
+        .set_voice_config(VoiceConfig {
+            enabled: true,
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+    let (route_entered_tx, route_entered_rx) = tokio::sync::oneshot::channel();
+    let (route_release_tx, route_release_rx) = tokio::sync::oneshot::channel();
+    let entered = Arc::new(Mutex::new(Some(route_entered_tx)));
+    let release = Arc::new(Mutex::new(Some(route_release_rx)));
+    let gated_route: TranscriptRouteFn = Arc::new(move |_tid, _tx, _win| {
+        let tx = entered.lock().unwrap().take();
+        let rx = release.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(tx) = tx {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = rx {
+                let _ = rx.await;
+            }
+            Ok(Some("turn-in-flight".into()))
+        })
+    });
+
+    let mut events_rx2 = core.voice.subscribe();
+    let started2 = core
+        .voice
+        .start_with_runtime(
+            &enabled_cfg,
+            VoiceStartRequest {
+                thread_id: Some("thread-2".into()),
+                ..VoiceStartRequest::default()
+            },
+            Box::new(FakeAudioSource::speech_with_silence(160, 320, 320)),
+            Box::new(FakeAsrBackend::with_transcript("in-flight transcript")),
+            Box::new(EnergyVad::new(0.05, 320)),
+            Some(gated_route),
+        )
+        .expect("start gated route session");
+
+    tokio::time::timeout(Duration::from_secs(3), route_entered_rx)
+        .await
+        .expect("timed out waiting for route_fn entry")
+        .expect("route_entered dropped");
+    assert!(core.voice.cancel().stopped);
+    let _ = route_release_tx.send(());
+    assert_no_final_broadcast(&mut events_rx2, &started2.session_id).await;
+}
+
+#[test]
+fn voice_service_tts_speaks_only_when_enabled_and_stops_cleanly() {
+    let dir = TempDir::new();
+    let fake_tts = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
+    let service = super::VoiceService::new_with_tts(&dir.path().join("data"), fake_tts.clone());
+
+    let disabled_cfg = VoiceConfig {
+        enabled: false,
+        tts_replies: true,
+        ..VoiceConfig::default()
+    };
+    service.speak_reply(&disabled_cfg, "should not speak");
+    assert!(fake_tts.spoken_texts().is_empty());
+
+    let tts_off_cfg = VoiceConfig {
+        enabled: true,
+        tts_replies: false,
+        ..VoiceConfig::default()
+    };
+    service.speak_reply(&tts_off_cfg, "still should not speak");
+    assert!(fake_tts.spoken_texts().is_empty());
+
+    let tts_on_cfg = VoiceConfig {
+        enabled: true,
+        tts_replies: true,
+        ..VoiceConfig::default()
+    };
+    service.speak_reply(&tts_on_cfg, "Build passed.");
+    assert_eq!(fake_tts.spoken_texts(), vec!["Build passed."]);
+
+    service.stop_tts();
+    assert_eq!(fake_tts.stop_count(), 1);
+
+    // Runtime mute stops active playback and suppresses upcoming spoken replies until unmuted.
+    assert!(!service.is_tts_muted());
+    service.set_tts_muted(true);
+    assert!(service.is_tts_muted());
+    assert_eq!(fake_tts.stop_count(), 2);
+    service.speak_reply(&tts_on_cfg, "Suppressed while muted.");
+    assert_eq!(fake_tts.spoken_texts(), vec!["Build passed."]);
+
+    service.set_tts_muted(false);
+    assert!(!service.is_tts_muted());
+    service.speak_reply(&tts_on_cfg, "Resumed after unmute.");
+    assert_eq!(
+        fake_tts.spoken_texts(),
+        vec!["Build passed.", "Resumed after unmute."]
+    );
+}
+
+#[tokio::test]
+async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
+    use orbyn_voice::live::{FakeLiveTalkerBackend, LiveTalkerProvider as VoiceLiveProvider};
+
+    let dir = TempDir::new();
+    let fake_tts = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
+    let service = super::VoiceService::new_with_tts(&dir.path().join("data"), fake_tts.clone());
+    let (events_tx, _) = tokio::sync::broadcast::channel(16);
+    let (backend, _handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::GeminiLive);
+    let live = Arc::new(super::LiveTalkerController::new());
+    live.start_with_backend(
+        Box::new(backend),
+        orbyn_voice::live::LiveTalkerConfig::default(),
+        None,
+        None,
+        events_tx,
+        Arc::clone(&service.inner.tts),
+        true,
+    )
+    .await
+    .unwrap();
+
+    let cfg = VoiceConfig {
+        enabled: true,
+        tts_replies: true,
+        ..VoiceConfig::default()
+    };
+    let ev = |msg: &str| super::LiveAnnouncement::RunCompleted {
+        thread_id: "t1".into(),
+        run_id: "r1".into(),
+        summary: msg.into(),
+    };
+
+    // Muted: both LiveTalkerController::announce and direct wrapped TTS (used by LocalHybridBackend) stay silent.
+    service.set_tts_muted(true);
+    live.announce(
+        ev("Silent while muted"),
+        Some(&cfg),
+        &service.inner.tts,
+        &service.inner.tts_muted,
+        &service.inner.tts_generation,
+    );
+    service.inner.tts.speak("LocalHybrid muted", None).unwrap();
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+    assert!(fake_tts.spoken_texts().is_empty());
+
+    // Unmuted: announcements and wrapped TTS speak normally.
+    service.set_tts_muted(false);
+    live.announce(
+        ev("Spoken after unmute"),
+        Some(&cfg),
+        &service.inner.tts,
+        &service.inner.tts_muted,
+        &service.inner.tts_generation,
+    );
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fake_tts.spoken_texts().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("expected live announcement TTS after unmute");
+    assert!(
+        fake_tts
+            .spoken_texts()
+            .iter()
+            .any(|t| t.contains("Spoken after unmute"))
+    );
+    let _ = live.stop(&service.inner.tts).await;
+}
+
+#[test]
+fn preview_voice_honors_mute_and_manual_stop_propagates() {
+    let dir = TempDir::new();
+    let fake_tts = Arc::new(orbyn_voice::tts::FakeTtsEngine::new());
+    let service = super::VoiceService::new_with_tts(&dir.path().join("data"), fake_tts.clone());
+    let cfg = VoiceConfig {
+        enabled: true,
+        ..VoiceConfig::default()
+    };
+    service.set_tts_muted(true);
+    let m = service.preview_voice(&cfg, orbyn_contracts::VoicePreviewRequest::default());
+    assert!(!m.ok && !m.spoken && !m.played && fake_tts.spoken_texts().is_empty());
+    service.set_tts_muted(false);
+    let ok = service.preview_voice(&cfg, orbyn_contracts::VoicePreviewRequest::default());
+    assert!(ok.ok && ok.spoken && ok.played && fake_tts.spoken_texts().len() == 1);
+    assert!(super::driver::to_pipeline_config(&cfg, None, None, true, dir.path()).manual_stop);
+}
+
+#[test]
+fn spoken_chief_tracker_enforces_bounds_and_chief_announcement_formats_cleanly() {
+    use orbyn_contracts::ChiefMessageKind;
+
+    use super::types::{
+        LiveAnnouncement, MAX_SPOKEN_IDS_PER_RUN, MAX_SPOKEN_TRACKED_RUNS, SpokenChiefTracker,
+    };
+
+    let mut tracker = SpokenChiefTracker::default();
+    for idx in 0..MAX_SPOKEN_IDS_PER_RUN {
+        assert!(tracker.record("run-1", &format!("chief-msg-run-1-{idx}")));
+    }
+    assert!(!tracker.record("run-1", "chief-msg-run-1-0"));
+    assert!(!tracker.record("run-1", "chief-msg-run-1-overflow"));
+    assert!(tracker.contains("run-1", "chief-msg-run-1-0"));
+    tracker.clear_run("run-1");
+    assert!(!tracker.contains("run-1", "chief-msg-run-1-0"));
+
+    for idx in 0..(MAX_SPOKEN_TRACKED_RUNS + 5) {
+        assert!(tracker.record(&format!("r-{idx:04}"), "chief-msg-1"));
+    }
+    assert!(!tracker.contains("r-0000", "chief-msg-1"));
+    assert!(!tracker.contains("r-0004", "chief-msg-1"));
+    assert!(tracker.contains("r-0005", "chief-msg-1"));
+    assert!(tracker.contains(
+        &format!("r-{:04}", MAX_SPOKEN_TRACKED_RUNS + 4),
+        "chief-msg-1"
+    ));
+
+    let formatted = LiveAnnouncement::ChiefMessage {
+        thread_id: "t1".into(),
+        run_id: "r1".into(),
+        message_id: "chief-msg-r1-1".into(),
+        kind: ChiefMessageKind::Update,
+        summary: "  Build\n\tpassed  cleanly.  ".into(),
+    }
+    .format_spoken();
+    assert_eq!(formatted, "Build passed cleanly.");
+    assert_eq!(
+        LiveAnnouncement::ChiefMessage {
+            thread_id: "t1".into(),
+            run_id: "r1".into(),
+            message_id: "chief-msg-r1-2".into(),
+            kind: ChiefMessageKind::Question,
+            summary: "   ".into(),
+        }
+        .format_spoken(),
+        "Chief has a question for you."
+    );
+}

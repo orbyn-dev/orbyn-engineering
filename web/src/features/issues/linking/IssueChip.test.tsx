@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createIssuesMock, issueFixtures } from "../../../../mock/issues";
@@ -6,7 +6,7 @@ import type { Thread } from "../../../api/types";
 import { IssueChip } from "./IssueChip";
 import { IssueMark } from "../list/IssueMark";
 import { setIssuesApi } from "../api";
-import { resetIssueLinks } from "../model/links";
+import { resetIssueLinks, useCachedThreadIssues, useThreadIssues } from "../model/links";
 import type { IssueRef } from "../contract";
 
 const thread = { id: "thread-1", project_id: "p1" } as Thread;
@@ -59,7 +59,7 @@ it("reads Issues 3 with several, in the order they were linked, across trackers,
 });
 
 it("unlinks from this thread with one write and leaves the issue alone", async () => {
-  const mock = createIssuesMock({ links: { "thread-1": [refOf("412"), refOf("ORB-87")] } });
+  const mock = createIssuesMock({ links: { "thread-1": [refOf("ORB-87"), refOf("412")] } });
   setIssuesApi(mock);
   const user = userEvent.setup();
   render(<IssueChip thread={thread} />);
@@ -67,6 +67,7 @@ it("unlinks from this thread with one write and leaves the issue alone", async (
   await user.click(await screen.findByRole("button", { name: "Unlink #412" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Unlink #412" })).toBeNull());
   expect(mock.writes).toEqual(["unlink:thread-1:412"]);
+  expect(screen.getByRole("button", { name: /^ORB-87 / })).toHaveFocus();
 });
 
 it("links an issue found by number, words or link, and links nothing until Link is pressed", async () => {
@@ -84,6 +85,7 @@ it("links an issue found by number, words or link, and links nothing until Link 
   await user.click(screen.getByRole("button", { name: "Link" }));
   await waitFor(() => expect(mock.writes).toEqual(["link:thread-1:409"]));
   expect(await screen.findByRole("button", { name: "Issues" })).toHaveTextContent("Issues 2");
+  expect(await screen.findByRole("button", { name: /^#412 / })).toHaveFocus();
 });
 
 it("says a number the tracker does not have, names the repository and tracker, and links nothing", async () => {
@@ -107,4 +109,84 @@ it("marks a row with the open ring or the closed tick, names the key in the acce
   const many = screen.getByRole("img", { name: "3 issues: #412, ORB-87, #409" });
   expect(many).toHaveTextContent("3");
   expect(screen.getAllByRole("img")).toHaveLength(3);
+});
+
+it.each([false, true])("keeps both issues unlinked when the first refresh arrives last (second fails %s)", async (fails) => {
+  const mock = createIssuesMock({ links: { "thread-1": [refOf("412"), refOf("ORB-87")] } });
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssueChip thread={thread} />);
+  await user.click(await screen.findByRole("button", { name: "Issues" }));
+  let finish!: () => void;
+  const slow = new Promise<void>((resolve) => { finish = resolve; });
+  const refresh = vi.spyOn(mock, "links").mockImplementationOnce(async () => {
+    await slow;
+    return { "thread-1": [refOf("ORB-87")] };
+  });
+
+  if (fails) refresh.mockRejectedValueOnce(new Error("Offline"));
+  await user.click(await screen.findByRole("button", { name: "Unlink #412" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  await user.click(screen.getByRole("button", { name: "Unlink ORB-87" }));
+  await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Issues" })).toBeNull());
+  await act(async () => { finish(); });
+  expect(mock.writes).toEqual(["unlink:thread-1:412", "unlink:thread-1:ORB-87"]);
+  expect(screen.queryByRole("button", { name: "Issues" })).toBeNull();
+});
+
+it("keeps the list closed when another view links an issue after the last unlink", async () => {
+  const mock = createIssuesMock({ links: { "thread-1": [refOf("412")] } });
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssueChip thread={thread} />);
+  const other = renderHook(() => useThreadIssues(thread.id));
+  await user.click(await screen.findByRole("button", { name: "Issues" }));
+  await user.click(await screen.findByRole("button", { name: "Unlink #412" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Issues" })).toBeNull());
+  await act(async () => {
+    await mock.link(thread.id, refOf("409"));
+    await other.result.current.reload();
+  });
+  expect(screen.getByRole("button", { name: "Issues" })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("dialog", { name: "Issues" })).toBeNull();
+});
+
+it("returns focus to the thread menu and retries only the read after a confirmed final unlink", async () => {
+  const mock = createIssuesMock({ links: { "thread-1": [refOf("412")] } });
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<header><IssueChip thread={thread} /><button data-details-toggle>Thread menu</button></header>);
+  const cached = renderHook(() => useCachedThreadIssues(thread.id));
+  await user.click(await screen.findByRole("button", { name: "Issues" }));
+  const reads = vi.spyOn(mock, "links").mockRejectedValueOnce(new Error("Offline"));
+  const unlink = await screen.findByRole("button", { name: "Unlink #412" });
+  unlink.focus();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(cached.result.current.failed).toBe(true));
+  expect(screen.queryByRole("button", { name: "Issues" })).toBeNull();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Thread menu" })).toHaveFocus());
+  await act(async () => { await cached.result.current.retry(); });
+  expect(cached.result.current.failed).toBe(false);
+  expect(cached.result.current.items).toEqual([]);
+  expect(reads).toHaveBeenCalledTimes(2);
+  expect(mock.writes).toEqual(["unlink:thread-1:412"]);
+});
+
+it("surfaces search errors in LinkForm instead of claiming the issue does not exist", async () => {
+  const { ApiFailure } = await import("../../../api/client");
+  const mock = createIssuesMock({ links: { "thread-1": [refOf("412")] } });
+  vi.spyOn(mock, "find").mockRejectedValue(new ApiFailure("unavailable", "Tracker search unavailable", 503));
+  setIssuesApi(mock);
+  const user = userEvent.setup();
+  render(<IssueChip thread={thread} />);
+
+  await user.click(await screen.findByRole("button", { name: "Issues" }));
+  await user.click(await screen.findByRole("button", { name: "Link an issue…" }));
+  await user.type(screen.getByRole("combobox", { name: "Issue number or link" }), "409");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Tracker search unavailable");
+  await user.click(screen.getByRole("button", { name: "Link" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Tracker search unavailable");
+  expect(screen.getByRole("alert")).not.toHaveTextContent(/No issue/i);
 });

@@ -91,10 +91,6 @@
   font-weight: 400;
   line-height: 1.4;
 }
-.org-field small code {
-  font-size: 10.5px;
-  overflow-wrap: anywhere;
-}
 .org-field input,
 .org-field select {
   width: 100%;

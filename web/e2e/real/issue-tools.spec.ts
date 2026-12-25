@@ -106,7 +106,7 @@ function answered<T>(text: string): T {
 const ghCalls = (...args: string[]) => service.ghCalls().filter((call) => call.join(" ") === args.join(" "));
 
 /** The stand-in's own store, which holds the REST body a create was given and the state a PATCH stored. */
-const forge = () => readForgeState(join(dirname(service.dataDir), "gh-state.json")) as unknown as ForgeState;
+const forge = () => readForgeState<ForgeState>(join(dirname(service.dataDir), "gh-state.json"));
 
 test("the read tools list and read the tracker's issues, and an unknown key is the tracker's own refusal", async () => {
   const thread = await newThread("Issue reads");

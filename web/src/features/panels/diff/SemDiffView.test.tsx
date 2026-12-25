@@ -9,7 +9,7 @@ import {
   deferredResponse,
   type FakeDiffServer,
 } from "./support/fakeDiffServer";
-import { SemDiffView, buildSemDiffParams } from "./SemDiffView";
+import { SemDiffView, buildSemDiffParams } from "../../../product/diff";
 
 const SAMPLE_DIFF: SemDiffResponse = {
   available: true,
@@ -165,6 +165,8 @@ describe("SemDiffView", () => {
       }),
     );
     expect(await screen.findByText("Affected callers (2)")).toBeInTheDocument();
+    expect(screen.getByText("Jump to caller")).toBeInTheDocument();
+    expect(screen.queryByText("Click to jump")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: /web\/src\/login\/LoginForm\.tsx:42/ }));
     expect(jumps).toContainEqual(["web/src/login/LoginForm.tsx", 42]);
@@ -271,6 +273,8 @@ describe("SemDiffView", () => {
     await user.click(firstCallersBtn);
     await user.click(firstCallersBtn);
     expect(await screen.findByText("Affected callers (2)")).toBeInTheDocument();
+    expect(screen.getByText("Jump to caller")).toBeInTheDocument();
+    expect(screen.queryByText("Click to jump")).toBeNull();
     expect(entityCalls).toBe(2);
   });
 });

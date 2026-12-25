@@ -95,6 +95,12 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.error-title {
+  margin: 0;
+  font-size: var(--text-title);
+  font-weight: 600;
+  line-height: 1.3;
+}
 .error-text details {
   color: var(--color-muted);
 }
@@ -210,6 +216,24 @@
 /* A portal menu can follow the body. Only a footer takes over its bottom padding. */
 .dialog-body:not(:has(~ .dialog-foot)) {
   padding-bottom: 20px;
+}
+/* Dialog textareas keep their field chrome and focus ring even when a dialog mounts inside .composer. */
+.dialog .dialog-body textarea.dialog-field {
+  display: block;
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-10);
+  background: var(--color-background);
+  color: var(--color-text);
+  font-size: var(--text-small);
+  line-height: 1.4;
+  resize: vertical;
+}
+.dialog .dialog-body textarea.dialog-field:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
 }
 .dialog-foot {
   display: flex;

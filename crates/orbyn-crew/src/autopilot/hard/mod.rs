@@ -146,3 +146,51 @@ pub fn refuse_in_with(
     }
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene(allowed_hosts: &[String]) -> Scene<'_> {
+        Scene {
+            worktree: Path::new("/work/tree"),
+            protected: &[],
+            allowed_hosts,
+            data_dir: None,
+            branch: Some("feature"),
+            default_branch: Some("main"),
+        }
+    }
+
+    #[test]
+    fn n3_handles_bracketed_and_bare_ipv6_network_targets() {
+        let allowed = vec!["2001:db8::1".to_owned()];
+        let sc = scene(&allowed);
+
+        // Loopback IPv6 targets (bracketed with/without port, and bare) are allowed.
+        for ok in [
+            "[::1]:8080",
+            "[::1]:8080/health?v=1",
+            "[::1]",
+            "::1",
+            "[2001:db8::1]:443/api",
+            "2001:db8::1/api",
+        ] {
+            let ctx = context(ActionKind::Network, ok, &[], &sc);
+            assert!(!n3(&ctx), "expected allowed IPv6 target: {ok}");
+        }
+
+        // Unlisted IPv6 targets (including leading `::` forms) and malformed brackets are refused.
+        for bad in [
+            "::ffff:198.51.100.1",
+            "2001:db8::2",
+            "[2001:db8::2]:443",
+            "[::1",
+            "[localhost]:80",
+            "[::1]evil",
+        ] {
+            let ctx = context(ActionKind::Network, bad, &[], &sc);
+            assert!(n3(&ctx), "expected refused target: {bad}");
+        }
+    }
+}

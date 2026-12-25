@@ -1,5 +1,6 @@
-import { ComposerVoiceTray } from "../../voice";
+import { ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -21,11 +22,14 @@ import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useHostLine } from "../../enginehost";
-import { useCompacting } from "../ThreadStates";
+import { useCompacting } from "../useCompacting";
 import { api } from "../api";
 import { useComposerCrew } from "../crew/useComposerCrew";
 import { useCrewGoalEntry } from "../crew/useCrewGoalEntry";
+import { HarnessStatusStrip } from "../harness/HarnessStatusStrip";
+import { useHarnessChatStatus } from "../harness/harnessStatus";
 import { ComposerBar } from "./ComposerBar";
+import { appendRoutinePrompt } from "./menu/composerQuickActions";
 import { ComposerContext } from "./ComposerContext";
 import { ComposerField } from "./ComposerField";
 import {
@@ -38,11 +42,14 @@ import { NO_CHIPS, NO_STASHES, STYLED_CHARS, sizeComposerField } from "./compose
 import { useEngineGate } from "./engine/useEngineGate";
 import { SuggestionPopover } from "./input/MentionMenu";
 import { openFenceAt } from "./input/composerCodeBlock";
-import { promptHistory, type RecallPosition } from "./input/composerInput";
+import { LARGE_PASTE_BYTES, promptHistory, type RecallPosition } from "./input/composerInput";
 import { handleComposerKey } from "./input/composerKeys";
 import { composerMarkup } from "./input/composerMarkup";
 import { handleComposerPaste } from "./input/composerPaste";
 import { useComposerDrop } from "./input/useComposerDrop";
+import { detectApiKeys, PasteKeyReview, usePasteKeyGuard } from "./pasteGuard";
+import { ComposerSecretBanner } from "./secretGuard/ComposerSecretBanner";
+import { scanComposerSecrets, vaultComposerSecrets } from "./secretGuard/composerSecretScan";
 import { ComposerBannersStack } from "./view/ComposerBannersStack";
 import { ComposerBoxShelf } from "./view/ComposerBoxShelf";
 import { useComposerControls } from "./view/useComposerControls";
@@ -95,6 +102,12 @@ export function Composer({
   const [caret, setCaret] = useState(0);
   const [recall, setRecall] = useState<RecallPosition | null>(null);
   const [limitsOpen, setLimitsOpen] = useState(false);
+  const [editingQueue, setEditingQueue] = useState(false);
+  const editingQueueRef = useRef(false);
+  const reorderingQueueRef = useRef(false);
+  const [steeringQueue, setSteeringQueue] = useState(false);
+  const steeringQueueRef = useRef(false);
+  const steerTokenRef = useRef(0);
   const shiftPaste = useRef(false);
   const caretAfterEdit = useRef<number | null>(null);
   /** Where a kept selection ends after an edit; null collapses it to the caret. */
@@ -103,7 +116,7 @@ export function Composer({
 
   const session = keepSession ? JSON.stringify([thread.project_id, thread.id]) : undefined;
   const { attachments, setAttachments, filePicker, uploading, startUpload, upload, cancel } = useAttachments(thread, setError, session);
-  const { flow: snapshot, removeText: removeSnapshotText } = useComposerSnapshot(thread, setAttachments, setError);
+  const { flow: snapshot, removeText: removeSnapshotText } = useComposerSnapshot(thread, setAttachments, setError, field);
   const { transcripts, take, boxProps, layer } = useComposerDrop(thread, upload, (mentioned) => {
     setDraft(thread.id, `${draft.trimEnd()}${draft.trim() ? " " : ""}@${mentioned} `);
     field.current?.focus();
@@ -122,12 +135,95 @@ export function Composer({
   const overBy = charactersOver(outbound);
   const styled = useMemo(() => (draft && draft.length <= STYLED_CHARS ? composerMarkup(draft) : null), [draft]);
   const fence = openFenceAt(draft, caret);
+  const secretFindings = useMemo(() => scanComposerSecrets(draft), [draft]);
+  const [dismissedByThread, setDismissedByThread] = useState<Map<string, ReadonlySet<string>>>(() => new Map());
+  const activeDismissedIds = dismissedByThread.get(thread.id) ?? null;
+  const visibleSecretFindings = useMemo(
+    () =>
+      activeDismissedIds
+        ? secretFindings.filter((item) => !activeDismissedIds.has(item.id))
+        : secretFindings,
+    [activeDismissedIds, secretFindings],
+  );
+  useEffect(() => {
+    setDismissedByThread((prev) => {
+      const currentSet = prev.get(thread.id);
+      if (!currentSet || currentSet.size === 0) return prev;
+      const presentIds = new Set(secretFindings.map((item) => item.id));
+      let changed = false;
+      const retained = new Set<string>();
+      for (const id of currentSet) {
+        if (presentIds.has(id)) retained.add(id);
+        else changed = true;
+      }
+      if (!changed) return prev;
+      const next = new Map(prev);
+      if (retained.size === 0) next.delete(thread.id);
+      else next.set(thread.id, retained);
+      return next;
+    });
+  }, [secretFindings, thread.id]);
+  const vaultAllSecrets = useCallback(() => {
+    const current = useUi.getState().drafts[thread.id] ?? "";
+    const currentFindings = scanComposerSecrets(current);
+    const toVault = activeDismissedIds
+      ? currentFindings.filter((item) => !activeDismissedIds.has(item.id))
+      : currentFindings;
+    if (toVault.length === 0) return;
+    setDraft(thread.id, vaultComposerSecrets(current, toVault));
+    field.current?.focus();
+  }, [activeDismissedIds, field, setDraft, thread.id]);
+  const dismissSecretBanner = useCallback(() => {
+    setDismissedByThread((prev) => {
+      const next = new Map(prev);
+      const merged = new Set(prev.get(thread.id));
+      for (const item of visibleSecretFindings) merged.add(item.id);
+      next.set(thread.id, merged);
+      return next;
+    });
+    field.current?.focus();
+  }, [field, thread.id, visibleSecretFindings]);
+  const pasteGuard = usePasteKeyGuard({
+    scopeKey: thread.id,
+    fieldRef: field,
+    onCommit: ({ text, selectionStart, selectionEnd, asAttachment }) => {
+      if (asAttachment && text.length >= LARGE_PASTE_BYTES) {
+        upload([new File([text], "pasted-text.txt", { type: "text/plain" })]);
+        return;
+      }
+      if (!text) return;
+      const reviewedSpans = detectApiKeys(text);
+      const keptFindings =
+        reviewedSpans.length > 0
+          ? scanComposerSecrets(text).filter((finding) =>
+              reviewedSpans.some((span) => finding.start < span.end && finding.end > span.start),
+            )
+          : [];
+      if (keptFindings.length > 0) {
+        setDismissedByThread((prev) => {
+          const next = new Map(prev);
+          const merged = new Set(prev.get(thread.id));
+          for (const item of keptFindings) merged.add(item.id);
+          next.set(thread.id, merged);
+          return next;
+        });
+      }
+      const current = useUi.getState().drafts[thread.id] ?? "";
+      const start = Math.max(0, Math.min(selectionStart, current.length));
+      const end = Math.max(start, Math.min(selectionEnd, current.length));
+      setDraft(thread.id, `${current.slice(0, start)}${text}${current.slice(end)}`);
+      caretAfterEdit.current = start + text.length;
+    },
+  });
+
   // The draft is kept while the Orbyn service does not answer, and sending waits for it.
   const serviceDown = useConnectionKind() !== null;
   const compacting = useCompacting(thread);
-  const ready = outbound !== "" && !sending && !uploading && !transcripts.reading && overBy === 0 && !serviceDown && !compacting;
+  const ready = outbound !== "" && !sending && !uploading && !transcripts.reading && overBy === 0 && !serviceDown && !compacting && !pasteGuard.hasPending;
   const hostLine = useHostLine(thread.engine, engine?.name ?? thread.engine, engine?.instance_of);
-  const canSend = ready && !gate.noticeOpen && !gate.refused && !hostLine.sendBlocked;
+  const harness = useHarnessChatStatus(thread, engine, error);
+  const harnessDisabled = harness?.status.disabled === true;
+  const canSend = ready && !gate.noticeOpen && !gate.refused && !hostLine.sendBlocked && !harnessDisabled;
   const queue = useAsync(`queue:${thread.id}`, (signal) => api.queue(thread.id, signal));
   const reloadQueue = queue.reload;
   const runId = thread.active_run?.id ?? null;
@@ -142,11 +238,11 @@ export function Composer({
     thread, draft, teamReady: crew.teamReady, bots: crew.mentionBots, sending, setSending, beforeSend, onSendFailed, setError,
     waiting: busy || pendingHere.length > 0 || compacting,
     hasContext: Boolean(chips.length || attachments.length || transcripts.ids.length || uploading || transcripts.reading),
-    offline: Boolean(serviceDown || hostLine.sendBlocked || gate.noticeOpen || gate.refused),
+    offline: Boolean(serviceDown || hostLine.sendBlocked || gate.noticeOpen || gate.refused || harnessDisabled),
   });
 
   const { runLocal, send } = useComposerSend({
-    thread, engine, side, draft, chips, busy, canSteer, ready, canSend, hostSendBlocked: hostLine.sendBlocked,
+    thread, engine, side, draft, chips, busy, canSteer, ready, canSend, serviceDown, compacting, hostSendBlocked: hostLine.sendBlocked || harnessDisabled,
     pendingHere, attachments, setAttachments, transcripts, routeChannelPost: crew.routeChannelPost, gate,
     openGoal: goal.open, beforeSend, onSendFailed, reloadQueue, setSending, setError, setRecall, setLimitsOpen,
   });
@@ -208,7 +304,19 @@ export function Composer({
     });
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) =>
-    handleComposerPaste(event, { thread, shiftPaste, addChips, upload, setError });
+    handleComposerPaste(event, {
+      thread,
+      shiftPaste,
+      addChips,
+      upload,
+      setError,
+      onTextPaste: (text, { asAttachment }) =>
+        pasteGuard.inspectPaste(text, {
+          selectionStart: event.currentTarget.selectionStart ?? draft.length,
+          selectionEnd: event.currentTarget.selectionEnd ?? draft.length,
+          asAttachment,
+        }),
+    });
 
   const droppedHere = useDraftStore((state) => state.dropped[thread.id]);
   useEffect(() => {
@@ -226,18 +334,64 @@ export function Composer({
     setDraft,
   });
 
+  useEffect(() => {
+    editingQueueRef.current = false;
+    setEditingQueue(false);
+    reorderingQueueRef.current = false;
+    steeringQueueRef.current = false;
+    steerTokenRef.current += 1;
+    setSteeringQueue(false);
+  }, [thread.id]);
+
+  const setEditing = useCallback((active: boolean) => {
+    editingQueueRef.current = active;
+    setEditingQueue(active);
+  }, []);
+
+  const setReordering = useCallback((active: boolean) => {
+    reorderingQueueRef.current = active;
+  }, []);
+
+  const isEditingQueue = useCallback(() => editingQueueRef.current, []);
+  const isReorderingQueue = useCallback(() => reorderingQueueRef.current, []);
+  const isSteeringQueue = useCallback(() => steeringQueueRef.current, []);
+
+  const acquireSteerQueue = useCallback((): (() => void) | null => {
+    if (editingQueueRef.current || steeringQueueRef.current || reorderingQueueRef.current) return null;
+    steeringQueueRef.current = true;
+    const token = ++steerTokenRef.current;
+    setSteeringQueue(true);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (steerTokenRef.current === token) {
+        steeringQueueRef.current = false;
+        setSteeringQueue(false);
+      }
+    };
+  }, []);
+
   const controls = useComposerControls({
     side,
     thread,
     engine,
     busy,
+    serviceDown,
     canSteer,
     canSend,
     gateRefused: gate.refused,
+    editingQueue,
+    steeringQueue,
+    isEditingQueue,
+    isReorderingQueue,
+    isSteeringQueue,
+    acquireSteerQueue,
     field,
     queued: queue.data,
     stash,
     send,
+    stop,
     reloadQueue,
     setError,
   });
@@ -254,6 +408,16 @@ export function Composer({
     }),
     [thread.id, thread.project_id, busy, serviceDown, snapshot.button, crew.modeToggle, crew.crewActions],
   );
+
+  const insertDictatedTranscript = useCallback((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const current = useUi.getState().drafts[thread.id] ?? "";
+    const next = current.trim() ? `${current.trimEnd()} ${trimmed}` : trimmed;
+    setDraft(thread.id, next);
+    caretAfterEdit.current = next.length;
+    field.current?.focus();
+  }, [field, setDraft, thread.id]);
 
   return (
     <>
@@ -274,21 +438,45 @@ export function Composer({
             runId={runId}
             stoppedRun={stoppedRun}
             queued={queue.data ?? []}
-            draft={draft}
+            side={side}
             stashes={stashes}
             stashOpen={stashOpen}
             limitsOpen={limitsOpen}
             hostLine={hostLine.line}
             gateCards={gate.cards(() => void send("default", true), () => send("default", true, true))}
+            harnessBanner={harness ? <HarnessStatusStrip status={harness.status} loading={harness.loading} /> : null}
             crewSetupBanner={crew.setupBanner}
-            crewReplyBanner={crew.replyBanner}
+            pasteReview={pasteGuard.hasPending ? <PasteKeyReview guard={pasteGuard} /> : null}
+            secretBanner={
+              !pasteGuard.hasPending && visibleSecretFindings.length > 0 ? (
+                <ComposerSecretBanner
+                  findings={visibleSecretFindings}
+                  onVaultAll={vaultAllSecrets}
+                  onDismiss={dismissSecretBanner}
+                />
+              ) : null
+            }
             onReloadQueue={reloadQueue}
-            onEditQueued={(nextDraft) => setDraft(thread.id, nextDraft)}
+            onQueueSaved={(saved) => {
+              const current = queue.data;
+              if (current?.some((item) => item.id === saved.id)) {
+                queue.setData(current.map((item) => item.id === saved.id ? { ...item, prompt: saved.prompt } : item));
+              }
+            }}
+            onQueueReordered={(items) => queue.setData(items)}
+            onQueueClose={() => field.current?.focus()}
+            steeringQueue={steeringQueue}
+            isSteeringQueue={isSteeringQueue}
+            acquireSteerQueue={acquireSteerQueue}
+            onEditingQueueChange={setEditing}
+            onReorderingQueueChange={setReordering}
             onCloseLimits={() => setLimitsOpen(false)}
             onRestoreStash={restoreStash}
             onDeleteStash={dropStash}
             onCloseStash={() => setStashOpen(false)}
           />
+          <LiveVoiceCallOverlay threadId={thread.id} projectId={thread.project_id} />
+          <LiveVoiceHeader threadId={thread.id} />
           <div className="composer-box" {...boxProps}>
             <SuggestionPopover
               listboxId={suggestions.suggestId}
@@ -308,7 +496,12 @@ export function Composer({
               snapshotCapturing={snapshot.capturing}
               attachments={attachments}
               overBy={overBy}
-              voiceShelf={<ComposerVoiceTray threadId={thread.id} />}
+              voiceShelf={
+                <>
+                  <ComposerDictationBar threadId={thread.id} onInsertTranscript={insertDictatedTranscript} />
+                  <ComposerVoiceTray threadId={thread.id} setupOnly />
+                </>
+              }
               onSetDraft={setDraft}
               onCancelSnapshot={snapshot.cancel}
               setAttachments={setAttachments}
@@ -344,6 +537,7 @@ export function Composer({
                   onPaste={onPaste}
                 />
               }
+              fieldRef={field}
               filePicker={filePicker}
               thread={thread}
               engine={engine}
@@ -359,6 +553,8 @@ export function Composer({
               stopping={stopping}
               sending={sending}
               canSend={canSend}
+              hasPendingAttachments={attachments.length > 0 || chips.length > 0 || uploading || transcripts.reading || transcripts.ids.length > 0}
+              pasteReviewBlocked={pasteGuard.hasPending}
               serviceDown={serviceDown}
               effortShown={controls.effortShown}
               effortLevel={controls.effortLevel}
@@ -368,6 +564,11 @@ export function Composer({
               setStashOpen={setStashOpen}
               pickModel={controls.pickModel}
               stop={stop}
+              onInsertTranscript={insertDictatedTranscript}
+              onCreateRoutine={() => {
+                setDraft(thread.id, appendRoutinePrompt(useUi.getState().drafts[thread.id] ?? ""));
+                field.current?.focus();
+              }}
               optionalActions={
                 <ComposerActionContributions
                   props={actionProps}

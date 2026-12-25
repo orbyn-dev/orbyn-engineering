@@ -155,7 +155,7 @@ still missing; rows still marked open or partial keep a claim the code did not s
 | K36 | partial | Agent history import: scans Claude, Codex, Pi with limits | Pi history is scanned (`crates/orbyn-core/src/agents/history/history_import.rs:1`, `:43`) and Pi is an engine (`crates/orbyn-core/src/agents/engines/catalog/known.rs:231`, `engine-host/src/families/pi.mjs`); a real Claude or Codex resume of an imported session was not observed |
 | K38 | partial | GitHub star prompt: occasional prompt | one real restart in a packaged app (the page origin is the bundled one, not per launch, so storage is shared by design) and packaged Windows/macOS walkthrough |
 | K48 | partial | Reserved keys: mod+w never closes the desktop window; browsers need alt+w style rebind | the packaged desktop window was not observed with mod+w |
-| K49 | built | Snap Shot settings: shortcut (including both Shift keys), sound choice, flash, animations, include accessibility data, setup dialog | `desktop/src-tauri/src/snapshot/settings.rs` keeps the shortcut, sound, flash, animations and accessibility switches (`ShortcutKind`, `Chord`, `Sound`), the both-Shift rule is `desktop/src-tauri/src/snapshot/modifier_gesture.rs`, and the surface is `web/src/features/snapshot/SnapshotSettingsSection.tsx` with `SnapshotSetupDialog.tsx` |
+| K49 | built | Snap Shot settings: shortcut (including both Shift keys), sound choice, flash, animations, include accessibility data, setup dialog | `desktop/src-tauri/src/snapshot/settings.rs` keeps the shortcut, sound, flash, animations and accessibility switches (`ShortcutKind`, `Chord`, `Sound`), and the surface is `web/src/features/snapshot/SnapshotSettingsSection.tsx` with `SnapshotSetupDialog.tsx` |
 
 ### L. Remote access, pairing and auth (1)
 

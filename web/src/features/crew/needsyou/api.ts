@@ -62,6 +62,9 @@ export interface SharedWaiting {
   couldNotStart: { items: NeedsYouItem[] };
   /** Open bounded repair proposals for watched features (`repair_proposal`). */
   repairs: { items: NeedsYouItem[] };
+  /** Summary-only fallback buckets carried inside `/api/crew/needs-you` when held/background detail calls are deferred. */
+  commandApproval?: { items: NeedsYouItem[] };
+  backgroundReview?: { items: NeedsYouItem[] };
 }
 
 async function watchNames(items: NeedsYouItem[], signal?: AbortSignal): Promise<Record<string, string>> {
@@ -135,7 +138,7 @@ export const needsApi = {
    * board is read for it. A service without the read answers 404 and an older one never sends a kind: either way the rows are not
    * drawn, which is not an error.
    */
-  async sharedWaiting(signal?: AbortSignal): Promise<SharedWaiting> {
+  async sharedWaiting(signal?: AbortSignal, options?: { watchNames?: boolean }): Promise<SharedWaiting> {
     let all: NeedsYouItem[];
     try {
       all = (await fetchNeedsYouList(signal, { maxAgeMs: 0 })).items;
@@ -153,22 +156,35 @@ export const needsApi = {
     const questionRows = all.filter((one) => one.kind === "task_needs_person");
     const couldNotStartRows = all.filter((one) => one.kind === "could_not_start");
     const repairRows = all.filter((one) => one.kind === "repair_proposal");
+    const commandApproval = all.filter((one) => one.kind === "command_approval");
+    const backgroundReview = all.filter((one) => one.kind === "background_review");
     // A watch's name is enrichment: when the crew list cannot be read the row keeps its id (as `watchItems` does for an unknown crew),
     // and the stopped-task rows still draw. An abort still stops the read.
-    const names = await watchNames(watchItems, signal).catch((failure: unknown) => {
-      if (signal?.aborted) throw failure;
-      return {} as Record<string, string>;
-    });
-    return { watch: { items: watchItems, names }, stopped: { items: stoppedItems }, twice: { items: twiceItems }, stops: { items: tripwireStops }, gate: { items: gateItems }, review: { items: reviewItems }, questions: { items: questionRows }, manual: { items: manualRows }, couldNotStart: { items: couldNotStartRows }, repairs: { items: repairRows } };
+    const names = options?.watchNames === false
+      ? {}
+      : await watchNames(watchItems, signal).catch((failure: unknown) => {
+          if (signal?.aborted) throw failure;
+          return {} as Record<string, string>;
+        });
+    return { watch: { items: watchItems, names }, stopped: { items: stoppedItems }, twice: { items: twiceItems }, stops: { items: tripwireStops }, gate: { items: gateItems }, review: { items: reviewItems }, questions: { items: questionRows }, manual: { items: manualRows }, couldNotStart: { items: couldNotStartRows }, repairs: { items: repairRows }, commandApproval: { items: commandApproval }, backgroundReview: { items: backgroundReview } };
   },
   /**
    * Hides one dismissible shared item on this device. The audit row and the dismissal are the service's; the task, run or
    * merge behind the item is never touched. A service without the route (or with Preview off) answers 404, which the Inbox
    * reads as "keep hiding it here".
    */
-  dismissNeedsYou(kind: NeedsYouKind, id: string): Promise<NeedsYouDismissed> {
+  dismissNeedsYou(
+    kind: NeedsYouKind,
+    id: string,
+    expected?: { expected_since?: string; expected_version?: string },
+  ): Promise<NeedsYouDismissed> {
     invalidateNeedsYouSnapshot();
-    const body: NeedsYouDismissBody = { kind, id };
+    const body: NeedsYouDismissBody = {
+      kind,
+      id,
+      ...(expected?.expected_since ? { expected_since: expected.expected_since } : {}),
+      ...(expected?.expected_version ? { expected_version: expected.expected_version } : {}),
+    };
     return request<NeedsYouDismissed>("POST", "/api/crew/needs-you/dismiss", body).then((result) => {
       invalidateNeedsYouSnapshot();
       return result;

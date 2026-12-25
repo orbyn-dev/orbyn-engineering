@@ -38,6 +38,39 @@
   background: currentColor;
 }
 
+.cc-risk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--color-warnBorder);
+  border-radius: var(--radius-pill);
+  background: var(--color-warnSoft);
+  color: var(--color-warnText);
+  font-size: var(--text-meta);
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.cc-risk-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--color-warnBorder);
+  border-radius: var(--radius-sm);
+  background: var(--color-warnSoft);
+  color: var(--color-warnText);
+  font-size: var(--text-small);
+  line-height: 1.35;
+}
+
+.cc-risk-note > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
 .cc-queued {
   display: flex;
   align-items: center;

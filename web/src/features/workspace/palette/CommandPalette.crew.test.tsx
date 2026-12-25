@@ -12,7 +12,7 @@ const CREW_TARGETS = [
   { label: "Crew · Reviewer ledger", meta: "Review gate passes and blockers", hash: "#/crew/activity?filter=reviewer" },
   { label: "Crew · Inbox", meta: "Questions and held commands", hash: "#/crew/inbox" },
   { label: "Crew · Project setup", meta: "Configure roles with Chief of Staff", hash: "#/crew/setup" },
-  { label: "Settings · Crew", meta: "Team defaults and per-project overrides", hash: "#/settings/crew" },
+  { label: "Settings · Crew & Bots", meta: "Team defaults and per-project overrides", hash: "#/settings/crew" },
 ] as const;
 
 beforeEach(() => {
@@ -28,15 +28,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("hides Crew Quick Jump entries and Settings · Crew when Crew Preview is off", async () => {
+it("hides Crew Quick Jump entries while keeping Settings · Crew & Bots in the 7-tab Settings list", async () => {
   render(<CommandPalette start="root" onClose={() => undefined} />);
   const dialog = await screen.findByRole("dialog");
   const list = dialog.querySelector<HTMLElement>("#palette-list")!;
   expect([...list.querySelectorAll(".palette-group")].map((group) => group.textContent)).toEqual(["Commands", "Settings"]);
-  for (const target of CREW_TARGETS) {
-    expect(within(list).queryByRole("button", { name: new RegExp(target.label) })).toBeNull();
+  for (const target of CREW_TARGETS.filter((entry) => entry.label.startsWith("Crew ·"))) {
+    expect(within(list).queryByRole("option", { name: new RegExp(target.label) })).toBeNull();
   }
-  expect(within(list).queryByRole("button", { name: /^Crew$/ })).toBeNull();
+  expect(within(list).queryByRole("option", { name: /^Crew$/ })).toBeNull();
+  expect(within(list).getByRole("option", { name: /Settings · Crew & Bots/ })).toBeVisible();
 });
 
 it("lists all Crew Quick Jump entries and Settings · Crew when Crew Preview is on and filters by query", async () => {
@@ -47,7 +48,7 @@ it("lists all Crew Quick Jump entries and Settings · Crew when Crew Preview is 
   const list = dialog.querySelector<HTMLElement>("#palette-list")!;
   expect([...list.querySelectorAll(".palette-group")].map((group) => group.textContent)).toEqual(["Commands", "Crew", "Settings"]);
   for (const target of CREW_TARGETS) {
-    const button = within(list).getByRole("button", { name: new RegExp(target.label) });
+    const button = within(list).getByRole("option", { name: new RegExp(target.label) });
     expect(button).toBeVisible();
     expect(button).toHaveTextContent(target.meta);
   }
@@ -55,8 +56,8 @@ it("lists all Crew Quick Jump entries and Settings · Crew when Crew Preview is 
   const input = within(dialog).getByRole("combobox");
   await user.type(input, "reviewer ledger");
   expect([...list.querySelectorAll(".palette-group")].map((group) => group.textContent)).toEqual(["Crew"]);
-  expect(within(list).getByRole("button", { name: /Crew · Reviewer ledger/ })).toBeVisible();
-  expect(within(list).queryByRole("button", { name: /Crew · Team/ })).toBeNull();
+  expect(within(list).getByRole("option", { name: /Crew · Reviewer ledger/ })).toBeVisible();
+  expect(within(list).queryByRole("option", { name: /Crew · Team/ })).toBeNull();
 });
 
 it.each(CREW_TARGETS)("navigates to $hash when selecting $label", async ({ label, hash }) => {
@@ -66,7 +67,7 @@ it.each(CREW_TARGETS)("navigates to $hash when selecting $label", async ({ label
   render(<CommandPalette start="root" onClose={onClose} />);
   const dialog = await screen.findByRole("dialog");
   const list = dialog.querySelector<HTMLElement>("#palette-list")!;
-  await user.click(within(list).getByRole("button", { name: new RegExp(label) }));
+  await user.click(within(list).getByRole("option", { name: new RegExp(label) }));
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(window.location.hash).toBe(hash);
 });

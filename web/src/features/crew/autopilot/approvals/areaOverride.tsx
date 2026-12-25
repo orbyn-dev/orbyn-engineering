@@ -3,13 +3,14 @@
 // Nothing here raises an area above its ceiling; every write goes through the person-only routes that already exist.
 import { useState, type ReactNode } from "react";
 import { ApiFailure } from "../../../../api/client";
+import { plural } from "../../../../lib/format";
 import { toFailure } from "../../../../lib/useAsync";
 import type { AutopilotAreaRow } from "../../../../generated/AutopilotAreaRow";
 import { ConfirmDialog } from "../../../../ui/Dialog";
 import { Menu, type MenuItem } from "../../../../ui/Menu";
 import { Presence } from "../../../../ui/Presence";
 import { crewApi } from "./api";
-import { isLowered, modeName, plural } from "./areas";
+import { isLowered, modeName } from "./areas";
 import { Facts } from "./parts";
 import "./autopilot.css";
 

@@ -5,13 +5,14 @@
 // parity case run.
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { machine, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { writeRuntimeArchive } from "./release/archive.mjs";
 import { packCli } from "./pack-cli.mjs";
 
 const scripts = dirname(fileURLToPath(import.meta.url));
@@ -95,9 +96,9 @@ function install(env = {}) {
   return runIn(home, settings);
 }
 
-function runIn(home, env) {
+function runIn(home, env, windowsScript = join(scripts, "install.ps1")) {
   const [command, args] = windows
-    ? ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(scripts, "install.ps1")]]
+    ? ["powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", windowsScript]]
     : ["sh", [join(scripts, "install.sh")]];
   return new Promise((done) =>
     execFile(command, args, { env, encoding: "utf8" }, (error, stdout, stderr) =>
@@ -129,6 +130,55 @@ test("the latest stable release installs and its launcher runs the command", { s
   }
   const output = await launch(result.home, "--version");
   assert.equal(output, windows ? process.version : "orbyn --version");
+});
+
+function stageBins(dir, ext = windows ? ".exe" : "") {
+  mkdirSync(dir, { recursive: true });
+  for (const name of ["orbyn", "orbynd"]) writeFileSync(join(dir, name + ext), "fixture", { mode: 0o755 });
+}
+
+test("CLI packaging refuses missing or empty UI before writing a release", async () => {
+  const build = mkdtempSync(join(root, "partial-"));
+  const [out, binaries] = [join(build, "out"), join(build, "bin")];
+  stageBins(binaries);
+  for (const empty of [false, true]) {
+    if (empty) { mkdirSync(join(build, "ui")); writeFileSync(join(build, "ui", "index.html"), ""); }
+    await assert.rejects(packCli({ target, binaries, build, out }), /index\.html/);
+    assert.ok(!existsSync(out));
+  }
+});
+
+test("CLI packaging refuses a symlinked UI entry before writing a release", { skip: windows && "file symlinks require elevation on Windows" }, async () => {
+  const build = mkdtempSync(join(root, "symlink-"));
+  const [out, binaries] = [join(build, "out"), join(build, "bin")];
+  stageBins(binaries, "");
+  mkdirSync(join(build, "ui"));
+  writeFileSync(join(build, "ui", "target.html"), "<!doctype html>");
+  symlinkSync("target.html", join(build, "ui", "index.html"));
+  await assert.rejects(packCli({ target, binaries, build, out }), /index\.html/);
+  assert.ok(!existsSync(out));
+});
+
+test("a checked archive with missing or empty UI preserves the working command", { skip }, async () => {
+  const first = await install();
+  assert.equal(first.status, 0, first.stderr);
+  const stage = mkdtempSync(join(root, "partial-"));
+  stageBins(stage);
+  const original = serveDir;
+  serveDir = mkdtempSync(join(root, "incomplete-"));
+  try {
+    const file = join(serveDir, basename(archive));
+    for (const empty of [false, true]) {
+      if (empty) { mkdirSync(join(stage, "ui")); writeFileSync(join(stage, "ui", "index.html"), ""); }
+      const { sha256 } = await writeRuntimeArchive(stage, file);
+      writeFileSync(file + ".sha256", sha256 + "  " + basename(file) + "\n");
+      const failed = await runIn(first.home, first.env);
+      assert.notEqual(failed.status, 0);
+      assert.match(failed.stderr, /index\.html/);
+      assert.equal(readFileSync(join(first.env.ORBYN_HOME, "cli", "ui", "index.html"), "utf8"), "<!doctype html>");
+      assert.equal(await launch(first.home, "--version"), windows ? process.version : "orbyn --version");
+    }
+  } finally { serveDir = original; }
 });
 
 test("the Windows launcher preserves Unicode paths, arguments, exit status and code page", { skip: !windows }, async () => {
@@ -249,6 +299,145 @@ test("an unreachable release says so and installs nothing", { skip }, async () =
 // on what the archive holds are what answer. Unix only: the shell installer's tar.
 const unixOnly = skip || (windows && "the shell installer and tar run on macOS");
 
+// Fail only the replacement rename. The backup and restore use the real move command.
+async function failActivation({ home, env }, phase) {
+  if (windows) {
+    const driver = join(home, "fail-switch.ps1");
+    writeFileSync(driver, [
+      'function Move-Item($LiteralPath, $Destination) {',
+      '  if ($env:FAIL_PHASE -eq "package" -and $Destination -eq (Join-Path $env:ORBYN_HOME "cli") -and $LiteralPath -notlike "*.old") { throw "injected move error" }',
+      '  Microsoft.PowerShell.Management\\Move-Item -LiteralPath $LiteralPath -Destination $Destination',
+      '}',
+      'if ($env:FAIL_PHASE -eq "launcher") {',
+      '  $lock = [IO.File]::OpenRead((Join-Path $env:ORBYN_INSTALL_DIR "orbyn.cmd"))',
+      '  try { & $env:INSTALLER_UNDER_TEST } finally { $lock.Dispose() }',
+      '} else { & $env:INSTALLER_UNDER_TEST }',
+    ].join("\r\n"));
+    return runIn(home, { ...env, FAIL_PHASE: phase, INSTALLER_UNDER_TEST: join(scripts, "install.ps1") }, driver);
+  }
+  const shim = join(home, "shim");
+  mkdirSync(shim);
+  writeFileSync(join(shim, "mv"), [
+    "#!/bin/sh",
+    phase === "launcher"
+      ? 'if [ "$3" = "$ORBYN_INSTALL_DIR/orbyn" ]; then echo "injected move error" >&2; exit 73; fi'
+      : 'if [ "$2" = "$ORBYN_HOME/cli" ] && [ "$1" != "${1%.old}.old" ]; then echo "injected move error" >&2; exit 73; fi',
+    'exec /bin/mv "$@"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  return runIn(home, { ...env, PATH: shim + ":" + env.PATH });
+}
+
+for (const phase of ["package", "launcher"]) {
+  test(`a failed CLI ${phase} switch restores the previous command and allows a retry`, { skip }, async () => {
+    const first = await install();
+    assert.equal(first.status, 0, first.stderr);
+    const marker = join(first.env.ORBYN_HOME, "cli", "kept");
+    writeFileSync(marker, "original");
+    const original = readFileSync(launcher(first.home));
+    const failed = await failActivation(first, phase);
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stderr, windows && phase === "launcher" ? /Replace/ : /injected move error/);
+    assert.deepEqual(readFileSync(launcher(first.home)), original);
+    assert.equal(readFileSync(marker, "utf8"), "original");
+    assert.equal(await launch(first.home, "--version"), windows ? process.version : "orbyn --version");
+    const retry = await runIn(first.home, first.env);
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.ok(!existsSync(marker));
+    assert.equal(await launch(first.home, "--version"), windows ? process.version : "orbyn --version");
+  });
+}
+
+test("the launcher cannot live inside the package or its backup", { skip }, async () => {
+  const first = await install();
+  assert.equal(first.status, 0, first.stderr);
+  const marker = join(first.env.ORBYN_HOME, "cli", "kept");
+  writeFileSync(marker, "original");
+  for (const folder of ["cli", "cli.old"]) {
+    const bin = join(first.env.ORBYN_HOME, folder, "bin");
+    const failed = await runIn(first.home, { ...first.env, ORBYN_INSTALL_DIR: bin });
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stderr, /ORBYN_INSTALL_DIR/);
+    assert.equal(readFileSync(marker, "utf8"), "original");
+    assert.equal(await launch(first.home, "--version"), windows ? process.version : "orbyn --version");
+  }
+});
+
+test("a failed activation restores a non-directory cli file or symlink without leaving stage.old", { skip: process.platform !== "darwin" }, async () => {
+  const cases = [
+    {
+      name: "regular file",
+      setup(home, cli) {
+        writeFileSync(cli, "kept-file");
+      },
+      verify(home, cli) {
+        assert.ok(lstatSync(cli).isFile(), "regular file was restored");
+        assert.equal(readFileSync(cli, "utf8"), "kept-file");
+      },
+    },
+    {
+      name: "symlink to file",
+      setup(home, cli) {
+        const targetFile = join(home, "target-file");
+        writeFileSync(targetFile, "target-body");
+        symlinkSync(targetFile, cli);
+      },
+      verify(home, cli) {
+        const targetFile = join(home, "target-file");
+        assert.ok(lstatSync(cli).isSymbolicLink(), "symlink was restored");
+        assert.equal(readlinkSync(cli), targetFile);
+        assert.equal(readFileSync(targetFile, "utf8"), "target-body");
+      },
+    },
+    {
+      name: "broken symlink",
+      setup(home, cli) {
+        symlinkSync(join(home, "missing-target"), cli);
+      },
+      verify(home, cli) {
+        assert.ok(lstatSync(cli).isSymbolicLink(), "broken symlink was restored");
+        assert.equal(readlinkSync(cli), join(home, "missing-target"));
+      },
+    },
+  ];
+  for (const { name, setup, verify } of cases) {
+    const home = mkdtempSync(join(root, "nondir-"));
+    const share = join(home, "share");
+    const cli = join(share, "cli");
+    mkdirSync(share, { recursive: true });
+    setup(home, cli);
+    const env = { ...process.env };
+    delete env.ORBYN_VERSION;
+    delete env.ORBYN_CHANNEL;
+    Object.assign(env, {
+      HOME: home,
+      USERPROFILE: home,
+      ORBYN_INSTALL_BASE: base,
+      ORBYN_INSTALL_DIR: join(home, "bin"),
+      ORBYN_HOME: share,
+    });
+    const failed = await failActivation({ home, env }, "launcher");
+    assert.notEqual(failed.status, 0, name);
+    assert.match(failed.stderr, /injected move error/, name);
+    verify(home, cli);
+    assert.deepEqual(readdirSync(share), ["cli"], `${name} left behind backup or stage files`);
+    assert.deepEqual(readdirSync(join(home, "bin")), [], `${name} left behind launcher files`);
+  }
+});
+
+test("a launcher reached through the old package stays usable after a refused upgrade", { skip: process.platform !== "darwin" }, async () => {
+  const { home, env, status, stderr } = await install();
+  assert.equal(status, 0, stderr);
+  const route = join(env.ORBYN_HOME, "cli", "bin");
+  symlinkSync(env.ORBYN_INSTALL_DIR, route);
+  const failed = await runIn(home, { ...env, ORBYN_INSTALL_DIR: route });
+  assert.notEqual(failed.status, 0);
+  assert.equal(execFileSync(join(route, "orbyn"), ["--version"], { encoding: "utf8" }).trim(), "orbyn --version");
+  assert.deepEqual(readdirSync(env.ORBYN_HOME), ["cli"]);
+  assert.deepEqual(readdirSync(env.ORBYN_INSTALL_DIR), ["orbyn"]);
+  assert.match(failed.stderr, /ORBYN_INSTALL_DIR/);
+});
+
 function serveArchive(entries) {
   const dir = mkdtempSync(join(root, "alt-"));
   const archiveName = basename(archive);
@@ -261,12 +450,18 @@ function serveArchive(entries) {
       "import io, json, sys, tarfile",
       "spec = json.loads(sys.argv[1])",
       "with tarfile.open(spec['file'], 'w:gz') as tar:",
-      "    for name, mode in spec['entries']:",
-      "        data = b'#!/bin/sh\\necho x\\n'",
+      "    for entry in spec['entries']:",
+      "        name, mode = entry[0], entry[1]",
       "        info = tarfile.TarInfo(name)",
-      "        info.size = len(data)",
-      "        info.mode = mode",
-      "        tar.addfile(info, io.BytesIO(data))",
+      "        if len(entry) > 2:",
+      "            info.type = tarfile.SYMTYPE",
+      "            info.linkname = entry[2]",
+      "            tar.addfile(info)",
+      "        else:",
+      "            data = b'#!/bin/sh\\necho x\\n'",
+      "            info.size = len(data)",
+      "            info.mode = mode",
+      "            tar.addfile(info, io.BytesIO(data))",
     ].join("\n"),
     spec,
   ]);
@@ -290,6 +485,20 @@ test("an archive without orbynd installs nothing and keeps the earlier install",
   } finally {
     serveDir = real;
   }
+});
+
+test("an archive with a symlinked ui/index.html installs nothing and keeps the earlier install", { skip: unixOnly }, async () => {
+  const first = await install();
+  assert.equal(first.status, 0, first.stderr);
+  const real = serveDir;
+  serveDir = serveArchive([["./orbyn", 0o755], ["./orbynd", 0o755], ["./ui/target.html", 0o644], ["./ui/index.html", 0o777, "target.html"]]);
+  try {
+    const second = await runIn(first.home, first.env);
+    assert.notEqual(second.status, 0);
+    assert.match(second.stderr, /index\.html/);
+    assert.equal(readFileSync(join(first.env.ORBYN_HOME, "cli", "ui", "index.html"), "utf8"), "<!doctype html>");
+    assert.equal(await launch(first.home, "--version"), "orbyn --version");
+  } finally { serveDir = real; }
 });
 
 test("an archive that names paths outside its folder writes nothing outside it", { skip: unixOnly }, async () => {

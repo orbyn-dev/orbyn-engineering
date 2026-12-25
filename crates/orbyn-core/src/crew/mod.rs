@@ -69,7 +69,7 @@ pub(in crate::crew) use ops::{
 };
 #[cfg(debug_assertions)]
 pub use ops::{dev_seed, dev_seed_merges};
-pub use ops::{lessons, lessons_view, proposals};
+pub use ops::{lessons, lessons_view, proposals, rollback_rehearsal};
 pub(crate) use routing::worker_process;
 #[allow(unused_imports)]
 pub(in crate::crew) use routing::{
@@ -124,6 +124,11 @@ pub use browser::{
     BrowserHost, HostFailure, PageMetrics, PageReport, PageRequest, ShellBrowserHost, VIEWPORT,
 };
 pub use bus::{ASK_TOOL, BOARD_READ_TOOL, BOARD_WRITE_TOOL, BUS_TOOLS, Bus, Limits, POST_TOOL};
+pub use capacity::{
+    CapacityDecision, CapacityLedgerSnapshot, CapacityReservation, CapacityReservationRequest,
+    CapacityResource, CapacitySettlement, CapacitySettlementError, CapacitySettlementReceipt,
+    CommittedUsage, OperatingWindowBudget, OperatingWindowLedger, ReservedUsage, WindowOverride,
+};
 pub use classes::{
     BUILT_IN as CLASS_BUILT_IN, ClassFile, Glob, PathClasses, base_commit, classify,
     classify_paths, read_class_file,
@@ -143,11 +148,18 @@ pub use stamp::Stamper;
 pub use tiers::{AcpTierAssignment, RouterConfig, TierWords, WorkerProvider, tier_model};
 pub use tool::{
     CONTEXT_CANDIDATES_TOOL, DELEGATE_TOOL, REPORT_TOOL, RESTORE_CONTEXT_TOOL, RESTORE_PLAN_TOOL,
-    RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, is_tool, tool_specs,
+    RESUME_TOOL, ROUTE_TOOL, START_TOOL, STOP_TOOL, TELL_USER_TOOL, is_tool, tool_specs,
 };
 pub(crate) use tool::{delegate_tool_spec, tool_specs_for_thread};
 pub use verify::Judgement;
 pub use view::EngineView;
+pub use workflows::change_proposals::{
+    AppliedChangeReceipt, ChangeProposalState, DEFAULT_POLICY_HARD_MAX_COMPUTERS,
+    DEFAULT_POLICY_HARD_MAX_COST_MICROS, DEFAULT_POLICY_HARD_MAX_WORKERS, ProposalSourceOrigin,
+    UndoneChangeReceipt, WorkflowChangeConfigSnapshot, WorkflowChangeError,
+    WorkflowChangeFieldDiff, WorkflowChangePatch, WorkflowChangePolicy, WorkflowChangeProposal,
+    WorkflowChangeProposalRequest, parse_conversational_workflow_request,
+};
 
 /// The wire spelling of an enum, such as `code_review`.
 pub(crate) fn wire_name<T: serde::Serialize>(value: &T) -> String {

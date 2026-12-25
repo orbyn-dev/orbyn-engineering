@@ -415,6 +415,16 @@ impl Core {
 }
 
 mod brief;
+pub mod rule_proposals;
+mod rule_proposals_guard;
+#[cfg(test)]
+mod rule_proposals_tests;
+
+pub use rule_proposals::{
+    ActiveProjectRule, AuthorityEscalationForbidden, ProjectRuleProposal,
+    ProposeProjectRuleRequest, ProposedRuleState, ResolveRuleConflictRequest, RuleConflictOutcome,
+    RuleConflictResolution, check_authority_escalation, format_active_project_rules_block,
+};
 
 pub(in crate::crew) use brief::{
     LessonSkills, choose_lessons, lessons_brief, names_path, person_text, refuse_secret_text,

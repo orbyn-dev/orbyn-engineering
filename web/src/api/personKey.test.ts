@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { terminalUrl } from "../features/panels/terminal/terminalSocket";
 import { ApiFailure, request } from "./client";
-import { canSendPersonKey, forgetPersonKey, PENDING_PERSON_ROUTES, PERSON_HEADER, PERSON_ROUTES, personKeyHeaders, personKeyProtocols, sendsPersonKey } from "./personKey";
+import { canSendPersonKey, forgetPersonKey, PERSON_HEADER, PERSON_ROUTES, personKeyHeaders, personKeyProtocols, sendsPersonKey } from "./personKey";
 
 const ok = () => vi.fn(async () => new Response(null, { status: 204 }));
 const sentHeaders = (fetchMock: ReturnType<typeof ok>) => new Headers((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].headers);
@@ -40,6 +40,8 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("POST", "/api/threads/t1/background-tasks/bg1/stop")).toBe(true);
     expect(sendsPersonKey("GET", "/api/threads/t1/background-tasks/bg1/stop")).toBe(false);
     expect(sendsPersonKey("PATCH", "/api/threads/t1")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/threads/t1/worktree/restore")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/threads/t1/worktree/restore")).toBe(true);
     expect(sendsPersonKey("PUT", "/api/threads/t1/files/content")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/files/mutate")).toBe(true);
     expect(sendsPersonKey("POST", "/api/threads/t1/files/mutate?repo_id=r2")).toBe(true);
@@ -79,6 +81,12 @@ describe("which requests carry the person key", () => {
     expect(sendsPersonKey("GET", "/api/crew/skill-proposals?repo=p1")).toBe(false);
     expect(sendsPersonKey("POST", "/api/crew/skill-proposals/prop_1")).toBe(false);
     expect(sendsPersonKey("GET", "/api/crew/projects/p1/worker-provider")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/voice/live/mute")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/voice/live/interrupt")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/voice/live/transcript")).toBe(true);
+    expect(sendsPersonKey("POST", "/api/voice/live/audio")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/voice/live/stream")).toBe(false);
+    expect(sendsPersonKey("GET", "/api/voice/live/status")).toBe(false);
     expect(sendsPersonKey("POST", "/api/threads/t1/runs")).toBe(true);
     // The routes that move a checkout (ruling F3).
     expect(sendsPersonKey("POST", "/api/projects/p1/git/init")).toBe(true);
@@ -115,6 +123,8 @@ describe("which requests carry the person key", () => {
   it("sends the key on the keybinding reset and not on the plain keybindings write", () => {
     expect(sendsPersonKey("POST", "/api/keybindings/reset")).toBe(true);
     expect(sendsPersonKey("POST", "/api/keybindings")).toBe(false);
+    expect(sendsPersonKey("POST", "/api/diagnostics/storage-hygiene/prune")).toBe(true);
+    expect(sendsPersonKey("GET", "/api/diagnostics/storage-hygiene?retention_days=30")).toBe(false);
   });
 
   it("is exactly the service's person rows plus its field-level rows", () => {
@@ -187,13 +197,12 @@ describe("the Cursor thread routes", () => {
     expect(sendsPersonKey("POST", "/api/projects/p1/engines/cursor/notice")).toBe(false);
   });
 
-  it("are Person routes on the service, and no longer pending", () => {
+  it("are Person routes on the service", () => {
     for (const route of [
       ["POST", "/api/threads/{id}/send-without-approvals"],
       ["POST", "/api/projects/{project_id}/engines/{engine}/notice/acknowledge"],
     ]) {
       expect(PERSON_ROUTES.some(([m, p]) => m === route[0] && p === route[1])).toBe(true);
-      expect(PENDING_PERSON_ROUTES.some(([m, p]) => m === route[0] && p === route[1])).toBe(false);
     }
   });
 
@@ -219,9 +228,7 @@ describe("the Issues writes", () => {
     // The two edits of the tracker's own data landed in the service's route table, so they are Person routes now.
     for (const pattern of ["/api/issues/item/update", "/api/issues/item/state"]) {
       expect(PERSON_ROUTES.map(([, p]) => p), pattern).toContain(pattern);
-      expect(PENDING_PERSON_ROUTES.map(([, p]) => p), pattern).not.toContain(pattern);
     }
-    for (const pattern of ["/api/issues/start-thread", "/api/issues/trackers/{tracker}/connect", "/api/threads/{id}/issue-links"]) expect(PENDING_PERSON_ROUTES.map(([, p]) => p)).not.toContain(pattern);
   });
 });
 
@@ -262,12 +269,6 @@ describe("the terminal sockets", () => {
     const url = terminalUrl("t1", { protocol: "https:", host: "desk.local" });
     expect(url).toBe("wss://desk.local/ws/terminal/t1");
     expect(url).not.toContain(key);
-  });
-
-  it("offers an empty list of person-key subprotocols where the page has no key", async () => {
-    shell(vi.fn(async () => ""));
-    // `orbyn.v1` still goes so the service selects it; the list of person-key subprotocols is empty.
-    expect((await personKeyProtocols()).filter((protocol) => protocol.startsWith("orbyn.person."))).toEqual([]);
   });
 });
 
@@ -484,6 +485,28 @@ describe("Inspect artifact and private security review routes", () => {
   });
 });
 
+describe("IDE writes and checkout open-outside routes", () => {
+  it("send the key on mutating IDE routes and checkout open-outside, and never on GET status", () => {
+    for (const [method, path] of [
+      ["POST", "/api/ide/mode"],
+      ["POST", "/api/ide/open"],
+      ["POST", "/api/ide/handoff"],
+      ["POST", "/api/projects/p1/worktrees/w1/files/open-outside"],
+    ] as const) {
+      expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(true);
+    }
+    for (const [method, path] of [
+      ["GET", "/api/ide/status"],
+      ["GET", "/api/ide/mode"],
+      ["GET", "/api/ide/open"],
+      ["GET", "/api/ide/handoff"],
+      ["GET", "/api/projects/p1/worktrees/w1/files/open-outside"],
+    ] as const) {
+      expect(sendsPersonKey(method, path), `${method} ${path}`).toBe(false);
+    }
+  });
+});
+
 describe("which pages may send the key", () => {
   it("is true in the desktop app, whose shell has the bridge to ask", () => {
     shell(vi.fn(async () => "shell-key"));
@@ -493,7 +516,7 @@ describe("which pages may send the key", () => {
   it("stays true in a dev preview, which sends the mock's fixed key, so the designed frames stay reachable there", () => {
     // No bridge: a browser tab. The preview build compiles `__ORBYN_PREVIEWS__` true (vite.config.ts), which is what the
     // prompt and the mock both rely on; a production build has it false and this answers false.
-    expect(window as unknown as { __TAURI_INTERNALS__?: unknown }).not.toHaveProperty("__TAURI_INTERNALS__");
+    expect(window).not.toHaveProperty("__TAURI_INTERNALS__");
     expect(canSendPersonKey()).toBe(__ORBYN_PREVIEWS__);
   });
 

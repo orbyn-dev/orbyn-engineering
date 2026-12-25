@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Dialog } from "../../ui/Dialog";
-import { NativeButton, NativeSelect, ToggleSwitch } from "../../ui/native";
+import { NativeButton, ToggleSwitch } from "../../ui/native";
 import { useUi } from "../../product/state/ui";
 import { useSnapshot } from "./runtime";
 import {
   BUILT_IN_EXCLUDED_APPS,
   MAX_EXCLUDED_APP_LENGTH,
   MAX_EXCLUDED_APPS,
-  SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE,
-  SNAPSHOT_SETUP_AVAILABLE,
   excludedAppProblem,
   shortcutKeys,
   shortcutText,
@@ -49,7 +47,9 @@ const chordKey = (event: ReactKeyboardEvent<HTMLElement>): string => {
 
 const Setup = ({ state, onOpen }: { state: SnapShotState; onOpen(): void }) => {
   const description = state.needs_setup === "screen_recording"
-    ? "Screen Recording is not allowed. Allow it in System Settings, then try a capture."
+    ? state.platform === "macos"
+      ? "Screen Recording is not allowed. Allow it in System Settings, then try a capture. On a local rebuild, remove (-) and re-add (+) Orbyn Engineering.app under Privacy & Security."
+      : "Screen Recording is not allowed. Allow it in System Settings, then try a capture."
     : state.needs_setup === "accessibility"
       ? "Accessibility is not allowed. Captures still work without text."
       : state.platform === "windows"
@@ -151,14 +151,10 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
 export function SnapshotSettingsSection() {
   const status = useSnapshot((state) => state.status);
   const state = useSnapshot((state) => state.state);
-  const waitingFor = useSnapshot((state) => state.waitingFor);
   const enabled = useUi((user) => user.snapshotEnabled);
   const shortcut = useUi((user) => user.snapshotShortcut);
   const includeAccessibility = useUi((user) => user.snapshotIncludeAccessibility);
-  const playSound = useUi((user) => user.snapshotPlaySound);
-  const sound = useUi((user) => user.snapshotSound);
   const flash = useUi((user) => user.snapshotFlash);
-  const animations = useUi((user) => user.snapshotAnimations);
   const excluded = useUi((user) => user.snapshotExcludedApps);
   const setPrefs = useUi((user) => user.setPrefs);
   const openSetup = useSnapshot((store) => store.openSetup);
@@ -170,7 +166,6 @@ export function SnapshotSettingsSection() {
   if (status !== "ready" || !state?.supported) return null;
   const mac = state.platform === "macos";
   const accessibilityMissing = includeAccessibility && !state.permissions.accessibility;
-  const waiting = waitingFor === "accessibility" && accessibilityMissing;
 
   const setEnabled = (next: boolean) => {
     setPrefs({ snapshotEnabled: next });
@@ -193,7 +188,7 @@ export function SnapshotSettingsSection() {
           className="snapshot-toggle-row"
           label="Snap Shot"
           description={enabled
-            ? "Capture the window in front of Orbyn and add it to a draft. You send it yourself."
+            ? "Select any window or region on screen and attach it directly to your chat."
             : `Off. Orbyn registers no shortcut and asks ${mac ? "macOS" : "Windows"} for nothing until you turn this on.`}
           checked={enabled}
           onChange={setEnabled}
@@ -219,12 +214,6 @@ export function SnapshotSettingsSection() {
               <NativeButton variant="ghost" size="sm" onClick={() => setRecording(true)}>Change</NativeButton>
             </Row>
           )}
-          {recording ? (
-            <Row title="Other kinds" description="Both Shift keys, or one modifier pair. Unavailable in this build.">
-              <NativeButton size="sm" disabled>Both Shift keys</NativeButton>
-              <NativeButton size="sm" disabled>Modifier pair</NativeButton>
-            </Row>
-          ) : null}
           {!state.shortcut_registered ? (
             <p className="banner snapshot-error">
               <b>{state.shortcut_message ?? `Another app uses ${shortcutText(shortcut, state.platform)}.`}</b>{" "}
@@ -248,28 +237,9 @@ export function SnapshotSettingsSection() {
             <p className="banner snapshot-warn">
               Accessibility is not allowed for Orbyn, so no text is read. Captures still work without it. Turn
               Orbyn on under System Settings › Privacy & Security › Accessibility; Orbyn never grants it itself.
-              {waiting ? <span className="snapshot-waiting"><i className="spin" aria-label="Waiting" />Waiting</span> : null}
-              {SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE ? <NativeButton variant="primary" size="sm" onClick={() => void setupAction("allow_accessibility")}>Allow Accessibility</NativeButton> : null}
             </p>
           ) : null}
 
-          <Row title="Sound" description="Played when a window is captured.">
-            <NativeSelect
-              ariaLabel="Sound"
-              value={sound}
-              onChange={(value) => setPrefs({ snapshotSound: value === "camera-shutter" ? "camera-shutter" : "soft-pop" })}
-              options={[
-                { value: "soft-pop", label: "Soft pop" },
-                { value: "camera-shutter", label: "Shutter" },
-              ]}
-            />
-            <ToggleSwitch
-              className="snapshot-inline-toggle"
-              label="Play a sound"
-              checked={playSound}
-              onChange={(checked) => setPrefs({ snapshotPlaySound: checked })}
-            />
-          </Row>
           <div className="setting-line">
             <ToggleSwitch
               className="snapshot-toggle-row"
@@ -279,20 +249,11 @@ export function SnapshotSettingsSection() {
               onChange={(checked) => setPrefs({ snapshotFlash: checked })}
             />
           </div>
-          <div className="setting-line">
-            <ToggleSwitch
-              className="snapshot-toggle-row"
-              label="Animations"
-              description="Animate the capture into the draft. Off when Reduce motion is on."
-              checked={animations}
-              onChange={(checked) => setPrefs({ snapshotAnimations: checked })}
-            />
-          </div>
           <Row title="Apps to skip" description="Orbyn and password managers are skipped. Add other apps here.">
             <span className="snapshot-added-count">{excluded.length === 0 ? "None added" : `${excluded.length} added`}</span>
             <NativeButton variant="ghost" size="sm" onClick={() => setEditingExclusions(true)}>Edit list…</NativeButton>
           </Row>
-          {SNAPSHOT_SETUP_AVAILABLE ? <Setup state={state} onOpen={() => openSetup("all")} /> : null}
+          <Setup state={state} onOpen={() => openSetup("all")} />
         </>
       ) : null}
 

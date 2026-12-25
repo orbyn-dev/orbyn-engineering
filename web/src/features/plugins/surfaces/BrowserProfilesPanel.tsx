@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
+import { listBrowserProfiles } from "../../../api/endpoints/plugins";
 import type { BrowserProfile } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
@@ -11,7 +12,6 @@ import {
   clearBrowserProfile,
   createBrowserProfile,
   deleteBrowserProfile,
-  listBrowserProfiles,
   renameBrowserProfile,
 } from "../api";
 
@@ -186,8 +186,7 @@ function RenameDialog({
 }
 
 /**
- * Shared Browser profiles table + dialogs used in both Plugins (`#/plugins/browser`) and
- * Settings (`#/settings/browser`).
+ * Browser profiles table + dialogs owned by Plugins (`#/plugins/browser`).
  */
 export function BrowserProfilesPanel({ headingId }: { headingId?: string }) {
   const pushToast = useUi((state) => state.pushToast);

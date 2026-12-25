@@ -141,7 +141,11 @@ pub(crate) fn spawn_engine_confined(
         None => command,
     };
     let mut builder = engine_command(command, args, cwd);
+    super::forge_env::strip_ambient_forge_env(builder.as_std_mut());
     builder.envs(env.iter().copied());
+    if env.iter().any(|(k, _)| *k == "GH_CONFIG_DIR") {
+        super::forge_env::strip_ambient_forge_env(builder.as_std_mut());
+    }
     if let Some(confinement) = confine {
         // After the run's own variables, so none of them can put a route to the data folder or
         // the command line back.

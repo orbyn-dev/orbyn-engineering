@@ -1,7 +1,9 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../../mock/api";
+import { ApiFailure } from "../../../../../api/client";
+import * as settingsApi from "../../../api";
 import { useConnection } from "../../../../../product/state/connection";
 import { favouritesLimitError, favouritesOf, nextModelFavourites, readFavouritesReadback, staleFavourites, useModelStore } from "../../../../../product/state/modelStore";
 import { useWorkspace } from "../../../../../product/state/workspace";
@@ -21,9 +23,9 @@ afterEach(() => {
 });
 
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
 };
 
 async function show(scenario: string, provider: string, ids: string[]) {
@@ -138,6 +140,25 @@ describe("model favourites", () => {
     expect(within(row.closest("tr") as HTMLElement).getByText("sonnet-4.6")).toBeVisible();
   });
 
+  it("reports an alert when reading hidden model names fails instead of swallowing the error", async () => {
+    mock.reset("providers");
+    mock.handle("PUT", "/api/preferences", { values: { hidden_models: ["claude:sonnet-4.6"] } });
+    await useWorkspace.getState().refreshEngines();
+    await useModelStore.getState().reload("claude");
+    const spy = vi.spyOn(settingsApi, "listEngineModelsIncludingHidden")
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Hidden model listing failed.", 503));
+    try {
+      const user = userEvent.setup();
+      render(<ProvidersSection />);
+      await openProvider(user, "Claude Code");
+      await user.click(await screen.findByRole("tab", { name: "Models" }));
+      const hidden = await screen.findByRole("region", { name: "Hidden models" });
+      expect(await within(hidden).findByRole("alert")).toHaveTextContent("Couldn’t read hidden model names: Hidden model listing failed.");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("empty state reads None yet and removing the last favourite leaves None yet without inventing a default", async () => {
     const user = await show("providers-models-favourites-empty", "Codex", ["codex"]);
     const table = await screen.findByRole("table", { name: "Models for Codex" });
@@ -223,6 +244,33 @@ describe("model favourites", () => {
     expect(screen.queryByText("Stale favourite", { selector: "small" })).toBeNull();
     expect(screen.getByRole("switch", { name: "Show gpt-6-mini" })).toBeVisible();
     expect(favouritesPuts()).toEqual([]);
+  });
+
+  it("keeps 9-column parity on stale favourite and stale remembered rows and uses a Star IconButton", async () => {
+    await show("providers-models-favourites", "Codex", ["codex"]);
+    const table = await screen.findByRole("table", { name: "Models for Codex" });
+    const headerCells = table.querySelectorAll("thead th");
+    expect(headerCells).toHaveLength(9);
+
+    for (const tr of table.querySelectorAll("tbody tr")) {
+      expect(tr.querySelectorAll(":scope > th, :scope > td")).toHaveLength(9);
+    }
+
+    const starBtn = within(rowOf(table, "gpt-6-mini")).getByRole("button", { name: "Favourite gpt-6-mini" });
+    expect(starBtn).toHaveClass("icon-btn", "pw-favourite-toggle");
+    expect(starBtn).toHaveAttribute("aria-label", "Favourite gpt-6-mini");
+    expect(starBtn).toHaveAttribute("aria-pressed", "false");
+    expect(starBtn.textContent).toBe("");
+    expect(starBtn.querySelector("svg")).not.toBeNull();
+
+    const favStar = within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" });
+    expect(favStar).toHaveClass("icon-btn", "pw-favourite-toggle");
+    expect(favStar).toHaveAttribute("aria-pressed", "true");
+    expect(favStar.querySelector("svg")).not.toBeNull();
+
+    const stale = rowOf(table, "custom:atlas-codex");
+    expect(stale.querySelectorAll(":scope > th, :scope > td")).toHaveLength(9);
+    expect(stale.querySelector("td.pw-model-order")).toHaveTextContent("—");
   });
 });
 

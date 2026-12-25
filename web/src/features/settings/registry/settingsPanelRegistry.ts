@@ -1,71 +1,31 @@
-import { createElement, type ComponentType } from "react";
-import { routeHref, type SettingsSection } from "../../../product/state/route";
-import { LinkButton } from "../../../ui/controls";
-import { AccountSection } from "../../account";
+import type { ComponentType } from "react";
+import type { SettingsSection } from "../../../product/state/route";
 import { CrewSettingsSection } from "../../crew";
 import { createCompiledPanelRegistry, type CompiledPanelEntry } from "../../plugins";
-import { BrowserProfilesSection } from "../browser/BrowserProfiles";
-import { ConnectionsSection } from "../connections/ConnectionsSection";
-import { MaintenanceSection } from "../maintenance/Maintenance";
-import { AppearanceSection } from "../pages/Appearance";
-import { KeybindingsSection } from "../pages/Keybindings";
-import { ThreadsSection } from "../pages/Threads";
-import { ProjectsSection } from "../projects/Projects";
-import { ProvidersSection } from "../providers/Providers";
-import { SettingGroup, SettingRow } from "../rows/SettingRow";
-import { ScheduledTaskDefaults } from "../scheduled-tasks/ScheduledTasks";
-import { SecretsSection } from "../secrets/SecretsSection";
-import { AboutSection } from "../sections/AboutSection";
-import { ChatSection } from "../sections/ChatSection";
-import { DiffsSection } from "../sections/DiffsSection";
+import { ProvidersModelsHub } from "../hub/ProvidersModelsHub";
+import { VaultSection } from "../secrets/VaultSection";
 import { GeneralSection } from "../sections/GeneralSection";
-import { LabsSection } from "../sections/LabsSection";
-import { SourceControlSection } from "../sections/SourceControlSection";
-import { WorktreesSection } from "../sections/WorktreesSection";
-import { ToolsConnectorsSection } from "../tools-connectors/ToolsConnectors";
+import { PermissionsSafetySection } from "../hub/PermissionsSafetySection";
+import {
+  KeybindingsSettingsPanel,
+  ProjectsSettingsPanel,
+  SystemShortcutsSection,
+} from "../hub/SystemShortcutsSection";
 
 export type SettingsPanelComponent = ComponentType<Record<string, never>>;
 
-function ArchiveSettingsLink() {
-  return createElement(
-    SettingGroup,
-    null,
-    createElement(
-      SettingRow,
-      {
-        title: "Archived chats",
-        description: "View, restore, or permanently delete archived conversations.",
-      },
-      createElement(LinkButton, { href: routeHref({ name: "archive" }) }, "Open archive"),
-    ),
-  );
-}
-
 type SettingsPanelEntry = CompiledPanelEntry<SettingsSection, Record<string, never>>;
 
-/** Single compiled table of every Settings section. */
+/** Single compiled table of the consolidated Settings sections. */
 export const SETTINGS_PANELS: readonly SettingsPanelEntry[] = Object.freeze([
   { id: "general", Component: GeneralSection },
-  { id: "account", Component: AccountSection },
-  { id: "connections", Component: ConnectionsSection },
-  { id: "appearance", Component: AppearanceSection },
-  { id: "chat", Component: ChatSection },
-  { id: "diffs", Component: DiffsSection },
-  { id: "tasks", Component: ScheduledTaskDefaults },
-  { id: "source-control", Component: SourceControlSection },
-  { id: "worktrees", Component: WorktreesSection },
-  { id: "browser", Component: BrowserProfilesSection },
   { id: "crew", Component: CrewSettingsSection },
-  { id: "secrets", Component: SecretsSection },
-  { id: "labs", Component: LabsSection },
-  { id: "about", Component: AboutSection },
-  { id: "archive", Component: ArchiveSettingsLink },
-  { id: "keybindings", Component: KeybindingsSection },
-  { id: "providers", Component: ProvidersSection },
-  { id: "tools", Component: ToolsConnectorsSection },
-  { id: "threads", Component: ThreadsSection },
-  { id: "projects", Component: ProjectsSection },
-  { id: "maintenance", Component: MaintenanceSection },
+  { id: "providers", Component: ProvidersModelsHub },
+  { id: "projects", Component: ProjectsSettingsPanel },
+  { id: "keybindings", Component: KeybindingsSettingsPanel },
+  { id: "safety", Component: PermissionsSafetySection },
+  { id: "secrets", Component: VaultSection },
+  { id: "maintenance", Component: SystemShortcutsSection },
 ] as const);
 
 export const SETTINGS_VIEWS: Readonly<Record<SettingsSection, SettingsPanelComponent>> =
@@ -83,11 +43,8 @@ export const SETTINGS_PANEL_REGISTRY = createCompiledPanelRegistry<
 
 export interface ResolvedSettingsPanel {
   readonly Component: SettingsPanelComponent;
-  readonly fallback: SettingsPanelComponent;
-  readonly isRegistryBacked: boolean;
 }
 
 export function resolveSettingsSectionPanel(section: SettingsSection): ResolvedSettingsPanel {
-  const Component = SETTINGS_VIEWS[section];
-  return { Component, fallback: Component, isRegistryBacked: true };
+  return { Component: SETTINGS_VIEWS[section] };
 }

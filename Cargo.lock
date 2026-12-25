@@ -415,6 +415,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "block2"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5"
+dependencies = [
+ "objc2",
+]
+
+[[package]]
 name = "boon"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2567,13 +2576,36 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "orbyn-contracts 0.1.0",
  "screencapturekit",
  "serde",
+ "serde_json",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "tokio",
  "ulid",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "orbyn-computer-helper"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "block2",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "orbyn-computer",
+ "orbyn-contracts 0.1.0",
+ "orbyn-host",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2619,11 +2651,13 @@ dependencies = [
  "notify",
  "orbyn-code-sandbox",
  "orbyn-computer",
+ "orbyn-computer-helper",
  "orbyn-contracts 0.1.0",
  "orbyn-core",
  "orbyn-crew",
  "orbyn-device-client",
  "orbyn-devices",
+ "orbyn-harness",
  "orbyn-host",
  "orbyn-issues",
  "orbyn-redaction",
@@ -2758,6 +2792,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "orbyn-harness"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "orbyn-host"
 version = "0.1.0"
 dependencies = [
@@ -2830,6 +2876,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
@@ -2846,6 +2893,7 @@ dependencies = [
  "tokio",
  "tracing",
  "ulid",
+ "zeroize",
 ]
 
 [[package]]
@@ -2895,7 +2943,11 @@ dependencies = [
 name = "orbyn-voice"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "cc",
  "cpal",
+ "futures-util",
  "libc",
  "orbyn-host",
  "serde",
@@ -2904,7 +2956,9 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]

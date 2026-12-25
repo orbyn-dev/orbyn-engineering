@@ -1,7 +1,8 @@
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { PullThread } from "../../../api/types";
-import { useUi } from "../../../product/state/ui";
 import { Button } from "../../../ui/controls";
+import { openThreadFileInCode } from "../files/openInEditor";
 import { forgeGroups, type ForgeRead } from "./useForgeComments";
 
 /** How much of a comment body the tab shows before the rest moves behind Show more. */
@@ -21,7 +22,7 @@ function ThreadItem({ thread, threadId, cwd }: { thread: PullThread; threadId: s
     <div className="review-item-head">
       {location === null ? null : jump
         ? <button type="button" className="review-path" title={location} aria-label={`Open ${location}`}
-          onClick={() => useUi.getState().revealFile(path, line, { threadId, cwd })}>
+          onClick={() => void openThreadFileInCode(threadId, path, { line, cwd, basis: "repository" })}>
           <bdi>{location}</bdi>
         </button>
         : <span className="review-path">{location}</span>}
@@ -61,7 +62,10 @@ export function ForgeComments({ threadId, cwd, file, read, onRetry }: {
     {groups.resolved.length > 0 ? <section aria-label="Resolved">
       <div className="review-group-head">
         <h4><button type="button" className="review-disclosure" aria-expanded={resolvedShown}
-          onClick={() => setResolvedShown((shown) => !shown)}>Resolved · {groups.resolved.length}</button></h4>
+          onClick={() => setResolvedShown((shown) => !shown)}>
+          {resolvedShown ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+          Resolved · {groups.resolved.length}
+        </button></h4>
       </div>
       {resolvedShown ? <ul className="review-list">{matching(groups.resolved).map((thread) => <ThreadItem key={thread.id} {...{ thread, threadId, cwd }} />)}</ul> : null}
     </section> : null}

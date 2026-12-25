@@ -1,7 +1,6 @@
 use crate::store::SoloPlanStamp;
 
 use super::super::*;
-use super::helpers::injects_crew_coordinator;
 use super::{StartResult, StartedRun};
 
 impl RunManager {
@@ -73,42 +72,39 @@ impl RunManager {
         if let Some(token) = token.take() {
             self.mcp.revoke(&token);
         }
-        // Only the turn right after the one that started it may take a warm process.
+        // Persist Chief comms mode before warm-slot adoption, MCP registration, and driver start.
+        let chief_comms_mode = self.snapshot_chief_comms_mode(thread, scope, &kind, retry)?;
         let previous = self.store.previous_run(&thread.id, &scope.run_id)?;
-        let mut warm = self.engines.take_warm(&thread.id).filter(|entry| {
-            entry.engine == thread.engine && previous.as_deref() == Some(entry.after_run.as_str())
-        });
+        let expected_comms = self.expected_warm_chief_comms_mode(scope, &kind)?;
+        let mut warm = self.take_matching_warm(thread, previous.as_deref(), expected_comms);
         let chosen = self
             .selection_for_run(thread, driver.as_ref(), &scope.run_id)
             .await?;
         if cancel.is_cancelled() {
             return Ok(StartResult::Cancelled);
         }
+        // Resolve session reuse, in-session model switch, restart-and-resume, or
+        // full/delta context handoff via the unified provider transition policy,
+        // then run pre-turn overflow rotation checks before launching the engine turn.
+        // Native replay messages ride on `RunSpec.options` while keeping `RunContext.handoff`
+        // populated; preparation retries (`!run_owns_engine`) leave session and handoff alone.
         let mut handoff = self.store.run_handoff(&scope.run_id)?;
         let mut resume = self.store.run_engine_session(&scope.run_id)?;
-        if !retry
-            && kind == RunKind::Turn
-            && driver.family() == "codex"
-            && resume.is_some()
-            && let Some(previous_model) = self.store.last_session_model(&thread.id)?
-            && selection::explicit_model(previous_model.as_deref())
-                != selection::explicit_model(chosen.model.as_deref())
-            && self.store.run_owns_engine(&scope.run_id)?
-        {
-            let rotated = self.reset_session_with_handoff(
+        let native_handoff = self
+            .prepare_turn_session(
                 thread,
-                &scope.run_id,
-                "engine.session_rotated",
-                json!({
-                    "reason": "model_changed",
-                    "from": previous_model,
-                    "to": chosen.model,
-                }),
-            )?;
-            warm = None;
-            resume = None;
-            handoff = Some(rotated);
-        }
+                driver.as_ref(),
+                scope,
+                &chosen,
+                &kind,
+                retry,
+                &prompt,
+                &files,
+                &mut warm,
+                &mut resume,
+                &mut handoff,
+            )
+            .await?;
         let mcp_url = if descriptor.capabilities.mcp {
             let binding = McpBinding {
                 scope: scope.clone(),
@@ -215,11 +211,15 @@ impl RunManager {
         // What the engine reads is masked once, here, for every engine; the person's own
         // message, the queue and the timeline keep the text as typed. A `/goal` is kept as typed.
         let sent_prompt = self.mask_for_engine(&thread.project_id, &prompt)?;
-        let crew_context = if injects_crew_coordinator(&kind) {
-            crate::Core::crew_ctx(crew.as_deref(), thread, &sent_prompt, &route.selection).await
-        } else {
-            None
-        };
+        let turn_in = (
+            &kind,
+            sent_prompt.as_str(),
+            route.selection.as_slice(),
+            chief_comms_mode,
+        );
+        let (crew_context, cu) = self
+            .turn_role_contexts(crew.as_deref(), thread, turn_in)
+            .await;
         let target_root = target_root(&checkout).await;
         let branch = branch_name(&checkout).await;
         let checkout_rev = checkout_revision(&checkout).await;
@@ -239,6 +239,7 @@ impl RunManager {
             files: &files,
             handoff: handoff.as_deref(),
             crew_coordinator: crew_context.as_deref(),
+            computer_use: cu.as_deref(),
         };
         let mut context = if use_kernel_context {
             String::new()
@@ -377,13 +378,7 @@ impl RunManager {
         let is_compact = sent_kind == RunKind::Compact;
         let codex_resumed = driver.family() == "codex" && resume.is_some();
         let driver_mode = self.coordinator_driver_mode(thread, driver.as_ref(), scope.mode);
-        // Record what Orbyn assembled for this attempt: resolved instruction files and
-        // their scopes/digests, the run context and brief digests, the selected skill
-        // inventory and provider confirmation (unknown on this path). Never content.
-        // K8-a: scope hints for this attempt come from the Crew task's brief write files,
-        // effective owned paths and live write leases when this is a Crew worker, plus
-        // observed changed paths from the thread's recent (already ended) runs for any run.
-        // The warm path still reaches this start; a prewarmed process carries no context.
+        // Record run context, instruction digests, skills, and scope hints (never content).
         let crew_task_for_hints = crew_task
             .as_deref()
             .and_then(|id| self.store.crew_task(id).ok().flatten());
@@ -493,8 +488,7 @@ impl RunManager {
                 explicit_skills,
             },
         )?;
-        // Slice 2 native reconciliation: after a compaction episode, the next run records which
-        // required sources it re-sent (or names the ones it honestly could not re-resolve).
+        // Slice 2 native reconciliation: record re-sent or unresolved required sources.
         if context_record
             .get("after_compaction")
             .and_then(serde_json::Value::as_bool)
@@ -519,18 +513,18 @@ impl RunManager {
                 tracing::warn!(%error, "could not record the native compaction reconciliation");
             }
         }
-        // Capture the resolved model and runtime identity now, so a later usage event is
-        // attributed to what actually ran rather than the thread's config at read time.
+        // Capture resolved model and runtime identity now for accurate usage attribution.
         let usage_context = self
             .engines
             .run_usage_context(&thread.engine, driver.as_ref(), chosen.model.clone())
             .await;
-        if let Err(error) = self
+        let _ = self
             .store
             .record_run_usage_context(&scope.run_id, &usage_context)
-        {
-            tracing::debug!(%error, "could not record run usage context");
-        }
+            .map_err(|error| tracing::debug!(%error, "could not record run usage context"));
+        let forge_identity =
+            crate::agents::driver::forge_env::resolve_run_forge_identity(&self.store, &checkout)
+                .await;
         let spec = RunSpec {
             run_id: scope.run_id.clone(),
             thread_id: thread.id.clone(),
@@ -545,7 +539,10 @@ impl RunManager {
             user_prompt: sent_prompt,
             model: chosen.model.clone(),
             effort: chosen.effort.clone(),
-            options: RunSpec::channel_bot_options(chosen.options.clone(), channel_bot),
+            options: RunSpec::with_native_handoff_options(
+                RunSpec::channel_bot_options(chosen.options.clone(), channel_bot),
+                native_handoff.as_deref(),
+            ),
             resume,
             mcp_url,
             server_url,
@@ -554,6 +551,7 @@ impl RunManager {
             crew_task,
             result_schema,
             attachments: files,
+            forge_identity,
         };
         let (sender, receiver) = mpsc::channel(EVENT_BUFFER);
         let mut warm = warm;
@@ -622,6 +620,7 @@ impl RunManager {
             events: receiver,
             is_compact,
             codex_resumed,
+            chief_comms_mode,
         }))
     }
 }

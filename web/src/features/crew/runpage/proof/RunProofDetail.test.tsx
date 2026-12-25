@@ -4,36 +4,10 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setViewportWidth } from "../../../../test-support";
-import { runPage, runningRunPage, taskDetail } from "../fixture";
+import { PROOF_HEAD as HEAD, PROOF_NOW as NOW, runPage, runningRunPage, taskDetail, withProof } from "../fixture";
 import { RunProofDetail } from "./RunProofDetail";
 
-const HEAD = `a41c9e2${"0".repeat(33)}`;
-const NOW = `e7d03bb${"1".repeat(33)}`;
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-
-const proofOn = (head: string, passed = true) => ({
-  head,
-  outcome: passed ? "passed" : "failed",
-  at: "2026-11-07T15:10:00Z",
-  checks: [
-    { label: "unit", outcome: "pass", exit_code: 0, duration_ms: 1200, proves: "Unit tests pass.", commit: head.slice(0, 7) },
-    { label: "keyboard", outcome: "pass", exit_code: 0, duration_ms: 900, proves: "Keyboard access passes.", commit: head.slice(0, 7) },
-    { label: "docs", outcome: passed ? "pass" : "fail", exit_code: passed ? 0 : 1, duration_ms: 600, proves: "Docs match.", commit: head.slice(0, 7) },
-  ],
-});
-
-const withProof = (head: string, passed = true, over = {}) =>
-  runPage({
-    pull: {
-      number: 142,
-      branch: "crew/task-redirect",
-      commit: HEAD,
-      url: "https://forge.example/acme/app/pull/142",
-      head,
-      proof: proofOn(head, passed),
-    },
-    ...over,
-  });
 
 const renderDetail = (props: Partial<Parameters<typeof RunProofDetail>[0]> = {}) =>
   render(

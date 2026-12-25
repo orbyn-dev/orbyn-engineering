@@ -1,15 +1,16 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Profiler } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { Viewer } from "./FileViewer";
+import { FileBody, Viewer } from "./FileViewer";
 import { useUi } from "../../../product/state/ui";
-import { buildZipArchive } from "./zipArchive.test-support";
-import { buildDocx, buildXlsx, docxParagraph, stubWorker, worksheet } from "./office.test-support";
+import { buildZipArchive } from "../../../product/filePreview/zipArchive.test-support";
+import { buildDocx, buildXlsx, docxParagraph, stubWorker, worksheet } from "../../../product/filePreview/office.test-support";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { FileComments } from "./FileComments";
 import { useWorkspace } from "../../../product/state/workspace";
 import { formatBytes } from "../../../lib/format";
-import { isLocked, useEditorSessions } from "../editor/editorSessions";
+import { registerCodeNavigation } from "../../../product/state/navigation/codeNavigation";
 
 /** The toast the last action raised. */
 const lastToast = () => useUi.getState().toasts.at(-1)?.text;
@@ -34,12 +35,13 @@ it("shows only the new checkout's text after a thread moves, and waits for its d
     return reads === 1 ? new Response(JSON.stringify({ path: "a.txt", revision: "old", content: "OLD_CHECKOUT", size: 12, binary: false, truncated: false })) : second;
   }));
   render(<Viewer threadId="t" tabId="tab-a" path="a.txt" line={null} onBack={() => undefined} />);
-  expect(await screen.findByRole("textbox", { name: "Edit a.txt" })).toHaveValue("OLD_CHECKOUT");
+  expect(await screen.findByRole("region", { name: "Read a.txt" })).toHaveTextContent("OLD_CHECKOUT");
+  expect(screen.queryByRole("textbox")).toBeNull();
   act(() => useWorkspace.setState({ threads: { t: { id: "t", cwd: "/new" } as never } }));
   await waitFor(() => expect(reads).toBe(2));
-  expect(screen.queryByRole("textbox", { name: "Edit a.txt" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Read a.txt" })).not.toBeInTheDocument();
   await act(async () => finish(new Response(JSON.stringify({ path: "a.txt", revision: "new", content: "NEW_CHECKOUT", size: 12, binary: false, truncated: false }))));
-  expect(await screen.findByRole("textbox", { name: "Edit a.txt" })).toHaveValue("NEW_CHECKOUT");
+  expect(await screen.findByRole("region", { name: "Read a.txt" })).toHaveTextContent("NEW_CHECKOUT");
 });
 
 it("says a file is missing from the checkout a moved thread now reads", async () => {
@@ -52,10 +54,10 @@ it("says a file is missing from the checkout a moved thread now reads", async ()
       : new Response(JSON.stringify({ code: "not_found", message: "file not found" }), { status: 404 });
   }));
   render(<Viewer threadId="t" tabId="tab-a" path="notes.txt" line={null} onBack={() => undefined} />);
-  await screen.findByRole("textbox", { name: "Edit notes.txt" });
+  await screen.findByRole("region", { name: "Read notes.txt" });
   act(() => useWorkspace.setState({ threads: { t: { id: "t", cwd: "/new" } as never } }));
   expect(await screen.findByText("This file isn't in this checkout.")).toBeInTheDocument();
-  expect(screen.queryByDisplayValue("OLD_CHECKOUT")).not.toBeInTheDocument();
+  expect(screen.queryByText("OLD_CHECKOUT")).not.toBeInTheDocument();
 });
 
 it("captures a reversed source range as one comment and removes the paired chip", async () => {
@@ -174,10 +176,10 @@ it("copies the text the viewer shows", async () => {
   expect(writeText).toHaveBeenCalledWith("alpha\nbeta\n");
   await waitFor(() => expect(lastToast()).toBe("Contents copied"));
 
-  // The controls this row already had are still here beside it.
+  // The controls this row already had are still here beside it, with inline Edit retired.
   expect(screen.getByLabelText("Save file")).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "Source" })).toBeInTheDocument();
-  expect(screen.getByRole("radio", { name: "Edit" })).toBeInTheDocument();
+  expect(screen.queryByRole("radio", { name: "Edit" })).toBeNull();
 });
 
 it("raises a Download started toast when Save file is pressed, and keeps the link that downloads", async () => {
@@ -204,26 +206,33 @@ it("reports a clipboard failure", async () => {
   await waitFor(() => expect(lastToast()).toBe("Couldn't copy. Clipboard is blocked."));
 });
 
-it("editor-binary: says a binary file has no text to show, with its size, and leaves the editor tools off", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+it("editor-binary: says a binary file has no text to show, with its size", async () => {
   serve({ content: "", binary: true, truncated: false, size: 64 }, new Uint8Array([0x00, 0x01, 0x02]));
   render(<Viewer threadId="t" tabId="tab" path="assets/image.bin" line={null} onBack={() => undefined} />);
   expect(await screen.findByText("Can’t show this file")).toBeInTheDocument();
   expect(screen.getByText(/image\.bin is a binary file \(64 B\)/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Open in editor" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open in External Editor" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Save file" })).toHaveAttribute("href", expect.stringContaining("/files/raw?"));
-  expect(screen.getByRole("button", { name: "Find ⌘F" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Go to line ⌘G" })).toBeDisabled();
-  await waitFor(() => expect(isLocked(useEditorSessions.getState().locked, "t", "tab")).toBe(true));
 });
 
-it("labels the disabled editor tools of a binary file for a Windows client", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-  serve({ content: "", binary: true, truncated: false, size: 64 }, new Uint8Array([0x00, 0x01, 0x02]));
-  render(<Viewer threadId="t" tabId="tab" path="assets/image.bin" line={null} onBack={() => undefined} />);
-  expect(await screen.findByText("Can’t show this file")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Find Ctrl+F" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Go to line Ctrl+G" })).toBeDisabled();
+it("renders code files strictly read-only and hands off to Code mode via Edit in Code", async () => {
+  const user = userEvent.setup();
+  const opened = vi.fn(async () => undefined);
+  registerCodeNavigation(opened);
+  useWorkspace.setState({ threads: { t: { id: "t", project_id: "p-1", cwd: "/repo" } as never } });
+  serve({ content: "const a = 1;\nconst b = 2;\n", binary: false, truncated: false, size: 26 });
+  const { container } = render(<Viewer threadId="t" tabId="tab" path="src/app.ts" line={2} onBack={() => undefined} />);
+
+  const region = await screen.findByRole("region", { name: "Read src/app.ts" });
+  expect(region).toHaveTextContent("const a = 1;");
+  expect(container.querySelector("textarea")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Edit in Code" }));
+  await waitFor(() =>
+    expect(opened).toHaveBeenCalledWith(
+      expect.objectContaining({ project_id: "p-1", path: "src/app.ts", line: 2, switch_to_ide: true }),
+    ),
+  );
 });
 
 it("leaves Copy contents disabled for a media file", async () => {
@@ -272,4 +281,72 @@ it("opens a spreadsheet in the document viewer rather than the hex view", async 
   expect(await screen.findByRole("tab", { name: "Sheet" })).toBeInTheDocument();
   expect(await screen.findByRole("cell", { name: "Cell" })).toBeInTheDocument();
   expect(screen.queryByLabelText("Bytes")).toBeNull();
+});
+
+it("derives clean FileBody updates in a single render with zero inline edit controls", () => {
+  const makeFile = (content: string, revision: string) => ({
+    path: "notes.md", content, revision, size: content.length, max_bytes: 1024, binary: false, truncated: false, read_only: false,
+  });
+  const onRender = vi.fn();
+  const view = render(
+    <Profiler id="file-body" onRender={onRender}>
+      <FileBody threadId="t" cwd="/repo" path="notes.md" file={makeFile("# V1\n", "r1")} line={null} />
+    </Profiler>,
+  );
+  expect(screen.getByRole("heading", { name: "V1" })).toBeInTheDocument();
+  expect(screen.queryByRole("radio", { name: "Edit" })).toBeNull();
+  expect(view.container.querySelector("textarea")).toBeNull();
+  const afterMount = onRender.mock.calls.length;
+
+  view.rerender(
+    <Profiler id="file-body" onRender={onRender}>
+      <FileBody threadId="t" cwd="/repo" path="notes.md" file={makeFile("# V2\n", "r2")} line={null} />
+    </Profiler>,
+  );
+  expect(screen.getByRole("heading", { name: "V2" })).toBeInTheDocument();
+  expect(onRender.mock.calls.length).toBe(afterMount + 1);
+});
+
+it("hides Edit in Code for media, ZIP, Office, binary files, and project_removed or scratch threads", async () => {
+  useWorkspace.setState({ threads: { t: { id: "t", project_id: "p-1", cwd: "/repo" } as never } });
+
+  serve({ content: "", binary: true, truncated: false, size: 64 });
+  const mediaView = render(<Viewer threadId="t" tabId="tab" path="logo.png" line={null} />);
+  expect(await screen.findByRole("img")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit in Code" })).toBeNull();
+  mediaView.unmount();
+
+  const archive = buildZipArchive([{ name: "a.txt", data: Buffer.from("hi\n") }]);
+  serve({ content: "", binary: true, truncated: false, size: archive.byteLength }, archive);
+  const zipView = render(<Viewer threadId="t" tabId="tab" path="bundle.zip" line={null} />);
+  expect(await screen.findByRole("button", { name: /a\.txt/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit in Code" })).toBeNull();
+  zipView.unmount();
+
+  stubWorker();
+  const doc = buildDocx(docxParagraph("Doc body"));
+  serve({ content: "", binary: true, truncated: false, size: doc.byteLength }, doc);
+  const officeView = render(<Viewer threadId="t" tabId="tab" path="plan.docx" line={null} />);
+  expect(await screen.findByText("Doc body")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit in Code" })).toBeNull();
+  officeView.unmount();
+
+  serve({ content: "", binary: true, truncated: false, size: 64 }, new Uint8Array([0x00, 0x01]));
+  const binView = render(<Viewer threadId="t" tabId="tab" path="data.bin" line={null} />);
+  expect(await screen.findByText("Can’t show this file")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit in Code" })).toBeNull();
+  binView.unmount();
+
+  useWorkspace.setState({ threads: { t: { id: "t", project_id: "p-1", cwd: "/repo", project_removed: true } as never } });
+  serve({ content: "const x = 1;\n", binary: false, truncated: false, size: 13 });
+  const removedView = render(<Viewer threadId="t" tabId="tab" path="src/a.ts" line={null} />);
+  expect(await screen.findByRole("region", { name: "Read src/a.ts" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit in Code" })).toBeNull();
+  removedView.unmount();
+
+  useWorkspace.setState({ threads: { t: { id: "t", project_id: "p-1", cwd: "/repo", scratch: true } as never } });
+  serve({ content: "const x = 1;\n", binary: false, truncated: false, size: 13 });
+  render(<Viewer threadId="t" tabId="tab" path="src/a.ts" line={null} />);
+  expect(await screen.findByRole("region", { name: "Read src/a.ts" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit in Code" })).toBeNull();
 });

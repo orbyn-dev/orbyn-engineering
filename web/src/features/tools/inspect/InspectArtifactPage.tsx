@@ -9,6 +9,8 @@ import {
   ShieldQuestion,
   X,
 } from "lucide-react";
+import "../../../styles/toolcalls.css";
+import "../../../styles/tools.css";
 import {
   useCallback,
   useEffect,
@@ -312,7 +314,7 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
   }, [handleCancel, handleClose, view.kind]);
 
   return (
-    <main className="inspect-page" aria-labelledby="inspect-artifact-heading">
+    <div className="inspect-page">
       <div className="inspect-sheet">
         <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {announcement}
@@ -322,7 +324,7 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
           <div className="inspect-heading-group">
             <div className="inspect-title-row">
               <NarrowBack />
-              <h1 id="inspect-artifact-heading" className="inspect-title">
+              <h1 id="inspect-artifact-heading" className="inspect-title" data-page-title tabIndex={-1}>
                 Inspect artifact
               </h1>
             </div>
@@ -534,6 +536,6 @@ export function InspectArtifactPage({ onPickFile, onClose }: InspectArtifactPage
           </section>
         ) : null}
       </div>
-    </main>
+    </div>
   );
 }

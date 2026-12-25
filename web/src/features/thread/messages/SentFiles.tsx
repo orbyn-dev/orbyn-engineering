@@ -1,10 +1,11 @@
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useState, type MouseEvent } from "react";
 import { attachmentBlob } from "../api";
+import { isMacClient } from "../../../lib/platform";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { TimelineThread } from "../timeline/timelineThread";
 import { FileTypeIcon } from "../../content";
-import { openChatSource } from "./ChatSourceLinks";
+import { openChatSource, useChatQuickPeek } from "./ChatSourceLinks";
 import { fileLinkTarget } from "../../../lib/links";
 import type { SentAttachment } from "../../../product/timeline/types";
 
@@ -72,6 +73,7 @@ export function SentFiles({
   text: string;
 }) {
   const threadId = use(TimelineThread);
+  const quickPeek = useChatQuickPeek();
   const files = attachments ?? [];
   const images = files.filter(isImage);
   const chips = files.filter((file) => !isImage(file));
@@ -81,12 +83,17 @@ export function SentFiles({
     useUi.getState().openFileTab({ kind: "attachment", id: file.id, name: file.name, mime: file.mime });
   };
 
-  const reveal = (path: string) => {
+  const reveal = (path: string, event?: MouseEvent) => {
     const thread = threadId ? useWorkspace.getState().threads[threadId] : null;
     const target = fileLinkTarget(path, thread?.cwd);
     if (!target) return useUi.getState().pushToast("This path cannot be opened in Code.");
-    openChatSource(threadId, target.path, target.line, path);
+    if (event?.altKey && quickPeek) {
+      quickPeek({ threadId, path: target.path, line: target.line, raw: path });
+      return;
+    }
+    void openChatSource(threadId, target.path, target.line, path);
   };
+  const peekHint = isMacClient() ? "Option+Click to quick peek" : "Alt+Click to quick peek";
 
   const paths = sentPaths(text);
   if (files.length === 0 && paths.length === 0) return null;
@@ -142,8 +149,8 @@ export function SentFiles({
                 type="button"
                 className="sent-path"
                 aria-label={`Show ${path}`}
-                title={path}
-                onClick={() => reveal(path)}
+                title={`${path} · ${peekHint}`}
+                onClick={(event) => reveal(path, event)}
               >
                 <FileTypeIcon path={path} size={12} />
                 <span>{basename(path)}</span>

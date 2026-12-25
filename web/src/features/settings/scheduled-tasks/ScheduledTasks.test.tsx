@@ -8,7 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { useModelStore } from "../../../product/state/modelStore";
 import { wireWrites } from "../../../wire.test-support";
 import { installMockFetch } from "../../../test-support";
-import { ScheduledTaskDefaults, ScheduledTasksPage, ScheduledTasksSection } from "./ScheduledTasks";
+import { ScheduledTasksPage } from "./ScheduledTasks";
 import * as settingsApi from "../api";
 import { cadence, nextFiring } from "./scheduleTime";
 
@@ -25,7 +25,7 @@ it("opens the linked task's page on its Runs tab, and the editor only from Edit"
   window.location.hash = "#/settings/tasks?task=task-review";
   installMockFetch();
   const user = userEvent.setup();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
 
   expect(await screen.findByRole("heading", { name: "Daily review" })).toBeVisible();
   expect(screen.getByRole("tab", { name: "Runs", selected: true })).toBeVisible();
@@ -38,7 +38,7 @@ it("opens the editor straight away from an Edit link", async () => {
   ready();
   window.location.hash = "#/settings/tasks?task=task-review&edit=1";
   installMockFetch();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   expect(await screen.findByRole("dialog", { name: "Edit scheduled task" })).toBeVisible();
 });
 
@@ -76,12 +76,12 @@ it.each(["", "&edit=1"])("explains unavailable tasks without silently changing t
   window.location.hash = url;
   installMockFetch();
   const user = userEvent.setup();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   expect(await screen.findByText("Task unavailable")).toBeVisible();
   expect(window.location.hash).toBe(url);
   expect(screen.queryByRole("dialog")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Back to scheduled tasks" }));
-  expect(window.location.hash).toBe("#/settings/tasks");
+  expect(window.location.hash).toBe("#/tasks");
   expect(await screen.findByRole("table", { name: "Tasks" })).toBeVisible();
 });
 
@@ -91,7 +91,7 @@ it("keeps the saved UTC offset when editing a fixed schedule on a different devi
   vi.spyOn(Date.prototype, "getTimezoneOffset").mockReturnValue(-345);
   installMockFetch();
   const user = userEvent.setup();
-  const view = render(<ScheduledTasksSection />);
+  const view = render(<ScheduledTasksPage />);
   const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
   expect(within(dialog).getByText(/Fixed at UTC\+00:00/)).toBeVisible();
   await user.type(within(dialog).getByLabelText("Name"), " updated");
@@ -104,7 +104,7 @@ it("keeps the saved UTC offset when editing a fixed schedule on a different devi
   expect(window.location.hash).toBe("#/tasks?task=task-elsewhere");
   expect(await screen.findByRole("heading", { name: "Explain the event log updated" })).toBeVisible();
   view.unmount();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   await user.click(await screen.findByRole("button", { name: "Edit" }));
   const reopened = await screen.findByRole("dialog", { name: "Edit scheduled task" });
   expect(within(reopened).getByLabelText("Name")).toHaveValue("Explain the event log updated");
@@ -127,7 +127,7 @@ it("s-x-task-edit: deletes a task only after the second question inside Edit", a
   installMockFetch();
   const calls = { some: (test: (call: { method: string; path: string }) => boolean) => vi.mocked(fetch).mock.calls.map(([url, init]) => ({ method: (init as RequestInit | undefined)?.method ?? "GET", path: String(url) })).some(test) };
   const user = userEvent.setup();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   await user.click(await screen.findByRole("button", { name: "Edit Daily review" }));
   await user.click(await screen.findByRole("button", { name: "Delete task…" }));
   expect(calls.some((call) => call.method === "DELETE")).toBe(false);
@@ -142,7 +142,7 @@ it("opens a task from its row and starts a run from there", async () => {
   installMockFetch();
   const calls = { some: (test: (call: { method: string; path: string }) => boolean) => vi.mocked(fetch).mock.calls.map(([url, init]) => ({ method: (init as RequestInit | undefined)?.method ?? "GET", path: String(url) })).some(test) };
   const user = userEvent.setup();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   await user.click(await screen.findByRole("button", { name: "Open Daily review" }));
   expect(await screen.findByRole("heading", { name: "Daily review" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Run now" }));
@@ -154,7 +154,7 @@ it("s-x-task-edit-error: puts Name first, typed by the person, and refuses to sa
   window.location.hash = "#/settings/tasks?task=task-review";
   installMockFetch();
   const user = userEvent.setup();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   await user.click(await screen.findByRole("button", { name: "Edit" }));
   const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
   const name = within(dialog).getByRole("textbox", { name: "Name" });
@@ -174,7 +174,7 @@ async function openIncomingHook() {
   window.location.hash = "#/settings/tasks";
   installMockFetch();
   const user = userEvent.setup();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   await user.click(await screen.findByText("Incoming hook"));
   expect(await screen.findByRole("heading", { name: "Incoming hook" })).toBeVisible();
   return user;
@@ -212,7 +212,7 @@ it("s-x-tasks-list: lists each task with when it runs and nothing under it but t
   ready();
   window.location.hash = "#/settings/tasks";
   installMockFetch();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   const row = (await screen.findByRole("button", { name: "Open Daily review" })).closest("[role=row]") as HTMLElement;
   expect(within(row).getAllByRole("cell")[1]).toHaveTextContent(/^Every 30 min$/);
 });
@@ -230,18 +230,18 @@ it("s-x-task-history-deliveries: shows who sent each delivery as the sender's ow
   expect(screen.queryByText("From", { exact: true })).toBeNull();
 });
 
-it("s-x-task-deliveries-outcomes: answers a delivery as 202 Accepted or 200 with one of six outcomes, each explained, and only Failed in the failed style", async () => {
+it("s-x-task-deliveries-outcomes: answers a delivery as 202 Accepted or 200 with a recorded outcome, each explained, and only Failed in the failed style", async () => {
   const delivery = (id: string, status: string) => ({ id, task_id: "task-hook", status, received_at: "2026-10-30T10:00:00Z", headers: {}, body: "{}", prompt: null, thread_id: null });
-  vi.spyOn(api, "taskDeliveries").mockResolvedValue(["accepted", "bad_signature", "filtered", "duplicate", "stale", "disabled", "failed"].map((status, at) => delivery(`d${at}`, status)));
+  vi.spyOn(api, "taskDeliveries").mockResolvedValue(["accepted", "bad_signature", "filtered", "duplicate", "stale", "disabled", "skipped", "failed"].map((status, at) => delivery(`d${at}`, status)));
   const user = await openIncomingHook();
   await user.click(screen.getByRole("tab", { name: "Webhook deliveries" }));
   const table = await screen.findByRole("table", { name: "Deliveries" });
-  const answers = ["202 Accepted", "200 Bad signature", "200 Filtered out", "200 Duplicate", "200 Stale", "200 Disabled", "200 Failed"];
+  const answers = ["202 Accepted", "200 Bad signature", "200 Filtered out", "200 Duplicate", "200 Stale", "200 Disabled", "200 Skipped", "200 Failed"];
   expect(answers.map((text) => within(table).getByText(text).textContent)).toEqual(answers);
   const deliveryPill = (text: string) => within(table).getByText(text).closest(".native-status-pill") as HTMLElement;
   expect(deliveryPill("200 Bad signature").closest("[title]")).toHaveAttribute("title", "The signature didn’t match. Nothing ran.");
   expect(deliveryPill("200 Stale").closest("[title]")).toHaveAttribute("title", "Too old to run. Nothing ran.");
-  expect(deliveryPill("200 Failed").closest("[title]")).toHaveAttribute("title", "Accepted, but the run failed.");
+  expect(deliveryPill("200 Failed").closest("[title]")).toHaveAttribute("title", "The task could not start. Check Runs for details.");
   expect(deliveryPill("200 Failed")).toHaveAttribute("data-tone", "failed");
   expect(deliveryPill("200 Bad signature")).not.toHaveAttribute("data-tone", "failed");
 });
@@ -294,24 +294,11 @@ it("s-x-task-history-empty: says so when a task has no runs yet", async () => {
   expect(screen.getByText("Runs appear here once the task has run.")).toBeVisible();
 });
 
-it("s-tasks: shows the two task defaults on the settings page, with Run while closed gone", async () => {
-  ready();
-  window.location.hash = "#/settings/tasks";
-  installMockFetch();
-  render(<ScheduledTaskDefaults />);
-  expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
-  expect(screen.queryByRole("table", { name: "Tasks" })).toBeNull();
-  expect(await screen.findByRole("switch", { name: "Skip a run when a limit is near" })).toBeVisible();
-  expect(screen.getByText("Waits when Codex’s usage window reaches 90%+. Applies to scheduled and follow-up runs.")).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Notify when a run finishes or fails" })).toBeChecked();
-  expect(screen.queryByText(/while closed/i)).toBeNull();
-});
-
 /** Opens New scheduled task from the task list the mock serves. */
 async function openNewTask() {
   window.location.hash = "#/settings/tasks";
   const user = userEvent.setup();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   // The list settles from its loading state into rows or the empty state; a click on the button
   // that settle replaces would be lost.
   await waitFor(() => expect(screen.queryByText("Loading tasks")).toBeNull());
@@ -349,7 +336,7 @@ it("restores the last valid interval when editing clears or enters a fractional 
   ready();
   window.location.hash = "#/settings/tasks?task=task-review&edit=1";
   installMockFetch();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
   const interval = within(dialog).getByRole("spinbutton", { name: "Every (minutes)" });
   expect(interval).toHaveValue(30);
@@ -379,7 +366,7 @@ it.each([["", 30], ["1.5", 30], ["4294967296", 30]])(
     ready();
     window.location.hash = "#/settings/tasks?task=task-review&edit=1";
     installMockFetch();
-    render(<ScheduledTasksSection />);
+    render(<ScheduledTasksPage />);
     const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
     fireEvent.change(within(dialog).getByRole("spinbutton", { name: "Every (minutes)" }), { target: { value } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
@@ -466,7 +453,7 @@ it("keeps an edited task's own project, and Save, even when that project is not 
   });
   window.location.hash = "#/settings/tasks?task=task-review&edit=1";
   installMockFetch();
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   const dialog = await screen.findByRole("dialog", { name: "Edit scheduled task" });
   expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeEnabled();
   expect(within(dialog).getByRole("button", { name: "Project" })).toHaveTextContent("This task's project");
@@ -539,12 +526,12 @@ it("s-x-tasks-states: shows New task once while the list is empty (the empty sta
     input === "/api/tasks" && (init?.method ?? "GET") === "GET"
       ? new Response("[]", { status: 200, headers: { "content-type": "application/json" } })
       : mockFetch(input, init)));
-  const empty = render(<ScheduledTasksSection />);
+  const empty = render(<ScheduledTasksPage />);
   expect(await screen.findByText("No scheduled tasks")).toBeVisible();
   expect(screen.getAllByRole("button", { name: "New task" })).toHaveLength(1);
   empty.unmount();
   vi.stubGlobal("fetch", mockFetch);
-  render(<ScheduledTasksSection />);
+  render(<ScheduledTasksPage />);
   await screen.findByRole("table", { name: "Tasks" });
   expect(screen.getAllByRole("button", { name: "New task" })).toHaveLength(1);
 });

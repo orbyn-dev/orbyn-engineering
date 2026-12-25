@@ -1,0 +1,154 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { installMockFetch } from "../../../test-support";
+import { useLiveVoiceCallStore } from "../../voice";
+import { PluginsPage } from "../PluginsPage";
+import { resetPluginsStore, usePluginsStore } from "../state/pluginsStore";
+
+describe("StreamingVoicePage full-duplex live voice settings", () => {
+  beforeEach(() => {
+    resetPluginsStore();
+    useLiveVoiceCallStore.getState().reset();
+    installMockFetch();
+  });
+
+  afterEach(() => {
+    cleanup();
+    resetPluginsStore();
+    useLiveVoiceCallStore.getState().reset();
+    vi.restoreAllMocks();
+  });
+
+  it("renders Live provider selector, Settings → Providers status link, and curated 2-column Voice Picker", async () => {
+    const user = userEvent.setup();
+    render(<PluginsPage plugin="streaming_voice" />);
+
+    expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+
+    // Honest local readiness: disabled + unavailable mock must NEVER claim "Local · Ready", and mount must not set providerExplicit.
+    expect(screen.queryByText("Local · Ready")).toBeNull();
+    expect(await screen.findByText("Local · Disabled")).toBeVisible();
+    expect(useLiveVoiceCallStore.getState().providerExplicit).toBe(false);
+
+    expect(screen.getByRole("link", { name: "Settings → Providers" })).toHaveAttribute(
+      "href",
+      "#/settings/providers",
+    );
+    await user.click(screen.getByRole("button", { name: "Live provider" }));
+    expect(screen.queryByRole("option", { name: /Local Whisper \+ macOS Voice/ })).toBeNull();
+    await user.click(screen.getByRole("option", { name: /OpenAI Realtime/ }));
+    await waitFor(() =>
+      expect(usePluginsStore.getState().overview?.voice.live_provider).toBe("openai_realtime"),
+    );
+    expect(await screen.findByText("API key needed")).toBeVisible();
+    expect(screen.queryByText("Key configured")).toBeNull();
+
+    expect(screen.getByRole("slider", { name: "Voice speed" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Voice language" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Preview Sage" })).toBeVisible();
+  });
+
+  it("saves voice routing mode and optional fast companion model override (and clears when blank)", async () => {
+    const user = userEvent.setup();
+    render(<PluginsPage plugin="streaming_voice" />);
+    expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+
+    // Default routing mode is Fast Voice Companion.
+    const routingBtn = screen.getByRole("button", { name: "Voice routing mode" });
+    expect(routingBtn).toHaveTextContent("Fast Voice Companion (Recommended)");
+    await user.click(routingBtn);
+    await user.click(screen.getByRole("option", { name: /Direct to Thread/ }));
+    await waitFor(() =>
+      expect(usePluginsStore.getState().overview?.voice.routing_mode).toBe("direct_thread"),
+    );
+
+    // Invalid fast companion model shows inline alert error and blocks save.
+    const modelInput = screen.getByLabelText("Fast companion model");
+    expect(modelInput).toHaveAttribute("placeholder", "Auto (fastest connected model)");
+    await user.type(modelInput, "gpt-4o-mini?key=leak");
+    await user.click(screen.getByRole("button", { name: "Save model" }));
+    expect(await screen.findByText(/Model ID/i)).toHaveAttribute("role", "alert");
+    expect(modelInput).toHaveAttribute("aria-invalid", "true");
+    expect(usePluginsStore.getState().overview?.voice.fast_talker_model).toBeUndefined();
+
+    // Valid fast companion model clears error and saves.
+    await user.clear(modelInput);
+    await user.type(modelInput, "  gpt-4o-mini  ");
+    await user.click(screen.getByRole("button", { name: "Save model" }));
+    await waitFor(() =>
+      expect(usePluginsStore.getState().overview?.voice.fast_talker_model).toBe("gpt-4o-mini"),
+    );
+    expect(screen.queryByText(/Model ID/i)).toBeNull();
+
+    // Clearing the model input omits fast_talker_model (undefined) on save.
+    await user.clear(modelInput);
+    await user.click(screen.getByRole("button", { name: "Save model" }));
+    await waitFor(() =>
+      expect(usePluginsStore.getState().overview?.voice.fast_talker_model).toBeUndefined(),
+    );
+  });
+
+  it("shows honest Local · Unavailable when enabled without a ready recognizer and Local · Ready only when ready", async () => {
+    const mock = installMockFetch();
+    mock.handle("PUT", "/api/voice/config", {
+      enabled: true,
+      engine: "builtin_sherpa",
+      hotkey: "Option+Shift+Space",
+      floating_pill: true,
+      tts_replies: false,
+      include_active_window_default: false,
+      mode: "dictation",
+      live_provider: "local_hybrid",
+    });
+
+    render(<PluginsPage plugin="streaming_voice" />);
+    expect(await screen.findByText("Local · Unavailable")).toBeVisible();
+    expect(screen.queryByText("Local · Ready")).toBeNull();
+
+    // Flip voiceStatus to ready=true -> pill honestly becomes Local · Ready.
+    usePluginsStore.setState({
+      voiceStatus: {
+        ready: true,
+        engine: "builtin_sherpa",
+        model_installed: true,
+        model_name: "sherpa-onnx-streaming-zipformer-en",
+        listening: false,
+      },
+    });
+    expect(await screen.findByText("Local · Ready")).toBeVisible();
+  });
+
+  it("renders OS-appropriate voice engine labels on macOS, Windows, and Linux", async () => {
+    const origPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+    const setPlatform = (value: string) =>
+      Object.defineProperty(window.navigator, "platform", { configurable: true, value });
+    try {
+      const cases = [
+        ["MacIntel", "Local Speech + Apple Speech", /Apple AVSpeechSynthesizer/i, "Option+Shift+Space", /Option\+Shift\+Space or Command\+Shift\+V/, /Keychain, Passwords/],
+        ["Win32", "Local Speech + Windows Speech", /Windows Speech \(SAPI\)/i, "Alt+Shift+Space", /Alt\+Shift\+Space or Ctrl\+Shift\+V/, /Credential Manager/],
+        ["Linux x86_64", "Local Speech + System Speech", /operating system speech synthesizer/i, "Alt+Shift+Space", /Alt\+Shift\+Space or Ctrl\+Shift\+V/, /system keyrings/],
+      ] as const;
+      for (const [platform, optionLabel, ttsPattern, placeholder, hintPattern, excludedPattern] of cases) {
+        cleanup();
+        resetPluginsStore();
+        useLiveVoiceCallStore.getState().reset();
+        setPlatform(platform);
+        render(<PluginsPage plugin="streaming_voice" />);
+        expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+        expect(screen.getByRole("button", { name: "Live provider" })).toHaveTextContent(optionLabel);
+        expect(screen.getByText(ttsPattern)).toBeVisible();
+        expect(screen.getByLabelText("Global & in-app shortcut")).toHaveAttribute("placeholder", placeholder);
+        expect(screen.getByText(hintPattern)).toBeVisible();
+        expect(screen.getByText(excludedPattern)).toBeVisible();
+        if (platform !== "MacIntel") {
+          expect(screen.queryByText(/Command\+Shift\+V/i)).toBeNull();
+        }
+      }
+    } finally {
+      if (origPlatform) Object.defineProperty(window.navigator, "platform", origPlatform);
+    }
+  });
+});

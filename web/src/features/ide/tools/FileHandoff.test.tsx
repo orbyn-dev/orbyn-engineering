@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
+import * as personKey from "../../../api/personKey";
 import type { Thread } from "../../../api/types";
 import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
 import { useComposerChips } from "../../../product/state/composerChipStore";
@@ -10,7 +11,8 @@ import { IdeModeSwitch } from "../IdeModeSwitch";
 import { useIdeMode } from "../ideModeStore";
 import { sessionFor } from "../session/codeSession";
 import { ExplorerTool } from "./CodeTools";
-import { matchingChat, useFileHandoff } from "./useFileHandoff";
+import { activeChatDropHint, offerToChat, useChatDropOffer } from "./chatDrop";
+import { matchingChat, sendSelectionToThread, useFileHandoff } from "./useFileHandoff";
 
 const mocks = vi.hoisted(() => ({ codeRoots: vi.fn(), tree: vi.fn(), fileAction: vi.fn() }));
 vi.mock("../api", () => ({ checkoutApi: () => mocks, codeRoots: mocks.codeRoots, ideApi: {} }));
@@ -75,7 +77,7 @@ it("offers the file through the keyboard menu and drops only its own drag on Cha
   render(<Host />);
   const file = await screen.findByRole("button", { name: "a.ts" });
   fireEvent.keyDown(file, { key: "F10", shiftKey: true });
-  expect(screen.getByRole("menuitem", { name: "Open in an outside editor" })).toBeEnabled();
+  expect(screen.getByRole("menuitem", { name: "Open in editor" })).toBeEnabled();
   expect(screen.getByRole("menuitem", { name: "Add to Chat" })).toBeEnabled();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   const values = new Map<string, string>();
@@ -128,4 +130,127 @@ it("refuses a managed selection after trust is withdrawn or a sibling replaces i
   }
   expect(useComposerChips.getState().chips).toEqual({});
   expect(useIdeMode.getState().localMode).toBe("ide");
+});
+
+it("allows Chat and outside-editor handoff on a secondary-repo main checkout", async () => {
+  const secondaryRoot = { ...root, repoId: "web", worktreeId: "web-main" };
+  const secondaryRow: ExplorerWorktree = { ...row, id: "web-main", path: "/web", is_main: true, threads: [] };
+  const secondarySession = sessionFor(secondaryRoot);
+  mocks.codeRoots.mockResolvedValue({ project_id: "atlas", worktrees: [secondaryRow] });
+  expect(matchingChat(secondaryRoot, secondaryRow)).toBe("t");
+
+  const { result } = renderHook(() => useFileHandoff(secondarySession, secondaryRow));
+  expect(result.current.target).toBe("t");
+  expect(result.current.canOpenOutside).toBe(true);
+  await act(async () => {
+    await result.current.attach("src/index.ts", { line: 4, end: 8, text: "export const x = 1;" });
+  });
+  expect(useComposerChips.getState().chips.t?.[0]).toMatchObject({
+    kind: "file",
+    path: "src/index.ts",
+    repoId: "web",
+    line: 4,
+    endLine: 8,
+    excerpt: "export const x = 1;",
+  });
+});
+
+it("updates matchingChat target live when window hash switches threads", async () => {
+  const t2 = { id: "t2", project_id: "atlas", cwd: "/atlas" } as Thread;
+  const bothRow: ExplorerWorktree = {
+    ...row,
+    threads: [
+      { id: "t", title: "First", running: false },
+      { id: "t2", title: "Second", running: false },
+    ],
+  };
+  useWorkspace.setState({ threads: { t: thread, t2 } });
+  const { result } = renderHook(() => useFileHandoff(session, bothRow));
+  expect(result.current.target).toBe("t");
+
+  act(() => {
+    window.location.hash = "#/threads/t2";
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await waitFor(() => expect(result.current.target).toBe("t2"));
+});
+
+it("opens outside editor and reveals in Finder/Explorer via checkout open-outside route with no Chat thread open", async () => {
+  window.location.hash = "#/projects/atlas";
+  const calls: { url: string; body: unknown }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      calls.push({ url: String(input), body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return new Response(null, { status: 202 });
+    }),
+  );
+  vi.spyOn(api, "editors").mockResolvedValue([
+    { id: "vscode", name: "VS Code", file_manager: false, launch_style: "goto" },
+    { id: "finder", name: "Finder", file_manager: true, launch_style: "reveal" },
+  ]);
+  const { result } = renderHook(() => useFileHandoff(session, row));
+  expect(result.current.target).toBeUndefined();
+  expect(result.current.canOpenOutside).toBe(true);
+
+  await act(async () => {
+    await result.current.outside("a.ts", { line: 12, column: 3 });
+  });
+  await act(async () => {
+    await result.current.reveal("a.ts");
+  });
+
+  expect(calls).toHaveLength(2);
+  expect(calls[0]!.url).toContain("/api/projects/atlas/worktrees/main/files/open-outside?checkout_revision=rev");
+  expect(calls[0]!.body).toEqual({ path: "a.ts", editor: "vscode", line: 12, column: 3 });
+  expect(calls[1]!.url).toContain("/api/projects/atlas/worktrees/main/files/open-outside?checkout_revision=rev");
+  expect(calls[1]!.body).toEqual({ path: "a.ts", reveal: true });
+});
+
+it("disables open-outside and reveal in plain browser sessions without a person key", async () => {
+  vi.spyOn(personKey, "canSendPersonKey").mockReturnValue(false);
+  const fetchSpy = vi.fn();
+  vi.stubGlobal("fetch", fetchSpy);
+  const { result } = renderHook(() => useFileHandoff(session, row));
+  expect(result.current.canOpenOutside).toBe(false);
+
+  await act(async () => {
+    await result.current.outside("a.ts");
+  });
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(session.store.getState().error).toContain("desktop app");
+
+  await act(async () => {
+    await result.current.reveal("a.ts");
+  });
+  expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+it("exposes reactive chat drop hints and standalone sendSelectionToThread helper", () => {
+  const { result } = renderHook(() => useChatDropOffer());
+  expect(result.current).toEqual({ active: false, label: "" });
+  expect(activeChatDropHint()).toEqual({ active: false, label: "" });
+
+  let stop!: () => void;
+  act(() => {
+    stop = offerToChat("tok-1", () => true, () => undefined, "Drop on Chat to attach src/app.ts");
+  });
+  expect(result.current).toEqual({ active: true, label: "Drop on Chat to attach src/app.ts" });
+  expect(activeChatDropHint()).toEqual({ active: true, label: "Drop on Chat to attach src/app.ts" });
+
+  act(() => stop());
+  expect(result.current).toEqual({ active: false, label: "" });
+
+  sendSelectionToThread("t", {
+    path: "src/app.ts",
+    selection: { line: 2, end: 5, text: "hello" },
+    switchToChat: false,
+  });
+  expect(useComposerChips.getState().chips.t?.[0]).toMatchObject({
+    kind: "file",
+    path: "src/app.ts",
+    line: 2,
+    endLine: 5,
+    excerpt: "hello",
+  });
 });

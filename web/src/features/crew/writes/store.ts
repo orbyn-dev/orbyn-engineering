@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { ApiFailure } from "../../../api/client";
+import { ApiFailure, NETWORK_ERROR } from "../../../api/client";
 import type { CrewHeadProofDone } from "../../../generated/CrewHeadProofDone";
 import type { CrewTaskCancelled } from "../../../generated/CrewTaskCancelled";
 import type { CrewTaskRetried } from "../../../generated/CrewTaskRetried";
@@ -44,6 +44,9 @@ export const CHECK_THE_TASK = "Check the task’s state before trying again.";
  * "not cancelled" itself.
  */
 export function failureText(kind: WriteKind, status: number, code: string, message: string): string {
+  if (kind === "cancel" && code === NETWORK_ERROR && status === 0) {
+    return `We couldn’t confirm whether the task stopped. ${CHECK_THE_TASK}`;
+  }
   if (kind === "cancel" && status === 502) {
     return code === "engine_unavailable" && CANCEL_502.some((known) => message.startsWith(known)) ? message : CHECK_THE_TASK;
   }

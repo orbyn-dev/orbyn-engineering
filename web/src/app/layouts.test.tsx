@@ -53,21 +53,21 @@ describe("layouts by window width", () => {
     expect(screen.queryByRole("button", { name: "Focus view" })).toBeNull();
     expect(sidebar()).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Search chats" }));
-    await user.click(await screen.findByRole("button", { name: /^Focus view/ }));
+    await user.click(await screen.findByRole("option", { name: /^Focus view/ }));
     expect(sidebar()).toBeNull();
     await waitFor(() => expect(panel()).toBeNull());
     expect(useUi.getState().sidebarCollapsed).toBe(false);
     expect(useUi.getState().panelOpen).toBe(true);
     await user.keyboard("{Control>}k{/Control}");
-    await user.click(await screen.findByRole("button", { name: /^Exit Focus view/ }));
+    await user.click(await screen.findByRole("option", { name: /^Exit Focus view/ }));
     expect(sidebar()).toBeVisible();
     expect(panel()).toBeVisible();
     expect(useUi.getState().panelTab).toBe(tab);
     expect(screen.getByRole("textbox", { name: /^Message/ })).toHaveFocus();
   });
 
-  it("docks the sidebar, the thread and the panel from 1160 px", async () => {
-    setViewportWidth(1160);
+  it("docks the sidebar, the thread and the panel from 1024 px", async () => {
+    setViewportWidth(1024);
     const user = userEvent.setup();
     render(<App />);
     await user.click(await showPanel());
@@ -76,8 +76,8 @@ describe("layouts by window width", () => {
     expect(thread()).not.toHaveAttribute("hidden");
   });
 
-  it("layout-medium, layout-medium-panel: keeps the sidebar docked from 900 to 1159 px and floats the panel over the thread", async () => {
-    setViewportWidth(1159);
+  it("layout-medium, layout-medium-panel: keeps the sidebar docked from 900 to 1023 px and floats the panel over the thread", async () => {
+    setViewportWidth(1023);
     const user = userEvent.setup();
     render(<App />);
     const button = await showPanel();
@@ -257,13 +257,14 @@ describe("the phone's panel button", () => {
     const linked = render(<App />);
     const toggle = await showPanel();
     const topbar = toggle.closest(".topbar") as HTMLElement;
-    const linkedChip = await within(topbar).findByRole("button", { name: "Linked threads" }, { timeout: 8000 });
-    expect(topbar.querySelector(".crumbs")).toContainElement(linkedChip);
+    expect(within(topbar).queryByRole("button", { name: "Linked threads" })).toBeNull();
     const toggles = topbar.querySelector<HTMLElement>(".layout-toggles")!;
     expect(within(toggles).getAllByRole("button").map((one) => one.getAttribute("aria-label") ?? one.textContent)).toEqual([
       "Show side panel",
       "Thread menu",
     ]);
+    await userEvent.setup().click(within(toggles).getByRole("button", { name: "Thread menu" }));
+    expect(await screen.findByRole("menuitem", { name: "Linked threads" })).toBeVisible();
     linked.unmount();
 
     setViewportWidth(390);
@@ -352,7 +353,7 @@ describe("the phone's panel button", () => {
 
     const ctxTab = /\.ctx-tab\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
     expect(ctxTab).toMatch(/gap:\s*3px;/);
-    expect(ctxTab).toMatch(/flex:\s*0 1 148px;/);
+    expect(ctxTab).toMatch(/flex:\s*0 0 auto;/);
     expect(ctxTab).toMatch(/min-width:\s*90px;/);
     expect(ctxTab).toMatch(/max-width:\s*176px;/);
     expect(ctxTab).toMatch(/padding:\s*0 4px 0 7px;/);
@@ -363,15 +364,16 @@ describe("the phone's panel button", () => {
 
     expect(/\.ctx-tab-btn\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "").toMatch(/gap:\s*4px;/);
     const ctxClose = /\.ctx-tab-close\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
-    expect(ctxClose).toMatch(/width:\s*20px;/);
-    expect(ctxClose).toMatch(/height:\s*20px;/);
+    expect(ctxClose).toMatch(/width:\s*24px;/);
+    expect(ctxClose).toMatch(/height:\s*24px;/);
 
-    expect(stripCss).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{\s*margin-top: var\(--titlebar-h\);/);
+    expect(stripCss).not.toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{\s*margin-top: var\(--titlebar-h\);/);
+    expect(stripCss).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\],\s*:has\(> \.drawer-head\)\)\s*> \.ctx-strip/);
     const stripClearance = /> \.ctx-strip\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
     expect(stripClearance).toMatch(/padding-right:\s*max\(6px,\s*calc\(var\(--bar-end-w,\s*0px\) \+ 14px \+ 6px\)\);/);
   });
 
-  it("wraps composer bar/context and ellipsizes repos chip & forked mobile thread topbar cleanly", () => {
+  it("wraps composer bar/context and keeps the mobile thread topbar single-row without wrapping branch or chips", () => {
     const composerCss = readFileSync(join(process.cwd(), "src/styles/composer.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const reposCss = readFileSync(join(process.cwd(), "src/features/repos/repos.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const threadCss = [
@@ -390,9 +392,8 @@ describe("the phone's panel button", () => {
     expect(reposChip).toMatch(/overflow:\s*hidden;/);
 
     const threadMobile = [...threadCss.matchAll(/@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "").join("\n");
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\)\s*\{[^}]*height:\s*auto;[^}]*flex-wrap:\s*wrap;/s);
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs\s*\{[^}]*flex-wrap:\s*wrap;/s);
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs \.page-sub\s*\{[^}]*flex:\s*1\s+0\s+100%;[^}]*flex-wrap:\s*wrap;/s);
+    expect(threadMobile).not.toMatch(/flex-wrap:\s*wrap/);
+    expect(threadMobile).not.toMatch(/\.topbar-branch-group\s*\{[^}]*flex:\s*1\s+0\s+100%/s);
     expect(threadMobile).toMatch(/\.thread-main > \.topbar \.fam-line\s*\{[^}]*max-width:\s*100%;/s);
     const chipNorm = /\.thread-main > \.topbar \.crumbs :is\(\.fam-chip,\s*\.pr-chip,\s*\.repos-chip,\s*\.iss-chip-btn\)\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
     expect(chipNorm).toMatch(/min-height:\s*24px;/);
@@ -403,12 +404,34 @@ describe("the phone's panel button", () => {
     expect(chipNorm).toMatch(/font-size:\s*var\(--text-caption\);/);
   });
 
+  it("suppresses duplicate NarrowBack in phone ThreadTopBar and surfaces Branch, Git and Pull requests inside Thread menu", async () => {
+    setViewportWidth(390);
+    useUi.setState({ layoutKey: "t-done", panelOpen: false });
+    const user = userEvent.setup();
+    render(<App />);
+    const toggle = await showPanel();
+    const topbar = toggle.closest(".topbar") as HTMLElement;
+    expect(within(topbar).queryByRole("link", { name: "Back to threads" })).toBeNull();
+    expect(topbar.querySelector(".topbar-branch-group")).toBeNull();
+    expect(within(topbar).queryByRole("button", { name: "Pull requests" })).toBeNull();
+
+    await user.click(within(topbar).getByRole("button", { name: "Thread menu" }));
+    const menu = await screen.findByRole("menu", { name: "Thread menu" });
+    const branchItem = within(menu).getByRole("menuitem", { name: "Branch" });
+    expect(branchItem).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "Git…" })).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "Pull requests" })).toBeVisible();
+
+    await user.click(branchItem);
+    expect(await screen.findByRole("dialog", { name: "Switch branch" })).toBeVisible();
+  });
+
   it("gives CommandPalette a backdrop scrim, visible search focus ring, and ellipsized input", () => {
     const paletteCss = readFileSync(join(process.cwd(), "src/features/workspace/palette/styles/palette.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 
     expect(paletteCss).toMatch(/\.palette::backdrop\s*\{[^}]*background:\s*var\(--color-backdrop\);/s);
     expect(paletteCss).toMatch(/\.palette-search:has\(input:focus-visible\)\s*\{[^}]*border-color:\s*var\(--color-focus\);/s);
-    expect(paletteCss).toMatch(/\.palette-search input\s*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/s);
+    expect(paletteCss).toMatch(/\.palette-search input[^{]*\{[^}]*min-width:\s*0;[^}]*text-overflow:\s*ellipsis;/s);
   });
 
   it("phone-panel-sheet: tapping it opens the sheet over the thread with Close in the strip and no Maximise or tab menu", async () => {
@@ -444,7 +467,7 @@ describe("the phone's sidebar", () => {
     await user.click(toggle);
     // A drawer over the thread: the places in the sidebar are reachable without leaving the page.
     expect(sidebar()).toBeInTheDocument();
-    expect(within(sidebar()!).getByRole("button", { name: "Work" })).toBeInTheDocument();
+    expect(within(sidebar()!).getByRole("button", { name: "Tools & Apps" })).toBeInTheDocument();
     expect(container.querySelector(".sidebar-drawer")).not.toBeNull();
     expect(scrim(container)).not.toBeNull();
     expect(container.querySelector(".shell")).toHaveAttribute("data-drawer", "open");
@@ -452,7 +475,7 @@ describe("the phone's sidebar", () => {
     // Focus lands in the drawer, on its first control.
     expect(within(sidebar()!).getByRole("button", { name: "Search chats" })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toHaveAttribute("aria-expanded", "true");
-    const workspace = within(sidebar()!).getByRole("button", { name: "Work" });
+    const workspace = within(sidebar()!).getByRole("button", { name: "Tools & Apps" });
     if (workspace.getAttribute("aria-expanded") !== "true") await user.click(workspace);
     expect(within(sidebar()!).getByRole("link", { name: /^Reviews/ })).toBeInTheDocument();
   });
@@ -474,7 +497,7 @@ describe("the phone's sidebar", () => {
     expect(document.documentElement.style.overflow).toBe("");
     // A destination in the sheet is a choice: it closes the sheet and changes the page.
     await user.click(screen.getByRole("button", { name: "Show sidebar" }));
-    await user.click(within(sidebar()!).getByRole("button", { name: "Work" }));
+    await user.click(within(sidebar()!).getByRole("button", { name: "Tools & Apps" }));
     await user.click(within(sidebar()!).getByRole("link", { name: /^Reviews/ }));
     await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
     expect(container.querySelector(".shell")).not.toHaveAttribute("data-drawer");
@@ -546,7 +569,7 @@ describe("the phone's sidebar", () => {
     // The open thread's own row menu is a button, not a link: settling it leaves for the next thread.
     const row = (await within(sidebar()!).findByText("Explain how the event log resumes")).closest("a") as HTMLElement;
     fireEvent.contextMenu(row);
-    await user.click(await screen.findByRole("menuitem", { name: "Settle thread" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Settle chat" }));
     await waitFor(() => expect(sidebar()).not.toBeInTheDocument());
     await waitFor(() => expect(window.location.hash).not.toBe("#/threads/t-done"));
     // Focus follows the new page to its own title, and not to a node the sheet took with it.

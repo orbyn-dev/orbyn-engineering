@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "./api";
 import { toFailure, useAsync } from "../../lib/useAsync";
+import { ErrorState } from "../../product/ui/states";
 import { Field } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { NativeButton, NativeSelect } from "../../ui/native";
@@ -85,6 +86,14 @@ export function ModelPriceDialog({ model, onClose, onSaved }: { model: string; o
       }
     >
       <p>Dollars per million tokens. Another tier never borrows the standard rate.</p>
+      {settings.status === "error" ? (
+        <ErrorState
+          title="Couldn’t load current prices"
+          failure={settings.error}
+          onRetry={() => void settings.reload()}
+          compact
+        />
+      ) : null}
       <Field label="Tier">
         {(props) => (
           <NativeSelect

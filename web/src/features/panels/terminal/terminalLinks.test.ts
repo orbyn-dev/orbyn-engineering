@@ -35,6 +35,20 @@ describe("findFileLinks", () => {
     ]);
   });
 
+  it("parses #L start-end and :start-end line ranges", () => {
+    expect(
+      findFileLinks("check src/app.ts#L10-L20 and src/b.ts:4-8").map(({ path, line, endLine, column }) => [
+        path,
+        line,
+        endLine ?? null,
+        column,
+      ]),
+    ).toEqual([
+      ["src/app.ts", 10, 20, null],
+      ["src/b.ts", 4, 8, null],
+    ]);
+  });
+
   it("keeps offsets on the path and leaves the sentence's punctuation out", () => {
     expect(findFileLinks("See (src/app.ts:12), then done.")).toEqual([
       { path: "src/app.ts", line: 12, column: null, start: 5, end: 18 },

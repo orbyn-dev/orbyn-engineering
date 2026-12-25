@@ -57,7 +57,7 @@ describe("an assignee id a write sends", () => {
   it("refuses the apply on GitLab and Linear instead of sending a login as the id", () => {
     for (const tracker of ["gitlab", "linear"] as const) {
       const built = assigneeChoice(tracker, ["riley", "sam"], ids);
-      expect("problem" in built ? built.problem : null).toMatch(/no id for riley/i);
+      expect("problem" in built ? built.problem : null).toMatch(/no tracker id found for riley/i);
     }
   });
 
@@ -72,7 +72,7 @@ describe("an assignee id a write sends", () => {
     const shared = [{ login: "sam", id: "3f1a7c2e-8b4d-4f6a-9c0e-2d5b7a9f1c3e" }, { login: "sam", id: "7d2e4b6a-1c3f-4a5b-8d9e-0f1a2b3c4d5e" }];
     for (const tracker of ["linear", "gitlab"] as const) {
       const built = assigneeChoice(tracker, ["sam"], shared);
-      expect("problem" in built ? built.problem : null).toMatch(/more than one sam/i);
+      expect("problem" in built ? built.problem : null).toMatch(/multiple tracker users match sam/i);
     }
     // The three that address people by login are unmoved: `id` is the login there, the same for both, so no id is ambiguous.
     const byLogin = [{ login: "sam", id: "sam" }, { login: "sam", id: "sam" }];
@@ -84,8 +84,8 @@ describe("an assignee id a write sends", () => {
   it("refuses an id resolved from a shared display name where the wire body is built, when it has the candidates", () => {
     const shared = [{ login: "sam", id: "3f1a7c2e-8b4d-4f6a-9c0e-2d5b7a9f1c3e" }, { login: "sam", id: "7d2e4b6a-1c3f-4a5b-8d9e-0f1a2b3c4d5e" }];
     // Both ids are well formed: only the people list says which name each of them came from.
-    expect(assigneeIdsProblem("linear", [shared[0]!.id], shared)).toMatch(/more than one sam/i);
-    expect(assigneeIdsProblem("linear", [shared[1]!.id], shared)).toMatch(/more than one sam/i);
+    expect(assigneeIdsProblem("linear", [shared[0]!.id], shared)).toMatch(/multiple tracker users match sam/i);
+    expect(assigneeIdsProblem("linear", [shared[1]!.id], shared)).toMatch(/multiple tracker users match sam/i);
     // A name only one of them carries still goes out.
     expect(assigneeIdsProblem("linear", [shared[0]!.id], [shared[0]!])).toBeNull();
     // Without the people list this side knows their shape only.

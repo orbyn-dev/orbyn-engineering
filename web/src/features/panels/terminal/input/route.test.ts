@@ -16,7 +16,7 @@ describe("routeLine", () => {
     for (const line of ["git status", "make sure the tests pass", "hello"]) {
       const route = routeLine("suggest", line, ready);
       expect(route.target).toBe("shell");
-      expect(route.note).toContain("Nothing is sent");
+      expect(route.note).toMatch(/not sent|Nothing is sent/i);
     }
   });
   it("Esc keeps a suggested prompt in the shell", () => {

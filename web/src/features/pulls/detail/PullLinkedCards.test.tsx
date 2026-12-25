@@ -98,11 +98,20 @@ describe("Linked threads card", () => {
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps its title and shows quiet bars while it loads, after the usual wait", async () => {
-    vi.spyOn(pullsApi, "linkedThreads").mockReturnValue(new Promise(() => undefined));
-    render(<LinkedThreadsCard projectId="p1" number={142} />);
+  it("reserves one linked-thread row before showing a delayed bar and then the empty result", async () => {
+    let release!: (threads: Thread[]) => void;
+    vi.spyOn(pullsApi, "linkedThreads").mockReturnValue(new Promise((resolve) => { release = resolve; }));
+    const { container } = render(<LinkedThreadsCard projectId="p1" number={142} />);
     expect(screen.getByText("Linked threads")).toBeInTheDocument();
+    const slot = container.querySelector(".pull-linked-skel");
+    expect(slot).toBeEmptyDOMElement();
+    expect(screen.queryByText("No thread is linked to this pull request.")).toBeNull();
     expect(await screen.findByLabelText("Loading linked threads")).toHaveAttribute("aria-busy", "true");
+    expect(slot?.childElementCount).toBe(1);
+    expect(screen.queryByText("No thread is linked to this pull request.")).toBeNull();
+    release([]);
+    expect(await screen.findByText("No thread is linked to this pull request.")).toBeVisible();
+    expect(slot).not.toBeInTheDocument();
   });
 
   it("archives a linked thread with an Undo toast, updates the card and workspace, and disables archive while running", async () => {

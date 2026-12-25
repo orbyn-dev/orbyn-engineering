@@ -19,7 +19,7 @@
         "minHeight": 480,
         "url": "index.html",
         "create": false,
-        "dragDropEnabled": false
+        "dragDropEnabled": true
       }
     ],
     "security": {
@@ -29,7 +29,8 @@
         "main-macos",
         "main-windows",
         "shell-windows",
-        "computer-overlay"
+        "computer-overlay",
+        "live-pill"
       ]
     }
   },
@@ -51,7 +52,8 @@
       "../../build/ui": "ui",
       "../../build/library": "library",
       "../../build/sdk": "sdk",
-      "../../build/models": "models"
+      "../../build/models": "models",
+      "../../build/helpers": "helpers"
     },
     "icon": [
       "icons/32x32.png",

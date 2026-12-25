@@ -11,7 +11,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
 import type { TimelineEntry, ToolItem } from "../../../product/timeline/types";
 import { ActivityDestination, ActivityPanel } from "./ActivityPanel";
-import { openActivityAt, openActivityDetails } from "./activityTarget";
+import { openActivityAt, openActivityDetails, openActivityWorkLog, useActivityTarget } from "./activityTarget";
 
 const at = (seq: number, label: string, ts: string): TimelineEntry => ({ seq, ts, label, detail: null, tone: "neutral" });
 const load = (timeline: TimelineEntry[]) =>
@@ -214,6 +214,56 @@ it("opens Details in Activity and returns to Events for a targeted run", async (
   expect(sections.getByRole("button", { name: "Events" })).toHaveAttribute("aria-pressed", "true");
 });
 
+it("renders the Work log slot in ActivityDestination and focuses it via openActivityWorkLog", async () => {
+  trustedSkillThread();
+  useActivityTarget.setState({ pending: null, workLogTarget: null });
+  const { rerender } = render(
+    <ActivityDestination
+      threadId="t"
+      sections={{
+        workLog: <div data-testid="chief-worklog-slot">Chief Work Log Content</div>,
+        details: <div role="group" aria-label="Thread details" />,
+        linked: <div>Family tree</div>,
+      }}
+    />,
+  );
+  const sections = within(screen.getByRole("group", { name: "Activity section" }));
+  expect(sections.getAllByRole("button").map((btn) => btn.textContent)).toEqual([
+    "Work log",
+    "Events",
+    "Details",
+    "Linked threads",
+  ]);
+  expect(sections.getByRole("button", { name: "Events" })).toHaveAttribute("aria-pressed", "true");
+
+  act(() => openActivityWorkLog("t", "run-9"));
+  expect(sections.getByRole("button", { name: "Work log" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByTestId("chief-worklog-slot")).toBeVisible();
+  expect(useActivityTarget.getState().workLogTarget).toMatchObject({ threadId: "t", runId: "run-9" });
+
+  act(() => openActivityAt("t", "run-1"));
+  expect(useActivityTarget.getState().workLogTarget).toBeNull();
+  expect(sections.getByRole("button", { name: "Events" })).toHaveAttribute("aria-pressed", "true");
+
+  await userEvent.click(sections.getByRole("button", { name: "Details" }));
+  expect(screen.queryByTestId("chief-worklog-slot")).toBeNull();
+  await userEvent.click(sections.getByRole("button", { name: "Work log" }));
+  expect(screen.getByTestId("chief-worklog-slot")).toBeVisible();
+
+  // When the workLog slot is absent, Work log button is hidden and Activity falls back cleanly to Events.
+  rerender(
+    <ActivityDestination
+      threadId="t"
+      sections={{
+        details: <div role="group" aria-label="Thread details" />,
+        linked: <div>Family tree</div>,
+      }}
+    />,
+  );
+  expect(sections.queryByRole("button", { name: "Work log" })).toBeNull();
+  expect(sections.getByRole("button", { name: "Events" })).toHaveAttribute("aria-pressed", "true");
+});
+
 it("eng2-skill-loaded: shows only scoped skill receipts, with source, revision and served bytes digest", async () => {
   const user = userEvent.setup();
   trustedSkillThread();
@@ -343,7 +393,7 @@ it("keeps a same-day call range compact", () => {
   load([at(1, "Tool: Read", new Date(2026, 11, 13, 9).toISOString()),
     at(2, "Tool: Read", new Date(2026, 11, 13, 13, 31).toISOString())]);
   render(<ActivityPanel threadId="t" />);
-  expect(screen.getByText("2").parentElement).toHaveTextContent("2 tool calls · 09:00–13:31");
+  expect(screen.getByText("2").parentElement).toHaveTextContent("2 tool calls · 4h 31m · 09:00–13:31");
 });
 
 describe("contextual links from Activity rows", () => {
@@ -427,13 +477,13 @@ describe("contextual links from Activity rows", () => {
     expect(within(failedItem).queryByRole("button", { name: "Open in Skills" })).toBeNull();
     expect(within(failedItem).getByRole("button", { name: "Locate original event" })).toBeVisible();
     await user.click(within(failedItem).getByRole("button", { name: "Tools & connectors" }));
-    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "tools" });
+    expect(parseRoute(window.location.hash)).toEqual({ name: "plugins", plugin: "mcp" });
 
     window.history.replaceState(null, "", "#/");
     const mcpItem = document.querySelector<HTMLElement>('[data-activity-seq="2"]')!;
     await user.click(within(mcpItem).getByText("Show details"));
     await user.click(within(mcpItem).getByRole("button", { name: "Tools & connectors" }));
-    expect(parseRoute(window.location.hash)).toEqual({ name: "settings", section: "tools" });
+    expect(parseRoute(window.location.hash)).toEqual({ name: "plugins", plugin: "mcp" });
   });
 
   it("omits contextual links on non-tool, non-skill, and ordinary successful built-in rows", async () => {

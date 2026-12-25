@@ -152,20 +152,18 @@ impl RunManager {
         error: Option<&str>,
         failure_note: Option<&Value>,
     ) -> Option<Run> {
-        // An agent may have committed, switched branch or added a worktree during the run.
         self.workspace.invalidate_status();
-        match self
+        let closed = match self
             .store
             .finish_run_with_sign_in(run_id, state, error, failure_note)
         {
             Ok((run, expired)) => {
                 self.gate.settle(&expired);
-                // A run may have pushed to a branch that has a pull request.
                 if let Ok(thread) = self.store.thread(&run.thread_id) {
                     self.scm_reads.project_all_changed(&thread.project_id);
-                    // And the run's files: change letters and the dirty summary moved.
                     self.explorer.changed(&thread.project_id);
                 }
+                crate::plugins::voice::maybe_speak_completed_run(&self.crew, state, &run);
                 Some(run)
             }
             Err(CoreError::RunClosed) => None,
@@ -173,7 +171,9 @@ impl RunManager {
                 tracing::error!(%failure, %run_id, "could not close a run");
                 None
             }
-        }
+        };
+        self.clear_chief_comms_state(run_id);
+        closed
     }
 
     pub(super) async fn drive(

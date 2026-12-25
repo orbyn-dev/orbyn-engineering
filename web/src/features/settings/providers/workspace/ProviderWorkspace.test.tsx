@@ -2,18 +2,20 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
+import { createEngineHostMock } from "../../../../../mock/engineHost";
 import type { ScopedPreferencesResult } from "../../../../generated/ScopedPreferencesResult";
+import { setEngineHostApi } from "../../../enginehost";
 import { useConnection } from "../../../../product/state/connection";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { wire, wireWrites } from "../../../../wire.test-support";
 import { ProvidersSection } from "../Providers";
+import { makeEngine } from "./tests/test-support";
 import { RuntimeArea } from "./providerRuntimeArea";
-import type { ReadinessRecord } from "./providerWorkspaceData";
-import type { EngineStatus } from "../../../../api/types";
+import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
 
-/** Settings → Providers against the committed provider frames (providers-index, provider-*, provider-readiness-*). */
+/** Settings → Providers against the Phase 3A single-column master list + 3-tab detail design. */
 let mock: MockApi;
 beforeEach(async () => {
   mock = installMockFetch();
@@ -22,17 +24,19 @@ beforeEach(async () => {
   await useWorkspace.getState().refreshEngines();
 });
 afterEach(() => {
+  setEngineHostApi(null);
   useConnection.setState({ offline: false });
 });
 
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
 };
 
 const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("tab", { name }));
+  const mapped = name === "Connections" ? "Account & Connection" : name === "Runtime" || name === "Behavior" || name === "Config" ? "Advanced" : name;
+  await user.click(await screen.findByRole("tab", { name: mapped }));
   return screen.findByRole("tabpanel");
 };
 
@@ -68,8 +72,8 @@ describe("providers index", () => {
     expect(within(row("DeepSeek Harness")).getByText("Connected")).toBeVisible();
     expect(within(row("DeepSeek Harness")).getByText("deepseek-chat")).toBeVisible();
 
-    // Antigravity is installed but signed out: readiness, account and default model stay plain without raw step prefixes.
-    await waitFor(() => expect(within(row("Antigravity")).getAllByText("Sign in required").length).toBeGreaterThan(0));
+    // Antigravity is installed but signed out: readiness shows Sign in required once, while Account and Default model stay quiet.
+    await waitFor(() => expect(within(row("Antigravity")).getAllByText("Sign in required")).toHaveLength(1));
     expect(within(row("Antigravity")).queryByText(/First failing step/)).toBeNull();
 
     // OpenCode lists its accounts and is keyed by account: Work endpoint, Personal native login.
@@ -86,9 +90,13 @@ describe("providers index", () => {
 
     expect(screen.queryByText("Readiness is shared")).toBeNull();
     expect(screen.queryByText("Installed is not usable")).toBeNull();
-    const nav = screen.getByRole("navigation", { name: "Providers" });
-    expect(within(nav).queryByRole("button", { name: "Readiness states" })).toBeNull();
-    expect(within(nav).queryByRole("button", { name: "Shared readiness record" })).toBeNull();
+    // Single-column layout: no nested left provider rail, and Model defaults sits right at the top.
+    expect(screen.queryByRole("navigation", { name: "Providers" })).toBeNull();
+    const defaultsCard = await screen.findByRole("region", { name: "Model defaults" });
+    expect(within(defaultsCard).getByText("Default model")).toBeVisible();
+    expect(within(defaultsCard).getByText("Effort and options")).toBeVisible();
+    expect(within(defaultsCard).getByText("Fallback model")).toBeVisible();
+    expect(await within(defaultsCard).findByText("Utility model")).toBeVisible();
     const actions = document.querySelector("[data-pw-index-actions]") as HTMLElement;
     expect(within(actions).getByRole("button", { name: "Recheck" })).toBeVisible();
     expect(within(actions).getByRole("button", { name: "Add provider" })).toBeVisible();
@@ -122,6 +130,7 @@ describe("selected harness", () => {
     render(<ProvidersSection />);
     const heading = await openProvider(user, "DeepSeek Harness");
     expect(heading).toBeVisible();
+    await openTab(user, "Advanced");
     await waitFor(() => expect(screen.getAllByText("Ready").length).toBeGreaterThan(0));
     expect(await screen.findByText("External CLI · 0.3.0-rc.4 · Local service on this Mac")).toBeVisible();
     // Healthy Ready providers keep the 5-step Readiness checklist and probe strip inside the collapsed Runtime diagnostics disclosure.
@@ -156,6 +165,7 @@ describe("selected harness", () => {
     const heading = await openProvider(user, "DeepSeek Harness");
     expect(heading).toHaveTextContent("DeepSeek Harness");
     expect(heading).not.toHaveTextContent("Repair");
+    await openTab(user, "Advanced");
     await waitFor(() => expect(screen.getAllByText("Not ready").length).toBeGreaterThan(0));
     expect(await screen.findByText(/DeepSeek was not found\./)).toBeVisible();
     expect(screen.getAllByText("First failing step").length).toBeGreaterThan(0);
@@ -178,6 +188,7 @@ describe("selected harness", () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "Antigravity");
+    await openTab(user, "Advanced");
     await waitFor(() => expect(screen.getAllByText("Sign in required").length).toBeGreaterThan(0));
     expect(await screen.findByText(/External CLI · ~\/.local\/bin\/agy · v2\.4\.0/)).toBeVisible();
     expect(screen.queryByText("Installed does not mean usable")).toBeNull();
@@ -190,20 +201,20 @@ describe("selected harness", () => {
     expect(screen.getAllByRole("button", { name: "Locate executable" }).length).toBeGreaterThan(0);
     expect(screen.getAllByRole("button", { name: "Sign in" }).length).toBeGreaterThan(0);
 
-    // Sign in lands on the Connections tab, where the provider's own sign-in panel lives.
+    // Sign in lands on Account & Connection, where the provider's own sign-in panel lives.
     await user.click(screen.getAllByRole("button", { name: "Sign in" })[0]!);
-    expect(await screen.findByRole("tab", { name: "Connections" })).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("tab", { name: "Account & Connection" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("Sign in and connection")).toBeVisible();
     // Tabs use arrow keys and keep focus on the selected tab.
-    const runtime = screen.getByRole("tab", { name: "Runtime" });
-    runtime.focus();
+    const accountTab = screen.getByRole("tab", { name: "Account & Connection" });
+    accountTab.focus();
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "Connections" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tab", { name: "Connections" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Models" })).toHaveFocus();
 
-    // Escape returns to the index and restores focus to the provider navigation trigger.
+    // Escape returns to the index and restores focus to the provider row trigger.
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Antigravity" })).toHaveFocus());
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "Providers" })).getByRole("button", { name: "Open Antigravity" })).toHaveFocus());
   });
 
   it("provider-unknown: the limited adapter shows declared capabilities only and hides undeclared controls", async () => {
@@ -212,11 +223,10 @@ describe("selected harness", () => {
     await openProvider(user, "Custom adapter");
     await waitFor(() => expect(screen.getAllByText("Limited").length).toBeGreaterThan(0));
     expect(screen.queryByRole("tab", { name: "Models" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "Behavior" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "Config" })).toBeNull();
-    expect(screen.getByRole("tab", { name: "Runtime" })).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Connections" })).toBeVisible();
-    expect(screen.getByRole("tab", { name: "Usage" })).toBeVisible();
+    expect(screen.queryByRole("tab", { name: "Usage" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Account & Connection" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Advanced" })).toBeVisible();
+    await openTab(user, "Advanced");
     // Core's unknown() limited row (capabilities.rs) claims nothing: readback None, billing Unknown, usage Unavailable.
     const declared = screen.getByRole("group", { name: "Declared capabilities for Custom adapter" });
     expect(within(declared).getAllByText("None").length).toBeGreaterThan(0);
@@ -239,45 +249,26 @@ describe("selected harness", () => {
     expect(wireWrites().some((call) => call.method === "DELETE")).toBe(false);
   });
 
-  it("provider-readiness-shared: one record page reads the same shared hook and names the surfaces that read it", async () => {
-    const user = userEvent.setup();
-    render(<ProvidersSection />);
-    await openProvider(user, "Antigravity");
-    await openTab(user, "Config");
-    await user.click((await screen.findAllByRole("button", { name: "Shared readiness record" }))[0]!);
-    const heading = await screen.findByRole("heading", { name: "One readiness record" });
-    await waitFor(() => expect(heading).toHaveFocus());
-    await waitFor(() => expect(screen.getByText("Last probe")).toBeVisible());
-    // The live record for the installed-but-unusable provider, shared with Settings.
-    const card = screen.getByRole("region", { name: /Settings → Providers: Antigravity/ });
-    expect(await within(card).findByText("Sign in required")).toBeVisible();
-    expect(within(card).getByText(/First failing step/)).toBeVisible();
-    expect(within(card).getByText("Authenticated")).toBeVisible();
-    expect(within(card).getByRole("button", { name: "Sign in" })).toBeVisible();
-    // Crew setup and the chat picker are wired to this same record (W2); the cards name them.
-    expect(screen.getByRole("region", { name: "Crew setup readiness" })).toBeVisible();
-    expect(screen.getByRole("region", { name: "Chat model picker readiness" })).toBeVisible();
-    expect(screen.getByText("The record")).toBeVisible();
-    expect(screen.getByText("One record, one probe")).toBeVisible();
-  });
-
-  it("provider-readiness-states: lists the reference readiness states and links to real provider pages", async () => {
+  it("omits internal readiness reference pages and returns to the index on Escape", async () => {
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "DeepSeek Harness");
-    await openTab(user, "Config");
-    await user.click((await screen.findAllByRole("button", { name: "Readiness states" }))[0]!);
-    const heading = await screen.findByRole("heading", { name: "Provider readiness states" });
-    await waitFor(() => expect(heading).toHaveFocus());
-    for (const title of ["Ready", "Stale or offline", "Expired session", "No models", "Incompatible executable", "Checking · one probe", "Chat works, role limited"]) {
-      expect(screen.getAllByText(title).length).toBeGreaterThan(0);
-    }
-    expect(screen.getByText("Recovery actions are offered at the failing step")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "DeepSeek failure" }));
-    expect(await screen.findByRole("heading", { name: /^DeepSeek Harness/ })).toBeVisible();
-    // Escape returns to the index, then focus lands on the provider navigation trigger.
+    await openTab(user, "Advanced");
+    expect(screen.queryByRole("button", { name: "Readiness states" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Shared readiness record" })).toBeNull();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.getByRole("button", { name: "DeepSeek Harness" })).toHaveFocus());
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "Providers" })).getByRole("button", { name: "Open DeepSeek Harness" })).toHaveFocus());
+  });
+
+  it("avoids duplicate KeyStorageRow on Codex when CodexCard provides its own API key form", async () => {
+    setEngineHostApi(createEngineHostMock({
+      storage: [{ engine_id: "codex", name: "Codex", choice: "not_asked" }],
+    }));
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Codex");
+    expect(await screen.findByText("API key sign-in")).toBeVisible();
+    expect(screen.queryByText("Orbyn stores nothing until you choose.")).toBeNull();
   });
 });
 
@@ -319,7 +310,7 @@ describe("models, behavior and connections", () => {
     expect(within(effort).getByText("effort=high")).toBeVisible();
     // The capability matrix declares Claude's readback unconfirmed; the UI never presents it as confirmed.
     expect(within(effort).getByText("Unconfirmed")).toBeVisible();
-    expect(screen.getByText("Effective source")).toBeVisible();
+    expect(screen.getAllByText("Effective source").length).toBeGreaterThan(0);
     expect(screen.getByText(/Claude Code’s own settings; precedence is not read by Orbyn/)).toBeVisible();
     const modifiers = screen.getByRole("table", { name: "Prompt modifiers" });
     const ultra = within(modifiers).getByText("ultracode", { selector: "b" }).closest("tr") as HTMLElement;
@@ -328,24 +319,19 @@ describe("models, behavior and connections", () => {
     expect(within(modifiers).getByText("ultrathink", { selector: "b" })).toBeVisible();
     expect(screen.getByText("Keep prompt modifiers separate from native settings")).toBeVisible();
 
-    // Config tab uses a clean "Config" heading rather than "Config ownership".
-    await openTab(user, "Config");
-    expect(await screen.findByRole("heading", { name: "Claude Code · Config" })).toBeVisible();
-
-    // Connections tab keeps the base account card compact without the 6-field grid or defensive sign-in sentence.
-    await openTab(user, "Connections");
-    expect(screen.queryByText("Masked alias")).toBeNull();
-    expect(screen.queryByText("Organization / project")).toBeNull();
-    expect(screen.queryByText(/Orbyn shows the provider’s own sign-in command and never runs it/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
-
-    // Runtime tab on a signed-in healthy Ready provider hides Copy sign-in command and never flags an unknown session_startable step as failing.
-    await openTab(user, "Runtime");
+    // Advanced tab heading and Account & Connection compactness.
+    expect(await screen.findByRole("heading", { name: "Claude Code · Advanced" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
     expect(screen.queryByText(/Failing at/)).toBeNull();
     await user.click(screen.getByText("Runtime diagnostics", { selector: "summary" }));
     expect(screen.queryByText("First failing step")).toBeNull();
     expect(screen.queryByText(/First failing step: Able to start a session/)).toBeNull();
+
+    await openTab(user, "Account & Connection");
+    expect(screen.queryByText("Masked alias")).toBeNull();
+    expect(screen.queryByText("Organization / project")).toBeNull();
+    expect(screen.queryByText(/Orbyn shows the provider’s own sign-in command and never runs it/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy sign-in command" })).toBeNull();
   });
 
   it("provider-pi: provider and model pair, Off/Minimal preserved and an unavailable saved Max kept visible", async () => {
@@ -480,8 +466,8 @@ describe("models, behavior and connections", () => {
     expect(within(variant).getByText("team-review (not offered)")).toBeVisible();
     expect(within(variant).getByText("effort=team-review")).toBeVisible();
     expect(within(variant).getByText("Unconfirmed")).toBeVisible();
-    expect(screen.getByText("Custom variant ID")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Save variant" })).toBeDisabled();
+    expect(screen.queryByText("Custom variant ID")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save variant" })).toBeNull();
     expect(screen.getByText("Controls and prices belong to the account")).toBeVisible();
     expect(screen.getByText("Variant is not effort")).toBeVisible();
     // The Work account and Personal account stay separate choices.
@@ -513,12 +499,19 @@ describe("models, behavior and connections", () => {
 
   it("ready runtime with unknown session_startable hides probe wall in diagnostics, omits failing-step flags and hides sign-in command when signed in", async () => {
     const user = userEvent.setup();
-    const baseEngine = {
-      id: "claude", name: "Claude Code", tier: "native", support: "supported", installed: true,
-      auth: "logged_in", account: "sam@example.com", sign_in_command: "claude auth login",
-      version: "2.1.0", path: "/usr/local/bin/claude",
-    } as unknown as EngineStatus;
-    const record: ReadinessRecord = {
+    const baseEngine = makeEngine({
+      id: "claude",
+      name: "Claude Code",
+      tier: "native",
+      support: "tested",
+      installed: true,
+      auth: "logged_in",
+      account: "sam@example.com",
+      sign_in_command: "claude auth login",
+      version: "2.1.0",
+      path: "/usr/local/bin/claude",
+    });
+    const record: ProviderReadiness = {
       key: "claude:local", engine: "claude", host: "local", account: "sam@example.com",
       evidence: "live", probed_at: "2026-04-01T12:00:00Z", last_good_at: "2026-04-01T12:00:00Z", generation: 1n,
       runtime: { source: "external", version: "2.1.0", path: "/usr/local/bin/claude" },
@@ -536,7 +529,6 @@ describe("models, behavior and connections", () => {
     const noop = () => {};
     const callbacks = {
       onRecheck: noop, onRefreshModels: noop, onSignIn: noop, onLocate: noop,
-      onAddProvider: noop, onOpenStates: noop, onOpenShared: noop,
     };
 
     const { rerender } = render(

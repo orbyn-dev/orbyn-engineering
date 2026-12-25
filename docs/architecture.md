@@ -16,15 +16,16 @@ credentials.
 | Host | `crates/orbyn-host` | Child processes, child-env scrubbing, confinement, blocks store, terminals, shell and IDE bridge |
 | Store | `crates/orbyn-store` | SQLite durable state, migrations, runs, threads, crew, session plans and scoped settings |
 | Code Mode sandbox | `crates/orbyn-code-sandbox` | QuickJS script executor and TypeScript type-stripper for Code Mode |
-| Streaming voice | `crates/orbyn-voice` | Offline voice pipeline: `cpal` capture, `EnergyVad` fallback, session state machine, SHA-256 model manifest resolution, and `sherpa-onnx` / macOS `SpeechAnalyzer` ASR adapters (native runtime bindings stubbed to `RuntimeUnavailable`) |
+| Streaming voice | `crates/orbyn-voice` | Full-duplex and offline voice pipeline: `cpal` + macOS `AVAudioEngine` `VoiceProcessingIO` hardware-AEC capture, `cpal` 24 kHz mono PCM ring-buffer output sink with instant barge-in flush (`playback.rs`), calibrated `AdaptiveSpeechVad` (energy + ZCR + 300–3400 Hz speech band + 8-band Goertzel spectral flatness, configurable `400–900 ms` turn-end silence), single-shot & continuous session state machine, SHA-256 model manifest resolution, `sherpa-onnx` C-API + macOS `SFSpeechRecognizer` live ASR adapters, in-process macOS `AVSpeechSynthesizer` + `AVSpeechSynthesizerDelegate` exact completion TTS (`tts.rs` / `tts_macos.m`), and protected-app-aware `VoiceTranscriptRouter` |
 | Native computer control | `crates/orbyn-computer` | Native macOS and Windows screenshot, Accessibility/UI Automation inspection, and input execution primitives |
+| Model harness | `crates/orbyn-harness` | Pure, acyclic first-party model turn loop and frozen `HarnessEvent` stream behind `EngineDriver` |
 | Core | `crates/orbyn-core` | Run lifecycle, policy, audit, skills, engines, git, crew, plugins hub and computer gateway, in the capability groups its [README](../crates/orbyn-core/README.md#groups) lists; re-exports `store`, `host`, `util` |
 | Service | `crates/orbynd` | HTTP/SSE/WebSocket transport, static UI, access control, CLI entry point |
 | Workspace | `crates/orbyn-core` `project::workspace`, `project::projects` | Library checkout, target boundaries, library updates, project intake |
 | UI | `web` | Task flows only; it holds no authority and no lifecycle rules |
 | Desktop shell | `desktop/src-tauri` (and opt-in `desktop/src-gpui`) | Spawns `orbynd`, loads stable bundled UI assets, tray, app updates and what only the OS can do |
 
-Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-voice, orbyn-computer, orbyn-contracts}`,
+Dependency direction: `orbynd -> orbyn-core -> {orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-voice, orbyn-computer, orbyn-harness, orbyn-contracts}`,
 `{orbyn-store, orbyn-host} -> {orbyn-util, orbyn-contracts}`, and `orbyn-util -> orbyn-contracts`. The UI depends
 only on generated types and the HTTP API. Nothing in `web` may import Tauri APIs.
 
@@ -284,6 +285,11 @@ new messages join a held queue; recovery holds it too. `send-now` puts one messa
 first and stops the running turn, and only that message escapes the hold. Prompts
 are capped at 120,000 characters. `/compact` and `/goal` reach Claude bare as its
 own commands and Codex as `thread/compact/start` and `thread/goal/set`.
+
+A queue move supplies the ordered IDs the client saw and a destination ID
+(or null for the end). The writer checks that order before moving the message.
+A stale order returns `409`. The move keeps attachments with their message and
+neither stops the active turn nor starts a run.
 
 A goal is set with `/goal <text>` and ended with `/goal clear`. `/goal pause` and
 `/goal resume` are refused with `422 unsupported` on an engine without
@@ -2351,6 +2357,15 @@ after a minute. Named terminals stay until closed. Settling or archiving closes 
 all. `?observe=true` attaches read-only: input and resizes are dropped. Fish starts
 with `no-query-term` so it does not wait on terminal replies.
 
+On Linux, a thread shell opened with `?browser=true` and no configured `BROWSER`
+gets a private helper. For a named shell the creation POST must opt in too. It accepts HTTP(S) links without credentials from that shell's
+process session. Only the current writable terminal socket with `browser=true`
+receives a `browser.open` text frame with the URL, thread and terminal IDs.
+Terminal bytes stay binary. Requests never replay to a reconnecting viewer.
+The client checks the service and thread before opening the link in the chosen
+browser. Windows and macOS keep native command handling. Ordinary clickable
+links still follow the browser preference on every platform.
+
 Tools and connectors are read-only. `GET /api/threads/:id/tools` and `GET /api/engines/:id/tools`
 (`?refresh=1` asks the engine again) return `EngineTools`: groups
 `builtin`, `orbyn`, `mcp`, `connectors`, `plugins` and `skills`, each with entries whose state is
@@ -3383,7 +3398,9 @@ wins.
 
 A scheduled task fires on an interval, at a fixed time on chosen weekdays in a fixed
 UTC offset, on a webhook, or after a run of another thread in its project ends,
-optionally only when it completed. The clock is checked each minute, so a follow-up starts
+optionally only when it completed. The scheduler claims a run only if the saved task and
+the followed thread still belong to the same project at the moment of the claim.
+The clock is checked each minute, so a follow-up starts
 within one, and answers each run once, never one from before the task existed. A task
 cannot run on the thread it follows, which would set itself off for ever. Each firing queues the
 prompt on the task's thread, or on a new thread, in that project's normal permission
@@ -3391,14 +3408,32 @@ mode unless the task saved its own `permission_mode`, and on the task's saved `m
 when set (otherwise the project default selection), and needs a trusted project at that moment. A failed firing records why and
 tries again at the next time. Changing a task by id replaces what it does and keeps
 what it earned: its history, pause, token and, unless replaced, signing secret. It
-stays in its project, and its thread must be in that project too.
+stays in its project, and its thread must be in that project too. Saving a task on a
+trusted project's existing thread pins its working directory and worktree identity
+(path, branch and base, or no worktree). Older tasks keep their previous behavior
+until explicitly edited. Pausing, resuming and clock claims preserve the pin.
+A changed or missing binding blocks firing and edits that keep the same thread.
+Choose another thread or clear the target to change it. The service compares the
+saved checkout before launch and checks the binding and trust again in the same
+transaction that queues the prompt. Before queueing into a linked worktree, the
+service verifies that the checkout exists, belongs to the project, is unlocked and
+on the saved branch, and contains the thread's working directory. Another thread's queued or
+running work in the checkout blocks the firing. Queue insertion checks occupancy
+again in the same transaction, so two scheduled threads cannot claim the same
+worktree at once. A task may queue behind its own run.
 
 Every firing is noted in the task's run history, newest first and bounded to the last
 50: when it started, its source (`schedule`, `manual`, `webhook` or `after_thread`), the
 thread it works in and an outcome. A firing that could not start is `refused` with the
 reason; one put off by `task_skip_near_limit` is `skipped`; a started one is `queued`,
-`running` or the end state of the first run its thread began since, read when listed, so
-it is as current as the thread. `task_skip_near_limit` (off by default) makes a firing
+`running` or the end state of the latest run linked to its queued message. At admission
+the service records the project ID, working directory and any managed branch from
+the thread in the same transaction that consumes the message. Only prompts marked
+by the scheduler at enqueue receive this snapshot. Ordinary chat and Crew notes
+do not record one. History uses that
+destination through interruption, writer recovery and setup retries. It never infers
+one from the thread's current settings. Older runs and prompts that never reached
+admission have no recorded destination. `task_skip_near_limit` (off by default) makes a firing
 from the clock, not a manual or webhook one, wait for the next time when the task's
 engine reports a limit window at 90% or more; an engine that reports nothing never
 holds a task back.
@@ -3634,10 +3669,26 @@ than 20,000 entries, counted through every level and not counting the folder its
   minutes instead, because a test calls the core directly and shares the machine with the rest of
   the suite; the production 20 seconds and 400 ms are pinned at compile time. The worktree list is kept 10 seconds and shown for at most 60; a listing never waits
   for a status, so a summary not read yet is `null`.
+- **Restore a missing thread checkout.** Only a trusted project's saved Git worktree at the thread's
+  working directory qualifies. Preview checks the missing folder and retained registration, branch,
+  tip and index without creating files. A person confirms the full preview. Restore rechecks it,
+  serializes with Explorer writes and fences admission to that checkout. Active sessions and queued
+  prompts block restore. The service checks trust and thread binding before and after Git, records
+  the attempt and result, and refreshes Explorer. It never moves the thread or runs setup. Only
+  committed content is recoverable. Existing files stay untouched. If materialization fails, inspect
+  and move any partial folder aside before previewing again.
 - **Read-only worktrees** are marked `read_only` with a reason: `missing` (the folder is gone
   or Git calls it prunable; its tree is `404`), `locked` (`git worktree lock`) or `other_session`
   (the asking thread, `?thread=`, differs from a thread that has a run going in it). Each
   worktree lists its live threads by id and title.
+- **Missing checkout recovery** in the SCM layer previews a local branch, commit and
+  destination under the primary clone's sibling `<repo>-wt` directory. Only a missing,
+  unlocked, prunable registration with a matching index and no competing branch owner
+  qualifies. Restoration requires explicit confirmation and repeats those checks. It
+  restores committed files only. It cannot recover unsaved edits or untracked files.
+  It never prunes a registration, replaces a folder, runs setup or fetches objects.
+  On failure inspect and move any partial folder aside before previewing again.
+  Explorer remains read-only until the checkout exists and its binding is verified.
 - **File actions** take a tagged `ExplorerFileAction`: `create_file` creates an empty
   file, `create_directory` creates one folder, `move` names a source `path` and a
   `destination`, and `delete` removes a file or an empty folder. Success is `204`.
@@ -4412,9 +4463,12 @@ paths, including earlier layouts, with no file migration or removal.
 A thread with no project gets a dated folder, `<data>/scratch/<date>-<id>`, behind a
 hidden project, so it passes through the same trust, write scope and launch as any
 other thread. Orbyn made the folder, so it starts trusted. It stays on disk after the
-thread is deleted. Until its first run a thread can move to another project or a new
-scratch folder, after which `400`. `POST /api/threads/:id/adopt` makes the folder a
-project where it is, along with every thread in it.
+thread is deleted. A thread can move to another project or a new scratch folder only
+before its first run and while its queue is empty. Moving a worktree thread also
+requires changing or removing any scheduled task that targets it, since even a move
+to the same project detaches the checkout. Other moves return `400`.
+`POST /api/threads/:id/adopt` makes the folder a project where it is, along with
+every thread in it.
 
 The library changes only through the app. An update fetches, shows incoming commits
 and fast-forwards. It refuses local edits (`409 library_dirty`), active runs
@@ -4460,6 +4514,23 @@ and drivers whose native `FullAccess` skips the gate (`codex`, `fx`) receive `Au
 (or `Supervised`) so mutations stay gated while `RunScope.mode` preserves `FullAccess`
 for allowed coordinator actions. Solo-mode threads, non-Ready profiles, rosters with
 no enabled writer bot, Crew worker threads, and Orbyn/Crew MCP tools are unaffected.
+
+**Chief communication mode (`#4668`).** Team Chief threads resolve a per-run
+`ChiefCommsMode` (`standard` default or opt-in `tool_only`) with precedence
+`thread override (settings key crew_chief_comms_mode:<thread_id>) -> ProjectCrewProfile.chief_comms_mode -> CrewGlobalSettings.chief_comms_mode -> standard`.
+Before a run starts (and in `GET /api/crew/threads/{id}/bots`), `orbyn-core`
+(`crew::channel_runner::chief_comms`) evaluates eligibility and MCP delivery synchronously:
+non-Team/Solo/subagent/worker threads downgrade to `standard` (`not_team_chief_thread`),
+engines with `capabilities.mcp == false` downgrade (`engine_without_mcp`), and ACP engines
+that are neither Antigravity nor served by a direct engine-host MCP family downgrade when
+`acp_mcp_bridge::bridge_program()` is absent (`mcp_bridge_unavailable`). Migration 162 adds
+`runs.chief_comms_mode` and `runs.chief_silent_handoff` to `runs` and protects both under
+`runs_terminal_is_final`; `Store::set_run_chief_comms_mode` is idempotent on retries,
+`Store::append_run_events_with_audit` commits audit and multi-event writes in one
+`Immediate` transaction, `Thread.last_run_silent_handoff` projects silent handoffs to
+thread reads, and `PUT /api/crew/threads/{id}/comms-mode` (`Person`, `local_only`,
+`STATE_CHANGING`) audits `crew.chief_comms.mode_changed` before mutating or clearing a
+thread override (cleaned up on thread deletion).
 
 A person can start an interactive Crew goal from a trusted Git project with a Ready Team
 profile and Full Autopilot. The admitted run has the actor `person:crew_goal`. Only that live
@@ -4714,47 +4785,25 @@ CI-recheck encounter and no real skip (the window's promotion bar was not met), 
 default remains a separate change that needs a future measured observation run, audit review and
 explicit owner approval; the flag-off path and MIGRATION-free rollback stay as before.
 
-**Execution policy.** Channel bot tasks run under the project profile's versioned
-`execution_policy` (`CrewExecutionPolicy`, `EXECUTION_POLICY_VERSION = 1`): new profiles
-created by this build pin explicit `continuous` version 1 (a person may still save explicit
-`finite`), while `CrewExecutionPolicy::default()`, `CrewExecutionMode::default()` and serde
-defaults stay `finite`. `finite` pauses a task at its saved `turn_budget` step window
-(`Stopped · turn budget`; choosing Continue in the bot's own conversation grants a fresh
-window, while the main composer always speaks to the parent and never resumes a specialist);
-`continuous` keeps running past the saved window. A missing policy on a legacy stored record reads as finite version 1,
-including an ambiguous saved 20-turn window. A stored policy this build does not understand — an unknown version, a
-future/unknown mode (for example `{"version":2,"mode":"adaptive"}`), or a non-string mode
-(a missing mode defaults to finite) — decodes without error, is kept as stored (the stored
-version and mode round-trip verbatim), and has effective policy finite version 1; it never
-runs continuous and is never accepted by a save. A supplied policy must be version 1 with a
-known `finite`/`continuous` mode: an unknown version or mode is rejected on save
-(`invalid_input`, 400), so a GET-echoing client that sends a stored future policy back is
-refused instead of downgrading it. A save that omits `execution_policy` preserves the
-stored/current policy — legacy finite, explicit finite or continuous, or a stored future/unknown
-policy; only a brand-new profile saved that way inherits the new continuous v1 default. Old
-clients therefore never turn existing finite work continuous or silently drop a saved choice. Each launch snapshots the effective policy on
-`ActiveChannelBotRun`, so editing the profile mid-run does not change the active run; the
-next launch uses the current policy. Continuous launches skip the admission window pause and
-the per-step `turn_budget_hit` cancel, but still count `step_count` and mirror context
-usage. A run that completed at the turn-window boundary still finishes its goal proof and
-writer handoff; the hit flag alone no longer skips goal proof finish or the local handoff.
-`turn_budget` keeps its saved value (0 is still rejected; there is no zero or
-unlimited sentinel), so switching back to finite restores the saved window. Human
-stop/stop-all, verification and goal proof, leases, approvals, goal attempts, the consecutive
-Chief wake ceiling, provider availability and monitoring remain authoritative under
-continuous. The device-local crew-wide `crew_turn_budget` and the background crews' per-engine
-daily budget also gate a new channel bot task's first launch (fail-closed on unreadable budget
-or spend; an existing task's continue/retry keeps its own turns): every channel launch records
-a channel `crew_runs` row (no `crew_tasks` row; `attempts` counts launches) so the same crew
-spend tally includes channel tasks, and a background-run lead thread also checks its daily
-budget for the resolved engine before any worktree is created. The channel task window counter
-(`TrackedTask.turns_used`) and the bounded last-launch turn snapshot persist across daemon
-restarts, so a restarted task keeps its window and paused rows keep their launch policy/turns.
-Rollback: an older build that predates `execution_policy` ignores it and runs finite, and a
-profile write from that build drops the field, so after re-upgrade the record reads finite
-again; keep a build that understands the stored policy if a saved continuous choice must
-survive rollback. Restoring finite policy interpretation never turns a finite record
-continuous, and deleting the field never makes an old record continuous.
+**Execution policy.** Channel bot tasks run continuously (`CrewExecutionMode::Continuous`,
+`EXECUTION_POLICY_VERSION = 1`) as the sole execution policy everywhere. Legacy stored profiles
+omitting `execution_policy` or storing `"finite"` (either as a bare string or
+`{"version":1,"mode":"finite"}`) decode cleanly as continuous without triggering
+`CoreError::StoredDataDamaged`, while preserving `effective_chief_wake_ceiling()` fallback from
+legacy `turn_budget`. Unrecognized future versions or modes decode tolerantly, round-trip
+verbatim on read, are refused on save (`invalid_input`, 400), and execute continuously.
+Channel launches still count `step_count`, mirror context usage, and enforce all seven real
+safety guardrails: crash-loop `needs_person` (`worker_stopped_twice`), the `#4579`
+operating-window capacity/spend ledger, the E1 stall / repeated-failure detector,
+`chief_wake_ceiling` (default 20), device-wide `crew_turn_budget`, harness `TurnLimits`, and
+explicit human Stop/Stop-all. Verification and goal proof, leases, approvals, goal attempts,
+provider availability, and monitoring remain authoritative. The device-local crew-wide
+`crew_turn_budget` and background crews' per-engine daily budget gate a new channel bot task's
+first launch (fail-closed on unreadable budget or spend): every channel launch records a channel
+`crew_runs` row (no `crew_tasks` row; `attempts` counts launches) so the same crew spend tally
+includes channel tasks, and a background-run lead thread checks its daily budget for the
+resolved engine before any worktree is created. The channel task turn counter
+(`TrackedTask.turns_used`) and bounded last-launch turn snapshot persist across daemon restarts.
 
 For `crew_delegate` channel bots, `StrictDepthOne` is enforced across every
 delegation surface: `Core::crew_caller` treats channel bots as workers (never
@@ -5732,14 +5781,15 @@ characters, without words that look like a path, an address (`host:port`), an `@
 value or a 20-character token, and cut at 160 characters. It is not log text.
 It follows the system light or dark appearance; the app's own theme choice lives in the
 product origin and does not reach this page, and Dim is not offered here.
-There are no default core/plugin command permissions. `desktop/src-tauri/src/main.rs` (`tauri::generate_handler!`) registers 40 app-owned commands, split by window capability and runtime origin check:
+There are no default core/plugin command permissions. `desktop/src-tauri/src/main.rs` (`tauri::generate_handler!`) registers 49 app-owned commands, split by window capability and runtime origin check:
 - **Startup loader (3, startup document only):** `restart_core`, `show_core_log`, `quit_core`.
 - **Product UI core (6, bundled product document):** `code_quit_guard`, `crew_presence`, `person_key`, `pick_folder` (the native folder dialog for folder path fields; accepts an optional absolute starting-directory hint, returns the chosen path or null and reads nothing), `save_run_page` (the system save dialog for a Crew run page: writes the page's text, at most 8 MiB, where the person chose and returns that path or null), and `reveal_saved_run_page` (shows in the file manager only a path `save_run_page` returned, the last 16).
 - **Snap Shot (6, bundled product document):** `snapshot_state`, `snapshot_configure`, `snapshot_capture`, `snapshot_take`, `snapshot_discard`, `snapshot_setup`.
 - **Quick launcher and menubar (`#3004`, 6):** `quick_launcher_state`, `quick_launcher_configure`, `quick_launcher_setup`, `quick_launcher_open`, `quick_launcher_hide`, `menubar_action` (`main` holds all 6; `shell-windows.json` grants `quick_launcher_state`, `quick_launcher_open`, `quick_launcher_hide`, and `menubar_action` to the `menubar` and `quick-launcher` windows).
 - **Window frame & theme (3, bundled product document):** `window_menu_run`, `window_set_maximize_rect`, `window_set_theme`.
 - **Computer Use overlay & safety (12, bundled product document / `computer-overlay` capability):** `computer_overlay_dispatch`, `computer_overlay_clear`, `computer_overlay_set_mode`, `computer_overlay_state`, `computer_safety_start`, `computer_safety_stop`, `computer_safety_status`, `computer_safety_panic_stop`, `computer_permissions_status`, `computer_permissions_open_pane`, `computer_permissions_start_poll`, `computer_permissions_stop_poll`.
-- **Built-in Voice (4, bundled product document):** `voice_status`, `voice_start`, `voice_stop`, `voice_list_models`.
+- **Built-in Voice (6, bundled product document):** `voice_status`, `voice_start`, `voice_stop`, `voice_cancel`, `voice_configure_hotkey`, `voice_list_models`.
+- **Floating Live Pill (7, `main` & `live-pill` capabilities):** `live_pill_show`, `live_pill_hide`, `live_pill_toggle`, `live_pill_set_bounds`, `live_pill_state`, `live_pill_sync`, `live_pill_action` (`main` holds 6: `show`, `hide`, `toggle`, `set_bounds`, `state`, `sync`; `live-pill` holds 4: `action`, `hide`, `set_bounds`, `state`).
 
 **Overlay idle eviction (`#3440`).** The `menubar` and `quick-launcher` overlay windows stay hidden in memory after first open only until their idle timeout: a hidden overlay is destroyed 12 minutes after it was hidden (`OVERLAY_IDLE_TIMEOUT` in `desktop/src-tauri/src/quick_launcher/overlays.rs`, between the 10 and 15 minute bounds). A single worker thread waits on that deadline and hands the sweep to the main thread; the sweep takes only overlays whose hidden interval has elapsed, skips any window that is visible (or whose visibility cannot be read), and destroys the rest so their WebView renderer process can be released. Showing an overlay clears its hidden clock, repeated hide events keep the first hidden instant, and a failed destroy stays tracked for the next idle period. Opening either overlay after eviction builds a fresh window through the normal missing-window path, with the same service origin and fresh page state as a first open. Service restart destroys both overlays and clears their clocks. The shell's hide paths and overlay window event handlers record the hidden instant.
 
@@ -5812,7 +5862,7 @@ debug builds and technical-tester builds with the explicit Cargo `devtools` feat
 (see docs/setup.md). This removes the shipped inspector, not the product page's IPC authority:
 a hostile script in the product origin can still call its allowed `invoke` commands, but cannot
 click the native dialog. The startup commands still require the separate startup document.
-The shell's side is `desktop/src-tauri/src/presence.rs`: the Tauri command `crew_presence(hold_id)`,
+The shell's side is `desktop/src-tauri/src/presence/mod.rs`: the Tauri command `crew_presence(hold_id)`,
 granted to the `main` window by the `allow-crew-presence` permission and allowed at run time only
 from the bundled product document (`desktop_origin::is_application`). It sends `presence_describe`,
 waits for `presence_hold` (10 s), shows a native `tauri-plugin-dialog` message (called from Rust,
@@ -7084,6 +7134,7 @@ every method, path and which routes need a credential.
 | `POST /api/updates/apply-all` | `ApplyAllResult`; engines, library, app; stops at the first failure |
 | `POST /api/threads/:id/runs` | Admit a run with an optional `model`, `effort` and `options` (`202`, `409 thread_busy`, `403 folder_untrusted`, `422 unsupported_option`) |
 | `GET, POST /api/threads/:id/queue` | `QueuedMessage[]`; queue a message, which starts at once if idle and can carry a selection (`422 unsupported_option`) |
+| `POST /api/threads/:id/queue/reorder` | Move a waiting message by ID without interrupting the run |
 | `POST /api/threads/:id/queue/resume` | Release a held queue |
 | `POST /api/threads/:id/mcp-apps/:render_id/tool-call` | An MCP App's confirmed tool call on its own server |
 | `POST /api/threads/:id/mcp-apps/:render_id/message` | An MCP App's confirmed message, queued |
@@ -7170,6 +7221,8 @@ every method, path and which routes need a credential.
 | `GET /api/threads/:id/diff?scope=` | `FileDiff[]`: `worktree`, `staged`, `turn&run=`, `thread`, `branch&base=`, `commit&sha=` |
 | `POST /api/threads/:id/diff/unstage` (`Person`) | Unstages one hunk or single-file patch from the checkout index (`204`); refuses non-Git checkouts, running threads and mismatched paths |
 | `GET /api/threads/:id/jj` | `JjStatus` of a non-colocated Jujutsu checkout, or `null`; `422` without `jj` |
+| `GET /api/threads/:id/worktree/restore` | Preview the missing managed checkout as `ThreadRestorePreview`, including branch, path, revision and recovery limits |
+| `POST /api/threads/:id/worktree/restore` | Person confirms the complete preview. Returns the verified preview on success |
 | `GET /api/threads/:id/setup` | `ThreadSetup`, or `null` when the checkout ran no setup |
 | `POST /api/threads/:id/setup/cancel` | Stops a preparing or running setup; returns `ThreadSetup` |
 | `GET /api/threads/:id/commits` | `CommitInfo[]`, newest 100 |
@@ -7249,7 +7302,7 @@ every method, path and which routes need a credential.
 | `GET /api/ide/status`, `POST /api/ide/{mode,open,handoff}` | `Local`. In-memory ADE ↔ IDE mode status, surface/dock switching, file-open coordination and code/diagnostic handoff (`#3335`, `host::ide`). |
 | `GET /api/plugins`, `PUT /api/plugins/:id` | Unified Plugins Hub overview (`Local`) and per-plugin enable/disable & config write (`Person`). |
 | `GET, PUT /api/computer/config`, `GET /api/computer/permissions`, `GET, PUT /api/computer/grants`, `DELETE /api/computer/grants/:app_id`, `GET /api/computer/history` | Computer Use `(Beta)` config, permission status, per-app consent grants, and action history (reads `Local`, writes/deletes `Person`). |
-| `GET, PUT /api/voice/config`, `GET /api/voice/status`, `GET /api/voice/stream`, `POST /api/voice/{start,stop}` | Built-in Rust Streaming Voice config, status, SSE stream, and capture session controls (reads/stream `Local`, writes/start/stop `Person`). |
+| `GET, PUT /api/voice/config`, `GET /api/voice/status`, `GET /api/voice/catalog`, `POST /api/voice/preview`, `GET /api/voice/stream`, `POST /api/voice/{start,stop}`, `POST /api/voice/tts/stop`, `GET /api/voice/live/status`, `POST /api/voice/live/{start,stop}` | Built-in Rust Streaming Voice config, status, curated voice catalog, one-click preview, SSE stream, capture, TTS stop, and full-duplex Live Talker controls (reads/stream `Local`, writes/preview/start/stop `Person`). |
 | `POST /auth/session` | Exchange a remote access key for a cookie (`204`) |
 | `POST /agui/threads/:id` | External AG-UI endpoint (`RunAgentInput` in, SSE out) |
 | `POST /mcp/:thread_token` | Per-run MCP server |
@@ -7324,20 +7377,31 @@ Built-in streaming voice (`crates/orbyn-voice`, wired into core via `crates/orby
   route return 403 (`local_only`) before a receiver opens. The client uses the standalone route when the service
   lacks the shared stream or rejects the topic as unsupported. A 401 or 403 never triggers that fallback.
 - Live readiness requires a working stream binding. While the production bindings are unavailable, the desktop and service reject start before microphone capture; while status is not ready, the composer mic, voice tray, floating pill, and in-app hotkey handlers stay hidden or inert.
-- **In-app shortcut & unwired toggles:** `voice.hotkey` is a validated in-app shortcut handled only while an Orbyn window is focused; OS global-shortcut registration does not exist yet. `tts_replies` and `include_active_window_default` are shown as Unavailable until their runtime paths are wired.
-- **Pipeline & current runtime status:** `cpal` 16 kHz mono capture, `EnergyVad` fallback (`crates/orbyn-voice/src/vad.rs`), the voice session state machine (`crates/orbyn-voice/src/session.rs`), and SHA-256 model manifest verification are built and tested. The native ONNX / `sherpa-onnx` C-API (`crates/orbyn-voice/src/asr/sherpa.rs`) and macOS `SpeechAnalyzer` (`crates/orbyn-voice/src/asr/os_native.rs`) live ASR stream bindings are currently stubs returning `RuntimeUnavailable` once models/locales are validated.
+- **Global shortcut, capture modes, TTS & active window context:** Desktop registers `voice.hotkey` as an OS global shortcut (`desktop/src-tauri/src/voice/hotkey.rs`) supporting `dictation`, `push_to_talk` (press/release), and `continuous` hands-free modes, with an in-app keyboard fallback while focused. Native desktop `Final` transcripts auto-deliver even when the main window is unfocused, deduplicated per `(sessionId, utteranceSeq)`. `tts_replies` drives in-process macOS `AVSpeechSynthesizer` playback (`crates/orbyn-voice/src/tts.rs`, `crates/orbyn-voice/src/tts_macos.m`) with immediate barge-in interruption via `POST /api/voice/tts/stop`. Opt-in `include_active_window_default` queries the frontmost macOS app/window (`desktop/src-tauri/src/voice/active_window.rs`) and formats context through `VoiceTranscriptRouter` while hard-excluding password managers, Keychain Access, Passwords, and OS auth dialogs.
+- **Pipeline & current runtime status:** `cpal` 16 kHz mono capture (with macOS `AVAudioEngine` `VoiceProcessingIO` hardware AEC via `crates/orbyn-voice/src/audio_aec_macos.m`), `cpal` 24 kHz mono PCM ring-buffer output sink with instant barge-in flush (`crates/orbyn-voice/src/playback.rs`), live 32 ms mic frame capture wired into `LiveTalkerController`, calibrated `AdaptiveSpeechVad` (`adaptive_spectral`: energy + ZCR + speech-band ratio + 8-band Goertzel spectral flatness with `400–900 ms` turn-end silence; optional `silero_vad.onnx` weights verified on disk), exact macOS `AVSpeechSynthesizerDelegate` completion callbacks and `0.75x–1.5x` speech speed (`tts_rate`) + `locale` (`auto` or BCP-47) propagation, curated voice catalog (`GET /api/voice/catalog`) and one-click preview (`POST /api/voice/preview`), the single-shot and continuous voice session state machine (`crates/orbyn-voice/src/session.rs`), SHA-256 model manifest verification, dynamic `sherpa-onnx` C-API streaming (`crates/orbyn-voice/src/asr/sherpa_ffi.rs`), and the in-process macOS `SFSpeechRecognizer` Objective-C bridge (`crates/orbyn-voice/src/asr/macos_speech_bridge.m`) are built and tested, with automatic fallback (`Configured -> DownloadedLocal -> AppleOnDevice -> NeedsSetup`). Local macOS dev builds can use `scripts/macos/make-dev-signing-cert.sh` with `scripts/sign-adhoc-macos.sh` to preserve macOS TCC grants across rebuilds.
+- **Floating non-activating `live-pill` window (`desktop/src-tauri/src/live_pill/`, `web/src/features/live-pill/`, `web/src/features/voice/ui/LivePillCoordinator.tsx`):**
+  - Always-on-top floating window (`WebviewUrl::App("index.html#/live-pill")`) with `Ready`, `Voice`, and `Approval` modes that stays visible across spaces without stealing focus from target applications: configured as a non-activating `NSPanel` with an anti-self-click `NSEvent` monitor on macOS (`macos.rs`) and a `WS_EX_NOACTIVATE` topmost tool window on Windows (`windows.rs`).
+  - The always-mounted `LivePillCoordinator` in `"main"` owns all voice capture and Computer Use approval mutations, pushing typed patches over `live-pill://sync` (`live_pill_sync`) and handling typed user actions from `"live-pill"` over `live-pill://action` (`live_pill_action`) with zero split-brain.
 - **Model resolution & integrity:** `ModelDirResolver` (`crates/orbyn-voice/src/models.rs`) resolves weights in strict precedence order: explicit `VoiceConfig.model_dir`, `ORBYN_VOICE_MODEL_DIR`, `<app_resources_dir>/models/voice`, and `~/.orbyn/models/voice`. The Tauri desktop shell (`desktop/src-tauri/src/voice/mod.rs`) supplies `app.path().resource_dir()`, so packaged apps resolve `Contents/Resources/models/voice/` (macOS) and `<app>/models/voice/` (Windows); `orbynd`'s `VoiceService` (`crates/orbyn-core/src/plugins/voice/mod.rs`) resolves `data_dir/models/voice` or `ORBYN_VOICE_MODEL_DIR`. Every file is verified against its pinned SHA-256 digest in `scripts/voice/voice-models-manifest.json`; `scripts/voice/prepare-voice-models.sh` downloads and verifies packs without ever committing `.onnx` weights to Git.
 - **Defaults & honest availability:** Streaming Voice is off by default. Backend `is_available()` reports false until `start_stream()` can actually open a stream, even when model files or the OS speech framework are present; while no ASR backend is usable, status reports unavailable and saved shortcuts must use a supported modifier and key combination.
 
 ### Computer Use (Beta)
 
-Native Computer Use (`crates/orbyn-computer`, governed by `crates/orbyn-core/src/governance/computer/mod.rs`, `crates/orbyn-core/src/governance/computer/policy.rs`, and `crates/orbyn-core/src/governance/computer/native.rs`) is **off by default** and labelled `(Beta)`.
+Native Computer Use (`crates/orbyn-computer`, governed by `crates/orbyn-core/src/governance/computer/mod.rs`, `backend.rs`, `policy.rs`, `risk/mod.rs`, `native.rs`, `instant.rs`, and `resolver.rs`) is **off by default** and labelled `(Beta)`.
 
 - **Tool exposure & execution gating (`crates/orbyn-core/src/tools/mcp/computer.rs`, `crates/orbyn-core/src/governance/computer/policy.rs`):**
   - Tool exposure (`computer_tool_specs`) gates on global `ComputerUseConfig` (`enabled` and `mode`: read and click-through overlay tools in `GuideOnly`, full desktop control tools in `Controlled`).
-  - `GuideOnly` lets the agent read and annotate without clicking. `computer_annotate`, `computer_clear_overlay`, and `computer_stop` send `computer_overlay_dispatch` to the attached desktop shell and report success only after its `computer_overlay_answer` acknowledgement; mode changes send `computer_overlay_set_mode` so the shell's overlay follows the service mode, and turning Computer Use off clears active annotations. Without a desktop shell these actions fail. `pointer_pause` is shown as Unavailable until it is wired to the desktop safety monitor.
-  - Execution gating (`check_computer_gate`) enforces global `enabled`/`mode` plus the `GuideOnly` allowlist, protected-target hard-block and window/app mismatch checks, and `Controlled`-mode `computer_app_grants` (returning `PolicyDenied` when a required grant is missing).
+  - `GuideOnly` lets the agent read and annotate without clicking. `computer_annotate`, `overlay.draw` (`computer_draw`), `computer_clear_overlay`, and `computer_stop` send `computer_overlay_dispatch` to the attached desktop shell and report success only after its `computer_overlay_answer` acknowledgement; mode changes send `computer_overlay_set_mode` so the shell's overlay follows the service mode, and turning Computer Use off clears active annotations and stops any active display capture stream. Without a desktop shell these actions fail. `pointer_pause` is shown as Unavailable until it is wired to the desktop safety monitor.
+  - Execution gating (`check_computer_gate_phase`) enforces global `enabled`/`mode` plus the `GuideOnly` allowlist, protected-target hard-block and window/app mismatch checks, and `Controlled`-mode `computer_app_grants` (returning `app_consent: Some("ask")` in `PreApproval` for unconsented apps so `ComputerConsentCard` / `live-pill` can prompt, and `PolicyDenied` in `PostApproval` if still unconsented).
   - macOS OS permissions (`Accessibility`, `Screen Recording`, `Microphone`) are probed and opened via the Tauri `permissions_guide` (`desktop/src-tauri/src/computer_safety/permissions_guide.rs`) rather than gated inside `orbyn-core`.
+- **3-tier semantic risk policy (`Safe` / `Risky` / `Forbidden`, `crates/orbyn-core/src/governance/computer/risk/mod.rs`, `risk/hint.rs`):**
+  - **`Forbidden` (hard-blocked always):** Protected apps (password managers, Keychain, Passwords, `SecurityAgent`, `LocalAuthentication`, `CredentialUIBroker.exe`), `AXSecureTextField` / secure AX roles, and password/credential/OTP targets — including AX elements resolved via `element_id` or semantic `target` prior to approval — are denied immediately and audited as `protected_target_blocked`.
+  - **`Risky` (always prompts, even under `AlwaysAllow`):** App lifecycle (`desktop.launch`, `desktop.close-app`), text entry and clipboard access (`desktop.type`, `desktop.paste`, `desktop.set-value`, `desktop.clipboard-*`, `desktop.ax-action` `set_value`, `desktop.key` `type_text`), destructive/submit/unrecognized keyboard chords (`cmd+q`, `alt+f4`, `cmd+backspace`, `cmd+delete`, `cmd+enter`, `ctrl+enter`, `enter`/`return`, `space`), pointer clicks or `ax-action` (`press`, `confirm`) whose semantic target or resolved AX element title/label matches risky verbs/phrases (`send`, `delete`, `remove`, `trash`, `erase`, `destroy`, `buy`, `purchase`, `pay`, `checkout`, `place order`, `confirm payment`, `transfer`, `wire`, `publish`, `merge`, `deploy`, `submit`, `post`, `sign out`, `log out`, `uninstall`, `format`, `reset`, `revoke`, `approve`, `grant`) via whole-word case-insensitive token matching (splitting camelCase boundaries), and `ax-action` (`press`/`confirm`) targeting an uncached/unknown `(snapshot_id, element_id)` (fail-closed). `ActionAsk.detail` carries `risk_tier` and `risk_reason` so approval consumers know why execution paused.
+  - **`Safe` (auto-acts under `AlwaysAllow` without double-prompting):** Read-only inspection/overlay actions, focus/scroll/hover/move, safe navigation/view shortcuts (`Tab`, `PageUp`/`PageDown`, arrows, `Escape`, `F5`, `Cmd+F`/`R`/`T`/`[`/`]`/`=`/`-`/`Z`/`Tab`, `Ctrl+Tab`/`Ctrl+Shift+Tab`/`Ctrl+Z`), and non-destructive clicks on elements whose labels do not match risky verbs (whole-word matching keeps harmless labels like `"Sender list"` and `"Deployment docs"` in `Safe`). Explicit user `Deny`/`Ask` policy rules, `protects_account_files`, and `ActionReview` are always honored even for `Safe` actions.
+- **1 ms instant local commands (`crates/orbyn-core/src/governance/computer/instant.rs`):**
+  - Deterministic zero-LLM grammar (`match_instant_command`, `ComputerGateway::try_execute_instant`) handles unambiguous single-step commands (`scroll up/down`, 15 s repeat-scroll memory `again`/`a little more`/`another page`, tab/navigation/zoom/find/undo shortcuts, `click`/`double click`/`right click`, `open <app>`, `press <chord>`, `type <text>`). Ambiguous or multi-step prompts return `None` and fall through to the LLM. Every matched action routes through `ComputerGateway::act`, preserving the full 4-layer policy, consent, risk classification, redaction, and audit pipeline.
+- **Cheapest-first semantic `@"target"` resolver (`crates/orbyn-core/src/governance/computer/resolver.rs`):**
+  - `computer_find`, `computer_pointer`, and `computer_ax_action` resolve natural UI descriptions (`@"Search button"`, `"second result"`, `"Settings tab"`) against the native AX/UIA tree first (~5 ms, zero model cost, skipping disabled/secure/offscreen elements and scoring role/label/fuzzy similarity plus visual ordinals). When the AX tree yields no confident match (`>= 0.55`), `computer_find` and `computer_pointer` fall back to a pluggable async `VisionGrounder` (`NoopVisionGrounder` by default), while `computer_ax_action` uses AX-only (`NoopVisionGrounder`).
 - **Desktop safety & human-takeover controls:**
   - Pause disables Computer Use in the service before the bar confirms takeover; the disabling write waits for any action that already passed its final gate to finish, so no input dispatches after pause confirms. Resume restores the prior mode. Stop takes priority over pending changes.
   - Windows waits boundedly for the asynchronous foreground switch and checks the foreground window handle before typing or pasting. Windows and macOS refuse paste when the clipboard cannot be restored safely: Windows snapshots and restores `CF_TEXT`, `CF_OEMTEXT`, `CF_UNICODETEXT` and `CF_LOCALE` byte-for-byte and refuses every other format; macOS accepts plain-text aliases only. Callers can pass `restore_clipboard=false` to overwrite, and the `computer_desktop` schema documents the default and refusal.

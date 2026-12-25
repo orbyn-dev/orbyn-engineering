@@ -2,16 +2,41 @@ use super::overlays::{HiddenOverlays, OVERLAY_IDLE_TIMEOUT, Overlay};
 use super::*;
 
 #[test]
-fn default_shortcut_is_option_space_on_mac_and_alt_space_on_windows() {
+fn default_shortcut_is_cmd_shift_k_on_mac_and_ctrl_shift_k_on_windows() {
     let chord = default_shortcut();
-    assert_eq!(chord.key, " ");
-    assert!(chord.alt);
-    assert!(!chord.mod_key);
-    assert!(!chord.shift);
+    assert_eq!(chord.key, "k");
+    assert!(chord.mod_key);
+    assert!(chord.shift);
+    assert!(!chord.alt);
     assert!(!chord.ctrl);
-    assert_eq!(format_shortcut_label(&chord, "macos"), "⌥ Space");
-    assert_eq!(format_shortcut_label(&chord, "windows"), "Alt+Space");
+    assert_eq!(format_shortcut_label(&chord, "macos"), "⌘⇧K");
+    assert_eq!(format_shortcut_label(&chord, "windows"), "Ctrl+Shift+K");
     assert!(chord_helpers::parse_chord(&chord).is_ok());
+}
+
+#[test]
+fn legacy_and_default_json_deserialize_under_deny_unknown_fields() {
+    let empty: QuickLauncherSettings = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(empty.quick_launcher_shortcut, default_shortcut());
+
+    let legacy_space: QuickLauncherSettings = serde_json::from_value(serde_json::json!({
+        "quick_launcher_shortcut": { "kind": "chord", "key": " ", "alt": true }
+    }))
+    .unwrap();
+    assert_eq!(legacy_space.quick_launcher_shortcut.key, " ");
+    assert!(legacy_space.quick_launcher_shortcut.alt);
+
+    let custom: QuickLauncherSettings = serde_json::from_value(serde_json::json!({
+        "quick_launcher_shortcut": { "kind": "chord", "key": "g", "alt": true }
+    }))
+    .unwrap();
+    assert_eq!(custom.quick_launcher_shortcut.key, "g");
+    assert!(custom.quick_launcher_shortcut.alt);
+
+    assert!(
+        serde_json::from_value::<QuickLauncherSettings>(serde_json::json!({ "unknown": true }))
+            .is_err()
+    );
 }
 
 #[test]
@@ -19,11 +44,11 @@ fn conflict_message_names_shortcut_and_settings() {
     let chord = default_shortcut();
     assert_eq!(
         shortcut_conflict_message(&chord, "macos"),
-        "Global shortcut ⌥ Space is held by another app — choose a new key in Settings."
+        "Global shortcut ⌘⇧K is held by another app — choose a new key in Settings."
     );
     assert_eq!(
         shortcut_conflict_message(&chord, "windows"),
-        "Global shortcut Alt+Space is held by another app — choose a new key in Settings."
+        "Global shortcut Ctrl+Shift+K is held by another app — choose a new key in Settings."
     );
 }
 
@@ -32,7 +57,8 @@ fn settings_validation_requires_modifier_and_valid_key() {
     let mut settings = QuickLauncherSettings::default();
     assert!(settings.validate().is_ok());
 
-    settings.quick_launcher_shortcut.alt = false;
+    settings.quick_launcher_shortcut.mod_key = false;
+    settings.quick_launcher_shortcut.shift = false;
     assert_eq!(settings.validate(), Err(NEEDS_MODIFIER));
 
     settings.quick_launcher_shortcut.mod_key = true;
@@ -227,26 +253,38 @@ fn validate_action_rejects_oversized_draft_and_bad_ids() {
 #[test]
 fn state_serializes_expected_fields() {
     let settings = QuickLauncherSettings::default();
-    let state = compute_state(
-        &settings,
-        false,
-        Some(shortcut_conflict_message(
+    let state = QuickLauncherState {
+        supported: true,
+        platform: "macos",
+        shortcut: settings.quick_launcher_shortcut.clone(),
+        shortcut_registered: false,
+        shortcut_message: Some(shortcut_conflict_message(
             &settings.quick_launcher_shortcut,
             "macos",
         )),
-        true,
-        "macos",
-    );
+    };
     let value = serde_json::to_value(&state).unwrap();
     assert_eq!(value["supported"], true);
     assert_eq!(value["platform"], "macos");
     assert_eq!(value["shortcut_registered"], false);
     assert_eq!(
         value["shortcut_message"],
-        "Global shortcut ⌥ Space is held by another app — choose a new key in Settings."
+        "Global shortcut ⌘⇧K is held by another app — choose a new key in Settings."
     );
-    assert_eq!(value["shortcut"]["key"], " ");
-    assert_eq!(value["shortcut"]["alt"], true);
+    assert_eq!(value["shortcut"]["key"], "k");
+    assert_eq!(value["shortcut"]["mod"], true);
+    assert_eq!(value["shortcut"]["shift"], true);
+}
+
+#[test]
+fn quick_launcher_settings_deep_link_targets_maintenance_section() {
+    let source = std::fs::read_to_string(format!(
+        "{}/src/quick_launcher/mod.rs",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    assert!(source.contains("#/settings/maintenance/quick-launcher"));
+    assert!(!source.contains("#/settings/general/quick-launcher"));
 }
 
 #[test]
@@ -391,4 +429,56 @@ fn eviction_wiring_keeps_destroys_on_main_thread_and_marks_shows_and_hides() {
         2,
         "close and blur hides record hidden"
     );
+}
+
+#[test]
+fn conflict_or_rollback_keeps_live_shortcut_but_marks_requested_unregistered_with_banner() {
+    use crate::desktop_coord::{ShortcutCoordinator, ShortcutOwner};
+
+    let coord = ShortcutCoordinator::new();
+    let active = std::cell::RefCell::new(Vec::new());
+    let ok = |sc, _| {
+        active.borrow_mut().push(sc);
+        Ok(())
+    };
+    let unreg = |sc| active.borrow_mut().retain(|s| *s != sc);
+    let chord_a = default_shortcut();
+    let chord_b = Chord::default();
+    let sc_a = chord_helpers::parse_chord(&chord_a).unwrap();
+    let sc_b = chord_helpers::parse_chord(&chord_b).unwrap();
+    let owner = ShortcutOwner::QuickLauncher;
+    let mut reg = Registration::default();
+
+    let res = chord_helpers::apply_coordinated(
+        &coord,
+        (owner, &chord_helpers::chord_text(&chord_a), sc_a),
+        &mut reg.shortcut,
+        ok,
+        unreg,
+    );
+    record_shortcut_result(&mut reg, &format_shortcut_label(&chord_a, "macos"), res);
+    assert!(reg.registered);
+    assert_eq!(reg.shortcut, Some(sc_a));
+    assert!(reg.message.is_none());
+
+    // Claiming Point & Chat's default (Alt+Space) causes conflict if Quick Launcher requests it, while A stays live.
+    coord
+        .try_claim(
+            ShortcutOwner::PointAndChat,
+            &chord_helpers::chord_text(&chord_b),
+        )
+        .unwrap();
+    let res = chord_helpers::apply_coordinated(
+        &coord,
+        (owner, &chord_helpers::chord_text(&chord_b), sc_b),
+        &mut reg.shortcut,
+        |_, _| unreachable!(),
+        |_| unreachable!(),
+    );
+    record_shortcut_result(&mut reg, &format_shortcut_label(&chord_b, "macos"), res);
+    assert_eq!(reg.shortcut, Some(sc_a));
+    assert!(!reg.registered);
+    let msg = reg.message.as_deref().expect("conflict banner message");
+    assert!(msg.contains("Point & Chat"));
+    assert!(msg.contains("Previous shortcut remains active."));
 }

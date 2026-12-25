@@ -430,10 +430,6 @@ function linearLabels(issue: LinearIssueFixture): { nodes: { name: string }[] } 
   return { nodes: issue.labels.map((name) => ({ name })) };
 }
 
-function linearStates(state: LinearStandInState): { nodes: LinearStateFixture[] } {
-  return { nodes: state.states };
-}
-
 /** The fields every Linear issue answer carries (list and detail). */
 export function linearRow(state: LinearStandInState, issue: LinearIssueFixture): Record<string, unknown> {
   const workflow = linearStateOf(state, issue.state);
@@ -451,7 +447,7 @@ export function linearRow(state: LinearStandInState, issue: LinearIssueFixture):
     creator: linearActor(state, issue.author),
     assignee: linearActor(state, issue.assignee),
     labels: linearLabels(issue),
-    team: { key: state.teamKey, states: linearStates(state) },
+    team: { key: state.teamKey, states: { nodes: state.states } },
   };
 }
 

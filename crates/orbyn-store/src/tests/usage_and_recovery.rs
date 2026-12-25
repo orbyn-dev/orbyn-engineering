@@ -561,3 +561,39 @@ fn recovery_marks_open_mutating_tool_call_uncertain_and_allows_read_only() {
     assert_eq!(bash_ends, 1, "must synthesize ToolCallEnd");
     assert_eq!(bash_results, 1, "must synthesize ToolCallResult");
 }
+
+#[test]
+fn run_usage_totals_since_preserves_codex_cumulative_dedup() {
+    let f = fixture();
+    let p = f.store.thread(&f.thread).unwrap().project_id;
+    let c = [0; 3].map(|_| thread_with_engine(&f.store, &p, "codex"));
+    let cl = thread_with_engine(&f.store, &p, "claude");
+    for (t, s, d, m, i, ca, o) in [
+        (&c[0], Some("s1"), "02", 0, 100, 20, 10),
+        (&c[0], Some("s1"), "04", 0, 250, 80, 50),
+        (&c[1], Some("s2"), "01", 0, 90, 0, 10),
+        (&c[1], Some("s2"), "02", 0, 150, 0, 30),
+        (&c[2], None, "03", 1, 15, 0, 5),
+        (&c[2], None, "05", 1, 25, 0, 8),
+        (&cl, None, "03", 2, 40, 0, 10),
+        (&cl, None, "04", 2, 60, 0, 20),
+    ] {
+        let raw = match m {
+            0 => json!({"total": {"inputTokens": i, "cachedInputTokens": ca, "outputTokens": o}}),
+            1 => json!({"last": {"inputTokens": i, "outputTokens": o}}),
+            _ => json!({"input_tokens": i, "output_tokens": o}),
+        };
+        let u = serde_json::from_value(json!({"raw": raw})).unwrap();
+        let eng = if m == 2 { "claude" } else { "codex" };
+        f.store
+            .insert_completed_run_usage(t, eng, s, &format!("2026-12-{d}T10:00:00Z"), &u);
+    }
+    let all = f.store.run_usage_totals(None).unwrap();
+    for s in ["2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06"] {
+        let mut exp = all.clone();
+        exp.retain(|r| r.day.as_str() >= s);
+        assert_eq!(f.store.run_usage_totals(Some(s)).unwrap(), exp);
+    }
+    let d4 = f.store.run_usage_totals(Some("2026-12-04")).unwrap();
+    assert_eq!((d4.len(), d4[1].input, d4[1].cache_read), (3, 170, 80));
+}

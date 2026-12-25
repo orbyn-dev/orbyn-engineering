@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import "./codemode.css";
 import { useAsync } from "../../lib/useAsync";
 import type { ToolItem } from "../../product/timeline/types";
@@ -7,8 +7,8 @@ import { listCodeRuns } from "./api";
 import { callWord, capText } from "./model";
 import { CodeRunBlock } from "./RunBlock";
 import type { CodeRunSummary } from "./types";
+import { useVisibilityPoll } from "./useCodeRun";
 
-const POLL_MS = 2_000;
 const HEAD_CHARS = 120;
 const RUN_TOOL = "mcp__orbyn_engineering__orbyn_code_run";
 
@@ -78,21 +78,10 @@ export function CodeRunsList({ threadId }: { threadId: string }) {
   const runs = read.status === "ready" ? read.data : [];
   const moving = runs.some((run) => run.status === "running" || run.status === "paused");
   const { refreshQuietly } = read;
-  useEffect(() => {
-    if (!moving) return;
-    const poll = () => {
-      if (!document.hidden) void refreshQuietly();
-    };
-    const onVisibilityChange = () => {
-      if (!document.hidden) void refreshQuietly();
-    };
-    const timer = setInterval(poll, POLL_MS);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [moving, refreshQuietly]);
+  const tick = useCallback(() => {
+    void refreshQuietly();
+  }, [refreshQuietly]);
+  useVisibilityPoll(moving, tick);
   if (runs.length === 0) return null;
   return (
     <section className="cm-runs" aria-label="Code runs">

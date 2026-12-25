@@ -25,6 +25,9 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{delete, get, post};
 
+#[path = "preview_hub.rs"]
+mod preview_hub;
+
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/threads/{id}/previews", get(list).post(open))
@@ -70,6 +73,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/ws/preview/{id}/{tab}", get(stream))
         .route("/ws/preview/{id}/{tab}/pointer", get(pointers))
+        .route("/ws/preview/{id}/{tab}/worker", get(worker_stream))
         .route("/api/threads/{id}/servers", get(servers))
         .route("/api/threads/{id}/servers/{pid}/stop", post(stop_server))
 }
@@ -98,6 +102,7 @@ pub async fn open(
                 private: body.private,
                 profile: body.profile,
                 workspace_profile: None,
+                ..Default::default()
             },
         )
         .await?;
@@ -438,22 +443,67 @@ pub async fn pointers(
     Path((id, tab)): Path<(String, String)>,
     upgrade: WebSocketUpgrade,
 ) -> ApiResult<Response> {
-    let mut events = state.core.previews.subscribe_pointers(&id, &tab)?;
-    Ok(upgrade.on_upgrade(move |mut socket| async move {
-        loop {
-            tokio::select! {
-                event = events.recv() => match event {
-                    Ok(event) => {
-                        let Ok(text) = serde_json::to_string(&event) else { return };
-                        if socket.send(Message::Text(text.into())).await.is_err() { return; }
-                    },
-                    Err(RecvError::Lagged(_)) => {},
-                    Err(RecvError::Closed) => return,
-                },
-                message = socket.recv() => {
-                    if !matches!(message, Some(Ok(_))) { return; }
-                }
-            }
-        }
+    let (frames, guard) =
+        preview_hub::PreviewBroadcastHub::global().subscribe_pointers(&state.core, &id, &tab)?;
+    Ok(upgrade.on_upgrade(move |socket| async move {
+        let _hub_guard = guard;
+        serve(socket, frames).await;
+    }))
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct WorkerStreamQuery {
+    #[serde(default)]
+    pub cadence: Option<String>,
+}
+
+struct CadenceGuard {
+    core: std::sync::Arc<orbyn_core::Core>,
+    thread_id: String,
+    tab_id: String,
+    cadence: orbyn_core::browser::preview::worker_stream::PreviewCadence,
+}
+
+impl Drop for CadenceGuard {
+    fn drop(&mut self) {
+        let _ = self.core.previews.unregister_cadence_viewer(
+            &self.thread_id,
+            &self.tab_id,
+            self.cadence,
+        );
+    }
+}
+
+/// Streams structured worker preview frames (including privacy shields) and verified pointers.
+pub async fn worker_stream(
+    State(state): State<AppState>,
+    Path((id, tab)): Path<(String, String)>,
+    Query(query): Query<WorkerStreamQuery>,
+    upgrade: WebSocketUpgrade,
+) -> ApiResult<Response> {
+    use orbyn_core::browser::preview::worker_stream::PreviewCadence;
+    let cadence = match query.cadence.as_deref() {
+        Some("focused") => PreviewCadence::Focused,
+        Some("hidden") => PreviewCadence::Hidden,
+        _ => PreviewCadence::Thumbnail,
+    };
+    let (frames, hub_guard) = preview_hub::PreviewBroadcastHub::global().subscribe_worker_stream(
+        &state.core,
+        &id,
+        &tab,
+    )?;
+    state
+        .core
+        .previews
+        .register_cadence_viewer(&id, &tab, cadence)?;
+    let guard = CadenceGuard {
+        core: state.core.clone(),
+        thread_id: id,
+        tab_id: tab,
+        cadence,
+    };
+    Ok(upgrade.on_upgrade(move |socket| async move {
+        let (_cadence_guard, _hub_guard) = (guard, hub_guard);
+        serve(socket, frames).await;
     }))
 }

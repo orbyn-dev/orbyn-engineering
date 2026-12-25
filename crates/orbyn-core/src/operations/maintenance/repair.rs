@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use orbyn_contracts::{DatabaseStorage, Diagnostics, OtlpResult, ResetAppResult};
+use orbyn_contracts::{
+    ComputerUseConfig, DatabaseStorage, Diagnostics, OtlpResult, ResetAppResult, VoiceConfig,
+};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
@@ -49,6 +51,32 @@ impl Core {
         self.store.repair_database()
     }
 
+    /// Read-only dry-run of eligible old tool-call payloads older than `retention_days`.
+    pub fn preview_storage_hygiene(
+        &self,
+        retention_days: u32,
+    ) -> Result<orbyn_store::ToolCallHygieneReport> {
+        let now_iso = crate::util::now();
+        self.store
+            .preview_tool_call_hygiene(retention_days, &now_iso)
+    }
+
+    /// Prunes old tool-call payloads older than `retention_days` on settled threads,
+    /// or previews without deleting when `dry_run` is true.
+    pub fn prune_storage_hygiene(
+        &self,
+        retention_days: u32,
+        dry_run: bool,
+    ) -> Result<orbyn_store::ToolCallHygieneReport> {
+        let now_iso = crate::util::now();
+        if dry_run {
+            self.store
+                .preview_tool_call_hygiene(retention_days, &now_iso)
+        } else {
+            self.store.prune_old_tool_calls(retention_days, &now_iso)
+        }
+    }
+
     /// Erases all Orbyn-owned app data inside `data_dir` (database, managed skills
     /// library outside `workspace/repo/`, caches, logs, traces, artifacts, local
     /// settings/state), then re-opens a clean SQLite database and provisions a fresh
@@ -67,6 +95,11 @@ impl Core {
 
         let _cleanup = self.cleanup_policy_gate.write().await;
 
+        // Stop any active Streaming Voice capture before cancelling runs so live transcripts
+        // cannot admit new turns while resetting.
+        let _ = self.voice.cancel();
+        self.voice.stop_tts();
+
         // Cancel any active runs and wait briefly for them to settle.
         for run in self.store.active_runs()? {
             let _ = self.runs.cancel(&run.id);
@@ -82,6 +115,15 @@ impl Core {
         // Fence new runs while resetting. Returns `RunsActive` if a run refused to stop.
         self.workspace.hold_for_install()?;
         let _hold = InstallHold(&self.workspace);
+
+        // Persist disabled voice and Computer Use configs so concurrent API calls cannot
+        // restart capture or start new computer actions before `reset_in_place`, then stop
+        // any live voice session and wait for in-flight computer actions to finish.
+        self.store.save_voice_config(&VoiceConfig::default())?;
+        let _ = self.voice.cancel();
+        self.voice.stop_tts();
+        self.set_computer_use_config(ComputerUseConfig::default())?;
+        self.computer.wait_for_idle().await;
 
         // Release the trace log handle so `logs/` can be removed cleanly on Windows too.
         self.timings.close_for_reset();
@@ -126,6 +168,7 @@ impl Core {
 
         let db_path = data_dir.join("orbyn.sqlite3");
         self.store.reset_in_place(&db_path)?;
+        self.vault.clear_cached_key();
 
         let workspace_preserved = self.workspace.reset_for_app_reset().await?;
         let preserved_repos = workspace_preserved || repos_preserved;

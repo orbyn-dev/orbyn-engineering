@@ -4,4 +4,12 @@ import type { NeedsYouKind } from "./NeedsYouKind";
 /**
  * A person's dismissal of one item on this device.
  */
-export type NeedsYouDismissBody = { kind: NeedsYouKind, id: string, };
+export type NeedsYouDismissBody = { kind: NeedsYouKind, id: string, 
+/**
+ * Optional optimistic-concurrency check: the `since` timestamp the caller saw.
+ */
+expected_since?: string | null, 
+/**
+ * Optional optimistic-concurrency check: the `version` token the caller saw.
+ */
+expected_version?: string | null, };

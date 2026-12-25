@@ -91,6 +91,8 @@ async fn the_clock_fires_due_tasks_and_a_refusal_is_recorded_and_rescheduled() {
                     after_thread: None,
                     only_on_success: false,
                 },
+                prerequisite: None,
+                crew_workflow: None,
                 signature: None,
                 secret: None,
                 filters: Vec::new(),
@@ -400,6 +402,8 @@ async fn a_firing_still_starting_is_settled_as_interrupted_when_the_service_rest
         model: task.model,
         permission_mode: task.permission_mode,
         schedule: task.schedule,
+        prerequisite: None,
+        crew_workflow: None,
         enabled: true,
         signature: None,
         has_secret: false,
@@ -537,4 +541,56 @@ async fn a_late_manual_completion_cannot_restore_a_claimed_paused_or_deleted_tas
         core.store.task(&task.id),
         Err(CoreError::NotFound(_))
     ));
+}
+
+#[tokio::test]
+async fn delete_task_and_rotate_webhook_only_audit_existing_tasks() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let project = core.new_project("app", false, None).await.unwrap();
+    let mut input = interval_task(&project.id);
+    input.schedule.kind = "webhook".into();
+    input.schedule.every_minutes = None;
+    let task = core.save_task(input, "user").unwrap();
+    let audits = |action| core.store.list_audit_by_action(action, None, 10).unwrap();
+
+    assert!(matches!(
+        core.delete_task("nonexistent", "alice"),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(audits("task.delete").is_empty());
+
+    assert!(matches!(
+        core.rotate_webhook("nonexistent", "alice"),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(audits("task.rotate_token").is_empty());
+
+    let rotated = core.rotate_webhook(&task.id, "alice").unwrap();
+    assert!(!rotated.token.is_empty());
+    let rotations = audits("task.rotate_token");
+    assert_eq!(rotations.len(), 1);
+    assert_eq!(
+        (rotations[0].actor.as_str(), rotations[0].target.as_str()),
+        ("alice", task.id.as_str())
+    );
+
+    core.delete_task(&task.id, "bob").unwrap();
+    let deletes = audits("task.delete");
+    assert_eq!(deletes.len(), 1);
+    assert_eq!(
+        (deletes[0].actor.as_str(), deletes[0].target.as_str()),
+        ("bob", task.id.as_str())
+    );
+
+    assert!(matches!(
+        core.rotate_webhook(&task.id, "alice"),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        core.delete_task(&task.id, "bob"),
+        Err(CoreError::NotFound(_))
+    ));
+    assert_eq!(audits("task.rotate_token").len(), 1);
+    assert_eq!(audits("task.delete").len(), 1);
 }

@@ -64,11 +64,6 @@ impl EngineDriver for AguiDriver {
         }
     }
 
-    fn check_launch_available(&self) -> Result<()> {
-        // An HTTP endpoint has no local process; reachability is checked at run time.
-        Ok(())
-    }
-
     async fn probe(&self) -> EngineProbe {
         let reachable = self
             .client
@@ -128,11 +123,10 @@ async fn drive(
     spec: &RunSpec,
     events: &mpsc::Sender<EngineEvent>,
 ) -> EngineOutcome {
-    let text = spec.prompt.clone();
     let mut resume: Vec<Value> = Vec::new();
     let mut mapper = FrameMapper::default();
     for _ in 0..MAX_RESUMES {
-        let input = run_input(spec, &text, &resume);
+        let input = run_input(spec, &resume);
         match stream_run(client, url, &input, events, &mut mapper).await {
             Ok(RemoteEnd::Finished(outcome)) => return outcome,
             Ok(RemoteEnd::Interrupted(interrupts)) => {
@@ -146,9 +140,9 @@ async fn drive(
     EngineOutcome::Failed("The agent kept interrupting without finishing.".to_owned())
 }
 
-fn run_input(spec: &RunSpec, text: &str, resume: &[Value]) -> Value {
+fn run_input(spec: &RunSpec, resume: &[Value]) -> Value {
     let messages = if resume.is_empty() {
-        json!([{ "id": new_id(), "role": "user", "content": text }])
+        json!([{ "id": new_id(), "role": "user", "content": spec.prompt }])
     } else {
         json!([])
     };

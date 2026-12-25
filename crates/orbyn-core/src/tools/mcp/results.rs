@@ -48,3 +48,19 @@ pub(super) fn text_result_exact(text: &str, is_error: bool) -> Value {
     }
     result
 }
+
+/// Returns a structured MCP result containing a capped/reduced text block
+/// followed by a real MCP image content block (never truncating the base64 image).
+pub(super) fn text_and_image_result(text: &str, data: &str, mime_type: &str) -> Value {
+    let reduced_text: std::borrow::Cow<'_, str> = if text.len() > MAX_RESULT_BYTES {
+        reduce(text, MAX_RESULT_BYTES, None).text.into()
+    } else {
+        text.into()
+    };
+    json!({
+        "content": [
+            { "type": "text", "text": reduced_text },
+            { "type": "image", "data": data, "mimeType": mime_type },
+        ]
+    })
+}

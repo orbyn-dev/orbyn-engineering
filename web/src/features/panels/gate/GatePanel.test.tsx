@@ -239,7 +239,7 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     await user.click(within(bar).getByRole("button", { name: "View log" }));
     expect(within(bar).getByLabelText("Selected check log")).toHaveTextContent("FAIL auth/redirect.test.ts");
     await user.click(within(bar).getByRole("button", { name: "Open gate" }));
-    expect(window.location.hash).toBe("#/gate");
+    expect(window.location.hash).toBe("#/pulls?tab=gate");
   });
 
   it("x-gate-error: shows plain exit code, manual Retry with no automatic retry, Open Providers, and Commit anyway", async () => {
@@ -371,7 +371,7 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     // Empty GatePanel offers Gate history navigation.
     const emptyView = render(<GatePanel threadId={thread.id} />);
     await user.click(screen.getByRole("button", { name: "Gate history" }));
-    expect(window.location.hash).toBe("#/gate");
+    expect(window.location.hash).toBe("#/pulls?tab=gate");
     emptyView.unmount();
 
     // Active GatePanel and TaskGateBar both navigate to #/gate.
@@ -388,11 +388,11 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     const bar = screen.getByRole("region", { name: "Task gate" });
 
     await user.click(within(bar).getByRole("button", { name: "History" }));
-    expect(window.location.hash).toBe("#/gate");
+    expect(window.location.hash).toBe("#/pulls?tab=gate");
 
     window.location.hash = "#/threads/thread-gate-1";
     await user.click(within(panel).getByRole("button", { name: "Gate history" }));
-    expect(window.location.hash).toBe("#/gate");
+    expect(window.location.hash).toBe("#/pulls?tab=gate");
   });
 
   it("renders SemReviewCertificate in GatePanel for git projects and opens caller in editor on Jump to caller", async () => {
@@ -442,7 +442,7 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
       limits: null,
       fallback_reason: null,
     });
-    const openSpy = vi.spyOn(editorModule, "openInEditor").mockResolvedValue(undefined);
+    const openSpy = vi.spyOn(editorModule, "openThreadFileInCode").mockResolvedValue(undefined);
     setGateApi({ read: async () => passedGate });
 
     render(<GatePanel threadId={thread.id} />);
@@ -451,7 +451,11 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     const cert = await within(panel).findByRole("article", { name: "Review Certificate" });
     expect(await within(cert).findByText("validateNextUrl")).toBeInTheDocument();
     await user.click(within(cert).getByRole("button", { name: /Jump to caller/i }));
-    expect(openSpy).toHaveBeenCalledWith(thread.id, "web/src/login/CallbackPage.tsx", 84);
+    expect(openSpy).toHaveBeenCalledWith(thread.id, "web/src/login/CallbackPage.tsx", {
+      line: 84,
+      endLine: 98,
+      basis: "repository",
+    });
   });
 
   it("keeps gate.css strictly on design tokens without literal colors or the faint step token", () => {

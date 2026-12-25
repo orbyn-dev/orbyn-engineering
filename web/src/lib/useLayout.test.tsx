@@ -22,8 +22,8 @@ describe("layout by window width", () => {
     expect(panelOverlays("small")).toBe(true);
   });
 
-  it("layout-breakpoints: is medium from 900 to 1159 px, the sidebar docked and the panel an overlay", () => {
-    for (const width of [900, 1000, 1159]) {
+  it("layout-breakpoints: is medium from 900 to 1023 px, the sidebar docked and the panel an overlay", () => {
+    for (const width of [900, 1000, 1023]) {
       expect(modeAt(width)).toBe("medium");
       expect(layoutForWidth(width)).toBe("medium");
     }
@@ -31,8 +31,8 @@ describe("layout by window width", () => {
     expect(isWide("medium")).toBe(false);
   });
 
-  it("layout-breakpoints: is the full layout from 1160 px, everything docked", () => {
-    expect(modeAt(1160)).toBe("wide");
+  it("layout-breakpoints: is the full layout from 1024 px, everything docked", () => {
+    expect(modeAt(1024)).toBe("wide");
     expect(modeAt(1599)).toBe("wide");
     expect(modeAt(1600)).toBe("xwide");
     expect(isWide("wide") && isWide("xwide")).toBe(true);

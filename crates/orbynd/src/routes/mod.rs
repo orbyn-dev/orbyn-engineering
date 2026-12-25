@@ -70,6 +70,8 @@ mod crew_map;
 #[path = "crew_intel/crew_oracle.rs"]
 mod crew_oracle;
 mod crew_reality;
+#[path = "crew_intel/crew_rule_proposals.rs"]
+mod crew_rule_proposals;
 #[path = "crew_ops/selection/mod.rs"]
 mod crew_selection;
 #[path = "crew_ops/crew_skill_proposals.rs"]
@@ -93,10 +95,13 @@ mod engines;
 mod explorer;
 #[path = "scm/files.rs"]
 mod files;
+#[path = "scm/forge_identities.rs"]
+mod forge_identities;
 #[path = "account/gate.rs"]
 mod gate;
 #[path = "account/governance.rs"]
 mod governance;
+mod harness;
 mod ide;
 #[path = "engines/instance_secrets.rs"]
 mod instance_secrets;
@@ -114,7 +119,7 @@ mod media;
 mod memory;
 mod plugins;
 #[path = "system/precompressed.rs"]
-mod precompressed;
+pub(crate) mod precompressed;
 #[path = "devices/preview.rs"]
 mod preview;
 #[path = "account/profiles.rs"]
@@ -163,11 +168,12 @@ mod text_generators;
 mod threads;
 mod tools;
 #[path = "system/ui.rs"]
-mod ui;
+pub(crate) mod ui;
 #[path = "system/updates.rs"]
 mod updates;
 #[path = "engines/usage.rs"]
 pub mod usage;
+mod vault;
 #[path = "scm/workspace.rs"]
 mod workspace;
 
@@ -210,6 +216,9 @@ mod crew_capacity_tests;
 #[cfg(test)]
 #[path = "crew_ops/crew_channel_tests.rs"]
 mod crew_channel_tests;
+#[cfg(test)]
+#[path = "crew_ops/chief_comms/tests.rs"]
+mod crew_chief_comms_tests;
 #[cfg(test)]
 #[path = "crew/crew_classes_tests.rs"]
 mod crew_classes_tests;
@@ -277,6 +286,9 @@ mod crew_retry_tests;
 #[path = "crew_tasks/crew_review_add_lane_tests.rs"]
 mod crew_review_add_lane_tests;
 #[cfg(test)]
+#[path = "crew_intel/crew_rule_proposals_tests.rs"]
+mod crew_rule_proposals_tests;
+#[cfg(test)]
 #[path = "crew_ops/selection/global_tests.rs"]
 mod crew_selection_global_tests;
 #[cfg(test)]
@@ -304,6 +316,9 @@ mod crew_tool_groups_tests;
 #[path = "crew/crew_worker_provider_tests.rs"]
 mod crew_worker_provider_tests;
 #[cfg(test)]
+#[path = "crew_ops/workflows/changes_tests.rs"]
+mod crew_workflow_changes_tests;
+#[cfg(test)]
 #[path = "crew_ops/workflows/tests.rs"]
 mod crew_workflows_tests;
 #[cfg(test)]
@@ -314,6 +329,9 @@ mod engine_credentials_tests;
 mod engine_host_tests;
 #[cfg(test)]
 mod fixture;
+#[cfg(test)]
+#[path = "scm/forge_identities_tests.rs"]
+mod forge_identities_tests;
 #[cfg(test)]
 #[path = "account/gate_tests.rs"]
 mod gate_tests;
@@ -343,6 +361,9 @@ mod secrets_tests;
 #[cfg(test)]
 mod snapshot_tests;
 #[cfg(test)]
+#[path = "system/storage_hygiene_tests.rs"]
+mod storage_hygiene_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 #[path = "threads/transcripts_tests.rs"]
@@ -350,6 +371,9 @@ mod transcripts_tests;
 #[cfg(test)]
 #[path = "engines/usage_cursor_tests.rs"]
 mod usage_cursor_tests;
+#[cfg(test)]
+#[path = "vault/tests.rs"]
+mod vault_tests;
 
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
@@ -368,14 +392,16 @@ pub fn router(state: AppState) -> Router {
         .merge(devices::routes())
         .merge(agent_device::person_routes())
         .merge(media::routes())
-        .merge(settings::routes())
+        .merge(settings::routes(state.clone()))
         .merge(secrets::routes(state.clone()))
+        .merge(vault::routes(state.clone()))
         .merge(engine_credentials::routes(state.clone()))
         .merge(instance_secrets::routes(state.clone()))
         .merge(provider_config::routes(state.clone()))
         .merge(provider_behavior::routes(state.clone()))
         .merge(provider_connections::routes(state.clone()))
         .merge(provider_executable::routes(state.clone()))
+        .merge(harness::routes(state.clone()))
         .merge(cursor_auth::routes(state.clone()))
         .merge(projects::routes())
         .merge(threads::routes())
@@ -401,6 +427,7 @@ pub fn router(state: AppState) -> Router {
         .merge(source_control::routes())
         .merge(sem::routes())
         .merge(pulls::routes())
+        .merge(forge_identities::routes())
         .merge(usage::routes(state.clone()))
         .merge(claude_auth::routes(state.clone()))
         .merge(acp_registry::routes(state.clone()))
@@ -431,6 +458,9 @@ pub fn router(state: AppState) -> Router {
         .merge(agent_mcp::routes())
         .merge(agent_device::agent_routes())
         .fallback(ui::serve)
+        .layer(axum::middleware::from_fn(
+            crate::http::compression::compress_json,
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(from_fn_with_state(access, access::guard_origin))
         .with_state(state)

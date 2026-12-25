@@ -1,0 +1,484 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Plus, X } from "lucide-react";
+import { ApiFailure } from "../../../api/client";
+import {
+  deleteHarnessProfile,
+  getEffectiveHarnessModel,
+  listHarnessProfiles,
+  revokeHarnessProfile,
+  setEffectiveHarnessModel,
+  setHarnessProfileSecret,
+  testHarnessProfile,
+  upsertHarnessProfile,
+  type EffectiveModelSelection,
+  type ManagedProviderProfile,
+  type ProfileConnectionTestResult,
+  type UpsertProfileSpec,
+} from "../../../api/endpoints/harness";
+import { ORBYN_HARNESS_ENGINE_ID } from "../../../product/engines/harnessModel";
+import { refreshEngineReadiness } from "../../../product/engines/readiness";
+import { useConnection } from "../../../product/state/connection";
+import { useModelStore } from "../../../product/state/modelStore";
+import { useWorkspace } from "../../../product/state/workspace";
+import { ConfirmDialog } from "../../../ui/Dialog";
+import { NativeButton } from "../../../ui/native";
+import { SettingsBanner } from "../rows/SettingsBanner";
+import { useSettingsScope } from "../rows/SettingsScopeContext";
+import { HarnessPresetGrid } from "./HarnessPresetGrid";
+import { HarnessProfileCard, type ProbeFeedback } from "./HarnessProfileCard";
+import { HarnessSetupForm } from "./HarnessSetupForm";
+import { HarnessStatusCard } from "./HarnessStatusCard";
+import { VERIFICATION_STATUS, formatHarnessError, type HarnessPreset } from "./harnessPresets";
+import "./orbynHarness.css";
+
+function summarizeProbe(result: ProfileConnectionTestResult, toolProbe: boolean): ProbeFeedback {
+  if (result.status === "cancelled") {
+    return {
+      tone: "info",
+      summary: result.error ?? "Probe cancelled.",
+      detail: result.final_request_url,
+    };
+  }
+  if (result.status === "failed" || result.status === "unsupported") {
+    return {
+      tone: "err",
+      summary: result.error ?? `Probe ended with status "${result.status}".`,
+      detail: result.final_request_url,
+    };
+  }
+  const parts = [
+    `Status: ${VERIFICATION_STATUS[result.verification].label}`,
+    toolProbe ? "coding tool call verified" : "free reachability probe (0 tokens)",
+  ];
+  if (result.discovered_models.length > 0) {
+    const count = result.discovered_models.length;
+    parts.push(`${count} ${count === 1 ? "model" : "models"} listed`);
+  }
+  return { tone: "ok", summary: parts.join(" · "), detail: result.final_request_url };
+}
+
+function resolveScopeProject(scope: ReturnType<typeof useSettingsScope>): { projectId: string | null; label: string } {
+  const selection = scope?.query.selection;
+  if (!selection || selection.kind === "all_projects") {
+    return { projectId: null, label: "All projects" };
+  }
+  const groups = scope?.catalog?.groups ?? [];
+  if (selection.kind === "checkout") {
+    const group = groups.find((g) => g.key === selection.group_key);
+    const member = group?.members.find((m) => m.project_id === selection.project_id);
+    return { projectId: selection.project_id, label: member?.name ?? selection.project_id };
+  }
+  if (selection.kind === "project_group") {
+    const group = groups.find((g) => g.key === selection.group_key);
+    const projectId = group?.members[0]?.project_id ?? null;
+    return { projectId, label: group?.label ?? selection.group_key };
+  }
+  return { projectId: null, label: "All projects" };
+}
+
+export function OrbynHarnessPage({ embedded = false }: { embedded?: boolean } = {}) {
+  const scope = useSettingsScope();
+  const { projectId, label: scopeLabel } = resolveScopeProject(scope);
+  const offline = useConnection((state) => state.offline || state.serviceDown);
+
+  const [profiles, setProfiles] = useState<ManagedProviderProfile[]>([]);
+  const [effective, setEffective] = useState<EffectiveModelSelection | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const [addingOpen, setAddingOpen] = useState(false);
+  const [selectedPreset, setSelectedPreset] = useState<HarnessPreset | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [savingScope, setSavingScope] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [probingId, setProbingId] = useState<string | null>(null);
+  const [probeFeedback, setProbeFeedback] = useState<Record<string, ProbeFeedback>>({});
+  const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
+  const [pendingDelete, setPendingDelete] = useState<ManagedProviderProfile | null>(null);
+
+  const mountedRef = useRef(true);
+  const probeControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      probeControllerRef.current?.abort();
+    };
+  }, []);
+
+  const loadAll = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [listRes, effRes] = await Promise.all([
+        listHarnessProfiles(signal),
+        getEffectiveHarnessModel(projectId ? { project_id: projectId } : {}, signal),
+      ]);
+      if (signal?.aborted || !mountedRef.current) return;
+      setProfiles(listRes.profiles);
+      setEffective(effRes.effective);
+    } catch (failure) {
+      if (signal?.aborted || !mountedRef.current) return;
+      setLoadError(formatHarnessError(failure));
+    } finally {
+      if (!signal?.aborted && mountedRef.current) setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadAll(controller.signal);
+    return () => controller.abort();
+  }, [loadAll]);
+
+  const syncHarnessStores = useCallback(() => {
+    void useModelStore.getState().reload(ORBYN_HARNESS_ENGINE_ID);
+    void useWorkspace.getState().refreshEngines();
+    void refreshEngineReadiness(ORBYN_HARNESS_ENGINE_ID);
+  }, []);
+
+  const refreshEffective = useCallback(async () => {
+    try {
+      const effRes = await getEffectiveHarnessModel(projectId ? { project_id: projectId } : {});
+      if (mountedRef.current) setEffective(effRes.effective);
+    } catch {
+      // Keep last known effective model; profile action already succeeded.
+    }
+  }, [projectId]);
+
+  const handleSaveNew = async (spec: UpsertProfileSpec) => {
+    setSaving(true);
+    setActionError(null);
+    try {
+      const saved = await upsertHarnessProfile(spec);
+      syncHarnessStores();
+      if (!mountedRef.current) return;
+      setProfiles((prev) =>
+        prev.some((p) => p.profile_id === saved.profile_id)
+          ? prev.map((p) => (p.profile_id === saved.profile_id ? saved : p))
+          : [...prev, saved],
+      );
+      setSelectedPreset(null);
+      setAddingOpen(false);
+      await refreshEffective();
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
+  };
+
+  const handleSaveEdit = async (spec: UpsertProfileSpec) => {
+    setSaving(true);
+    setActionError(null);
+    try {
+      const saved = await upsertHarnessProfile(spec);
+      syncHarnessStores();
+      if (!mountedRef.current) return;
+      setProfiles((prev) => prev.map((p) => (p.profile_id === saved.profile_id ? saved : p)));
+      setEditingId(null);
+      await refreshEffective();
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
+  };
+
+  const handleReplaceSecret = async (profileId: string, apiKey: string) => {
+    const updated = await setHarnessProfileSecret(profileId, apiKey);
+    syncHarnessStores();
+    if (!mountedRef.current) return;
+    setProfiles((prev) => prev.map((p) => (p.profile_id === updated.profile_id ? updated : p)));
+    await refreshEffective();
+  };
+
+  const runProbe = async (profile: ManagedProviderProfile, toolProbe: boolean) => {
+    probeControllerRef.current?.abort();
+    const controller = new AbortController();
+    probeControllerRef.current = controller;
+    setProbingId(profile.profile_id);
+    setActionError(null);
+    try {
+      const result = await testHarnessProfile(
+        profile.profile_id,
+        toolProbe ? { allow_metered_tool_probe: true } : { allow_metered_text_probe: false },
+        controller.signal,
+      );
+      if (result.status !== "cancelled") syncHarnessStores();
+      if (!mountedRef.current) return;
+      setProfiles((prev) => prev.map((p) => (p.profile_id === result.profile.profile_id ? result.profile : p)));
+      setProbeFeedback((prev) => ({ ...prev, [profile.profile_id]: summarizeProbe(result, toolProbe) }));
+      await refreshEffective();
+    } catch (failure) {
+      if (!mountedRef.current) return;
+      const cancelled = failure instanceof DOMException && failure.name === "AbortError";
+      setProbeFeedback((prev) => ({
+        ...prev,
+        [profile.profile_id]: {
+          tone: cancelled ? "info" : "err",
+          summary: formatHarnessError(failure),
+        },
+      }));
+    } finally {
+      if (probeControllerRef.current === controller) {
+        probeControllerRef.current = null;
+        if (mountedRef.current) setProbingId(null);
+      }
+    }
+  };
+
+  const clearCardError = (profileId: string) => {
+    setCardErrors((prev) => {
+      if (!(profileId in prev)) return prev;
+      const next = { ...prev };
+      delete next[profileId];
+      return next;
+    });
+  };
+
+  const revokeProfileKey = async (profile: ManagedProviderProfile, rethrow: boolean) => {
+    setBusyId(profile.profile_id);
+    setActionError(null);
+    clearCardError(profile.profile_id);
+    try {
+      const updated = await revokeHarnessProfile(profile.profile_id);
+      syncHarnessStores();
+      if (!mountedRef.current) return;
+      setProfiles((prev) => prev.map((p) => (p.profile_id === updated.profile_id ? updated : p)));
+      await refreshEffective();
+    } catch (failure) {
+      if (rethrow) throw failure;
+      if (mountedRef.current) {
+        setCardErrors((prev) => ({ ...prev, [profile.profile_id]: formatHarnessError(failure) }));
+      }
+    } finally {
+      if (mountedRef.current) setBusyId(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    const target = pendingDelete;
+    if (!target) return;
+    setBusyId(target.profile_id);
+    setActionError(null);
+    clearCardError(target.profile_id);
+    try {
+      await deleteHarnessProfile(target.profile_id);
+      syncHarnessStores();
+      if (!mountedRef.current) return;
+      setProfiles((prev) => prev.filter((p) => p.profile_id !== target.profile_id));
+      setProbeFeedback((prev) => {
+        const next = { ...prev };
+        delete next[target.profile_id];
+        return next;
+      });
+      if (editingId === target.profile_id) setEditingId(null);
+      await refreshEffective();
+    } catch (failure) {
+      const message = formatHarnessError(failure);
+      throw failure instanceof ApiFailure
+        ? new ApiFailure(failure.code, message, failure.status, failure.detail)
+        : new ApiFailure("unexpected", message, 0);
+    } finally {
+      if (mountedRef.current) setBusyId(null);
+    }
+  };
+
+  const handleSelectDefaultModel = async (profileId: string, modelId: string) => {
+    setSavingScope(true);
+    setActionError(null);
+    try {
+      const response = await setEffectiveHarnessModel({
+        ...(projectId ? { project_id: projectId } : {}),
+        profile_id: profileId,
+        model_override: modelId,
+      });
+      syncHarnessStores();
+      if (mountedRef.current) setEffective(response.effective);
+    } catch (failure) {
+      if (mountedRef.current) setActionError(formatHarnessError(failure));
+    } finally {
+      if (mountedRef.current) setSavingScope(false);
+    }
+  };
+
+  const handleResetProjectOverride = async () => {
+    if (!projectId) return;
+    setSavingScope(true);
+    setActionError(null);
+    try {
+      const response = await setEffectiveHarnessModel({
+        project_id: projectId,
+        profile_id: null,
+        model_override: null,
+      });
+      syncHarnessStores();
+      if (mountedRef.current) setEffective(response.effective);
+    } catch (failure) {
+      if (mountedRef.current) setActionError(formatHarnessError(failure));
+    } finally {
+      if (mountedRef.current) setSavingScope(false);
+    }
+  };
+
+  const existingIds = profiles.map((p) => p.profile_id);
+  const showAddDrawer = profiles.length === 0 || addingOpen;
+
+  return (
+    <div className="oh-page" data-harness-embedded={embedded ? "true" : undefined}>
+      {!embedded ? (
+        <p className="oh-lead">
+          Orbyn&apos;s built-in Rust coding agent. Connect API keys or local model servers directly — no external CLI needed.
+        </p>
+      ) : null}
+
+      {loadError ? (
+        <SettingsBanner
+          tone="err"
+          actions={<NativeButton size="sm" type="button" onClick={() => void loadAll()}>Retry</NativeButton>}
+        >
+          {loadError}
+        </SettingsBanner>
+      ) : null}
+
+      {actionError ? <p className="field-error" role="alert">{actionError}</p> : null}
+
+      <HarnessStatusCard
+        profiles={profiles}
+        effective={effective}
+        projectId={projectId}
+        scopeLabel={scopeLabel}
+        loading={loading}
+        savingScope={savingScope}
+        offline={offline}
+        hideDefaultModel={embedded}
+        onSelectDefaultModel={handleSelectDefaultModel}
+        onResetProjectOverride={handleResetProjectOverride}
+      />
+
+      <section id="harness-providers" tabIndex={-1} className="oh-section" aria-label="Connected API providers">
+        <div className="oh-section-head">
+          <div className="oh-section-copy">
+            <h2 className="oh-section-title">
+              {profiles.length === 0 ? "Connect an API provider" : "Connected API providers"}
+            </h2>
+            <p className="oh-muted">
+              {profiles.length === 0
+                ? "Pick a provider preset to paste an API key or connect a local Ollama server in seconds."
+                : "Manage API keys, enabled models, and coding tool verification for each provider."}
+            </p>
+          </div>
+          {profiles.length > 0 ? (
+            <NativeButton
+              size="sm"
+              variant={addingOpen ? "ghost" : "primary"}
+              type="button"
+              disabled={offline}
+              icon={addingOpen ? <X size={14} aria-hidden /> : <Plus size={14} aria-hidden />}
+              onClick={() => {
+                setAddingOpen((prev) => {
+                  const next = !prev;
+                  if (!next) setSelectedPreset(null);
+                  return next;
+                });
+                setEditingId(null);
+              }}
+            >
+              {addingOpen ? "Close" : "Add API provider"}
+            </NativeButton>
+          ) : null}
+        </div>
+
+        {showAddDrawer ? (
+          <div className={profiles.length > 0 ? "oh-add-panel" : "oh-empty-connect"}>
+            <HarnessPresetGrid
+              selectedId={selectedPreset?.id ?? null}
+              disabled={offline || saving}
+              onSelect={(preset) => {
+                setSelectedPreset(preset);
+                setEditingId(null);
+                setActionError(null);
+              }}
+            />
+            {selectedPreset ? (
+              <HarnessSetupForm
+                key={selectedPreset.id}
+                preset={selectedPreset}
+                existingProfileIds={existingIds}
+                saving={saving}
+                offline={offline}
+                onSubmit={handleSaveNew}
+                onCancel={() => {
+                  setSelectedPreset(null);
+                  if (profiles.length > 0) setAddingOpen(false);
+                }}
+              />
+            ) : null}
+          </div>
+        ) : null}
+
+        {loading ? (
+          <p className="oh-muted" role="status">Loading Orbyn Harness providers…</p>
+        ) : profiles.length > 0 ? (
+          <div className="oh-profile-list">
+            {profiles.map((profile) => (
+              <HarnessProfileCard
+                key={profile.profile_id}
+                profile={profile}
+                existingProfileIds={existingIds}
+                isEditing={editingId === profile.profile_id}
+                isProbing={probingId === profile.profile_id}
+                anyProbing={probingId !== null}
+                isBusy={busyId === profile.profile_id}
+                saving={saving}
+                offline={offline}
+                feedback={probeFeedback[profile.profile_id]}
+                cardError={cardErrors[profile.profile_id]}
+                onStartEdit={() => {
+                  clearCardError(profile.profile_id);
+                  setEditingId(profile.profile_id);
+                  setAddingOpen(false);
+                  setSelectedPreset(null);
+                }}
+                onCancelEdit={() => setEditingId(null)}
+                onSaveEdit={handleSaveEdit}
+                onReplaceSecret={handleReplaceSecret}
+                onTestConnection={(target) => runProbe(target, false)}
+                onVerifyTools={(target) => runProbe(target, true)}
+                onStopProbe={() => probeControllerRef.current?.abort()}
+                onRevokeKey={(target) => revokeProfileKey(target, false)}
+                onInlineRevokeKey={(target) => revokeProfileKey(target, true)}
+                onRequestDelete={(target) => setPendingDelete(target)}
+              />
+            ))}
+          </div>
+        ) : null}
+      </section>
+
+      {pendingDelete ? (
+        <ConfirmDialog
+          title={`Delete ${pendingDelete.name}?`}
+          confirmLabel="Delete provider"
+          tone="danger"
+          cancelFocus
+          onConfirm={handleConfirmDelete}
+          onClose={() => setPendingDelete(null)}
+        >
+          <p className="oh-dialog-copy">
+            Removing this provider deletes its saved API key binding and clears any default model selection that uses it.
+          </p>
+          <div className="set-dlg-card">
+            <div className="set-dlg-kv">
+              <span>Provider</span>
+              <b>{pendingDelete.name}</b>
+            </div>
+            <div className="set-dlg-kv">
+              <span>Endpoint</span>
+              <b className="mono">{pendingDelete.normalized_route}</b>
+            </div>
+          </div>
+        </ConfirmDialog>
+      ) : null}
+    </div>
+  );
+}

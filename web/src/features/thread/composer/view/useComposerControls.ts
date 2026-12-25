@@ -1,12 +1,12 @@
 import { useMemo, useRef, type RefObject } from "react";
 import type { EngineStatus, QueuedMessage, Thread } from "../../../../api/types";
 import { toFailure } from "../../../../lib/useAsync";
+import { neverAsks, offeredModes, shownAccess } from "../../../../product/composer/access";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
 import { effortOption, effortSelectedValue, resolveModel, useEngineModels } from "../../../../product/state/modelStore";
-import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { api } from "../../api";
-import { accessViewOf, neverAsks, offeredModes, shownAccess, useTraitsMenu } from "../chips/ComposerTraits";
+import { accessViewOf, useTraitsMenu } from "../chips/ComposerTraits";
 import { useThreadSettings } from "../chips/useThreadSettings";
 import { useComposerCommands } from "./useComposerCommands";
 
@@ -15,13 +15,21 @@ export function useComposerControls({
   thread,
   engine,
   busy,
+  serviceDown,
   canSteer,
   canSend,
   gateRefused,
+  editingQueue,
+  steeringQueue,
+  isEditingQueue,
+  isReorderingQueue,
+  isSteeringQueue,
+  acquireSteerQueue,
   field,
   queued,
   stash,
   send,
+  stop,
   reloadQueue,
   setError,
 }: {
@@ -29,17 +37,24 @@ export function useComposerControls({
   thread: Thread;
   engine: EngineStatus | null;
   busy: boolean;
+  serviceDown: boolean;
   canSteer: boolean;
   canSend: boolean;
   gateRefused: boolean;
+  editingQueue: boolean;
+  steeringQueue: boolean;
+  isEditingQueue: () => boolean;
+  isReorderingQueue: () => boolean;
+  isSteeringQueue: () => boolean;
+  acquireSteerQueue: () => (() => void) | null;
   field: RefObject<HTMLTextAreaElement | null>;
   queued: QueuedMessage[] | null;
   stash: () => void;
   send: (followUp?: "default" | "opposite") => Promise<boolean>;
+  stop: () => Promise<void>;
   reloadQueue: () => void;
   setError: (message: string | null) => void;
 }) {
-  const setDraft = useUi((state) => state.setDraft);
   const plus = useRef<HTMLButtonElement>(null);
   const { putThread, setAccess, setEffort, pickModel } = useThreadSettings(thread, setError);
   const unmanaged = isUnmanaged(engine);
@@ -70,7 +85,8 @@ export function useComposerControls({
   const models = useEngineModels(thread.engine);
   const model = resolveModel(models, thread.model);
   const effortLevel = effortSelectedValue(model, thread.effort ?? null, thread.options);
-  const effortShown = effortOption(model) !== null;
+  const effortShown = !!effortOption(model)?.values.length;
+  const canPickAccess = !busy && !unmanaged && !!thread.lifecycle && !accessView.locked;
   const setOption = (option: string, value: string) => {
     setError(null);
     api.patchThread(thread.id, { options: { [option]: value } }).then(putThread, (failure: unknown) => {
@@ -81,7 +97,7 @@ export function useComposerControls({
     model,
     effort: thread.effort ?? null,
     extras: thread.options ?? {},
-    access: unmanaged || accessView.locked ? null : access,
+    access: canPickAccess ? access : null,
     modes: offeredModes(engine),
     onEffort: (value) => void setEffort(value),
     onOption: setOption,
@@ -92,17 +108,25 @@ export function useComposerControls({
     thread,
     model,
     busy,
+    serviceDown,
     canSteer,
-    unmanaged,
+    canPickAccess,
+    effortShown,
     canSend,
+    editingQueue,
+    steeringQueue,
+    isEditingQueue,
+    isReorderingQueue,
+    isSteeringQueue,
+    acquireSteerQueue,
     field,
     queued,
     traits,
     plus,
     stash,
     send,
+    stop,
     reloadQueue,
-    setDraft,
     setEffort,
     onOption: setOption,
     setError,

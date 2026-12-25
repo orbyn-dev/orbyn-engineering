@@ -4,7 +4,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useResolvedThreadPath } from "../../../product/composer/useResolvedThreadPath";
-import { openInEditor } from "../files/openInEditor";
+import { openThreadFileInCode } from "../files/openInEditor";
 import { ChangedFiles, fileKey, type RepoFile } from "./ChangedFiles";
 import { useHunkActions } from "./useHunkActions";
 import { ChangesHeader, DIFF_SOURCES, NARROW, WIDE, type ComparePair, type DiffSource } from "./ChangesHeader";
@@ -12,9 +12,8 @@ import type { DiffBookmark } from "./diffBookmark";
 import { FileView } from "./FileView";
 import { FindBar } from "./FindBar";
 import { commitItems, turnItems } from "./pickers";
-import { SemDiffModeBar, SemDiffView, type DiffViewMode } from "./SemDiffView";
 import { plain, RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
-import { findHits, shownLimit } from "./diffModel";
+import { findHits, SemDiffModeToggle, SemDiffView, shownLimit, type DiffViewMode } from "../../../product/diff";
 import { FILE_CAP, JjChange, linesOf, pickerWidth, Placeholders, TEST_FILE } from "./sections/DiffHelpers";
 import { useDiffData } from "./sections/useDiffData";
 import { useDiffBookmark } from "./sections/useDiffBookmark";
@@ -183,7 +182,7 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   const pair: ComparePair | null = pairBranches
     ? {
         base,
-        head: pairBranches.find((branch) => branch.current)?.name ?? null,
+        head: pairBranches.find((branch) => branch.current)?.name ?? thread?.worktree?.branch ?? null,
         bases: [...new Set(pairBranches.filter((branch) => !branch.current).map((branch) => branch.name))],
         enabled: source === "branch",
         onBase: setPickedBase,
@@ -232,9 +231,9 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
   ) : undefined;
   const semRepoId = choice.multi && repoId && repoId !== projectId ? undefined : repoId;
   const jumpToLine = (filePath: string, line: number | null) => {
-    if (line != null) { void openInEditor(threadId, filePath, line, semRepoId); return; }
+    if (line != null) { void openThreadFileInCode(threadId, filePath, { line, repoId: semRepoId, basis: "repository" }); return; }
     const found = files.find((file) => file.path === filePath);
-    if (found) { setViewMode("line"); setPickedPath(fileKey(found)); } else void openInEditor(threadId, filePath, null, semRepoId);
+    if (found) { setViewMode("line"); setPickedPath(fileKey(found)); } else void openThreadFileInCode(threadId, filePath, { line: null, repoId: semRepoId, basis: "repository" });
   };
   const view = selected ? (
     <FileView
@@ -295,9 +294,16 @@ function DiffContent({ threadId, bookmark, version, threadRepos, choice }: DiffP
       {choice.multi && (source === "commit" || source === "branch") ? (
         <div className="repos-scope"><span className="field-hint">Repository</span><RepoChooser choice={choice} /></div>
       ) : null}
-      <ChangesHeader source={source} onSource={pickSource} wide={wide} pair={pickerPair ?? pair} refreshing={diff.refreshing}
-        onRefresh={viewMode === "semantic" ? () => setSemRefresh((n) => n + 1) : reload} total={loading ? null : failed ? undefined : conflicts > 0 ? { conflicts } : { added, removed }} />
-      {projectId && viewMode === "line" ? <SemDiffModeBar mode={viewMode} onChange={setViewMode} /> : null}
+      <ChangesHeader
+        source={source}
+        onSource={pickSource}
+        wide={wide}
+        pair={pickerPair ?? pair}
+        modeToggle={projectId && viewMode === "line" ? <SemDiffModeToggle mode={viewMode} onChange={setViewMode} /> : undefined}
+        refreshing={diff.refreshing}
+        onRefresh={viewMode === "semantic" ? () => setSemRefresh((n) => n + 1) : reload}
+        total={loading ? null : failed ? undefined : conflicts > 0 ? { conflicts } : { added, removed }}
+      />
       <DiffHunkAlerts hunkActions={hunkActions} choice={choice} projectId={projectId} trusting={trusting}
         setTrusting={setTrusting} onReload={reload} onReloadRepos={threadRepos.reload} pushToast={pushToast} />
       <DiffPickerMenu pickerAt={pickerAt} pickerItems={pickerItems} source={source} pairBranches={pairBranches} onClose={() => setPickerAt(null)} />

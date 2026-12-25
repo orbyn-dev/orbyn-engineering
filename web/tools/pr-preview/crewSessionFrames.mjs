@@ -380,7 +380,6 @@ const deliverablesSessionRoute = {
     shared_tasks: [],
     background_jobs: [],
     notices: [],
-    // Three selected files as in the design frame: verified, changed and missing; moved/presented are covered by tests.
     // One selected file plus the full guarantee callout fit the 760 px frame; changed/missing/moved/presented
     // states are covered by tests and the task-detail frame (presented).
     deliverables: sessionFixture.deliverables.filter((deliverable) => ["verified"].includes(deliverable.state)),
@@ -391,7 +390,6 @@ const taskDeliverablesSessionRoute = {
   route: "**/api/crew/threads/t-approval/session",
   json: {
     ...sessionFixture,
-    environment: sessionFixture.environment,
     context: null,
     questions: undefined,
     workers: [],

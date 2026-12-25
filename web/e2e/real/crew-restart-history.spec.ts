@@ -20,7 +20,7 @@ import type { CrewTaskLedger } from "../../src/generated/CrewTaskLedger";
 import type { CrewTaskLedgerLine } from "../../src/generated/CrewTaskLedgerLine";
 import type { FlowTaskDetail } from "../../src/generated/FlowTaskDetail";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
-import { cancelQuestion, expectCancelled, startWorker } from "./crew/restartWorker";
+import { cancelOneWorker, cancelQuestion, expectCancelled, startWorker } from "./crew/restartWorker";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
 
 /**
@@ -42,8 +42,7 @@ const BIN = process.env.ORBYN_BIN ?? resolve(WEB, "../target/debug/orbynd");
 const FAKE_ENGINE = resolve(BIN, "../orbyn-fake-engine");
 const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;
-const OUTCOME =
-  "Write restart.txt, commit it and report it. [crew-worker:restart.txt:the file is committed]";
+const OUTCOME = "Write restart.txt, commit it and report it. [crew-worker:restart.txt:the file is committed]";
 const SAFE_LEDGER_FIELDS = new Set(["id", "at", "kind", "round", "secs", "why"]);
 
 let root: string;
@@ -52,7 +51,7 @@ let project: string;
 let dataDir: string;
 const originalTmpdir = process.env.TMPDIR;
 
-test.describe.configure({ mode: "serial" });
+test.describe.configure({ mode: "serial", timeout: 180_000 });
 test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const git = (cwd: string, ...args: string[]) =>
@@ -578,8 +577,12 @@ test("real worker resumes once, waits for manual recovery on second restart, and
   expect(dashAfter.live.needs_you).toEqual(dashBefore.live.needs_you);
 });
 
+test("cancelling one worker leaves its sibling on the original run", async () => {
+  activeDaemon = await startOrbynd(false);
+  await cancelOneWorker(activeDaemon, project, OUTCOME);
+});
+
 test("an accepted worker cancellation survives restart without a new turn or question", async ({ page }) => {
-  test.setTimeout(180_000);
   await page.setViewportSize(WINDOW);
   activeDaemon = await startOrbynd(false, "ask");
   const cancelled = await cancelQuestion(activeDaemon, project, OUTCOME);

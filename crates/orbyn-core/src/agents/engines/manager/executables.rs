@@ -15,7 +15,7 @@ use super::super::EngineManager;
 impl EngineManager {
     /// Every saved executable override, keyed by base engine or connection id.
     pub fn executable_overrides(&self) -> Result<BTreeMap<String, String>> {
-        let value = stored_preference(&self.store, EXECUTABLE_OVERRIDES, None)?.clone();
+        let value = stored_preference(&self.store, EXECUTABLE_OVERRIDES, None)?;
         if value.is_null() {
             return Ok(BTreeMap::new());
         }

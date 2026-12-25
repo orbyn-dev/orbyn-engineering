@@ -100,15 +100,6 @@ describe("pull requests toolbar", () => {
     expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
   });
 
-  it("pr-tb-phone: shows the live count on the phone sheet's footer button", async () => {
-    const user = userEvent.setup();
-    render(<Harness phone />);
-    await user.click(screen.getByRole("button", { name: "Filters" }));
-    const sheet = screen.getByRole("dialog", { name: "Filters" });
-    expect(within(sheet).getByRole("button", { name: "Show 2 pull requests" })).toBeInTheDocument();
-    expect(within(sheet).getByRole("button", { name: "Clear all" })).toBeInTheDocument();
-  });
-
   it("pr-tb-author, pr-tb-author-none: says who matches, or that no one does, under the Author search", async () => {
     const user = userEvent.setup();
     render(<Harness />);

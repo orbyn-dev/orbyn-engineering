@@ -12,35 +12,13 @@ import { useConnection } from "../../../../../product/state/connection";
 import { useThreadLogs } from "../../../../../product/state/threadLogs";
 import { useUi } from "../../../../../product/state/ui";
 import { SessionPanel } from "../SessionPanel";
+import { makeSessionJob, makeSessionTask as task, makeSessionWorker as worker, secs } from "../../support/sessionFixtures";
 
 const now = Date.now();
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
 
-const worker = (over: Partial<SessionWorker> & Pick<SessionWorker, "bot_id" | "bot_name">): SessionWorker => ({
-  group: "settled",
-  status_label: "Idle",
-  queue_depth: 0,
-  source: "goal",
-  ...over,
-});
-const task = (over: Partial<SessionTask> & Pick<SessionTask, "id" | "title">): SessionTask => ({
-  kind: "work",
-  state: "pending",
-  depends_on: [],
-  blocked_by: [],
-  verification: "not_required",
-  attempts: [],
-  ...over,
-});
-const secs = (n: number) => n as unknown as bigint;
-const job = (over: Partial<SessionJob> & Pick<SessionJob, "task_id" | "title">): SessionJob => ({
-  kind: "shell",
-  state: "finished",
-  started_at: ago(10),
-  elapsed_secs: secs(38),
-  stoppable: false,
-  ...over,
-});
+const job = (over: Partial<SessionJob> & Pick<SessionJob, "task_id" | "title">): SessionJob =>
+  makeSessionJob(ago(10), over);
 
 function sampleView(threadId = "lead"): ThreadSessionView {
   const workers: SessionWorker[] = [

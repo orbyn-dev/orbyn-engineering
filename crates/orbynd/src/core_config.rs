@@ -2,13 +2,17 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use orbyn_core::CoreConfig;
+use orbyn_core::agents::driver::harness::crew_delegation::CrewDelegationPolicy;
+use orbyn_core::agents::driver::harness::{
+    ApprovedVerificationProfile, OrbynHarnessConfig, default_crew_delegation_policy,
+};
 use orbyn_core::agents::engines::EngineConfig;
 
 #[cfg(any(test, debug_assertions))]
 use crate::config_env::dev_background_watch_interval;
 use crate::config_env::{
     apply_kernel_env, background_watch_interval, crew_merge_config, env_flag, env_flag_default_on,
-    known_engine_ids,
+    known_engine_ids, parse_default_on_flag,
 };
 use crate::serve::ServeArgs;
 
@@ -36,11 +40,39 @@ pub(crate) fn core_config(args: &ServeArgs, base_url: String) -> Result<CoreConf
             "ORBYN_CODEX_SANDBOX must be one of {SANDBOX_MODES:?}."
         ));
     }
+    let harness_beta = env_flag_default_on("ORBYN_HARNESS_BETA");
+    let harness_coding_mode = env_flag_default_on("ORBYN_HARNESS_CODING_MODE");
+    let harness_verification_profiles = parse_harness_verification_profiles(
+        std::env::var("ORBYN_HARNESS_VERIFY_PROFILES")
+            .ok()
+            .as_deref(),
+    )?;
+    let harness_crew_delegation = parse_harness_crew_delegation(
+        std::env::var("ORBYN_HARNESS_CREW_DELEGATION")
+            .ok()
+            .as_deref(),
+    )?;
+    let harness_readonly_beta = parse_harness_readonly_beta(
+        env_flag("ORBYN_HARNESS_READONLY_BETA"),
+        std::env::var("ORBYN_HARNESS_LOCAL_ENDPOINT")
+            .ok()
+            .as_deref(),
+        std::env::var("ORBYN_HARNESS_LOCAL_MODEL").ok().as_deref(),
+        std::env::var("ORBYN_HARNESS_TOOLS_VERIFIED")
+            .ok()
+            .as_deref(),
+    )?;
     config.engines = EngineConfig {
         claude_program: std::env::var("ORBYN_CLAUDE_BIN").unwrap_or(defaults.claude_program),
         codex_program: std::env::var("ORBYN_CODEX_BIN").unwrap_or(defaults.codex_program),
         codex_sandbox: sandbox,
         claude_task_tools: env_flag("ORBYN_CLAUDE_TASK_TOOLS"),
+        harness_scripted_test: env_flag("ORBYN_HARNESS_SCRIPTED_TEST"),
+        harness_beta,
+        harness_readonly_beta,
+        harness_coding_mode,
+        harness_verification_profiles,
+        harness_crew_delegation,
         lookup_latest: !env_flag("ORBYN_OFFLINE"),
         update_timeout: defaults.update_timeout,
         known_engine_ids: known_engine_ids(std::env::var_os("ORBYN_KNOWN_ENGINE_IDS").as_deref())?,
@@ -219,4 +251,86 @@ pub(crate) fn apply_release_account(
         }
         Ok(())
     }
+}
+
+/// Parses the opt-in read-only Orbyn Harness beta engine configuration from
+/// startup environment variables. Disabled (`Ok(None)`) unless `enabled` is true.
+pub(crate) fn parse_harness_readonly_beta(
+    enabled: bool,
+    endpoint: Option<&str>,
+    model: Option<&str>,
+    tools_verified: Option<&str>,
+) -> Result<Option<OrbynHarnessConfig>, String> {
+    if !enabled {
+        return Ok(None);
+    }
+    let endpoint_url = endpoint
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            "ORBYN_HARNESS_READONLY_BETA requires ORBYN_HARNESS_LOCAL_ENDPOINT to be set to a loopback URL."
+                .to_owned()
+        })?;
+    let model_id = model
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            "ORBYN_HARNESS_READONLY_BETA requires ORBYN_HARNESS_LOCAL_MODEL to be set.".to_owned()
+        })?;
+    let cfg = OrbynHarnessConfig::new(endpoint_url, model_id)
+        .with_tools_verified(parse_default_on_flag(tools_verified));
+    cfg.validate().map_err(|err| {
+        format!(
+            "Invalid ORBYN_HARNESS_READONLY_BETA configuration: {err}. \
+             ORBYN_HARNESS_LOCAL_ENDPOINT must be a loopback URL such as http://127.0.0.1:8080/v1/chat/completions."
+        )
+    })?;
+    Ok(Some(cfg))
+}
+
+/// Parses predeclared non-shell verification profiles from `ORBYN_HARNESS_VERIFY_PROFILES` JSON.
+pub(crate) fn parse_harness_verification_profiles(
+    raw: Option<&str>,
+) -> Result<Vec<ApprovedVerificationProfile>, String> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let profiles: Vec<ApprovedVerificationProfile> = serde_json::from_str(raw)
+        .map_err(|err| format!("Invalid ORBYN_HARNESS_VERIFY_PROFILES JSON: {err}"))?;
+    let mut seen = std::collections::HashSet::with_capacity(profiles.len());
+    for profile in &profiles {
+        profile.validate().map_err(|err| {
+            format!(
+                "Invalid verification profile '{}' in ORBYN_HARNESS_VERIFY_PROFILES: {err}",
+                profile.profile_id
+            )
+        })?;
+        if !seen.insert(profile.profile_id.as_str()) {
+            return Err(format!(
+                "Duplicate verification profile_id '{}' in ORBYN_HARNESS_VERIFY_PROFILES",
+                profile.profile_id
+            ));
+        }
+    }
+    Ok(profiles)
+}
+
+pub(crate) fn parse_harness_crew_delegation(
+    raw: Option<&str>,
+) -> Result<Option<CrewDelegationPolicy>, String> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(Some(default_crew_delegation_policy()));
+    };
+    if raw == "0" || raw.eq_ignore_ascii_case("false") {
+        return Ok(None);
+    }
+    if raw == "1" || raw.eq_ignore_ascii_case("true") {
+        return Ok(Some(default_crew_delegation_policy()));
+    }
+    let p: CrewDelegationPolicy = serde_json::from_str(raw)
+        .map_err(|e| format!("Invalid ORBYN_HARNESS_CREW_DELEGATION JSON: {e}"))?;
+    if p.max_concurrent_workers == 0 {
+        return Err("Invalid ORBYN_HARNESS_CREW_DELEGATION: max_concurrent_workers >= 1".into());
+    }
+    Ok(Some(p))
 }

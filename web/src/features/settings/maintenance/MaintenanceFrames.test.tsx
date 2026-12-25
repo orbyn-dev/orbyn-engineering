@@ -4,7 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { wireWrites } from "../../../wire.test-support";
+import { api, ApiFailure } from "../api";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { SettingsPage } from "../SettingsPage";
 import { MaintenanceSection } from "./Maintenance";
@@ -32,7 +35,7 @@ it("s-x-maint-diag-copied: Copy report copies the facts and says Report copied",
   const write = vi.fn(async () => undefined);
   Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
   render(<MaintenanceSection />);
-  await user.click(screen.getByRole("button", { name: "Diagnostics & processes" }));
+  await user.click(screen.getByRole("button", { name: "Service & diagnostics" }));
   const card = await screen.findByRole("group", { name: "Service" });
   expect(within(card).getByText("Service")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Copy report" }));
@@ -64,28 +67,32 @@ it("s-x-maint-otel: OpenTelemetry export names its three endpoints with Test, te
   expect(await within(traces).findByText("Reached, 200")).toBeVisible();
 });
 
-it("s-maintenance: Maintenance keeps App updates, Storage & cleanup, and Danger zone top-level and collapses advanced sections", async () => {
+it("s-maintenance: System & About keeps App updates, Storage & retention, Support & legal, and Danger zone top-level and collapses advanced sections", async () => {
   // Retention and OpenTelemetry belong to the all-projects scope, so the page is drawn inside its scope provider as Settings does.
   const user = userEvent.setup();
   render(<SettingsScopeProvider section="maintenance"><MaintenanceSection /></SettingsScopeProvider>);
   const order = [
     await screen.findByRole("heading", { name: "App updates" }),
-    await screen.findByRole("heading", { name: "Retention" }),
-    screen.getByRole("button", { name: "Diagnostics & processes" }),
+    await screen.findByRole("heading", { name: "Storage & retention" }),
+    screen.getByRole("button", { name: "Service & diagnostics" }),
     screen.getByRole("button", { name: "OpenTelemetry export" }),
-    screen.getByRole("button", { name: "Skills library" }),
-    screen.getByRole("button", { name: "Semantic Code (sem)" }),
+    screen.getByRole("button", { name: "This device" }),
+    screen.getByRole("heading", { name: "Support & legal" }),
     screen.getByRole("heading", { name: "Danger zone" }),
   ];
+  expect(screen.queryByRole("button", { name: "Semantic Code (sem)" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Skills library" })).toBeNull();
+  expect(screen.queryByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeNull();
   expect(await screen.findByText("Delete old browser artifacts")).toBeVisible();
   expect(screen.getByText("Delete old rotated logs")).toBeVisible();
   expect(screen.getByRole("button", { name: "Check for updates" })).toBeVisible();
+  expect(screen.getByRole("radiogroup", { name: "Update mode" })).toBeVisible();
   expect(screen.getByRole("radiogroup", { name: "Update track" })).toBeVisible();
-  expect(screen.getByText("Look for updates while the app runs")).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Continue threads after an update" })).toBeVisible();
   for (let at = 1; at < order.length; at += 1) {
     expect(order[at - 1]!.compareDocumentPosition(order[at]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   }
-  const diagToggle = screen.getByRole("button", { name: "Diagnostics & processes" });
+  const diagToggle = screen.getByRole("button", { name: "Service & diagnostics" });
   expect(diagToggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("group", { name: "Service" })).toBeNull();
   await user.click(diagToggle);
@@ -93,21 +100,17 @@ it("s-maintenance: Maintenance keeps App updates, Storage & cleanup, and Danger 
   const card = await screen.findByRole("group", { name: "Service" });
   expect(within(card).getByText("Running · 0.42.1")).toBeVisible();
   expect(screen.getByRole("button", { name: "Repair database" })).toBeVisible();
-
-  const semToggle = screen.getByRole("button", { name: "Semantic Code (sem)" });
-  expect(semToggle).toHaveAttribute("aria-expanded", "false");
-  document.getElementById("maintenance-sem-status")?.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
-  await waitFor(() => expect(semToggle).toHaveAttribute("aria-expanded", "true"));
+  expect(screen.getByText("Device network")).toBeVisible();
 });
 
-it("keeps Retention, CrewDiskGuard, and TelemetryForm visible and enabled when navigating from a selected project", async () => {
+it("keeps Storage & retention and TelemetryForm visible and enabled when navigating from a selected project", async () => {
   const user = userEvent.setup();
   window.location.hash = "#/settings/maintenance?project=mock%3Ap-app&checkout=p-app";
   render(<SettingsScopeProvider section="maintenance"><MaintenanceSection /></SettingsScopeProvider>);
-  expect(await screen.findByRole("heading", { name: "Retention" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Storage & retention" })).toBeVisible();
   expect(screen.getByRole("spinbutton", { name: "Delete old browser artifacts in days" })).toBeEnabled();
   expect(screen.getByRole("spinbutton", { name: "Delete old rotated logs in days" })).toBeEnabled();
-  expect(await screen.findByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeEnabled();
+  expect(screen.queryByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeNull();
 
   await user.click(screen.getByRole("button", { name: "OpenTelemetry export" }));
   expect(await screen.findByRole("form", { name: "OpenTelemetry export" })).toBeVisible();
@@ -116,18 +119,61 @@ it("keeps Retention, CrewDiskGuard, and TelemetryForm visible and enabled when n
   expect(screen.queryByText(/Choose one environment to configure its telemetry exports/)).toBeNull();
 });
 
-it("ignores the project selection after navigating from Projects to Maintenance", async () => {
+it("ignores the project selection after navigating from Providers & Models to System", async () => {
   const user = userEvent.setup();
   mock.reset("default");
-  window.location.hash = "#/settings/projects?project=mock%3Ap-app&checkout=p-app";
+  window.location.hash = "#/settings/providers?project=mock%3Ap-app&checkout=p-app";
   render(<RoutedSettings />);
   expect(await screen.findByRole("button", { name: "Project scope: orbyn-engineering-app" })).toBeEnabled();
-  await user.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", { name: "Maintenance" }));
-  expect(await screen.findByRole("heading", { name: "Retention" })).toBeVisible();
+  await user.click(within(screen.getByRole("navigation", { name: "Settings sections" })).getByRole("link", { name: "System" }));
+  expect(await screen.findByRole("heading", { name: "Storage & retention" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /^Project scope:/ })).toBeNull();
   expect(screen.getByRole("spinbutton", { name: "Delete old browser artifacts in days" })).toBeEnabled();
-  expect(await screen.findByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeEnabled();
   await user.click(screen.getByRole("button", { name: "OpenTelemetry export" }));
   expect(await screen.findByRole("form", { name: "OpenTelemetry export" })).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Traces endpoint" })).toBeEnabled();
+});
+
+it("redirects retired #/settings/about and #/settings/about/triage routes to System", async () => {
+  window.location.hash = "#/settings/about/triage";
+  render(<RoutedSettings />);
+  expect(await screen.findByRole("heading", { level: 1, name: "System" })).toBeInTheDocument();
+  await waitFor(() => expect(window.location.hash).toBe("#/settings/maintenance/triage"));
+  expect(await screen.findByRole("button", { name: "Start triage" })).toBeVisible();
+});
+
+it("rolls back app_update_mode if background_update_checks write fails, and surfaces sync mismatch + Continue threads errors on no-channel builds", async () => {
+  const user = userEvent.setup();
+  const failSettings = vi.spyOn(api, "updateSettings").mockRejectedValueOnce(new ApiFailure("internal", "Settings disk full.", 500));
+  const first = render(<MaintenanceSection />);
+  const manual = await screen.findByRole("radio", { name: "Manual" });
+  await waitFor(() => expect(manual).toBeEnabled());
+  await user.click(manual);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Settings disk full.");
+  const prefEdits = wireWrites()
+    .filter((call) => call.path === "/api/settings/preferences")
+    .map((call) => (call.body as { edits?: { app_update_mode?: { value?: string } } })?.edits?.app_update_mode?.value);
+  expect(prefEdits).toEqual(["off", "notify"]);
+  failSettings.mockRestore();
+  first.unmount();
+
+  // Out-of-sync state (background_update_checks=false while app_update_mode=notify) shows note and re-clicking Manual syncs both.
+  await api.updateSettings((current) => ({ ...current, background_update_checks: false }));
+  const second = render(<MaintenanceSection />);
+  expect(await screen.findByText("Update settings are out of sync; pick a mode to save both.")).toBeVisible();
+  const manualSynced = screen.getByRole("radio", { name: "Manual" });
+  await waitFor(() => expect(manualSynced).toBeEnabled());
+  await user.click(manualSynced);
+  await waitFor(() => expect(screen.queryByText("Update settings are out of sync; pick a mode to save both.")).toBeNull());
+  second.unmount();
+
+  // Continue threads after an update save failure stays visible even when the build has no update channel.
+  mock.patchUpdates({ app: { ...mock.updates.app, unconfigured: true, blocked_reason: "This build has no update channel." } });
+  await useWorkspace.getState().refreshUpdates();
+  mock.fail("/api/settings/preferences", 1, 500, "internal", "Couldn't save preference.", "PUT");
+  render(<MaintenanceSection />);
+  const toggle = await screen.findByRole("switch", { name: "Continue threads after an update" });
+  await waitFor(() => expect(toggle).toBeEnabled());
+  await user.click(toggle);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save preference.");
 });

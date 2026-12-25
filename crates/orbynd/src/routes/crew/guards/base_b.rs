@@ -370,6 +370,26 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/workflow-changes/preview",
+        "core create_workflow_change_proposal: Preview, person transport, local only, secret-screened, policy-capped, stages pending diff without mutating live settings",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/apply",
+        "core apply_workflow_change_proposal: Preview, person transport, local only, actor_is_person=true, optimistic revision + ledger baseline check, returns undo_token",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/reject",
+        "core reject_workflow_change_proposal: Preview, person transport, local only, actor_is_person=true, marks pending proposal rejected without mutating live settings",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/undo",
+        "core undo_workflow_change_proposal: Preview, person transport, local only, actor_is_person=true, verifies undo_token and revision, reverts as new monotonic revision",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/maintenance/features",
         "core register_feature_health: Preview, person transport, trusted project, secret-screened, audited before mutation; local only",
     ),
@@ -397,5 +417,30 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/threads/{id}/stop-all",
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
+    ),
+    (
+        "PUT",
+        "/api/crew/threads/{id}/comms-mode",
+        "core set_thread_chief_comms_mode: Preview, person transport, rejects subagent/worker threads, audits crew.chief_comms.mode_changed before persisting or clearing the per-thread Chief communication mode override; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals",
+        "core propose_project_rule_from_correction: Preview, person transport, validates project ownership, provenance, secret scan, and authority-escalation guard; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve",
+        "core approve_proposed_rule: Preview, person transport, verifies project ownership, human-only approval with optimistic rev check and conflict/escalation guards; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject",
+        "core reject_proposed_rule: Preview, person transport, verifies project ownership, human-only rejection with optimistic rev check and secret-scanned reason; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable",
+        "core retire_proposed_rule: Preview, person transport, verifies project ownership, human-only disable/retire of an active rule with optimistic rev check; local only",
     ),
 ];

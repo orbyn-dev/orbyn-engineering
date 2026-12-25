@@ -52,7 +52,3 @@ export function restoreShownAttachment(meta: DirectAttachmentMeta): ShownAttachm
   return { key: "stored:" + meta.id, file, name: meta.name, preview: null, id: meta.id, failure: null };
 }
 
-export function restoreShownAttachments(metas: readonly DirectAttachmentMeta[]): ShownAttachment[] {
-  return metas.map(restoreShownAttachment);
-}
-

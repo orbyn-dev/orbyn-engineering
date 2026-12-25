@@ -62,12 +62,12 @@ describe("Plugin detail availability & boundary", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "Labs capability disabled by workspace policy.",
     );
-    expect(screen.getByRole("switch", { name: "Context window indicator" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open General settings" })).toBeVisible();
   });
 
   it("PluginPanelBoundary renders the unavailable notice on panel render error and guards missing fallbacks", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.spyOn(panelRegistry, "resolvePluginPanel").mockReturnValue({
+    const resolveSpy = vi.spyOn(panelRegistry, "resolvePluginPanel").mockReturnValue({
       Component: () => {
         throw new Error("boom from view panel");
       },
@@ -83,9 +83,13 @@ describe("Plugin detail availability & boundary", () => {
     );
     failingView.unmount();
 
+    resolveSpy.mockRestore();
+
     render(<PluginsPage plugin="unknown_view_plugin" />);
+    expect(await screen.findByRole("heading", { name: "Plugin not found" })).toBeVisible();
+    expect(screen.getByText("Unknown plugin")).toBeVisible();
     expect(
-      await screen.findByText(/Unable to render plugin panel for “unknown_view_plugin”/),
+      screen.getByText(/No plugin with ID “unknown_view_plugin” is registered in this workspace\./),
     ).toBeVisible();
     expect(screen.getByRole("link", { name: "Back to Plugins" })).toHaveAttribute(
       "href",

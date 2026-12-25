@@ -48,4 +48,12 @@ threads: Array<ExplorerThread>,
 /**
  * `None` until the first Git status has been read; a `data_changed` follows.
  */
-dirty: ExplorerDirty | null, };
+dirty: ExplorerDirty | null, 
+/**
+ * Active thread currently blocking writes in this checkout, if any.
+ */
+blocking_thread_id?: string, 
+/**
+ * Title of the active thread currently blocking writes in this checkout, if any.
+ */
+blocking_thread_title?: string, };

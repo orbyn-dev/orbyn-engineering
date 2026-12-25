@@ -2,8 +2,7 @@
 // `-narrow`). The service keeps the hosts that are off as one global list, `disabled_source_control_hosts`;
 // a write replaces the list and the service's answer is what the rows show next.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { queryPreferences, updatePreferences } from "../../../api/preferences";
-import { ApiFailure } from "../../../api/client";
+import { ApiFailure, queryPreferences, updatePreferences } from "../api";
 import { toFailure } from "../../../lib/useAsync";
 
 export const HOSTS_KEY = "disabled_source_control_hosts";

@@ -4,4 +4,4 @@ import type { CrewWorkflowStep } from "./CrewWorkflowStep";
 /**
  * One saved reusable workflow of a project.
  */
-export type CrewWorkflow = { id: string, project_id: string, name: string, steps: Array<CrewWorkflowStep>, created_at: string, updated_at: string, };
+export type CrewWorkflow = { id: string, project_id: string, name: string, version: number, revision: string, steps: Array<CrewWorkflowStep>, created_at: string, updated_at: string, };

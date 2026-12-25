@@ -3,4 +3,4 @@
 /**
  * Request to open a file location in the IDE shell.
  */
-export type IdeOpenFileRequest = { project_id: string | null, path: string, line: number | null, column: number | null, switch_to_ide: boolean | null, };
+export type IdeOpenFileRequest = { project_id: string | null, path: string, line: number | null, column: number | null, switch_to_ide: boolean | null, worktree_id?: string, repo_id?: string, worktree_path?: string, };

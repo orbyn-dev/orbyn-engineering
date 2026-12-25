@@ -1,9 +1,11 @@
 import { api } from "../api";
+import { canSendPersonKey } from "../../../api/personKey";
 import type { Thread, UpdateThread } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
-import { askCloseLead, type CloseOutcome } from "../../crew";
+import type { CloseOutcome } from "../../crew";
 import { pullsApi } from "../api";
 import { threadToken } from "../../../product/composer/skillMention";
+import { useConnection } from "../../../product/state/connection";
 import { navigate, parseRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -54,15 +56,20 @@ async function each(
   what: string,
   body: (thread: Thread) => UpdateThread,
   after?: (thread: Thread) => void,
-) {
+): Promise<boolean> {
+  let ok = true;
   await Promise.all(
     threads.map((thread) =>
       patch(thread, body(thread)).then(
         () => after?.(thread),
-        (failure: unknown) => toastFailure(what, failure),
+        (failure: unknown) => {
+          ok = false;
+          toastFailure(what, failure);
+        },
       ),
     ),
   );
+  return ok;
 }
 
 interface AskedThread {
@@ -72,6 +79,10 @@ interface AskedThread {
 
 /** One close question at a time, in the order the person's batch named the threads. */
 async function askEach(threads: readonly Thread[], verb: "settle" | "archive"): Promise<AskedThread[]> {
+  if (!useConnection.getState().crewPreview || !canSendPersonKey()) {
+    return threads.map((thread) => ({ thread, outcome: { kind: "none" } }));
+  }
+  const { askCloseLead } = await import("../../crew");
   const asked: AskedThread[] = [];
   for (const thread of threads) asked.push({ thread, outcome: await askCloseLead(thread, verb) });
   return asked;
@@ -146,9 +157,9 @@ export const pinThreads = (threads: readonly Thread[]) =>
 
 const declined = (question: string) => !window.confirm(question);
 
-export const unpinThreads = async (threads: readonly Thread[]) =>
+export const unpinThreads = async (threads: readonly Thread[]): Promise<boolean> =>
   useUi.getState().confirmUnpin && declined("Unpin this thread?")
-    ? undefined
+    ? false
     : each(threads, "unpin the thread", () => ({ pinned: false }), (thread) =>
     pushUndo("Unpinned", () => patch(thread, { pinned: true }).catch((f: unknown) => toastFailure("undo", f))),
   );

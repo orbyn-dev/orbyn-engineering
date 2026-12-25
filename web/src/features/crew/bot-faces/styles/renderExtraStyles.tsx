@@ -1,13 +1,44 @@
 import {
   CoffeeMini,
+  ExpressiveEyes,
   ReactiveMouth,
   WayfarerShades,
   defaultMouthKind,
   glintColorFor,
   type BabyRenderContext,
+  type OpenEyesGeometry,
   type ShadesGeometry,
 } from "./accessories";
 import { resolveBotReaction } from "../reactions";
+
+const COFFEE_HOODIE_EYES: OpenEyesGeometry = {
+  lx: 24,
+  rx: 40,
+  cy: 33.2,
+  rxRadius: 3.1,
+  ryRadius: 4,
+  glintR: 1.25,
+};
+
+const DOODLE_EYES: OpenEyesGeometry = {
+  lx: 22.5,
+  rx: 41.5,
+  cy: 33.2,
+  rxRadius: 3.5,
+  ryRadius: 4.5,
+  fill: "var(--bb-ink)",
+  glintR: 1.35,
+  defaultGlint: "var(--bb-paper)",
+};
+
+const AHOGE_EYES: OpenEyesGeometry = {
+  lx: 22.5,
+  rx: 41.5,
+  cy: 33.2,
+  rxRadius: 3.6,
+  ryRadius: 4.6,
+  glintR: 1.45,
+};
 
 const COFFEE_HOODIE_SHADES: ShadesGeometry = {
   barX1: 15,
@@ -77,7 +108,11 @@ export function renderCoffeeHoodieStyle(ctx: BabyRenderContext) {
       />
       <ellipse cx={21} cy={39.5} rx={3.8} ry={2.3} fill="var(--bb-blush)" opacity={0.6} />
       <ellipse cx={43} cy={39.5} rx={3.8} ry={2.3} fill="var(--bb-blush)" opacity={0.6} />
-      <WayfarerShades {...ctx} geometry={COFFEE_HOODIE_SHADES} />
+      {ctx.sunglasses ? (
+        <WayfarerShades {...ctx} geometry={COFFEE_HOODIE_SHADES} />
+      ) : (
+        <ExpressiveEyes {...ctx} geometry={COFFEE_HOODIE_EYES} />
+      )}
       <ReactiveMouth state={state} defaultKind={defaultMouthKind(role, "grin")} reaction={reaction} cx={32} cy={43.2} />
       <CoffeeMini />
       <path
@@ -122,7 +157,11 @@ export function renderDoodleStyle(ctx: BabyRenderContext) {
         strokeWidth={2}
         strokeLinecap="round"
       />
-      <WayfarerShades {...ctx} geometry={DOODLE_SHADES} />
+      {ctx.sunglasses ? (
+        <WayfarerShades {...ctx} geometry={DOODLE_SHADES} />
+      ) : (
+        <ExpressiveEyes {...ctx} geometry={DOODLE_EYES} />
+      )}
       <ReactiveMouth
         state={state}
         defaultKind={defaultMouthKind(role, "tongue")}
@@ -156,43 +195,86 @@ export function renderPixelStyle(ctx: BabyRenderContext) {
       <rect x={20} y={44} width={24} height={4} fill="var(--bb-skin)" />
       <rect x={16} y={36} width={4} height={4} fill="var(--bb-blush)" />
       <rect x={44} y={36} width={4} height={4} fill="var(--bb-blush)" />
-      <g className="bf-eyes bb-shades">
+      {ctx.sunglasses ? (
         <g
-          data-shades-failed={isFailed ? "true" : undefined}
-          transform={isFailed ? "rotate(6 32 33) translate(0 1.4)" : undefined}
+          className="bf-eyes bb-shades"
+          data-eye-style="shades"
+          data-eye-expression={isFailed ? "concerned" : state === "waiting" ? "attentive" : "normal"}
         >
           <rect x={12} y={28} width={40} height={4} fill="#09090b" />
           <rect x={16} y={28} width={12} height={8} fill="#09090b" />
           <rect x={36} y={28} width={12} height={8} fill="#09090b" />
           {isFailed ? (
-            <>
-              <path
-                data-lens-mark="error"
-                d="M19 30 L25 34 M25 30 L19 34 M39 30 L45 34 M45 30 L39 34"
-                stroke="#f87171"
-                strokeWidth={2}
-                strokeLinecap="square"
-              />
-            </>
-          ) : isSuccess ? (
-            <>
+            <g data-eye-mark="concerned">
+              <rect x={16} y={24} width={4} height={2} fill="var(--bb-eye)" />
+              <rect x={20} y={22} width={4} height={2} fill="var(--bb-eye)" />
+              <rect x={40} y={22} width={4} height={2} fill="var(--bb-eye)" />
+              <rect x={44} y={24} width={4} height={2} fill="var(--bb-eye)" />
+            </g>
+          ) : null}
+          <g className="bb-eyes-open">
+            <rect className="bb-glint" x={20 + glintOffset} y={28} width={4} height={4} fill={glintColor} opacity={isFailed ? 0.35 : 0.9} />
+            <rect className="bb-glint" x={40 + glintOffset} y={28} width={4} height={4} fill={glintColor} opacity={isFailed ? 0.35 : 0.9} />
+          </g>
+          {isSuccess ? (
+            <g className="bb-eyes-happy" data-eye-mark="happy">
               <path
                 data-lens-mark="success"
-                d="M18 32 L21 34.5 L26 29.5 M38 32 L41 34.5 L46 29.5"
+                d="M18 33 L22 29 L26 33 M38 33 L42 29 L46 33"
                 fill="none"
                 stroke="#4ade80"
                 strokeWidth={2}
                 strokeLinecap="square"
               />
-            </>
-          ) : (
-            <>
-              <rect className="bb-glint" x={20 + glintOffset} y={28} width={4} height={4} fill={glintColor} opacity={0.9} />
-              <rect className="bb-glint" x={40 + glintOffset} y={28} width={4} height={4} fill={glintColor} opacity={0.9} />
-            </>
-          )}
+            </g>
+          ) : null}
         </g>
-      </g>
+      ) : (
+        <g
+          className="bf-eyes bb-eyes"
+          data-eye-style="open"
+          data-eye-expression={isFailed ? "concerned" : state === "waiting" ? "attentive" : "normal"}
+        >
+          <g className="bb-eyes-open">
+            <g className="bf-eye-l bb-eye">
+              <rect x={20} y={state === "waiting" ? 26 : 28} width={6} height={state === "waiting" ? 10 : 8} fill="var(--bb-eye)" />
+              <rect className="bb-glint" x={20 + glintOffset} y={28} width={2} height={2} fill={glintColor} />
+            </g>
+            <g className="bf-eye-r bb-eye">
+              <rect x={38} y={state === "waiting" ? 26 : 28} width={6} height={state === "waiting" ? 10 : 8} fill="var(--bb-eye)" />
+              <rect className="bb-glint" x={38 + glintOffset} y={28} width={2} height={2} fill={glintColor} />
+            </g>
+            {isFailed ? (
+              <g data-eye-mark="concerned">
+                <rect x={18} y={25} width={4} height={2} fill="var(--bb-eye)" />
+                <rect x={22} y={23} width={4} height={2} fill="var(--bb-eye)" />
+                <rect x={38} y={23} width={4} height={2} fill="var(--bb-eye)" />
+                <rect x={42} y={25} width={4} height={2} fill="var(--bb-eye)" />
+              </g>
+            ) : null}
+          </g>
+          {isSuccess ? (
+            <g className="bb-eyes-happy" data-eye-mark="happy">
+              <path
+                className="bf-eye-l"
+                d="M19 33 L23 29 L27 33"
+                fill="none"
+                stroke="var(--bb-eye)"
+                strokeWidth={2.2}
+                strokeLinecap="square"
+              />
+              <path
+                className="bf-eye-r"
+                d="M37 33 L41 29 L45 33"
+                fill="none"
+                stroke="var(--bb-eye)"
+                strokeWidth={2.2}
+                strokeLinecap="square"
+              />
+            </g>
+          ) : null}
+        </g>
+      )}
       {isFailed ? (
         <rect x={28} y={42} width={8} height={2} fill="var(--bb-mouth)" />
       ) : state === "thinking" ? (
@@ -233,7 +315,11 @@ export function renderAhogeStyle(ctx: BabyRenderContext) {
       />
       <ellipse cx={19.5} cy={41.5} rx={4.4} ry={2.7} fill="var(--bb-blush)" opacity={0.62} />
       <ellipse cx={44.5} cy={41.5} rx={4.4} ry={2.7} fill="var(--bb-blush)" opacity={0.62} />
-      <WayfarerShades {...ctx} geometry={AHOGE_SHADES} />
+      {ctx.sunglasses ? (
+        <WayfarerShades {...ctx} geometry={AHOGE_SHADES} />
+      ) : (
+        <ExpressiveEyes {...ctx} geometry={AHOGE_EYES} />
+      )}
       <ReactiveMouth state={state} defaultKind={defaultMouthKind(role, "open")} reaction={reaction} cx={32} cy={44.5} />
       {role === "researcher" ? <CoffeeMini /> : null}
     </g>

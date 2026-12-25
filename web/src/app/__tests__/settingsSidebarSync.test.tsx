@@ -83,7 +83,7 @@ describe("Settings sidebar sync", () => {
     expect(container.querySelector(".sidebar")).toBeNull();
   });
 
-  it("uses the narrow Settings navigation drawer at 390 px and hides the title bar sidebar toggle", async () => {
+  it("uses the narrow Settings horizontal category strip at 390 px and hides the title bar sidebar toggle", async () => {
     setViewportWidth(390);
     const original = globalThis.ResizeObserver;
     class Measured {
@@ -97,13 +97,14 @@ describe("Settings sidebar sync", () => {
       const user = userEvent.setup();
       const { container } = render(<App />);
       const settings = await screen.findByRole("region", { name: "Settings" }, { timeout: 8000 });
-      const toggle = within(settings).getByRole("button", { name: "Open Settings navigation" });
-      expect(toggle).toBeVisible();
-      expect(within(settings).queryByRole("navigation", { name: "Settings sections" })).toBeNull();
+      const nav = within(settings).getByRole("navigation", { name: "Settings sections" });
+      expect(nav).toHaveClass("settings-nav-strip");
+      expect(nav).toBeVisible();
+      expect(within(settings).getByRole("button", { name: "Return to workspace" })).toBeVisible();
       expect(screen.queryByRole("button", { name: /sidebar/ })).toBeNull();
       expect(container.querySelector(".shell")).toHaveAttribute("data-nav", "hidden");
-      await user.click(toggle);
-      expect(within(settings).getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+      await user.click(within(settings).getByRole("button", { name: "Search settings" }));
+      expect(within(settings).getByRole("combobox", { name: "Search settings" })).toBeVisible();
     } finally {
       if (original) vi.stubGlobal("ResizeObserver", original);
       else Reflect.deleteProperty(globalThis, "ResizeObserver");
@@ -127,17 +128,24 @@ describe("Settings sidebar styles", () => {
     expect(rule(pages, ".settings-side")).toMatch(/padding:\s*46px 10px 10px;/);
     expect(rule(pages, ".settings-side")).toMatch(/border-right:\s*1px solid var\(--color-border\);/);
     expect(rule(pages, ".settings-side")).toMatch(/background:\s*var\(--color-sidebar\);/);
-    expect(rule(pages, ".settings-side")).toMatch(/overflow:\s*hidden;/);
-    // The search menu is absolutely positioned from the page; the clipped sidebar must not become its containing block.
-    expect(rule(pages, ".settings-side")).not.toMatch(/position:\s*relative/);
-    expect(pages).toMatch(/\.settings-page\s*\{\s*position:\s*relative;\s*\}/);
+    expect(rule(pages, ".settings-side")).toMatch(/overflow:\s*visible;/);
+    // The search menu anchors inside .settings-search-wrap so the sidebar never clips its drop shadow.
+    expect(rule(pages, ".settings-side")).toMatch(/position:\s*relative;/);
+    expect(rule(pages, ".settings-page")).toMatch(/position:\s*relative;/);
+    expect(rule(pages, ".settings-page .settings-side .preferences-back")).toMatch(/gap:\s*6px;/);
+    expect(rule(pages, ".settings-page .settings-side .preferences-back")).toMatch(/padding:\s*0 6px;/);
+    expect(rule(pages, ".settings-page .settings-side .preferences-back")).toMatch(/border:\s*0;/);
+    expect(rule(pages, ".settings-page .settings-side .preferences-back")).toMatch(/font-size:\s*var\(--text-meta\);/);
     expect(rule(pages, ".settings-nav a")).toMatch(/height:\s*32px;/);
     expect(rule(pages, ".settings-nav a")).toMatch(/min-height:\s*32px;/);
     expect(rule(pages, ".settings-nav a")).toMatch(/border-radius:\s*var\(--radius-7\);/);
     expect(rule(pages, ".settings-nav a")).toMatch(/font-size:\s*var\(--text-nav\);/);
     expect(rule(pages, ".settings-nav a:hover")).toMatch(/background:\s*var\(--color-rowHover\);/);
     expect(pages).not.toMatch(/\.settings-nav a:hover\s*\{[^}]*--color-hover/);
-    expect(controls).toContain("left: calc(var(--sidebar-w, 260px) - 4px);");
+    expect(rule(controls, ".settings-search-wrap")).toMatch(/position:\s*relative;/);
+    expect(rule(controls, ".settings-search-menu")).toMatch(/left:\s*0;/);
+    expect(rule(controls, ".settings-search-menu")).toMatch(/right:\s*0;/);
+    expect(rule(controls, ".settings-search-menu")).toMatch(/width:\s*100%;/);
   });
 
   it("scrolls only the nav and hides its desktop scrollbar", () => {
@@ -149,31 +157,22 @@ describe("Settings sidebar styles", () => {
     expect(pages).toMatch(/\.settings-nav::-webkit-scrollbar\s*\{\s*display:\s*none;\s*\}/);
   });
 
-  it("draws the <= 640 px Settings drawer with the synced width, shadow, scrim and Open Settings navigation bar", () => {
-    const drawer = rule(extras, ".settings-page > .settings-side");
-    expect(drawer).toMatch(/position:\s*absolute;/);
-    expect(drawer).toMatch(/inset:\s*0 auto 0 0;/);
-    expect(drawer).toMatch(/z-index:\s*3;/);
-    expect(drawer).toMatch(/width:\s*var\(--sidebar-w, 260px\);/);
-    expect(drawer).toMatch(/max-width:\s*82%;/);
-    expect(drawer).toMatch(/box-shadow:\s*16px 0 44px var\(--color-shadow\);/);
-    expect(drawer).toMatch(/visibility:\s*hidden;/);
-    expect(rule(extras, '.settings-page[data-nav-open="true"] > .settings-side')).toMatch(/visibility:\s*visible;/);
-    expect(rule(pages, ".settings-scrim")).toMatch(/background:\s*var\(--color-backdrop\);/);
-    expect(rule(pages, ".settings-scrim")).toMatch(/z-index:\s*2;/);
-    expect(rule(pages, ".settings-narrow-bar")).toMatch(/padding:\s*8px 16px;/);
-    expect(rule(pages, ".settings-narrow-bar")).toMatch(/border-bottom:\s*1px solid var\(--color-border\);/);
-    expect(rule(pages, ".settings-nav a")).toMatch(/height:\s*32px;/);
-    expect(rule(pages, ".settings-nav a:focus-visible")).toMatch(/outline-offset:\s*-2px;/);
-    expect(extras).not.toMatch(/\.settings-nav\s*\{[^}]*flex-direction:\s*row/);
+  it("replaces the <= 767 px drawer with a horizontal category strip and hides the sidebar", () => {
+    expect(extras).toMatch(/@media \(max-width: 767px\)\s*\{/);
+    expect(extras).toMatch(/\.settings-page > \.settings-side,\s*\.settings-page > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);
+    expect(rule(extras, ".settings-nav-strip")).toMatch(/overflow-x:\s*auto;/);
+    expect(rule(extras, ".settings-nav-strip")).toMatch(/scrollbar-width:\s*none;/);
+    expect(rule(extras, ".settings-nav-strip .settings-group-list")).toMatch(/flex-direction:\s*row;/);
+    expect(rule(extras, ".settings-nav-strip a")).toMatch(/min-height:\s*44px;/);
+    expect(rule(extras, ".settings-nav-strip a:focus-visible")).toMatch(/outline-offset:\s*-2px;/);
     expect(extras).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 
   it("reserves toast clearance, lifts toasts with --toast-lift, and hides the narrow rail", () => {
-    expect(rule(pages, ".settings-body")).toMatch(/padding:\s*6px 24px 76px;/);
+    expect(rule(pages, ".settings-body")).toMatch(/padding:\s*6px 32px 76px;/);
     expect(extras).toMatch(/\.settings-body\s*\{\s*padding:\s*6px 16px 76px;/);
     expect(rule(toasts, ".toasts")).toContain("var(--toast-lift, 0px)");
-    expect(extras).toMatch(/\.settings-page > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);
+    expect(extras).toMatch(/\.settings-page > \.settings-side,\s*\.settings-page > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);
   });
 
   it("splits the Windows wide title bar and scales the Settings sidebar rows like Chat", () => {

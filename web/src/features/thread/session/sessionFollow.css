@@ -196,7 +196,10 @@ button.session-follow:is(:hover, :focus-visible) {
   font-size: var(--text-meta);
   font-weight: 600;
   color: var(--color-text);
+  min-width: 0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sp-bot-sub {
   font-size: 11px;
@@ -363,6 +366,18 @@ button.session-follow:is(:hover, :focus-visible) {
   margin: 0;
   font-size: var(--text-meta);
   color: var(--color-textSoft);
+}
+
+@media (max-width: 480px) {
+  .sp-bot-info {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+  .sp-bot-name,
+  .sp-bot-sub {
+    max-width: 100%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

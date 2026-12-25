@@ -6,6 +6,7 @@ use orbyn_contracts::{AgUiEvent, RunState};
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use super::close::close_run;
+use super::harness_receipts::{HarnessReceiptState, reconcile_interrupted_in_tx};
 use crate::error::Result;
 use crate::util::{new_id, now};
 use crate::{ACTIVE_STATES, Appended, Store, insert_event, wire_name};
@@ -48,7 +49,14 @@ impl Store {
             drop(statement);
             let mut recovery = Recovery::default();
             for (run_id, thread_id, state, stopped) in orphans {
-                let uncertain = close_open_tools(tx, appended, &run_id, &thread_id)?;
+                let mut uncertain = close_open_tools(tx, appended, &run_id, &thread_id)?;
+                let reconciled_receipts = reconcile_interrupted_in_tx(tx, &run_id)?;
+                if reconciled_receipts
+                    .iter()
+                    .any(|receipt| receipt.state == HarnessReceiptState::Unknown)
+                {
+                    uncertain = true;
+                }
                 let preparation: Option<String> = tx
                     .query_row(
                         "SELECT name FROM thread_setup WHERE thread_id = ?1 AND run_id = ?2 AND (status = 'preparing' OR (status = 'running' AND wait_for_exit = 1))",

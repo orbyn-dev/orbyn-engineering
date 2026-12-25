@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock, deviceFixtures, stateFixture } from "../../../mock/devices";
@@ -9,7 +9,7 @@ import { setAgentApi } from "./agentApi";
 import { setDevicesApi } from "./api";
 import { setDevicesPlannedApi } from "./planned";
 
-afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); setAgentApi(null); setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); });
 
 const prefs = (open: string[], active: string | null = open[0] ?? null) =>
   useUi.setState({ devices: { open, active, names: {}, float: null } });
@@ -349,7 +349,6 @@ it("opens the setup hub on Agent access from the device tab menu", async () => {
   expect(entry).toBeEnabled();
   await user.click(entry);
   expect(await screen.findByRole("switch", { name: "Let agents use devices" })).toBeVisible();
-  setAgentApi(null);
 });
 
 it("floats the active device over the chat and docks it back in the panel", async () => {

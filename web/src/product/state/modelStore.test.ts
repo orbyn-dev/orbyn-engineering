@@ -42,6 +42,46 @@ describe("model lists", () => {
     expect(effortValue(model("x"), "low")).toBeNull();
   });
 
+  it("never borrows default or catalog effort for a saved ID missing from the list", () => {
+    const listed = { favorites: [], engine: "e", source: "engine", error: null, fallback: false, checked_at: "",
+      models: [model("sonnet", { is_default: true, options: [effort] })], options: [effort] };
+    const saved = resolveModel(listed, "claude-opus-5-5");
+    expect(saved).toBeNull();
+    expect(effortSelectedValue(saved, "low")).toBeNull();
+    expect(resolveModel(listed, null)?.id).toBe("sonnet");
+  });
+
+  it("resolves listed catalog aliases such as opus-5-5 with their Effort option while returning null for unlisted custom IDs", () => {
+    const listed: EngineModels = {
+      favorites: [],
+      engine: "claude",
+      source: "engine",
+      error: null,
+      fallback: false,
+      checked_at: "",
+      models: [
+        model("sonnet", { label: "Claude Sonnet", is_default: true, options: [effort] }),
+        model("opus", { label: "Claude Opus", options: [effort] }),
+      ],
+      options: [],
+      agents: [],
+      output_styles: [],
+    };
+    const alias = resolveModel(listed, "opus-5-5");
+    expect(alias?.id).toBe("opus");
+    expect(alias?.label).toBe("Claude Opus");
+    expect(effortOption(alias)?.values.map((v) => v.id)).toEqual(["low", "medium"]);
+    expect(effortSelectedValue(alias, "low")?.label).toBe("Low");
+
+    const prefixedAlias = resolveModel(listed, "claude-opus-5-5");
+    expect(prefixedAlias?.id).toBe("opus");
+    expect(effortOption(prefixedAlias)).not.toBeNull();
+
+    const custom = resolveModel(listed, "custom-unlisted-model-9");
+    expect(custom).toBeNull();
+    expect(effortSelectedValue(custom, "low")).toBeNull();
+  });
+
   it("reads config:reasoning_effort as the effort option and prefers effort when both exist", () => {
     const reasoningEffort = {
       id: "config:reasoning_effort",

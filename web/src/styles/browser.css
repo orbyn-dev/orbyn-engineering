@@ -17,22 +17,15 @@
 .browser-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
   overflow-x: auto;
 }
-.browser-bar {
+.browser-panel .browser-bar {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
 }
-.browser-bar input {
-  flex: 1;
-  min-width: 0;
+.browser-panel .browser-bar input {
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--color-selected);
 }
 .browser-stage {
   position: relative;
@@ -152,7 +145,6 @@
   outline-offset: -2px;
 }
 .browser-note {
-  padding: 24px;
   color: var(--color-muted);
   text-align: center;
 }
@@ -209,207 +201,6 @@
   background: var(--color-rowHover);
   border-color: var(--color-borderHover);
 }
-.terminal-host .xterm {
-  background-color: var(--color-raised);
-}
-.terminal-host .xterm-viewport {
-  overscroll-behavior: contain;
-  background-color: var(--color-raised) !important;
-}
-
-.attachment-strip li[data-failed] {
-  background: color-mix(in srgb, var(--color-danger) 12%, transparent);
-}
-.attachment-failure {
-  max-width: 280px;
-  overflow: hidden;
-  color: var(--color-danger);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.composer-over {
-  margin: 0;
-  padding: 8px 12px 0;
-  color: var(--color-danger);
-  font-size: var(--text-meta);
-}
-button.context-meter {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-button.context-meter:hover:not(:disabled) {
-  color: var(--color-text);
-}
-
-.git-trigger {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 4px;
-  height: 28px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: var(--radius-md);
-  /* Like Details beside it (the frames' .dbtn): no fill until hovered or pressed. */
-  background: transparent;
-  color: var(--color-textSoft);
-  font-size: 13px;
-}
-.git-trigger:hover {
-  background: var(--color-hover);
-  color: var(--color-text);
-}
-.git-phases,
-.branch-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.git-phases li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.git-phases a,
-.git-phases small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.branch-dialog {
-  width: min(420px, calc(100vw - 32px));
-}
-.branch-find {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-10);
-  background: var(--color-surface);
-  color: var(--color-muted);
-}
-.branch-find:focus-within {
-  border-color: var(--color-focus);
-}
-.branch-find input {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--color-text);
-  outline: none;
-}
-.branch-list {
-  max-height: 320px;
-  gap: 0;
-  overflow-y: auto;
-}
-.branch-list button {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 44px;
-  padding: 6px 4px;
-  border: 0;
-  border-top: 1px solid var(--color-divider);
-  border-radius: 0;
-  background: transparent;
-  color: var(--color-text);
-  text-align: left;
-}
-.branch-list button:hover:not(:disabled) {
-  background: var(--color-hover);
-}
-.branch-list button[data-active] {
-  border-radius: 8px;
-  background: var(--color-sunken);
-}
-.branch-mark {
-  display: inline-grid;
-  place-items: center;
-}
-.branch-name {
-  min-width: 0;
-  overflow: hidden;
-  font-family: var(--font-mono);
-  font-variant-ligatures: none;
-  font-size: var(--text-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.branch-create {
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--text-small);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.branch-note {
-  color: var(--color-muted);
-  font-size: var(--text-meta);
-}
-.branch-hint {
-  margin: 0;
-  font-size: 13px;
-}
-.side-chat-panel {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-}
-/* The other tabs inset their empty states 16px from the panel edge; Empty itself has no side padding. */
-.side-chat-panel > .empty {
-  padding: 12px 16px;
-}
-.chips {
-  padding-top: 4px;
-}
-.side-chat {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-}
-.side-chat-head {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-  padding: 4px 8px;
-  border-bottom: 1px solid var(--color-divider);
-}
-.side-chat .transcript-wrap {
-  flex: 1;
-  min-height: 0;
-}
-.visit-mark {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 12px 0;
-  color: var(--color-primary);
-  font-size: var(--text-meta);
-}
-.visit-mark::after {
-  flex: 1;
-  height: 1px;
-  background: currentColor;
-  opacity: 0.4;
-  content: "";
-}
 
 .browser-devices {
   display: flex;
@@ -442,7 +233,6 @@ button.context-meter:hover:not(:disabled) {
   flex-wrap: wrap;
   gap: 6px;
 }
-.browser-recording-controls { gap: 6px; }
 /* Beside its label, not under it: controls are full width by default. */
 .browser-recording-controls select { width: auto; }
 .browser-recording-controls [role="status"] { color: var(--color-muted); }
@@ -468,43 +258,11 @@ button.context-meter:hover:not(:disabled) {
   max-width: 100%;
 }
 
-.preview-float {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  width: min(420px, calc(100vw - 32px));
-  height: min(300px, calc(100vh - 32px));
-  overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-background);
-  box-shadow: 0 18px 44px -18px var(--color-shadow);
-}
-
-.preview-float-bar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 4px 4px 8px;
-  font-size: 12px;
-}
-
-.preview-float-bar span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.browser-bar {
+.browser-panel .browser-bar {
   flex-wrap: wrap;
 }
 
-.browser-bar input {
+.browser-panel .browser-bar input {
   flex: 1 1 120px;
   min-width: 120px;
 }
@@ -594,76 +352,15 @@ div.browser-bridge-row {
   .browser-agent-click { animation: none; opacity: .35; transform: none; }
 }
 
-/* Holds the branch's place until the workspace status names it. */
-.composer-branch-pending {
-  visibility: hidden;
-}
-
-.outside-badge {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 1px 6px;
-  border: none;
-  border-radius: 999px;
-  background: var(--color-sunken);
-  color: var(--color-muted);
-  font-size: var(--text-meta);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.outside-file .file-source {
-  white-space: pre-wrap;
-}
-
-/* Side panel, design v11: text tabs, flat file rows, small mono hunks, a drawer for the terminal. */
-.tabpanel {
-  padding: 0 6px 10px;
-}
-.tabpanel[data-flush] > .empty,
-.files-viewer > .empty,
-.explorer-file > .empty {
-  padding: 16px;
-}
-.tabpanel[data-flush] > :is(.loading, .error-state),
-.files-viewer > :is(.loading, .error-state),
-.explorer-file > :is(.loading, .error-state) {
-  margin-inline: 12px;
-}
-.tabpanel[data-flush] > .lib {
-  padding: 12px;
-}
-
-.panel-bar {
-  padding: 0 12px;
-  font-size: var(--text-meta);
-  color: var(--color-muted);
-}
-
-.file-tree button {
-  min-height: 26px;
-  border-radius: var(--radius-md);
-  font-size: var(--text-nav);
-}
-.file-source {
-  font-size: var(--text-label);
-  line-height: 1.7;
-}
 .browser-panel .browser-bar {
   padding: 4px 10px 8px;
   gap: 6px;
   border-bottom: 0;
   background: transparent;
 }
-.browser-bar input {
+.browser-panel .browser-bar input {
   height: 30px;
   padding: 0 10px;
-  border-radius: var(--radius-md);
   background: var(--color-sunken);
   color: var(--color-textSoft);
   font-size: var(--text-meta);
@@ -674,120 +371,6 @@ div.browser-bridge-row {
 }
 .browser-note {
   padding: 0 12px;
-}
-.drawer {
-  padding: 0;
-  background: var(--color-background);
-  border-top: 1px solid var(--color-border);
-}
-.terminal-host {
-  padding: 8px 12px;
-  border-radius: 0;
-  background: transparent;
-  font-family: var(--font-mono);
-  font-variant-ligatures: none;
-}
-.timeline {
-  padding: 4px 8px;
-}
-
-.browser-popout {
-  margin-left: auto;
-}
-
-.activity-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-}
-.activity-summary {
-  margin-left: auto;
-  color: var(--color-muted);
-  font-size: var(--text-meta);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Connection states. Offline is neutral because nothing is broken; a service that does not answer is red. */
-.conn-status {
-  gap: 7px;
-  color: var(--color-muted);
-}
-.conn-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: max-content;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  background: var(--color-sunken);
-  color: var(--color-textSoft);
-  font-size: var(--text-label);
-  font-weight: 500;
-  white-space: nowrap;
-}
-.conn-pill i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.conn-pill[data-tone="err"] {
-  background: var(--color-dangerSoft);
-  color: var(--color-danger);
-}
-.conn-pill[data-tone="info"] {
-  background: var(--color-blueSoft);
-  color: var(--color-blue);
-}
-.conn-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  width: min(var(--reading-w), calc(100% - 32px));
-  margin: 0 auto 10px;
-  padding: 10px 14px;
-  border-radius: var(--radius-14);
-  background: var(--color-sunken);
-  color: var(--color-text);
-  font-size: var(--text-nav);
-}
-.conn-banner > svg {
-  flex: none;
-}
-.conn-banner[data-tone="err"] {
-  background: var(--color-dangerSoft);
-}
-.conn-banner[data-tone="err"] > svg {
-  color: var(--color-danger);
-}
-.conn-banner[data-tone="info"] {
-  background: var(--color-blueSoft);
-}
-.conn-banner[data-tone="info"] > svg {
-  color: var(--color-blue);
-}
-.conn-banner-end {
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
-}
-.conn-banner b {
-  font-weight: 500;
-}
-/* The thread dims, the draft stays, and sending waits. */
-.thread-stage[data-connection="service-down"] .transcript-wrap {
-  opacity: 0.55;
-}
-.thread-stage[data-connection="service-down"] .composer-lane {
-  opacity: 0.6;
-}
-.conn-panel-banner {
-  margin: 12px 14px 0;
-  width: auto;
-  max-width: none;
 }
 /* The Browser tab offline: where the page would be, a notice and Retry. */
 .browser-offline {
@@ -807,70 +390,6 @@ div.browser-bridge-row {
 }
 .browser-offline .btn {
   margin-top: 6px;
-}
-.conn-wait {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 20px 16px;
-  padding: 12px 14px;
-  border-radius: var(--radius-lg);
-  background: var(--color-sunken);
-}
-.conn-wait b {
-  color: var(--color-text);
-  font-weight: 500;
-}
-.conn-wait span {
-  color: var(--color-muted);
-  font-size: var(--text-nav);
-}
-/* While the edge is dragged: a line on it and the width beside it. */
-.context[data-resizing] {
-  box-shadow: inset 2px 0 0 var(--color-muted);
-}
-/* A faint dashed line at each snap point while the edge is dragged, labelled at the foot. */
-.panel-tick {
-  position: absolute;
-  z-index: 5;
-  top: var(--titlebar-h);
-  bottom: 0;
-  width: 0;
-  border-left: 1px solid var(--color-border);
-  pointer-events: none;
-}
-.panel-tick > i {
-  position: absolute;
-  bottom: 92px;
-  left: 0;
-  z-index: 6;
-  padding: 1px 5px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-5);
-  background: var(--color-background);
-  color: var(--color-textSoft);
-  font-family: var(--font-mono);
-  font-variant-ligatures: none;
-  font-size: 10.5px;
-  font-style: normal;
-  line-height: normal;
-  transform: translateX(-50%);
-}
-.panel-width {
-  position: absolute;
-  z-index: 3;
-  top: 50%;
-  left: 12px;
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  background: var(--color-primary);
-  color: var(--color-onAccent);
-  font-size: var(--text-label);
-  white-space: nowrap;
-  pointer-events: none;
 }
 
 /* Device toolbar: width and height fields, the aspect-ratio lock and the pill that brings the toolbar back (parity H36). */

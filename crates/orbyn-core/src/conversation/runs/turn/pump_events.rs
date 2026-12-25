@@ -1,3 +1,4 @@
+mod chief_comms;
 mod requests;
 
 use std::pin::Pin;
@@ -78,6 +79,9 @@ pub(super) struct PumpState {
     pub(super) last_step: LastStepTracker,
     pub(super) native_reads: NativeReads,
     pub(super) is_compact: bool,
+    pub(super) chief_comms_mode: orbyn_contracts::ChiefCommsMode,
+    pub(super) is_nudge_turn: bool,
+    pub(super) scratchpad: Option<crate::crew::channel_runner::chief_comms::ChiefScratchpad>,
     pub(super) requests: requests::RequestUsage,
     pub(super) saw_context_usage: bool,
     pub(super) recovery: RecoveryTracker,
@@ -143,6 +147,9 @@ impl PumpState {
         event: AgUiEvent,
         own_turn: bool,
     ) -> Option<EngineOutcome> {
+        if let Some(result) = self.intercept_chief_comms(runs, scope, &event, own_turn) {
+            return result;
+        }
         if own_turn {
             if self.request.is_some() {
                 self.answer.observe(&event);
@@ -294,39 +301,29 @@ impl PumpState {
             )
         } else if self.is_compact && self.compacted && !is_post_compaction_context_snapshot(&usage)
         {
-            let _ = self
-                .requests
-                .record(runs, thread, scope, &usage, "compaction");
-            if let Err(error) = runs.store.record_run_usage_only(&scope.run_id, &usage) {
-                tracing::debug!(%error, "could not keep run usage");
-            }
-            if window_changed
-                && let (Some(after), Some(window)) =
-                    (self.compacted_after_tokens, usage.context_window)
-            {
-                let next_usage = ThreadUsage {
+            let next_usage = window_changed
+                .then(|| self.compacted_after_tokens.zip(usage.context_window))
+                .flatten()
+                .map(|(after, window)| ThreadUsage {
                     total_tokens: Some(after),
                     context_window: Some(window),
-                    raw: json!({
-                        "compacted": true,
-                        "afterTokens": after,
-                    }),
-                };
-                if let Err(error) = runs.store.set_thread_usage(&thread.id, Some(&next_usage)) {
-                    tracing::debug!(%error, "could not update thread usage with context window");
-                }
-                if let Some(core) = &self.crew {
-                    core.crew_channel_observe_usage(&scope.thread_id, Some(&next_usage));
-                }
-                return runs.write_events(
-                    scope,
-                    vec![AgUiEvent::Custom {
-                        name: "usage".into(),
-                        value: json!(next_usage),
-                    }],
-                );
-            }
-            None
+                    raw: json!({ "compacted": true, "afterTokens": after }),
+                });
+            let ev = next_usage.as_ref().map(|u| AgUiEvent::Custom {
+                name: "usage".into(),
+                value: json!(u),
+            });
+            let res = self.requests.persist_usage(
+                runs,
+                thread,
+                scope,
+                &usage,
+                "compaction",
+                next_usage.as_ref(),
+                ev.as_ref(),
+                false,
+            );
+            self.finish_usage_commit(scope, res, next_usage.as_ref(), ev.is_some())
         } else {
             let activity = if self.is_compact {
                 "compaction"
@@ -337,50 +334,49 @@ impl PumpState {
             if is_context {
                 self.saw_context_usage = true;
             }
-            let was_replay = self.requests.replay_only();
-            let summary = self.requests.record(runs, thread, scope, &usage, activity);
             if usage.context_window.is_none() && self.last_context_window.is_some() {
                 usage.context_window = self.last_context_window;
             }
-            if !is_context && self.saw_context_usage {
-                // Keep the last context-occupancy reading on `threads.usage` (and Crew's
-                // context gauge) while recording the billable total on `runs.usage`.
-                if self.requests.replay_only() {
-                    // A gauge can arrive before we know the first request was already billed.
-                    if !was_replay
-                        && let Err(error) = runs.store.clear_run_usage_if(&scope.run_id, |stored| {
-                            crate::agents::usage::provider_usage::is_context_reading(&stored.raw)
-                        })
-                    {
-                        tracing::debug!(%error, "could not clear provisional run occupancy");
-                    }
-                    return None;
-                }
-                let run_usage = summary.as_ref().unwrap_or(&usage);
-                if let Err(error) = runs.store.record_run_usage_only(&scope.run_id, run_usage) {
-                    tracing::debug!(%error, "could not keep run usage");
-                }
-                return None;
-            }
-            let recorded = if self.requests.replay_only() {
-                runs.store.record_thread_usage_only(&scope.run_id, &usage)
-            } else {
-                runs.store
-                    .record_usage_with_summary(&scope.run_id, &usage, summary.as_ref())
-            };
-            if let Err(error) = recorded {
-                tracing::debug!(%error, "could not keep usage");
-            }
-            if let Some(core) = &self.crew {
-                core.crew_channel_observe_usage(&scope.thread_id, Some(&usage));
-            }
-            runs.write_events(
+            let gate = !is_context && self.saw_context_usage;
+            let ev = (!gate).then(|| AgUiEvent::Custom {
+                name: "usage".into(),
+                value: json!(usage),
+            });
+            let res = self.requests.persist_usage(
+                runs,
+                thread,
                 scope,
-                vec![AgUiEvent::Custom {
-                    name: "usage".into(),
-                    value: json!(usage),
-                }],
-            )
+                &usage,
+                activity,
+                (!gate).then_some(&usage),
+                ev.as_ref(),
+                gate,
+            );
+            self.finish_usage_commit(scope, res, (!gate).then_some(&usage), !gate)
+        }
+    }
+
+    fn finish_usage_commit(
+        &mut self,
+        scope: &RunScope,
+        res: crate::Result<crate::store::UsageLedgerWrite>,
+        observe: Option<&ThreadUsage>,
+        cancel_on_closed: bool,
+    ) -> Option<EngineOutcome> {
+        match res {
+            Ok(_) => {
+                if let (Some(core), Some(u)) = (&self.crew, observe) {
+                    core.crew_channel_observe_usage(&scope.thread_id, Some(u));
+                }
+                None
+            }
+            Err(CoreError::RunClosed | CoreError::StaleOwner) if cancel_on_closed => {
+                Some(EngineOutcome::Cancelled)
+            }
+            Err(error) => {
+                tracing::debug!(%error, "could not keep usage");
+                None
+            }
         }
     }
 
@@ -403,6 +399,7 @@ impl PumpState {
         } else {
             outcome
         };
+        self.finish_chief_comms(runs, scope, &outcome);
         let generation = self.recovery_generation.clone();
         if self.is_compact
             && matches!(outcome, EngineOutcome::Completed)
@@ -517,6 +514,9 @@ impl PumpState {
         } else if tokio::time::timeout(STOP_TIMEOUT, &mut task).await.is_err() {
             task.abort();
             let _ = task.await;
+        }
+        if matches!(outcome, EngineOutcome::Completed) {
+            super::transition_policy::record_completed_watermark(&runs.store, thread, scope);
         }
         if let Some(base) = stalled_base {
             runs.skills.forget_run(&scope.run_id);

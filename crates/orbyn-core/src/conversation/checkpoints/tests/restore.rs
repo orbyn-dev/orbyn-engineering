@@ -429,3 +429,117 @@ async fn moving_revert_updates_kept_runs_for_second_rewind_and_native_fork_resol
         Some("s0->before-t3->before-t2")
     );
 }
+
+#[tokio::test]
+async fn fork_fallback_bring_back_and_side_chat_context_record_structured_handoffs() {
+    use crate::store::{NewThread, Store};
+    use orbyn_contracts::{ContextHandoffStrategy, ForkThread};
+
+    let dir = TempDir::new();
+    let repo = dir.path().join("repo");
+    seed(&repo);
+    let core = open_core(&dir);
+    core.engines
+        .register(Arc::new(MovingSessionDriver { fail_fork: true }));
+    let parent = project_and_thread(&core, &repo, "moving");
+
+    let _r1 = ran(
+        &core.store,
+        &parent,
+        "parent-only-history",
+        "s0",
+        Some("t1"),
+    );
+
+    // Fallback fork (native fork refused) writes both legacy threads.handoff and structured ledger.
+    let fork = core
+        .fork_thread(
+            &parent,
+            &ForkThread {
+                run_id: None,
+                title: None,
+                side: false,
+                before: false,
+            },
+            "tester",
+        )
+        .await
+        .unwrap();
+    assert!(core.store.pending_handoff(&fork.id).unwrap().is_some());
+    let fork_handoff = core
+        .store
+        .latest_ready_context_handoff(&fork.id)
+        .unwrap()
+        .expect("structured fork handoff");
+    assert_eq!(
+        fork_handoff.strategy,
+        ContextHandoffStrategy::FullThreadSummary
+    );
+    assert!(fork_handoff.summary_text.contains("parent-only-history"));
+
+    // Empty fork returns accurate wording before any fork delta runs are added.
+    let empty_err = core.bring_back(&fork.id, "tester").unwrap_err();
+    assert!(
+        empty_err.to_string().contains("forked thread"),
+        "unexpected empty fork error: {empty_err}"
+    );
+
+    // Run delta work on fork and bring it back into parent without repeating parent history.
+    ran(&core.store, &fork.id, "fork-only-delta", "s1", None);
+    core.bring_back(&fork.id, "tester").unwrap();
+    let parent_delta = core
+        .store
+        .latest_ready_context_handoff(&parent)
+        .unwrap()
+        .expect("fork delta summary on parent");
+    assert_eq!(
+        parent_delta.strategy,
+        ContextHandoffStrategy::ForkDeltaSummary
+    );
+    assert!(parent_delta.summary_text.contains("fork-only-delta"));
+    assert!(!parent_delta.summary_text.contains("parent-only-history"));
+    let legacy_parent_handoff = core.store.pending_handoff(&parent).unwrap().unwrap();
+    assert!(legacy_parent_handoff.contains("From a forked thread:"));
+    assert!(legacy_parent_handoff.contains("fork-only-delta"));
+
+    // Side chat initialization and bring-back compatibility.
+    let parent_thread = core.store.thread(&parent).unwrap();
+    let side = core
+        .store
+        .create_thread(NewThread {
+            project_id: parent_thread.project_id,
+            title: "Side".into(),
+            engine: parent_thread.engine,
+            model: None,
+            cwd: parent_thread.cwd,
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: Some(parent.clone()),
+            relation: Some("side".into()),
+            scratch: false,
+        })
+        .unwrap();
+    let side_ctx = core
+        .initialize_side_chat_context(&parent, &side.id)
+        .unwrap();
+    assert_eq!(side_ctx.strategy, ContextHandoffStrategy::SideChatContext);
+    assert!(side_ctx.summary_text.chars().count() <= Store::SIDE_CHAT_FRAMING_MAX_CHARS);
+    assert!(side_ctx.summary_text.contains("orbyn_thread_read"));
+    assert_eq!(
+        core.store
+            .latest_ready_context_handoff(&side.id)
+            .unwrap()
+            .as_ref(),
+        Some(&side_ctx)
+    );
+    assert_eq!(
+        core.store.pending_handoff(&side.id).unwrap().as_deref(),
+        Some(side_ctx.summary_text.as_str())
+    );
+
+    ran(&core.store, &side.id, "side-only-note", "s2", None);
+    core.bring_back(&side.id, "tester").unwrap();
+    let after_side = core.store.pending_handoff(&parent).unwrap().unwrap();
+    assert!(after_side.contains("From a side chat:"));
+    assert!(after_side.contains("side-only-note"));
+}

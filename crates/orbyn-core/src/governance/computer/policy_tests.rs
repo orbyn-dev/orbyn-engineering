@@ -419,9 +419,10 @@ async fn extract_app_id_and_local_overlay_resolution() {
         .unwrap();
     assert_eq!(
         ws.command,
-        ComputerCommand::Desktop {
+        ComputerCommand::NativeDesktop {
             command: "launch".into(),
-            args: vec!["com.apple.Safari".into()],
+            target: String::new(),
+            args: json!(["com.apple.Safari"]),
         }
     );
 }
@@ -447,11 +448,7 @@ async fn desktop_type_plain_target_redacts_ask_and_audit() {
     );
 
     let h = setup(ComputerMode::Controlled, false);
-    h.grant(
-        "notes",
-        "com.example.Notes",
-        AppConsentDecision::AlwaysAllow,
-    );
+    h.grant("notes", "com.example.Notes", AppConsentDecision::AllowOnce);
     let task = h.spawn(
         "desktop.type",
         "@s1:e2",
@@ -544,7 +541,7 @@ async fn allow_once_double_consume_and_revocation_during_wait_fail_closed() {
     assert_eq!(h.calls(), 1);
 
     h.grant("rev", "com.rev.App", D::AlwaysAllow);
-    let t3 = h.spawn("desktop.launch", "com.rev.App", Value::Null);
+    let t3 = h.spawn("desktop.close-app", "com.rev.App", Value::Null);
     let p3 = h.pending(1).await.pop().unwrap();
     h.grant("rev", "com.rev.App", D::Deny);
     h.gate.decide(&p3.id, true, false, "person").unwrap();
@@ -576,8 +573,17 @@ async fn protected_targets_and_unconsented_mutating_actions_are_hard_denied() {
         ("desktop.type", "password=secret", argv("secret"), p),
         ("desktop.click", "@s1:e1", Value::Null, "app_id_required"),
         ("desktop.click", "@s1:e1", uc, "app_consent_missing"),
+        (
+            "desktop.observe-window",
+            "",
+            app("com.apple.localauthentication.uiagent"),
+            p,
+        ),
     ] {
         h.deny(act, t, args, reason).await;
     }
     assert_eq!(h.calls(), 0);
 }
+
+#[path = "consent_tests.rs"]
+mod consent_tests;

@@ -154,6 +154,7 @@ pub(super) fn team_profile(project_id: &str) -> ProjectCrewProfile {
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![
             bot("builder", CrewBotRole::Builder),
@@ -168,6 +169,7 @@ pub(super) fn team_profile(project_id: &str) -> ProjectCrewProfile {
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     }
 }
 

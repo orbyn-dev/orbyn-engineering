@@ -1,8 +1,7 @@
-/** Shared data for Settings → Providers: the shared readiness record (W2's hook), model lists, usage and formatted facts. */
+/** Shared data for Settings → Providers: the shared readiness record (W2's hook), model lists and formatted facts. */
 import { useEffect, useRef, useState } from "react";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
 import { clientPlatform, isMacPlatform } from "../../../../lib/platform";
-import type { EngineControlMatrixEntry } from "../../../../generated/EngineControlMatrixEntry";
 import type { ProviderInstanceBinding } from "../../../../generated/ProviderInstanceBinding";
 import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
 import type { ReadinessAction } from "../../../../generated/ReadinessAction";
@@ -10,6 +9,7 @@ import type { ReadinessStage } from "../../../../generated/ReadinessStage";
 import type { ReadinessStep } from "../../../../generated/ReadinessStep";
 import { useAsync } from "../../../../lib/useAsync";
 import { effortOption } from "../../../../product/state/modelStore";
+import { isOrbynHarnessEngine, ORBYN_HARNESS_ENGINE_ID } from "../../../../product/engines/harnessModel";
 import { sessionUnverified, useEngineCapabilities, useEngineReadiness } from "../../../../product/engines/readiness";
 import { api } from "../../api";
 
@@ -29,9 +29,6 @@ export function useHostOsText(): string {
 export const localServiceOnLabel = (os: string) => `Local service on ${os}`;
 export const localServiceHostLabel = (os: string) => `Local service · ${os}`;
 
-export type ReadinessRecord = ProviderReadiness;
-export type MatrixEntry = EngineControlMatrixEntry;
-
 /** The six priority harnesses the frames list, in order. */
 export const PRIORITY_PROVIDERS = [
   { id: "codex", name: "Codex", kind: "External CLI" },
@@ -42,9 +39,14 @@ export const PRIORITY_PROVIDERS = [
   { id: "opencode", name: "OpenCode", kind: "External server" },
 ] as const;
 
-export const PROVIDER_TABS = ["Runtime", "Connections", "Models", "Behavior", "Config", "Usage"] as const;
+export const PROVIDER_TABS = ["Account & Connection", "Models", "Advanced"] as const;
 export type ProviderTab = (typeof PROVIDER_TABS)[number];
-export const LIMITED_TABS: readonly ProviderTab[] = ["Runtime", "Connections", "Usage"];
+export const LIMITED_TABS: readonly ProviderTab[] = ["Account & Connection", "Advanced"];
+export const TAB_SLUGS: Record<ProviderTab, string> = {
+  "Account & Connection": "account-connection",
+  Models: "models",
+  Advanced: "advanced",
+};
 
 export const STEP_LABELS: Record<ReadinessStep, string> = {
   runtime_installed: "Installed",
@@ -61,6 +63,13 @@ export function familyOf(engine: Pick<EngineStatus, "id" | "instance_of">): stri
   return engine.instance_of ?? engine.id;
 }
 
+/** True for Orbyn's built-in Rust harness, which lives in Settings › Orbyn Harness rather than external CLIs. */
+export function isBuiltinHarness(engine: Pick<EngineStatus, "id" | "instance_of">): boolean {
+  return isOrbynHarnessEngine(familyOf(engine));
+}
+
+export { ORBYN_HARNESS_ENGINE_ID };
+
 export function priorityFamilyOf(engine: Pick<EngineStatus, "id" | "instance_of">): string | null {
   const family = familyOf(engine);
   return PRIORITY_PROVIDERS.some((entry) => entry.id === family) ? family : null;
@@ -75,6 +84,16 @@ export function instancesOf(engines: readonly EngineStatus[], family: string): E
   return engines.filter((engine) => engine.instance_of === family);
 }
 
+/** Human display label for a provider instance, stripping the `Provider · ` prefix instead of falling back to raw IDs. */
+export function instanceLabel(engine: Pick<EngineStatus, "id" | "name" | "instance_of">): string {
+  const split = engine.name.indexOf(" · ");
+  if (split >= 0) {
+    const suffix = engine.name.slice(split + 3).trim();
+    if (suffix) return suffix;
+  }
+  return engine.name || engine.id;
+}
+
 /** Known families outside the priority six that keep a page of their own; unknown adapters are "custom". */
 const KNOWN_LIMITED_FAMILIES = new Set([
   "gemini", "copilot", "cursor", "kiro", "muse", "fx", "cline", "grok", "glm", "devin", "kimi", "kilo", "hermes", "omp",
@@ -82,6 +101,7 @@ const KNOWN_LIMITED_FAMILIES = new Set([
 ]);
 
 export function isCustomAdapter(engine: EngineStatus): boolean {
+  if (isBuiltinHarness(engine)) return false;
   const family = familyOf(engine);
   if (priorityFamilyOf(engine)) return false;
   if (family === "acp" || family === "_local_acp" || engine.id.startsWith("_local_acp")) return true;
@@ -121,18 +141,8 @@ export function relativeFrom(iso: string | null | undefined): string | null {
   return `${Math.floor(minutes / 60)} h ago`;
 }
 
-export function formatTokens(value: number): string {
-  return new Intl.NumberFormat("en-AU").format(value);
-}
-
-const CURRENCY_SYMBOLS: Record<string, string> = { USD: "$", AUD: "A$", EUR: "€", GBP: "£", NZD: "NZ$", CAD: "C$" };
-export function formatMoney(value: number, currency: string | null): string {
-  const symbol = currency ? CURRENCY_SYMBOLS[currency] ?? `${currency} ` : "$";
-  return `${symbol}${value.toFixed(4)}`;
-}
-
 /** The default model and its reasoning default for the index and account rows. */
-export function defaultModelSummary(_engine: EngineStatus, models: EngineModels | null): { main: string; small: string } {
+export function defaultModelSummary(models: EngineModels | null): { main: string; small: string } {
   if (!models) return { main: "—", small: "Models not read yet" };
   const list = models.models;
   const chosen = list.find((model) => model.is_default) ?? list[0];
@@ -148,7 +158,7 @@ export function authRequired(engine?: EngineStatus | null): string {
   return engine && familyOf(engine) === "deepseek" ? "API key required" : "Sign in required";
 }
 
-export function authText(engine: EngineStatus | null, record: ReadinessRecord | null): string {
+export function authText(engine: EngineStatus | null, record: ProviderReadiness | null): string {
   const account = record?.account ?? engine?.account ?? null;
   const isDeepSeek = engine !== null && familyOf(engine) === "deepseek" && !engine.instance_of;
   switch (engine?.auth) {
@@ -208,96 +218,6 @@ export function useReadiness(engine: EngineStatus | null, epoch = 0) {
   };
 }
 
-// ---------------------------------------------------------------- usage (existing endpoints; four readings stay separate)
-
-export interface ProviderUsageData {
-  windowLabel: string;
-  deviceName: string | null;
-  scannedAt: string;
-  measuredTokens: number | null;
-  cacheHitPct: number | null;
-  unknownTokens: number;
-  unpricedTokens: number;
-  modelNames: string[];
-  reportedCost: number | null;
-  estimatedCost: number | null;
-  reportedCurrency: string | null;
-  estimatedCurrency: string | null;
-  coverage: string[];
-  limits: { windows: { label: string; used_percent: number; resets_at: string | null }[]; plan: string | null; checkedAt: string; retained: boolean } | null;
-  limitsReason: string | null;
-}
-
-const monthDay = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short" });
-
-export function useProviderUsage(engine: EngineStatus | null, enabled: boolean) {
-  const family = engine ? familyOf(engine) : "";
-  const state = useAsync<ProviderUsageData>(
-    `provider-usage:${engine?.id ?? "none"}:${family}`,
-    async (signal, context) => {
-      if (!engine) throw new Error("No provider selected.");
-      const all = context.force ? await api.refreshUsage(7) : await api.usage(7, signal);
-      const self = all.devices?.find((device) => device.is_self);
-      const report = self && all.selected_device !== self.device_id
-        ? (context.force ? await api.refreshUsage(7, self.device_id) : await api.usage(7, signal, self.device_id))
-        : all;
-      const row = report.engines.find((entry) => entry.engine === engine.id) ?? report.engines.find((entry) => entry.engine === family);
-      let tokenTotal = 0; let input = 0; let cacheRead = 0; let cacheWrite = 0; let unpriced = 0; let unknown = 0;
-      let modelEstimated: number | null = null; let modelEstimatedCurrency: string | null = null;
-      let modelReported: number | null = null; let modelReportedCurrency: string | null = null;
-      for (const model of row?.models ?? []) {
-        input += model.input_tokens;
-        cacheRead += model.cache_read_tokens;
-        cacheWrite += model.cache_write_tokens;
-        tokenTotal += model.input_tokens + model.output_tokens + model.cache_read_tokens + model.cache_write_tokens;
-        unpriced += model.unpriced_tokens;
-        unknown += model.unknown_tokens ?? 0;
-        if (model.estimated_cost !== null && model.estimated_cost !== undefined) {
-          modelEstimated = (modelEstimated ?? 0) + model.estimated_cost;
-          modelEstimatedCurrency = modelEstimatedCurrency ?? model.cost_currency ?? null;
-        }
-        if (model.reported_cost !== undefined && model.reported_cost !== null) {
-          modelReported = (modelReported ?? 0) + model.reported_cost;
-          modelReportedCurrency = modelReportedCurrency ?? model.reported_currency ?? null;
-        }
-      }
-      // The service may aggregate cost on the engine row; when it does not, the model rows are the same evidence.
-      const estimatedCost = row?.estimated_cost ?? modelEstimated;
-      const estimatedCurrency = row?.cost_currency ?? modelEstimatedCurrency;
-      const reportedCost = row?.reported_cost ?? modelReported;
-      const reportedCurrency = row?.reported_currency ?? modelReportedCurrency;
-      const denominator = input + cacheRead + cacheWrite;
-      const limits = await api.limits(context.force, signal).catch(() => null);
-      const own = limits?.engines.find((entry) => entry.engine === engine.id) ?? limits?.engines.find((entry) => entry.engine === family) ?? null;
-      const unavailable = limits?.unavailable.find((entry) => entry.engine === engine.id || entry.engine === family) ?? null;
-      return {
-        windowLabel: row?.days?.length ? `${monthDay(row.days[0]!.date)} – ${monthDay(row.days.at(-1)!.date)}` : "Last 7 days",
-        deviceName: report.devices?.find((device) => device.device_id === report.selected_device)?.device_name ?? null,
-        scannedAt: report.scanned_at,
-        measuredTokens: row && row.models.length > 0 ? tokenTotal : null,
-        cacheHitPct: denominator > 0 ? Math.round((cacheRead / denominator) * 100) : null,
-        unknownTokens: row?.unknown_tokens ?? unknown,
-        unpricedTokens: unpriced,
-        modelNames: (row?.models ?? []).map((model) => model.model ?? "Unknown model"),
-        reportedCost,
-        estimatedCost,
-        reportedCurrency,
-        estimatedCurrency,
-        coverage: row?.coverage ?? [],
-        limits: own ? {
-          windows: own.windows.map((entry) => ({ label: entry.label, used_percent: entry.used_percent, resets_at: entry.resets_at })),
-          plan: own.plan,
-          checkedAt: own.checked_at,
-          retained: own.retained_last_good === true,
-        } : null,
-        limitsReason: unavailable?.reason ?? (limits ? "No limit report for this provider." : "Limits could not be read."),
-      };
-    },
-    { keep: true, enabled: enabled && engine !== null },
-  );
-  return { ...state, refresh: state.reloadNow };
-}
-
 /** Stored secret key names for one named account; values are write-only and never returned. */
 export function useInstanceSecretKeys(id: string | null) {
   const [state, setState] = useState<{ keys: string[]; available: boolean; loading: boolean }>({
@@ -325,11 +245,11 @@ export function useInstanceBinding(id: string | null, endpointKey: string) {
   );
 }
 
-export function stageOf(record: ReadinessRecord | null, step: ReadinessStep): ReadinessStage | null {
+export function stageOf(record: ProviderReadiness | null, step: ReadinessStep): ReadinessStage | null {
   return record?.stages.find((stage) => stage.step === step) ?? null;
 }
 
-export function readinessStagePlan(record: ReadinessRecord | null): ReadinessStage[] {
+export function readinessStagePlan(record: ProviderReadiness | null): ReadinessStage[] {
   return STEP_ORDER.map((step) => stageOf(record, step) ?? { step, status: "not_checked" as const });
 }
 
@@ -343,7 +263,7 @@ export interface ProviderStatus {
 }
 
 /** The status pill and first-failing copy used by the index, the provider head and the shared record. */
-export function readinessStatus(record: ReadinessRecord | null, options: {
+export function readinessStatus(record: ProviderReadiness | null, options: {
   limited: boolean;
   loading?: boolean;
   error?: boolean;
@@ -385,7 +305,7 @@ export function readinessStatus(record: ReadinessRecord | null, options: {
 }
 
 /** Actions shown at the first failing step. Sign in is dropped where the adapter has no login; Locate stays for external adapters. */
-export function displayedActions(record: ReadinessRecord | null, engine: EngineStatus | null, limited: boolean): ReadinessAction[] {
+export function displayedActions(record: ProviderReadiness | null, engine: EngineStatus | null, limited: boolean): ReadinessAction[] {
   if (!record) return ["recheck"];
   const source = record.runtime.source;
   const actions = new Set<ReadinessAction>(record.actions);
@@ -398,7 +318,7 @@ export function displayedActions(record: ReadinessRecord | null, engine: EngineS
   // External providers can pick a path whenever a step fails; a ready provider shows Locate in the Runtime callout.
   if (source === "external" && record.first_failing_step) actions.add("locate_executable");
   const family = engine ? familyOf(engine) : "";
-  if (family === "deepseek" || (!engine?.sign_in_command && !["claude", "codex", "antigravity"].includes(family))) {
+  if (family === "deepseek" || (!engine?.sign_in_command && !["claude", "codex", "antigravity", "cursor"].includes(family))) {
     actions.delete("sign_in");
   }
   return (["sign_in", "refresh_models", "locate_executable", "recheck"] as const).filter((action) => actions.has(action));
@@ -408,7 +328,7 @@ export const SETUP_STEPS: readonly ReadinessStep[] = ["runtime_installed", "runt
 export type SetupAction = "sign_in" | "locate_executable" | "connections";
 
 /** A provider whose first failing readiness step is install/executable/sign-in can be finished elsewhere and recovered by Recheck. */
-export function setupFailure(record: ReadinessRecord | null, engine: EngineStatus | null, limited: boolean): { step: ReadinessStep; action: SetupAction | null } | null {
+export function setupFailure(record: ProviderReadiness | null, engine: EngineStatus | null, limited: boolean): { step: ReadinessStep; action: SetupAction | null } | null {
   if (!record || !engine || limited) return null;
   const step = record.first_failing_step;
   if (!step || !SETUP_STEPS.includes(step)) return null;

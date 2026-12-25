@@ -155,8 +155,8 @@
   background: var(--color-faint);
   flex: none;
 }
-.crew-sp-dot.info { background: var(--color-blue); }
-.crew-sp-dot.good { background: var(--color-green); }
+.crew-sp-dot.info { background: var(--color-text); }
+.crew-sp-dot.good { background: var(--color-textSoft); }
 .crew-sp-dot.bad { background: var(--color-danger); }
 .crew-sp-dot.wait { background: var(--color-warn); }
 .crew-sp-main {
@@ -203,10 +203,10 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.crew-sp-pill.info { background: var(--color-blueSoft); color: var(--color-blue); }
-.crew-sp-pill.good { background: var(--color-greenSoft); color: var(--color-green); }
-.crew-sp-pill.wait { background: var(--color-warnSoft); color: var(--color-warnText); }
-.crew-sp-pill.bad { background: var(--color-dangerSoft); color: var(--color-danger); }
+.crew-sp-pill.info { background: var(--color-selected); color: var(--color-text); border-color: var(--color-borderStrong); }
+.crew-sp-pill.good { background: var(--color-sunken); color: var(--color-text); border-color: var(--color-border); }
+.crew-sp-pill.wait { background: var(--color-warnSoft); color: var(--color-warnText); border-color: var(--color-warnBorder); }
+.crew-sp-pill.bad { background: var(--color-dangerSoft); color: var(--color-danger); border-color: var(--color-dangerBorder); }
 .crew-sp-chip {
   display: inline-flex;
   padding: 1px 6px;
@@ -364,7 +364,7 @@
   border: 0;
   background: transparent;
   padding: 2px 4px;
-  color: var(--color-blue);
+  color: var(--color-text);
   font: inherit;
   font-size: 11.5px;
   cursor: pointer;
@@ -465,9 +465,9 @@
   color: var(--color-muted);
   user-select: none;
 }
-.session-tech-details > summary:hover { color: var(--color-textSoft); }
-.session-tech-details > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.session-tech-details > summary:hover,
 .crew-sp-details > summary:hover { color: var(--color-textSoft); }
+.session-tech-details > summary:focus-visible,
 .crew-sp-details > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 .crew-session-panel .crew-sp-details > summary {
   font-size: 12.5px;
@@ -504,8 +504,8 @@
 .crew-sp-step > span:last-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .crew-sp-step-glyph { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; }
 .crew-sp-step-dot { display: block; width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
-.crew-sp-step-dot.done { background: var(--color-green); }
-.crew-sp-step-dot.ongoing { background: var(--color-blue); box-shadow: 0 0 0 3px var(--color-blueSoft); }
+.crew-sp-step-dot.done { background: var(--color-textSoft); }
+.crew-sp-step-dot.ongoing { background: var(--color-text); box-shadow: 0 0 0 3px var(--color-selected); }
 .crew-sp-step-dot.idle { background: transparent; border: 1.5px solid var(--color-muted); }
 .crew-sp-step-dot.failed { background: var(--color-danger); }
 .crew-sp-files { display: flex; flex-direction: column; }
@@ -522,8 +522,41 @@
 .crew-sp-file-meta b { font-weight: 550; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .crew-sp-file-meta small { display: block; font-size: 11.5px; color: var(--color-muted); }
 .crew-sp-pill.muted { background: var(--color-chip); color: var(--color-muted); }
+
+/* #4286: Compact parallel overlap & blocker summary strip, 6-state pills & stop scope */
+.crew-sp-parallel-strip {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 8px;
+  padding: 9px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  background: var(--color-sunken); min-width: 0; overflow-wrap: anywhere;
+}
+.crew-sp-parallel-row, .crew-sp-detail-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0;
+}
+.crew-sp-detail-head { justify-content: space-between; }
+.crew-sp-parallel-row b { font-size: 12px; font-weight: 600; color: var(--color-text); }
+.crew-sp-parallel-meta, .crew-sp-stop-scope {
+  color: var(--color-muted); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere;
+}
+.crew-sp-dep-chain {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 6px 8px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); min-width: 0;
+}
+.crew-sp-dep-step { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
+.crew-sp-pstate {
+  display: inline-flex; align-items: center; max-width: 100%; padding: 1px 7px; border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text);
+  font-size: 10.5px; font-weight: 600; line-height: 1.35; white-space: normal; overflow-wrap: anywhere;
+}
+.crew-sp-pstate[data-parallel-state="queued"] { color: var(--color-textSoft); border-color: var(--color-border); }
+.crew-sp-pstate[data-parallel-state="executing"] { background: var(--color-selected); color: var(--color-text); border-color: var(--color-borderStrong); }
+.crew-sp-pstate[data-parallel-state="waiting"] { background: var(--color-warnSoft); color: var(--color-warnText); border-color: var(--color-warnBorder); }
+.crew-sp-pstate[data-parallel-state="failed"] { background: var(--color-dangerSoft); color: var(--color-danger); border-color: var(--color-dangerBorder); }
+.crew-sp-pstate[data-parallel-state="verified"] { background: var(--color-sunken); color: var(--color-text); border-color: var(--color-borderStrong); }
+.crew-sp-pstate[data-parallel-state="unknown"] { color: var(--color-textSoft); border-style: dashed; border-color: var(--color-muted); }
+
 @media (max-width: 560px) {
   .crew-sp-scroll { padding: 8px 8px 12px; }
+  .crew-sp-parallel-strip { padding: 8px; }
   .crew-sp-row { grid-template-columns: auto minmax(0, 1fr); }
   .crew-sp-row .crew-sp-meta {
     grid-column: 2;

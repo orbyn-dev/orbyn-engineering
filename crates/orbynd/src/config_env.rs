@@ -113,6 +113,13 @@ pub(crate) fn crew_merge_config(
     Ok((required, every))
 }
 
+fn is_kernel_selector_keyword(token: &str) -> bool {
+    matches!(
+        token.to_ascii_lowercase().as_str(),
+        "legacy" | "0" | "false" | "off" | "registered" | "1" | "true" | "on" | "*"
+    )
+}
+
 /// Pure Kernel read-selector parser. `legacy`/`0`/`false`/`off` or an empty value keeps every
 /// original path; `registered`/`1`/`true`/`on`/`*` routes every registered pilot read through the
 /// Kernel; a comma-separated list selects exact query keys (whitespace trimmed). Keywords are
@@ -140,12 +147,7 @@ pub(crate) fn parse_kernel_reads(raw: Option<&str>) -> Result<Option<Vec<String>
     if keys.is_empty() {
         return Ok(Some(Vec::new()));
     }
-    if keys.iter().any(|key| {
-        matches!(
-            key.to_ascii_lowercase().as_str(),
-            "legacy" | "0" | "false" | "off" | "registered" | "1" | "true" | "on" | "*"
-        )
-    }) {
+    if keys.iter().any(|key| is_kernel_selector_keyword(key)) {
         return Err(
             "ORBYN_KERNEL_READS must be one keyword (legacy, registered or *) or a comma list of exact query keys; do not mix keywords and keys."
                 .to_owned(),
@@ -168,40 +170,52 @@ pub(crate) fn parse_kernel_context(raw: Option<&str>) -> Option<bool> {
     }
 }
 
-/// Parses `ORBYN_KERNEL_DRIVERS`: unset/empty/`legacy`/`0`/`false`/`off` -> `Legacy`;
-/// `registered`/`1`/`true`/`on`/`*` -> `RegisteredAll`; comma list -> `Only`.
-pub(crate) fn parse_kernel_drivers(raw: Option<&str>) -> KernelDriverSelector {
+fn parse_kernel_family_selector(
+    env_var: &str,
+    raw: Option<&str>,
+) -> Result<KernelDriverSelector, String> {
     let Some(trimmed) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return KernelDriverSelector::Legacy;
+        return Ok(KernelDriverSelector::Legacy);
     };
     let lowered = trimmed.to_ascii_lowercase();
     match lowered.as_str() {
-        "legacy" | "0" | "false" | "off" => return KernelDriverSelector::Legacy,
-        "registered" | "1" | "true" | "on" | "*" => return KernelDriverSelector::RegisteredAll,
+        "legacy" | "0" | "false" | "off" => return Ok(KernelDriverSelector::Legacy),
+        "registered" | "1" | "true" | "on" | "*" => return Ok(KernelDriverSelector::RegisteredAll),
         _ => {}
     }
     let (mut families, mut seen) = (Vec::new(), std::collections::HashSet::new());
     for family in lowered.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-        if family == "*" {
-            return KernelDriverSelector::RegisteredAll;
+        if is_kernel_selector_keyword(family) {
+            return Err(format!(
+                "{env_var} must be one keyword (legacy, registered or *) or a comma list of exact family keys; do not mix keywords and keys."
+            ));
         }
         if seen.insert(family.to_owned()) {
             families.push(family.to_owned());
         }
     }
     if families.is_empty() {
-        return KernelDriverSelector::Legacy;
+        return Ok(KernelDriverSelector::Legacy);
     }
-    KernelDriverSelector::Only(families)
+    Ok(KernelDriverSelector::Only(families))
+}
+
+/// Parses `ORBYN_KERNEL_DRIVERS`: unset/empty/`legacy`/`0`/`false`/`off` -> `Legacy`;
+/// `registered`/`1`/`true`/`on`/`*` -> `RegisteredAll`; comma list -> `Only`.
+/// Keywords are recognized only as the whole value; mixing a keyword with family keys is refused.
+pub(crate) fn parse_kernel_drivers(raw: Option<&str>) -> Result<KernelDriverSelector, String> {
+    parse_kernel_family_selector("ORBYN_KERNEL_DRIVERS", raw)
 }
 
 /// Parses `ORBYN_KERNEL_PROVIDERS` with the same grammar as `ORBYN_KERNEL_DRIVERS`.
-pub(crate) fn parse_kernel_providers(raw: Option<&str>) -> KernelProviderSelector {
-    match parse_kernel_drivers(raw) {
-        KernelDriverSelector::Legacy => KernelProviderSelector::Legacy,
-        KernelDriverSelector::RegisteredAll => KernelProviderSelector::RegisteredAll,
-        KernelDriverSelector::Only(families) => KernelProviderSelector::Only(families),
-    }
+pub(crate) fn parse_kernel_providers(raw: Option<&str>) -> Result<KernelProviderSelector, String> {
+    Ok(
+        match parse_kernel_family_selector("ORBYN_KERNEL_PROVIDERS", raw)? {
+            KernelDriverSelector::Legacy => KernelProviderSelector::Legacy,
+            KernelDriverSelector::RegisteredAll => KernelProviderSelector::RegisteredAll,
+            KernelDriverSelector::Only(families) => KernelProviderSelector::Only(families),
+        },
+    )
 }
 
 /// Applies parsed Kernel selector values to `CoreConfig`; every `ORBYN_KERNEL_*` variable is
@@ -213,12 +227,15 @@ pub(crate) fn apply_kernel_values(
     drivers: Option<&str>,
     providers: Option<&str>,
 ) -> Result<(), String> {
-    if let Some(reads) = parse_kernel_reads(reads)? {
+    let parsed_reads = parse_kernel_reads(reads)?;
+    let parsed_drivers = parse_kernel_drivers(drivers)?;
+    let parsed_providers = parse_kernel_providers(providers)?;
+    if let Some(reads) = parsed_reads {
         config.kernel_reads = reads;
     }
     config.kernel_context = parse_kernel_context(context);
-    config.engines.kernel_drivers = parse_kernel_drivers(drivers);
-    config.engines.kernel_providers = parse_kernel_providers(providers);
+    config.engines.kernel_drivers = parsed_drivers;
+    config.engines.kernel_providers = parsed_providers;
     Ok(())
 }
 
@@ -323,33 +340,62 @@ mod tests {
         let legacy = [None, Some(""), Some(" "), Some("legacy"), Some("LEGACY")];
         let falsy = [Some("0"), Some("false"), Some("off"), Some(" , ")];
         for raw in legacy.into_iter().chain(falsy) {
-            assert_eq!(parse_kernel_drivers(raw), KernelDriverSelector::Legacy);
+            assert_eq!(
+                parse_kernel_drivers(raw).unwrap(),
+                KernelDriverSelector::Legacy
+            );
         }
         let reg = [Some("registered"), Some("REGISTERED"), Some("1")];
-        let on = [Some("true"), Some("on"), Some("*"), Some("claude, *")];
+        let on = [Some("true"), Some("on"), Some("*")];
         for raw in reg.into_iter().chain(on) {
-            let parsed = parse_kernel_drivers(raw);
+            let parsed = parse_kernel_drivers(raw).unwrap();
             assert_eq!(parsed, KernelDriverSelector::RegisteredAll);
         }
-        let only = parse_kernel_drivers(Some(" Claude , CODEX , claude , , "));
+        let only = parse_kernel_drivers(Some(" Claude , CODEX , claude , , ")).unwrap();
         let want = KernelDriverSelector::Only(vec!["claude".into(), "codex".into()]);
         assert_eq!(only, want);
+        for raw in MIXED_FAMILIES {
+            let err = parse_kernel_drivers(Some(raw)).unwrap_err();
+            assert!(
+                err.contains("ORBYN_KERNEL_DRIVERS") && err.contains("do not mix"),
+                "{raw:?}: {err}"
+            );
+        }
     }
+
+    const MIXED_FAMILIES: [&str; 6] = [
+        "claude,*",
+        "claude, *",
+        "legacy,claude",
+        "registered,codex",
+        "codex,off",
+        "legacy,",
+    ];
 
     #[test]
     fn kernel_provider_selector_uses_the_driver_grammar() {
         for raw in [None, Some(""), Some("legacy"), Some("0"), Some("false")] {
-            assert_eq!(parse_kernel_providers(raw), KernelProviderSelector::Legacy);
-        }
-        for raw in ["registered", "1", "true", "ON", "*", "codex,*"] {
             assert_eq!(
-                parse_kernel_providers(Some(raw)),
+                parse_kernel_providers(raw).unwrap(),
+                KernelProviderSelector::Legacy
+            );
+        }
+        for raw in ["registered", "1", "true", "ON", "*"] {
+            assert_eq!(
+                parse_kernel_providers(Some(raw)).unwrap(),
                 KernelProviderSelector::RegisteredAll
             );
         }
-        let only = parse_kernel_providers(Some(" Codex , claude, codex "));
+        let only = parse_kernel_providers(Some(" Codex , claude, codex ")).unwrap();
         let want = KernelProviderSelector::Only(vec!["codex".into(), "claude".into()]);
         assert_eq!(only, want);
+        for raw in MIXED_FAMILIES {
+            let err = parse_kernel_providers(Some(raw)).unwrap_err();
+            assert!(
+                err.contains("ORBYN_KERNEL_PROVIDERS") && err.contains("do not mix"),
+                "{raw:?}: {err}"
+            );
+        }
     }
 
     #[test]
@@ -405,6 +451,14 @@ mod tests {
             config.kernel_reads.is_empty(),
             "a rejected selector must not change the staged config"
         );
+        let err =
+            apply_kernel_values(&mut config, Some("*"), None, Some("claude,*"), None).unwrap_err();
+        assert!(err.contains("ORBYN_KERNEL_DRIVERS"), "{err}");
+        assert!(config.kernel_reads.is_empty());
+        let err = apply_kernel_values(&mut config, Some("*"), None, None, Some("legacy,codex"))
+            .unwrap_err();
+        assert!(err.contains("ORBYN_KERNEL_PROVIDERS"), "{err}");
+        assert!(config.kernel_reads.is_empty());
     }
 }
 #[cfg(test)]

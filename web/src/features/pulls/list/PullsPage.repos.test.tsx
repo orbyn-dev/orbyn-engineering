@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pullsApi } from "../../../api/pulls";
 import type { PullList, PullRequest } from "../../../api/types";
@@ -7,6 +7,7 @@ import { QueueScope } from "../../../lib/useQueueReturn";
 import { forgetKept } from "../../../lib/keptData";
 import { useWorkspace } from "../../../product/state/workspace";
 import { PullsPage } from "./PullsPage";
+import { useProjectRepoPulls } from "./useProjectRepoPulls";
 
 const pr = (number: number, over: Partial<PullRequest> = {}): PullRequest => ({
   number,
@@ -350,5 +351,27 @@ describe("per-repository pull requests (#2735)", () => {
     fireEvent.click(within(plannerLi).getByRole("button", { name: "Close #7" }));
     fireEvent.click(screen.getByRole("button", { name: "Close pull request" }));
     await waitFor(() => expect(action).toHaveBeenCalledWith("eng", 7, "close", "r-planner"));
+  });
+
+  it("resets loadedAt across project changes when the new project fails to load", async () => {
+    vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (projectId) => {
+      if (projectId === "p-ok") return [pr(1)];
+      throw new Error("boom");
+    });
+    const repos: RepoRow[] = [
+      { id: "r1", name: "primary", primary: true } as RepoRow,
+      { id: "r2", name: "secondary", primary: false } as RepoRow,
+    ];
+    const states = ["open"] as const;
+    const hook = renderHook(
+      ({ projectId }: { projectId: string }) =>
+        useProjectRepoPulls({ projectId, repos, selectedRepoId: null, states, query: "" }),
+      { initialProps: { projectId: "p-ok" } },
+    );
+    await waitFor(() => expect(hook.result.current.loadedAt).not.toBeNull());
+
+    hook.rerender({ projectId: "p-fail" });
+    await waitFor(() => expect(hook.result.current.allFailed).toBe(true));
+    expect(hook.result.current.loadedAt).toBeNull();
   });
 });

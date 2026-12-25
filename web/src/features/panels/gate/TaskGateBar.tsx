@@ -26,7 +26,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
 
   if (!gate) return null;
 
-  const openPanel = () => navigate({ name: "gate" });
+  const openPanel = () => navigate({ name: "pulls", tab: "gate" });
   const openReviewerSetup = () =>
     navigate({ name: "crew", tab: "setup", ...(projectId ? { repo: projectId } : {}) });
 
@@ -60,7 +60,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
                 Cancel review
               </Button>
             ) : null}
-            <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+            <Button small tone="quiet" onClick={() => navigate({ name: "pulls", tab: "gate" })}>
               History
             </Button>
             <Button small tone="quiet" onClick={openPanel}>
@@ -90,7 +90,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
                 Commit
               </Button>
             ) : null}
-            <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+            <Button small tone="quiet" onClick={() => navigate({ name: "pulls", tab: "gate" })}>
               History
             </Button>
             <Button small tone="quiet" onClick={openPanel}>
@@ -122,7 +122,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
                 {logOpen ? "Hide log" : "View log"}
               </Button>
             ) : null}
-            <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+            <Button small tone="quiet" onClick={() => navigate({ name: "pulls", tab: "gate" })}>
               History
             </Button>
             <Button small tone="quiet" onClick={openPanel}>
@@ -180,7 +180,7 @@ export function TaskGateBar({ threadId }: { threadId: string }) {
               Commit anyway
             </Button>
           ) : null}
-          <Button small tone="quiet" onClick={() => navigate({ name: "gate" })}>
+          <Button small tone="quiet" onClick={() => navigate({ name: "pulls", tab: "gate" })}>
             History
           </Button>
           <Button small tone="quiet" onClick={openPanel}>

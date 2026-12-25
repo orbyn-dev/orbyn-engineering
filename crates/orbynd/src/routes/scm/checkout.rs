@@ -6,7 +6,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use orbyn_contracts::{
-    OpenTerminal, RenameTerminal, SetCheckoutStage, TerminalScrollback, WriteFile,
+    OpenCheckoutFileOutside, OpenTerminal, RenameTerminal, SetCheckoutStage, TerminalScrollback,
+    WriteFile,
 };
 use orbyn_core::CoreError;
 use orbyn_core::project::explorer::CodeCheckout;
@@ -23,6 +24,10 @@ pub fn routes() -> Router<AppState> {
             get(read)
                 .put(save)
                 .layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)),
+        )
+        .route(
+            "/api/projects/{id}/worktrees/{worktree}/files/open-outside",
+            post(open_outside),
         )
         .route(
             "/api/projects/{id}/worktrees/{worktree}/files/search",
@@ -106,6 +111,20 @@ async fn save(
 ) -> ApiResult<impl IntoResponse> {
     let checkout = params.checkout(&state, &id, &wt).await?;
     Ok(Json(checkout.save(request, LOCAL_USER).await?))
+}
+
+async fn open_outside(
+    State(state): State<AppState>,
+    Path((id, wt)): Root,
+    Query(params): Query<Params>,
+    ApiJson(request): ApiJson<OpenCheckoutFileOutside>,
+) -> ApiResult<StatusCode> {
+    params
+        .checkout(&state, &id, &wt)
+        .await?
+        .open_outside(request, LOCAL_USER)
+        .await?;
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn search(
@@ -224,9 +243,10 @@ async fn attach(
     if !observe {
         checkout.allow_terminal_input()?;
     }
+    let options = (observe, false);
     Ok(upgrade
         .protocols([SOCKET_PROTOCOL])
         .on_upgrade(move |socket| {
-            terminal::serve(state, wt, shell, session, socket, observe, Some(checkout))
+            terminal::serve(state, wt, shell, session, socket, options, Some(checkout))
         }))
 }

@@ -276,3 +276,90 @@ fn startup_recovery_and_checkpoint_listing_use_their_indexes() {
         );
     }
 }
+
+#[test]
+fn mid_file_btree_corruption_with_valid_header_triggers_quarantine_and_recovery() {
+    let dir = TempDir::new();
+    let path = dir.path().join("midfile.sqlite3");
+    create_schema(&path);
+    seed_running_rows(&path);
+    {
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+    }
+    let mut bytes = std::fs::read(&path).unwrap();
+    assert!(bytes.starts_with(b"SQLite format 3\0"));
+    assert!(
+        bytes.len() >= 8192,
+        "expected a multi-page database, got {} bytes",
+        bytes.len()
+    );
+    // Keep the 100-byte SQLite header intact and corrupt B-tree pages past page 1.
+    for byte in &mut bytes[4096..] {
+        *byte = 0xFF;
+    }
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(
+        std::fs::read(&path)
+            .unwrap()
+            .starts_with(b"SQLite format 3\0")
+    );
+
+    let store = Store::open(&path, "recovered").expect("mid-file corruption quarantines and opens");
+    store.quick_health_check().unwrap();
+    let quarantined = store
+        .quarantined_database()
+        .expect("corrupt database name is reported")
+        .to_owned();
+    assert!(
+        dir.path().join(&quarantined).exists(),
+        "quarantined copy stays on disk for manual recovery"
+    );
+}
+
+#[test]
+fn quarantine_moves_orphaned_journal_sidecar_with_corrupt_db() {
+    let dir = TempDir::new();
+    let path = dir.path().join("journaled.sqlite3");
+    let journal = dir.path().join("journaled.sqlite3-journal");
+    std::fs::write(&path, b"not a valid sqlite database").unwrap();
+    std::fs::write(&journal, b"orphaned rollback journal").unwrap();
+
+    let quarantined = crate::db::integrity::quarantine_database(&path, "corrupt").unwrap();
+    let mut quarantined_journal = quarantined.as_os_str().to_owned();
+    quarantined_journal.push("-journal");
+    let quarantined_journal = std::path::PathBuf::from(quarantined_journal);
+    assert!(!path.exists());
+    assert!(
+        !journal.exists(),
+        "orphaned -journal sidecar is moved away from the live path"
+    );
+    assert_eq!(
+        std::fs::read(&quarantined).unwrap(),
+        b"not a valid sqlite database"
+    );
+    assert_eq!(
+        std::fs::read(&quarantined_journal).unwrap(),
+        b"orphaned rollback journal"
+    );
+}
+
+#[test]
+fn quarantine_suffix_collision_increments_to_dash_one() {
+    let dir = TempDir::new();
+    let path = dir.path().join("collide.sqlite3");
+    std::fs::write(&path, b"corrupt-payload").unwrap();
+    let stamp = 1_700_000_000;
+    let existing = dir.path().join(format!("collide.sqlite3.corrupt-{stamp}"));
+    std::fs::write(existing, b"earlier").unwrap();
+
+    let quarantined =
+        crate::db::integrity::quarantine_database_at(&path, "collision", stamp).unwrap();
+    assert_eq!(
+        quarantined.file_name().unwrap(),
+        format!("collide.sqlite3.corrupt-{stamp}-1").as_str()
+    );
+    assert_eq!(std::fs::read(&quarantined).unwrap(), b"corrupt-payload");
+    assert!(!path.exists());
+}

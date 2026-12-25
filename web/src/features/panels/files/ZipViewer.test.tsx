@@ -1,9 +1,11 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { ZipViewer } from "./ZipViewer";
-import { buildZipArchive } from "./zipArchive.test-support";
-import { METHOD_DEFLATED, METHOD_STORED } from "./zipArchive";
+import { ZipViewer } from "../../../product/filePreview/ZipViewer";
+import { buildZipArchive } from "../../../product/filePreview/zipArchive.test-support";
+import { METHOD_DEFLATED, METHOD_STORED } from "../../../product/filePreview/zipArchive";
+import * as zipArchive from "../../../product/filePreview/zipArchive";
+import { Markdown } from "../../content";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -33,7 +35,7 @@ it("lists directories ahead of files and nests them by path", async () => {
       { name: "assets/logo.png", data: Buffer.from([0x89, 0x50, 0x4e, 0x47]) },
     ]),
   );
-  render(<ZipViewer threadId="t" path="bundle.zip" />);
+  render(<ZipViewer threadId="t" path="bundle.zip" renderMarkdown={(md) => <Markdown text={md} />} />);
   await screen.findByRole("button", { name: /src/ });
   expect(shown().map((row) => row.name)).toEqual(["assets", "src", "README.md"]);
 
@@ -57,7 +59,7 @@ it("shows each file's size in a human form", async () => {
       { name: "big.txt", data: Buffer.from("x".repeat(2 * 1024 * 1024)) },
     ]),
   );
-  render(<ZipViewer threadId="t" path="bundle.zip" />);
+  render(<ZipViewer threadId="t" path="bundle.zip" renderMarkdown={(md) => <Markdown text={md} />} />);
   await screen.findByRole("button", { name: /small/ });
   expect(Object.fromEntries(shown().map((row) => [row.name, row.size]))).toEqual({
     "small.txt": "512 B",
@@ -73,7 +75,7 @@ it("opens a text entry in a source view", async () => {
       { name: "notes.txt", data: Buffer.from("first line\nsecond line\n"), method: METHOD_DEFLATED },
     ]),
   );
-  render(<ZipViewer threadId="t" path="bundle.zip" />);
+  render(<ZipViewer threadId="t" path="bundle.zip" renderMarkdown={(md) => <Markdown text={md} />} />);
   await user.click(await screen.findByRole("button", { name: /notes\.txt/ }));
   expect(await screen.findByLabelText("Contents of notes.txt")).toHaveTextContent("first line second line");
 });
@@ -81,7 +83,7 @@ it("opens a text entry in a source view", async () => {
 it("renders a markdown entry with the existing preview", async () => {
   const user = userEvent.setup();
   stubArchive(buildZipArchive([{ name: "docs/readme.md", data: Buffer.from("# Heading\n") }]));
-  render(<ZipViewer threadId="t" path="bundle.zip" />);
+  render(<ZipViewer threadId="t" path="bundle.zip" renderMarkdown={(md) => <Markdown text={md} />} />);
   await user.click(await screen.findByRole("button", { name: /docs/ }));
   await user.click(await screen.findByRole("button", { name: /readme\.md/ }));
   expect(await screen.findByRole("radio", { name: "Preview" })).toBeInTheDocument();
@@ -93,7 +95,7 @@ it("renders a markdown entry with the existing preview", async () => {
 it("offers a binary entry for saving instead of showing it", async () => {
   const user = userEvent.setup();
   stubArchive(buildZipArchive([{ name: "logo.png", data: Buffer.from([0x89, 0x50, 0x00, 0x47]), method: METHOD_STORED }]));
-  render(<ZipViewer threadId="t" path="bundle.zip" />);
+  render(<ZipViewer threadId="t" path="bundle.zip" renderMarkdown={(md) => <Markdown text={md} />} />);
   await user.click(await screen.findByRole("button", { name: /logo\.png/ }));
   expect(await screen.findByRole("button", { name: "Save entry" })).toBeInTheDocument();
   expect(screen.getByText("This entry is not text, so it has no preview here. Save it to read it.")).toBeInTheDocument();
@@ -103,7 +105,7 @@ it("offers a binary entry for saving instead of showing it", async () => {
 it("refuses an encrypted entry and marks it in the list", async () => {
   const user = userEvent.setup();
   stubArchive(buildZipArchive([{ name: "secret.txt", data: Buffer.from("hush"), encrypted: true }]));
-  render(<ZipViewer threadId="t" path="bundle.zip" />);
+  render(<ZipViewer threadId="t" path="bundle.zip" renderMarkdown={(md) => <Markdown text={md} />} />);
   const row = await screen.findByRole("button", { name: /secret\.txt/ });
   expect(row).toHaveTextContent("encrypted");
   await user.click(row);
@@ -114,7 +116,7 @@ it("refuses an encrypted entry and marks it in the list", async () => {
 it("refuses an entry past the read cap instead of reading it", async () => {
   const user = userEvent.setup();
   stubArchive(buildZipArchive([{ name: "huge.txt", data: Buffer.from("x".repeat(2 * 1024 * 1024 + 1)) }]));
-  render(<ZipViewer threadId="t" path="bundle.zip" />);
+  render(<ZipViewer threadId="t" path="bundle.zip" renderMarkdown={(md) => <Markdown text={md} />} />);
   await user.click(await screen.findByRole("button", { name: /huge\.txt/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent("the viewer reads at most 2 MB of an entry");
 });
@@ -145,7 +147,7 @@ it("refuses an archive past the 50 MB cap with the reason", async () => {
 
 it("reports a raw route failure", async () => {
   stubArchive(new Uint8Array(0), 500);
-  render(<ZipViewer threadId="t" path="bundle.zip" />);
+  render(<ZipViewer threadId="t" path="bundle.zip" renderMarkdown={(md) => <Markdown text={md} />} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("The service answered 500");
 });
 
@@ -160,4 +162,32 @@ it("reads the archive through the raw route, which carries the token", async () 
   expect(url.searchParams.get("path")).toBe("a folder/bundle.zip");
   expect(url.searchParams.get("token")).toBe("secret");
   sessionStorage.clear();
+});
+
+it("ignores a slow earlier zip entry read when the user switches to another entry", async () => {
+  const archive = buildZipArchive([
+    { name: "slow.txt", data: Buffer.from("slow content"), method: METHOD_STORED },
+    { name: "fast.txt", data: Buffer.from("fast content"), method: METHOD_STORED },
+  ]);
+  stubArchive(archive);
+  let resolveSlow!: (bytes: Uint8Array<ArrayBuffer>) => void;
+  const realRead = zipArchive.readEntryBytes;
+  vi.spyOn(zipArchive, "readEntryBytes").mockImplementation((bytes, entry) => {
+    if (entry.path === "slow.txt") {
+      return new Promise<Uint8Array<ArrayBuffer>>((resolve) => { resolveSlow = resolve; });
+    }
+    return realRead(bytes, entry);
+  });
+  const user = userEvent.setup();
+  render(<ZipViewer threadId="t" path="bundle.zip" renderMarkdown={(text) => <Markdown text={text} />} />);
+  await user.click(await screen.findByRole("button", { name: /slow\.txt/ }));
+  await user.click(screen.getByRole("button", { name: /fast\.txt/ }));
+  expect(await screen.findByText("fast content")).toBeVisible();
+
+  await act(async () => {
+    resolveSlow(new TextEncoder().encode("slow content"));
+    for (let i = 0; i < 4; i += 1) await Promise.resolve();
+  });
+  expect(screen.getByText("fast content")).toBeVisible();
+  expect(screen.queryByText("slow content")).toBeNull();
 });

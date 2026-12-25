@@ -2,8 +2,16 @@
 //! to the service as commands, the same ones the app's keys run. `Cmd+W`, `Cmd+N` and
 //! the like belong to the page, which has its own rules for them, so no item takes them.
 
+mod code_menu;
+
 use crate::core_process::ShellAction;
 use crate::window_actions::{self, Target, ViewerZoom};
+// `generate_handler!` resolves commands through these generated macros at this module's path.
+#[allow(unused_imports)]
+pub use code_menu::{
+    __cmd__set_code_menu_state, __tauri_command_name_set_code_menu_state, CodeMenuItems,
+    apply_code_menu_state, set_code_menu_state,
+};
 use std::sync::Mutex;
 
 /// The line under the version in the native About panel. The holder matches LICENSE; the text lives here only.
@@ -15,7 +23,7 @@ use tauri::menu::AboutMetadata;
 use tauri::menu::{
     Menu, MenuBuilder, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, SubmenuBuilder,
 };
-use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 const ZOOM_MIN: f64 = 0.5;
 const ZOOM_MAX: f64 = 3.0;
@@ -163,12 +171,8 @@ pub fn run(app: &AppHandle, id: &str) {
         Target::None => return,
     };
     match id {
-        "reload" => {
-            let _ = window.eval("location.reload()");
-        }
-        "force-reload" => {
-            let _ = window.reload();
-        }
+        "reload" => window_actions::quit::request_reload(app, &window, false),
+        "force-reload" => window_actions::quit::request_reload(app, &window, true),
         #[cfg(any(debug_assertions, feature = "devtools"))]
         "devtools" => {
             if window.is_devtools_open() {
@@ -189,15 +193,6 @@ pub fn run(app: &AppHandle, id: &str) {
         }
         _ => {}
     }
-}
-
-fn item<R: Runtime>(
-    app: &AppHandle<R>,
-    id: &str,
-    label: &str,
-    keys: Option<&str>,
-) -> tauri::Result<MenuItem<R>> {
-    MenuItem::with_id(app, id, label, true, keys)
 }
 
 /// One line of a menu, as data: the tests compare what each platform declares, and `realize`
@@ -255,8 +250,22 @@ fn app_entries() -> Vec<Entry> {
 }
 
 fn file_entries(os: Os) -> Vec<Entry> {
-    let mut entries = vec![item_at("new-thread", "New Thread", None)];
+    let reveal_label = if os == Os::Mac {
+        "Reveal in Finder"
+    } else {
+        "Reveal in File Explorer"
+    };
+    let mut entries = vec![
+        item_at("new-thread", "New Thread", None),
+        item_at("ide-open-folder", "Open Folder...", None),
+        Entry::Separator,
+        item_at("ide-save", "Save", None),
+        item_at("ide-save-all", "Save All", None),
+        item_at("ide-close-tab", "Close Tab", None),
+        item_at("ide-reveal", reveal_label, None),
+    ];
     if os == Os::Other {
+        entries.push(Entry::Separator);
         entries.push(item_at("settings", "Settings...", Some("CmdOrCtrl+,")));
         entries.push(item_at("check-updates", "Check for Updates...", None));
     }
@@ -276,6 +285,9 @@ fn edit_entries(os: Os) -> Vec<Entry> {
         item_at("paste-text", "Paste as Text", Some("CmdOrCtrl+Shift+V")),
         Entry::Separator,
         Entry::System("select_all"),
+        Entry::Separator,
+        item_at("ide-find", "Find", None),
+        item_at("ide-replace", "Replace", None),
     ];
     if os == Os::Mac {
         entries.push(Entry::Separator);
@@ -295,6 +307,11 @@ fn view_entries(os: Os, devtools: bool) -> Vec<Entry> {
         item_at("toggle-sidebar", "Toggle Sidebar", None),
         item_at("toggle-focus", "Toggle Focus View", None),
         item_at("palette", "Command Palette", None),
+        Entry::Separator,
+        item_at("ide-toggle-explorer", "Toggle Explorer", None),
+        item_at("ide-toggle-terminal", "Toggle Terminal", None),
+        item_at("ide-toggle-chat", "Toggle Chat", None),
+        item_at("ide-split-editor", "Split Editor", None),
         Entry::Separator,
         item_at("nav-back", "Back", Some("CmdOrCtrl+[")),
         item_at("nav-forward", "Forward", Some("CmdOrCtrl+]")),
@@ -321,6 +338,13 @@ fn view_entries(os: Os, devtools: bool) -> Vec<Entry> {
     entries
 }
 
+fn go_entries() -> Vec<Entry> {
+    vec![
+        item_at("ide-go-to-file", "Go to File...", None),
+        item_at("ide-go-to-line", "Go to Line...", None),
+    ]
+}
+
 fn window_entries() -> Vec<Entry> {
     vec![Entry::System("minimize"), Entry::System("maximize")]
 }
@@ -334,6 +358,7 @@ fn bar(os: Os, devtools: bool) -> Vec<(&'static str, Vec<Entry>)> {
     bar.push(("File", file_entries(os)));
     bar.push(("Edit", edit_entries(os)));
     bar.push(("View", view_entries(os, devtools)));
+    bar.push(("Go", go_entries()));
     bar.push(("Window", window_entries()));
     bar
 }
@@ -348,12 +373,14 @@ fn realize(app: &AppHandle, title: &str, entries: &[Entry]) -> tauri::Result<Sub
         menu = match entry {
             Entry::Separator => menu.separator(),
             Entry::Item { id, label, keys } => {
-                let made = item(app, id, label, *keys)?;
+                let made =
+                    MenuItem::with_id(app, id, label, code_menu::initial_enabled(id), *keys)?;
                 if *id == "quit"
                     && let Some(slot) = app.try_state::<QuitItem>()
                 {
                     *slot.0.lock().expect("quit item") = Some(made.clone());
                 }
+                code_menu::register(app, id, &made);
                 menu.item(&made)
             }
             Entry::Sub(name, inner) => menu.item(&realize(app, name, inner)?),
@@ -506,6 +533,35 @@ mod tests {
                     .any(|line| line == "View > nav-forward | Forward | CmdOrCtrl+]"),
                 "{os:?} should declare Forward in View menu"
             );
+        }
+    }
+
+    #[test]
+    fn code_mode_items_live_in_file_edit_view_and_go_with_platform_reveal_labels() {
+        for os in [Os::Mac, Os::Other] {
+            let entries = lines(os, false);
+            let reveal = if os == Os::Mac {
+                "File > ide-reveal | Reveal in Finder | -"
+            } else {
+                "File > ide-reveal | Reveal in File Explorer | -"
+            };
+            for expected in [
+                "File > ide-open-folder | Open Folder... | -",
+                "File > ide-save | Save | -",
+                "File > ide-save-all | Save All | -",
+                "File > ide-close-tab | Close Tab | -",
+                reveal,
+                "Edit > ide-find | Find | -",
+                "Edit > ide-replace | Replace | -",
+                "View > ide-toggle-explorer | Toggle Explorer | -",
+                "View > ide-toggle-terminal | Toggle Terminal | -",
+                "View > ide-toggle-chat | Toggle Chat | -",
+                "View > ide-split-editor | Split Editor | -",
+                "Go > ide-go-to-file | Go to File... | -",
+                "Go > ide-go-to-line | Go to Line... | -",
+            ] {
+                assert!(entries.iter().any(|l| l == expected), "{os:?}: {expected}");
+            }
         }
     }
 }

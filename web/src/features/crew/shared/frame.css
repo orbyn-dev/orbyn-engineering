@@ -83,11 +83,6 @@
   padding: 0 6px;
   color: var(--color-textSoft);
 }
-@media (prefers-reduced-motion: reduce) {
-  .cx-spin {
-    animation: none;
-  }
-}
 .cx-stage:has(> .cx-frame.cx-live:not(.cx-panel)) {
   align-items: stretch;
   padding-bottom: 0;

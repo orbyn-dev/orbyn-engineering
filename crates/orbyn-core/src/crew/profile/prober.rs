@@ -282,19 +282,20 @@ impl SetupProber {
             state: ProjectCrewProfileState::Proposed,
             stale_reasons: Vec::new(),
             default_thread_mode: None,
+            chief_comms_mode: None,
             work_mode: CrewWorkMode::Isolated,
             roster,
             max_parallel_bots: defaults.max_parallel_bots.max(1),
             turn_budget: defaults.turn_budget.max(1),
             chief_wake_ceiling: Some(DEFAULT_CHIEF_WAKE_CEILING),
-            // New profiles pin continuous version 1; re-probe keeps the current effective
-            // policy in store::probe_and_propose, so legacy/explicit-finite stay finite.
+            // Execution is always continuous version 1.
             execution_policy: Some(CrewExecutionPolicy::continuous()),
             cleanup_worktrees: defaults.cleanup_worktrees,
             max_depth: CREW_MAX_DEPTH,
             checks: detected_checks.clone(),
             detected_stack: detected_stack.clone(),
             updated_at: rfc3339(unix_now()),
+            bot_sunglasses: defaults.bot_sunglasses.clone(),
         };
 
         SetupProbeProposal {

@@ -11,7 +11,7 @@ import { setEngineHostApi } from "../../enginehost";
 
 const minutes = (count: number) => new Date(Date.now() - count * 60_000).toISOString();
 const openDiagnostics = async (user = userEvent.setup()) => {
-  await user.click(screen.getByRole("button", { name: "Diagnostics & processes" }));
+  await user.click(screen.getByRole("button", { name: "Service & diagnostics" }));
 };
 let mock: MockApi;
 

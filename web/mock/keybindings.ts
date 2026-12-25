@@ -44,6 +44,8 @@ const frameBuiltIns = (): KeybindingViewRule[] => [
 function defaultView(): KeybindingsView {
   const rules = [
     ...frameBuiltIns(),
+    builtIn("mod+shift+d", "diff.toggle", "!terminalFocus && !dialogOpen"),
+    builtIn("mod+d", "composer.dictate", "!terminalFocus"),
     builtIn("mod+n", "thread.new"),
     builtIn("mod+shift+b", "threadPanel.toggle", "!terminalFocus"),
     builtIn("mod+enter", "approval.allow"),

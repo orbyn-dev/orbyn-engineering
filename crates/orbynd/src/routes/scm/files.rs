@@ -20,7 +20,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/threads/{id}/files/search", get(search_files))
         .route(
             "/api/threads/{id}/files/content",
-            get(read_file).put(write_file),
+            get(read_file)
+                .put(write_file)
+                .layer(axum::extract::DefaultBodyLimit::max(40 * 1024 * 1024)),
         )
         .route("/api/threads/{id}/files/mutate", post(mutate_file))
         .route("/api/threads/{id}/files/metadata", get(file_metadata))

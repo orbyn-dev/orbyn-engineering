@@ -10,10 +10,10 @@ export function FoldersNotice() {
   const swipe = useToastSwipe(() => close(false));
   if (!shown) return null;
   return (
-    <div {...swipe} className="toast folders-notice" role="group" aria-label="Threads grouped by project">
+    <div {...swipe} className="toast folders-notice" role="group" aria-label="Chats grouped by project">
       <div className="folders-notice-body">
-        <strong>Threads are now grouped by project.</strong>
-        <p>Change this any time in Settings › Threads.</p>
+        <strong>Chats are now grouped by project.</strong>
+        <p>Change this any time in the sidebar Display &amp; sort menu.</p>
         <div className="star-prompt-actions">
           <NativeButton size="sm" variant="ghost" onClick={() => close(true)}>
             Turn off

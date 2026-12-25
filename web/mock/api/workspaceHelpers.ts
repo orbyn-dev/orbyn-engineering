@@ -27,6 +27,18 @@ export function setup(ctx: MockContext): MockResponse {
 
 export const activeRuns = (ctx: MockContext) => ctx.threads.filter((t) => t.active_run).length;
 
+/** Returns the checkout's branch list, honoring a thread's worktree branch and base when attached. */
+export function threadBranches(ctx: MockContext, threadId: string) {
+  const wt = ctx.threads.find((t) => t.id === threadId)?.worktree;
+  if (wt?.branch && wt.branch !== wt.base) {
+    return [
+      { name: wt.branch, current: true, remote: false },
+      { name: wt.base || "main", current: false, remote: false },
+    ];
+  }
+  return [{ name: wt?.branch || "main", current: true, remote: false }];
+}
+
   /** The server sends the reason; the client only shows it. */
 export const updatesBody = (ctx: MockContext): UpdateStatus => {
     const runs = activeRuns(ctx);
@@ -149,13 +161,18 @@ export function scopedPreferences(ctx: MockContext, scope: ProjectScopesQuery, k
     const ids = selected.kind === "project_group" ? selected.project_ids : selected.kind === "checkout" ? [selected.project_id] : [];
     return { catalog, rows: keys.filter((key) => Object.hasOwn(ctx.preferenceDefaults, key)).map((key) => {
       const fallback = ctx.preferenceDefaults[key] ?? null;
-      const environment = { key, value: ctx.preferenceValues[key] ?? fallback, default: fallback,
-        source: Object.hasOwn(ctx.preferenceValues, key) ? "global" : "default", project_scoped: projectPreferenceKeys.has(key) };
-      const members = ids.map((id) => ({ project_id: id, name: ctx.projects.find((project) => project.id === id)?.name ?? id,
-        view: { ...environment, value: ctx.preferenceOverrides[id]?.[key] ?? environment.value,
-          source: Object.hasOwn(ctx.preferenceOverrides[id] ?? {}, key) ? "project" : environment.source } }));
-      const value = members[0]?.view.value ?? environment.value;
-      return { key, value, mixed: members.some((member) => JSON.stringify(member.view.value) !== JSON.stringify(value)),
+      const envSet = Object.hasOwn(ctx.preferenceValues, key);
+      const environment = { key, value: envSet ? (ctx.preferenceValues[key] ?? null) : fallback, default: fallback,
+        source: envSet ? "global" : "default", project_scoped: projectPreferenceKeys.has(key) };
+      const members = ids.map((id) => {
+        const overrideSet = Object.hasOwn(ctx.preferenceOverrides[id] ?? {}, key);
+        return { project_id: id, name: ctx.projects.find((project) => project.id === id)?.name ?? id,
+          view: { ...environment, value: overrideSet ? (ctx.preferenceOverrides[id]?.[key] ?? null) : environment.value,
+            source: overrideSet ? "project" : environment.source } };
+      });
+      const rawValue = members.length > 0 ? members[0]!.view.value : environment.value;
+      const mixed = members.some((member) => JSON.stringify(member.view.value) !== JSON.stringify(rawValue));
+      return { key, value: mixed ? null : rawValue, mixed,
         default: fallback, project_scoped: projectPreferenceKeys.has(key), revision: JSON.stringify([environment, members]), environment, members,
         overrides: ctx.projects.filter((project) => Object.hasOwn(ctx.preferenceOverrides[project.id] ?? {}, key)).map((project) => ({
           project_id: project.id, name: project.name, value: ctx.preferenceOverrides[project.id]?.[key] ?? null,
@@ -178,8 +195,12 @@ export function refusedForProject(ctx: MockContext, keys: string[]): string | nu
 export function writePreferences(ctx: MockContext, projectId: string | null, values: Record<string, JsonValue>) {
     const target = projectId === null ? ctx.preferenceValues : (ctx.preferenceOverrides[projectId] ??= {});
     for (const [key, value] of Object.entries(values)) {
+      if (value === null) {
+        delete target[key];
+        continue;
+      }
       const kept = target[key];
-      target[key] = value !== null && typeof value === "object" && !Array.isArray(value) && kept !== null && typeof kept === "object" && !Array.isArray(kept)
+      target[key] = typeof value === "object" && !Array.isArray(value) && kept !== null && typeof kept === "object" && !Array.isArray(kept)
         ? { ...kept, ...value } : value;
     }
   }

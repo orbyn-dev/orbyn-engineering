@@ -7,7 +7,8 @@ import {
   chiefUnavailable as unavailable,
   postThreadChannel,
   readDraftCrewState,
-  resolveConfiguredFaceStyle,
+  resolveConfiguredBotAvatar,
+  useBotStateReaction,
   useCrewFlag,
   useCrewProfiles,
   type CrewThreadMode,
@@ -104,7 +105,9 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
     return "blocked";
   };
 
-  const chiefFaceStyle = resolveConfiguredFaceStyle(global, profile, "chief_of_staff");
+  const chiefAvatar = resolveConfiguredBotAvatar(global, profile, "chief_of_staff");
+  const chiefState = busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle";
+  const chiefReaction = useBotStateReaction(`draft:${projectId ?? "none"}`, chiefState);
 
   return {
     crewEnabled, chief, status, mode, loading,
@@ -112,7 +115,17 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
     modeToggle: crewEnabled ? (
       <>
         <span title="Chief of Staff" className="composer-chief">
-          <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={28} label="Chief of Staff" state={busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle"} />
+          <BotFace
+            role="chief_of_staff"
+            faceStyle={chiefAvatar.faceStyle}
+            shape={chiefAvatar.silhouetteShape}
+            color={chiefAvatar.colorHex}
+            phaseSeed={projectId ?? "draft-chief"}
+            size={28}
+            label="Chief of Staff"
+            state={chiefState}
+            reaction={chiefReaction}
+          />
         </span>
         {!loading && !current?.error ? (
           <ThreadModeToggle
@@ -138,7 +151,6 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
       </div>
     ) : null,
     isBlockedFor: (_text: string) => !!reason,
-    preLaunchBlockReason: (_text: string, _attachments: boolean) => reason,
     preflightCheck,
     rememberForThread: (threadId: string) => {
       if (crewEnabled) rememberInitialThreadMode(threadId, mode);

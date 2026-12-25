@@ -18,6 +18,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/settings/engine-tiers/save"),
     ("POST", "/api/crew/capacity/settings"),
     ("POST", "/api/crew/capacity/tasks/{id}"),
+    ("POST", "/api/crew/projects/{id}/window-capacity/pause"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes"),
     ("POST", "/api/crew/flow/tasks/{id}/lanes/cancel"),
     ("POST", "/api/crew/oracle/settings"),
@@ -221,6 +222,19 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/bind"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/import"),
     ("POST", "/api/crew/projects/{id}/reality/{run_id}/cancel"),
+    ("POST", "/api/crew/projects/{id}/rule-proposals"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable",
+    ),
     ("POST", "/api/crew/projects/{id}/workspaces/grants"),
     (
         "DELETE",
@@ -243,6 +257,19 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
         "/api/crew/projects/{id}/workspaces/{workspace_id}",
     ),
     ("DELETE", "/api/crew/projects/{id}/workflows/{workflow_id}"),
+    ("POST", "/api/crew/projects/{id}/workflow-changes/preview"),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/apply",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/reject",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/undo",
+    ),
     ("PUT", "/api/crew/projects/{id}/profile"),
     ("DELETE", "/api/crew/projects/{id}/profile"),
     (
@@ -272,6 +299,7 @@ pub const STATE_CHANGING: &[(&str, &str)] = &[
     ("POST", "/api/crew/threads/{id}/goal"),
     ("POST", "/api/crew/threads/{id}/goal/start"),
     ("POST", "/api/crew/threads/{id}/stop-all"),
+    ("PUT", "/api/crew/threads/{id}/comms-mode"),
 ];
 
 /// Reads confer no action authority. The notice projection may record observed
@@ -286,6 +314,8 @@ pub const READS: &[(&str, &str)] = &[
     ("GET", "/api/crew/capacity"),
     ("GET", "/api/crew/capacity/coverage"),
     ("GET", "/api/crew/capacity/coverage/area"),
+    ("GET", "/api/crew/projects/{id}/window-capacity"),
+    ("GET", "/api/crew/platform-qualification"),
     ("GET", "/api/crew/preview"),
     ("GET", "/api/crew/autopilot"),
     ("GET", "/api/crew/autopilot/guards"),
@@ -375,6 +405,7 @@ pub const READS: &[(&str, &str)] = &[
     ),
     ("GET", "/api/crew/projects/{id}/decisions"),
     ("GET", "/api/crew/projects/{id}/maintenance"),
+    ("GET", "/api/crew/projects/{id}/outcome-digest"),
     ("GET", "/api/crew/projects/{id}/profile"),
     (
         "GET",
@@ -382,8 +413,12 @@ pub const READS: &[(&str, &str)] = &[
     ),
     ("GET", "/api/crew/projects/{id}/reality"),
     ("GET", "/api/crew/projects/{id}/reality/{run_id}"),
+    ("GET", "/api/crew/projects/{id}/rule-proposals"),
     ("GET", "/api/crew/projects/{id}/workspaces"),
     ("GET", "/api/crew/projects/{id}/workflows"),
+    ("GET", "/api/crew/projects/{id}/workflow-changes/snapshot"),
+    ("POST", "/api/crew/projects/{id}/workflows/dry-run"),
+    ("GET", "/api/crew/threads/bots-summary"),
     ("GET", "/api/crew/threads/{id}/bots"),
     ("GET", "/api/crew/threads/{id}/bots/{bot_id}/attachments"),
     ("GET", "/api/crew/threads/{id}/bots/{bot_id}/messages"),
@@ -494,6 +529,7 @@ mod tests {
         for path in [
             "/api/crew/capacity/settings",
             "/api/crew/capacity/tasks/t-1",
+            "/api/crew/projects/p-1/window-capacity/pause",
         ] {
             assert!(changes_crew_state(path), "{path}");
             assert!(
@@ -505,6 +541,8 @@ mod tests {
             "/api/crew/capacity",
             "/api/crew/capacity/coverage",
             "/api/crew/capacity/coverage/area",
+            "/api/crew/projects/p-1/window-capacity",
+            "/api/crew/platform-qualification",
         ] {
             assert!(!changes_crew_state(path), "{path}");
         }

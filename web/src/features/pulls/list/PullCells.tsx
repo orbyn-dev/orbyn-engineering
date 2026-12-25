@@ -213,9 +213,9 @@ export function YourReviewCell({ entry, details, env }: { entry: PullListEntry; 
   const mine = details ? yourReview(details, env.viewers) : undefined;
   const value =
     mine === undefined ? undefined : mine === null ? null : (
-      <span className="pull-mine" data-tone={mine.tone}>
+      <span className="pull-mine" data-tone={mine.tone} title={mine.label}>
         {mine.tone === "approved" ? <SquareCheck size={14} aria-hidden /> : null}
-        {mine.label}
+        <span className="pull-mine-label">{mine.label}</span>
       </span>
     );
   return <Slot field="review" width={84} env={env} pull={entry.pull} value={value} className="pull-yours-cell" />;

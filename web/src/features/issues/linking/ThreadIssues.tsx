@@ -8,11 +8,11 @@ import { useUi } from "../../../product/state/ui";
 import { DRow } from "../../../product/ui/DetailRows";
 import { LinkSuggestionChips } from "../../../product/ui/LinkSuggestionChips";
 import { useTrackers, issuesApi } from "../api";
-import type { IssueRef, IssueTarget, TrackerRow } from "../contract";
+import { TRACKER_NAMES, type IssueRef, type IssueTarget, type TrackerRow } from "../contract";
 import { IssueGlyph } from "../list/IssueGlyph";
 import { LinkIssueDialog } from "./LinkIssueDialog";
 import { useThreadIssues } from "../model/links";
-import { reasonOf, refKey, stateWord, trackerName } from "../model/model";
+import { reasonOf, refKey, stateWord } from "../model/model";
 import { useThreadIssueWatches } from "../model/watches";
 import "../issues.css";
 
@@ -97,7 +97,7 @@ function IssueLine({
           title={issue.title}
           onClick={onOpen}
         >
-          <span className="t2 iss-dkey">{trackerName(issue.tracker)} · {issue.display_key}</span>
+          <span className="t2 iss-dkey">{TRACKER_NAMES[issue.tracker]} · {issue.display_key}</span>
           <span className="pillx iss-dstate"><IssueGlyph state={issue.state} size={12} />{stateWord(issue.state)}</span>
         </button>
         <span className="iss-dacts">
@@ -124,7 +124,7 @@ function IssueLine({
           </button>
         </span>
       </div>
-      <div className="iss-dtitle" title={issue.title} onClick={onOpen}>{issue.title}</div>
+      <button type="button" className="iss-dtitle" title={issue.title} onClick={onOpen}>{issue.title}</button>
     </div>
   );
 }
@@ -135,7 +135,7 @@ function IssueLine({
  * Pressing a line opens the issue beside the thread. Unlinked issue URLs observed during a run appear as suggestion chips.
  */
 export function IssuesRow({ thread, onOpened }: { thread: Thread; onOpened?(): void }) {
-  const { issues, reload } = useThreadIssues(thread.id);
+  const { issues, reload, unlinked } = useThreadIssues(thread.id);
   const { isWatching, setWatching, reload: reloadWatches } = useThreadIssueWatches(thread.id);
   const { suggestions, reload: reloadSuggestions, dismiss } = useThreadLinkSuggestions(thread.id);
   const { rows } = useTrackers();
@@ -191,7 +191,7 @@ export function IssuesRow({ thread, onOpened }: { thread: Thread; onOpened?(): v
                 issue={issue}
                 watching={isWatching(issue)}
                 onToggleWatch={() => setWatching(issue, !isWatching(issue))}
-                onUnlinked={async () => { await Promise.all([reload(), reloadWatches()]); }}
+                onUnlinked={async () => { unlinked(issue); await reloadWatches(); }}
                 onOpen={() => { openFileTab({ kind: "issue", tracker: issue.tracker, scope: issue.scope, key: issue.key }); onOpened?.(); }}
               />
             ))}

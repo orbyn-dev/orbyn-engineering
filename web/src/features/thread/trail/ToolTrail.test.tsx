@@ -4,12 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TimelineRow } from "../timeline/items";
 import { TimelineThread } from "../timeline/timelineThread";
 import { rangesIn } from "../view/ThreadFind";
-import type { ToolItem } from "../../../product/timeline/types";
+import type { ThreadItem, ToolItem } from "../../../product/timeline/types";
 import { entryText } from "../view/threadSearch";
 import { callFindText } from "../tools/toolCalls";
 import { forgetOpenState, OpenStateScope } from "../../../ui/openState";
 import { arrangeTimeline, groupWork } from "../../../product/timeline/timeline";
-import { useUi } from "../../../product/state/ui";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { emptyLog } from "../../../product/timeline/projection";
 
@@ -101,7 +100,7 @@ describe("the trail of tool calls", () => {
   });
 
   it("calls a resultless call outcome unknown when its run was interrupted", () => {
-    interrupt();
+    cancelRun();
     render(<Trail items={[make("Bash", { command: "npm run build" }, { result: null, done: false, endedAt: undefined })]} />);
     const row = rows()[0]!;
     expect(row.querySelector(".tic .lucide-minus")).not.toBeNull();
@@ -116,7 +115,7 @@ describe("the trail of tool calls", () => {
   });
 
   it("keeps the bare outcome word for an answered older-log call in a cancelled run", () => {
-    interrupt();
+    cancelRun();
     render(<Trail items={[make("Bash", { command: "npm run build" }, { exitCode: null, result: "built" })]} />);
     expect(rows()[0]).toHaveAccessibleName("npm run build Outcome unknown");
     expect(rows()[0]!.querySelector(".du")).toHaveTextContent(/^Outcome unknown$/);
@@ -133,7 +132,6 @@ describe("the trail of tool calls", () => {
   const ok = (command: string) => make("Bash", { command }, { exitCode: 0 });
   const failed = (command: string) => make("Bash", { command }, { exitCode: 1, result: "1 failed" });
   const noResult = (name: string, args: unknown) => make(name, args, { result: null, done: false, endedAt: undefined });
-  const interrupt = cancelRun;
 
   it("tc-failed-collapsed: counts a collapsed group's failed calls apart and keeps its count, without naming the call or its exit code", () => {
     render(<Trail items={[ok("ls"), failed("npm test")]} />);
@@ -182,7 +180,7 @@ describe("the trail of tool calls", () => {
   });
 
   it("calls a resultless command outcome unknown when its run was interrupted, not no result reported", () => {
-    interrupt();
+    cancelRun();
     render(<Trail items={[ok("ls"), noResult("Bash", { command: "npm run build" })]} />);
     expect(rows()[0]!.querySelector(".tla")).toHaveTextContent("Ran 2 commands · 1 outcome unknown");
     expect(rows()[0]).not.toHaveTextContent("no result reported");
@@ -346,12 +344,12 @@ describe("the trail of tool calls", () => {
     expect(rows()[0]).toHaveTextContent("Edited 1 file");
   });
 
-  it("reads a block of a read: numbered lines and Open file", async () => {
+  it("reads a block of a read: numbered lines and Open in Code", async () => {
     render(<Trail items={[make("Read", { file_path: "/p/a.ts", offset: 12, limit: 2 }, { result: "    12→const a = 1\n    13→const b = 2" })]} />);
     expect(rows()[0]).toHaveTextContent("· lines 12–13");
     await userEvent.click(rows()[0]!);
     expect(screen.getByText("const a = 1")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open file" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open in Code" })).toBeInTheDocument();
   });
 
   it("shows a new file's first lines with its total", async () => {
@@ -439,10 +437,6 @@ describe("the trail of tool calls", () => {
   });
 
   it("opens a fetched page in the Browser only for an http or https address", async () => {
-    const showInBrowser = vi.fn();
-    const state = useUi.getState();
-    vi.spyOn(useUi, "getState").mockReturnValue({ ...state, showInBrowser });
-    vi.spyOn(useUi, "getState");
     for (const [url, shown] of [["https://example.com/a", true], ["file:///etc/passwd", false], ["javascript:alert(1)", false], ["chrome://settings", false]] as const) {
       forgetOpenState();
       const view = render(<Trail items={[make("WebFetch", { url }, { result: "text" })]} />);
@@ -585,12 +579,12 @@ describe("Expand all and Collapse all", () => {
     make("Grep", { pattern: "q" }, { outcome: "success" }),
     make("Edit", { file_path: "/p/a.ts", old_string: "a", new_string: "b" }, { outcome: "success" }),
   ];
-  const turn = (items: ToolItem[], said: readonly [string, string] = ["go", "done"]) => [
+  const turn = (items: ThreadItem[], said: readonly [string, string] = ["go", "done"]): ThreadItem[] => [
     { kind: "message" as const, key: "u", seq: 0, runId: "r", ts: "", role: "user", text: said[0], done: true },
     ...items,
     { kind: "message" as const, key: "a", seq: 99, runId: "r", ts: "", role: "assistant", text: said[1], done: true },
   ];
-  const renderTurn = (items: ToolItem[], live = false, said?: readonly [string, string]) =>
+  const renderTurn = (items: ThreadItem[], live = false, said?: readonly [string, string]) =>
     render(
       <TimelineThread value="t1">
         <OpenStateScope value="t1">
@@ -615,7 +609,7 @@ describe("Expand all and Collapse all", () => {
     const reasoning = { kind: "reasoning" as const, key: "think", seq: 3, runId: "r", ts: "", text: "hm", done: true };
     const a = make("Read", { file_path: "/p/a.ts" }, { outcome: "success" });
     const b = make("Read", { file_path: "/p/b.ts" }, { outcome: "success" });
-    renderTurn([a, reasoning, b, make("Bash", { command: "x" }, { exitCode: 0 }), make("Grep", { pattern: "q" }, { outcome: "success" })] as never);
+    renderTurn([a, reasoning, b, make("Bash", { command: "x" }, { exitCode: 0 }), make("Grep", { pattern: "q" }, { outcome: "success" })]);
     await userEvent.click(document.querySelector<HTMLElement>("button.work-summary")!);
     expect(screen.getByText("4 tool calls · 4 succeeded")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Expand all" }));

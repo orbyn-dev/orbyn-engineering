@@ -5,6 +5,8 @@ import { nameOf, type CodeSession } from "../session/codeSession";
 import { format, offerToChat } from "./chatDrop";
 import type { FileHandoff } from "./useFileHandoff";
 
+export const SPRING_LOAD_MS = 550;
+
 export type Move = { path: string; directory: boolean; destination: string };
 type Source = Omit<Move, "destination"> & {
   session: CodeSession; version: number; token: string; element: HTMLElement;
@@ -14,14 +16,37 @@ type Source = Omit<Move, "destination"> & {
 export function useExplorerDrag(session: CodeSession, disabled: boolean, move: (request: Move) => void, files?: FileHandoff) {
   const cancel = useRef<(() => void) | undefined>(undefined);
   const source = useRef<Source | null>(null);
-  const [hover, setHover] = useState<string>();
-  const version = useStore(session.store, state => state.version);
+  const hoverRef = useRef<string | undefined>(undefined);
+  const springTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const springPath = useRef<string | undefined>(undefined);
+  const [hover, setHoverState] = useState<string>();
+  const version = useStore(session.store, (state) => state.version);
+
+  function clearSpring() {
+    if (springTimer.current !== undefined) {
+      clearTimeout(springTimer.current);
+      springTimer.current = undefined;
+    }
+    springPath.current = undefined;
+  }
+
+  function setHover(next: string | undefined) {
+    hoverRef.current = next;
+    setHoverState(next);
+  }
+
   function clear() {
+    clearSpring();
     cancel.current?.();
     source.current = null;
     setHover(undefined);
   }
-  useEffect(() => () => { cancel.current?.(); source.current = null; }, [session, version, disabled, files?.target]);
+
+  useEffect(() => () => {
+    clearSpring();
+    cancel.current?.();
+    source.current = null;
+  }, [session, version, disabled, files?.target]);
 
   function target(event: DragEvent, folder: string): Move | undefined {
     const item = source.current;
@@ -31,6 +56,26 @@ export function useExplorerDrag(session: CodeSession, disabled: boolean, move: (
     const destination = folder ? folder + "/" + nameOf(path) : nameOf(path);
     if (destination === path || folder === path || folder.startsWith(path + "/")) return;
     return { path, directory, destination };
+  }
+
+  function scheduleSpringLoad(folder: string) {
+    if (!folder) {
+      clearSpring();
+      return;
+    }
+    if (springPath.current === folder) return;
+    clearSpring();
+    if (session.store.getState().expanded.includes(folder)) return;
+    springPath.current = folder;
+    springTimer.current = setTimeout(() => {
+      springTimer.current = undefined;
+      if (source.current && hoverRef.current === folder) {
+        session.store.setState((state) =>
+          state.expanded.includes(folder) ? state : { expanded: [...state.expanded, folder] },
+        );
+      }
+      springPath.current = undefined;
+    }, SPRING_LOAD_MS);
   }
 
   return {
@@ -59,8 +104,15 @@ export function useExplorerDrag(session: CodeSession, disabled: boolean, move: (
           event.preventDefault();
           event.dataTransfer.dropEffect = "move";
           setHover(path);
+          scheduleSpringLoad(path);
         },
-        onDragLeave() { if (hover === path) setHover(undefined); },
+        onDragLeave(event: DragEvent) {
+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+          if (hoverRef.current === path) {
+            clearSpring();
+            setHover(undefined);
+          }
+        },
         onDrop(event: DragEvent) {
           event.preventDefault();
           event.stopPropagation();

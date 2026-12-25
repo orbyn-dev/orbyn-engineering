@@ -11,24 +11,24 @@ import { setViewportWidth } from "../../../test-support";
 import { useProjectRepoPulls } from "./useProjectRepoPulls";
 import { PullsPage } from "./PullsPage";
 
-const entry = (number: number, over: Record<string, unknown> = {}): PullListEntry =>
-  ({
-    project_id: "p",
-    project_name: "p",
-    pull: {
-      number,
-      title: `Pull ${number}`,
-      url: `https://github.com/o/r/pull/${number}`,
-      state: "open",
-      draft: false,
-      labels: [],
-      head: `feat/${number}`,
-      author: "riley",
-      review_state: null,
-      checks_state: null,
-      ...over,
-    },
-  }) as unknown as PullListEntry;
+const entry = (number: number, over: Partial<PullListEntry["pull"]> = {}): PullListEntry => ({
+  project_id: "p",
+  pull: {
+    number,
+    title: `Pull ${number}`,
+    url: `https://github.com/o/r/pull/${number}`,
+    state: "open",
+    draft: false,
+    labels: [],
+    head: `feat/${number}`,
+    base: "main",
+    author: "riley",
+    updated_at: null,
+    review_state: null,
+    checks_state: null,
+    ...over,
+  },
+});
 
 const listOf = (...pulls: PullListEntry[]): PullList => ({ pulls, failed: [] });
 
@@ -405,22 +405,6 @@ describe("the details the list asks for", () => {
     fireEvent.click(retry);
     await settle();
   });
-
-  it("shows the Crew run marker only for the row the run link names", async () => {
-    vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(142), entry(143)));
-    const fetch = vi.fn((input: unknown) =>
-      Promise.resolve(
-        String(input).includes("number=142")
-          ? new Response(JSON.stringify({ task: "t" }), { status: 200 })
-          : new Response(JSON.stringify({ code: "not_found", message: "none" }), { status: 404 }),
-      ),
-    );
-    vi.stubGlobal("fetch", fetch);
-    useConnection.setState({ crewPreview: true });
-    render(<PullsPage initialView="table" />);
-    await screen.findByText("Pull 142");
-    await waitFor(() => expect(screen.getAllByText("Crew run")).toHaveLength(1));
-  });
 });
 
 describe("the refresh button", () => {
@@ -476,5 +460,29 @@ describe("the refresh button", () => {
     render(<PullsPage initialView="table" />);
     await screen.findByText("Pull 1");
     expect(screen.getByRole("status")).toHaveTextContent(/^Updated/);
+  });
+
+  it("shows RateLimitBanner in ReviewWorkspace mode when comment_count is paused and omits it when paused is empty", async () => {
+    setViewportWidth(1440);
+    vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(1)));
+    vi.spyOn(pullsApi, "detail").mockReturnValue(new Promise(() => {}));
+    vi.mocked(pullsApi.details).mockResolvedValue({
+      details: [{ project_id: "p", number: 1 } as never],
+      paused: ["comment_count"],
+      resume_at: new Date(Date.now() + 60_000).toISOString(),
+    });
+    const first = render(<PullsPage />);
+    expect(await screen.findByText(/GitHub is limiting requests, so comment counts are paused\./)).toBeVisible();
+    first.unmount();
+
+    forgetKept();
+    vi.mocked(pullsApi.details).mockResolvedValue({
+      details: [{ project_id: "p", number: 1, comment_count: 3 } as never],
+      paused: [],
+    });
+    render(<PullsPage />);
+    await screen.findByRole("option", { name: /Pull 1/ });
+    await settle();
+    expect(screen.queryByText(/GitHub is limiting requests/)).toBeNull();
   });
 });

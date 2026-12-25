@@ -1,10 +1,30 @@
 import type { RefObject } from "react";
 import { SkillDraftAction } from "./SkillDraftAction";
-import { routeHref } from "../../product/state/route";
+import { navigate, routeHref } from "../../product/state/route";
 import { NarrowBack } from "../../product/ui/states";
 import { StatusPill } from "../../ui/native";
 import { AVAILABLE, EvidenceIds, lessonsWord, moment } from "../crew";
 import type { AddedSkill } from "./crewSkills";
+
+export function SkillsCrumbs({ current, projectId }: { current: string; projectId?: string }) {
+  const backHref = routeHref({ name: "skills", projectId });
+  return (
+    <nav className="skills-crumbs" aria-label="Breadcrumb">
+      <a
+        href={backHref}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          navigate({ name: "skills", projectId });
+        }}
+      >
+        Skills
+      </a>
+      <span aria-hidden>/</span>
+      <span aria-current="page">{current}</span>
+    </nav>
+  );
+}
 
 /**
  * One skill approved from Crew proposals, on its own page (KC9): what it does, where it came from
@@ -24,13 +44,16 @@ export function PersonalSkillView({
 
   return (
     <section className="skills-page" aria-label="Skill">
-      <header className="skills-heading">
-        <NarrowBack to={{ name: "skills", projectId }} />
-        <h1 ref={heading} tabIndex={-1} data-page-title>
-          {skill.name}
-        </h1>
-        <span className="skills-subtitle">{`Personal · Added from ${lessonsWord(skill.lessons)} · All your projects`}</span>
-        <SkillDraftAction name={skill.name} projectId={projectId} />
+      <header className="skills-heading skills-heading-detail">
+        <SkillsCrumbs current={skill.name} projectId={projectId} />
+        <div className="skills-heading-row">
+          <NarrowBack to={{ name: "skills", projectId }} />
+          <h1 ref={heading} tabIndex={-1} data-page-title>
+            {skill.name}
+          </h1>
+          <span className="skills-subtitle">{`Personal · Added from ${lessonsWord(skill.lessons)} · All your projects`}</span>
+          <SkillDraftAction name={skill.name} projectId={projectId} />
+        </div>
       </header>
       <div className="skills-detail skills-detail-one">
         {skill.description ? (

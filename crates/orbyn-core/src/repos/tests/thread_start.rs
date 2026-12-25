@@ -520,6 +520,7 @@ async fn start_repo_thread_honors_explicit_effort_options_and_engine_override_ag
         state: orbyn_contracts::ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(orbyn_contracts::CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: orbyn_contracts::CrewWorkMode::Isolated,
         roster: vec![chief],
         max_parallel_bots: 4,
@@ -531,6 +532,7 @@ async fn start_repo_thread_honors_explicit_effort_options_and_engine_override_ag
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     core.store
         .save_project_crew_profile(&profile, "test")

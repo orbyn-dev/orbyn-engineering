@@ -1,4 +1,5 @@
 import * as fixtures from "../fixtures.ts";
+import { resetIdeMock } from "../ide/index.ts";
 import { customModels, instanceEngines, providerInstances } from "../instances.ts";
 import { resetMapMock } from "../map.ts";
 import { WORKSPACE_BINDING_SECRETS, workspaceCustomModels, workspaceEngines, workspaceModelLists, workspaceProviderInstances } from "../providers/providerWorkspace.ts";
@@ -7,8 +8,7 @@ import { resetProviderSetupState } from "../providers/workspaceSetup.ts";
 import { seedInstanceSecret } from "./routesSettings.ts";
 import { seedInvoicePlan, seedThreadPlan } from "../sessionPlans.ts";
 import { appendMonitoringSample } from "../crew/monitoring.ts";
-import { planRestoreWorkerLog } from "../crew/sessionViewGeneric.ts";
-import { appendPlanEEvents, appendRestoreEvents, appendSkillInventorySample, delegatedWorkExplainLog } from "../crew/sessionViewShared.ts";
+import { appendPlanEEvents, appendRestoreEvents, appendSkillInventorySample, delegatedWorkExplainLog, planRestoreWorkerLog } from "../crew/sessionViewShared.ts";
 import { consentDemoApproval } from "./consentDemo.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
@@ -77,7 +77,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     if (next === "crew-continuity") {
       const current = ctx.crewChannelMock.handle("GET", "/api/crew/projects/p-app/profile")!.body as Record<string, unknown>;
       ctx.crewChannelMock.handle("PUT", "/api/crew/projects/p-app/profile", {
-        ...current, state: "ready", execution_policy: { version: 1, mode: "finite" }, turn_budget: 20, chief_wake_ceiling: 20,
+        ...current, state: "ready", execution_policy: { version: 1, mode: "continuous" }, chief_wake_ceiling: 20,
       });
     }
     ctx.codeModeMock.reset();
@@ -95,7 +95,10 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.flowStateMock.reset();
     resetMapMock();
     ctx.secretsMock.reset();
+    ctx.vaultMock.reset();
     ctx.terminalsMock.reset();
+    ctx.explorerRoute.reset();
+    resetIdeMock(ctx);
     ctx.questionsMock.reset();
     ctx.foldersMock.reset();
     ctx.keybindingsMock.resetView(
@@ -103,6 +106,9 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     );
     ctx.deviceToolsMock.reset();
     ctx.pluginsMock.reset();
+    ctx.memoryMock.reset();
+    ctx.digestScheduleMock.reset();
+    ctx.engineHostMock.reset();
     if (next === "plugins-overview-error") {
       ctx.pluginsMock.setOverviewError("Couldn't load plugins. The plugin service did not answer.");
     }
@@ -112,6 +118,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.signedIn = false;
     ctx.infoPatch = {};
     ctx.modelLists = {};
+    ctx.harnessMock.reset();
     ctx.antigravity = {
       instance_id: "antigravity",
       auth_method: "oauth-personal",
@@ -392,6 +399,6 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       else if (next === "providers-models-favourites-accounts") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], opencode_personal: ["atlas-mini"] } };
       else if (next === "providers-models-favourites-empty") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: {} };
       else if (next === "providers-models-capabilities") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], pi: ["example/atlas-coder-2"] } };
-      if ((MCP_PERMISSIONS_SCENARIOS as readonly string[]).includes(next) && next === "providers-mcp-permissions-claude-no-project") ctx.projects = [];
+      if (next === "providers-mcp-permissions-claude-no-project") ctx.projects = [];
     }
 }

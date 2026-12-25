@@ -8,9 +8,6 @@
 }
 /* The page title keeps the shared page-title size from pages.css: Settings draws its title in a span rather than an h1, but it
    is the page title every other page draws, and re-declaring its size here drew Settings one step smaller than those pages (#1115). */
-.settings-page .setting-group h2 {
-  padding: 12px 0 6px;
-}
 .settings-page .setting-line-title {
   font-size: var(--text-small);
 }
@@ -67,9 +64,6 @@
   height: auto;
   min-height: 30px;
 }
-.settings-page .settings-main .btn-danger {
-  color: var(--color-danger);
-}
 
 /* A block heading inside a section, such as Layout or Actions. */
 .set-bh {
@@ -94,6 +88,7 @@
   height: 32px;
   margin: 4px 0 8px;
   padding: 0 10px;
+  border: 1px solid var(--color-borderStrong);
   border-radius: var(--radius-9);
   background: var(--color-sunken);
   color: var(--color-muted);
@@ -101,6 +96,7 @@
 .set-find > svg {
   color: var(--color-faint);
 }
+.settings-main .set-find input,
 .set-find input {
   flex: 1;
   min-width: 0;
@@ -160,7 +156,7 @@
 }
 .set-tr .mono {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
   overflow-wrap: anywhere;
 }
 .set-tr .row-actions {
@@ -315,7 +311,7 @@
   box-shadow: inset 0 -1px 0 var(--color-borderStrong);
   color: var(--color-textSoft);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: var(--text-caption);
 }
 .kc.warn {
   color: var(--color-warnText);
@@ -348,7 +344,7 @@
   border-radius: var(--radius-5);
   background: var(--color-selected);
   color: var(--color-text);
-  font-size: 10px;
+  font-size: var(--text-micro);
   font-weight: 500;
 }
 .set-mark-logo {
@@ -376,8 +372,8 @@
 .set-tr .mono.t3 {
   color: var(--color-textSoft);
 }
-/* Two untitled lists in a row read as one list. */
-.setting-group:not(:has(> h2)) + .setting-group:not(:has(> h2)) > .setting-list > .setting-line:first-child {
+/* An untitled list right after another list reads as one continuous list. */
+.setting-group + .setting-group:not(:has(> h2)) > .setting-list > .setting-line:first-child {
   border-top: 0;
 }
 .set-card {
@@ -390,6 +386,11 @@
   border-top: 1px solid var(--color-border);
   border-bottom: 1px solid var(--color-border);
   background: transparent;
+}
+.set-version-card:not(:first-child) {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-borderStrong);
 }
 .set-card > div {
   min-width: 0;

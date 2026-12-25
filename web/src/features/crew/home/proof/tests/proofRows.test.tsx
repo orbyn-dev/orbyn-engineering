@@ -19,7 +19,8 @@ import { CrewActivityTab } from "../../CrewActivityTab";
 import { buildActivityItems, type ActivityItem } from "../../crewActivityModel";
 import { ActivityProofRows } from "../ProofRows";
 import { buildProofRows, runProofHref, type ProofCandidate, type ProofRow } from "../proofRowsModel";
-import { MAX_PROOF_CANDIDATES, useProjectProofRows } from "../useProjectProofRows";
+import { ApiFailure } from "../../../../../api/client";
+import { MAX_PROOF_CANDIDATES, resetProofRows404Cache, useProjectProofRows } from "../useProjectProofRows";
 
 const HEAD = "a41c9e2c0ffee0123456789abcdef0123456789a";
 const STALE = "e7d03bb1e7d03bb1e7d03bb1e7d03bb1e7d03bb1";
@@ -104,7 +105,9 @@ describe("S4 proof rows model", () => {
     const unknown = buildProofRows("p-app", [candidate("task-unknown", "Read the log", null)])[0]!;
     expect(unknown.state).toBe("unknown");
     expect(unknown.statusLabel).toBe("Unknown");
-    expect(unknown.activityMeta).toBe("Current head Unknown; not shown as Fresh · 3 checks passed");
+    expect(unknown.activityMeta).toBe("Current head unavailable · 3 checks passed");
+    expect(unknown.briefingMeta).toBe("Current head unavailable · 3 checks passed");
+    expect(unknown.activityMeta).not.toContain("Fresh");
     expect(unknown.briefingLabel).toBe("Proof unknown");
     expect(unknown.historical).toBe(false);
 
@@ -214,7 +217,22 @@ describe("S4 bounded proof reads", () => {
     expect(rows[1]).toHaveAttribute("data-href", "#/pulls/p-app/143?run=1");
     expect(rows[1]).toHaveAttribute("data-role", "designer");
     expect(rows[2]).toHaveAttribute("data-role", "reviewer");
-    expect(rows[2]?.textContent).toContain("Current head Unknown; not shown as Fresh");
+    expect(rows[2]?.textContent).toContain("Current head unavailable");
+  });
+
+  it("memoizes 404 task run endpoints per session so remounting does not repeat 404 requests", async () => {
+    resetProofRows404Cache();
+    const run = vi.spyOn(flowApi, "run").mockRejectedValue(new ApiFailure("not_found", "Not found", 404));
+    const items = [activityItem("t-missing-404", "finished")];
+    const first = render(<HookHarness items={items} />);
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    const second = render(<HookHarness items={items} />);
+    await waitFor(() => expect(second.container.querySelectorAll("li")).toHaveLength(0));
+    expect(run).toHaveBeenCalledTimes(1);
+    second.unmount();
+    resetProofRows404Cache();
   });
 
   it("does not read when disabled", async () => {
@@ -300,7 +318,8 @@ describe("S4 proof row surfaces", () => {
     expect(within(list).getByText("Proof · Update the login docs")).toBeVisible();
     expect(within(list).getByText("3 checks passed · current head a41c9e2 · Fresh · 1 reviewer lane")).toBeVisible();
     expect(within(list).getByText("Stale · 3 checks passed covers a41c9e2; current head e7d03bb")).toBeVisible();
-    expect(within(list).getByText("Current head Unknown; not shown as Fresh · 3 checks passed")).toBeVisible();
+    expect(within(list).getByText("Current head unavailable · 3 checks passed")).toBeVisible();
+    expect(list.querySelectorAll(".bf-root[data-shape]")).toHaveLength(4);
     expect(within(list).getByText("Not recorded · no run proof or commit recorded")).toBeVisible();
     expect(within(list).getByText("Fresh")).toBeVisible();
     expect(within(list).getByText("Stale")).toBeVisible();
@@ -319,7 +338,7 @@ describe("S4 proof row surfaces", () => {
   it("Return Briefing keeps the Run proof block separate from the ledger card; only task receipts use Verified outcomes", () => {
     const { container } = render(<ReturnBriefingCard briefing={sampleBriefing} proofRows={rows()} />);
     const proof = screen.getByRole("group", { name: "Run proof" });
-    const ledger = screen.getByText("LLM-free · Ledger only").closest(".cng-card") as HTMLElement;
+    const ledger = screen.getByText("Verified record").closest(".cng-card") as HTMLElement;
     expect(proof.compareDocumentPosition(ledger) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(proof).getByText("Verified outcomes")).toBeVisible();
     expect(within(proof).getByText("Stale receipt")).toBeVisible();

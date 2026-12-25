@@ -1,16 +1,17 @@
 //! Threads: create, read, change, move and delete, their messages and items, and the preparation of a thread's checkout.
 
-use std::collections::VecDeque;
+mod handoff;
+mod restore;
+
 use std::convert::Infallible;
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::{Stream, stream};
 use orbyn_contracts::{
@@ -18,17 +19,25 @@ use orbyn_contracts::{
     MessageSearchEvent, MoveThread, ReorderThreads, RetryPreparation, SwitchEngine,
     UpdateSessionPlan, UpdateThread,
 };
-use orbyn_core::Core;
+use orbyn_core::CoreError;
 use orbyn_core::conversation::search::{SearchCursor, SearchScope};
 use serde::Deserialize;
 
-use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER};
-/// How many messages one page of a streamed search reads.
-const SEARCH_PAGE: usize = 200;
+use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER, etag};
 const SEARCH_KEEP_ALIVE: Duration = Duration::from_secs(15);
+
+async fn run_blocking<T: Send + 'static>(
+    f: impl FnOnce() -> ApiResult<T> + Send + 'static,
+) -> ApiResult<T> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| CoreError::Internal(format!("blocking task failed: {e}")))?
+}
 
 pub fn routes() -> Router<AppState> {
     Router::new()
+        .merge(handoff::routes())
+        .merge(restore::routes())
         .route("/api/threads/{id}/project", post(move_thread))
         .route("/api/threads/{id}/adopt", post(adopt_scratch))
         .route("/api/threads", get(list_threads).post(create_thread))
@@ -148,12 +157,12 @@ struct ThreadsQuery {
 
 async fn list_threads(
     State(state): State<AppState>,
-    Query(query): Query<ThreadsQuery>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.list_threads(
-        query.project_id.as_deref(),
-        query.archived.unwrap_or(false),
-    )?))
+    headers: HeaderMap,
+    Query(q): Query<ThreadsQuery>,
+) -> ApiResult<Response> {
+    let core = state.core.clone();
+    run_blocking(move || etag::list_threads(&core, &headers, q.project_id.as_deref(), q.archived))
+        .await
 }
 
 async fn create_thread(
@@ -221,8 +230,14 @@ async fn list_items(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.thread(&id)?;
-    Ok(Json(state.core.thread_items(&id, 500)?))
+    let core = state.core.clone();
+    Ok(Json(
+        run_blocking(move || {
+            core.thread(&id)?;
+            Ok(core.thread_items(&id, 500)?)
+        })
+        .await?,
+    ))
 }
 
 async fn get_item(
@@ -369,67 +384,10 @@ async fn search_messages(
     State(state): State<AppState>,
     Query(query): Query<MessageSearchQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.search_messages(&query.q, &query.scope())?))
-}
-
-/// The matches of one search, newest first, sent while the read runs: the same order
-/// and the same flags as `GET /api/search/messages`, but a client can draw them as
-/// they are found and stop reading early.
-struct SearchFrames {
-    core: Arc<Core>,
-    query: String,
-    scope: SearchScope,
-    cursor: SearchCursor,
-    pending: VecDeque<MessageSearchEvent>,
-    words: Vec<String>,
-    too_short: bool,
-    finished: bool,
-}
-
-impl SearchFrames {
-    /// The next frame: hits in read order, then one `done` (or a `failed` if the read
-    /// broke after some hits), then `None`.
-    fn next_frame(&mut self) -> Option<MessageSearchEvent> {
-        loop {
-            if let Some(frame) = self.pending.pop_front() {
-                return Some(frame);
-            }
-            if self.finished {
-                return None;
-            }
-            if self.cursor.done() {
-                self.finished = true;
-                return Some(MessageSearchEvent::Done {
-                    words: std::mem::take(&mut self.words),
-                    too_short: self.too_short,
-                    truncated: self.cursor.truncated(),
-                });
-            }
-            match self.core.search_messages_page(
-                &self.query,
-                &self.scope,
-                &mut self.cursor,
-                SEARCH_PAGE,
-            ) {
-                Ok(page) => {
-                    self.words = page.words;
-                    self.too_short = page.too_short;
-                    self.pending.extend(
-                        page.hits
-                            .into_iter()
-                            .map(|hit| MessageSearchEvent::Hit { hit }),
-                    );
-                }
-                Err(error) => {
-                    self.finished = true;
-                    return Some(MessageSearchEvent::Failed {
-                        code: error.code().to_owned(),
-                        message: error.public_message(),
-                    });
-                }
-            }
-        }
-    }
+    let (core, scope, q) = (state.core.clone(), query.scope(), query.q);
+    Ok(Json(
+        run_blocking(move || Ok(core.search_messages(&q, &scope)?)).await?,
+    ))
 }
 
 async fn search_messages_stream(
@@ -437,13 +395,16 @@ async fn search_messages_stream(
     Query(query): Query<MessageSearchQuery>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     let scope = query.scope();
-    let mut cursor = SearchCursor::default();
+    let (core, q, s) = (state.core.clone(), query.q.clone(), scope.clone());
     // The first page is read here, so a query the whole read refuses is a `400` rather
     // than a stream that opens and fails.
-    let first = state
-        .core
-        .search_messages_page(&query.q, &scope, &mut cursor, SEARCH_PAGE)?;
-    let frames = SearchFrames {
+    let (first, cursor) = run_blocking(move || {
+        let mut cursor = SearchCursor::default();
+        let page = core.search_messages_page(&q, &s, &mut cursor, super::stream::SEARCH_PAGE)?;
+        Ok((page, cursor))
+    })
+    .await?;
+    let frames = super::stream::SearchFrames {
         core: state.core.clone(),
         query: query.q,
         scope,
@@ -457,11 +418,7 @@ async fn search_messages_stream(
         too_short: first.too_short,
         finished: false,
     };
-    let frames = stream::unfold(frames, |mut frames| async move {
-        let event = frames.next_frame()?;
-        let frame = Event::default().json_data(&event).ok()?;
-        Some((Ok::<_, Infallible>(frame), frames))
-    });
+    let frames = stream::unfold(frames, super::stream::SearchFrames::next_sse_frame);
     Ok(Sse::new(frames).keep_alive(KeepAlive::new().interval(SEARCH_KEEP_ALIVE)))
 }
 
@@ -475,8 +432,10 @@ async fn thread_messages(
     Path(id): Path<String>,
     Query(query): Query<MessagesQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    let limit = query.limit.unwrap_or(200);
-    Ok(Json(state.core.thread_messages(&id, limit)?))
+    let (core, limit) = (state.core.clone(), query.limit.unwrap_or(200));
+    Ok(Json(
+        run_blocking(move || Ok(core.thread_messages(&id, limit)?)).await?,
+    ))
 }
 
 async fn fork_thread(

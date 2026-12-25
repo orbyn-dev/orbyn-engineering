@@ -32,10 +32,9 @@ export function ownershipFacts(view: ProviderConfigView, own: ConfigOwnershipCop
       ["Read-only", own.readOnly ? "Yes — edits are refused; all managed keys are non-editable" : "No — unmanaged keys can be edited; locked keys are never written"],
     );
     if (own.sharedFallback) {
-      facts.push(["Refusal", "409 config_read_only — nothing is written"]);
+      facts.push(["Edits", "Blocked — read-only shared config; nothing is written"]);
     } else if (own.readOnly) {
-      // W10: unreadable admin writes return config_locks_unknown; shared fallback writes return config_read_only.
-      facts.push(["Refusal", own.locksUnknown ? "409 config_read_only / config_locks_unknown — nothing is written" : "409 config_read_only — nothing is written"]);
+      facts.push(["Edits", own.locksUnknown ? "Blocked — admin requirements could not be read; nothing is written" : "Blocked — read-only config; nothing is written"]);
       if (own.locksUnknown) facts.push(["Admin defaults", "Not applied while admin requirements are unreadable"]);
     } else if (own.managedDefaultsNotes.length > 0) {
       facts.push(["Admin defaults", managedDefaultsFact(own.managedDefaultsNotes[0]!)]);
@@ -127,7 +126,7 @@ export function ConfigOwnershipNotes({ own, viewNotes }: { own: ConfigOwnershipC
 
 /** Edit/read-only managed-key box: disabled inputs and no save controls when read-only. */
 export function ConfigOwnershipEditBox({
-  view, own, readOnly, fileLabel, drafts, busy, pendingCount, mcpPendingCount, mcpBlocked, openNote, errors, onDraft, onPreview, onReset,
+  view, own, readOnly, fileLabel, drafts, busy, pendingCount, mcpPendingCount, mcpBlocked, errors, onDraft, onPreview, onReset,
 }: {
   view: ProviderConfigView;
   own: ConfigOwnershipCopy;
@@ -138,7 +137,6 @@ export function ConfigOwnershipEditBox({
   pendingCount: number;
   mcpPendingCount?: number;
   mcpBlocked?: boolean;
-  openNote: string;
   errors: Record<string, string>;
   onDraft(key: string, value: string): void;
   onPreview(): void;
@@ -154,8 +152,8 @@ export function ConfigOwnershipEditBox({
         <b>{fileLabel}</b>
         <p>
           {readOnly
-            ? `Read-only here: every managed key is non-editable. There is no ownership choice, Edit, Apply, Preview or Reset in this view; a direct write is refused with 409 ${own.locksUnknown ? "config_read_only / config_locks_unknown" : "config_read_only"} and nothing is written.`
-            : "Only Orbyn-managed keys are shown; every other key, table and comment stays untouched and is never echoed here. Clear a value to remove that key from the profile."}
+            ? `Read-only here: every managed key is non-editable in this view${own.locksUnknown ? " while admin requirements are unreadable" : ""}.`
+            : "Only Orbyn-managed keys are shown; other keys and comments stay untouched, and clearing a value removes it from the profile."}
         </p>
         <div className="pw-config-fields">
           {view.managed_keys.map((entry) => {
@@ -218,13 +216,11 @@ export function ConfigOwnershipEditBox({
         <div className="pw-controls">
           <NativeButton size="sm" variant="primary" data-config-preview busy={busy === "preview"} disabled={busy !== null || noPending || invalid || mcpBlocked === true} onClick={onPreview}>Preview changes</NativeButton>
           <NativeButton size="sm" data-config-reset disabled={busy !== null || !view.generation} onClick={onReset}>Reset to Orbyn defaults</NativeButton>
-          <NativeButton size="sm" disabled aria-describedby="pw-config-open-note">Open profile file</NativeButton>
-          <span className="pw-muted" id="pw-config-open-note">{openNote}</span>
         </div>
       ) : null}
       {readOnly ? (
         <p className="pw-muted" role="status" data-ownership-readonly-note>
-          Every managed key is non-editable. Preview and Reset are unavailable; nothing is written in this view. A direct write is refused with 409 {own.locksUnknown ? "config_read_only / config_locks_unknown" : "config_read_only"}.
+          Every managed key is non-editable. Preview and Reset are unavailable; nothing is written in this view.
         </p>
       ) : invalid ? (
         <p className="pw-muted" role="alert" data-config-validation="codex-policy">Fix the highlighted value{Object.keys(errors).length === 1 ? "" : "s"} before previewing. Nothing is written.</p>

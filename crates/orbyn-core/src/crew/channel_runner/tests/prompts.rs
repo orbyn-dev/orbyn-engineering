@@ -461,8 +461,20 @@ async fn chief_of_staff_context_includes_computer_use_ladder_only_when_enabled()
         })
         .unwrap();
     let guide_ctx = core.chief_of_staff_context(&thread).unwrap();
-    assert!(guide_ctx.contains("<computer_use>"), "{guide_ctx}");
+    assert_eq!(
+        guide_ctx.matches("<computer_use>").count(),
+        1,
+        "{guide_ctx}"
+    );
     assert!(guide_ctx.contains("Guide-only"), "{guide_ctx}");
+    assert!(guide_ctx.contains("computer_list_apps"), "{guide_ctx}");
+    assert!(guide_ctx.contains("computer_observe_window"), "{guide_ctx}");
+    assert!(guide_ctx.contains("computer_annotate"), "{guide_ctx}");
+    assert!(!guide_ctx.contains("computer_ax_action"), "{guide_ctx}");
+    assert!(
+        guide_ctx.contains("Delegated Crew bots are barred from calling `computer_*` tools"),
+        "{guide_ctx}"
+    );
     assert!(
         guide_ctx.contains("Priority 1 — Code, files, Git, tests, APIs:"),
         "{guide_ctx}"
@@ -486,11 +498,28 @@ async fn chief_of_staff_context_includes_computer_use_ladder_only_when_enabled()
         })
         .unwrap();
     let controlled_ctx = core.chief_of_staff_context(&thread).unwrap();
-    assert!(
-        controlled_ctx.contains("<computer_use>"),
+    assert_eq!(
+        controlled_ctx.matches("<computer_use>").count(),
+        1,
         "{controlled_ctx}"
     );
     assert!(controlled_ctx.contains("Controlled"), "{controlled_ctx}");
+    for tool in [
+        "computer_ax_action",
+        "computer_pointer",
+        "computer_browser_navigate",
+        "computer_browser_click",
+        "computer_desktop",
+    ] {
+        assert!(
+            controlled_ctx.contains(tool),
+            "{tool} missing: {controlled_ctx}"
+        );
+    }
+    assert!(
+        controlled_ctx.contains("Delegated Crew bots are barred from calling `computer_*` tools"),
+        "{controlled_ctx}"
+    );
     assert!(controlled_ctx.contains("Priority 1"), "{controlled_ctx}");
     assert!(controlled_ctx.contains("Priority 2"), "{controlled_ctx}");
     assert!(controlled_ctx.contains("Priority 3"), "{controlled_ctx}");

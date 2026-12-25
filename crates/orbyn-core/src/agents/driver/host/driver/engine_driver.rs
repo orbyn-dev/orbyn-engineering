@@ -94,6 +94,13 @@ impl EngineDriver for HostDriver {
         self.inner.family()
     }
 
+    fn uses_direct_host_mcp(&self) -> bool {
+        matches!(
+            self.pool.family.as_str(),
+            "opencode" | "cursor" | "pi" | "muse"
+        )
+    }
+
     fn compaction_route(&self) -> CompactionRoute {
         self.host_compaction_route()
     }
@@ -480,8 +487,6 @@ impl EngineDriver for HostDriver {
                     &self.args,
                     prompt,
                     model,
-                    None,
-                    None,
                     &env,
                 )
                 .await
@@ -505,8 +510,6 @@ impl EngineDriver for HostDriver {
                     &self.args,
                     prompt,
                     model,
-                    None,
-                    None,
                     &env,
                 )
                 .await

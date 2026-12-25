@@ -61,7 +61,7 @@ export function RecoverySection({
           {rows.map((row) => (
             <li key={row.botId ?? row.name}>
               <span className="crew-sp-recovery-name">{row.name}</span>
-              <span>{row.status}{row.taskTitle ? " · " + row.taskTitle : ""}{row.lastProgress ? " · last durable progress: " + row.lastProgress : crashLoop ? " · last durable progress: not recorded" : ""}{row.lastActivity ? " · last activity " + row.lastActivity : " · last activity Unknown"}</span>
+              <span>{row.status}{row.taskTitle ? " · " + row.taskTitle : ""}{row.lastProgress ? " · last durable progress: " + row.lastProgress : crashLoop ? " · last durable progress: not recorded" : ""}{row.lastActivity ? " · last activity " + row.lastActivity : " · last activity not recorded"}</span>
               {row.botId ? (
                 <button type="button" className="crew-sp-link" onClick={() => onOpenBot(row.botId ?? "")}>
                   Open conversation

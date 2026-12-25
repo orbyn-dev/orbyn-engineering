@@ -12,9 +12,14 @@ const CLEAR_MS = 5000;
 export function announcementFor(item: ThreadItem): string | null {
   switch (item.kind) {
     case "message":
-      return item.role !== "user" && item.done && item.text.trim() ? "New reply from the agent" : null;
+      if (item.role === "user" || !item.done || !item.text.trim()) return null;
+      if (item.chiefMessage?.kind === "question") return "Chief asked a question";
+      if (item.chiefMessage?.kind === "update") return "New update from Chief";
+      return "New reply from the agent";
     case "notice":
-      return item.tone === "error" ? "Something went wrong in this thread" : null;
+      if (item.tone === "error") return "Something went wrong in this thread";
+      if (item.tone === "warn" && item.text.trim()) return item.text.trim();
+      return null;
     case "approval":
       return item.approval.state === "pending" ? "The agent needs your decision" : null;
     default:

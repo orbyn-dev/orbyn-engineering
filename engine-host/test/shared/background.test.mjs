@@ -69,24 +69,19 @@ test("5-family background capability matrix is declared honestly", async () => {
   }
 });
 
-test("opencode: shellStarted includes cwd and closeSession defers teardown until last background shell ends", async () => {
+function createFakeOpenCodeClient({ sessionId, session = {}, shellRemove } = {}) {
   let emitEvent;
-  let stoppedServers = 0;
-  const removedShells = [];
   const fakeClient = {
-    server: {
-      info: async () => ({ version: "2.0.18" }),
-    },
+    server: { info: async () => ({ version: "2.0.18" }) },
     session: {
-      create: async () => ({ id: "ses_bg_1", data: { id: "ses_bg_1" } }),
-      prompt: async () => ({ id: "msg_1", data: { id: "msg_1" } }),
+      create: async () => ({ id: sessionId }),
+      prompt: async () => ({ id: "msg_1" }),
       interrupt: async () => ({ interrupted: true }),
-      permission: { set: async () => ({}) },
+      ...session,
     },
     shell: {
       remove: async (args) => {
-        removedShells.push(args);
-        emitEvent({ type: "shell.deleted", data: { id: args.id } });
+        if (shellRemove) await shellRemove(args, emitEvent);
       },
     },
     event: {
@@ -115,6 +110,24 @@ test("opencode: shellStarted includes cwd and closeSession defers teardown until
       }),
     },
   };
+  return { fakeClient, emit: (ev) => emitEvent(ev) };
+}
+
+test("opencode: shellStarted includes cwd and closeSession defers teardown until last background shell ends", async () => {
+  let stoppedServers = 0;
+  const removedShells = [];
+  const { fakeClient, emit: emitEvent } = createFakeOpenCodeClient({
+    sessionId: "ses_bg_1",
+    session: {
+      create: async () => ({ id: "ses_bg_1", data: { id: "ses_bg_1" } }),
+      prompt: async () => ({ id: "msg_1", data: { id: "msg_1" } }),
+      permission: { set: async () => ({}) },
+    },
+    shellRemove: async (args, emit) => {
+      removedShells.push(args);
+      emit({ type: "shell.deleted", data: { id: args.id } });
+    },
+  });
 
   const h = startHost(
     opencodeFamily({
@@ -192,43 +205,11 @@ test("opencode: shellStarted includes cwd and closeSession defers teardown until
 });
 
 test("opencode: deferred closeSession does not evict a resumed session or stop its live server (P1.1)", async () => {
-  let emitEvent;
   let stoppedServers = 0;
-  const fakeClient = {
-    server: { info: async () => ({ version: "2.0.18" }) },
-    session: {
-      create: async () => ({ id: "ses_shared_1" }),
-      get: async ({ sessionID }) => ({ id: sessionID }),
-      prompt: async () => ({ id: "msg_1" }),
-      interrupt: async () => ({ interrupted: true }),
-    },
-    shell: { remove: async () => {} },
-    event: {
-      subscribe: () => ({
-        [Symbol.asyncIterator]() {
-          const queue = [{ type: "server.connected" }];
-          let resolveWait;
-          emitEvent = (ev) => {
-            if (resolveWait) {
-              const r = resolveWait;
-              resolveWait = null;
-              r({ value: ev, done: false });
-            } else {
-              queue.push(ev);
-            }
-          };
-          return {
-            next() {
-              if (queue.length > 0) return Promise.resolve({ value: queue.shift(), done: false });
-              return new Promise((resolve) => {
-                resolveWait = resolve;
-              });
-            },
-          };
-        },
-      }),
-    },
-  };
+  const { fakeClient, emit: emitEvent } = createFakeOpenCodeClient({
+    sessionId: "ses_shared_1",
+    session: { get: async ({ sessionID }) => ({ id: sessionID }) },
+  });
 
   const h = startHost(
     opencodeFamily({
@@ -282,42 +263,8 @@ test("opencode: deferred closeSession does not evict a resumed session or stop i
 });
 
 test("opencode: child server crash emits failed ended for unended background tasks (P2.4)", async () => {
-  let emitEvent;
   let crashServer;
-  const fakeClient = {
-    server: { info: async () => ({ version: "2.0.18" }) },
-    session: {
-      create: async () => ({ id: "ses_crash_1" }),
-      prompt: async () => ({ id: "msg_1" }),
-      interrupt: async () => ({ interrupted: true }),
-    },
-    shell: { remove: async () => {} },
-    event: {
-      subscribe: () => ({
-        [Symbol.asyncIterator]() {
-          const queue = [{ type: "server.connected" }];
-          let resolveWait;
-          emitEvent = (ev) => {
-            if (resolveWait) {
-              const r = resolveWait;
-              resolveWait = null;
-              r({ value: ev, done: false });
-            } else {
-              queue.push(ev);
-            }
-          };
-          return {
-            next() {
-              if (queue.length > 0) return Promise.resolve({ value: queue.shift(), done: false });
-              return new Promise((resolve) => {
-                resolveWait = resolve;
-              });
-            },
-          };
-        },
-      }),
-    },
-  };
+  const { fakeClient, emit: emitEvent } = createFakeOpenCodeClient({ sessionId: "ses_crash_1" });
 
   const h = startHost(
     opencodeFamily({

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
 import type { ScheduledTask } from "../../api/types";
-import { scheduleLabel, taskTone } from "./taskSchedule";
+import { scheduleLabel, taskStatus } from "./taskSchedule";
 
 const task = (over: Partial<ScheduledTask> = {}): ScheduledTask => ({
   id: "task-1",
@@ -43,7 +43,19 @@ it("names each schedule kind in words", () => {
 });
 
 it("maps the stored status to the row tone", () => {
-  expect(taskTone({ last_status: "never" })).toBe("idle");
-  expect(taskTone({ last_status: "started" })).toBe("ok");
-  expect(taskTone({ last_status: "The engine exited with status 1." })).toBe("fail");
+  expect(taskStatus({ last_status: "never" }).tone).toBe("idle");
+  expect(taskStatus({ last_status: "started" }).tone).toBe("ok");
+  expect(taskStatus({ last_status: "The engine exited with status 1." }).tone).toBe("fail");
+});
+
+it("keeps the last check outcome consistent in Settings and thread automations", () => {
+  expect(taskStatus({ last_status: "cancelled: Task was paused before starting." })).toEqual({
+    tone: "neutral", text: "Cancelled · Task was paused before starting.",
+  });
+  expect(taskStatus({ last_status: "skipped_prerequisite: Branch unchanged." })).toEqual({
+    tone: "neutral", text: "Skipped · Branch unchanged.",
+  });
+  expect(taskStatus({ last_status: "prerequisite_error: Git failed: /private/repo" })).toEqual({
+    tone: "fail", text: "Check failed · Check the branch and checkout access.",
+  });
 });

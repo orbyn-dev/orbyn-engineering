@@ -13,6 +13,8 @@ fn task(project: &str, schedule: orbyn_contracts::TaskSchedule) -> orbyn_contrac
         model: None,
         permission_mode: None,
         schedule,
+        prerequisite: None,
+        crew_workflow: None,
         signature: None,
         secret: None,
         filters: Vec::new(),
@@ -79,6 +81,48 @@ async fn a_follow_up_fires_once_for_each_run_that_ends_and_not_for_old_ones() {
     f.core.run_due_tasks().await;
     assert_eq!(threads(&f.core), 2, "once, however often the clock ticks");
     f.core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_follow_up_cannot_claim_a_run_after_its_source_moves_to_another_project() {
+    let f = fixture(finishing()).await;
+    let original = f.core.store.thread(&f.thread).unwrap().project_id;
+    let old = f
+        .core
+        .save_task(follow_up(&original, &f.thread, true), "t")
+        .unwrap();
+    let other = f.core.new_project("other", false, None).await.unwrap();
+    f.core.store.trust_project(&other.id, "t").unwrap();
+    let moved = f.core.move_thread(&f.thread, Some(&other.id)).unwrap();
+    assert_eq!(moved.project_id, other.id);
+
+    // The same source is still a valid trigger for its new project.
+    let local = f
+        .core
+        .save_task(follow_up(&other.id, &f.thread, true), "t")
+        .unwrap();
+    let run = f.core.runs.admit(&f.thread, "go", "t").unwrap();
+    assert_eq!(until_terminal(&f.core, &run.id).await, RunState::Completed);
+    f.core.run_due_tasks().await;
+    f.core.run_due_tasks().await;
+
+    let history = f.core.task_runs(&local.id).unwrap();
+    assert_eq!(history.len(), 1);
+    let target = history[0].thread_id.as_deref().unwrap();
+    assert_ne!(target, f.thread.as_str());
+    assert_eq!(f.core.store.thread(target).unwrap().project_id, other.id);
+    let follow = f.core.store.latest_run(target).unwrap().unwrap();
+    assert_eq!(
+        until_terminal(&f.core, &follow.id).await,
+        RunState::Completed
+    );
+    f.core.runs.shutdown().await;
+
+    assert!(f.core.store.task(&old.id).unwrap().after_run.is_none());
+    assert!(f.core.task_runs(&old.id).unwrap().is_empty());
+    assert!(f.core.store.list_queue(&f.thread).unwrap().is_empty());
+    let threads = f.core.store.list_threads(Some(&original), false).unwrap();
+    assert!(threads.is_empty(), "unexpected old-project thread");
 }
 
 #[tokio::test]

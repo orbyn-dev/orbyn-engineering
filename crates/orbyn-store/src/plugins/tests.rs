@@ -85,10 +85,18 @@ fn plugin_states_crud_and_typed_configs_stay_decoupled() {
     let default_voice = f.store.voice_config().unwrap();
     assert!(!default_voice.enabled);
     assert_eq!(default_voice.engine, VoiceEngineKind::BuiltinSherpa);
-    assert_eq!(default_voice.hotkey, "Option+Space");
+    assert_eq!(default_voice.hotkey, "Option+Shift+Space");
     assert!(default_voice.floating_pill);
     assert!(!default_voice.tts_replies);
     assert!(!default_voice.include_active_window_default);
+    assert_eq!(
+        default_voice.mode,
+        orbyn_contracts::VoiceInputMode::Dictation
+    );
+    assert_eq!(
+        default_voice.live_provider,
+        orbyn_contracts::LiveTalkerProvider::LocalHybrid
+    );
 
     // Enabling Computer Use with mode=Off normalizes to GuideOnly and leaves Voice untouched.
     let saved_computer = f
@@ -121,6 +129,13 @@ fn plugin_states_crud_and_typed_configs_stay_decoupled() {
             floating_pill: false,
             tts_replies: true,
             include_active_window_default: true,
+            mode: orbyn_contracts::VoiceInputMode::PushToTalk,
+            live_provider: orbyn_contracts::LiveTalkerProvider::GeminiLive,
+            tts_rate: Some(1.2),
+            locale: Some("en-US".into()),
+            voice_name: Some("Puck".into()),
+            turn_end_silence_ms: Some(550),
+            ..VoiceConfig::default()
         })
         .unwrap();
     assert_eq!(f.store.voice_config().unwrap(), saved_voice);
@@ -431,4 +446,154 @@ fn upsert_computer_app_grant_rejects_protected_password_and_auth_apps() {
         }
     }
     assert!(f.store.list_computer_app_grants().unwrap().is_empty());
+}
+
+#[test]
+fn computer_app_grants_purge_allow_once_and_keep_always_allow_across_restart() {
+    let dir = TempDir::new();
+    let path = dir.path().join("grants-restart.sqlite3");
+
+    let store = Store::open(&path, "epoch-1").unwrap();
+    let once = store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "safari".into(),
+            bundle_or_aumid: "com.apple.Safari".into(),
+            display_name: "Safari".into(),
+            icon_data_url: None,
+            decision: AppConsentDecision::AllowOnce,
+        })
+        .unwrap();
+    let always = store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "notes".into(),
+            bundle_or_aumid: "com.apple.Notes".into(),
+            display_name: "Notes".into(),
+            icon_data_url: None,
+            decision: AppConsentDecision::AlwaysAllow,
+        })
+        .unwrap();
+    assert_eq!(store.list_computer_app_grants().unwrap().len(), 2);
+    assert_eq!(once.decision, AppConsentDecision::AllowOnce);
+    drop(store);
+
+    let reopened = Store::open(&path, "epoch-2").unwrap();
+    assert!(reopened.get_computer_app_grant("safari").unwrap().is_none());
+    assert_eq!(
+        reopened.get_computer_app_grant("notes").unwrap(),
+        Some(always.clone())
+    );
+    assert_eq!(reopened.list_computer_app_grants().unwrap(), vec![always]);
+}
+
+#[test]
+fn upsert_computer_app_grant_preserves_icon_and_friendly_display_name_on_conflict() {
+    let f = fixture();
+    let icon_v1 = "data:image/png;base64,AAAA".to_owned();
+    let icon_v2 = "data:image/png;base64,BBBB".to_owned();
+
+    let created = f
+        .store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "com.apple.Safari".into(),
+            bundle_or_aumid: "com.apple.Safari".into(),
+            display_name: "Safari".into(),
+            icon_data_url: Some(icon_v1.clone()),
+            decision: AppConsentDecision::AllowOnce,
+        })
+        .unwrap();
+    assert_eq!(created.display_name, "Safari");
+    assert_eq!(created.icon_data_url.as_deref(), Some(icon_v1.as_str()));
+
+    // Updating with icon_data_url=None and bundle-ID display_name preserves icon & friendly name.
+    let updated = f
+        .store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "com.apple.Safari".into(),
+            bundle_or_aumid: "com.apple.Safari".into(),
+            display_name: "com.apple.Safari".into(),
+            icon_data_url: None,
+            decision: AppConsentDecision::AlwaysAllow,
+        })
+        .unwrap();
+    assert_eq!(updated.decision, AppConsentDecision::AlwaysAllow);
+    assert_eq!(updated.display_name, "Safari");
+    assert_eq!(updated.icon_data_url.as_deref(), Some(icon_v1.as_str()));
+    assert_eq!(
+        f.store.get_computer_app_grant("com.apple.Safari").unwrap(),
+        Some(updated)
+    );
+
+    // Explicit new friendly name and explicit new icon do update cleanly.
+    let renamed = f
+        .store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "com.apple.Safari".into(),
+            bundle_or_aumid: "com.apple.Safari".into(),
+            display_name: "Safari Technology Preview".into(),
+            icon_data_url: Some(icon_v2.clone()),
+            decision: AppConsentDecision::Deny,
+        })
+        .unwrap();
+    assert_eq!(renamed.display_name, "Safari Technology Preview");
+    assert_eq!(renamed.icon_data_url.as_deref(), Some(icon_v2.as_str()));
+    assert_eq!(renamed.decision, AppConsentDecision::Deny);
+
+    // Distinct app_id-shaped display_name also preserves an existing friendly name.
+    let custom = f
+        .store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "app-custom-1".into(),
+            bundle_or_aumid: "com.example.Custom".into(),
+            display_name: "My Custom App".into(),
+            icon_data_url: None,
+            decision: AppConsentDecision::AllowOnce,
+        })
+        .unwrap();
+    assert_eq!(custom.display_name, "My Custom App");
+    let custom_updated = f
+        .store
+        .upsert_computer_app_grant(&UpsertAppConsentGrantRequest {
+            app_id: "app-custom-1".into(),
+            bundle_or_aumid: "com.example.Custom".into(),
+            display_name: "app-custom-1".into(),
+            icon_data_url: None,
+            decision: AppConsentDecision::AlwaysAllow,
+        })
+        .unwrap();
+    assert_eq!(custom_updated.display_name, "My Custom App");
+}
+
+#[test]
+fn voice_config_preserves_all_fields_across_toggles_and_legacy_blobs() {
+    let f = fixture();
+    let legacy =
+        json!({ "engine": "os_native", "hotkey": "Control+Space", "floating_pill": false });
+    f.store
+        .upsert_plugin_state("streaming_voice", true, &legacy)
+        .unwrap();
+    let mut cfg = VoiceConfig {
+        enabled: true,
+        engine: VoiceEngineKind::OsNative,
+        hotkey: "Control+Space".into(),
+        floating_pill: false,
+        ..VoiceConfig::default()
+    };
+    assert_eq!(f.store.voice_config().unwrap(), cfg);
+
+    cfg.tts_replies = true;
+    cfg.include_active_window_default = true;
+    cfg.mode = orbyn_contracts::VoiceInputMode::Continuous;
+    cfg.live_provider = orbyn_contracts::LiveTalkerProvider::OpenAiRealtime;
+    cfg.tts_rate = Some(1.35);
+    cfg.locale = Some("vi-VN".into());
+    cfg.voice_name = Some("sage".into());
+    cfg.turn_end_silence_ms = Some(520);
+    cfg.live_turn_detection = Some(orbyn_contracts::LiveTurnDetectionMode::ServerVad);
+    cfg.live_turn_eagerness = Some(orbyn_contracts::LiveTurnEagerness::Medium);
+    cfg.live_model = Some("gpt-realtime".into());
+    for enabled in [true, false, true] {
+        cfg.enabled = enabled;
+        f.store.save_voice_config(&cfg).unwrap();
+        assert_eq!(f.store.voice_config().unwrap(), cfg);
+    }
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../../api/client";
+import { ApiFailure, api } from "../../api/client";
 import type { EngineControlMatrixEntry } from "../../generated/EngineControlMatrixEntry";
 import type { ProviderReadiness } from "../../generated/ProviderReadiness";
 import type { ReadinessStep } from "../../generated/ReadinessStep";
@@ -9,6 +9,7 @@ interface EngineEntry {
   readiness: ProviderReadiness | null;
   loading: boolean;
   error: string | null;
+  unsupported: boolean;
   listeners: Set<() => void>;
   pending: Promise<ProviderReadiness | null> | null;
   pendingRefresh: boolean;
@@ -20,6 +21,11 @@ const entries = new Map<string, EngineEntry>();
 const forcedBatch = new Set<string>();
 let matrixPromise: Promise<EngineControlMatrixEntry[]> | null = null;
 
+/** Clear memoized 404 readiness states (for tests). */
+export function resetEngineReadiness404Cache(): void {
+  for (const target of entries.values()) target.unsupported = false;
+}
+
 function messageOf(cause: unknown): string {
   return cause instanceof Error && cause.message ? cause.message : "Couldn't read provider readiness.";
 }
@@ -27,7 +33,7 @@ function messageOf(cause: unknown): string {
 function entry(engine: string): EngineEntry {
   let found = entries.get(engine);
   if (!found) {
-    found = { readiness: null, loading: false, error: null, listeners: new Set(), pending: null, pendingRefresh: false, sequence: 0 };
+    found = { readiness: null, loading: false, error: null, unsupported: false, listeners: new Set(), pending: null, pendingRefresh: false, sequence: 0 };
     entries.set(engine, found);
   }
   return found;
@@ -47,11 +53,17 @@ function startRead(engine: string, refreshProbe: boolean): Promise<ProviderReadi
   publish(engine, { loading: true, error: null });
   const started: Promise<ProviderReadiness | null> = api.readiness(engine, undefined, refreshProbe).then(
     (record) => {
-      if (target.sequence === sequence) publish(engine, { readiness: record, loading: false, error: null });
+      if (target.sequence === sequence) {
+        target.unsupported = false;
+        publish(engine, { readiness: record, loading: false, error: null });
+      }
       return record;
     },
     (cause) => {
-      if (target.sequence === sequence) publish(engine, { loading: false, error: messageOf(cause) });
+      if (target.sequence === sequence) {
+        target.unsupported = cause instanceof ApiFailure && cause.status === 404;
+        publish(engine, { loading: false, error: messageOf(cause) });
+      }
       return null;
     },
   ).finally(() => {
@@ -88,7 +100,7 @@ export function refreshEngineReadiness(engine: string): Promise<ProviderReadines
 
 function ensureLoaded(engine: string): void {
   const target = entry(engine);
-  if (target.pending || target.loading) return;
+  if (target.pending || target.loading || target.unsupported) return;
   void startRead(engine, false);
 }
 
@@ -104,22 +116,61 @@ export interface EngineReadinessState {
  * error: a refresh started by one view (or `refreshEngineReadiness` for a setup card) updates all of them. A second
  * consumer mounting while a read is in flight joins it, and a cached record stays visible while a fresh probe runs.
  */
-export function useEngineReadiness(engine: string | null): EngineReadinessState {
+export function useEngineReadiness(
+  engine: string | null,
+  options?: { skipInitialLoad?: boolean },
+): EngineReadinessState {
+  const skipInitialLoad = options?.skipInitialLoad === true;
   const [, setRevision] = useState(0);
   useEffect(() => {
     if (!engine) return;
     const target = entry(engine);
     const bump = () => setRevision((value) => value + 1);
     target.listeners.add(bump);
-    ensureLoaded(engine);
+    if (!skipInitialLoad || (!target.readiness && !target.error)) ensureLoaded(engine);
     // Pick up a load or record published between this render and the subscription.
     bump();
     return () => { target.listeners.delete(bump); };
-  }, [engine]);
+  }, [engine, skipInitialLoad]);
   const refresh = useCallback(() => { if (engine) void requestRefresh(engine); }, [engine]);
   if (!engine) return { readiness: null, loading: false, error: null, refresh };
   const target = entry(engine);
   return { readiness: target.readiness, loading: target.loading, error: target.error, refresh };
+}
+
+/** Subscribes to shared readiness records for a dynamic list of engines without breaking hook order. */
+export function useEnginesReadiness(engineIds: readonly string[]): Record<string, ProviderReadiness | null> {
+  const states = useEnginesReadinessStates(engineIds);
+  const snapshot: Record<string, ProviderReadiness | null> = {};
+  for (const id of engineIds) snapshot[id] = states[id]?.readiness ?? null;
+  return snapshot;
+}
+
+/** Subscribes to full shared readiness states (record, loading, error) for a dynamic list of engines. */
+export function useEnginesReadinessStates(
+  engineIds: readonly string[],
+): Record<string, Omit<EngineReadinessState, "refresh">> {
+  const [, setRevision] = useState(0);
+  const key = engineIds.join("\0");
+  useEffect(() => {
+    const ids = key ? key.split("\0") : [];
+    if (ids.length === 0) return;
+    const bump = () => setRevision((value) => value + 1);
+    for (const id of ids) {
+      entry(id).listeners.add(bump);
+      ensureLoaded(id);
+    }
+    bump();
+    return () => {
+      for (const id of ids) entry(id).listeners.delete(bump);
+    };
+  }, [key]);
+  const snapshot: Record<string, Omit<EngineReadinessState, "refresh">> = {};
+  for (const id of engineIds) {
+    const target = entry(id);
+    snapshot[id] = { readiness: target.readiness, loading: target.loading, error: target.error };
+  }
+  return snapshot;
 }
 export interface EngineCapabilitiesState {
   entry: EngineControlMatrixEntry | null;
@@ -162,17 +213,17 @@ export function useEngineCapabilities(engine: string | null): EngineCapabilities
   return { entry, loading, error };
 }
 
-const STEP_LABELS: Record<ReadinessStep, string> = {
-  runtime_installed: "runtime installed",
-  runtime_reachable: "runtime reachable",
-  authenticated: "signed in",
-  model_available: "models available",
-  session_startable: "session startable",
+const STEP_FAILURE_LABELS: Record<ReadinessStep, string> = {
+  runtime_installed: "not installed",
+  runtime_reachable: "unavailable",
+  authenticated: "not signed in",
+  model_available: "no models available",
+  session_startable: "session unavailable",
 };
 
-/** The plain-words name of the readiness stage that failed. */
+/** The plain-words failure reason for the readiness stage that did not pass. */
 export function readinessStepLabel(step: ReadinessStep | null | undefined): string {
-  return step ? STEP_LABELS[step] ?? step : "not ready";
+  return step ? STEP_FAILURE_LABELS[step] ?? step : "not ready";
 }
 
 /** The recovery copy for the actions the service offered at the first failing step. */

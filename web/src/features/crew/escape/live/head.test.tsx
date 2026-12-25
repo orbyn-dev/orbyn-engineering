@@ -1,88 +1,39 @@
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useWorkspace } from "../../../../product/state/workspace";
-import { useConnection } from "../../../../product/state/connection";
 import { LiveEscapes } from "./LiveEscapes";
-import { log, posts, project, row, stubFetch, type Answer, type Call } from "./support";
+import { log, posts, row, setupEscapeTest, stubFetch, stubWidth, type Call, type EscapeAnswers } from "./support";
 
 /** Crew Designs v87: the Settings link and the Possible tab strip in the header of the escape log and of the possible list, at every width. */
 
 let calls: Call[] = [];
-let answers: {
-  preview: Answer;
-  projects: Answer;
-  log: Answer;
-  logConfirmed: Answer;
-  possible: Answer;
-  detail: Answer;
-  decide: Answer;
-  gap: Answer;
-};
+let answers: EscapeAnswers;
 
 beforeEach(() => {
-  calls = [];
-  useConnection.setState({ crewPreview: true });
-  answers = {
-    preview: { status: 200, body: { enabled: true } },
-    projects: { status: 200, body: [project] },
-    log: { status: 200, body: log() },
-    logConfirmed: { status: 200, body: log() },
+  ({ calls, answers } = setupEscapeTest({
     possible: { status: 200, body: { project: "p-app", as_of: 1, total: 2, rows: [row({ id: "esc-4" }), row({ id: "esc-5" })] } },
     detail: { status: 200, body: { escape: log().rows[0], events: [], truncated: false, check: null } },
     decide: { status: 200, body: log().rows[0] },
     gap: { status: 200, body: log().rows[0] },
-  };
-  useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
-  stubFetch(answers, calls);
+  }));
 });
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A ResizeObserver that reports one width as soon as an element is watched, as a laid-out browser does. */
-function stubWidth(width: number) {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private readonly callback: (entries: unknown[]) => void) {}
-      observe() {
-        this.callback([{ contentRect: { width } }]);
-      }
-      disconnect() {}
-      unobserve() {}
-    },
-  );
-}
-
 const tab = (name: RegExp | string) => screen.getByRole("tab", { name });
 
-describe("the log's Settings link", () => {
-  it("opens the escape settings, and draws at the full width, in a 640 px window and in the 320 px panel", async () => {
-    for (const draw of [() => undefined, () => stubWidth(600)]) {
-      draw();
-      const view = render(<LiveEscapes view="log" />);
-      expect(await screen.findByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings/crew/escapes/settings");
-      view.unmount();
-    }
-    render(<LiveEscapes view="log" panel />);
-    expect(await screen.findByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings/crew/escapes/settings");
-    expect(screen.getByRole("link", { name: "Coverage" })).toBeInTheDocument();
-  });
-
-  it("sits after Coverage and before the project chip, and the possible list has it too", async () => {
+describe("the log's header links", () => {
+  it("shows Coverage on the log, omits the retired Settings link, and writes nothing", async () => {
     const view = render(<LiveEscapes view="log" />);
-    const links = await screen.findAllByRole("link", { name: /Coverage|Settings/ });
-    expect(links.map((link) => link.textContent)).toEqual(["Coverage", "Settings"]);
-    view.unmount();
-    render(<LiveEscapes view="possible" />);
-    expect(await screen.findByRole("link", { name: "Settings" })).toHaveAttribute("href", "#/settings/crew/escapes/settings");
-    expect(screen.queryByRole("link", { name: "Coverage" })).toBeNull();
-  });
-
-  it("only links: nothing is written by drawing the header", async () => {
-    render(<LiveEscapes view="log" />);
-    await screen.findByRole("tablist", { name: "Escape log views" });
+    expect(await screen.findByRole("link", { name: "Coverage" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
     expect(posts(calls)).toEqual([]);
+    view.unmount();
+
+    render(<LiveEscapes view="possible" />);
+    await screen.findByRole("tablist", { name: "Escape log views" });
+    expect(screen.queryByRole("link", { name: "Coverage" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
   });
 });
 
@@ -150,7 +101,7 @@ describe("the tab strip: All escapes, Possible N and Report", () => {
     render(<LiveEscapes view="possible" panel />);
     expect(await screen.findByRole("tab", { name: "Possible 2" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "Open in Crew" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
     expect(screen.getAllByText(/Confirm$/).length).toBeGreaterThan(0);
   });
 });

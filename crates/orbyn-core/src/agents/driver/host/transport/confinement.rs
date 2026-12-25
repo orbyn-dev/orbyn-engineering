@@ -72,6 +72,7 @@ pub fn allowlist(
         env.insert("PATH".into(), path.to_owned());
     }
     env.remove("ORBYN_DATA_DIR");
+    env.remove("GH_HOST");
     env.retain(|name, _| !names_a_secret(name));
     env.extend(identity.iter().cloned());
     env.insert("ORBYN_WORKER_ID".into(), worker_id.to_owned());
@@ -86,7 +87,7 @@ pub fn argv_prefix(confine: &Confinement) -> Result<Vec<String>> {
     let mut command = ResolvedCommand {
         program: marker.clone(),
         prefix: Vec::new(),
-        path: marker.clone(),
+        path: marker,
     };
     confine.wrap(&mut command)?;
     let mut argv: Vec<OsString> = vec![command.program.into_os_string()];
@@ -114,9 +115,13 @@ pub fn build(spec: &RunSpec, family: &str) -> Result<Option<Value>> {
     let Some(confine) = &spec.confine else {
         return Ok(None);
     };
-    let identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
+    let mut identity = spec.crew_task.as_deref().map_or_else(Vec::new, |task| {
         worker_env(task, family, spec.model.as_deref())
     });
+    identity.extend(crate::agents::driver::forge_env::prepare_run_forge_env(
+        &spec.run_dir,
+        spec.forge_identity.as_ref(),
+    )?);
     let inherited: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let env = allowlist(
         &inherited,

@@ -89,22 +89,30 @@ describe("composer menu shortcuts (K41)", () => {
 
   it("composer.effort opens the effort menu", async () => {
     const user = userEvent.setup();
+    mock.threads.find((thread) => thread.id === "t-done")!.model = "opus";
     await openThread("t-done");
     await chord(user, "e");
     const menu = await screen.findByRole("menu", { name: "Composer options" });
     expect(within(menu).getByRole("menuitemradio", { name: /Medium/ })).toBeInTheDocument();
   });
 
-  it("composer.mode opens the permission menu", async () => {
+  it("composer.mode focuses the selected permission when effort is also available", async () => {
     const user = userEvent.setup();
+    mock.threads.find((thread) => thread.id === "t-done")!.model = "opus";
     await openThread("t-done");
     await chord(user, "a");
     const menu = await screen.findByRole("menu", { name: "Composer options" });
     expect(within(menu).getByRole("menuitemradio", { name: /Supervised/ })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitemradio", { name: /Medium/ })).toBeInTheDocument();
+    const permissions = within(menu).getByRole("group", { name: "Permissions" });
+    expect(within(permissions).getByRole("menuitemradio", { checked: true })).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Composer actions" })).toHaveFocus());
   });
 
   it("composer.increaseEffort and decreaseEffort step and wrap at both ends", async () => {
     const user = userEvent.setup();
+    mock.threads.find((thread) => thread.id === "t-done")!.model = "opus";
     await openThread("t-done");
     expect(effortLabel()).toContain("Effort: Medium");
     const press = async (key: string, shown: string) => {
@@ -148,46 +156,6 @@ describe("composer menu shortcuts (K41)", () => {
         ],
       },
     ]);
-    await openThread("t-done");
-    expect(effortLabel()).toContain("Effort: Medium");
-    await chord(user, "y");
-    await waitFor(() => expect(effortLabel()).toContain("Effort: High"));
-    const updated = mock.threads.find((t) => t.id === "t-done");
-    expect(updated?.options?.["config:reasoning_effort"]).toBe("high");
-    expect(updated?.effort).toBeUndefined();
-  });
-
-  it("steps an opaque ACP option on a generic ACP engine via thread.options without mutating thread.effort", async () => {
-    const user = userEvent.setup();
-    const target = mock.threads.find((t) => t.id === "t-done")!;
-    target.engine = "cursor";
-    target.model = "cursor-model";
-    target.effort = undefined;
-    target.options = {};
-    // Earlier tests mount App, which preloads engine models and caches threads; refresh both so the
-    // composer reads this edited mock thread and its custom catalog.
-    useWorkspace.setState({ threads: {} });
-    mock.setEngineModels("cursor", [
-      {
-        id: "cursor-model",
-        label: "Cursor Model",
-        description: null,
-        is_default: true,
-        custom: false,
-        options: [
-          {
-            id: "config:reasoning_effort",
-            label: "Reasoning effort",
-            values: [
-              { id: "low", label: "Low", default: false },
-              { id: "medium", label: "Medium", default: true },
-              { id: "high", label: "High", default: false },
-            ],
-          },
-        ],
-      },
-    ]);
-    await useModelStore.getState().reload("cursor");
     await openThread("t-done");
     expect(effortLabel()).toContain("Effort: Medium");
     await chord(user, "y");

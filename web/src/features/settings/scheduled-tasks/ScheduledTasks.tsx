@@ -1,19 +1,23 @@
 import { ScheduledTaskDefaults } from "./ScheduledTaskDefaults";
 export { ScheduledTaskDefaults };
+import "../rows/advancedGroup.css";
 import { chooseDraftEngine } from "../../../product/engines/draftEngine";
-import { AlertTriangle, Check, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronRight, Clock, CloudOff, Plus, RefreshCw, X } from "lucide-react";
 import "../ScheduledTasks.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { NETWORK_ERROR, deleteScheduledTask, listScheduledTasks, saveScheduledTask, setScheduledTaskEnabled } from "../api";
+import { useShallow } from "zustand/react/shallow";
+import { NETWORK_ERROR, deleteScheduledTask, saveScheduledTask, setScheduledTaskEnabled } from "../api";
 import type { ScheduledTask, WebhookFilter } from "../../../api/types";
-import { toFailure, useAsync } from "../../../lib/useAsync";
+import { toFailure } from "../../../lib/useAsync";
 import { relativeTime } from "../../../lib/format";
 import { cadence, offsetLabel } from "./scheduleTime";
-import { taskTone, WEEKDAYS } from "../../../product/tasks/taskSchedule";
+import { taskStatus, WEEKDAYS } from "../../../product/tasks/taskSchedule";
+import { useTaskList } from "./manualRuns";
 import { ScheduleList, ScheduleScope } from "./ScheduleScope";
 import { useConnectionKind } from "../../../product/state/connection";
 import { navigate, redirect, useRoute } from "../../../product/state/route";
-import { FieldNativeSelect, TaskTargetFields, TaskView } from "./TaskView";
+import { TaskSelectField, TaskTargetFields, TaskView } from "./TaskView";
+import { TaskCheckoutField } from "./TaskCheckoutField";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { Field, IconButton } from "../../../ui/controls";
@@ -21,7 +25,6 @@ import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
 import { PageBar } from "../../../product/ui/PageBar";
 import { Empty, Loading } from "../../../product/ui/states";
-const listTasks = (signal?: AbortSignal) => listScheduledTasks(signal);
 const MAX_INTERVAL = 2 ** 32 - 1;
 function intervalMinutes(value: string, fallback: number) {
   if (value === "") return fallback;
@@ -98,20 +101,12 @@ function WebhookFields({
         <Field label="Header">
           {(props) => <input {...props} placeholder="X-Hub-Signature-256" value={header} onChange={(event) => change({ header: event.target.value })} />}
         </Field>
-        <Field label="Encoding">
-          {(props) => (
-            <FieldNativeSelect
-              fieldProps={props}
-              ariaLabel="Encoding"
-              value={encoding}
-              options={[
-                { value: "hex", label: "Hex" },
-                { value: "base64", label: "Base64" },
-              ]}
-              onChange={(next) => change({ encoding: next })}
-            />
-          )}
-        </Field>
+        <TaskSelectField
+          label="Encoding"
+          value={encoding}
+          options={[{ value: "hex", label: "Hex" }, { value: "base64", label: "Base64" }]}
+          onChange={(next) => change({ encoding: next })}
+        />
         <Field label="Prefix">
           {(props) => <input {...props} placeholder="sha256=" value={prefix} onChange={(event) => change({ prefix: event.target.value })} />}
         </Field>
@@ -186,6 +181,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
   const [time, setTime] = useState(task?.schedule.time ?? "09:00");
   const [weekdays, setWeekdays] = useState<number[]>(task?.schedule.weekdays ?? []);
   const [project, setProject] = useState(task?.project_id ?? "");
+  const [threadId, setThreadId] = useState(task?.thread_id ?? "");
   const [hook, setHook] = useState({
     header: task?.signature?.header ?? "",
     encoding: task?.signature?.encoding ?? "hex",
@@ -197,7 +193,11 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
     maxAge: task?.max_age_seconds ? String(task.max_age_seconds) : "",
     timestamp: task?.timestamp_path ?? "",
   });
-  const threads = Object.values(useWorkspace((state) => state.threads)).filter((thread) => thread.project_id === project);
+  const threads = useWorkspace(
+    useShallow((state) =>
+      project ? Object.values(state.threads).filter((thread) => thread.project_id === project) : [],
+    ),
+  );
   const [after, setAfter] = useState(task?.schedule.after_thread ?? "");
   const [onlySuccess, setOnlySuccess] = useState(task?.schedule.only_on_success ?? false);
   const [error, setError] = useState<string | null>(null);
@@ -238,7 +238,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
     !projectChosen ? "a project" : "",
     !engineChosen ? "a provider" : "",
     kind === "after_thread" && !after ? "a thread to follow" : "",
-    kind === "webhook" && hook.dedupe.trim() && belowOne(hook.window) ? "a window of at least 1 second" : "",
+    kind === "webhook" && hook.dedupe.trim() && (hook.window.trim() === "" || belowOne(hook.window)) ? "a window of at least 1 second" : "",
     kind === "webhook" && belowOne(hook.maxAge) ? "a skip time of at least 1 second" : "",
   ].filter(Boolean);
   const saveReason = missing.length > 0 ? `${task ? "Save changes" : "Save task"} needs ${spokenList(missing)}.` : null;
@@ -246,7 +246,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
     if (offline || saving || missing.length || !engineChosen) return;
     setSaving(true);
     try {
-      const kept = task ? { thread_id: task.thread_id ?? undefined } : {};
+      const boundThread = threadId ? { thread_id: threadId } : {};
       const webhook =
         kind === "webhook"
           ? {
@@ -261,14 +261,14 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
             }
           : {};
       await saveScheduledTask(task ? task.id : null, {
-        ...kept,
+        ...boundThread,
         ...webhook,
         project_id: project,
         name,
-        prompt,
-        engine,
+        prompt, engine,
         model: model || undefined,
         permission_mode: permissionMode || undefined,
+        prerequisite: task?.prerequisite,
         schedule: {
           ...task?.schedule,
           kind,
@@ -312,21 +312,29 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       <Field label="What should the agent do?">
         {(props) => <textarea {...props} rows={3} value={prompt} onChange={(event) => setPrompt(event.target.value)} />}
       </Field>
-      <Field label="Project" hint={noProjects ? "No projects yet. Add one in Settings › Projects, then come back." : undefined}>
-        {(props) => (
-          <FieldNativeSelect
-            fieldProps={props}
-            ariaLabel="Project"
-            value={projectChosen ? project : ""}
-            options={[
-              ...(projectChosen ? [] : [{ value: "", label: projectPlaceholder, disabled: true }]),
-              ...(ownProject ? [{ value: project, label: "This task's project" }] : []),
-              ...projects.map((entry) => ({ value: entry.id, label: entry.name })),
-            ]}
-            onChange={setProject}
-          />
-        )}
-      </Field>
+      <TaskSelectField
+        label="Project"
+        hint={noProjects ? "No projects yet. Add one in Settings › Projects, then come back." : undefined}
+        value={projectChosen ? project : ""}
+        options={[
+          ...(projectChosen ? [] : [{ value: "", label: projectPlaceholder, disabled: true }]),
+          ...(ownProject ? [{ value: project, label: "This task's project" }] : []),
+          ...projects.map((entry) => ({ value: entry.id, label: entry.name })),
+        ]}
+        onChange={(next) => {
+          setProject(next);
+          if (next !== project) setThreadId("");
+        }}
+      />
+      {projectChosen ? (
+        <TaskCheckoutField
+          project={projects.find((entry) => entry.id === project)}
+          threads={threads}
+          value={threadId}
+          savedThreadId={task?.project_id === project ? task.thread_id : null}
+          onChange={setThreadId}
+        />
+      ) : null}
       <TaskTargetFields engine={engine} model={model} permissionMode={permissionMode}
         engineValue={engineChosen ? engine : ""}
         engineHint={noEngines ? "No providers yet. Add one in Settings › Providers, then come back." : undefined}
@@ -335,22 +343,17 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           ...(ownEngine ? [{ value: ownEngine, label: "This task's engine" }] : []),
           ...installedEngines.map((entry) => ({ value: entry.id, label: entry.name })),
         ]} onEngine={setEngine} onModel={setModel} onPermission={setPermissionMode} />
-      <Field label="Schedule">
-        {(props) => (
-          <FieldNativeSelect
-            fieldProps={props}
-            ariaLabel="Schedule"
-            value={kind}
-            options={[
-              { value: "interval", label: "Every few minutes" },
-              { value: "fixed_time", label: "At a time" },
-              { value: "webhook", label: "From a webhook" },
-              { value: "after_thread", label: "After another thread" },
-            ]}
-            onChange={(next) => setKind(next as typeof kind)}
-          />
-        )}
-      </Field>
+      <TaskSelectField
+        label="Schedule"
+        value={kind}
+        options={[
+          { value: "interval", label: "Every few minutes" },
+          { value: "fixed_time", label: "At a time" },
+          { value: "webhook", label: "From a webhook" },
+          { value: "after_thread", label: "After another thread" },
+        ]}
+        onChange={(next) => setKind(next as typeof kind)}
+      />
       {kind === "interval" ? (
         <Field label="Every (minutes)">
           {(props) => (
@@ -401,20 +404,15 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
       ) : null}
       {kind === "after_thread" ? (
         <>
-          <Field label="Thread">
-            {(props) => (
-              <FieldNativeSelect
-                fieldProps={props}
-                ariaLabel="Thread"
-                value={after}
-                options={[
-                  { value: "", label: "Choose a thread" },
-                  ...threads.map((thread) => ({ value: thread.id, label: thread.title })),
-                ]}
-                onChange={setAfter}
-              />
-            )}
-          </Field>
+          <TaskSelectField
+            label="Thread"
+            value={after}
+            options={[
+              { value: "", label: "Choose a thread" },
+              ...threads.map((thread) => ({ value: thread.id, label: thread.title })),
+            ]}
+            onChange={setAfter}
+          />
           <ToggleSwitch
             checked={onlySuccess}
             onChange={setOnlySuccess}
@@ -422,7 +420,7 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
           />
         </>
       ) : null}
-      {projectChosen && <ScheduleScope threadId={task?.thread_id} projectId={project} />}
+      {projectChosen && <ScheduleScope threadId={threadId || null} projectId={project} />}
       {offline && <p role="status">Reconnect to save changes. Your edits are still here.</p>}
       {saveReason ? (
         <p id={saveReasonId} className="field-hint">
@@ -445,17 +443,15 @@ function TaskDialog({ task, onClose, onSaved }: { task: ScheduledTask | null; on
 }
 /** Where the last firing ended: nothing yet, running or started, or the reason it failed. */
 function LastRun({ task }: { task: ScheduledTask }) {
-  const tone = taskTone(task);
+  const { tone, text } = taskStatus(task);
   if (tone === "idle") return <span className="task-last">—</span>;
   const when = task.last_run_at ? relativeTime(task.last_run_at) : "";
-  if (task.last_status.startsWith("skipped: ")) {
-    return <span className="task-last">Skipped · {task.last_status.slice("skipped: ".length)}</span>;
-  }
+  if (tone === "neutral") return <span className="task-last">{text}</span>;
   if (tone === "fail") {
     return (
       <span className="task-last" data-tone="fail">
         <X size={12} aria-hidden />
-        Failed · {task.last_status}
+        {text}
       </span>
     );
   }
@@ -466,19 +462,20 @@ function LastRun({ task }: { task: ScheduledTask }) {
     </span>
   );
 }
-function TasksView({ page }: { page: boolean }) {
-  const tasks = useAsync("tasks", listTasks);
+/** Scheduled tasks as a page of their own, reached from the sidebar. */
+export function ScheduledTasksPage() {
+  const tasks = useTaskList();
   const [creating, setCreating] = useState(false);
+  const [defaultsOpen, setDefaultsOpen] = useState(false);
   const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
   const route = useRoute();
-  const selection = route.name === "tasks" || (route.name === "settings" && route.section === "tasks") ? route : undefined;
+  const selection = route.name === "tasks" ? route : undefined;
   const linkedId = selection?.task;
   const openTask = linkedId === undefined ? undefined : tasks.data?.find((task) => task.id === linkedId);
   const select = (task?: string, edit?: boolean) => {
-    if (!page) navigate({ name: "settings", section: "tasks", task, edit });
-    else if (linkedId !== undefined) redirect({ name: "tasks", task, edit });
+    if (linkedId !== undefined) redirect({ name: "tasks", task, edit });
     else navigate({ name: "tasks", task, edit });
   };
   const closeEditor = (deleted = false) => {
@@ -501,24 +498,14 @@ function TasksView({ page }: { page: boolean }) {
       <NativeButton onClick={() => select()}>Back to scheduled tasks</NativeButton>
     </Empty>
   ) : openTask ? (
-    <TaskView key={openTask.id} task={openTask} onBack={() => select()} onChanged={tasks.reload} onEdit={() => select(openTask.id, true)} />
+    <TaskView key={openTask.id} task={openTask} onBack={() => select()} onEdit={() => select(openTask.id, true)} />
   ) : (
     <>
-      {page ? (
-        <PageBar actions={empty ? undefined : newTask}>
-          <h1 tabIndex={-1} data-page-title>
-            Scheduled tasks
-          </h1>
-        </PageBar>
-      ) : (
-        <>
-          <ScheduledTaskDefaults />
-          <div className="tasks-head">
-            <p className="set-grp">Tasks</p>
-            {empty ? null : newTask}
-          </div>
-        </>
-      )}
+      <PageBar actions={empty ? undefined : newTask}>
+        <h1 tabIndex={-1} data-page-title>
+          Scheduled tasks
+        </h1>
+      </PageBar>
       <div className="tasks-body">
         {offline ? <p className="banner" role="status"><CloudOff size={14} aria-hidden />You're offline. New task is unavailable.</p> : null}
         {tasks.status === "loading" ? (
@@ -564,7 +551,7 @@ function TasksView({ page }: { page: boolean }) {
                       checked={task.enabled}
                       onChange={(checked) => void act(setScheduledTaskEnabled(task.id, checked))}
                       label={`Enable ${task.name}`}
-                      className="setting-toggle-bare"
+                      hideLabel
                     />
                   </span>
                   <span role="cell" className="task-actions">
@@ -575,13 +562,28 @@ function TasksView({ page }: { page: boolean }) {
             })}
           </div>
         )}
+        <section className="set-adv" aria-label="Defaults">
+          <button
+            type="button"
+            className="set-adv-toggle"
+            aria-expanded={defaultsOpen}
+            aria-controls="tasks-defaults-body"
+            onClick={() => setDefaultsOpen((open) => !open)}
+          >
+            <ChevronRight size={14} strokeWidth={1.75} className="set-adv-chevron" data-open={defaultsOpen ? "true" : undefined} aria-hidden />
+            <span className="set-adv-label">Defaults</span>
+            {!defaultsOpen ? <span className="set-adv-summary">Usage limit guard and run notifications</span> : null}
+          </button>
+          <div id="tasks-defaults-body" className="set-adv-body" hidden={!defaultsOpen}>
+            {defaultsOpen ? <ScheduledTaskDefaults /> : null}
+          </div>
+        </section>
       </div>
     </>
   );
   const editing = selection?.edit && openTask ? openTask : null;
   const dialog = editing || (creating && linkedId === undefined)
     ? <TaskDialog key={editing ? `edit:${editing.id}` : "new"} task={editing} onClose={closeEditor} onSaved={tasks.reload} /> : null;
-  if (!page) return <>{content}{dialog}</>;
   const body = <div className="tasks-page">{content}{dialog}</div>;
   return openTask && tasks.data ? (
     <div className="schedule-detail">
@@ -589,12 +591,4 @@ function TasksView({ page }: { page: boolean }) {
       {body}
     </div>
   ) : body;
-}
-/** Scheduled tasks as a section of Settings. */
-export function ScheduledTasksSection() {
-  return <TasksView page={false} />;
-}
-/** Scheduled tasks as a page of their own, reached from the sidebar. */
-export function ScheduledTasksPage() {
-  return <TasksView page />;
 }

@@ -12,9 +12,8 @@ import { installMockFetch } from "../../../test-support";
 import { auditA11y } from "../../crew/shared/a11yAudit.test-support";
 import { setEngineHostApi } from "../../enginehost";
 import { SettingsPage } from "../SettingsPage";
-import { searchSettings } from "../settingsSearch";
+import { ConnectionStatusBlock } from "../maintenance/ConnectionStatusBlock";
 import ConnectionsPreview from "./ConnectionsPreview";
-import { ConnectionsSection } from "./ConnectionsSection";
 import { connectionsPreviewRoute } from "./previews";
 
 const TEST_CAPABILITIES: EngineCapabilities = {
@@ -71,19 +70,22 @@ afterEach(() => {
   useConnection.setState({ offline: false, serviceDown: false, restarting: false, remote: false });
 });
 
-describe("Settings › Connections routing and search", () => {
-  it("registers connections in SETTINGS_SECTIONS, parses #/settings/connections, and indexes search entries", () => {
-    expect(SETTINGS_SECTIONS).toContain("connections");
-    expect(parseRoute("#/settings/connections")).toEqual({ name: "settings", section: "connections" });
-    expect(searchSettings("device network", false).map((entry) => entry.section)).toEqual(["connections"]);
-    expect(searchSettings("connection states", false).map((entry) => entry.section)).toEqual(["connections"]);
+describe("Settings › Connections retirement and redirect to Maintenance", () => {
+  it("retires connections from SETTINGS_SECTIONS and redirects #/settings/connections to maintenance", () => {
+    expect(SETTINGS_SECTIONS).not.toContain("connections");
+    expect(parseRoute("#/settings/connections")).toEqual({ name: "settings", section: "maintenance" });
   });
 
-  it("renders Connections inside SettingsPage with a single h1 and passes structural a11y", async () => {
+  it("renders ConnectionStatusBlock inside System › Service & diagnostics with a single h1 and passes structural a11y", async () => {
+    const user = userEvent.setup();
     window.location.hash = "#/settings/connections";
-    const { container } = render(<SettingsPage section="connections" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "Connections" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("heading", { level: 1, name: "Connections" })).toBeInTheDocument();
+    const { container } = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
+    expect(await screen.findByRole("link", { name: "System" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { level: 1, name: "System" })).toBeInTheDocument();
+    expect(window.location.hash).toBe("#/settings/maintenance");
+    await user.click(screen.getByRole("button", { name: "Service & diagnostics" }));
+    expect(await screen.findByText("Device network")).toBeVisible();
+    expect(screen.getByText("Orbyn service", { selector: ".setting-line-title" })).toBeVisible();
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -93,14 +95,14 @@ describe("Settings › Connections routing and search", () => {
   });
 });
 
-describe("ConnectionsSection live status mapping", () => {
+describe("ConnectionStatusBlock live status mapping", () => {
   it("maps Device network and Orbyn service across Connected, service-down Unavailable, and offline Disconnected", async () => {
     const user = userEvent.setup();
     const probe = vi.fn().mockResolvedValue({});
     const stopWatch = watchConnection(probe);
 
     try {
-      const { rerender } = render(<ConnectionsSection />);
+      const { rerender } = render(<ConnectionStatusBlock />);
       const deviceRow = screen.getByText("Device network").closest(".setting-line") as HTMLElement;
       const serviceRow = screen.getByText("Orbyn service").closest(".setting-line") as HTMLElement;
 
@@ -111,7 +113,7 @@ describe("ConnectionsSection live status mapping", () => {
       act(() => {
         useConnection.setState({ offline: false, serviceDown: true, restarting: false });
       });
-      rerender(<ConnectionsSection />);
+      rerender(<ConnectionStatusBlock />);
       expect(within(deviceRow).getByText("Connected")).toBeVisible();
       expect(within(serviceRow).getByText("Unavailable")).toBeVisible();
       expect(within(serviceRow).getByText("Can’t reach the Orbyn service.")).toBeVisible();
@@ -122,7 +124,7 @@ describe("ConnectionsSection live status mapping", () => {
       act(() => {
         useConnection.setState({ offline: true, serviceDown: false });
       });
-      rerender(<ConnectionsSection />);
+      rerender(<ConnectionStatusBlock />);
       expect(within(deviceRow).getByText("Disconnected")).toBeVisible();
       expect(within(deviceRow).getByText("Offline — messages queue and send when you’re back")).toBeVisible();
       expect(within(serviceRow).getByText("Disconnected")).toBeVisible();
@@ -133,7 +135,7 @@ describe("ConnectionsSection live status mapping", () => {
 
   it("maps navigator.onLine === false to Disconnected even before store event fires", () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-    render(<ConnectionsSection />);
+    render(<ConnectionStatusBlock />);
     const deviceRow = screen.getByText("Device network").closest(".setting-line") as HTMLElement;
     expect(within(deviceRow).getByText("Disconnected")).toBeVisible();
     expect(within(deviceRow).getByText("Offline — messages queue and send when you’re back")).toBeVisible();
@@ -176,7 +178,7 @@ describe("ConnectionsSection live status mapping", () => {
     });
 
     const user = userEvent.setup();
-    const { container } = render(<ConnectionsSection />);
+    const { container } = render(<ConnectionStatusBlock />);
     await user.click(screen.getByText("Provider & host details"));
 
     const hostsTable = await screen.findByRole("table", { name: "Engine hosts" });
@@ -200,9 +202,9 @@ describe("ConnectionsSection live status mapping", () => {
   });
 });
 
-describe("ConnectionsSection hides Compare toggle on live Settings", () => {
+describe("ConnectionStatusBlock hides Compare toggle on live Settings", () => {
   it("does not expose the dev Compare toggle or MacBook Pro sample rows on live Settings, while preview renders conn-compare cleanly", async () => {
-    const { container, unmount } = render(<SettingsPage section="connections" onClose={() => undefined} />);
+    const { container, unmount } = render(<ConnectionStatusBlock />);
 
     const lead = await screen.findByText(/Read-only local connection status. Credentials stay hidden./);
     expect(lead).toHaveTextContent("Read-only local connection status. Credentials stay hidden. Manage MCP & Connectors in Plugins.");
@@ -293,11 +295,11 @@ describe("Connections dev-only preview frames (conn-defs, conn-compare)", () => 
   });
 
   it("opens the provider & host details disclosure when reveal-setting bubbles from a child heading", () => {
-    const { container } = render(<ConnectionsSection />);
+    const { container } = render(<ConnectionStatusBlock />);
     const details = container.querySelector<HTMLDetailsElement>("details.conn-disclosure");
     expect(details).not.toBeNull();
     expect(details?.open).toBe(false);
-    const heading = container.querySelector("#connections-engine-hosts");
+    const heading = container.querySelector("#maintenance-engine-hosts");
     expect(heading).not.toBeNull();
     act(() => {
       heading?.dispatchEvent(new Event("reveal-setting", { bubbles: true }));

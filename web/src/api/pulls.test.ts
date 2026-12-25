@@ -3,6 +3,12 @@ import { pullsApi, pullsIn } from "./pulls";
 
 afterEach(() => vi.unstubAllGlobals());
 
+const stubUrls = (body = "[]") => {
+  const fetchMock = vi.fn(async () => new Response(body, { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  return () => (fetchMock.mock.calls as unknown as [string][]).map(([url]) => url);
+};
+
 describe("pullsApi.details", () => {
   it("posts the listed rows and whether the refresh was the person's own", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ details: [], paused: [] }), { status: 200 }));
@@ -30,14 +36,8 @@ describe("pullsIn(...).details", () => {
 });
 
 describe("a refresh the person pressed", () => {
-  const urls = () => {
-    const fetchMock = vi.fn(async () => new Response("[]", { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
-    return () => (fetchMock.mock.calls as unknown as [string][]).map(([url]) => url);
-  };
-
   it("refreshes file marks and failed checks in the selected repository", async () => {
-    const seen = urls();
+    const seen = stubUrls();
     await pullsIn("second repo").files("p", 7, undefined, undefined, true);
     await pullsIn("second repo").checks("p", 7, undefined, undefined, true);
     expect(seen()).toEqual([
@@ -47,7 +47,7 @@ describe("a refresh the person pressed", () => {
   });
 
   it("asks for a real read of the list, the detail and the forges", async () => {
-    const seen = urls();
+    const seen = stubUrls();
     await pullsApi.list("open", "", undefined, undefined, true);
     await pullsApi.list("open", "", undefined, undefined, false);
     await pullsApi.detail("p", 3, undefined, undefined, true);
@@ -61,14 +61,8 @@ describe("a refresh the person pressed", () => {
 });
 
 describe("a pull request of a project's other repository", () => {
-  const urls = () => {
-    const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
-    return () => (fetchMock.mock.calls as unknown as [string][]).map(([url]) => url);
-  };
-
   it("names the repository on every read and write of the pull request, and sends nothing for the project's own", async () => {
-    const seen = urls();
+    const seen = stubUrls("{}");
     await pullsApi.detail("p", 7, undefined, undefined, false, "r2");
     await pullsApi.detail("p", 7, undefined, undefined, true, "r2");
     await pullsApi.checks("p", 7, undefined, "r2");
@@ -260,4 +254,18 @@ it("reads and changes Azure Boards links only on the selected pull and repositor
     [path, "GET"],
   ]);
   expect(JSON.parse(calls.mock.calls[1]![1].body as string)).toEqual(change);
+});
+
+describe("pullsApi.projectRepos", () => {
+  it("returns empty array on 404 when multi-repo is disabled, but rethrows aborts and server errors", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "not_found", message: "off" }), { status: 404 })));
+    await expect(pullsApi.projectRepos("p1")).resolves.toEqual([]);
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "internal", message: "boom" }), { status: 500 })));
+    await expect(pullsApi.projectRepos("p1")).rejects.toMatchObject({ status: 500 });
+
+    const abortErr = new DOMException("Aborted", "AbortError");
+    vi.stubGlobal("fetch", vi.fn(async () => { throw abortErr; }));
+    await expect(pullsApi.projectRepos("p1")).rejects.toThrow("Aborted");
+  });
 });

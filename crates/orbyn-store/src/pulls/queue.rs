@@ -1,6 +1,9 @@
 //! Queued messages and attachment records. A queued message becomes a run in one
 //! transaction, so it can neither start twice nor vanish between the two steps.
 
+mod enqueue;
+mod reorder;
+
 use std::collections::HashSet;
 
 use orbyn_contracts::{
@@ -22,7 +25,7 @@ pub struct PullGuideWrite<'a> {
     pub thread_id: Option<&'a str>,
 }
 
-fn queued_row(row: &Row<'_>) -> rusqlite::Result<QueuedMessage> {
+pub(super) fn queued_row(row: &Row<'_>) -> rusqlite::Result<QueuedMessage> {
     let ids: String = row.get("attachment_ids")?;
     Ok(QueuedMessage {
         id: row.get("id")?,
@@ -159,9 +162,7 @@ impl Store {
         self.enqueue_asked(thread_id, prompt, attachments, selection, false)
     }
 
-    /// Queues a message Crew itself asks the lead to read: a task's result, a review, or a start
-    /// it refused. The run that starts from it is judged by what the lead leaves behind, not by
-    /// what it says, because the person did not send it (docs/engine-run-contract.md).
+    /// Crew notes are judged by the lead's output (docs/engine-run-contract.md).
     pub fn enqueue_crew_note(
         &self,
         thread_id: &str,
@@ -264,39 +265,6 @@ impl Store {
             .ok_or_else(|| CoreError::NotFound("queued message".into()))
     }
 
-    pub fn list_queue(&self, thread_id: &str) -> Result<Vec<QueuedMessage>> {
-        let conn = self.reader();
-        let mut statement = conn.prepare_cached(
-            "SELECT * FROM queued_messages WHERE thread_id = ?1 ORDER BY urgent DESC, rowid",
-        )?;
-        let rows = statement.query_map([thread_id], queued_row)?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
-    pub fn edit_queued(&self, id: &str, prompt: &str) -> Result<QueuedMessage> {
-        self.commit(|tx, _| {
-            let changed = tx.execute(
-                "UPDATE queued_messages SET prompt = ?2 WHERE id = ?1",
-                params![id, prompt],
-            )?;
-            if changed == 0 {
-                return Err(CoreError::NotFound("queued message".into()));
-            }
-            Ok(())
-        })?;
-        self.queued(id)
-    }
-
-    pub fn remove_queued(&self, id: &str) -> Result<()> {
-        self.commit(|tx, _| {
-            let changed = tx.execute("DELETE FROM queued_messages WHERE id = ?1", [id])?;
-            if changed == 0 {
-                return Err(CoreError::NotFound("queued message".into()));
-            }
-            Ok(())
-        })
-    }
-
     /// Puts one message next in line, past any hold.
     pub fn mark_urgent(&self, id: &str) -> Result<QueuedMessage> {
         self.commit(|tx, _| {
@@ -356,11 +324,11 @@ impl Store {
                     actor,
                 },
             )?;
-            tx.execute("DELETE FROM queued_messages WHERE id = ?1", [&message.id])?;
             tx.execute(
-                "UPDATE runs SET queued_message_id = ?2, crew_note = ?3 WHERE id = ?1",
+                enqueue::LINK_RUN,
                 params![run.id, message.id, crew_note],
             )?;
+            tx.execute("DELETE FROM queued_messages WHERE id = ?1", [&message.id])?;
             apply_selection(
                 tx,
                 appended,

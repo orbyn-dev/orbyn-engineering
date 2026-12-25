@@ -235,3 +235,63 @@ fn the_login_shell_child_gets_a_cleared_environment() {
     }
     assert_eq!(path, Some(vec![PathBuf::from("/usr/bin")]), "{path:?}");
 }
+
+#[tokio::test]
+async fn non_blocking_cache_signals_late_waiters_and_shell_warming() {
+    let cache = std::sync::Arc::new(LoginPathCache::new());
+    let mut ready = cache.subscribe();
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let bg = std::sync::Arc::clone(&cache);
+    let handle = std::thread::spawn(move || {
+        let _ = rx.recv();
+        bg.publish(Some(vec![PathBuf::from("/n/bin")]));
+    });
+    let t0 = std::time::Instant::now();
+    assert_eq!(cache.get(), None);
+    assert!(!*ready.borrow());
+    assert!(t0.elapsed() < std::time::Duration::from_millis(50));
+
+    tx.send(()).unwrap();
+    ready.wait_for(|&d| d).await.unwrap();
+    assert_eq!(cache.get(), Some(vec![PathBuf::from("/n/bin")]));
+    handle.join().unwrap();
+
+    // Late waiter after publish returns immediately with the published paths.
+    let mut late = cache.subscribe();
+    let t1 = std::time::Instant::now();
+    late.wait_for(|&d| d).await.unwrap();
+    assert!(t1.elapsed() < std::time::Duration::from_millis(50));
+    assert_eq!(cache.get(), Some(vec![PathBuf::from("/n/bin")]));
+
+    warm_login_path();
+    wait_login_path_ready().await;
+    assert!(!has_login_path());
+
+    #[cfg(unix)]
+    {
+        let dir = orbyn_util::testing::TempDir::new();
+        let gate = dir.path().join("go");
+        let shell = executable_script(
+            &dir,
+            "gated",
+            &format!(
+                "#!/bin/sh\nwhile [ ! -f '{}' ]; do sleep 0.01; done\nprintf '__ORBYN_PATH__/custom/bin__ORBYN_PATH__'\n",
+                gate.display()
+            ),
+        );
+        let sh_cache = std::sync::Arc::new(LoginPathCache::new());
+        let mut sh_ready = sh_cache.subscribe();
+        let bg = std::sync::Arc::clone(&sh_cache);
+        let h = std::thread::spawn(move || {
+            bg.publish(login_shell_path(&shell, std::time::Duration::from_secs(5)));
+        });
+        assert_eq!(sh_cache.get(), None);
+        std::fs::write(&gate, "1").unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), sh_ready.wait_for(|&d| d))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(sh_cache.get(), Some(vec![PathBuf::from("/custom/bin")]));
+        h.join().unwrap();
+    }
+}

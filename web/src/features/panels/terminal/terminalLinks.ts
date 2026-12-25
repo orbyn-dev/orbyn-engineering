@@ -21,6 +21,7 @@ export function findLinks(line: string): FoundLink[] {
 export interface FoundFileLink {
   path: string;
   line: number | null;
+  endLine?: number | null;
   column: number | null;
   /** Zero-based, inclusive of `start` and exclusive of `end`. */
   start: number;
@@ -36,21 +37,57 @@ const CANDIDATE = /[^\s<>"'`|]+/g;
 const LEADING = /^[([{]+/;
 /** Punctuation around a path belongs to the sentence. */
 const AROUND = /[.,;:!?)\]}]+$/;
-/** `:line` or `:line:col`, with the first colon followed by digits. */
+/** `:line`, `:line:col`, `:line-endLine`, or `#Lline[Ccol][-LendLine]`. */
+const HASH_SUFFIX = /^(.*?)#L(\d+)(?:C(\d+))?(?:-L?(\d+)(?:C\d+)?)?$/i;
+const COLON_RANGE = /^(.*?):(\d+)-(\d+)$/;
 const SUFFIX = /^(.*?):(\d+)(?::(\d+))?$/;
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 /** A bare host and port is an address, not a file. */
 const HOST_PORT = /^[A-Za-z0-9.-]+:\d+(?:[\\/]|$)/;
 
+const positiveInt = (value: string | undefined): number | null => {
+  if (!value) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
+};
+
 function parsePath(text: string): Omit<FoundFileLink, "start" | "end"> | null {
   if (!text || SCHEME.test(text)) return null;
-  const suffix = text.match(SUFFIX);
-  const path = suffix ? suffix[1] : text;
+  let path = text;
+  let line: number | null = null;
+  let endLine: number | null = null;
+  let column: number | null = null;
+
+  const hash = text.match(HASH_SUFFIX);
+  const range = !hash ? text.match(COLON_RANGE) : null;
+  const suffix = !hash && !range ? text.match(SUFFIX) : null;
+
+  if (hash) {
+    path = hash[1] ?? "";
+    line = positiveInt(hash[2]);
+    column = positiveInt(hash[3]);
+    const endRaw = positiveInt(hash[4]);
+    endLine = line !== null && endRaw !== null && endRaw >= line ? endRaw : null;
+    if (line === null) return null;
+  } else if (range) {
+    path = range[1] ?? "";
+    line = positiveInt(range[2]);
+    const endRaw = positiveInt(range[3]);
+    if (line === null || endRaw === null || endRaw < line) return null;
+    endLine = endRaw;
+  } else if (suffix) {
+    path = suffix[1] ?? "";
+    line = positiveInt(suffix[2]);
+    column = suffix[3] ? positiveInt(suffix[3]) : null;
+    if (line === null || (suffix[3] && column === null)) return null;
+  }
+
   if (!path || !/[\\/]/.test(path) || HOST_PORT.test(path) || /[\\/]$/.test(path)) return null;
   return {
     path,
-    line: suffix ? Number(suffix[2]) : null,
-    column: suffix && suffix[3] ? Number(suffix[3]) : null,
+    line,
+    ...(endLine !== null ? { endLine } : {}),
+    column,
   };
 }
 
@@ -81,7 +118,12 @@ export function findTerminalLinks(line: string): TerminalLink[] {
 
 function label(link: TerminalLink): string {
   if (link.kind === "url") return link.url;
-  const suffix = link.line === null ? "" : `:${link.line}${link.column === null ? "" : `:${link.column}`}`;
+  const suffix =
+    link.line === null
+      ? ""
+      : link.endLine
+        ? `:${link.line}-${link.endLine}`
+        : `:${link.line}${link.column === null ? "" : `:${link.column}`}`;
   return `${link.path}${suffix}`;
 }
 

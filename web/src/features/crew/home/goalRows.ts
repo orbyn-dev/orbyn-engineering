@@ -2,6 +2,179 @@ import type { CrewGoal } from "../../../generated/CrewGoal";
 import type { CrewGoalAttempt } from "../../../generated/CrewGoalAttempt";
 import type { CrewGoalStep } from "../../../generated/CrewGoalStep";
 
+export type ParallelUnitState =
+  | "queued"
+  | "executing"
+  | "waiting"
+  | "failed"
+  | "complete"
+  | "verified"
+  | "unknown";
+
+export const PARALLEL_UNIT_LABELS: Readonly<Record<ParallelUnitState, string>> = {
+  queued: "Queued",
+  executing: "Executing",
+  waiting: "Waiting",
+  failed: "Failed",
+  complete: "Complete",
+  verified: "Verified",
+  unknown: "Unknown evidence",
+};
+
+export interface DependencyChainNode {
+  id: string;
+  title: string;
+  owner: string | null;
+  state: ParallelUnitState;
+  stateLabel: string;
+  cycle?: boolean;
+}
+
+export interface ChainInput {
+  id: string;
+  title: string;
+  owner: string | null;
+  state: ParallelUnitState;
+  dependsOn: readonly string[];
+}
+
+/** True only when recorded non-empty, non-placeholder evidence exists. */
+export function hasRecordedEvidence(evidence: string | null | undefined): boolean {
+  if (typeof evidence !== "string") return false;
+  const trimmed = evidence.trim();
+  if (!trimmed) return false;
+  return !/^(unknown|none|n\/a)$/i.test(trimmed);
+}
+
+/**
+ * A successful writer receipt proves completion. Only a passing check, review or
+ * explicit service verdict can establish verification.
+ * Never returns "verified" when recorded evidence is missing, empty, or unknown.
+ */
+export function classifyParallelState(input: {
+  state?: string | null;
+  waitingOnCount?: number;
+  evidence?: string | null;
+  superseded?: boolean;
+  verification?: string | null;
+  kind?: string;
+}): ParallelUnitState {
+  if (input.superseded) return "unknown";
+  const state = (input.state ?? "").trim().toLowerCase();
+  const verification = (input.verification ?? "").trim().toLowerCase();
+  const waiting = (input.waitingOnCount ?? 0) > 0;
+
+  if (state === "running" || state === "in_progress" || state === "recovering") return "executing";
+  if (state === "failed" || state === "cancelled" || state === "interrupted") return "failed";
+  if (state === "waiting" || state === "blocked" || state === "needs_person") return "waiting";
+  if (state === "queued" || state === "ready" || state === "pending") {
+    return waiting ? "waiting" : "queued";
+  }
+  if (state === "succeeded" || state === "completed") {
+    if (verification === "failed") return "failed";
+    if (verification === "pending" || verification === "stale") return "waiting";
+    if (verification === "unknown" || !hasRecordedEvidence(input.evidence)) return "unknown";
+    if (verification === "verified") return "verified";
+    if (verification) return verification === "not_required" ? "complete" : "unknown";
+    return input.kind === "check" || input.kind === "review" ? "verified" : "complete";
+  }
+  return "unknown";
+}
+
+export function buildDependencyChains(items: readonly ChainInput[]): DependencyChainNode[][] {
+  const byId = new Map<string, ChainInput>();
+  const rawChildren = new Map<string, string[]>();
+  for (const item of items) byId.set(item.id, item);
+  for (const item of items) {
+    for (const dep of item.dependsOn) {
+      if (!byId.has(dep) || dep === item.id) continue;
+      const list = rawChildren.get(dep) ?? [];
+      if (!list.includes(item.id)) list.push(item.id);
+      rawChildren.set(dep, list);
+    }
+  }
+  // Transitive reduction: drop direct edge u -> v when v is already reachable from u via another child.
+  const canReach = (start: string, target: string): boolean => {
+    const seen = new Set<string>([start]);
+    const stack = [start];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      for (const next of rawChildren.get(current) ?? []) {
+        if (next === target) return true;
+        if (!seen.has(next)) {
+          seen.add(next);
+          stack.push(next);
+        }
+      }
+    }
+    return false;
+  };
+  const children = new Map<string, string[]>();
+  const hasParent = new Set<string>();
+  for (const [parent, kids] of rawChildren) {
+    const reduced = kids.filter(
+      (kid) => !kids.some((other) => other !== kid && canReach(other, kid) && !canReach(kid, other)),
+    );
+    if (reduced.length > 0) {
+      children.set(parent, reduced);
+      for (const kid of reduced) hasParent.add(kid);
+    }
+  }
+  const roots = items.filter((item) => !hasParent.has(item.id) && (children.get(item.id)?.length ?? 0) > 0);
+  const chains: DependencyChainNode[][] = [];
+  const emittedKeys = new Set<string>();
+  const visitedAny = new Set<string>();
+  const toNode = (item: ChainInput, cycle = false): DependencyChainNode => ({
+    id: item.id,
+    title: item.title,
+    owner: item.owner,
+    state: item.state,
+    stateLabel: cycle ? "Cycle" : PARALLEL_UNIT_LABELS[item.state],
+    ...(cycle ? { cycle: true } : {}),
+  });
+  const pushUnique = (chain: DependencyChainNode[]) => {
+    const key = chain.map((node) => `${node.id}${node.cycle ? ":cycle" : ""}`).join("->");
+    if (emittedKeys.has(key)) return;
+    emittedKeys.add(key);
+    chains.push(chain);
+  };
+  const walk = (id: string, path: DependencyChainNode[], seen: Set<string>) => {
+    const item = byId.get(id);
+    if (!item) return;
+    if (seen.has(id)) {
+      if (path.length >= 1 && chains.length < 6) {
+        pushUnique([...path, toNode(item, true)]);
+      }
+      return;
+    }
+    visitedAny.add(id);
+    const nextSeen = new Set(seen);
+    nextSeen.add(id);
+    const nextPath = [...path, toNode(item)];
+    const kids = children.get(id) ?? [];
+    if (kids.length === 0) {
+      if (nextPath.length >= 2) pushUnique(nextPath);
+      return;
+    }
+    for (const kid of kids) {
+      if (chains.length >= 6) break;
+      walk(kid, nextPath, nextSeen);
+    }
+  };
+  for (const root of roots) {
+    if (chains.length >= 6) break;
+    walk(root.id, [], new Set());
+  }
+  // Surface pure dependency cycles (components with no root) instead of silently dropping them.
+  for (const item of items) {
+    if (chains.length >= 6) break;
+    if (!visitedAny.has(item.id) && (children.get(item.id)?.length ?? 0) > 0) {
+      walk(item.id, [], new Set());
+    }
+  }
+  return chains;
+}
+
 export interface GoalRow {
   step: CrewGoalStep;
   attempts: CrewGoalAttempt[];
@@ -19,9 +192,27 @@ export const goalLabels: Record<string, string> = {
   superseded: "Outdated", recovering: "Recovering",
 };
 
-export function goalRows(goal: CrewGoal): GoalRow[] {
+/** Keep the recovery count and task details tied to the same current result. */
+export function goalRecovery(attempts: readonly CrewGoalAttempt[]): "restart" | "retry" | null {
+  const latest = attempts.at(-1);
+  if (latest?.state !== "succeeded" || latest.superseded_at) return null;
+  const prior = attempts.slice(0, -1);
+  if (prior.some((attempt) => attempt.state === "interrupted")) return "restart";
+  return prior.some((attempt) => attempt.state === "failed" || attempt.superseded_at) ? "retry" : null;
+}
+
+/** A running record alone cannot establish that a bot is still executing. */
+export function goalAttemptForDisplay(goal: CrewGoal, attempt: CrewGoalAttempt, stale: boolean) {
+  if (attempt.state !== "running") return attempt;
+  const live = goal.state === "active" || goal.state === "paused";
+  return !stale && live && !attempt.superseded_at && !attempt.ended_at && attempt.bot_id &&
+    attempt.started_at && Number.isFinite(Date.parse(attempt.started_at)) ? attempt : { ...attempt, state: "unknown" };
+}
+
+export function goalRows(goal: CrewGoal, stale = false): GoalRow[] {
   const rows = goal.plan.steps.map((step) => {
-    const attempts = goal.attempts.filter((attempt) => attempt.step_id === step.id);
+    const attempts = goal.attempts.filter((attempt) => attempt.step_id === step.id)
+      .map((attempt, i, all) => goalAttemptForDisplay(goal, attempt, stale || i !== all.length - 1));
     return { step, attempts, latest: attempts.at(-1) };
   });
   return rows.map((row) => {
@@ -45,7 +236,7 @@ export function goalActivitySummary(goal: CrewGoal): string {
   for (const { latest } of goalRows(goal)) {
     if (!latest || latest.superseded_at || latest.ended_at) continue;
     if (latest.state === "queued" && !latest.started_at) queued++;
-    if (latest.state === "running" && latest.bot_id && latest.started_at && Number.isFinite(Date.parse(latest.started_at))) {
+    if (latest.state === "running") {
       working.add(latest.bot_id);
     }
   }

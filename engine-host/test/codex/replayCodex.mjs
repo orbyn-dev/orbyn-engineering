@@ -23,8 +23,6 @@ const SKIP_METHODS = new Set([
   "thread/backgroundTerminals/list",
   "thread/backgroundTerminals/terminate",
 ]);
-// Fields of turn/start that belong to T3's runtime mode and are deliberately replaced by this host.
-const TURN_START_IGNORED = ["approvalPolicy", "approvalsReviewer", "sandboxPolicy", "collaborationMode", "additionalContext"];
 // Fields of thread/start and its siblings that are T3's recorder config, not this host's.
 const THREAD_IGNORED = ["approvalPolicy", "approvalsReviewer", "sandbox", "serviceName", "sessionStartSource", "threadSource"];
 
@@ -50,10 +48,6 @@ function prepare(body) {
   return entries;
 }
 
-function checkMethod(expected, actual) {
-  assert.equal(actual.method, expected.method, "method");
-}
-
 function checkThread(expected, actual) {
   const wanted = expected.params ?? {};
   const got = actual.params ?? {};
@@ -70,7 +64,7 @@ function check(expected, actual) {
     assert.ok("result" in actual || "error" in actual, "server request reply carries a result");
     return;
   }
-  checkMethod(expected, actual);
+  assert.equal(actual.method, expected.method, "method");
   const wanted = expected.params ?? {};
   const got = actual.params ?? {};
   switch (expected.method) {

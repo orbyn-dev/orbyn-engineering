@@ -10,6 +10,7 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { ChiefPlanDock } from "../../../thread/crew/todos/ChiefPlanDock";
 import { WorkflowPlanActions } from "../WorkflowPlanActions";
 import { WORKFLOW_COPY } from "../workflowContract";
+import { bugFixWorkflow, step } from "./test-support";
 
 interface Call { method: string; url: string; body?: unknown; }
 
@@ -28,19 +29,7 @@ const parent: Thread = {
   created_at: "2026-12-16T09:00:00Z", updated_at: "2026-12-16T10:00:00Z", active_run: null, last_run_state: null,
 };
 
-const step = (over: Record<string, unknown> = {}) => ({
-  id: "step-fix", label: "Reproduce the failing case", kind: "work", role: "builder", depends_on: [], review: false, ...over,
-});
-const bugFix = () => ({
-  id: "wf-qa-1", project_id: "p1", name: "Bug fix", step_count: 3,
-  counts: { work: 1, check: 1, review: 1, delivery: 0 },
-  steps: [
-    step(),
-    step({ id: "step-check", label: "Run the focused checks", kind: "check", role: "tester", depends_on: ["step-fix"], check: { kind: "command", commands: ["SECRET COMMAND"] } }),
-    step({ id: "step-review", label: "Review the fix", kind: "review", role: "reviewer", review: true, review_kind: "independent", depends_on: ["step-fix", "step-check"], prompt_template: "SECRET PROMPT {objective}" }),
-  ],
-  created_at: "2026-12-16T09:00:00Z", updated_at: "2026-12-16T10:00:00Z",
-});
+const bugFix = () => bugFixWorkflow({}, { reviewDependsOn: ["step-fix", "step-check"] });
 const release = () => ({
   id: "wf-qa-2", project_id: "p1", name: "Release", step_count: 4,
   counts: { work: 1, check: 1, review: 1, delivery: 1 },
@@ -349,19 +338,24 @@ describe("Chief plan dock mount", () => {
     expect(nonGetCalls()).toHaveLength(0);
   });
 
-  it("shows Save as workflow and Workflows only when a current plan has steps and the thread's project is known", async () => {
+  it("tucks Save as workflow and Workflows inside the expanded To-do dock only when a current plan has steps and the thread's project is known", async () => {
+    const user = userEvent.setup();
     useWorkspace.setState({ threads: { lead: parent } });
     const view = render(<ChiefPlanDock threadId="lead" />);
-    expect(await screen.findByRole("button", { name: "Workflows" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save as workflow" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^To-dos/ })).toBeInTheDocument();
+    const toggle = await screen.findByRole("button", { name: /^To-dos/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save as workflow" })).toBeNull();
+    await user.click(toggle);
     const pill = screen.getByRole("region", { name: "To-dos" });
-    expect(within(pill).queryByRole("button", { name: "Workflows" })).toBeNull();
-    expect(within(pill).queryByRole("button", { name: "Save as workflow" })).toBeNull();
+    expect(within(pill).getByRole("button", { name: "Workflows" })).toBeInTheDocument();
+    expect(within(pill).getByRole("button", { name: "Save as workflow" })).toBeInTheDocument();
     view.unmount();
 
     useWorkspace.setState({ threads: {} });
     render(<ChiefPlanDock threadId="lead" />);
+    const noProjectToggle = await screen.findByRole("button", { name: /^To-dos/ });
+    await user.click(noProjectToggle);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull());
     expect(screen.queryByRole("button", { name: "Save as workflow" })).toBeNull();
   });

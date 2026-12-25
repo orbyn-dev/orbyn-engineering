@@ -12,6 +12,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import * as channel from "./crewChannelApi";
 import { CrewGoalActivity } from "./CrewGoalActivity";
 import { attemptBars, goalActivitySummary, goalRows, goalWindow } from "./goalRows";
+import { resetPendingStopsForTests } from "../writes/pendingStops";
 
 const thread: Thread = {
   id: "t-done", project_id: "p-app", title: "Export invoices", engine: "claude", model: "opus", cwd: "/r",
@@ -32,7 +33,10 @@ beforeEach(() => {
   vi.spyOn(channel, "getThreadBots").mockResolvedValue(snapshot);
   vi.spyOn(channel, "subscribeThreadChannel").mockReturnValue(() => {});
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  resetPendingStopsForTests();
+  vi.restoreAllMocks();
+});
 
 describe("Crew goal history", () => {
   it("projects only explicit prerequisites, preserves both attempts and excludes superseded checks", () => {
@@ -61,12 +65,30 @@ describe("Crew goal history", () => {
     expect(goalActivitySummary({ ...goal, state: "stopped" })).toBe("");
   });
 
+  async function checkInactiveAttempts() {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Fix date boundary/ }));
+    const details = screen.getByRole("region", { name: "Task evidence" });
+    expect(details).toHaveTextContent("Attempt 2 · Kai");
+    expect(details).not.toHaveTextContent(/Working|Executing/);
+    const attempts = screen.getByText(/^Attempts \(/);
+    await user.click(attempts);
+    const history = attempts.closest("details")!;
+    expect(history.open).toBe(true);
+    expect(history).not.toHaveTextContent(/Running|Executing/);
+    expect(history).toHaveTextContent("Unknown");
+  }
+
   it("hides the live count when the stream goes stale while retaining the timeline", async () => {
     render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
     await screen.findByText("1 bot working · 1 task queued");
     const handlers = vi.mocked(channel.subscribeThreadChannel).mock.calls[0]![1];
     act(() => handlers.onError?.(new Error("disconnected")));
     expect(screen.queryByText(/bot working/)).toBeNull();
+    const strip = screen.getByRole("status", { name: "Parallel run overlap and blocker summary" });
+    expect(strip).not.toHaveTextContent(/executing|queued|waiting/i);
+    expect(screen.getByRole("group", { name: "Parallel run tasks" })).not.toHaveTextContent("Executing");
+    await checkInactiveAttempts();
     expect(screen.getByRole("radio", { name: "Timeline" })).toBeVisible();
   });
 
@@ -114,6 +136,33 @@ describe("Crew goal history", () => {
     expect(await screen.findByText(/New assignments are paused/)).toBeInTheDocument();
     view.unmount();
     expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it.each(["remote access", "a stopped goal"])("requires fresh Stop confirmation after %s", async (reason) => {
+    const user = userEvent.setup();
+    const control = vi.spyOn(channel, "controlCrewGoal").mockResolvedValue({ ...goal, state: "stopped" });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await user.click(await screen.findByRole("button", { name: "Stop" }));
+    await screen.findByRole("dialog");
+    const setEligible = (eligible: boolean) => {
+      if (reason === "remote access") {
+        act(() => useConnection.setState({ remote: !eligible }));
+      } else {
+        vi.mocked(channel.getThreadBots).mockResolvedValue(eligible ? snapshot : { ...snapshot, goal: { ...goal, state: "stopped" } });
+        const handlers = vi.mocked(channel.subscribeThreadChannel).mock.calls[0]![1];
+        act(() => handlers.onEvent?.({ ...snapshot, timestamp: goal.updated_at }, "update"));
+      }
+    };
+    setEligible(false);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    setEligible(true);
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(control).not.toHaveBeenCalled();
+    await user.click(stop);
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Stop goal" }));
+    expect(control).toHaveBeenCalledExactlyOnceWith(thread.id, goal.id, "stop");
   });
 
   it("controls only the bound goal, and stopping requires confirmation", async () => {
@@ -210,15 +259,29 @@ describe("Crew goal history", () => {
     expect(channel.getThreadBots).not.toHaveBeenCalled();
   });
 
+  it("does not present stale running records as live after completion", async () => {
+    vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, goal: { ...goal, state: "completed" } });
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    const strip = await screen.findByRole("status", { name: "Parallel run overlap and blocker summary" });
+    expect(strip).toHaveTextContent("0 executing");
+    expect(strip).not.toHaveTextContent(/queued|waiting/i);
+    expect(screen.getByRole("group", { name: "Parallel run unit states" })).not.toHaveTextContent("Executing");
+    expect(screen.getByRole("group", { name: "Parallel run tasks" })).not.toHaveTextContent("Executing");
+    await checkInactiveAttempts();
+  });
+
   it("renders the Pass 610 writer-overlap summary, role bar, and expandable attempt history", async () => {
     const user = userEvent.setup();
     const parallel = parallelInvoiceGoal();
     vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, goal: parallel });
     render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
 
-    expect(await screen.findByRole("heading", { level: 3, name: "2 Builders · 28.6 seconds working together" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 3, name: "Up to 2 writers at once" })).toBeInTheDocument();
+    const strip = screen.getByRole("status", { name: "Parallel run overlap and blocker summary" });
+    expect(strip).toHaveTextContent("0 executing");
+    expect(strip).toHaveTextContent("Overlap 28.6 seconds");
     const roleBar = screen.getByRole("group", { name: "Role counts" });
-    expect(within(roleBar).getByText("2 active writers")).toBeInTheDocument();
+    expect(within(roleBar).getByText("2 writers")).toBeInTheDocument();
     expect(within(roleBar).getByText("1 Reviewer")).toBeInTheDocument();
     expect(within(roleBar).getByText("1 QA")).toBeInTheDocument();
     expect(within(roleBar).getByText("Queue time excluded")).toBeInTheDocument();
@@ -260,7 +323,7 @@ describe("Crew goal history", () => {
         attempts: parallelInvoiceGoal().attempts.filter((a) => a.bot_id !== "auto-builder-e436339c1a8d1127-2"),
       },
       "1 Builder",
-      "1 active writer",
+      "1 QA",
     ],
     [
       "serial",
@@ -308,12 +371,49 @@ describe("Crew goal history", () => {
     vi.mocked(channel.getThreadBots).mockResolvedValue({ ...snapshot, goal: variant });
     render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
     expect(await screen.findByRole("heading", { level: 3, name: expectedHeadline })).toBeInTheDocument();
-    expect(screen.getAllByText(expectedBadge).length).toBeGreaterThanOrEqual(1);
+    const summary = screen.getByRole("heading", { level: 3, name: expectedHeadline }).closest<HTMLElement>(".cg-sum-box")!;
+    expect(within(summary).getByText(expectedBadge)).toBeVisible();
+    expect(summary).not.toHaveTextContent(/active writers?|ran in parallel/);
+    if (_name !== "interrupted") expect(summary.querySelector('[data-role="writer"]')).toBeNull();
     expect(screen.getByText(variant.summary!)).toBeInTheDocument();
   });
 
   it("keeps Crew Activity row title links at least 24px tall", () => {
     const css = readFileSync(join(process.cwd(), "src/features/crew/home/styles/activityReports.css"), "utf8");
     expect(css).toMatch(/\.ch-pv-list\s+\.ch-pv-row-btn\s*\{[^}]*min-height:\s*24px;/s);
+  });
+
+  it("sizes the goal status column uniformly to fit Unknown evidence and uses non-negative disclosure summary margins", () => {
+    const css = readFileSync(join(process.cwd(), "src/features/crew/home/crewGoal.css"), "utf8");
+    expect(css).toMatch(/\.cg-row\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1\.2fr\)\s+minmax\(0,\s*2fr\)\s+9rem;/s);
+    expect(css).not.toMatch(/\.cg-disc-sum\s*\{[^}]*margin:\s*0\s+-\d+/s);
+  });
+
+  it("keeps goal Stop disabled across remount and sends at most one controlCrewGoal stop request", async () => {
+    const user = userEvent.setup();
+    let resolve!: (next: typeof goal) => void;
+    const controlSpy = vi.spyOn(channel, "controlCrewGoal").mockImplementation(
+      () => new Promise((res) => { resolve = res; }),
+    );
+    const first = render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    await user.click(await screen.findByRole("button", { name: "Stop" }));
+    await user.click(screen.getByRole("button", { name: "Stop goal" }));
+    expect(controlSpy).toHaveBeenCalledTimes(1);
+    expect(controlSpy).toHaveBeenCalledWith(thread.id, goal.id, "stop");
+
+    first.unmount();
+
+    render(<CrewGoalActivity projectId="p-app" requested={thread.id} />);
+    const remountedStop = await screen.findByRole("button", { name: "Stopping…" });
+    expect(remountedStop).toBeDisabled();
+    await user.click(remountedStop);
+    expect(controlSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolve({ ...goal, state: "stopped" });
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Stopping…" })).toBeNull();
+    });
   });
 });

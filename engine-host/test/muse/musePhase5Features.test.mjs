@@ -462,5 +462,19 @@ test("lifecycle: MuseServeChild.spawn wrapper fires onProcessSpawn/onProcessExit
   controller.abort(new Error("cancelled by caller"));
   await assert.rejects(() => p);
   assert.equal(timeoutCloseCalls, 1);
-  assert.ok(typeof spawnMuseWithLifecycle === "function");
+
+  // Direct spawnMuseWithLifecycle fallback when sdkModule omits MuseServeChild.
+  const fallbackChild = new EventEmitter();
+  fallbackChild.pid = 88888;
+  const fallbackSpawns = [];
+  const fallbackExits = [];
+  spawnMuseWithLifecycle(
+    { spawnMspConnection: () => ({ child: fallbackChild }) },
+    { command: "muse", args: ["serve"] },
+    { onProcessSpawn: (pid) => fallbackSpawns.push(pid), onProcessExit: (exit) => fallbackExits.push(exit) },
+  );
+  fallbackChild.emit("exit", 0, null);
+  fallbackChild.emit("exit", 1, "SIGTERM"); // duplicate exit ignored
+  assert.deepEqual(fallbackSpawns, [88888]);
+  assert.deepEqual(fallbackExits, [{ code: 0, signal: null }]);
 });

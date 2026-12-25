@@ -19,7 +19,7 @@ async function openInEditor(page: Page, name: string, text: string, shown = text
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill(name);
-  await palette.getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
+  await palette.getByRole("option", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
   const code = page.getByRole("textbox", { name: `Edit ${name}` });
   await expect(code).toHaveValue(shown);
   return code;

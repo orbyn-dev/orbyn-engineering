@@ -21,13 +21,15 @@ use tokio::task::JoinHandle;
 
 use super::engines::redacted;
 use super::explorer::{explorer_lease, watch_pairs};
-use super::stream::{engine_update_stream, environment_stream, follower, shell_stream};
+use super::stream::{engine_update_stream, environment_stream, shell_stream};
 use super::usage::scan_progress_stream;
 use crate::http::mux::{Body, Hub, Out};
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
 
 #[path = "stream_mux/account.rs"]
 mod account;
+#[path = "stream_mux/thread.rs"]
+mod thread;
 #[path = "stream_mux/voice.rs"]
 mod voice;
 
@@ -126,24 +128,16 @@ async fn open(
         }))
         .expect("a hello serializes");
     let frames = stream::unfold((rx, lease, 0u64), |(mut rx, lease, count)| async move {
-        let out = rx.recv().await?;
-        let count = count + 1;
-        let data = match out.body {
-            Body::Event(event) => json!({ "topic": out.topic, "seq": out.seq, "event": event }),
-            Body::Control(control, reason) => {
-                let mut data = json!({ "topic": out.topic, "control": control });
-                if let Some(reason) = reason {
-                    data["reason"] = json!(reason);
+        loop {
+            let out = rx.recv().await?;
+            let next = count + 1;
+            match thread::encode_topic_frame(next, &out) {
+                Ok(frame) => return Some((Ok(frame), (rx, lease, next))),
+                Err(error) => {
+                    tracing::warn!(%error, topic = %out.topic, "could not encode topic frame");
                 }
-                data
             }
-        };
-        let frame = Event::default()
-            .event("topic")
-            .id(count.to_string())
-            .json_data(data)
-            .expect("a topic frame serializes");
-        Some((Ok(frame), (rx, lease, count)))
+        }
     });
     let frames = stream::once(async move { Ok(hello) }).chain(frames);
     Ok(Sse::new(frames).keep_alive(KeepAlive::new().interval(KEEP_ALIVE)))
@@ -290,33 +284,10 @@ async fn start(
     }
     Ok(match topic {
         Topic::Voice => voice::start(core, hub, id, tx, key)?,
-        Topic::Thread(thread) => {
-            core.thread(&thread)?;
-            let newest = core.thread_latest_seq(&thread)?;
-            let mut log = follower(&core, &thread, last);
-            tokio::spawn(async move {
-                if last > newest {
-                    // The log is behind where the client says it was: its copy is of another log. It re-reads from 0.
-                    put(&hub, &id, &tx, control(&key, "resync", None)).await;
-                    return;
-                }
-                while let Some(batch) = log.next_batch().await {
-                    for item in batch {
-                        let Some(out) = event(&key, Some(item.seq), &item) else {
-                            continue;
-                        };
-                        if !put(&hub, &id, &tx, out).await {
-                            return;
-                        }
-                    }
-                }
-                // The thread was deleted.
-                put(&hub, &id, &tx, control(&key, "closed", Some("not_found"))).await;
-            })
-        }
+        Topic::Thread(thread) => thread::start(core, hub, id, tx, key, thread, last)?,
         Topic::CrewChannel(thread_id) => {
             // Subscribe BEFORE snapshot to match `/api/crew/threads/{id}/channel/stream` race-freedom.
-            let mut rx = core.crew_subscribe_thread_channel()?;
+            let mut rx = core.crew_subscribe_thread_channel_for(&thread_id)?;
             let initial = core.crew_thread_channel_snapshot(&thread_id)?;
             tokio::spawn(async move {
                 let mut seq: i64 = 1;

@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
-use crate::PermissionMode;
+use crate::{CrewWorkflowBinding, PermissionMode};
 
 wire! {
 pub struct TaskSchedule {
@@ -60,6 +60,22 @@ pub struct WebhookDedupe {
 }
 
 wire! {
+/// Read-only local condition evaluated after trust and target checkout verification
+/// and before creating a thread or starting a provider.
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TaskPrerequisite {
+    /// Admit only when the verified checkout's expected branch tip has changed since
+    /// the last recorded observation. Absent `branch` uses the bound worktree's saved
+    /// branch or the checkout's current branch.
+    BranchChanged {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        branch: Option<String>,
+    },
+}
+}
+
+wire! {
 pub struct ScheduledTask {
     pub id: String,
     pub project_id: String,
@@ -78,6 +94,14 @@ pub struct ScheduledTask {
     #[ts(optional)]
     pub permission_mode: Option<PermissionMode>,
     pub schedule: TaskSchedule,
+    /// Optional read-only local prerequisite evaluated before thread or provider creation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prerequisite: Option<TaskPrerequisite>,
+    /// Optional pinned Crew workflow version and revision executed by this task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub crew_workflow: Option<CrewWorkflowBinding>,
     pub enabled: bool,
     pub signature: Option<WebhookSignature>,
     #[serde(default)]
@@ -121,6 +145,12 @@ pub struct UpsertTask {
     #[ts(optional)]
     pub permission_mode: Option<PermissionMode>,
     pub schedule: TaskSchedule,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prerequisite: Option<TaskPrerequisite>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub crew_workflow: Option<CrewWorkflowBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub signature: Option<WebhookSignature>,
@@ -181,8 +211,8 @@ wire! {
 pub struct WebhookDelivery {
     pub id: String,
     pub task_id: String,
-    /// `accepted`, `bad_signature`, `filtered`, `duplicate`, `stale`, `disabled`
-    /// or `failed`.
+    /// `accepted`, `bad_signature`, `filtered`, `duplicate`, `stale`, `disabled`,
+    /// `skipped` or `failed`.
     pub status: String,
     pub received_at: String,
     /// With credentials removed.
@@ -210,6 +240,15 @@ pub struct WebhookAddress {
 }
 
 wire! {
+/// The checkout recorded at scheduled prompt admission. Only managed worktrees have a branch.
+pub struct TaskRunDestination {
+    pub project_id: String,
+    pub cwd: String,
+    pub branch: Option<String>,
+}
+}
+
+wire! {
 /// One firing of a task, newest first. The service keeps the last 50 per task.
 pub struct TaskRun {
     pub id: String,
@@ -220,11 +259,21 @@ pub struct TaskRun {
     /// When the run ended; absent while it is queued or running, and when it never began.
     pub ended_at: Option<String>,
     /// `queued`, `running`, `completed`, `failed`, `cancelled`, `interrupted`,
-    /// `refused` (it could not start, see `error`) or `skipped` (near a usage limit).
+    /// `refused` (it could not start, see `error`), `skipped` (near a usage limit),
+    /// `skipped_prerequisite` (prerequisite unmet, see `error`) or
+    /// `prerequisite_error` (prerequisite check failed or timed out, see `error`).
     pub outcome: String,
     /// The thread the run works in, to open from the history.
     pub thread_id: Option<String>,
     pub error: Option<String>,
+    // Older runs and prompts that never reached admission have no destination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub destination: Option<TaskRunDestination>,
+    /// When the task is next eligible to run after this firing was settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub next_run_at: Option<String>,
 }
 }
 
@@ -282,6 +331,8 @@ mod tests {
             model: None,
             permission_mode: None,
             schedule: schedule(),
+            prerequisite: None,
+            crew_workflow: None,
             signature: None,
             secret: Some("SECRET-signing-value".into()),
             filters: Vec::new(),
@@ -311,5 +362,22 @@ mod tests {
         let parsed: WebhookEndpoint =
             serde_json::from_str(r#"{"path":"/hooks/t/","token":"SECRET-2"}"#).unwrap();
         assert!(!format!("{parsed:?}").contains("SECRET-2"));
+    }
+
+    #[test]
+    fn task_prerequisite_round_trips_and_legacy_tasks_default_to_none() {
+        let prereq = TaskPrerequisite::BranchChanged {
+            branch: Some("main".into()),
+        };
+        let encoded = serde_json::to_string(&prereq).unwrap();
+        assert_eq!(encoded, r#"{"kind":"branch_changed","branch":"main"}"#);
+        let decoded: TaskPrerequisite = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, prereq);
+
+        let legacy: UpsertTask = serde_json::from_str(
+            r#"{"project_id":"p","name":"n","prompt":"x","engine":"claude","schedule":{"kind":"interval"}}"#,
+        )
+        .unwrap();
+        assert!(legacy.prerequisite.is_none());
     }
 }

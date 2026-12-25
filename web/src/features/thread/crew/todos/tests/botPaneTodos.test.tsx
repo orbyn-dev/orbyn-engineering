@@ -4,15 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../../../api/client";
 import * as sse from "../../../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../../../api/types";
+import type { DelegatedBotSummary } from "../../../../../generated/DelegatedBotSummary";
 import { useConnection } from "../../../../../product/state/connection";
 import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
 import { BotSessionPanel } from "../../BotSessionPanel";
-import type { DelegatedBotSummaryExt } from "../../botSessionTypes";
 import { clearBotTranscriptCacheForTest } from "../../useBotSessionTranscript";
 import { clearDirectStoreForTest } from "../../direct/directStore";
 
-const bot: DelegatedBotSummaryExt = {
+const bot: DelegatedBotSummary = {
   thread_id: "thread-main",
   bot_id: "builder",
   bot_name: "Builder",
@@ -43,6 +43,17 @@ function wire(seq: number, event: WireThreadEvent["event"]): WireThreadEvent {
   return { seq, thread_id: "worker-t-1", run_id: "run-1", ts: new Date(2026, 11, 16, 10, 5, seq).toISOString(), event };
 }
 
+function mockWorkerThread(): Thread {
+  const workerThread = {
+    id: "worker-t-1", project_id: "proj-1", title: "Builder worker", engine: "claude", model: "sonnet-4-6",
+    cwd: "/repo", worktree: null, skill_profile: null, scratch: false,
+    created_at: new Date(2026, 11, 16, 10, 0).toISOString(), updated_at: new Date(2026, 11, 16, 10, 5).toISOString(),
+    active_run: null, last_run_state: "completed",
+  } as Thread;
+  vi.spyOn(api, "thread").mockResolvedValue(workerThread);
+  return workerThread;
+}
+
 const sessionView = {
   thread_id: "thread-main",
   project_id: "proj-1",
@@ -51,7 +62,7 @@ const sessionView = {
   workers: [{
     bot_id: "builder", bot_name: "U2", role: "builder", group: "running", status_label: "Working",
     queue_depth: 0, context_percent: 51, cumulative_tokens: 5_800_000,
-    source: "goal", worker_thread_id: "worker-t-1", task_id: "T1",
+    source: "goal", worker_thread_id: "worker-t-1", task_id: "task-build-1",
   }],
   shared_tasks: [],
   background_jobs: [],
@@ -91,13 +102,7 @@ describe("BotSessionPanel execution view", () => {
       captured.onStatus("live");
       return () => undefined;
     });
-    const workerThread = {
-      id: "worker-t-1", project_id: "proj-1", title: "Builder worker", engine: "claude", model: "sonnet-4-6",
-      cwd: "/repo", worktree: null, skill_profile: null, scratch: false,
-      created_at: new Date(2026, 11, 16, 10, 0).toISOString(), updated_at: new Date(2026, 11, 16, 10, 5).toISOString(),
-      active_run: null, last_run_state: "completed",
-    } as Thread;
-    vi.spyOn(api, "thread").mockResolvedValue(workerThread);
+    mockWorkerThread();
 
     render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" />);
     act(() => {
@@ -129,12 +134,13 @@ describe("BotSessionPanel execution view", () => {
     expect(within(list).getAllByRole("listitem")).toHaveLength(10);
     expect(within(list).getAllByRole("listitem")[0]).toHaveTextContent("Read the dialog code and keyboard fixture");
 
-    // Worker-session statistics live in Details, not in a second footer block.
-    expect(screen.queryByText("Context occupancy 51%")).toBeNull();
-    await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
-    await waitFor(() => expect(screen.getByText("Context occupancy 51%")).toBeInTheDocument());
+    // Worker-session statistics and Explain execution live in Details, not in always-on bars.
+    await user.click(within(panel).getByRole("button", { name: "Details" }));
+    expect(await screen.findByRole("progressbar", { name: "Context usage" })).toHaveAttribute("aria-valuenow", "51");
+    expect(screen.queryByText("Context 51%")).toBeNull();
+    expect(screen.queryByText(/Context occupancy|Not reported yet/)).toBeNull();
     expect(screen.getByText("Cumulative 5,800,000 tokens")).toBeInTheDocument();
-    expect(screen.getByText(/Steps, cache hit, tok\/s: Unknown/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Builder session statistics")).not.toHaveTextContent(/Steps|cache hit|tok\/s/);
     expect(screen.getByRole("link", { name: "Usage" })).toHaveAttribute("href", "#/usage");
 
     // Explain execution reads the loaded transcript and the context-injection event.
@@ -166,7 +172,8 @@ describe("BotSessionPanel execution view", () => {
       ],
       workers: [{
         ...sessionView.workers[0],
-        attempt_id: "a2",
+        attempt_id: "task-build-1",
+        stats: { turns: 6, steps_completed: 4, cache_hit_percent: 85.87, tokens_per_second: 65, unknown: false, measured_zero: false },
         attempt_number: 2,
         elapsed_secs: 720,
         plan: [
@@ -199,12 +206,7 @@ describe("BotSessionPanel execution view", () => {
       captured.onStatus("live");
       return () => undefined;
     });
-    vi.spyOn(api, "thread").mockResolvedValue({
-      id: "worker-t-1", project_id: "proj-1", title: "Builder worker", engine: "claude", model: "sonnet-4-6",
-      cwd: "/repo", worktree: null, skill_profile: null, scratch: false,
-      created_at: new Date(2026, 11, 16, 10, 0).toISOString(), updated_at: new Date(2026, 11, 16, 10, 5).toISOString(),
-      active_run: null, last_run_state: "completed",
-    } as Thread);
+    mockWorkerThread();
     render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" />);
     act(() => {
       handlers?.onEvents([wire(1, { type: "ACTIVITY_SNAPSHOT", messageId: "plan-1", activityType: "plan", content: { steps }, replace: null })]);
@@ -213,10 +215,15 @@ describe("BotSessionPanel execution view", () => {
     expect(await screen.findByRole("button", { name: /To-dos · 1 done · 1 pending/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /3 done · 1 active · 6 pending/ })).toBeNull();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Toggle session details" }));
+    await user.click(screen.getByRole("button", { name: "Details" }));
     await waitFor(() => expect(screen.getByText("Attempt")).toBeInTheDocument());
     expect(screen.getByText("Verified for e421c7a")).toBeInTheDocument();
-    expect(screen.getByText(/Elapsed 12 min · Steps, cache hit, tok\/s: Unknown/)).toBeInTheDocument();
+    const readings = screen.getByLabelText("Builder session statistics");
+    expect(readings).toHaveTextContent("Elapsed 12 min");
+    expect(readings).toHaveTextContent("6 turns");
+    expect(readings).toHaveTextContent("4 steps");
+    expect(readings).toHaveTextContent("85.87% cache hit");
+    expect(readings).toHaveTextContent("~65 tok/s");
     // The selected worker's session-view context record feeds the Explain Context tab (no raw event here).
     const explain = screen.getByRole("button", { name: /Explain execution/ });
     expect(explain).toHaveTextContent("Context · 2 sources");
@@ -241,24 +248,108 @@ describe("BotSessionPanel execution view", () => {
     expect(within(questionsPanel).getByText("Task task-build-1")).toBeInTheDocument();
   });
 
+  it("ignores other recipients, threads and attempts when reading worker usage", async () => {
+    const current = sessionView.workers[0]!;
+    const stale = { ...current, context_percent: 99, cumulative_tokens: 999 };
+    const view = {
+      ...sessionView,
+      stats: { turns: 42, steps_completed: 75 },
+      workers: [
+        { ...stale, bot_id: "other" },
+        { ...stale, worker_thread_id: "old-worker" },
+        { ...stale, task_id: "old-attempt", attempt_id: "old-attempt" },
+        { ...current, stats: { turns: 0, steps_completed: 0, measured_zero: true, unknown: false } },
+      ],
+    };
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      input === "/api/crew/threads/thread-main/session" ? Response.json(view) : base(input, init)));
+    vi.spyOn(sse, "followThread").mockReturnValue(() => undefined);
+    render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Details" }));
+    const readings = screen.getByLabelText("Builder session statistics");
+    await waitFor(() => expect(readings).toHaveTextContent("Cumulative 5,800,000 tokens"));
+    expect(readings).toHaveTextContent("0 turns");
+    expect(readings).toHaveTextContent("0 steps");
+    expect(readings).not.toHaveTextContent(/cache hit|tok\/s|42 turns|75 steps/);
+    expect(screen.getByRole("progressbar", { name: "Context usage" })).toHaveAttribute("aria-valuenow", "51");
+  });
+
+  it("keeps one Stop for the active bot across to-dos, recipients and offline transitions", async () => {
+    const view = { ...sessionView, workers: [{ ...sessionView.workers[0], plan: [{ text: "Check focus", status: "pending" }] }] };
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      input === "/api/crew/threads/thread-main/session" ? Response.json(view) : base(input, init)));
+    vi.spyOn(sse, "followThread").mockReturnValue(() => undefined);
+    const user = userEvent.setup();
+    const onStop = vi.fn();
+    const { rerender } = render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
+    const panel = screen.getByRole("region", { name: "Builder bot session" });
+    const todoHead = await within(panel).findByRole("button", { name: /To-dos · 1 pending/ });
+    const onlyStop = () => {
+      expect(within(panel).getAllByRole("button", { name: /^Stop / })).toHaveLength(1);
+      return within(panel).getByRole("button", { name: "Stop Builder" });
+    };
+    expect(onlyStop().closest(".crew-direct-box")).not.toBeNull();
+    await user.click(todoHead);
+    expect(onlyStop().closest(".crew-direct-box")).not.toBeNull();
+    await user.click(within(panel).getByRole("button", { name: "Ask Chief instead" }));
+    expect(onlyStop().closest(".crew-dhd")).not.toBeNull();
+    await user.click(onlyStop());
+    expect(onStop).toHaveBeenCalledExactlyOnceWith("builder");
+    act(() => useConnection.setState({ offline: true }));
+    expect(onlyStop()).toBeDisabled();
+    await user.click(within(panel).getByRole("button", { name: "Message Builder" }));
+    expect(onlyStop()).toBeDisabled();
+    act(() => useConnection.setState({ offline: false }));
+    expect(onlyStop()).toBeEnabled();
+    rerender(<BotSessionPanel bot={{ ...bot, state: "paused" }} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
+    expect(within(panel).getByRole("region", { name: "Run status" })).toContainElement(onlyStop());
+    act(() => useConnection.setState({ offline: true }));
+    expect(onlyStop()).toBeDisabled();
+    act(() => useConnection.setState({ offline: false }));
+    rerender(<BotSessionPanel bot={{ ...bot, state: "retired" }} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
+    expect(within(panel).getByText("Check focus")).toBeVisible();
+    expect(within(panel).queryByRole("button", { name: /^Stop / })).toBeNull();
+  });
+
+  it("moves Stop to the header for Chief without to-dos and hides it for a retired bot", async () => {
+    const user = userEvent.setup();
+    const onStop = vi.fn();
+    vi.spyOn(sse, "followThread").mockReturnValue(() => undefined);
+    const show = (state: typeof bot.state) => <BotSessionPanel bot={{ ...bot, state }} threadId="thread-main" projectId="proj-1" onStop={onStop} />;
+    const { rerender } = render(show("acquiring"));
+    expect(screen.getByRole("button", { name: "Stop Builder" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Ask Chief instead" }));
+    rerender(show("compacting"));
+    const stop = screen.getByRole("button", { name: "Stop Builder" });
+    expect(stop.closest(".crew-dhd")).not.toBeNull();
+    await user.click(stop);
+    expect(onStop).toHaveBeenCalledExactlyOnceWith("builder");
+    await user.click(screen.getByRole("button", { name: "Message Builder" }));
+    rerender(show("retired"));
+    expect(screen.getByText(/Retired · read-only/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Stop / })).toBeNull();
+  });
+
   it("moves run status out of the pill and switches it expanded from the Bot pill", async () => {
-    const finitePolicy = {
-      saved_policy: { mode: "finite", version: 1 },
-      effective_policy: { mode: "finite", version: 1 },
+    const continuousPolicy = {
+      saved_policy: { mode: "continuous", version: 1 },
+      effective_policy: { mode: "continuous", version: 1 },
       fallback: false,
       turn_budget: 20,
-      chief_wake_ceiling: 4,
+      chief_wake_ceiling: 20,
     };
     const pausedView = {
       ...sessionView,
-      policy: finitePolicy,
+      policy: continuousPolicy,
       workers: [{
         ...sessionView.workers[0],
         group: "waiting",
-        status_label: "Paused",
-        stop_code: "turn_budget",
+        status_label: "Stopped",
+        stop_code: "stopped",
         turns_used: 20,
-        policy: finitePolicy,
+        policy: continuousPolicy,
         plan: [
           { text: "Read the dialog code and keyboard fixture", status: "completed" },
           { text: "Add the focus trap to the settings dialog", status: "in_progress" },
@@ -276,15 +367,10 @@ describe("BotSessionPanel execution view", () => {
       captured.onStatus("live");
       return () => undefined;
     });
-    vi.spyOn(api, "thread").mockResolvedValue({
-      id: "worker-t-1", project_id: "proj-1", title: "Builder worker", engine: "claude", model: "sonnet-4-6",
-      cwd: "/repo", worktree: null, skill_profile: null, scratch: false,
-      created_at: new Date(2026, 11, 16, 10, 0).toISOString(), updated_at: new Date(2026, 11, 16, 10, 5).toISOString(),
-      active_run: null, last_run_state: "completed",
-    } as Thread);
+    mockWorkerThread();
     const onStop = vi.fn();
     const pausedBot = { ...bot, state: "paused" as const, status_label: "Paused" };
-    render(<BotSessionPanel bot={pausedBot} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
+    const { rerender } = render(<BotSessionPanel bot={pausedBot} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
     const panel = screen.getByRole("region", { name: "Builder bot session" });
     const pill = await within(panel).findByRole("button", { name: "To-dos · 1 done · 1 active · 1 pending" });
     const runStatus = within(panel).getByRole("region", { name: "Run status" });
@@ -305,5 +391,10 @@ describe("BotSessionPanel execution view", () => {
     expect(stop).toBeVisible();
     await user.click(stop);
     expect(onStop).toHaveBeenCalledWith("builder");
+
+    rerender(<BotSessionPanel bot={{ ...pausedBot, state: "retired" }} threadId="thread-main" projectId="proj-1" onStop={onStop} />);
+    expect(within(panel).getByText("Add the focus trap to the settings dialog")).toBeVisible();
+    expect(within(panel).queryByRole("button", { name: /^Continue / })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /^Stop / })).toBeNull();
   });
 });

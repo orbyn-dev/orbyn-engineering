@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 
-export type ThemePreviewMode = "light" | "dark" | "dim";
+export type ThemePreviewMode = "system" | "light" | "dark" | "dim";
 
 export interface ThemePreviewCardProps {
   mode: ThemePreviewMode;

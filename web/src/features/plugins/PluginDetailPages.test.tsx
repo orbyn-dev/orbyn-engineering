@@ -5,7 +5,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clockTime } from "../../lib/format";
-import { engineTools } from "../../../mock/fixtures";
+import { engines, engineTools } from "../../../mock/fixtures";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch } from "../../test-support";
@@ -60,8 +60,8 @@ describe("Plugin detail pages", () => {
 
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
     await waitForOverviewSettled();
-    expect(screen.getByText(/decoupled from Computer Use/i)).toBeVisible();
-    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(screen.queryByText(/decoupled from Computer Use/i)).toBeNull();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Speech engine" }));
     await user.click(screen.getByRole("option", { name: /OS-native speech recognition/ }));
@@ -69,42 +69,43 @@ describe("Plugin detail pages", () => {
       expect(usePluginsStore.getState().overview?.voice.engine).toBe("os_native"),
     );
 
-    const shortcut = screen.getByLabelText("In-app shortcut");
+    await user.click(screen.getByRole("button", { name: "Voice mode" }));
+    await user.click(screen.getByRole("option", { name: /Continuous hands-free/ }));
+    await waitFor(() => expect(usePluginsStore.getState().overview?.voice.mode).toBe("continuous"));
+
+    const shortcut = screen.getByLabelText("Global & in-app shortcut");
     await user.clear(shortcut);
     await user.click(screen.getByRole("button", { name: "Save shortcut" }));
     expect(await screen.findByText("Voice shortcut must not be empty.")).toBeVisible();
 
     await user.type(shortcut, "Command+Shift+V");
     await user.click(screen.getByRole("button", { name: "Save shortcut" }));
-    await waitFor(() =>
-      expect(usePluginsStore.getState().overview?.voice.hotkey).toBe("Command+Shift+V"),
-    );
+    await waitFor(() => expect(usePluginsStore.getState().overview?.voice.hotkey).toBe("Command+Shift+V"));
 
     await user.click(screen.getByRole("switch", { name: "Floating Voice Pill" }));
-    await waitFor(() => {
-      const voice = usePluginsStore.getState().overview?.voice;
-      expect(voice?.floating_pill).toBe(false);
-    });
-    expect(screen.queryByRole("switch", { name: "Spoken replies (OS TTS)" })).toBeNull();
-    expect(screen.queryByRole("switch", { name: "Include active window by default" })).toBeNull();
+    await waitFor(() => expect(usePluginsStore.getState().overview?.voice.floating_pill).toBe(false));
+    await user.click(screen.getByRole("switch", { name: "Spoken replies (OS TTS)" }));
+    await waitFor(() => expect(usePluginsStore.getState().overview?.voice.tts_replies).toBe(true));
+    await user.click(screen.getByRole("switch", { name: "Include active window by default" }));
+    await waitFor(() => expect(usePluginsStore.getState().overview?.voice.include_active_window_default).toBe(true));
   });
 
   it("handles Computer Use modes, desktop permissions, grant validation, and humanized history", async () => {
+    const statusPayload = {
+      platform: "macos",
+      accessibility: false,
+      screen_recording: true,
+      microphone: true,
+      all_granted: false,
+      polling: false,
+      panes: [],
+    };
     const invoke = vi.fn(async (command: string, args?: Record<string, unknown>) => {
-      if (command === "computer_permissions_status") {
-        return {
-          platform: "macos",
-          accessibility: false,
-          screen_recording: true,
-          microphone: true,
-          all_granted: false,
-          polling: false,
-          panes: [],
-        };
+      if (command === "computer_permissions_status" || command === "computer_permissions_stop_poll") {
+        return statusPayload;
       }
-      if (command === "computer_permissions_open_pane") {
-        return { ok: true, args };
-      }
+      if (command === "computer_permissions_start_poll") return { ...statusPayload, polling: true };
+      if (command === "computer_permissions_open_pane") return { ok: true, args };
       return null;
     });
     (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
@@ -296,16 +297,15 @@ describe("Plugin detail pages", () => {
     );
   });
 
-  it("renders browser-safe fallback label on Computer Use when desktop shell is absent", async () => {
+  it("renders browser-safe fallback notice on Computer Use when desktop shell is absent", async () => {
     render(<PluginsPage plugin="computer_use" />);
     expect(await screen.findByRole("heading", { name: "Computer Use" })).toBeVisible();
     await waitForOverviewSettled();
-    await waitFor(() =>
-      expect(screen.getAllByText("Requires desktop app").length).toBeGreaterThanOrEqual(3),
-    );
+    const permSection = screen.getByRole("region", { name: "System permissions" });
+    expect(within(permSection).getByText(/Desktop app required/i)).toBeVisible();
     expect(
-      screen.getByRole("button", { name: "Open System Settings for Accessibility" }),
-    ).toBeDisabled();
+      within(permSection).queryByRole("button", { name: "Open System Settings for Accessibility" }),
+    ).toBeNull();
   });
 
   it("stops unbounded GET /api/engines retries on failure and recovers on Retry", async () => {
@@ -323,18 +323,14 @@ describe("Plugin detail pages", () => {
     expect(engineCalls()).toBe(1);
 
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("heading", { name: "Claude Code" })).toBeVisible();
+    expect(await screen.findByRole("switch", { name: "Claude Code" })).toBeVisible();
     expect(engineCalls()).toBe(2);
   });
 
   it("renders consolidated Built-in and Labs detail pages", async () => {
-    const user = userEvent.setup();
     useWorkspace.setState({
       engines: {
-        data: [
-          { id: "claude", name: "Claude Code", installed: true, capabilities: { managed: true } },
-          { id: "codex", name: "Codex", installed: true, capabilities: { managed: true } },
-        ] as never,
+        data: engines.filter((engine) => engine.id === "claude" || engine.id === "codex"),
         error: null,
         loading: false,
       },
@@ -366,7 +362,9 @@ describe("Plugin detail pages", () => {
     const codeMode = render(<PluginsPage plugin="code_mode" />);
     expect(await screen.findByRole("heading", { name: "Code Mode (PTC)" })).toBeVisible();
     await waitForOverviewSettled();
-    expect(screen.getByRole("heading", { name: "Claude Code" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Engines" })).toBeVisible();
+    expect(await screen.findByRole("switch", { name: "Claude Code" })).toBeVisible();
+    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
     codeMode.unmount();
 
     const devices = render(<PluginsPage plugin="devices" />);
@@ -375,22 +373,22 @@ describe("Plugin detail pages", () => {
     expect(await screen.findByRole("table", { name: "Device tools" })).toBeVisible();
     devices.unmount();
 
-    useUi.getState().setPrefs({ contextMeter: false });
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
     render(<PluginsPage plugin="labs" />);
     expect(await screen.findByRole("heading", { name: "Labs" })).toBeVisible();
-    await waitForOverviewSettled();
-    const ctxSwitch = screen.getByRole("switch", { name: "Context window indicator" });
-    expect(ctxSwitch).not.toBeChecked();
-    await user.click(ctxSwitch);
-    expect(useUi.getState().contextMeter).toBe(true);
+    await waitFor(() => expect(window.location.hash).toBe("#/settings/general"));
+    expect(replaceSpy).toHaveBeenCalledWith(null, "", "#/settings/general");
+    expect(screen.queryByRole("switch", { name: "Context window indicator" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open General settings" })).toHaveAttribute(
+      "href",
+      "#/settings/general",
+    );
   });
 
   it("renders Installed & External pages (MCP, Connectors, Provider Plugins)", async () => {
     useWorkspace.setState({
       engines: {
-        data: [
-          { id: "claude", name: "Claude Code", installed: true, capabilities: { managed: true } },
-        ] as never,
+        data: engines.filter((engine) => engine.id === "claude"),
         error: null,
         loading: false,
       },
@@ -434,7 +432,7 @@ describe("Plugin detail pages", () => {
     );
     expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
     await waitForOverviewSettled();
-    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
     await waitFor(() => expect(usePluginsStore.getState().voiceStatus?.ready).toBe(false));
     expect(screen.queryByText("Check failed")).toBeNull();
     expect(screen.getByRole("alert")).toHaveTextContent("unavailable in this build");
@@ -470,7 +468,7 @@ describe("Plugin detail pages", () => {
     await waitFor(() => expect(usePluginsStore.getState().voiceStatusError).toBeNull());
     // The latest success owns the status and clears any earlier failure.
     resolveSecond(ready);
-    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
     await waitFor(() => expect(usePluginsStore.getState().voiceStatus?.ready).toBe(true));
     expect(screen.queryByText("Check failed")).toBeNull();
     expect(screen.queryByText("Failed to load")).toBeNull();
@@ -506,7 +504,7 @@ describe("Plugin detail pages", () => {
     expect(spy).toHaveBeenCalledTimes(2);
 
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Check failed")).toBeNull());
     expect(screen.queryByRole("alert")).toBeNull();
     expect(usePluginsStore.getState().voiceStatusError).toBeNull();
@@ -557,7 +555,7 @@ describe("Plugin detail pages", () => {
     await waitForOverviewSettled();
     expect(await screen.findByText("v0.30.1 · Bundled helper")).toBeVisible();
     const baselineHtml = screen.getByRole("region", {
-      name: "Semantic VCS (sem) local status",
+      name: "Semantic Code (sem) local status",
     }).outerHTML;
     baseline.unmount();
 
@@ -581,7 +579,7 @@ describe("Plugin detail pages", () => {
     expect(await screen.findByRole("heading", { name: "Semantic Code (sem)" })).toBeVisible();
     expect(await screen.findByText("v0.30.1 · Bundled helper")).toBeVisible();
     const withAvailabilityHtml = screen.getByRole("region", {
-      name: "Semantic VCS (sem) local status",
+      name: "Semantic Code (sem) local status",
     }).outerHTML;
     expect(withAvailabilityHtml).toBe(baselineHtml);
 

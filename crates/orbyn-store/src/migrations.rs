@@ -139,7 +139,6 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (131, sql!("crew_routines_and_maintenance.sql")),
     (132, sql!("crew_planning/crew_counterexamples.sql")),
     (133, sql!("crew_planning/crew_counterexamples_reality.sql")),
-    // 128–131 Next-Gen; 132–133 Counterexamples; 134–140 reconciled stack; 141 plugins/voice/computer; 143 dispatch-intent index (renumbered; E2 holds 142).
     (134, sql!("threads/usage_requests.sql")),
     (135, sql!("crew_planning/direct/crew_direct_messages.sql")),
     (
@@ -160,7 +159,6 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     ),
     (140, sql!("crew_planning/crew_workflows.sql")),
     (141, sql!("core/plugins_and_computer_grants.sql")),
-    // 142–153: stall asks (142), dispatch intents (143), store hardening/cascade/index (144–147), channel runs (148), claude cleanup (149), provenance (150), optional gates/repair proposals (151–152), decision dedup (153).
     (
         142,
         sql!("crew_planning/checkpoints/crew_checkpoint_requests_all_channel.sql"),
@@ -176,6 +174,20 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (151, sql!("crew_reality_optional_gates.sql")),
     (152, sql!("crew_maintenance_repair_proposals.sql")),
     (153, sql!("crew_decisions/crew_decision_task_seen.sql")),
+    (154, sql!("threads/harness_step_receipts.sql")),
+    (155, sql!("automations/scheduled_task_checkout.sql")),
+    (156, sql!("automations/task_run_destination.sql")),
+    (157, sql!("automations/scheduled_task_prerequisites.sql")),
+    (158, sql!("scm/forge_identity_rules.sql")),
+    (
+        159,
+        sql!("crew_planning/workflows/crew_workflows_versioning.sql"),
+    ),
+    (160, sql!("threads/handoffs/context_handoffs.sql")),
+    (161, sql!("vault/vault_items.sql")),
+    (162, sql!("threads/chief_comms/runs_chief_comms.sql")),
+    (163, sql!("perf_indexes.sql")),
+    (164, sql!("fts_search.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -195,13 +207,8 @@ CREATE TABLE engine_installs (
 );
 CREATE INDEX engine_installs_by_engine ON engine_installs (engine, finished_at DESC);
 "#;
-// The account's settings sync, per zone: the cursor and the capture switch, the local copy
-// of the zone's record with each field's stamp (and whether this device applied it: only a field
-// that came from the account is ever applied, and once), the outbox of fields not yet uploaded (one row
-// per changed field, with the time the person made the edit and the stamp it replaced, so a
-// concurrent edit on another device can be told from an older one), the offline edits that lost,
-// and the settings kept local because they are over a limit. Non-secret: no key, token or
-// password is stored here, and nothing is written until the person's account is on.
+// Account settings sync per zone: cursor, capture switch, field stamps, outbox, conflicts,
+// and skipped settings. Non-secret, and nothing is written until the person's account is on.
 const ACCOUNT_SYNC: &str = r#"
 CREATE TABLE account_sync (
     zone TEXT PRIMARY KEY,
@@ -248,8 +255,7 @@ CREATE TABLE account_skipped (
     PRIMARY KEY (zone, field)
 );
 "#;
-// One row per firing of a task, kept to the last 50. How the run ended is read from
-// the run when listed, so nothing here goes stale. The link to the run is in 28.
+// One row per firing of a task, kept to the last 50; run link is in migration 28.
 const TASK_RUNS: &str = r#"
 CREATE TABLE task_runs (
     id TEXT PRIMARY KEY,
@@ -300,7 +306,6 @@ CREATE TABLE pull_guides (
 // A custom answer may carry files. They are kept beside the answer it belongs
 // to and are never sent to an engine that has no attachment field for them.
 const QUESTION_ATTACHMENTS: &str = "ALTER TABLE question_requests ADD COLUMN attachments TEXT;";
-
 // Image selections are remembered atomically with metadata. This also fences
 // writers that do not advance the revision when project trust changes.
 const PROJECT_IMAGE_HISTORY: &str = r#"
@@ -312,7 +317,6 @@ CREATE TABLE project_image_history (
     PRIMARY KEY(project_id, path)
 ) WITHOUT ROWID;
 "#;
-
 // Older writers cannot honor icon metadata/revisions. Existing names and project
 // authority remain unchanged; old schemas refuse this version before writing.
 const PROJECT_ICONS: &str = r#"
@@ -321,10 +325,8 @@ ALTER TABLE projects ADD COLUMN favicon_path TEXT;
 ALTER TABLE projects ADD COLUMN metadata_revision INTEGER NOT NULL DEFAULT 0
     CHECK(typeof(metadata_revision) = 'integer' AND metadata_revision >= 0);
 "#;
-
-// Semantic writer fence: older cleanup writers ignore project Off/Custom and
-// could remove a protected worktree. Preserve all existing values; schema 19
-// rejects this version before opening its writer. No backfill or table rewrite.
+// Semantic writer fence: older cleanup writers ignore project Off/Custom and could remove a
+// protected worktree. Preserve all existing values; schema 19 rejects this before opening.
 const WORKTREE_CLEANUP: &str = "SELECT 1;";
 
 // Captured project code and input belong to preparation, never to a retry request.
@@ -725,7 +727,5 @@ CREATE TABLE settings (
     value TEXT NOT NULL
 );
 "#;
-
-// Which account the zone's local record belongs to, so a different account signing in on the same
-// data folder starts from nothing instead of inheriting the first one's changes.
+// Which account the zone's local record belongs to, isolating accounts on the same data folder.
 const ACCOUNT_OWNER: &str = "ALTER TABLE account_sync ADD COLUMN account TEXT;";

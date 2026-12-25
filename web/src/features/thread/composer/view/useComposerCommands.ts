@@ -6,7 +6,7 @@ import { effortOption, effortSelectedValue } from "../../../../product/state/mod
 import { navigate } from "../../../../product/state/route";
 import { steerWithMark } from "../../../../product/state/steerMarks";
 import { isCrewWakePrompt } from "../../../../product/timeline/botResult";
-import { api } from "../../api";
+import { api, ignoreStaleConflict } from "../../api";
 import type { useTraitsMenu } from "../chips/ComposerTraits";
 
 /** Registers thread-scoped composer keyboard commands; side chats stay out of their way. */
@@ -15,17 +15,25 @@ export function useComposerCommands({
   thread,
   model,
   busy,
+  serviceDown = false,
   canSteer = false,
-  unmanaged,
+  canPickAccess,
+  effortShown,
   canSend,
+  editingQueue = false,
+  steeringQueue = false,
+  isEditingQueue,
+  isReorderingQueue,
+  isSteeringQueue,
+  acquireSteerQueue,
   field,
   queued,
   traits,
   plus,
   stash,
   send,
+  stop,
   reloadQueue,
-  setDraft,
   setEffort,
   onOption,
   setError,
@@ -34,9 +42,17 @@ export function useComposerCommands({
   thread: Thread;
   model: ModelInfo | null;
   busy: boolean;
+  serviceDown?: boolean;
   canSteer?: boolean;
-  unmanaged: boolean;
+  canPickAccess: boolean;
+  effortShown: boolean;
   canSend: boolean;
+  editingQueue?: boolean;
+  steeringQueue?: boolean;
+  isEditingQueue?: () => boolean;
+  isReorderingQueue?: () => boolean;
+  isSteeringQueue?: () => boolean;
+  acquireSteerQueue?: () => (() => void) | null;
   field: RefObject<HTMLTextAreaElement | null>;
   queued: QueuedMessage[] | null | undefined;
   traits: Pick<ReturnType<typeof useTraitsMenu>, "openAt">;
@@ -44,8 +60,8 @@ export function useComposerCommands({
   plus: RefObject<HTMLElement | null>;
   stash(): void;
   send(): Promise<boolean>;
+  stop(): Promise<void>;
   reloadQueue(): void;
-  setDraft(threadId: string, text: string): void;
   setEffort(value: string): Promise<void>;
   onOption(option: string, value: string): void;
   setError(message: string | null): void;
@@ -59,6 +75,11 @@ export function useComposerCommands({
   useOwnCommand("composer.stash", () => {
     stash();
   });
+  useOwnCommand("thread.stop", () => {
+    if (!thread.active_run) return false;
+    if (!serviceDown) void stop();
+    return true;
+  });
   useOwnCommand("composer.sendAndNewThread", () => {
     if (!canSend) return false;
     void send().then((sent) => {
@@ -67,34 +88,42 @@ export function useComposerCommands({
   });
   useOwnCommand("thread.steerQueuedMessage", () => {
     const oldest = queued?.find((item) => !isCrewWakePrompt(item.prompt));
-    if (!oldest || oldest.attachment_ids.length || !busy || !canSteer) return false;
+    if (
+      isEditingQueue?.() ||
+      editingQueue ||
+      isReorderingQueue?.() ||
+      isSteeringQueue?.() ||
+      steeringQueue ||
+      !oldest ||
+      oldest.attachment_ids.length ||
+      !busy ||
+      !canSteer
+    ) {
+      return false;
+    }
+    const release = acquireSteerQueue ? acquireSteerQueue() : () => undefined;
+    if (!release) return false;
     void steerWithMark(thread.id, oldest.prompt)
       .then((result) => {
-        if (result.state === "delivered") return api.removeQueued(oldest.id);
+        if (result.state === "delivered") {
+          return ignoreStaleConflict(api.removeQueued(oldest.id, oldest.prompt));
+        }
         if (result.state === "queued" && result.queued_message_id && result.queued_message_id !== oldest.id) {
           return api.removeQueued(result.queued_message_id);
         }
         return undefined;
       })
-      .then(reloadQueue, (failure: unknown) => setError(`Couldn't steer. ${toFailure(failure).message}`));
-  });
-  useOwnCommand("thread.editQueuedMessage", () => {
-    const editable = queued?.filter((item) => !isCrewWakePrompt(item.prompt));
-    const last = editable?.at(-1);
-    if (!last) return false;
-    void api.removeQueued(last.id).then(() => {
-      setDraft(thread.id, last.prompt);
-      reloadQueue();
-    });
+      .then(reloadQueue, (failure: unknown) => setError(`Couldn't steer. ${toFailure(failure).message}`))
+      .finally(release);
   });
   useOwnCommand("composer.effort", () => {
     const trigger = plus.current;
-    if (!trigger) return false;
+    if (!trigger || busy || !effortShown) return false;
     traits.openAt(trigger, false);
   });
   useOwnCommand("composer.mode", () => {
     const trigger = plus.current;
-    if (!trigger || unmanaged) return false;
+    if (!trigger || !canPickAccess) return false;
     traits.openAt(trigger, true);
   });
 

@@ -21,6 +21,7 @@ impl ApprovalGate {
             store,
             review: std::sync::OnceLock::new(),
             lease: std::sync::OnceLock::new(),
+            on_pending: Mutex::new(None),
             waiters: Mutex::new(HashMap::new()),
             waiting_runs: Mutex::new(HashMap::new()),
             feedback: Mutex::new(HashMap::new()),
@@ -48,6 +49,26 @@ impl ApprovalGate {
         self.request_with_wait(scope, ask, None, |_| {}).await
     }
 
+    /// Like [`request`](Self::request), allowing an active per-app Computer Use consent grant
+    /// to accept only the default `Ask` (never bypassing protected files, review, or explicit rules).
+    pub async fn request_with_app_grant(
+        &self,
+        scope: &RunScope,
+        ask: ActionAsk,
+        app_grant_allows: bool,
+    ) -> Verdict {
+        match self
+            .request_inner(scope, ask, None, &|_| {}, app_grant_allows)
+            .await
+        {
+            Ok(verdict) => verdict,
+            Err(error) => {
+                tracing::warn!(%error, run_id = %scope.run_id, "approval path failed; denying");
+                Verdict::Deny("Orbyn could not reach its approval service.".to_owned())
+            }
+        }
+    }
+
     /// Like [`request`](Self::request), invoking `on_wait(true)` only when a durable
     /// pending approval row is actually created for a person, and `on_wait(false)`
     /// immediately once that wait ends (resolved, timed out, expired, or dropped).
@@ -67,7 +88,10 @@ impl ApprovalGate {
             (ActionKind::FileChange, true) => vec![ask.target.clone()],
             _ => Vec::new(),
         };
-        match self.request_inner(scope, ask, cancel, &on_wait).await {
+        match self
+            .request_inner(scope, ask, cancel, &on_wait, false)
+            .await
+        {
             Ok(verdict) => {
                 // The last moment before the write, so the old bytes are still there.
                 if verdict.is_allowed() {
@@ -169,6 +193,7 @@ impl ApprovalGate {
         mut ask: ActionAsk,
         cancel: Option<&CancellationToken>,
         on_wait: &F,
+        app_grant_allows: bool,
     ) -> Result<Verdict>
     where
         F: Fn(bool) + Send + Sync,
@@ -244,11 +269,25 @@ impl ApprovalGate {
         } else if decision.effect == PolicyEffect::Ask
             && decision.rule_id.is_none()
             && review != Review::Person
-            && mode_accepts(scope.mode, ask.kind)
+            && (mode_accepts(scope.mode, ask.kind)
+                || (app_grant_allows && ask.kind == ActionKind::Computer))
         {
             decision.effect = PolicyEffect::Allow;
-            decision.source = "permission_mode".into();
-            decision.reason = "Accepted by the thread's permission mode".into();
+            let via_grant = app_grant_allows
+                && ask.kind == ActionKind::Computer
+                && !mode_accepts(scope.mode, ask.kind);
+            decision.source = if via_grant {
+                "app_consent"
+            } else {
+                "permission_mode"
+            }
+            .into();
+            decision.reason = if via_grant {
+                "Accepted by per-app Computer Use consent"
+            } else {
+                "Accepted by the thread's permission mode"
+            }
+            .into();
         }
         if decision.effect != PolicyEffect::Ask {
             self.store.append_audit(&AuditRecord {
@@ -293,6 +332,14 @@ impl ApprovalGate {
         };
         // The person's wait can be long, so the ask is kept for the lease to be asked again once they answer.
         let after_wait = ask.clone();
+        let mut detail = ask.detail;
+        crate::source_control::scm::forge_enforcement::enrich_scm_approval_detail(
+            &self.store,
+            scope,
+            &after_wait,
+            &mut detail,
+        )
+        .await;
         self.store.create_approval(NewApproval {
             id: id.clone(),
             run_id: scope.run_id.clone(),
@@ -300,10 +347,18 @@ impl ApprovalGate {
             kind: ask.kind,
             target: ask.target,
             summary: ask.summary,
-            detail: ask.detail,
+            detail,
             decision,
             via: current_via(),
         })?;
+        if let Some(listener) = self
+            .on_pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+        {
+            listener(&id, scope, &after_wait);
+        }
         on_wait(true);
         let _wait_notify = WaitNotifyGuard { on_wait };
         let outcome = match cancel {
@@ -513,13 +568,6 @@ impl ApprovalGate {
         Ok(())
     }
 
-    /// Wakes the waiters of approvals that `finish_run` expired.
-    pub fn settle(&self, approvals: &[Approval]) {
-        for approval in approvals {
-            self.wake(&approval.id, approval.state);
-        }
-    }
-
     /// Takes one of this run's waiting slots, or `None` past the cap. The guard
     /// gives it back when the request ends, however it ends.
     pub(super) fn waiting_slot(&self, run: &str) -> Option<WaitingGuard<'_>> {
@@ -536,33 +584,6 @@ impl ApprovalGate {
             gate: self,
             run: run.to_owned(),
         })
-    }
-
-    fn keep_persistence(&self, id: &str, persistence: ApprovalPersistence) {
-        self.persistence_hints
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id.to_owned(), persistence);
-    }
-
-    pub(super) fn take_persistence(&self, id: &str) -> Option<ApprovalPersistence> {
-        self.persistence_hints
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(id)
-    }
-
-    pub(super) fn take_feedback(&self, id: &str) -> Option<String> {
-        self.feedback
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(id)
-    }
-
-    fn wake(&self, id: &str, state: ApprovalState) {
-        if let Some(sender) = self.lock().remove(id) {
-            let _ = sender.send(state);
-        }
     }
 
     pub(super) fn lock(

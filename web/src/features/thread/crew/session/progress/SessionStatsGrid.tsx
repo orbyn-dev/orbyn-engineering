@@ -1,6 +1,5 @@
 /** Shared S4 stats grid (worker detail + selected-thread Session stats): recorded values, else Unknown. */
-import { sessionStatsRows } from "./sessionProgress";
-import type { SessionStatsView } from "./sessionProgressTypes";
+import { sessionStatsRows, sessionStatsStateOf, type SessionStatsView } from "./sessionProgress";
 
 export function SessionStatsGrid({ stats, ariaLabel, progressState }: {
   stats: SessionStatsView | null;
@@ -9,7 +8,7 @@ export function SessionStatsGrid({ stats, ariaLabel, progressState }: {
   progressState?: "present" | "absent";
 }) {
   const rows = sessionStatsRows(stats);
-  const state = stats === null ? "absent" : stats.unknown ? "unknown" : stats.measured_zero ? "measured_zero" : "recorded";
+  const state = sessionStatsStateOf(stats);
   return (
     <div className="crew-sp-stats" role="group" aria-label={ariaLabel} data-session-stats-state={state} data-session-progress={progressState}>
       {rows.map((row) => (

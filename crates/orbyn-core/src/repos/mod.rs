@@ -68,31 +68,26 @@ pub(super) async fn describe(path: &Path, is_git: bool) -> (Option<String>, Vec<
     if !is_git || !path.is_dir() {
         return (None, Vec::new(), false);
     }
-    let current = git(path, &["branch", "--show-current"])
-        .await
-        .map(|out| text(&out))
-        .ok()
-        .filter(|name| !name.is_empty());
-    let mut branches: Vec<String> = git(
-        path,
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-    )
-    .await
-    .map(|out| {
-        String::from_utf8_lossy(&out)
-            .lines()
-            .map(str::to_owned)
-            .collect()
-    })
-    .unwrap_or_default();
+    let refs = &["for-each-ref", "--format=%(refname:short)", "refs/heads"];
+    let (cur, br, rem) = tokio::join!(
+        git(path, &["branch", "--show-current"]),
+        git(path, refs),
+        git(path, &["remote"]),
+    );
+    let current = cur.map(|o| text(&o)).ok().filter(|n| !n.is_empty());
+    let mut branches: Vec<String> = br
+        .map(|o| {
+            String::from_utf8_lossy(&o)
+                .lines()
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
     if let Some(current) = &current {
         branches.retain(|b| b != current);
         branches.insert(0, current.clone());
     }
-    let has_remote = git(path, &["remote"])
-        .await
-        .is_ok_and(|out| !text(&out).is_empty());
-    (current, branches, has_remote)
+    (current, branches, rem.is_ok_and(|o| !text(&o).is_empty()))
 }
 
 impl Core {
@@ -171,14 +166,19 @@ impl Core {
     }
 
     pub async fn repos_view(&self, project_id: &str) -> Result<ReposView> {
+        use futures_util::stream::{self, StreamExt};
         on(self)?;
         let project = self.store.project(project_id)?;
-        let mut repositories = vec![self.primary_row(&project).await];
-        for record in self.store.repos_of(project_id)? {
-            repositories.push(self.repo_row(&record).await);
-        }
+        let records = self.store.repos_of(project_id)?;
+        let (primary, extras) = tokio::join!(
+            self.primary_row(&project),
+            stream::iter(records)
+                .map(|r| async move { self.repo_row(&r).await })
+                .buffered(4)
+                .collect::<Vec<_>>(),
+        );
         Ok(ReposView {
-            repositories,
+            repositories: std::iter::once(primary).chain(extras).collect(),
             clone_directory: Some(self.clone_directory().to_string_lossy().into_owned()),
             max_per_thread: MAX_PER_THREAD,
         })
@@ -198,24 +198,25 @@ impl Core {
         Ok(known)
     }
 
-    /// A name no other repository of the project uses: a number is appended when taken.
-    fn free_name(&self, project: &orbyn_contracts::Project, wanted: &str) -> Result<String> {
+    /// Names already used by the project's primary folder or any added repository.
+    fn taken_names(&self, project: &orbyn_contracts::Project) -> Result<HashSet<String>> {
         let mut taken: HashSet<String> = self
             .store
             .repos_of(&project.id)?
             .into_iter()
             .map(|r| r.name)
             .collect();
-        taken.insert(
-            Path::new(&project.path)
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-        );
-        let mut name = wanted.to_owned();
-        let mut n = 2;
+        let primary = Path::new(&project.path).file_name();
+        taken.insert(primary.map_or_else(String::new, |n| n.to_string_lossy().into_owned()));
+        Ok(taken)
+    }
+
+    /// A name no other repository of the project uses: a number is appended when taken.
+    fn free_name(&self, project: &orbyn_contracts::Project, wanted: &str) -> Result<String> {
+        let taken = self.taken_names(project)?;
+        let (mut name, mut n) = (wanted.to_owned(), 2);
         while taken.contains(&name) {
-            name = format!("{wanted}-{n}");
-            n += 1;
+            (name, n) = (format!("{wanted}-{n}"), n + 1);
         }
         Ok(name)
     }
@@ -318,19 +319,18 @@ impl Core {
         let directory = self.clone_directory();
         std::fs::create_dir_all(&directory)?;
         let directory = canonicalize(&directory)?;
-        let mut candidate = self.free_name(project, wanted)?;
-        let mut n = 2;
+        let taken = self.taken_names(project)?;
+        let (mut candidate, mut n) = (wanted.to_owned(), 2);
         loop {
             let path = directory.join(&candidate);
             if path.parent() != Some(directory.as_path()) {
                 return Err(CoreError::Invalid("Choose another repository name.".into()));
             }
-            if std::fs::symlink_metadata(&path).is_err() {
+            if !taken.contains(&candidate) && std::fs::symlink_metadata(&path).is_err() {
                 return Ok((candidate, path));
             }
-            candidate = format!("{wanted}-{n}");
-            n += 1;
-            if n > 1000 {
+            (candidate, n) = (format!("{wanted}-{n}"), n + 1);
+            if n > 1001 {
                 return Err(CoreError::Invalid("Choose another repository name.".into()));
             }
         }
@@ -540,12 +540,12 @@ impl Core {
         if let Some(stop) = self.repos.clones().get(repo_id).cloned() {
             stop.cancel();
         }
-        self.audit_repo(
-            "repo.remove",
-            &record.path,
-            json!({ "project": project_id }),
-        )?;
-        self.store.repo_delete(repo_id)
+        let detail = json!({ "project": project_id });
+        self.audit_repo("repo.remove", &record.path, detail)?;
+        self.store.repo_delete(repo_id)?;
+        let matches = crate::project::explorer::CodeCheckout::repo_matcher(project_id, repo_id);
+        self.code_terminals.close_matching(matches);
+        Ok(())
     }
 
     /// Publishing a linked checkout never defaults to the project's repository
@@ -581,8 +581,7 @@ impl Core {
             ));
         }
         let cwd = Path::new(&record.path);
-        // Git walks up to a parent checkout when the selected folder loses its
-        // .git. A worktree would also install origin for its other checkouts.
+        // Reject missing .git or linked worktrees so origin stays scoped to this repo.
         if !record.is_git
             || record.clone_state.is_some()
             || canonicalize(cwd)? != cwd
@@ -595,6 +594,7 @@ impl Core {
             ));
         }
         self.publish_checkout(
+            Some(project_id),
             cwd,
             &record.name,
             &request.publication,

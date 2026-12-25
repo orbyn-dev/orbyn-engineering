@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Approval, LimitsOverview, Project, RunState, Thread } from "../../api/types";
+import type { LimitsOverview } from "../../api/types";
 import { useWorkspace } from "../../product/state/workspace";
 import {
   DEFAULT_QUICK_LAUNCHER_SHORTCUT,
@@ -12,59 +12,9 @@ import {
   type LauncherTransport,
 } from "./index";
 import { MenubarPopover } from "./MenubarPopover";
+import { NOW, makeApproval as makeBaseApproval, makeProject, makeThread, minsAgo } from "./tests/test-support";
 
-const NOW = new Date("2026-12-06T14:32:00Z").getTime();
-const minsAgo = (m: number) => new Date(NOW - m * 60_000).toISOString();
-
-const makeProject = (id: string, name: string): Project => ({
-  id,
-  name,
-  path: `/repo/${name}`,
-  trusted: true,
-  is_git: true,
-  created_at: "2026-11-01T00:00:00Z",
-  managed: false,
-  scratch: false,
-});
-
-const makeThread = (
-  id: string,
-  title: string,
-  projectId: string,
-  updatedAt: string,
-  runState: RunState | null,
-  lastRunState: RunState | null = null,
-): Thread => ({
-  id,
-  project_id: projectId,
-  title,
-  engine: "codex",
-  model: null,
-  cwd: "/repo",
-  worktree: null,
-  skill_profile: null,
-  active_run: runState
-    ? { id: `r-${id}`, thread_id: id, state: runState, error: null, started_at: updatedAt, ended_at: null }
-    : null,
-  last_run_state: lastRunState,
-  created_at: updatedAt,
-  updated_at: updatedAt,
-  scratch: false,
-});
-
-const makeApproval = (threadId: string): Approval => ({
-  id: `a-${threadId}`,
-  thread_id: threadId,
-  run_id: `r-${threadId}`,
-  kind: "command",
-  summary: "Run tests",
-  detail: {},
-  state: "pending",
-  decided_by: null,
-  decided_at: null,
-  created_at: minsAgo(2),
-  via: null,
-});
+const makeApproval = (threadId: string) => makeBaseApproval(threadId, "Run tests");
 
 beforeEach(() => {
   useWorkspace.setState({
@@ -148,7 +98,7 @@ it("menubar-popover: draws Needs you, Running, today's Finished (capped at 3), p
   await waitFor(() => expect(within(dialog).getByText("Pro · 38% of weekly limit")).toBeVisible());
 
   const quickJump = within(dialog).getByRole("button", { name: /Search chats/ });
-  expect(quickJump).toHaveTextContent("⌥ Space");
+  expect(quickJump).toHaveTextContent("⌘⇧K");
   await user.click(quickJump);
   expect(onOpenQuickLauncher).toHaveBeenCalledTimes(1);
 
@@ -187,7 +137,7 @@ it("menubar-popover-empty: shows muted empty line, Free / local engines when loc
   await waitFor(() => expect(within(dialog).getByText("Free / local engines")).toBeVisible());
   expect(within(dialog).getByText("Ctrl+O")).toBeVisible();
   expect(within(dialog).getByText("Ctrl+N")).toBeVisible();
-  expect(within(dialog).getByText("Alt+Space")).toBeVisible();
+  expect(within(dialog).getByText("Ctrl+Shift+K")).toBeVisible();
   expect(within(dialog).getByText("Ctrl+,")).toBeVisible();
   expect(within(dialog).getByText("Ctrl+Q")).toBeVisible();
 });

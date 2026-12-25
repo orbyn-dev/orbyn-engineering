@@ -30,51 +30,54 @@ impl Workspace {
         if let Some(path) = adopt_path {
             return self.adopt(Path::new(&path)).await;
         }
-        let url = url.map(|url| migrate_library_url(&url).unwrap_or(url));
-        let state = match self.current() {
-            Some(mut state) if state.snapshot.is_some() => {
-                state.url = url.or_else(|| {
-                    state
-                        .url
-                        .map(|saved| migrate_library_url(&saved).unwrap_or(saved))
-                });
-                self.save(state)?;
-                self.upgrade_snapshot(false).await?;
-                return self.compute_status(&[]).await;
-            }
-            Some(_) if url.is_none() => return self.compute_status(&[]).await,
-            Some(_) => {
-                return Err(CoreError::Invalid(
-                    "The library is already a clone. Adopt a folder to use another.".into(),
-                ));
-            }
-            None => {
-                let url = url.unwrap_or_else(|| {
-                    migrate_library_url(&self.default_url)
-                        .unwrap_or_else(|| self.default_url.clone())
-                });
-                self.clone_library(&url).await?
+        let migrate = |u: String| migrate_library_url(&u).unwrap_or(u);
+        let url = url.map(migrate);
+        let upgraded = {
+            let _upgrading = self.upgrading.lock().await;
+            match self.current() {
+                Some(mut s) if s.snapshot.is_some() => {
+                    s.url = url.or_else(|| s.url.map(migrate));
+                    self.save(s)?;
+                    true
+                }
+                Some(_) if url.is_none() => false,
+                Some(_) => {
+                    let msg = "The library is already a clone. Adopt a folder to use another.";
+                    return Err(CoreError::Invalid(msg.into()));
+                }
+                None => {
+                    let u = url.unwrap_or_else(|| migrate(self.default_url.clone()));
+                    let state = self.clone_library(&u).await?;
+                    self.install_state_locked(state).await?;
+                    false
+                }
             }
         };
-        self.install_state(state).await
+        if upgraded {
+            self.upgrade_snapshot(false).await?;
+        }
+        self.compute_status(&[]).await
     }
 
     async fn adopt(&self, path: &Path) -> Result<WorkspaceStatus> {
-        let root = validate_library(path).await?;
-        if !self.store.active_runs()?.is_empty() {
-            return Err(CoreError::RunsActive);
-        }
-        self.install_state(WorkspaceState {
-            root,
+        let state = WorkspaceState {
+            root: validate_library(path).await?,
             adopted: true,
             url: None,
             rollback: None,
             snapshot: None,
-        })
-        .await
+        };
+        let _upgrading = self.upgrading.lock().await;
+        self.install_state_locked(state).await?;
+        drop(_upgrading);
+        self.compute_status(&[]).await
     }
 
-    async fn install_state(&self, state: WorkspaceState) -> Result<WorkspaceStatus> {
+    async fn install_state_locked(&self, state: WorkspaceState) -> Result<()> {
+        let _library = self.library_access.write().await;
+        if state.adopted && !self.store.active_runs()?.is_empty() {
+            return Err(CoreError::RunsActive);
+        }
         std::fs::create_dir_all(state.root.join("repo"))?;
         // Recheck: a concurrent writer could have changed the boundary.
         validate_library(&state.root).await?;
@@ -85,8 +88,7 @@ impl Workspace {
         )?;
         // Another library replaces the one any overlay revision was validated from.
         self.clear_skill_library_overlay()?;
-        self.save(state)?;
-        self.compute_status(&[]).await
+        self.save(state)
     }
 
     async fn clone_library(&self, url: &str) -> Result<WorkspaceState> {
@@ -190,7 +192,19 @@ impl Workspace {
         }
     }
 
-    /// Refuses a run whose folder is inside a worktree being removed. Called under admission.
+    /// Check the current binding under the same lock that installs a checkout
+    /// fence. A library update can defer dispatch without blocking queue edits.
+    pub(crate) fn with_thread_checkout<T>(
+        &self,
+        id: &str,
+        change: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let _moving = self.moving_lock();
+        self.check_not_removing(Path::new(&self.store.thread(id)?.cwd))?;
+        change()
+    }
+
+    /// Refuses admission under a checkout being removed or restored.
     pub fn check_not_removing(&self, cwd: &Path) -> Result<()> {
         let cwd = crate::util::canonicalize(cwd).unwrap_or_else(|_| cwd.to_owned());
         let fenced = self
@@ -201,7 +215,7 @@ impl Workspace {
             .any(|root| cwd.starts_with(root));
         if fenced {
             return Err(CoreError::Invalid(
-                "This worktree is being removed by cleanup. Try again in a moment.".into(),
+                "This worktree is being removed or restored. Try again in a moment.".into(),
             ));
         }
         Ok(())

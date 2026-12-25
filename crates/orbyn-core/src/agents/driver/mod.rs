@@ -1,6 +1,5 @@
-//! Engine drivers. A driver turns one engine's protocol into `EngineEvent`s and
-//! carries `PermissionRequest`s back and forth. It holds no store, policy or UI
-//! logic: the run manager owns all of that.
+//! Engine drivers: turns an engine protocol into `EngineEvent`s and carries
+//! `PermissionRequest`s. No store, policy or UI logic: the run manager owns that.
 pub mod acp;
 pub mod agui;
 pub mod claude;
@@ -9,15 +8,15 @@ mod control;
 pub mod diagnostics;
 mod effort;
 pub mod failure;
+pub mod forge_env;
+/// First-party model harness profiles, credentials, and scripted test driver.
+pub mod harness;
 pub mod host;
 pub(crate) mod pipes;
 pub mod rpc;
 mod spec;
 pub mod terminal;
 pub mod worker_identity;
-
-use std::path::PathBuf;
-
 pub(crate) use crate::agents::context_recovery::{
     CompactionRoute, acp_route, claude_route, codex_route, default_route, refuse_static_compact,
 };
@@ -29,7 +28,8 @@ use orbyn_contracts::{
     EngineFeedbackRequest, EngineTier, InstallerKind, ModelInfo, ModelOption,
 };
 use serde_json::Value;
-pub use spec::{ApprovalSpec, InstanceEnv, RunSpec};
+pub use spec::*;
+use std::path::PathBuf;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::conversation::questions::Answers;
@@ -283,12 +283,15 @@ pub trait EngineDriver: Send + Sync {
     fn family(&self) -> String {
         self.descriptor().id
     }
-
+    /// True when this driver passes Orbyn's MCP endpoint directly via an engine-host family
+    /// instead of spawning the stdio `acp-mcp-bridge`.
+    fn uses_direct_host_mcp(&self) -> bool {
+        false
+    }
     /// How this route declares and negotiates context compaction. Declared only; nothing triggers.
     fn compaction_route(&self) -> CompactionRoute {
         default_route(self.family().as_str(), self.descriptor().tier)
     }
-
     /// This driver under an instance's id, name and program, for a native driver.
     /// Every other engine is rebuilt from its launch instead.
     fn instance(
@@ -297,7 +300,6 @@ pub trait EngineDriver: Send + Sync {
     ) -> Option<std::sync::Arc<dyn EngineDriver>> {
         None
     }
-
     /// Like [`Self::instance`], with the connection's non-secret environment and bound
     /// keychain secret variables for the process it starts, split so a confined run can
     /// withhold secrets. Drivers that carry their own launch environment ignore it.
@@ -308,12 +310,10 @@ pub trait EngineDriver: Send + Sync {
     ) -> Option<std::sync::Arc<dyn EngineDriver>> {
         self.instance(instance)
     }
-
     /// True when a relative path in this engine's tool calls means the checkout.
     fn resolves_from_checkout(&self) -> bool {
         true
     }
-
     /// Where this engine's process must start for a run, when that depends on the
     /// session it resumes. `None` leaves the choice to the run manager. Relative
     /// paths in the engine's tool calls mean this folder.
@@ -509,14 +509,14 @@ pub trait EngineDriver: Send + Sync {
         false
     }
 
-    /// Every input this engine's run process is launched with, for an engine that can
-    /// start the next turn's process ahead of time. `None` means it cannot.
     /// Whether this engine enforces a result schema on a turn itself. An engine that does not gets Orbyn's fixed prompt
     /// instruction instead.
     fn native_result_schema(&self) -> bool {
         false
     }
 
+    /// Every input this engine's run process is launched with, for an engine that can
+    /// start the next turn's process ahead of time. `None` means it cannot.
     fn warm_key(&self, _spec: &RunSpec) -> Option<String> {
         None
     }

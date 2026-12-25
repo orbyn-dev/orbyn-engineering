@@ -61,8 +61,13 @@ export function usePullRepoName(projectId: string, repoId: string | undefined, e
 export function withRepoMergeHint(
   gate: { enabled: boolean; hint: string; tip?: string },
   repoName: string | null,
+  hasLinkedThreads = false,
 ): { enabled: boolean; hint: string; tip?: string } {
   if (!repoName) return gate;
-  const note = `Merge and Review act on ${repoName} only; the other repositories\u2019 pull requests in this thread are not touched.`;
-  return { ...gate, hint: gate.hint ? `${gate.hint} ${note}` : note };
+  const note = hasLinkedThreads
+    ? `Merge and Review act on ${repoName} only; the other repositories\u2019 pull requests in this thread are not touched.`
+    : `Merge and Review act on ${repoName} only.`;
+  const base = gate.hint.trim();
+  const prefix = base ? (/[.!?…]$/.test(base) ? base : `${base}.`) : "";
+  return { ...gate, hint: prefix ? `${prefix} ${note}` : note };
 }

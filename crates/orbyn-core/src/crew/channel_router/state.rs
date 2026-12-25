@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use orbyn_contracts::{
     BotSessionState, BotToolCallKind, BotToolCallSummary, CrewBotConfig, CrewBotRole,
-    CrewThreadMode, DelegatedBotSummary, ProjectCrewProfile, ThreadChannelState,
+    CrewThreadMode, DelegatedBotSummary, ProjectCrewProfile, SessionWorkspaceLease,
+    SessionWorkspaceMode, ThreadChannelState,
 };
 
 use crate::crew::channel_runner::{BuilderStart, is_writer_bot_config};
@@ -40,6 +41,7 @@ pub(super) struct BuilderReport {
 pub(super) struct ThreadChannelRecord {
     pub(super) project_id: Option<String>,
     pub(super) state: ThreadChannelState,
+    pub(super) seq: u64,
     pub(super) last_mode: Option<CrewThreadMode>,
     pub(super) bots: HashMap<String, DelegatedBotSummary>,
     pub(super) known_roles: HashMap<String, CrewBotRole>,
@@ -53,6 +55,8 @@ pub(super) struct ThreadChannelRecord {
     /// Snapshot the child for each task at report time. A later turn may move a bot.
     pub(super) builder_reports: BTreeMap<String, BuilderReport>,
     pub(super) builder_starts: HashMap<String, BuilderStart>,
+    /// High-water workspace lease generation per bot so non-isolated turns never reset generation.
+    pub(super) workspace_generations: HashMap<String, u64>,
 }
 
 impl ThreadChannelRecord {
@@ -98,6 +102,15 @@ impl ThreadChannelRecord {
             self.known_roles.insert(bot.id.clone(), bot.role);
         }
     }
+
+    pub(super) fn record_workspace_generation(&mut self, bot_id: &str, generation: u64) {
+        if generation > 0 {
+            self.workspace_generations
+                .entry(bot_id.to_owned())
+                .and_modify(|g| *g = (*g).max(generation))
+                .or_insert(generation);
+        }
+    }
 }
 
 pub(super) fn status_label_for(state: BotSessionState) -> String {
@@ -120,6 +133,16 @@ pub(super) fn summary_from_config(
     queue_depth: u32,
     existing: Option<&DelegatedBotSummary>,
 ) -> DelegatedBotSummary {
+    let same_task = existing.is_some_and(|e| {
+        e.active_task_id.is_some() && e.active_task_id.as_deref() == active_task_id.as_deref()
+    });
+    let attempt_id = if same_task {
+        existing
+            .and_then(|e| e.attempt_id.clone())
+            .or_else(|| active_task_id.clone())
+    } else {
+        active_task_id.clone()
+    };
     DelegatedBotSummary {
         thread_id: thread_id.to_owned(),
         bot_id: bot.id.clone(),
@@ -143,7 +166,50 @@ pub(super) fn summary_from_config(
         last_summary: existing.and_then(|e| e.last_summary.clone()),
         subagents: existing.and_then(|e| e.subagents),
         helpers: existing.map(|e| e.helpers.clone()).unwrap_or_default(),
+        attempt_id,
+        attempt_number: if same_task {
+            existing.and_then(|e| e.attempt_number)
+        } else {
+            None
+        },
+        started_at: if same_task {
+            existing.and_then(|e| e.started_at.clone())
+        } else {
+            None
+        },
+        ended_at: if same_task {
+            existing.and_then(|e| e.ended_at.clone())
+        } else {
+            None
+        },
+        workspace: existing.and_then(|e| e.workspace.clone()),
     }
+}
+
+pub(super) fn code_workspace_lease(
+    bot_id: &str,
+    checkout: &str,
+    parent_cwd: Option<&str>,
+    generation: u64,
+) -> Option<SessionWorkspaceLease> {
+    let trimmed = checkout.trim();
+    if trimmed.is_empty()
+        || parent_cwd
+            .map(str::trim)
+            .is_some_and(|root| !root.is_empty() && trimmed == root)
+    {
+        return None;
+    }
+    Some(SessionWorkspaceLease {
+        workspace_id: format!("ws:code:{}", bot_id.to_ascii_lowercase()),
+        mode: SessionWorkspaceMode::Code,
+        generation: generation.max(1),
+        checkout: Some(trimmed.to_owned()),
+        profile_id: None,
+        preview_tab_id: None,
+        expires_at: None,
+        policy_revision: None,
+    })
 }
 
 pub(super) fn classify_tool_kind(tool_name: &str) -> BotToolCallKind {

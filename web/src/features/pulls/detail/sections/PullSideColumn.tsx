@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
 import type { ForgeStatus, PullRequest, PullRequestDetail } from "../../../../api/types";
 import type { AsyncState } from "../../../../lib/useAsync";
+import { useWaited } from "../../../../lib/motion";
 import { rememberDeleteBranch } from "../../model/mergeOptions";
-import { changesNeedYou, conflictWords, reviewWords, type PageState } from "../../model/pullModel";
+import { conflictWords, ownPull, reviewWords, type PageState } from "../../model/pullModel";
 import { ProviderNotice } from "../ProviderNotice";
 import { ChecksCard, MergeRow, Row } from "../PullDetailBlocks";
 import type { Tab } from "../PullDetailParts";
 import { canRequestChanges } from "../pullHost";
-import { LinkedThreadsCard } from "../PullLinkedCards";
+import { LinkedThreadsCard, useLinkedThreads } from "../PullLinkedCards";
 import { withRepoMergeHint } from "../pullRepo";
 import { PullWorkItemsCard } from "../PullWorkItemsCard";
 import { RequestChangesCard } from "../RequestChanges";
@@ -100,6 +101,12 @@ export function PullSideColumn({
   people,
   reloadDetail,
 }: PullSideColumnProps) {
+  const reviewText = reviewWords(pull, current.reviewers, viewers, mineAsked, approvals);
+  const loadingNames = forges.status === "loading" && current.reviewers.length > 0
+    && !pull.draft && !mineAsked && pull.review_state !== "approved" && pull.review_state !== "changes_requested";
+  const showLoading = useWaited(loadingNames);
+  const linkedThreads = useLinkedThreads(projectId, number);
+  const hasLinkedThreads = (linkedThreads.data ?? []).some((entry) => !entry.lifecycle?.archived_at);
   return (
     <>
       <div className="pull-card pull-status">
@@ -111,12 +118,19 @@ export function PullSideColumn({
           </span>
         </Row>
         {/* Amber only where the person is waited on; a conflict and changes the person asked for stay ink. */}
-        <Row name="Review" tone={requested === null && (state === "review" || (state === "changes" && changesNeedYou(pull, viewers))) ? "warn" : undefined}>
-          {reviewWords(pull, current.reviewers, viewers, mineAsked, approvals)}
+        <Row name="Review" tone={requested === null && (state === "review" || (state === "changes" && ownPull(pull, viewers))) ? "warn" : undefined}>
+          <span className="pull-review-value">
+            {loadingNames ? (
+              <>
+                <span aria-hidden="true" style={{ visibility: "hidden" }}>{reviewText}</span>
+                <span role="status" aria-label="Loading reviewers" aria-busy="true">{showLoading && "Loading reviewers…"}</span>
+              </>
+            ) : reviewText}
+          </span>
         </Row>
         <Row name="Conflicts">{conflictWords(mergeable)}</Row>
       </div>
-      <LinkedThreadsCard projectId={projectId} number={number} />
+      <LinkedThreadsCard projectId={projectId} number={number} shared={linkedThreads} />
       <PullWorkItemsCard
         projectId={projectId}
         number={number}
@@ -143,6 +157,7 @@ export function PullSideColumn({
         gate={withRepoMergeHint(
           current.auto_merge ? { ...gate, hint: "Merges when checks pass" } : { ...gate, hint: askedHint },
           repoName,
+          hasLinkedThreads,
         )}
         menu={mergeMenu}
         onMenu={setMergeMenu}

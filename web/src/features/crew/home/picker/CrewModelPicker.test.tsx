@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
@@ -8,7 +8,8 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { CrewSettingsPage } from "../../settings/CrewSettingsPage";
 import { CrewProjectSetup } from "../CrewProjectSetup";
-import { toWireProvider } from "../crewProfileCodec";
+import { effortOptionsForModel, fromWireProvider, toWireProvider } from "../crewProfileCodec";
+import { CREW_PROVIDERS, normalizeProviderName } from "../crewProfileModel";
 import { isAuthoritativeEngineModels, useCrewProfiles } from "../crewProfileStore";
 import { chooseSide, CrewModelPicker, placeFloating } from "./CrewModelPicker";
 
@@ -237,7 +238,7 @@ describe("CrewModelPicker", () => {
     expect(search).not.toHaveAttribute("aria-activedescendant");
 
     // Every provider group includes Provider default, and active provider preserves unrecognized model.
-    const claudeGroup = within(dialog).getByRole("group", { name: "Claude SDK" });
+    const claudeGroup = within(dialog).getByRole("group", { name: "Claude Code" });
     expect(
       within(claudeGroup).getByRole("option", { name: "legacy-pinned-model (unrecognized)" }),
     ).toHaveAttribute("aria-selected", "true");
@@ -254,7 +255,7 @@ describe("CrewModelPicker", () => {
     expect(allChip).toHaveAttribute("aria-pressed", "true");
     allChip.focus();
     await user.keyboard("{ArrowRight}");
-    const claudeChip = within(chipBar).getByRole("button", { name: "Claude SDK" });
+    const claudeChip = within(chipBar).getByRole("button", { name: "Claude Code" });
     expect(claudeChip).toHaveFocus();
     expect(claudeChip).toHaveAttribute("aria-pressed", "true");
     expect(within(dialog).queryByRole("group", { name: "Codex" })).toBeNull();
@@ -263,7 +264,7 @@ describe("CrewModelPicker", () => {
     const geminiChip = within(chipBar).getByRole("button", { name: "Gemini CLI" });
     expect(geminiChip).toHaveFocus();
     expect(within(dialog).getByRole("group", { name: "Gemini CLI" })).toBeInTheDocument();
-    expect(within(dialog).queryByRole("group", { name: "Claude SDK" })).toBeNull();
+    expect(within(dialog).queryByRole("group", { name: "Claude Code" })).toBeNull();
 
     await user.keyboard("{Home}");
     expect(allChip).toHaveFocus();
@@ -375,7 +376,7 @@ describe("CrewModelPicker", () => {
     expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Default");
 
     // Switch Builder from Codex to Claude SDK (Claude Opus 4.6) -> effort stays valid and Max is selectable.
-    await pickFromDialog(user, "Builder model", "Claude SDK", /Claude Opus 4\.6/);
+    await pickFromDialog(user, "Builder model", "Claude Code", /Claude Opus 4\.6/);
     await user.click(screen.getByLabelText("Builder effort"));
     await user.click(screen.getByRole("option", { name: "Max" }));
 
@@ -415,5 +416,166 @@ describe("CrewModelPicker", () => {
         model: "gemini-2.5-pro",
       });
     });
+  });
+
+  it("explains why only Provider default is shown when a provider has no live engine catalog", async () => {
+    const user = userEvent.setup();
+    const documentedClaude: EngineModels = {
+      ...claudeCatalog,
+      source: "documented",
+    };
+    const erroredCodex: EngineModels = {
+      ...codexCatalog,
+      error: "offline",
+      models: [],
+    };
+    useModelStore.setState({
+      byEngine: { claude: documentedClaude, codex: erroredCodex },
+      loading: { opencode: true },
+      errors: {},
+    });
+
+    render(
+      <CrewModelPicker
+        provider="Claude SDK"
+        model="default"
+        providerOptions={["Claude SDK", "Codex", "OpenCode"]}
+        liveModelsFor={() => undefined}
+        ariaLabel="Fallback explanation model"
+        onSelect={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Fallback explanation model" }));
+    const dialog = screen.getByRole("dialog", { name: "Fallback explanation model" });
+
+    const claudeGroup = within(dialog).getByRole("group", { name: "Claude Code" });
+    expect(within(claudeGroup).getByRole("option", { name: "Provider default" })).toBeInTheDocument();
+    expect(within(claudeGroup).getByRole("note")).toHaveTextContent(/Live model list not reported/);
+
+    const codexGroup = within(dialog).getByRole("group", { name: "Codex" });
+    expect(within(codexGroup).getByRole("note")).toHaveTextContent(/Live model list unavailable/);
+
+    const opencodeGroup = within(dialog).getByRole("group", { name: "OpenCode" });
+    expect(within(opencodeGroup).getByRole("note")).toHaveTextContent(/Loading live models from OpenCode/);
+  });
+
+  it("softens fallback note copy when a custom non-default model is already selected", async () => {
+    const user = userEvent.setup();
+    useModelStore.setState({
+      byEngine: {
+        claude: { ...claudeCatalog, error: "offline", models: [] },
+      },
+      loading: {},
+      errors: {},
+    });
+
+    render(
+      <CrewModelPicker
+        provider="Claude SDK"
+        model="claude-opus-4-6"
+        providerOptions={["Claude SDK"]}
+        liveModelsFor={() => undefined}
+        ariaLabel="Custom model fallback"
+        onSelect={vi.fn()}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Custom model fallback" }));
+    const dialog = screen.getByRole("dialog", { name: "Custom model fallback" });
+    const claudeGroup = within(dialog).getByRole("group", { name: "Claude Code" });
+    expect(within(claudeGroup).getByRole("note")).toHaveTextContent(
+      /keeping your selected model or provider default/,
+    );
+  });
+
+  it("supports Orbyn Harness models with per-profile logos and links to #/settings/harness when unconfigured", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    useModelStore.setState({
+      byEngine: {
+        "orbyn-harness": {
+          favorites: [],
+          engine: "orbyn-harness",
+          source: "engine",
+          fallback: false,
+          error: null,
+          checked_at: "2026-12-14T00:00:00Z",
+          models: [
+            { id: "anthropic:claude-sonnet-4-6", label: "Anthropic · claude-sonnet-4-6", description: "Anthropic", is_default: true, custom: false, options: [], supports_tools: true },
+            { id: "deepseek:deepseek-reasoner", label: "DeepSeek · deepseek-reasoner", description: "DeepSeek", is_default: false, custom: false, options: [], supports_tools: false },
+          ],
+        },
+      },
+      loading: {},
+      errors: {},
+    });
+
+    const { rerender } = render(
+      <CrewModelPicker
+        provider="Claude SDK"
+        model="default"
+        providerOptions={["Claude SDK", "Orbyn Harness"]}
+        liveModelsFor={(p) => useModelStore.getState().byEngine[toWireProvider(p)]?.models}
+        ariaLabel="Crew harness model"
+        onSelect={onSelect}
+      />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Crew harness model" }));
+    const dialog = screen.getByRole("dialog", { name: "Crew harness model" });
+    const group = within(dialog).getByRole("group", { name: "Orbyn Harness" });
+    const anthropicOpt = within(group).getByRole("option", { name: /claude-sonnet-4-6/i });
+    expect(anthropicOpt.querySelector('svg.provider-logo[data-provider="claude"]')).not.toBeNull();
+    await user.click(anthropicOpt);
+    expect(onSelect).toHaveBeenCalledWith("Orbyn Harness", "anthropic:claude-sonnet-4-6");
+
+    useModelStore.setState({
+      byEngine: {
+        "orbyn-harness": { favorites: [], engine: "orbyn-harness", source: "none", fallback: false, error: null, checked_at: "2026-12-14T00:00:00Z", models: [] },
+      },
+      loading: {},
+      errors: {},
+    });
+    rerender(
+      <CrewModelPicker
+        provider="Orbyn Harness"
+        model="default"
+        providerOptions={["Orbyn Harness"]}
+        liveModelsFor={() => undefined}
+        ariaLabel="Crew harness model"
+        onSelect={onSelect}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Crew harness model" }));
+    const emptyDialog = screen.getByRole("dialog", { name: "Crew harness model" });
+    expect(within(emptyDialog).getByRole("link", { name: "Set up API key" })).toHaveAttribute("href", "#/settings/harness");
+
+    // While loading or when live model fetch fails, never show Set up API key.
+    act(() => {
+      useModelStore.setState({ byEngine: {}, loading: { "orbyn-harness": true }, errors: {} });
+    });
+    expect(within(emptyDialog).queryByRole("link", { name: "Set up API key" })).toBeNull();
+
+    act(() => {
+      useModelStore.setState({
+        byEngine: {
+          "orbyn-harness": { favorites: [], engine: "orbyn-harness", source: "none", fallback: false, error: "500 backend error", checked_at: "2026-12-14T00:00:00Z", models: [] },
+        },
+        loading: {},
+        errors: { "orbyn-harness": "500 backend error" },
+      });
+    });
+    expect(within(emptyDialog).queryByRole("link", { name: "Set up API key" })).toBeNull();
+  });
+
+  it("normalizes and maps Orbyn Harness across crew codec and effort defaults", () => {
+    expect(CREW_PROVIDERS).toContain("Orbyn Harness");
+    expect(normalizeProviderName("orbyn-harness")).toBe("Orbyn Harness");
+    expect(normalizeProviderName("Orbyn Harness")).toBe("Orbyn Harness");
+    expect(toWireProvider("Orbyn Harness")).toBe("orbyn-harness");
+    expect(toWireProvider("orbyn-harness")).toBe("orbyn-harness");
+    expect(fromWireProvider("orbyn-harness")).toBe("Orbyn Harness");
+    expect(effortOptionsForModel("Orbyn Harness").map((o) => o.value)).toEqual(["Default", "Low", "Medium", "High"]);
   });
 });

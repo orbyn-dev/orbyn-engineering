@@ -6,14 +6,14 @@ mod formal;
 mod guide;
 mod idle;
 mod integrate;
+mod policy_gate;
 mod present;
 mod proof;
 
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    CrewBotConfig, CrewBotRole, CrewError, CrewGoal, CrewGoalPlan, CrewGoalStep,
-    ProjectCrewProfile, Thread,
+    CrewBotConfig, CrewError, CrewGoal, CrewGoalPlan, CrewGoalStep, ProjectCrewProfile, Thread,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ use crate::error::{CoreError, Result as CoreResult};
 use crate::tools::mcp::McpBinding;
 use crate::util::new_id;
 
-pub(super) use proof::GoalProof;
+pub(in crate::crew) use proof::GoalProof;
 
 type Result<T> = std::result::Result<T, CrewError>;
 
@@ -139,20 +139,7 @@ fn required<'a>(fields: &'a Value, key: &str) -> Result<&'a str> {
         .ok_or_else(|| invalid(format!("{key} is required for a goal step.")))
 }
 
-fn ensure_role(kind: &str, role: CrewBotRole) -> Result<()> {
-    match (kind, role) {
-        ("review", CrewBotRole::Reviewer) | ("check", CrewBotRole::Tester) => Ok(()),
-        ("review", _) => Err(invalid("Assign this step to an independent Reviewer.")),
-        ("check", _) => Err(invalid("Assign this step to a Tester.")),
-        ("work", CrewBotRole::Reviewer | CrewBotRole::Tester) => Err(invalid(
-            "Keep the Reviewer and Tester independent from the work.",
-        )),
-        ("work", _) => Ok(()),
-        _ => Err(invalid(
-            "Only the lead can record delivery with action=deliver.",
-        )),
-    }
-}
+use policy_gate::ensure_role;
 
 impl Core {
     pub(in crate::crew) async fn clean_goal_delivery_head(
@@ -569,7 +556,9 @@ impl Core {
                             self.store
                                 .control_crew_goal(&thread.id, &goal.id, "pause", Some(text))
                                 .map_err(public_error)?;
-                            "Delivery is on hold. Tell the person why and wait for Resume."
+                            super::chief_comms::goal_held_next_step(
+                                self.run_is_tool_only_chief(&binding.scope.run_id),
+                            )
                         } else {
                             "End this turn. Crew will schedule a bounded recheck for pending CI. Never poll or merge outside the authorized delivery flow."
                         };
@@ -592,13 +581,10 @@ impl Core {
             }
         };
         self.notify_goal_action(&thread.id, args);
-        let next = if goal.state == "paused" {
-            "Give the person the question and recommended choice. Wait for them to resume."
-        } else if goal.state == "completed" {
-            "Report the verified goal outcome."
-        } else {
-            "Dispatch every independent ready step in this turn. End after the batch, not after its first call."
-        };
+        let next = super::chief_comms::goal_outcome_next_step(
+            &goal.state,
+            self.run_is_tool_only_chief(&binding.scope.run_id),
+        );
         Ok(json!({"goal":goal,"next_step":next}))
     }
 
@@ -652,6 +638,12 @@ impl Core {
             .find(|s| s.id == step_id)
             .ok_or_else(|| invalid("Unknown goal step."))?;
         ensure_role(&step.kind, bot.role)?;
+        policy_gate::enforce_dispatch_policy(
+            &goal,
+            step,
+            bot,
+            self.ready_team_profile_for_thread(thread).as_ref(),
+        )?;
         if matches!(step.kind.as_str(), "review" | "check") && bot.provider != "codex" {
             return Err(invalid(
                 "Choose a Codex verifier that reports checkout evidence.",

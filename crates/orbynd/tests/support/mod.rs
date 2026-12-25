@@ -249,9 +249,9 @@ impl Spawned {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        // The runner's own Claude session, task-tool switches, or exported Git identity must not
-        // decide a test: a test that needs one asks for it through the environment it hands over here.
+        // Tests opt into a browser, agent settings or Git identity through explicit overrides below.
         for name in [
+            "BROWSER",
             "CLAUDECODE",
             "ORBYN_CLAUDE_TASK_TOOLS",
             "CLAUDE_CODE_ENABLE_TODO_TOOLS",

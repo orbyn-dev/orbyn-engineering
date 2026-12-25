@@ -5,7 +5,6 @@ import type { EngineStatus } from "../../api/types";
 import type { EngineHostState } from "../../generated/EngineHostState";
 import type { EngineHostStatus } from "../../generated/EngineHostStatus";
 import { EngineHostCard } from "../settings/engineHost/HostCard";
-import { EngineHostGroup } from "../settings/engineHost/HostGroup";
 import { engineGap } from "./gaps";
 import { setEngineHostApi, useEngineHosts } from "./index";
 import { hostCrashes, hostRows, toHostRow } from "./hostStatus";
@@ -25,12 +24,12 @@ const CHIP: Record<EngineHostState, string> = { not_started: "Not started", star
 it("reads GET /api/engine-host and draws each of the nine states with its chip", async () => {
   const fetching = answer(STATES.map((state) => status({ family: `f-${state}`, state })));
   vi.stubGlobal("fetch", fetching);
-  render(<EngineHostGroup />);
-  const table = await screen.findByRole("table", { name: "Engine host" });
-  for (const state of STATES) {
-    const row = within(table).getByText(`f-${state}`, { selector: ".name" }).closest("[role=row]") as HTMLElement;
-    expect(within(row).getByText(CHIP[state])).toBeVisible();
-  }
+  render(<>{STATES.map((state) => <EngineHostCard key={state} engineId={`f-${state}`} />)}</>);
+  const cards = await screen.findAllByRole("group", { name: "Engine host" });
+  expect(cards).toHaveLength(STATES.length);
+  STATES.forEach((state, index) => {
+    expect(within(cards[index]!).getByText(CHIP[state], { selector: ".native-status-pill-label" })).toBeVisible();
+  });
   expect(fetching.mock.calls[0]![0]).toBe("/api/engine-host");
   expect(fetching.mock.calls[0]![1]!.method).toBe("GET");
 });
@@ -70,13 +69,8 @@ it("says what each slice 1 state says, from the fields the service returns", asy
     status({ family: "pi", state: "version_mismatch", protocol_app: 1, protocol_host: 2, action: "Update Orbyn" }),
     status({ family: "acp", state: "cant_start", detail: "It would not start.", last_crash: { at: "2026-11-21T09:41:00Z", error_kind: "hello_timeout", message: "No hello", stderr_tail: "" } }),
   ]));
-  render(<><EngineHostGroup /><EngineHostCard engineId="claude" /><EngineHostCard engineId="codex" /><EngineHostCard engineId="pi" /><EngineHostCard engineId="acp" /></>);
-  const table = await screen.findByRole("table", { name: "Engine host" });
-  // No `since` and no protocol number: the line says only what is known, with no dangling words.
-  expect(within(table).getByText("Host 0.1.0")).toBeVisible();
-  expect(within(table).getByText("The engine host does not match this app version. Host protocol 2, app protocol 1.")).toBeVisible();
-  expect(within(table).getByText("It would not start. Last error: No hello.")).toBeVisible();
-  const cards = screen.getAllByRole("group", { name: "Engine host" });
+  render(<><EngineHostCard engineId="claude" /><EngineHostCard engineId="codex" /><EngineHostCard engineId="pi" /><EngineHostCard engineId="acp" /></>);
+  const cards = await screen.findAllByRole("group", { name: "Engine host" });
   expect(within(cards[1]!).getByText("This build has no engine host for this platform.")).toBeVisible();
   expect(within(cards[2]!).getByText("Update Orbyn")).toBeVisible();
   expect(within(cards[2]!).getByText("Protocol 1")).toBeVisible();
@@ -85,10 +79,10 @@ it("says what each slice 1 state says, from the fields the service returns", asy
 
 it("draws a state this app does not know as Unknown, and does not crash", async () => {
   vi.stubGlobal("fetch", answer([status({ family: "x", state: "hibernating" as never }), status({ family: "constructor", state: "toString" as never })]));
-  render(<EngineHostGroup />);
-  const table = await screen.findByRole("table", { name: "Engine host" });
-  expect(within(table).getAllByText("Unknown")).toHaveLength(2);
-  expect(within(table).getByText("constructor", { selector: ".name" })).toBeVisible();
+  render(<><EngineHostCard engineId="x" /><EngineHostCard engineId="constructor" /></>);
+  const cards = await screen.findAllByRole("group", { name: "Engine host" });
+  expect(cards).toHaveLength(2);
+  expect(screen.getAllByText("Unknown")).toHaveLength(2);
 });
 
 it("answers nothing for a 404, and an error for any other failure", async () => {
@@ -202,14 +196,10 @@ it("pauses polling while document.hidden is true and refreshes immediately on vi
   delete (document as unknown as { hidden?: boolean }).hidden;
 });
 
-it("an unknown state is only a chip: no line and no action on the list, only the State row on the card (enginehost-unknown-*)", async () => {
+it("an unknown state is only a chip: only the State row on the card (enginehost-unknown-*)", async () => {
   vi.stubGlobal("fetch", answer([status({ family: "codex", state: "hibernating" as never, host_version: "0.1.0", protocol_host: 1, restart_count: 4 })]));
-  render(<><EngineHostGroup /><EngineHostCard engineId="codex" /></>);
-  const table = await screen.findByRole("table", { name: "Engine host" });
-  const row = within(table).getByText("Codex", { selector: ".name" }).closest("[role=row]") as HTMLElement;
-  expect(row.querySelector(".eh-sub")?.textContent).toBe("");
-  expect(within(row).queryByRole("button")).toBeNull();
-  const card = screen.getByRole("group", { name: "Engine host" });
+  render(<EngineHostCard engineId="codex" />);
+  const card = await screen.findByRole("group", { name: "Engine host" });
   expect(within(card).getByText("State")).toBeVisible();
   expect(within(card).getByText("Unknown")).toBeVisible();
   for (const left of ["Host", "Engine SDK", "It can", "Last error", "Action"]) expect(within(card).queryByText(left)).toBeNull();

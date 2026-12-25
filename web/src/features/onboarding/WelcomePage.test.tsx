@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { ApiFailure } from "../../api/client";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -11,6 +13,7 @@ import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { setIssuesApi } from "../issues/api";
 import { WelcomePage } from "./WelcomePage";
+import { WelcomeWizard } from "./WelcomeWizard";
 
 let mock: MockApi;
 /** The saved-default writes the page sent, as the service received them. */
@@ -83,14 +86,18 @@ describe("Welcome page", () => {
     expect(screen.getByText("Projects you open or clone show up here.")).toBeInTheDocument();
   });
 
-  it("lists recent projects, newest first, with their threads, and a row opens the project", async () => {
+  it("lists recent projects, newest first, with their threads, and a row is a native link that opens the project", async () => {
     load([engine({})], [project("a", "orbyn-engineering"), project("b", "orbyn-planner")], [thread("1", "a", "2026-11-21T10:00:00Z"), thread("2", "a", "2026-11-21T09:00:00Z"), thread("3", "b", "2026-11-01T09:00:00Z")]);
     const user = userEvent.setup();
     render(<WelcomePage />);
     const rows = screen.getAllByRole("link");
     expect(rows).toHaveLength(2);
+    expect(rows[0]!.tagName).toBe("A");
+    expect(rows[0]).toHaveAttribute("href", "#/new/a");
     expect(rows[0]).toHaveTextContent("orbyn-engineering");
     expect(rows[0]).toHaveTextContent("2 threads");
+    expect(rows[1]!.tagName).toBe("A");
+    expect(rows[1]).toHaveAttribute("href", "#/new/b");
     expect(rows[1]).toHaveTextContent("1 thread");
     await user.click(rows[1]!);
     expect(window.location.hash).toBe("#/new/b");
@@ -189,6 +196,32 @@ describe("agents", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(writeText).toHaveBeenCalledWith("claude login");
   });
+
+  it("gates below-minimum engines out of Ready and removes underline from anchor native-btn links", () => {
+    load([
+      engine({
+        id: "gemini",
+        name: "Gemini CLI",
+        tier: "acp",
+        version: "0.9.2",
+        auth: "unknown",
+        support: "below_minimum",
+        problem: "Version 0.9.2 is below the minimum Orbyn supports, 0.10.0.",
+      }),
+      engine({ id: "deepseek", name: "DeepSeek Harness", tier: "acp", auth: "logged_out", sign_in_command: null }),
+    ]);
+    render(<WelcomePage />);
+    const geminiRow = screen.getByText("Gemini CLI", { selector: "b" }).closest("li")!;
+    expect(within(geminiRow).getByText("Needs update")).toBeVisible();
+    expect(within(geminiRow).queryByText("Ready")).toBeNull();
+    expect(within(geminiRow).queryByRole("button", { name: "Use for new threads" })).toBeNull();
+    expect(within(geminiRow).getByRole("link", { name: "Update" })).toHaveAttribute("href", "#/settings/providers");
+
+    const deepseekRow = screen.getByText("DeepSeek Harness", { selector: "b" }).closest("li")!;
+    expect(within(deepseekRow).getByRole("link", { name: "Sign in" })).toHaveClass("native-btn");
+    const nativeCss = readFileSync(join(process.cwd(), "src/ui/native/native.css"), "utf8");
+    expect(nativeCss).toMatch(/\.native-btn\s*\{[^}]*text-decoration:\s*none;/s);
+  });
 });
 
 describe("Issue trackers section", () => {
@@ -228,10 +261,10 @@ describe("Issue trackers section", () => {
     expect(screen.queryByText("Issues appear in the left bar once a tracker is connected.")).toBeNull();
     expect(document.querySelector("input[type=password]")).toBeNull();
     await user.click(within(rows[3]!).getByRole("button", { name: "Add a token for Forgejo" }));
-    expect(window.location.hash).toBe("#/settings/source-control");
+    expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
     window.location.hash = "";
     await user.click(within(rows[1]!).getByRole("button", { name: "Replace the token for GitLab" }));
-    expect(window.location.hash).toBe("#/settings/source-control");
+    expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
     expect(within(rows[0]!).queryByRole("button")).toBeNull();
     expect(writes()).toHaveLength(0);
   });
@@ -288,4 +321,63 @@ it("distinguishes failed agent and project reads from a fresh workspace and retr
   }
   expect(refreshEngines).toHaveBeenCalledTimes(1);
   expect(refreshProjects).toHaveBeenCalledTimes(1);
+});
+
+it("requires strict has_credential === true for bearer harness profiles and re-fetches profiles on Check again", async () => {
+  const user = userEvent.setup();
+  let profiles = [
+    {
+      profile_id: "anthropic",
+      name: "Anthropic",
+      protocol: "anthropic_messages",
+      url_mode: "base_url",
+      endpoint_url: "https://api.anthropic.com",
+      normalized_route: "https://api.anthropic.com/v1/messages",
+      is_local_loopback: false,
+      explicit_local_trust: false,
+      auth_mode: "anthropic_api_key",
+      credential_ref: null,
+      credential_revoked: false,
+      model_id: "claude-sonnet-4-6",
+      allowed_models: ["claude-sonnet-4-6"],
+      extra_headers: {},
+      verification: "configured",
+      capabilities: { declared_tools: true, observed_tools: null, declared_streaming: true, observed_streaming: null, max_context_tokens: null, version: 1 },
+      endpoint_capabilities: { streaming: "unverified", tools: "unverified", model_listing: "unverified" },
+      tools_permitted: false,
+      revision: 1,
+    },
+  ];
+  const harness = engine({
+    id: "orbyn-harness",
+    name: "Orbyn Harness",
+    tier: "native",
+    auth: "logged_in",
+    version: "native",
+    capabilities: { managed: true } as EngineStatus["capabilities"],
+  });
+  const baseFetch = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/api/harness/profiles")) {
+      return Promise.resolve(new Response(JSON.stringify({ profiles }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    if (url.endsWith("/api/engines")) {
+      return Promise.resolve(new Response(JSON.stringify([harness]), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }
+    return baseFetch(input, init);
+  });
+
+  load([harness]);
+  useUi.getState().setWelcomeStep(1);
+
+  render(<WelcomeWizard onClose={() => undefined} />);
+  expect(await screen.findByRole("link", { name: "Set up API key" })).toHaveAttribute("href", "#/settings/harness");
+
+  profiles = [{ ...profiles[0]!, has_credential: true } as (typeof profiles)[number]];
+  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await waitFor(() => {
+    const row = screen.getByText("Orbyn Harness", { selector: "b" }).closest("li")!;
+    expect(within(row).getByText("Ready")).toBeVisible();
+  });
 });

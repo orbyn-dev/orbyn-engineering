@@ -1,3 +1,4 @@
+import { create } from "zustand";
 import type { CrewGoal } from "../../../../generated/CrewGoal";
 import type { SessionNotice } from "../../../../generated/SessionNotice";
 import type { SessionTask } from "../../../../generated/SessionTask";
@@ -277,6 +278,26 @@ export function planRecoveryDetailLines(recovery: SessionPlanRecovery): string[]
 }
 
 
+export function heldTaskOf(view: Pick<ThreadSessionView, "shared_tasks"> | null | undefined): SessionTask | null {
+  return view?.shared_tasks.find((task) => task.state === "needs_person") ?? null;
+}
+
+let nextTaskFocusSeq = 1;
+
+interface SessionTaskFocusState {
+  target: { threadId: string; taskId: string; seq: number } | null;
+  focus(threadId: string, taskId: string): void;
+  clear(threadId?: string): void;
+}
+
+/** Pending shared-task focus request when opening the thread's Session panel from outside. */
+export const useSessionTaskFocus = create<SessionTaskFocusState>((set) => ({
+  target: null,
+  focus: (threadId, taskId) => set({ target: { threadId, taskId, seq: nextTaskFocusSeq++ } }),
+  clear: (threadId) =>
+    set((state) => (!threadId || state.target?.threadId === threadId ? { target: null } : state)),
+}));
+
 /**
  * True when the thread's session view shows a task or worker held needs_person (W3 crash-loop).
  * The queued prompt's generic resume must not bypass that held task; when the task resumes the
@@ -284,6 +305,6 @@ export function planRecoveryDetailLines(recovery: SessionPlanRecovery): string[]
  */
 export function threadHeldByTask(view: Pick<ThreadSessionView, "shared_tasks" | "workers"> | null | undefined): boolean {
   if (!view) return false;
-  return view.shared_tasks.some((task) => task.state === "needs_person")
+  return Boolean(heldTaskOf(view))
     || view.workers.some((worker) => worker.group === "attention" && /needs person|needs_person|automatic resume paused/i.test(worker.status_label));
 }

@@ -14,8 +14,33 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/window-capacity/pause",
+        "Crew write behind local_only: the person pauses or resumes operating-window admission for a project",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/worker-provider/set",
         "Crew write behind local_only: the person chooses whether a project's workers stay on the lead's provider or may go to any allowed one",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals",
+        "Crew Project Rules: person key, local only, Preview, propose a reviewable project-scoped rule from a verified failure and human correction",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve",
+        "Crew Project Rules: person key, local only, Preview, human-only approval of a pending project rule proposal",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject",
+        "Crew Project Rules: person key, local only, Preview, human-only rejection of a pending project rule proposal",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable",
+        "Crew Project Rules: person key, local only, Preview, human-only retirement/disabling of an approved project rule",
     ),
     (
         "PUT",
@@ -261,5 +286,10 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/threads/{id}/stop-all",
         "Crew write behind local_only: the person stops all delegated Crew bots and clears queued bot tasks on a thread",
+    ),
+    (
+        "PUT",
+        "/api/crew/threads/{id}/comms-mode",
+        "Crew write behind local_only: the person sets or clears a thread's Chief communication mode override",
     ),
 ];

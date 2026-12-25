@@ -3,7 +3,9 @@
 //! Kept free of Tauri window handles so mode transitions, command retention, and `Clear`
 //! dismissal behavior are 100% unit-tested on every OS.
 
-use super::types::{DesktopOverlayCommand, OverlayMode, OverlayStateSnapshot};
+use super::types::{
+    DesktopOverlayCommand, OverlayDisplayBounds, OverlayMode, OverlayStateSnapshot,
+};
 
 /// Upper bound on retained overlay commands so burst dispatches cannot grow unboundedly.
 const MAX_ACTIVE_COMMANDS: usize = 256;
@@ -12,7 +14,8 @@ const MAX_ACTIVE_COMMANDS: usize = 256;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayAction {
     /// Ensure the transparent click-through overlay is shown and emit the command.
-    ShowAndEmit,
+    /// `switched_monitor` is true when moving from a different display cleared stale commands.
+    ShowAndEmit { switched_monitor: bool },
     /// Emit `Clear` and immediately hide the overlay window.
     HideAndEmit,
 }
@@ -22,6 +25,8 @@ pub enum OverlayAction {
 pub struct OverlayModel {
     mode: OverlayMode,
     visible: bool,
+    active_display: Option<OverlayDisplayBounds>,
+    active_scale: f64,
     active_commands: Vec<DesktopOverlayCommand>,
 }
 
@@ -31,52 +36,122 @@ impl OverlayModel {
         self.snapshot()
     }
 
-    /// Applies one overlay command in either `GuideOnly` or `Controlled` mode.
+    pub fn active_display(&self) -> Option<OverlayDisplayBounds> {
+        self.active_display
+    }
+
+    /// Applies one overlay command in either `GuideOnly` or `Controlled` mode without
+    /// changing the active display tracking.
     pub fn apply(
         &mut self,
         command: DesktopOverlayCommand,
     ) -> Result<(OverlayAction, OverlayStateSnapshot), &'static str> {
+        self.apply_on_display(command, None)
+    }
+
+    /// Applies one overlay command targeting `target_display`.
+    ///
+    /// When the overlay switches from a different monitor, stale retained commands from the
+    /// previous monitor are cleared so they never render at mismatched coordinates.
+    pub fn apply_on_display(
+        &mut self,
+        command: DesktopOverlayCommand,
+        target_display: Option<OverlayDisplayBounds>,
+    ) -> Result<(OverlayAction, OverlayStateSnapshot), &'static str> {
+        self.apply_on_display_scaled(command, target_display, 1.0)
+    }
+
+    /// Applies one overlay command targeting `target_display` with its display scale factor
+    /// (used to convert physical virtual-desktop pixels into CSS coordinates on HiDPI Windows/Linux).
+    pub fn apply_on_display_scaled(
+        &mut self,
+        command: DesktopOverlayCommand,
+        target_display: Option<OverlayDisplayBounds>,
+        scale_factor: f64,
+    ) -> Result<(OverlayAction, OverlayStateSnapshot), &'static str> {
         command.validate()?;
-        let action = match command {
-            DesktopOverlayCommand::Clear => {
+        if matches!(command, DesktopOverlayCommand::Clear) {
+            self.active_commands.clear();
+            self.active_display = None;
+            self.active_scale = 1.0;
+            self.visible = false;
+            return Ok((OverlayAction::HideAndEmit, self.snapshot()));
+        }
+
+        let mut switched_monitor = false;
+        if let Some(next_display) = target_display
+            && next_display.is_valid()
+        {
+            if let Some(prev_display) = self.active_display
+                && prev_display != next_display
+            {
                 self.active_commands.clear();
-                self.visible = false;
-                OverlayAction::HideAndEmit
+                switched_monitor = true;
             }
+            self.active_display = Some(next_display);
+            self.active_scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+                scale_factor
+            } else {
+                1.0
+            };
+        }
+
+        match command {
             DesktopOverlayCommand::Landmarks { .. } => {
                 self.active_commands.retain(|existing| {
                     !matches!(existing, DesktopOverlayCommand::Landmarks { .. })
                 });
                 self.push_bounded(command);
                 self.visible = true;
-                OverlayAction::ShowAndEmit
             }
             DesktopOverlayCommand::PreClickRipple { .. } => {
                 // Transient visual effect: emit live without retaining in snapshot hydration.
                 self.visible = true;
-                OverlayAction::ShowAndEmit
             }
             other => {
                 self.push_bounded(other);
                 self.visible = true;
-                OverlayAction::ShowAndEmit
             }
-        };
-        Ok((action, self.snapshot()))
+        }
+        Ok((
+            OverlayAction::ShowAndEmit { switched_monitor },
+            self.snapshot(),
+        ))
     }
 
     /// Clears all active annotations and marks the overlay hidden.
     pub fn clear(&mut self) -> OverlayStateSnapshot {
         self.active_commands.clear();
+        self.active_display = None;
+        self.active_scale = 1.0;
         self.visible = false;
         self.snapshot()
     }
 
+    /// Returns a snapshot whose `active_commands` are translated into the active monitor's
+    /// local coordinate space (matching `show_and_emit`) for cold webview hydration.
     pub fn snapshot(&self) -> OverlayStateSnapshot {
+        let scale = if self.active_scale.is_finite() && self.active_scale > 0.0 {
+            self.active_scale
+        } else {
+            1.0
+        };
+        let inv_scale = 1.0 / scale;
+        let active_commands = match self.active_display {
+            Some(bounds)
+                if bounds.x != 0.0 || bounds.y != 0.0 || (scale - 1.0).abs() > f64::EPSILON =>
+            {
+                self.active_commands
+                    .iter()
+                    .map(|cmd| cmd.translate(-bounds.x, -bounds.y).scale(inv_scale))
+                    .collect()
+            }
+            _ => self.active_commands.clone(),
+        };
         OverlayStateSnapshot {
             mode: self.mode,
             visible: self.visible,
-            active_commands: self.active_commands.clone(),
+            active_commands,
         }
     }
 
@@ -115,7 +190,12 @@ mod tests {
                     label: Some("Click here".to_owned()),
                 })
                 .unwrap();
-            assert_eq!(action, OverlayAction::ShowAndEmit);
+            assert_eq!(
+                action,
+                OverlayAction::ShowAndEmit {
+                    switched_monitor: false
+                }
+            );
             assert!(state.visible);
             assert_eq!(state.mode, mode);
             assert_eq!(state.active_commands.len(), 1);
@@ -189,9 +269,87 @@ mod tests {
         let (action, state) = model
             .apply(DesktopOverlayCommand::PreClickRipple { x: 42.0, y: 84.0 })
             .unwrap();
-        assert_eq!(action, OverlayAction::ShowAndEmit);
+        assert_eq!(
+            action,
+            OverlayAction::ShowAndEmit {
+                switched_monitor: false
+            }
+        );
         assert!(state.visible);
         assert!(state.active_commands.is_empty());
+    }
+
+    #[test]
+    fn secondary_monitor_cold_hydration_translates_coordinates_and_cross_monitor_switch_clears_stale()
+     {
+        let primary = OverlayDisplayBounds {
+            x: 0.0,
+            y: 0.0,
+            width: 1440.0,
+            height: 900.0,
+        };
+        let secondary = OverlayDisplayBounds {
+            x: 1440.0,
+            y: 120.0,
+            width: 2560.0,
+            height: 1440.0,
+        };
+
+        let mut model = OverlayModel::default();
+        let (action, snap) = model
+            .apply_on_display(
+                DesktopOverlayCommand::Circle {
+                    x: 1640.0,
+                    y: 420.0,
+                    radius: 24.0,
+                    label: Some("Monitor 2".into()),
+                },
+                Some(secondary),
+            )
+            .unwrap();
+        assert_eq!(
+            action,
+            OverlayAction::ShowAndEmit {
+                switched_monitor: false
+            }
+        );
+        assert_eq!(model.active_display(), Some(secondary));
+        // Cold hydration snapshot translates coordinates into monitor-local space.
+        assert_eq!(
+            snap.active_commands,
+            vec![DesktopOverlayCommand::Circle {
+                x: 200.0,
+                y: 300.0,
+                radius: 24.0,
+                label: Some("Monitor 2".into()),
+            }]
+        );
+
+        // Switching to primary monitor clears stale secondary-monitor commands.
+        let (switch_action, switched_snap) = model
+            .apply_on_display(
+                DesktopOverlayCommand::Mark {
+                    rect: sample_rect(),
+                    label: Some("Monitor 1".into()),
+                },
+                Some(primary),
+            )
+            .unwrap();
+        assert_eq!(
+            switch_action,
+            OverlayAction::ShowAndEmit {
+                switched_monitor: true
+            }
+        );
+        assert_eq!(model.active_display(), Some(primary));
+        assert_eq!(switched_snap.active_commands.len(), 1);
+        assert_eq!(
+            switched_snap.active_commands[0],
+            DesktopOverlayCommand::Mark {
+                rect: sample_rect(),
+                label: Some("Monitor 1".into()),
+            }
+        );
     }
 
     #[test]

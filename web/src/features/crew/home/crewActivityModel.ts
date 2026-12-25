@@ -52,6 +52,8 @@ export interface ActivityBot {
 
 export interface ActivityItem {
   flowCrewId?: string;
+  staleTask?: boolean;
+  taskState?: string;
   bots?: ActivityBot[];
   id: string;
   taskId: string | null;
@@ -219,6 +221,8 @@ export function buildActivityItems(
         items.push({
           id: `task:${task.id}`,
           taskId: task.id,
+          taskState: task.state,
+          staleTask: opts?.unavailableFlowCrews?.has(crew.id),
           flowCrewId: opts?.unavailableFlowCrews?.has(crew.id) ? undefined : taskCrews.get(task.id),
           threadId: bots.length && bots.every((bot) => bot.threadId === bots[0]?.threadId) ? bots[0]!.threadId : null,
           bots,

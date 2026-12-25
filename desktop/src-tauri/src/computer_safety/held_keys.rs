@@ -19,6 +19,19 @@ pub enum HeldKey {
     KeyCode(u16),
 }
 
+impl HeldKey {
+    #[allow(dead_code)] // Used by Windows hook and cross-platform tests.
+    pub fn from_windows_vk(vk: u16) -> Self {
+        match vk {
+            0x10 | 0xA0 | 0xA1 => Self::Shift,
+            0x11 | 0xA2 | 0xA3 => Self::Ctrl,
+            0x12 | 0xA4 | 0xA5 => Self::Alt,
+            0x5B | 0x5C => Self::Meta,
+            other => Self::KeyCode(other),
+        }
+    }
+}
+
 /// Platform seam for synthesizing a `KeyUp` event for a held key.
 pub trait KeyReleaseDispatcher: Send + Sync {
     fn dispatch_key_up(&self, key: HeldKey) -> Result<(), String>;
@@ -53,7 +66,7 @@ impl HeldInputRelease {
     }
 
     /// Returns a snapshot of currently held keys.
-    #[allow(dead_code)] // Integration API for diagnostics and tests.
+    #[cfg(test)]
     pub fn held_keys(&self) -> Vec<HeldKey> {
         self.held
             .lock()
@@ -100,6 +113,7 @@ mod platform {
     type CGEventTapLocation = u32;
 
     const K_CG_HID_EVENT_TAP: CGEventTapLocation = 0;
+    const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
 
     // macOS virtual key codes (HIToolbox/Events.h)
     const K_VK_COMMAND: CGKeyCode = 55;
@@ -119,6 +133,7 @@ mod platform {
             virtual_key: CGKeyCode,
             key_down: bool,
         ) -> CGEventRef;
+        fn CGEventSetIntegerValueField(event: CGEventRef, field: u32, value: i64);
         fn CGEventPost(tap: CGEventTapLocation, event: CGEventRef);
     }
 
@@ -149,8 +164,13 @@ mod platform {
         if event.is_null() {
             return Err("failed to create CGEvent keyboard up event".to_owned());
         }
-        // SAFETY: `event` is a valid non-null CGEventRef created above.
+        // SAFETY: `event` is a valid non-null CGEventRef created above; tag synthetic release.
         unsafe {
+            CGEventSetIntegerValueField(
+                event,
+                K_CG_EVENT_SOURCE_USER_DATA,
+                orbyn_contracts::ORBYN_SYNTHETIC_EVENT_TAG,
+            );
             CGEventPost(K_CG_HID_EVENT_TAP, event);
             CFRelease(event.cast());
         }
@@ -189,7 +209,7 @@ mod platform {
                     wScan: 0,
                     dwFlags: flags,
                     time: 0,
-                    dwExtraInfo: 0,
+                    dwExtraInfo: orbyn_contracts::ORBYN_SYNTHETIC_EVENT_TAG as usize,
                 },
             },
         };
@@ -263,5 +283,42 @@ mod tests {
         let dispatcher = RecordingDispatcher::default();
         assert!(tracker.release_all(&dispatcher).is_empty());
         assert!(dispatcher.released.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn computer_safety_panic_stop_and_stop_release_tracked_held_keys() {
+        use super::super::{ComputerSafety, ExecutionPhase};
+        use std::sync::Arc;
+
+        assert_eq!(HeldKey::from_windows_vk(0xA0), HeldKey::Shift);
+        assert_eq!(HeldKey::from_windows_vk(0xA2), HeldKey::Ctrl);
+
+        let spy = Arc::new(RecordingDispatcher::default());
+        let safety = ComputerSafety::with_key_release_dispatcher(spy.clone());
+        safety.mark_key_down(HeldKey::Shift);
+        safety.mark_key_down(HeldKey::Alt);
+        safety.mark_key_down(HeldKey::KeyCode(42));
+        safety.mark_key_up(HeldKey::Alt);
+        assert_eq!(safety.status().held_key_count, 2);
+
+        let aborted = safety.panic_stop_inner(None);
+        assert_eq!(
+            (aborted.phase, aborted.held_key_count),
+            (ExecutionPhase::Aborted, 0)
+        );
+        let released = spy.released.lock().unwrap().clone();
+        assert_eq!(released.len(), 2);
+        assert!(released.contains(&HeldKey::Shift));
+        assert!(released.contains(&HeldKey::KeyCode(42)));
+
+        safety.panic_stop_inner(None);
+        assert_eq!(spy.released.lock().unwrap().len(), 2);
+
+        safety.mark_key_down(HeldKey::Meta);
+        safety.mark_key_up(HeldKey::Meta);
+        assert_eq!(safety.status().held_key_count, 0);
+        safety.mark_key_down(HeldKey::Ctrl);
+        assert_eq!(safety.stop_with_app(None).held_key_count, 0);
+        assert_eq!(spy.released.lock().unwrap().last(), Some(&HeldKey::Ctrl));
     }
 }

@@ -520,13 +520,8 @@ impl Core {
         }
         self.kick_channel_drain(thread.project_id.clone());
 
-        let next_step = if goal_step {
-            "Dispatch any other independent ready steps now. End this turn once the batch is queued. Wait for the consolidated result without polling."
-        } else if auto_wake {
-            "Dispatch any other independent ready tasks now. Orbyn will automatically wake you in a follow-up turn with <crew-bot-results> once all bots delegated in this turn settle. Briefly tell the user what you delegated and end this turn; do NOT poll with orbyn_thread_wait."
-        } else {
-            "Delegated helper task queued."
-        };
+        let tool_only = is_cos_origin && self.run_is_tool_only_chief(&binding.scope.run_id);
+        let next_step = super::chief_comms::delegate_next_step(goal_step, auto_wake, tool_only);
 
         Ok(json!({
             "dispatched": true,

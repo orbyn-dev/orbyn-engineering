@@ -3,7 +3,7 @@ import { callLabel, callRuns, callState, runLabel, runOutcomes, type CallKind } 
 import type { ThreadItem, ToolItem } from "../../../../product/timeline/types";
 import { callOutcome, toolFailed } from "../../../../product/timeline/toolTrace";
 import { shortClock } from "../session/sessionFormat";
-import { stripDelegationPreamble } from "../useBotSessionTranscript";
+import { parseWorkerPrompt } from "../drawer/workerPromptFormat";
 import { asNumber, asRecord, asText, safeText } from "./evidenceFormat";
 import { trustedChildDuration, trustedChildState, trustedGroupWarning, type ToolCallGroup } from "./toolGroups";
 
@@ -328,7 +328,7 @@ export function outlineOf(items: readonly ThreadItem[]): OutlineEntry[] {
   let current: OutlineEntry | null = null;
   for (const item of items) {
     if (item.kind === "message" && item.role === "user") {
-      const text = clip(stripDelegationPreamble(item.text), 220);
+      const text = clip(parseWorkerPrompt(item.text).task, 220);
       if (!text) continue;
       current = { key: item.key, kind: "question", marker: "Open", title: text, preview: null, at: item.ts };
       entries.push(current);
@@ -436,6 +436,19 @@ export interface TimelineRow {
 }
 
 const TIMELINE_LIMIT = 40;
+
+export function trustedChildrenOf(group: ToolCallGroup): ToolChildRow[] {
+  return group.children.map((child) => {
+    const state = trustedChildState(child.status);
+    return {
+      key: child.tool_call_id,
+      label: child.tool,
+      state: state.state,
+      stateLabel: state.label,
+      meta: trustedChildDuration(child.duration_ms),
+    };
+  });
+}
 
 /**
  * Recorded checkpoints, context assembly and evidence events, in event order. When W2's trusted
@@ -545,10 +558,7 @@ export function timelineOf(
     let after = latest + 1;
     for (const group of toolGroups) {
       const parent = toolByCall.get(group.parent_tool_call_id);
-      const children: ToolChildRow[] = group.children.map((child) => {
-        const state = trustedChildState(child.status);
-        return { key: child.tool_call_id, label: child.tool, state: state.state, stateLabel: state.label, meta: trustedChildDuration(child.duration_ms) };
-      });
+      const children = trustedChildrenOf(group);
       const warning = trustedGroupWarning(group.children);
       rows.push({
         key: "cg:" + group.parent_tool_call_id,

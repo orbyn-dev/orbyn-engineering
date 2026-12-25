@@ -18,7 +18,7 @@ describe("bot reaction specifications", () => {
       building: { kind: "building", durationMs: 480, easing: "cubic-bezier(0.4, 0, 0.2, 1)", easingName: "standard" },
       waiting: { kind: "waiting", durationMs: 350, easing: "cubic-bezier(0.22, 1, 0.36, 1)", easingName: "snappy" },
       handoff: { kind: "handoff", durationMs: 420, easing: "cubic-bezier(0.22, 1, 0.36, 1)", easingName: "snappy" },
-      verified: { kind: "verified", durationMs: 450, easing: "cubic-bezier(0.22, 1, 0.36, 1)", easingName: "snappy" },
+      verified: { kind: "verified", durationMs: 700, easing: "cubic-bezier(0.22, 1, 0.36, 1)", easingName: "snappy" },
       failure: { kind: "failure", durationMs: 180, easing: "ease-out", easingName: "gentle settle" },
     });
   });
@@ -45,18 +45,12 @@ describe("bot reaction specifications", () => {
 });
 
 describe("bot reaction resolution", () => {
-  it("maps legacy names onto canonical kinds and handoff sides", () => {
-    expect(resolveBotReaction({ id: "a", kind: "look-up" })).toMatchObject({ kind: "waiting", side: undefined });
-    expect(resolveBotReaction({ id: "b", kind: "focus" })).toMatchObject({ kind: "building" });
-    expect(resolveBotReaction({ id: "c", kind: "success" })).toMatchObject({ kind: "verified" });
-    expect(resolveBotReaction({ id: "d", kind: "send" })).toMatchObject({ kind: "handoff", side: "sender" });
-    expect(resolveBotReaction({ id: "e", kind: "receive" })).toMatchObject({ kind: "handoff", side: "recipient" });
+  it("resolves canonical kinds, handoff defaults and rejects invalid inputs", () => {
     expect(resolveBotReaction({ id: "f", kind: "handoff", side: "recipient" })).toMatchObject({ kind: "handoff", side: "recipient" });
     expect(resolveBotReaction({ id: "g", kind: "handoff" })).toMatchObject({ kind: "handoff", side: "sender" });
     expect(resolveBotReaction({ id: "g", kind: "handoff", side: "sender" })).toMatchObject({ direction: "right" });
     expect(resolveBotReaction({ id: "g", kind: "handoff", side: "sender", direction: "down" }))
       .toMatchObject({ direction: "down" });
-    expect(resolveBotReaction({ id: "g", kind: "send" })).toMatchObject({ direction: "right" });
     expect(resolveBotReaction({ id: "g", kind: "assigned", direction: "down" })).toMatchObject({ direction: undefined });
     expect(resolveBotReaction({ id: "h", kind: "unknown" as never })).toBeUndefined();
     expect(resolveBotReaction({ id: "", kind: "assigned" })).toBeUndefined();
@@ -71,10 +65,6 @@ describe("bot reaction resolution", () => {
     expect(resolveBotReaction({ ...base, attempt: "attempt-2" })!.key).not.toBe(first.key);
     expect(resolveBotReaction({ ...base, phase: "edit" })!.key).not.toBe(first.key);
     expect(resolveBotReaction({ ...base, revision: "e421c7" })!.key).not.toBe(first.key);
-    expect(resolveBotReaction({ id: "task-1", kind: "handoff", side: "sender" })!.key)
-      .toBe(resolveBotReaction({ id: "task-1", kind: "send" })!.key);
-    expect(resolveBotReaction({ id: "task-1", kind: "success" })!.key)
-      .toBe(resolveBotReaction({ id: "task-1", kind: "verified" })!.key);
     // Direction follows the layout; it is not part of the event identity.
     expect(resolveBotReaction({ id: "task-1", kind: "handoff", side: "sender", direction: "down" })!.key)
       .toBe(resolveBotReaction({ id: "task-1", kind: "handoff", side: "sender", direction: "right" })!.key);

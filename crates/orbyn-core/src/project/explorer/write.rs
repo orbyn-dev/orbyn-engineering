@@ -1,6 +1,9 @@
 //! User file actions. Resolve fresh membership, then fence admission and effects.
 
 pub(super) mod platform;
+mod sessions;
+
+pub(super) use sessions::{is_session_active, refuse_active_sessions, worktree_lock};
 
 use std::path::{Path, PathBuf};
 
@@ -37,6 +40,34 @@ impl Core {
             .find(|target| target.id == id)
             .ok_or_else(|| CoreError::NotFound("worktree".into()))?;
         Ok(target)
+    }
+
+    /// Check a saved linked checkout against fresh Git membership, never a cached listing.
+    pub(crate) async fn verify_linked_checkout(
+        &self,
+        project: &str,
+        path: &Path,
+        branch: &str,
+    ) -> Result<()> {
+        let id = super::worktree_id_of(path);
+        let target = crate::in_repo(None, self.fresh_target(project, &id)).await?;
+        if !target.member
+            || target.is_main
+            || target.subfolder
+            || target.path != path
+            || target.reason().is_some()
+        {
+            return Err(CoreError::PolicyDenied(
+                "The scheduled worktree is missing, locked, or no longer belongs to this project."
+                    .into(),
+            ));
+        }
+        if target.record.detached || target.record.branch.as_deref() != Some(branch) {
+            return Err(CoreError::PolicyDenied(
+                "The scheduled worktree is no longer on its saved branch.".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// A person's action, scoped by project and opaque worktree id, never a thread.
@@ -90,7 +121,7 @@ impl Core {
                 }
                 let guard = Guard::with_library(&target.path, &data_dir, workspace.root().ok())?;
                 let roots = [target.path.clone(), guard.root().to_path_buf()];
-                refuse_active_sessions(&store, &terminals, &roots)?;
+                refuse_active_sessions(&store, &terminals, &project_id, &roots, None)?;
                 apply(&guard, &action)
             });
             if result.is_ok() {
@@ -175,7 +206,7 @@ impl Core {
                         "Trust this repository before using it.".into(),
                     ));
                 }
-                refuse_active_sessions(&store, &terminals, &roots)?;
+                refuse_active_sessions(&store, &terminals, &project_id, &roots, None)?;
                 apply(&guard, &action)
             });
             if result.is_ok() {
@@ -186,35 +217,6 @@ impl Core {
         .await
         .map_err(|_| CoreError::Internal("The file action ended unexpectedly.".into()))?
     }
-}
-
-/// Refuses when a run is going or an engine console is open in a folder that overlaps
-/// `roots`. No thread id exempts a run; a person's own terminal does not count.
-/// Folders are compared by the name the project was registered under and by the real
-/// one, so another spelling cannot slip past the fence.
-pub(super) fn refuse_active_sessions(
-    store: &crate::store::Store,
-    terminals: &crate::host::terminal::TerminalManager,
-    roots: &[PathBuf],
-) -> Result<()> {
-    let busy = store.list_threads(None, false)?.iter().any(|thread| {
-        let cwd = plain(Path::new(&thread.cwd));
-        let real = crate::util::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
-        let inside = roots.iter().any(|root| {
-            [&cwd, &real]
-                .iter()
-                .any(|cwd| cwd.starts_with(root) || root.starts_with(cwd))
-        });
-        inside
-            && (thread.active_run.is_some()
-                || crate::agents::console::console_alive(terminals, &thread.id))
-    });
-    if busy {
-        return Err(CoreError::PolicyDenied(
-            "This worktree has an active session.".into(),
-        ));
-    }
-    Ok(())
 }
 
 pub(super) fn finish(
@@ -403,11 +405,26 @@ pub(super) fn apply(guard: &Guard, action: &ExplorerFileAction) -> Result<()> {
             movable_tree(guard, &source.path)?;
             source.confirm(guard)?;
             dest.confirm(guard)?;
-            match platform::move_entry(&source, &dest) {
-                Err(error) if inside_by_case && error.kind() == std::io::ErrorKind::Unsupported => {
-                    return Err(invalid("A folder cannot move inside itself."));
+            if platform::is_case_only_rename(&source, &dest) {
+                let parent_rel = wanted.rel.rsplit_once('/').map_or("", |(dir, _)| dir);
+                let tmp_name = format!(".orbyn-rename-{}", crate::util::new_id());
+                let tmp_rel = if parent_rel.is_empty() {
+                    tmp_name
+                } else {
+                    format!("{parent_rel}/{tmp_name}")
+                };
+                let temp = Location::new(guard, &tmp_rel)?;
+                temp.confirm(guard)?;
+                platform::move_via_temp(&source, &temp, &dest)
+            } else {
+                match platform::move_entry(&source, &dest) {
+                    Err(error)
+                        if inside_by_case && error.kind() == std::io::ErrorKind::Unsupported =>
+                    {
+                        return Err(invalid("A folder cannot move inside itself."));
+                    }
+                    other => other,
                 }
-                other => other,
             }
         }
         ExplorerFileAction::Delete { .. } => {

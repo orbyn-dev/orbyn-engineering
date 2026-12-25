@@ -198,12 +198,7 @@ impl Core {
             let stall_cause = worker_stall_cause(self, bot.active_task_id.as_deref());
             let policy = worker_policy(profile.as_ref(), launch.as_ref());
             let turns_used = worker_turns_used(launch.as_ref());
-            let stop_code = worker_stop_code(
-                &bot.status_label,
-                None,
-                stall_cause,
-                launch.as_ref().is_some_and(|launch| launch.turn_budget_hit),
-            );
+            let stop_code = worker_stop_code(&bot.status_label, None, stall_cause);
             workers.push(SessionWorker {
                 worker_thread_id: worker.clone(),
                 task_id: bot.active_task_id.clone(),
@@ -218,8 +213,11 @@ impl Core {
                 cumulative_tokens: tokens_of(worker.as_deref()),
                 mode,
                 source: "channel".into(),
-                attempt_id: bot.active_task_id.clone(),
-                attempt_number: None,
+                attempt_id: bot
+                    .attempt_id
+                    .clone()
+                    .or_else(|| bot.active_task_id.clone()),
+                attempt_number: bot.attempt_number,
                 elapsed_secs: None,
                 plan: Vec::new(),
                 plan_revision: None,
@@ -242,6 +240,9 @@ impl Core {
                 policy,
                 turns_used,
                 stop_code,
+                started_at: bot.started_at.clone(),
+                ended_at: bot.ended_at.clone(),
+                workspace: bot.workspace.clone(),
             });
         }
         if let Some(goal) = &goal {
@@ -284,7 +285,6 @@ impl Core {
                             &existing.status_label,
                             Some(attempt),
                             worker_stall_cause(self, Some(&attempt.task_id)),
-                            false,
                         );
                         if attempt_stop.is_some() {
                             existing.stop_code = attempt_stop;
@@ -321,7 +321,6 @@ impl Core {
                     label,
                     Some(attempt),
                     worker_stall_cause(self, Some(&attempt.task_id)),
-                    false,
                 );
                 workers.push(SessionWorker {
                     worker_thread_id: worker.clone(),
@@ -338,7 +337,7 @@ impl Core {
                     mode,
                     source: "goal".into(),
                     attempt_id: Some(attempt.task_id.clone()),
-                    attempt_number: None,
+                    attempt_number: attempt.attempt_number,
                     elapsed_secs: None,
                     plan: Vec::new(),
                     plan_revision: None,
@@ -358,6 +357,9 @@ impl Core {
                     policy: None,
                     turns_used: None,
                     stop_code,
+                    started_at: attempt.started_at.clone(),
+                    ended_at: attempt.ended_at.clone(),
+                    workspace: None,
                 });
             }
         }
@@ -369,6 +371,8 @@ impl Core {
             goal.as_ref(),
             &task_workers,
             &events_by_thread,
+            &thread.project_id,
+            &thread.cwd,
         );
         workers.sort_by(|a, b| {
             group_rank(&a.group)
@@ -424,11 +428,18 @@ impl Core {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         let wake_suppressed = wake_suppressed_records(selected_events);
+        let max_event_seq: u64 = events_by_thread
+            .values()
+            .filter_map(|events| events.last().map(|event| event.seq.max(0) as u64))
+            .max()
+            .unwrap_or(0);
+        let channel_seq = self.crew.channels.channel_seq(thread_id);
 
-        Ok(ThreadSessionView {
+        let mut view = ThreadSessionView {
             thread_id: thread_id.to_owned(),
             project_id: thread.project_id.clone(),
-            generated_at: now(),
+            generated_at: String::new(),
+            revision: None,
             goal_acceptance: goal_acceptance(goal.as_ref()),
             delegated_work: Some(delegated_work),
             context: latest_context(selected_events),
@@ -444,6 +455,65 @@ impl Core {
             skill_inventory: skills::latest_skill_inventory(selected_events),
             stats,
             policy: profile.as_ref().map(project_policy),
-        })
+        };
+        let fingerprint = session_view_fingerprint(
+            &view,
+            max_event_seq,
+            channel_seq,
+            goal.as_ref().map(|g| g.updated_at.as_str()),
+        );
+        let seed = max_event_seq.max(channel_seq).max(1);
+        let revision = {
+            let mut map = self
+                .crew
+                .session_view_revisions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match map.get_mut(thread_id) {
+                Some((prev_fp, prev_rev)) if *prev_fp == fingerprint => *prev_rev,
+                Some((prev_fp, prev_rev)) => {
+                    *prev_fp = fingerprint;
+                    *prev_rev = (*prev_rev).saturating_add(1).max(seed);
+                    *prev_rev
+                }
+                None => {
+                    map.insert(thread_id.to_owned(), (fingerprint, seed));
+                    seed
+                }
+            }
+        };
+        view.generated_at = now();
+        view.revision = Some(revision);
+        Ok(view)
     }
+}
+
+/// Deterministic fingerprint of a `ThreadSessionView` excluding wall-clock fields (`generated_at`,
+/// `delegated_work.at`, `worker.elapsed_secs`) so identical state re-reads keep the same revision
+/// while any real state change advances it monotonically.
+fn session_view_fingerprint(
+    view: &ThreadSessionView,
+    max_event_seq: u64,
+    channel_seq: u64,
+    goal_updated_at: Option<&str>,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut canonical = view.clone();
+    canonical.generated_at.clear();
+    canonical.revision = None;
+    if let Some(delegated) = canonical.delegated_work.as_mut() {
+        delegated.at.clear();
+    }
+    for worker in &mut canonical.workers {
+        worker.elapsed_secs = None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Ok(bytes) = serde_json::to_vec(&canonical) {
+        bytes.hash(&mut hasher);
+    }
+    max_event_seq.hash(&mut hasher);
+    channel_seq.hash(&mut hasher);
+    goal_updated_at.hash(&mut hasher);
+    hasher.finish()
 }

@@ -281,7 +281,7 @@ impl Core {
         });
         let thread_id = thread_id_chosen.unwrap_or_else(new_id);
         let registration = setup.as_ref().map(|_| self.setups.registration(&thread_id));
-        let mode = self.preference("default_permission_mode", Some(&project_id))?;
+        let mode = self.preference("default_permission_mode", None)?;
         let mode: PermissionMode = serde_json::from_value(mode)?;
         let thread = self.store.create_registered_thread_with_mode(
             &thread_id,

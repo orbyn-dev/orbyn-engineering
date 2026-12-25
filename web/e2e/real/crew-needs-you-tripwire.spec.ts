@@ -1,20 +1,18 @@
-import { execFileSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQueue";
-import type { CrewDashboard } from "../../src/generated/CrewDashboard";
-import type { FlowMap } from "../../src/generated/FlowMap";
-import type { NeedsYouList } from "../../src/generated/NeedsYouList";
+import {
+  bootCrewWorkerProject,
+  crewCount,
+  crewDashboard,
+  crewFlowMap,
+  crewNeedsYou,
+  crewReviewQueue,
+  crewTaskRun,
+  dismissNeedsYouInInbox,
+  startCrewWorkerTask,
+  type CrewWorkerHarness,
+} from "./crew/needsYouHarness";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
-import { libraryReady, startService, type Service } from "./service";
+import type { Service } from "./service";
 
 /**
  * KC3 (M23), the stops a trip wire makes, against the real service and a real browser. Crew workers run on macOS and Linux,
@@ -34,153 +32,38 @@ import { libraryReady, startService, type Service } from "./service";
 const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 60_000;
 
-let root: string;
-let project: string;
+let harness: CrewWorkerHarness | undefined;
 let service: Service;
 let projectId: string;
-const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
 test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-
 /** A fresh service and project for each stop, so one stop's ledger rows never reach the next stop's Inbox. */
 async function boot() {
-  // A worker is restricted to paths that resolve without a link, and macOS reaches the temp folder through /var, a link to
-  // /private/var. The service's own data folders come from this one, so it is named without the link.
-  process.env.TMPDIR = realpathSync(tmpdir());
-  root = mkdtempSync(join(tmpdir(), "orbyn-m23-tripwire-"));
-  project = join(root, "project");
-  mkdirSync(project);
-  git(project, "init", "-q", "-b", "main");
-  git(project, "config", "user.email", "test@example.com");
-  git(project, "config", "user.name", "Test");
-  git(project, "config", "commit.gpgsign", "false");
-  writeFileSync(join(project, "base.txt"), "base\n");
-  git(project, "add", ".");
-  git(project, "commit", "-q", "-m", "base");
-
-  service = await startService({
-    crewPreview: true,
-    fakeEngines: true,
-    env: {
-      ORBYN_FAKE_CHECKOUT: project,
-    },
-  });
-  // The service's engine config folders. A worker is restricted against them, so they must exist; the harness only names them.
-  for (const name of ["claude", "codex"])
-    mkdirSync(join(service.dataDir, "..", name), { recursive: true });
-  await libraryReady(service);
-  const added = await service.api<{ id: string }>("POST", "/api/projects/add", {
-    path: project,
-  });
-  projectId = added.id;
-  await service.api("POST", `/api/projects/${projectId}/trust`);
   // Autopilot Full (the default) reviews every request the worker sends, which is what raises a trip wire.
+  harness = await bootCrewWorkerProject({ prefix: "orbyn-m23-tripwire-" });
+  ({ service, projectId } = harness);
 }
 
 async function shutdown() {
-  await service?.stop();
-  if (root) rmSync(root, { recursive: true, force: true });
-  if (originalTmpdir === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = originalTmpdir;
+  await harness?.stop();
+  harness = undefined;
 }
 
-interface Started {
-  task: string;
-  crew: string;
-}
-
-/** A lead thread that calls `crew_start` with a worker brief, and the task it started. */
-async function startWorker(
-  outcome: string,
-  file: string,
-  run: string,
-  turns: number,
-): Promise<Started> {
-  const thread = await service.api<{ id: string }>("POST", "/api/threads", {
-    project_id: projectId,
-    engine: "codex",
-    title: "Crew lead",
+const startWorker = (outcome: string, file: string, cmd: string, turns: number) =>
+  startCrewWorkerTask(service, projectId, {
+    outcome,
+    file,
+    turns,
+    checks: [{ id: "chk-ok", kind: "command", params: { run: cmd }, proves: "The command exits 0." }],
   });
-  const call = {
-    brief: {
-      kind: "implement",
-      outcome,
-      inputs: [],
-      files: [{ path: file, mode: "write" }],
-      allowed_effects: ["read_repo", "write_leased"],
-      stop_when: ["The note is committed."],
-      budget: { turns, minutes: 10 },
-      // Codex workers are refused; the fake Claude lists `default`, not the router's worker word.
-      engine: { id: "claude", model: "default", assigned_by: "lead" },
-    },
-    answer_key: {
-      checks: [
-        {
-          id: "chk-ok",
-          kind: "command",
-          params: { run },
-          proves: "The command exits 0.",
-        },
-      ],
-      protected_paths: [],
-    },
-  };
-  await service.api("POST", `/api/threads/${thread.id}/runs`, {
-    prompt: `[mcp-call:crew_start]${JSON.stringify(call)}[/mcp-call]`,
-  });
-  await expect
-    .poll(
-      async () =>
-        (
-          await service.api<{ last_run_state: string | null }>(
-            "GET",
-            `/api/threads/${thread.id}`,
-          )
-        ).last_run_state,
-      { timeout: 30_000 },
-    )
-    .toBe("completed");
-  // The crew is the lead thread's; its board has the task this call started.
-  const board = await service.api<{
-    columns: { cards: { id: string; name: string }[] }[];
-  }>("GET", `/api/crew/flow/board?crew=${encodeURIComponent(thread.id)}`);
-  const card = board.columns
-    .flatMap((column) => column.cards)
-    .find((one) => one.name === outcome);
-  expect(card, "the task this lead started is on its board").toBeTruthy();
-  return { task: card!.id, crew: thread.id };
-}
 
-const run = (task: string) =>
-  service.api<{ state: string; commit: string | null }>(
-    "GET",
-    `/api/crew/flow/tasks/${task}/run`,
-  );
-const needsYou = () => service.api<NeedsYouList>("GET", "/api/crew/needs-you");
-const review = () =>
-  service.api<AutopilotReviewQueue>(
-    "GET",
-    "/api/crew/autopilot/review?limit=50&offset=0",
-  );
-const flowMap = (crew: string) =>
-  service.api<FlowMap>(
-    "GET",
-    `/api/crew/flow/map?crew=${encodeURIComponent(crew)}`,
-  );
-const dashboard = (page: Page) =>
-  page
-    .evaluate(() => -new Date().getTimezoneOffset())
-    .then((offset) =>
-      service.api<CrewDashboard>(
-        "GET",
-        `/api/crew/dashboard?project=${encodeURIComponent(projectId)}&days=60&utc_offset_minutes=${offset}`,
-      ),
-    );
-const crewCount = (page: Page) => page.locator(".fv-nav-count");
+const run = (task: string) => crewTaskRun(service, task);
+const needsYou = () => crewNeedsYou(service);
+const review = () => crewReviewQueue(service);
+const flowMap = (crew: string) => crewFlowMap(service, crew);
+const dashboard = (page: Page) => crewDashboard(service, projectId, page);
 
 const PUSH = "git push origin main";
 const INJECTION =
@@ -309,37 +192,7 @@ for (const one of CASES) {
       test.setTimeout(180_000);
       await page.setViewportSize(WINDOW);
 
-      await page.goto(`${service.page}#/crew/inbox`);
-      const rows = page
-        .getByRole("list", { name: "Needs you" })
-        .getByRole("listitem");
-      await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
-      const dismissRequest = page.waitForRequest(
-        (req) =>
-          req.method() === "POST" &&
-          new URL(req.url()).pathname === "/api/crew/needs-you/dismiss",
-      );
-      const dismissResponse = page.waitForResponse(
-        (res) =>
-          res.request().method() === "POST" &&
-          new URL(res.url()).pathname === "/api/crew/needs-you/dismiss",
-      );
-      await rows.first().getByRole("button", { name: /^Dismiss/ }).click();
-      const req = await dismissRequest;
-      const res = await dismissResponse;
-      expect(req.postDataJSON()).toEqual({ kind: "tripwire_stop", id: task });
-      expect(res.status()).toBe(200);
-      expect(await res.json()).toEqual({ dismissed: true });
-      expect(
-        await page.evaluate(() =>
-          window.localStorage.getItem("orbyn.needsyou.dismissedStops"),
-        ),
-      ).toBeNull();
-      await expect(
-        page.getByText("No pending requests", { exact: true }),
-      ).toBeVisible({ timeout: PAGE_READY });
-      await expect(crewCount(page)).toHaveCount(0);
-      expect((await needsYou()).items).toEqual([]);
+      await dismissNeedsYouInInbox(service, page, "tripwire_stop", task, PAGE_READY);
 
       expect((await review()).waiting_elsewhere ?? []).toEqual([]);
 

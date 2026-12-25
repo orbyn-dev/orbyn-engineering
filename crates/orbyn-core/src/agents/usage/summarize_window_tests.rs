@@ -4,6 +4,7 @@ use orbyn_contracts::{EngineLimits, LimitWindow, ModelAlias, ModelPrice};
 use serde_json::{Value, json};
 
 use super::limits::{limit_windows, pool_windows};
+use super::scan::ScanOutcome;
 use super::summarize::{model_usage, period_start, summarize};
 use super::*;
 use crate::util::parse_time;
@@ -130,12 +131,19 @@ fn a_period_keeps_only_its_days() {
     );
     totals.insert((period_start(1), "m".into(), STANDARD_TIER.into()), tokens);
     let settings = crate::store::default_settings();
-    let scan = ("scanned".to_owned(), 1, 0, totals, None);
-    let usage = summarize("claude", scan.clone(), &settings, Some(&period_start(7)));
+    let scan = ScanOutcome {
+        status: "scanned".to_owned(),
+        scanned: 1,
+        skipped: 0,
+        totals,
+        reported_costs: Default::default(),
+        history_path: None,
+    };
+    let usage = summarize("claude", &scan, &settings, Some(&period_start(7)));
     assert_eq!(usage.days.len(), 1);
     assert_eq!(usage.models[0].input_tokens, 5);
     assert_eq!(
-        summarize("claude", scan, &settings, None).models[0].input_tokens,
+        summarize("claude", &scan, &settings, None).models[0].input_tokens,
         10
     );
 }
@@ -168,7 +176,15 @@ fn prices_follow_aliases_and_an_unpriced_model_has_no_cost() {
         tokens,
     );
     totals.insert(("d".into(), "mystery".into(), STANDARD_TIER.into()), tokens);
-    let usage = summarize("x", ("scanned".into(), 1, 0, totals, None), &settings, None);
+    let scan = ScanOutcome {
+        status: "scanned".into(),
+        scanned: 1,
+        skipped: 0,
+        totals,
+        reported_costs: Default::default(),
+        history_path: None,
+    };
+    let usage = summarize("x", &scan, &settings, None);
     assert_eq!(usage.models[0].model, "base");
     assert_eq!(usage.models[0].estimated_cost, Some(13.0));
     assert_eq!(usage.models[1].estimated_cost, None);

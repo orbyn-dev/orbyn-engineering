@@ -184,10 +184,6 @@ impl Core {
     /// Every tracker, whether it is connected, and why not.
     pub async fn issue_trackers(&self) -> Result<Vec<TrackerRow>> {
         self.require_issues_enabled()?;
-        self.issue_trackers_original().await
-    }
-
-    pub(crate) async fn issue_trackers_original(&self) -> Result<Vec<TrackerRow>> {
         let stored = self.store.tracker_connections()?;
         let mut rows = Vec::new();
         for kind in ALL {
@@ -229,6 +225,7 @@ impl Core {
         kind: TrackerKind,
         input: ConnectTracker,
     ) -> Result<TrackerRow> {
+        self.require_issues_enabled()?;
         let scope = input
             .scope
             .as_deref()
@@ -312,6 +309,7 @@ impl Core {
 
     /// Removes the connection and the token.
     pub async fn disconnect_issue_tracker(&self, kind: TrackerKind) -> Result<TrackerRow> {
+        self.require_issues_enabled()?;
         if kind != TrackerKind::Github {
             self.issues
                 .creds()

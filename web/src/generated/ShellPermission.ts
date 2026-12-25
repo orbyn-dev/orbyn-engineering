@@ -2,6 +2,6 @@
 
 export type ShellPermission = { 
 /**
- * `accessibility` or `screen_recording`.
+ * `accessibility`, `screen_recording`, or `microphone`.
  */
 id: string, granted: boolean, };

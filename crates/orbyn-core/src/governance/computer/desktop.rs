@@ -5,9 +5,11 @@
 use std::process::Stdio;
 use std::time::Duration;
 
+use orbyn_contracts::{ActionKind, ComputerAction};
 use serde_json::{Value, json};
 use tokio::process::Command;
 
+use super::{ComputerCommand, ResolvedAction, ResolvedTarget, native};
 use crate::error::{CoreError, Result};
 use crate::host::process::{ResolvedCommand, resolve};
 
@@ -62,6 +64,83 @@ const COMMANDS: &[&str] = &[
 
 pub fn is_known(command: &str) -> bool {
     COMMANDS.contains(&command)
+}
+
+pub(super) fn resolve_desktop_action(
+    command: &str,
+    action: &ComputerAction,
+    args: Vec<String>,
+    prefer_sidecar: bool,
+) -> Result<ResolvedAction> {
+    let is_native = native::is_native_command(command);
+    let is_sidecar = is_known(command);
+    if !is_native && !is_sidecar {
+        return Err(CoreError::Invalid(format!(
+            "{command} is not a desktop action Orbyn offers."
+        )));
+    }
+    let trimmed_target = action.target.trim();
+    let target = format!("{command} {trimmed_target}").trim().to_owned();
+    let force_native = command == "find";
+    if is_native && (force_native || !prefer_sidecar || !is_sidecar) {
+        return Ok(ResolvedAction {
+            kind: ActionKind::Computer,
+            summary: format!("Desktop: {target}"),
+            target,
+            command: ComputerCommand::NativeDesktop {
+                command: command.to_owned(),
+                target: trimmed_target.to_owned(),
+                args: action.args.clone(),
+            },
+        });
+    }
+    let mut command_args = Vec::new();
+    if !trimmed_target.is_empty() {
+        command_args.push(trimmed_target.to_owned());
+    }
+    command_args.extend(args);
+    Ok(ResolvedAction {
+        kind: ActionKind::Computer,
+        summary: format!("Desktop: {target}"),
+        target,
+        command: ComputerCommand::Desktop {
+            command: command.to_owned(),
+            args: command_args,
+        },
+    })
+}
+
+/// Pins the `window_id` resolved before policy checks onto the native or draw command so
+/// execution observes/acts on the exact window that passed Layer 3 & Layer 4.
+pub(super) fn pin_resolved_window_id(
+    resolved: &mut ResolvedAction,
+    resolved_target: Option<&ResolvedTarget>,
+) {
+    let Some(window_id) = resolved_target.and_then(|rt| rt.window_id) else {
+        return;
+    };
+    match &mut resolved.command {
+        ComputerCommand::NativeDesktop { target, args, .. } => {
+            if args.get("window_id").is_some_and(|v| !v.is_null()) {
+                return;
+            }
+            if target.trim().is_empty() {
+                *target = window_id.to_string();
+            }
+            if let Some(obj) = args.as_object_mut() {
+                obj.insert("window_id".into(), json!(window_id));
+            }
+        }
+        ComputerCommand::DesktopOverlay { command, payload } if command == "overlay.draw" => {
+            if payload.get("window_id").is_some_and(|v| !v.is_null()) {
+                return;
+            }
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("window_id".into(), json!(window_id));
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The configured sidecar, `ORBYN_AGENT_DESKTOP`, or `agent-desktop` on PATH.

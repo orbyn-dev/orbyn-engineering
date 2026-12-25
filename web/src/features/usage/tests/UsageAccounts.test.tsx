@@ -184,7 +184,7 @@ it("renders inside the Tokens overview and not on Cost", async () => {
   expect(within(region).getByText("claude-work")).toBeVisible();
   expect(within(region).getByText("claude-personal")).toBeVisible();
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "Accounts" })).toBeNull();
   await userEvent.click(screen.getByRole("tab", { name: "Tokens" }));
   expect(await screen.findByRole("region", { name: "Accounts" })).toBeVisible();

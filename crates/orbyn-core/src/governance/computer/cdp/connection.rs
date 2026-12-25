@@ -186,15 +186,22 @@ impl Client {
             message["sessionId"] = json!(session);
         }
         let work = async {
-            self.writer
-                .lock()
-                .await
-                .send(Message::text(message.to_string()))
-                .await
-                .map_err(|error| {
+            {
+                let mut writer = self.writer.lock().await;
+                if let Some(reason) = self.state().failure.clone() {
+                    return Err(failed(reason));
+                }
+                let mut write_guard = WriteGuard {
+                    client: self,
+                    armed: true,
+                };
+                let sent = writer.send(Message::text(message.to_string())).await;
+                write_guard.armed = false;
+                sent.map_err(|error| {
                     self.fail("the browser connection could not send a command".into());
                     failed(error)
                 })?;
+            }
             received
                 .await
                 .map_err(|_| failed("the browser closed the connection"))?
@@ -233,6 +240,22 @@ struct Slot<'a> {
 impl Drop for Slot<'_> {
     fn drop(&mut self) {
         self.client.state().pending.remove(&self.id);
+    }
+}
+
+/// Fails the connection if a WebSocket write is cancelled or timed out mid-frame,
+/// preventing a partial frame from corrupting subsequent commands on the stream.
+struct WriteGuard<'a> {
+    client: &'a Client,
+    armed: bool,
+}
+
+impl Drop for WriteGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.client
+                .fail("the browser connection write was interrupted".into());
+        }
     }
 }
 
@@ -436,6 +459,59 @@ mod tests {
                     .contains("closed")
             );
         }
+        tokio::time::timeout(Duration::from_secs(1), server)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn mid_write_timeout_fails_the_connection() {
+        let server_sock = tokio::net::TcpSocket::new_v4().unwrap();
+        let _ = server_sock.set_recv_buffer_size(4096);
+        server_sock.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let listener = server_sock.listen(1).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (done_tx, done_rx) = oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let _ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            // Hold the socket open without reading so client writes stall on backpressure.
+            let _ = done_rx.await;
+        });
+
+        let client_sock = tokio::net::TcpSocket::new_v4().unwrap();
+        let _ = client_sock.set_send_buffer_size(4096);
+        let tcp = client_sock.connect(address).await.unwrap();
+        let (socket, _) =
+            tokio_tungstenite::client_async(format!("ws://{address}"), MaybeTlsStream::Plain(tcp))
+                .await
+                .unwrap();
+        let connection = Connection::new(socket);
+
+        let big = "x".repeat(8 * 1024 * 1024);
+        let err = connection
+            .client
+            .send(
+                "Runtime.evaluate",
+                json!({ "expression": big }),
+                None,
+                false,
+                Duration::from_millis(20),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("did not answer"),
+            "expected timeout error, got {err}"
+        );
+        assert!(
+            connection.client.is_closed(),
+            "connection must be marked failed when SplitSink::send is dropped mid-write"
+        );
+
+        let _ = done_tx.send(());
+        drop(connection);
         tokio::time::timeout(Duration::from_secs(1), server)
             .await
             .unwrap()

@@ -164,3 +164,16 @@ fn host_comparison_normalizes_names_and_literal_addresses() {
         assert!(!host_allowed(host, &allowed), "{host}");
     }
 }
+
+#[test]
+fn lexical_preserves_upward_parent_traversals() {
+    assert_eq!(lexical(Path::new("../..")), Path::new("../.."));
+    assert_eq!(lexical(Path::new("../../a")), Path::new("../../a"));
+    assert_eq!(lexical(Path::new("a/../../../b")), Path::new("../../b"));
+    assert_eq!(lexical(Path::new("/a/../../b")), Path::new("/b"));
+    assert!(outside_from(
+        "../../../repo/secret",
+        Some(Path::new("repo")),
+        Path::new("repo"),
+    ));
+}

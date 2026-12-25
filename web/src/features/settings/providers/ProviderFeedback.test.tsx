@@ -3,10 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { EngineStatus } from "../../../api/types";
-import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
-import { holdFetch, wire, wireWrites } from "../../../wire.test-support";
+import { holdFetch, wire } from "../../../wire.test-support";
 import { ProvidersSection } from "./Providers";
+import { engineWrites, makeCodexEngine as engine, openProviderTab as openProvider, reportEngines } from "./workspace/tests/test-support";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -15,46 +15,7 @@ beforeEach(() => {
   mock.reset("empty");
 });
 
-/** The service reports these engines, and the page has read them. */
-async function report(engines: EngineStatus[]) {
-  mock.setEngines(engines);
-  await useWorkspace.getState().refreshEngines();
-}
-
-/** Opens a provider's page from the provider navigation once the index table has drawn. */
-async function openProvider(name: string) {
-  await screen.findByRole("table", { name: "Providers" });
-  await userEvent.click(await screen.findByRole("button", { name }));
-}
-
-const engineWrites = () => wireWrites().filter((call) => call.path.startsWith("/api/engines"));
-
-function engine(overrides: Partial<EngineStatus> = {}): EngineStatus {
-  return {
-    id: "codex",
-    name: "Codex",
-    tier: "native",
-    capabilities: {
-      managed: true, streaming: true, approvals: true, resume: true, mcp: true,
-      sandbox: true, skill_delivery: [], goal_control: true, decline_feedback: false,
-      permission_modes: ["supervised", "auto_edits", "auto", "full_access"],
-      background_tasks: false, stop_task: false, steer: true, fork: false, revert: false,
-    },
-    installed: true,
-    path: "/engine",
-    version: "0.166.0",
-    auth: "logged_in",
-    installer: "npm",
-    latest: null,
-    support: "tested",
-    update_command: null,
-    manual_hint: null,
-    sign_in_command: null,
-    updating: false,
-    problem: null,
-    ...overrides,
-  };
-}
+const report = (engines: EngineStatus[]) => reportEngines(mock, engines);
 
 describe("codex feedback", () => {
   it("sends the written reason and the chosen log setting", async () => {
@@ -124,7 +85,7 @@ describe("codex feedback", () => {
     render(<ProvidersSection />);
     await openProvider("Claude");
 
-    expect(await screen.findByRole("heading", { name: "Claude" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: /^Claude/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Send feedback" })).toBeNull();
   });
 });

@@ -1,81 +1,26 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { UsageReport, UsageRequestPage, UsageSessionPage, UsageSessionRow } from "../../../api/types";
+import type { UsageRequestPage, UsageSessionPage } from "../../../api/types";
 import { createMockApi } from "../../../../mock/api";
-import { codexLimits, createFakeUsageServer, type FakeUsageServer } from "../support/fakeUsageServer";
+import { useUi } from "../../../product/state/ui";
+import { codexLimits, createFakeUsageServer, jsonResponse, type FakeUsageServer } from "../support/fakeUsageServer";
+import { day, engine, model, sessionPage, sessionRow, usageReport } from "../support/usageTestData";
 import { UsageCostDetails } from "../UsageCostDetails";
 import { UsagePage } from "../UsagePage";
 import { UsageView } from "../UsageView";
 
-const today = new Date().toISOString().slice(0, 10);
-const at = `${today}T01:00:00Z`;
-
-type Engine = UsageReport["engines"][number];
-type Model = Engine["models"][number];
-
-const model = (over: Partial<Model> = {}): Model => ({
-  model: "local-model",
-  input_tokens: 400,
-  output_tokens: 200,
-  cache_read_tokens: 600,
-  cache_write_tokens: 0,
-  estimated_cost: null,
-  cost_split: null,
-  tiers: [{ tier: "standard", tokens: 1200, estimated_cost: null }],
-  unpriced_tokens: 1200,
-  days: [],
-  ...over,
-});
-
-const engine = (over: Partial<Engine> = {}): Engine => ({
-  engine: "claude",
-  status: "scanned",
-  files_scanned: 1,
-  files_skipped: 0,
-  history_path: null,
-  models: [],
-  days: [],
-  ...over,
-});
-
-const day = (tokens: number, estimated: number | null = null) => ({ date: today, tokens, estimated_cost: estimated });
-
-const usageReport = (engines: Engine[]): UsageReport => ({
-  host_id: "local",
-  scanned_at: at,
-  engines,
-  devices: [{ device_id: "local", device_name: "This Mac", os: "macos", is_self: true, scanned_at: at, total_tokens: 0, total_cost: null, engines: [] }],
-});
-
-const sessionRow = (over: Partial<UsageSessionRow> = {}): UsageSessionRow => ({
-  thread_id: "t-chief",
-  project_id: "p",
-  title: "Chief thread",
-  bot: "Chief of Staff",
-  engine: "claude",
-  account: "claude",
-  session: "sess-1",
-  turns: 6,
-  steps: 141,
-  cumulative_tokens: 8_049_685,
-  uncached_input_tokens: 500_000,
-  cache_read_tokens: 6_000_000,
-  cache_write_tokens: 0,
-  output_tokens: 1_500_000,
-  cache_hit: 0.8587,
-  unknown_requests: 0,
-  speed_tokens_per_second: 65,
-  context_used_tokens: 43_520,
-  context_window_tokens: 128_000,
-  context_percent: 34,
-  last_at: at,
-  measured_zero: false,
-  unknown: false,
-  ...over,
-});
-
-const sessionPage = (sessions: UsageSessionRow[]): UsageSessionPage => ({ sessions, coverage: [] });
+function stubMockApiFetch(mock: ReturnType<typeof createMockApi>) {
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const reply = mock.handle(method, url, body);
+    return Promise.resolve(jsonResponse(reply.body ?? null, reply.status));
+  });
+}
 
 const card = (label: string) => {
   const node = screen
@@ -136,7 +81,7 @@ it("renders every Usage reading when the requests route answers with the report 
 
   // Cost (the reported crash) renders its cards and an honest error, with no request table.
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(await screen.findByText("Request-level usage could not be read")).toBeVisible();
   expect(screen.getByText(/The cost totals and rate provenance below come from the report/)).toBeVisible();
   expect(card("Estimated")).toHaveTextContent("$0.0022");
@@ -147,15 +92,15 @@ it("renders every Usage reading when the requests route answers with the report 
 
   // Limits and Account billing stay their own readings.
   await userEvent.click(screen.getByRole("tab", { name: "Limits" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Limits" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(await screen.findByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuetext", "85% used");
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
-  expect(card("Account billing")).toHaveTextContent("Not connected");
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
+  expect(screen.getByRole("row", { name: /Account statement/ })).toHaveTextContent("Not connected");
 
   // Sessions tab is directly reachable and renders its own page shape.
   await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   const chief = await screen.findByRole("row", { name: /Chief of Staff/ });
   expect(chief).toHaveTextContent("8,049,685");
   expect(screen.queryByText("This screen did not open")).toBeNull();
@@ -167,7 +112,7 @@ it("shows an honest error for a wrong-shaped session page instead of crashing", 
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(await screen.findByText("Session usage could not be read")).toBeVisible();
   expect(screen.getByText(/Nothing is shown as zero/)).toBeVisible();
   expect(screen.queryByRole("row", { name: /Chief of Staff/ })).toBeNull();
@@ -176,7 +121,7 @@ it("shows an honest error for a wrong-shaped session page instead of crashing", 
 
 it("keeps aggregate cost and token totals when local request detail is empty", () => {
   const report = pricedReport();
-  const common = { days: 30 as const, only: null, now: Date.now(), nameOf: (id: string) => id };
+  const common = { only: null, nameOf: (id: string) => id };
   const requests = { requests: [], total: 0, next_before: null, coverage: [] };
   const view = render(<UsageCostDetails {...common} report={report} requests={requests} />);
   expect(card("Estimated")).toHaveTextContent("$0.0022");
@@ -197,7 +142,7 @@ it("keeps aggregate cost and token totals when local request detail is empty", (
 
 it("UsageCostDetails separates an absent page from a malformed one", async () => {
   const report = pricedReport();
-  const common = { report, days: 30 as const, only: null, now: Date.now(), nameOf: (id: string) => id, onTab: () => undefined };
+  const common = { report, only: null, nameOf: (id: string) => id };
   const malformed = render(<UsageCostDetails {...common} requests={report as unknown as UsageRequestPage} />);
   expect(screen.getByText("Request-level usage could not be read")).toBeVisible();
   expect(card("Estimated")).toHaveTextContent("$0.0022");
@@ -243,13 +188,7 @@ it("renders every Usage reading against the development mock API without crashin
   const mock = createMockApi();
   // The mock's Limits route answers only in a limits scenario; the Usage report is the same fixture.
   mock.reset("limits-near");
-  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    const method = (init?.method ?? "GET").toUpperCase();
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    const reply = mock.handle(method, url, body);
-    return Promise.resolve(new Response(JSON.stringify(reply.body ?? null), { status: reply.status, headers: { "Content-Type": "application/json" } }));
-  });
+  stubMockApiFetch(mock);
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   render(<UsagePage />);
 
@@ -260,7 +199,7 @@ it("renders every Usage reading against the development mock API without crashin
 
   // Cost: the reported crash (R2). Request rows come from the mock's /api/usage/requests page.
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   await userEvent.click(screen.getByText("Request breakdown"));
   expect((await screen.findAllByText(/mock-codex-/)).length).toBeGreaterThan(0);
   expect(screen.queryByText("This screen did not open")).toBeNull();
@@ -268,22 +207,52 @@ it("renders every Usage reading against the development mock API without crashin
 
   // Limits and Account billing remain their own readings.
   await userEvent.click(screen.getByRole("tab", { name: "Limits" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Limits" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   // The mock's limits fixture uses its fixed clock, so windows can read as ended; the Limits
   // reading itself renders its rows and never falls through to the request page.
   expect((await screen.findAllByText("5-hour window")).length).toBeGreaterThan(0);
   expect(screen.queryByText("Request-level usage could not be read")).toBeNull();
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
-  expect(card("Account billing")).toHaveTextContent("Not connected");
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
+  expect(screen.getByRole("row", { name: /Account statement/ })).toHaveTextContent("Not connected");
 
   // Sessions tab comes from the mock's /api/usage/sessions page (zero and Unknown stay apart).
   await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Session" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(await screen.findByRole("row", { name: /Chief of Staff/ })).toHaveTextContent("Chief thread");
   expect(await screen.findByRole("row", { name: /U3 · Reviewer/ })).toHaveTextContent("0 · 0");
   expect(await screen.findByRole("row", { name: /U4 · Researcher/ })).toHaveTextContent("Unknown");
 
   // No duplicate React key errors across the readings (R3).
   expect(errors.mock.calls.some((call) => call.some((arg) => String(arg).includes("same key")))).toBe(false);
+});
+
+it("computes the monthly spend budget bar from canonical model/daily totals instead of $0.00", async () => {
+  useUi.getState().setPrefs({
+    spendCaps: { dailyCapUsd: null, monthlyCapUsd: 50, alertAtPercent: 80, pauseCrewAtLimit: false },
+  });
+  const mock = createMockApi();
+  stubMockApiFetch(mock);
+
+  render(<UsagePage />);
+  await userEvent.click(await screen.findByRole("tab", { name: "Cost" }));
+  const callout = await screen.findByText(/Monthly budget/);
+  const spendBox = callout.closest("[data-usage-spend-caps='true']") as HTMLElement;
+  expect(spendBox).toHaveTextContent("Monthly budget · $16.65 / $50.00");
+  expect(spendBox).not.toHaveTextContent("$0.00 / $50.00");
+  const meter = spendBox.querySelector("[role='progressbar']");
+  expect(meter).toHaveAttribute("aria-valuenow", "33");
+  expect(spendBox.innerHTML).not.toMatch(/--bg-subtle|--status-error|--status-warn|--accent\b|#ef4444|#f59e0b|#2563eb/);
+});
+
+it("keeps Usage tabs unclipped, Limits left-aligned, Sessions scrollable with 24px+ row buttons, and page-actions centered", () => {
+  const usageCss = readFileSync(join(process.cwd(), "src/features/usage/usage.css"), "utf8");
+  const chromeCss = readFileSync(join(process.cwd(), "src/app/shell/styles/shell-chrome.css"), "utf8");
+
+  expect(usageCss).toMatch(/\.usage-tabs button\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/s);
+  const limitsBlock = /\.usage-body\.limits\s*\{([^}]*)\}/.exec(usageCss)?.[1] ?? "";
+  expect(limitsBlock).not.toContain("margin-inline: auto");
+  expect(usageCss).toMatch(/\.usage-session-table\s*\{[^}]*min-width:\s*640px;[^}]*overflow-wrap:\s*normal;/s);
+  expect(usageCss).toMatch(/\.usage-session-agent\s*\{[^}]*min-height:\s*var\(--hit\);/s);
+  expect(chromeCss).toMatch(/\.page-actions\s*\{[^}]*align-items:\s*center;/s);
 });

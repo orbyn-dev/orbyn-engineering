@@ -77,9 +77,32 @@ pub(crate) fn is_restore_tool(name: &str) -> bool {
     )
 }
 
+pub(crate) fn is_tell_user_tool(name: &str) -> bool {
+    name == crate::crew::TELL_USER_TOOL
+}
+
 pub(crate) fn is_inner_tool(name: &str) -> bool {
     !name.starts_with("orbyn_code_")
-        && (crate::tools::mcp_tools::is_tool(name) || is_restore_tool(name))
+        && (crate::tools::mcp_tools::is_tool(name)
+            || is_restore_tool(name)
+            || is_tell_user_tool(name))
+}
+
+fn call_tell_user_tool(
+    core: &Arc<Core>,
+    binding: &McpBinding,
+    args: &Value,
+) -> Result<Value, CoreError> {
+    core.crew_tell_user_tool(binding, args).map_err(|error| {
+        if matches!(
+            error.code,
+            orbyn_contracts::ErrorCode::NotAuthorized | orbyn_contracts::ErrorCode::InvalidToken
+        ) {
+            CoreError::PolicyDenied(error.message)
+        } else {
+            CoreError::Invalid(error.message)
+        }
+    })
 }
 
 /// A worker restore tool returns Crew JSON text (`CrewError` on refusal); an ordinary inner tool returns
@@ -202,6 +225,17 @@ impl ToolHost for RunHost {
                 format!("Only a Crew worker can use {name} from Code Mode."),
             ));
         }
+        if is_tell_user_tool(name) {
+            if let Err(error) = core.refuse_for_crew_worker(&self.binding, name, &args) {
+                return Err(failure(code_of(&error), error.public_message()));
+            }
+            if core.is_channel_bot_thread(&self.binding.scope.thread_id) {
+                return Err(failure(
+                    "denied",
+                    format!("Only the Chief of Staff can use {name} from Code Mode."),
+                ));
+            }
+        }
         let call = self.next.fetch_add(1, Ordering::SeqCst);
         let index = u32::try_from(call).unwrap_or(u32::MAX);
         if let Some(message) = self
@@ -226,7 +260,7 @@ impl ToolHost for RunHost {
                 return answer;
             }
         }
-        let effect = crate::tools::mcp_tools::has_effect(name);
+        let effect = crate::tools::mcp_tools::has_effect(name) || is_tell_user_tool(name);
         // The token is checked again here, and the store only begins a call of a run that is still
         // running or paused: after a cancel answers, no new call can record itself.
         if self.cancelled.load(Ordering::SeqCst) {
@@ -266,6 +300,8 @@ impl ToolHost for RunHost {
         let live = async {
             if is_restore_tool(name) {
                 call_restore_tool(&core, &self.binding, name, &args).await
+            } else if is_tell_user_tool(name) {
+                call_tell_user_tool(&core, &self.binding, &args)
             } else {
                 core.call_orbyn_tool(&self.binding, name, &args).await
             }

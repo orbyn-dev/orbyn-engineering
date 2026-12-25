@@ -6,6 +6,7 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::redaction::Redactor;
 use crate::source_control::branch_names;
+use crate::source_control::forge::auth_context::with_optional_forge_auth;
 use crate::source_control::forge::cache::DetailCache;
 use crate::source_control::forge::{
     self, DETAIL_FIELDS, DETAILS_ROW_LIMIT, DetailsOutcome, Forge, PullFilter, fetch_pull,
@@ -13,10 +14,9 @@ use crate::source_control::forge::{
 };
 use crate::source_control::git::{git, text};
 use orbyn_contracts::{
-    BranchDetail, MergePull, Project, PullChangeBreakdown, PullCheck, PullConversation,
-    PullDetails, PullDetailsRequest, PullDetailsResponse, PullFile, PullList, PullListEntry,
-    PullListFailure, PullRequest, PullRequestDetail, PullRevision, PullTimelineEvent, SubmitReview,
-    Thread,
+    BranchDetail, Project, PullChangeBreakdown, PullCheck, PullConversation, PullDetails,
+    PullDetailsRequest, PullDetailsResponse, PullFile, PullList, PullListEntry, PullListFailure,
+    PullRequest, PullRequestDetail, PullRevision, PullTimelineEvent, SubmitReview, Thread,
 };
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -290,6 +290,10 @@ impl Core {
         forge::pull_detail(forge, cwd, number).await
     }
 
+    /// Submits a review on a thread's pull request, enforcing the checkout's scoped forge identity
+    /// for GitHub repositories before auditing or dispatching the write.
+    ///
+    /// Invalidates the pull request's cached reads once the write finishes.
     pub async fn review_pull(
         &self,
         id: &str,
@@ -301,28 +305,14 @@ impl Core {
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
         self.ensure_host_enabled(forge)?;
+        let auth = self
+            .enforce_checkout_forge_write(cwd, Some(&thread.project_id))
+            .await?;
         self.scm_audit(actor, "git.review", &number.to_string(), Some(id))?;
-        let outcome = forge::submit_review(forge, cwd, number, review).await;
+        let outcome =
+            with_optional_forge_auth(auth, forge::submit_review(forge, cwd, number, review)).await;
         self.scm_reads.pull_changed(&thread.project_id, number);
         outcome
-    }
-
-    pub async fn merge_pull(
-        &self,
-        id: &str,
-        number: u64,
-        options: &MergePull,
-        actor: &str,
-    ) -> Result<()> {
-        let thread = self.scm_thread(id)?;
-        let cwd = Path::new(&thread.cwd);
-        let forge = forge_of(cwd).await?;
-        self.ensure_host_enabled(forge)?;
-        self.scm_audit(actor, "git.merge", &number.to_string(), Some(id))?;
-        let outcome = forge::merge(forge, cwd, number, options).await;
-        self.scm_reads.pull_changed(&thread.project_id, number);
-        outcome?;
-        self.refresh_pulls(id).await.map(|_| ())
     }
 
     /// A trusted project's folder and forge.
@@ -560,9 +550,13 @@ impl Core {
 
     pub async fn approve_workflow(&self, project_id: &str, run: u64, actor: &str) -> Result<()> {
         let (project, forge) = self.pull_site(project_id).await?;
+        let cwd = Path::new(&project.path);
+        let auth = self
+            .enforce_checkout_forge_write(cwd, Some(project_id))
+            .await?;
         self.scm_audit(actor, "git.workflow_approve", &run.to_string(), None)?;
-        let outcome = forge::approve_workflow(forge, Path::new(&project.path), run).await;
-        // A workflow run belongs to a pull request's checks, whichever one it is.
+        let outcome =
+            with_optional_forge_auth(auth, forge::approve_workflow(forge, cwd, run)).await;
         self.scm_reads.project_all_changed(project_id);
         outcome
     }
@@ -599,16 +593,22 @@ impl Core {
     ) -> Result<()> {
         let (project, forge) = self.pull_site(project_id).await?;
         let cwd = Path::new(&project.path);
+        let auth = self
+            .enforce_checkout_forge_write(cwd, Some(project_id))
+            .await?;
         let run = match forge {
             Forge::GitHub => Some(self.check_run(project_id, number, check).await?),
             Forge::Forgejo => None,
             _ => return Err(forge.unsupported("re-run a check")),
         };
         self.scm_audit(actor, "git.ci_rerun", &number.to_string(), None)?;
-        let outcome = match run {
-            Some(run) => forge::rerun_failed(forge, cwd, run).await,
-            None => forge::rerun_verified_job(forge, cwd, number, check).await,
-        };
+        let outcome = with_optional_forge_auth(auth, async {
+            match run {
+                Some(run) => forge::rerun_failed(forge, cwd, run).await,
+                None => forge::rerun_verified_job(forge, cwd, number, check).await,
+            }
+        })
+        .await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -769,32 +769,32 @@ async fn list_one(
     forge::list_pulls(forge, cwd, filter).await
 }
 
+/// Reads pull requests across trusted projects with bounded concurrency.
 async fn read_all(
     projects: Vec<Project>,
     filter: PullFilter,
     disabled: Vec<String>,
 ) -> Result<PullList> {
-    let mut list = PullList {
-        pulls: Vec::new(),
-        failed: Vec::new(),
-    };
-    for project in projects {
-        let cwd = PathBuf::from(&project.path);
-        if git(&cwd, &["remote", "get-url", "origin"]).await.is_err() {
-            continue;
-        }
-        match list_one(&cwd, &filter, &disabled).await {
-            Ok(pulls) => list
-                .pulls
-                .extend(pulls.into_iter().map(|pull| PullListEntry {
-                    project_id: project.id.clone(),
-                    pull,
-                })),
-            Err(error) => list.failed.push(PullListFailure {
-                project_id: project.id,
-                message: error.public_message(),
+    use futures_util::stream::{self, StreamExt};
+    let (filter, disabled) = (&filter, &disabled);
+    let results: Vec<_> = stream::iter(projects)
+        .map(|p| async move { (p.id, list_one(Path::new(&p.path), filter, disabled).await) })
+        .buffered(4)
+        .collect()
+        .await;
+    let (mut pulls, mut failed) = (Vec::new(), Vec::new());
+    for (project_id, outcome) in results {
+        match outcome {
+            Ok(rows) => pulls.extend(rows.into_iter().map(|pull| PullListEntry {
+                project_id: project_id.clone(),
+                pull,
+            })),
+            Err(CoreError::Invalid(ref msg)) if msg == "This project has no origin remote." => {}
+            Err(err) => failed.push(PullListFailure {
+                project_id,
+                message: err.public_message(),
             }),
         }
     }
-    Ok(list)
+    Ok(PullList { pulls, failed })
 }

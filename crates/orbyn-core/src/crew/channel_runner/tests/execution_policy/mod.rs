@@ -1,5 +1,4 @@
-//! Explicit finite/continuous execution policy: the usage driver, legacy finite reads and
-//! finite pause/continue behavior.
+//! Continuous-only execution policy: usage driver, legacy SQLite upgrade, and safety guardrails.
 
 mod continuous;
 mod decode;
@@ -13,9 +12,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orbyn_contracts::{
     AgUiEvent, AuthState, BotEffort, BotSessionState, CrewBotConfig, CrewExecutionMode,
-    CrewExecutionPolicy, CrewGlobalSettings, CrewThreadMode, EXECUTION_POLICY_VERSION,
-    EngineCapabilities, EngineTier, PermissionMode, ProjectCrewProfile, RunState,
-    ThreadPostRequest, ThreadRouteTarget, WorkspaceSetup,
+    CrewExecutionPolicy, EXECUTION_POLICY_VERSION, EngineCapabilities, EngineTier, PermissionMode,
+    ProjectCrewProfile, RunState, WorkspaceSetup,
 };
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
@@ -348,39 +346,6 @@ pub(super) fn dispatch(
     task_id
 }
 
-pub(super) fn continue_task(
-    core: &Arc<Core>,
-    parent: &str,
-    project_id: &str,
-    profile: &ProjectCrewProfile,
-    task_id: &str,
-) {
-    let request = ThreadPostRequest {
-        project_id: project_id.to_owned(),
-        text: "continue".into(),
-        mode: Some(CrewThreadMode::Team),
-        reply_to_task_id: None,
-        run_solo_once: false,
-        estimated_files: None,
-        requires_new_test: false,
-        target_bot_id: None,
-    };
-    let decision = core
-        .crew
-        .channels
-        .post(parent, &request, profile, &CrewGlobalSettings::default())
-        .unwrap();
-    assert_eq!(decision.llm_routing_calls, 0);
-    assert_eq!(
-        decision.target,
-        ThreadRouteTarget::Continue {
-            task_id: task_id.to_owned(),
-            bot_id: "builder".to_owned(),
-        }
-    );
-    assert_eq!(core.crew.channels.task_turns_used(parent, task_id), 0);
-}
-
 pub(super) async fn wait_for_bot_state(
     core: &Arc<Core>,
     parent: &str,
@@ -402,7 +367,6 @@ pub(super) struct ActiveSnapshot {
     pub(super) child_id: String,
     pub(super) step_count: u32,
     pub(super) turn_budget: u32,
-    pub(super) turn_budget_hit: bool,
     pub(super) execution_policy: CrewExecutionPolicy,
 }
 
@@ -417,7 +381,6 @@ pub(super) async fn wait_for_step(core: &Arc<Core>, task_id: &str, want: u32) ->
                     child_id: child_id.clone(),
                     step_count: run.step_count,
                     turn_budget: run.turn_budget,
-                    turn_budget_hit: run.turn_budget_hit,
                     execution_policy: run.execution_policy.clone(),
                 })
             })
@@ -445,14 +408,12 @@ pub(super) async fn wait_for_run_state(core: &Arc<Core>, run_id: &str, want: Run
 }
 
 #[tokio::test]
-async fn new_project_defaults_continuous_while_explicit_finite_stays_finite() {
+async fn new_project_defaults_continuous_and_omitted_save_keeps_continuous() {
     let dir = TempDir::new();
     let (core, project_id, _parent_id) = setup(&dir).await;
-    // The usage provider must be installed for a Ready profile save; no run is started here.
     let driver = Arc::new(UsageDriver::new(Vec::new()));
     register_usage_driver(&core, &driver);
 
-    // No stored profile: the read resolves to the unconfigured new-profile default, continuous.
     let fresh = core.crew_project_profile(&project_id).await.unwrap();
     assert_eq!(
         fresh.execution_policy,
@@ -464,7 +425,6 @@ async fn new_project_defaults_continuous_while_explicit_finite_stays_finite() {
         CrewExecutionMode::Continuous
     );
 
-    // A save that omits execution_policy on a brand-new project inherits continuous v1.
     let mut omitted = test_profile(&project_id, usage_bot());
     omitted.execution_policy = None;
     let saved = core
@@ -475,77 +435,132 @@ async fn new_project_defaults_continuous_while_explicit_finite_stays_finite() {
         saved.execution_policy,
         Some(CrewExecutionPolicy::continuous())
     );
-
-    // An explicit finite choice stays finite.
-    let mut finite = test_profile(&project_id, usage_bot());
-    finite.execution_policy = Some(CrewExecutionPolicy::default());
-    let saved = core
-        .crew_save_project_profile(&project_id, finite)
-        .await
-        .unwrap();
-    assert_eq!(saved.execution_policy, Some(CrewExecutionPolicy::default()));
-    assert_eq!(
-        saved.effective_execution_policy().mode,
-        CrewExecutionMode::Finite
-    );
 }
 
 #[tokio::test]
-async fn legacy_profile_without_policy_reads_finite_and_pauses_at_its_window() {
+async fn legacy_sqlite_finite_row_upgrades_to_continuous_while_preserving_safety_guardrails() {
     let dir = TempDir::new();
     let (core, project_id, parent_id) = setup(&dir).await;
-    let driver = Arc::new(UsageDriver::new(vec![
-        RunPlan::steps(25),
-        RunPlan::steps(5),
-    ]));
+    let driver = Arc::new(UsageDriver::new(vec![RunPlan::steps(25)]));
     register_usage_driver(&core, &driver);
 
-    // A stored legacy record (no execution_policy) with turn_budget 20 reads as finite v1.
-    let legacy = legacy_ready_profile(&project_id);
-    assert_eq!(legacy.execution_policy, None);
-    core.store
-        .save_project_crew_profile(&legacy, "test")
+    // 1. Insert a raw legacy SQLite project_preferences row storing `"execution_policy": "finite"`
+    //    with turn_budget 20 and no explicit chief_wake_ceiling.
+    let legacy_raw = json!({
+        "project_id": project_id,
+        "state": "ready",
+        "roster": [{
+            "id": "builder",
+            "name": "Builder",
+            "role": "builder",
+            "face_shape": "squircle",
+            "face_color": "#4F8EF7",
+            "provider": "usage",
+            "model": "default",
+            "effort": "medium",
+            "enabled": true
+        }],
+        "max_parallel_bots": 4,
+        "turn_budget": 20,
+        "execution_policy": "finite",
+        "cleanup_worktrees": true,
+        "max_depth": 1
+    })
+    .to_string();
+    rusqlite::Connection::open(core.config.data_dir.join("orbyn.sqlite3"))
+        .unwrap()
+        .execute(
+            "INSERT INTO project_preferences (project_id, key, value) VALUES (?1, 'crew_profile', ?2)",
+            rusqlite::params![project_id, legacy_raw],
+        )
         .unwrap();
+
+    // 2. Loads cleanly as Continuous (never StoredDataDamaged) and preserves legacy chief_wake_ceiling.
     let profile = core.crew_project_profile(&project_id).await.unwrap();
-    assert_eq!(profile.turn_budget, 20);
-    assert_eq!(profile.execution_policy, None);
-    assert_eq!(profile.policy_read().saved_policy, None);
+    assert_eq!(
+        profile.execution_policy,
+        Some(CrewExecutionPolicy::continuous())
+    );
     assert_eq!(
         profile.effective_execution_policy().mode,
-        CrewExecutionMode::Finite
+        CrewExecutionMode::Continuous
     );
+    assert_eq!(profile.effective_chief_wake_ceiling(), 20);
+    assert_eq!(core.max_consecutive_wakes_for_project(&project_id), 20);
 
-    // 25 usage reports cross the saved 20-step window and pause at it.
-    let task_id = dispatch(&core, &parent_id, &profile, "finite 20-step window");
-    core.drain_project_queues(&project_id).await;
-    wait_for_bot_state(
-        &core,
-        &parent_id,
-        BotSessionState::Paused,
-        "Stopped · turn budget",
-    )
-    .await;
-    assert_eq!(driver.started(), 1);
-
-    // `continue` resets the window once and the next finite launch completes inside it.
-    continue_task(&core, &parent_id, &project_id, &profile, &task_id);
-    assert_eq!(
+    // 3. Even with 20 prior turns recorded (the old finite admission limit), dispatch runs
+    //    continuously through 25 steps and completes without pausing!
+    let task_id = dispatch(&core, &parent_id, &profile, "legacy finite upgraded task");
+    for _ in 0..20 {
         core.crew
-            .bot_drain
-            .snapshot(&parent_id, "builder")
-            .unwrap()
-            .state,
-        BotSessionState::Queued
-    );
+            .channels
+            .record_task_turn_started(&parent_id, &task_id);
+    }
+    assert_eq!(core.crew.channels.task_turns_used(&parent_id, &task_id), 20);
     core.drain_project_queues(&project_id).await;
+    wait_for_driver_started(&driver, 1).await;
     wait_for_bot_state(&core, &parent_id, BotSessionState::Dormant, "Done").await;
-    assert_eq!(driver.started(), 2);
+    assert_eq!(driver.started(), 1);
     let bots = core.crew_thread_bots(&parent_id).unwrap();
     let builder = bots.bots.iter().find(|b| b.bot_id == "builder").unwrap();
+    assert_ne!(builder.status_label, "Stopped · turn budget");
     assert_eq!(
         builder.last_summary.as_deref(),
         Some("usage steps complete")
     );
+
+    // 4. Safety guardrail #4 (`chief_wake_ceiling`) remains strictly enforced.
+    let mut with_ceiling = profile.clone();
+    with_ceiling.chief_wake_ceiling = Some(5);
+    core.crew_save_project_profile(&project_id, with_ceiling)
+        .await
+        .unwrap();
+    assert_eq!(core.max_consecutive_wakes_for_project(&project_id), 5);
+
+    // 5. Safety guardrail #1 (crash-loop `needs_person`) remains strictly enforced.
+    let stamp = crate::crew::Stamper {
+        crew_id: orbyn_contracts::CrewId::new(&parent_id).unwrap(),
+        engine: orbyn_contracts::CrewToken::new("usage").unwrap(),
+        member: orbyn_contracts::CrewMember::new("lead-01").unwrap(),
+        now: crate::crew::tool::stamp_now().unwrap(),
+    };
+    let brief = stamp
+        .brief(&json!({
+            "kind": "implement",
+            "outcome": "crash-loop check",
+            "inputs": [],
+            "files": [],
+            "allowed_effects": ["read_repo"],
+            "stop_when": ["done"],
+            "budget": { "turns": 2, "minutes": 1 }
+        }))
+        .unwrap();
+    let key = stamp
+        .answer_key(
+            &json!({
+                "checks": [{ "id": "chk-run", "kind": "command", "params": { "run": "true" }, "proves": "It runs." }],
+                "protected_paths": []
+            }),
+            &brief.id,
+        )
+        .unwrap();
+    let task = core
+        .store
+        .create_crew_task(&brief, &key, "run-crash-loop")
+        .unwrap();
+    core.store
+        .add_crew_run(&task.id, &parent_id, "builder")
+        .unwrap();
+    core.store.move_crew_task(&task.id, "routed", None).unwrap();
+    core.store
+        .move_crew_task(&task.id, "running", None)
+        .unwrap();
+    let (held, _) = core
+        .store
+        .hold_crew_after_restart(&task.id, "already_resumed", json!({}), false)
+        .unwrap()
+        .expect("crash-loop task moves to needs_person");
+    assert_eq!(held.state, "needs_person");
 
     core.runs.shutdown().await;
 }

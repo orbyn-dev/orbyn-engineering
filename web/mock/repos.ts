@@ -190,7 +190,7 @@ export function createReposMock(init: {
       const offeredModes = init.permissionModes?.[engine];
       if (offeredModes && !offeredModes.includes(permission_mode)) throw new ApiFailure("permission_mode_unsupported", `${engine} does not offer the ${permission_mode} permission mode.`, 400);
       const id = `thread-${writes.length + 100}`;
-      const branch = branch_name?.trim() || `orbyn/${id.slice(0, 8)}`;
+      const branch = branch_name?.trim() || `orbyn/${id}`;
       const taken = choices.find((choice) => (init.takenBranches?.[choice.repo_id] ?? []).includes(branch));
       if (taken) throw new ApiFailure("invalid", `${find(taken.repo_id).name} already has a branch named ${branch}.`, 400);
       threads[id] = choices.map((choice) => ({ repo_id: choice.repo_id, name: find(choice.repo_id).name, branch, added: 0, deleted: 0, trusted: true }));

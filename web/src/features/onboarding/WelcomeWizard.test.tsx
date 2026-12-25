@@ -31,6 +31,9 @@ it("names what each engine still needs", () => {
   expect(engineReadiness(engine({ auth: "logged_out" }))).toMatchObject({ label: "Sign in needed", next: "claude login" });
   // The manual hint says how to update, which is no help before the engine exists.
   expect(engineReadiness(engine({ installed: false }))).toMatchObject({ label: "Not installed", next: null, step: "Install Claude, then check again." });
+  expect(engineReadiness(engine({ support: "below_minimum", problem: "Version 0.9.2 is below minimum." }))).toMatchObject({ label: "Update needed", tone: "warn" });
+  expect(engineReadiness(engine({ compatibility: { status: "broken", message: "Broken build." } }))).toMatchObject({ label: "Update needed", tone: "warn" });
+  expect(engineReadiness(engine({ compatibility: { status: "graceful", message: "Graceful fallback." } }))).toMatchObject({ label: "Ready", tone: "accent" });
 });
 
 it("onboarding card declares the published design values", () => {
@@ -570,4 +573,18 @@ it("welcome-agents-narrow: renders Step 1 agents with Ready, Copy command and AC
   } finally {
     Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: priorWidth });
   }
+});
+
+it("shows Set up API key linking to #/settings/harness when Orbyn Harness has 0 configured profiles", async () => {
+  const unconfigured = engine({ id: "orbyn-harness", name: "Orbyn Harness", auth: "logged_out", sign_in_command: null, version: "native" });
+  expect(engineReadiness(unconfigured, 0)).toMatchObject({ label: "Set up API key", actionHref: "#/settings/harness", actionLabel: "Set up API key" });
+  expect(engineReadiness({ ...unconfigured, auth: "not_applicable" }, 0)).toMatchObject({ label: "Set up API key", actionHref: "#/settings/harness" });
+  expect(engineReadiness({ ...unconfigured, auth: "logged_in" }, 1)).toMatchObject({ label: "Ready" });
+
+  useWorkspace.setState({ engines: { data: [unconfigured], error: null, loading: false } });
+  useUi.getState().setWelcomeStep(1);
+  render(<WelcomeWizard onClose={() => undefined} />);
+  const link = await screen.findByRole("link", { name: "Set up API key" });
+  expect(link).toHaveAttribute("href", "#/settings/harness");
+  expect(screen.queryByText("Ready")).toBeNull();
 });

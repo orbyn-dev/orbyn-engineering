@@ -4,16 +4,18 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../../../api/client";
-import type { EngineModels, EngineStatus, Thread } from "../../../../api/types";
+import type { EngineModels, Thread } from "../../../../api/types";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { setEngineHostApi } from "../../../enginehost";
+import { makeTestEngine, makeTestThread } from "../../tests/threadFixtures";
 import { Composer } from "../Composer";
 
-const engineOf = (id: string, name: string) => ({ id, name, installed: true, capabilities: { managed: true, permission_modes: ["supervised"], approvals: true, skill_delivery: [] } }) as unknown as EngineStatus;
-const threadOf = (engine: string): Thread => ({ id: "t1", project_id: "p", title: "Thread", engine, model: "m", cwd: "/r", worktree: null, skill_profile: null,
-  scratch: false, active_run: null, last_run_state: null, created_at: "", updated_at: "", lifecycle: { permission_mode: "supervised" } }) as unknown as Thread;
+const engineOf = (id: string, name: string) =>
+  makeTestEngine({ id, name, capabilities: { managed: true, permission_modes: ["supervised"], approvals: true, skill_delivery: [] } });
+const threadOf = (engine: string): Thread =>
+  makeTestThread({ id: "t1", project_id: "p", title: "Thread", engine, model: "m", cwd: "/r", created_at: "", updated_at: "" });
 const catalog = (engine: string): EngineModels => ({ favorites: [], engine, source: "engine", checked_at: "fixture", error: null, fallback: false,
   models: [{ id: "m", label: "Model", description: null, is_default: true, custom: false, options: [] }], options: [], agents: [], output_styles: [] });
 
@@ -67,8 +69,6 @@ it("enginehost-thread-send-disabled-narrow: declares wrapping .eh-line text and 
   expect(css).toMatch(/\.eh-line > svg\s*\{\s*flex:\s*none;/s);
   expect(css).toMatch(/\.eh-line > span\s*\{[^}]*flex:\s*1;[^}]*min-width:\s*0;[^}]*overflow-wrap:\s*anywhere;/s);
   expect(css).toMatch(/\.eh-line > button\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/s);
-  expect(css).toMatch(/\.eh-line-actions\s*\{[^}]*display:\s*flex;[^}]*flex:\s*none;[^}]*flex-wrap:\s*wrap;/s);
-  expect(css).toMatch(/\.eh-line-actions > button\s*\{[^}]*flex:\s*none;[^}]*white-space:\s*nowrap;/s);
   expect(css).toMatch(/@container \(max-width: 359px\)\s*\{[\s\S]*\.eh-line > span\s*\{[^}]*flex:\s*1 1 calc\(100% - 26px\);[^}]*min-width:\s*0;/s);
 });
 

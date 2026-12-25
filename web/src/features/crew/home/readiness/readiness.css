@@ -2,18 +2,44 @@
    crew-setup-readiness, crew-setup-readiness-recheck, crew-setup-readiness-narrow). */
 .crew-setup-readiness-list {
   display: grid;
-  gap: 6px;
-  margin: 8px 0 10px;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 0 14px;
 }
 .crew-setup-readiness {
-  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-10);
+  background: var(--color-sunken);
   flex-wrap: wrap;
 }
 .crew-setup-readiness .eh-gap-text {
+  display: flex;
+  flex-direction: column;
   flex: 1 1 14rem;
+  gap: 2px;
+  min-width: 0;
 }
 .crew-setup-readiness .eh-gap-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   max-width: 100%;
+}
+.crew-setup-readiness-link {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.crew-setup-readiness-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 @media (max-width: 520px) {
   .crew-setup-readiness .eh-gap-text {

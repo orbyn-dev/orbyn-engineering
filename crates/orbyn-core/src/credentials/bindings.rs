@@ -13,7 +13,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::backend::{self, Failure, SecretBackend};
-use crate::agents::engines::instances::valid_instance_id;
+use super::instance_secrets::valid_secret_instance_id;
 
 /// Keychain service of a development or unsigned build.
 pub const CONNECTION_BINDING_DEV_SERVICE: &str = "app.orbyn.engineering.connection-binding.dev";
@@ -108,7 +108,7 @@ impl ConnectionBindings {
 
     /// The stored binding for `instance_id`, or `None` when none was saved.
     pub fn get(&self, instance_id: &str) -> Result<Option<BindingRecord>, Failure> {
-        if !valid_instance_id(instance_id) {
+        if !valid_secret_instance_id(instance_id) {
             return Ok(None);
         }
         let Some(bytes) = self.backend.get(&self.service, instance_id)? else {
@@ -127,7 +127,7 @@ impl ConnectionBindings {
         endpoint: Option<&str>,
         aliases: &[String],
     ) -> Result<BindingRecord, Failure> {
-        if !valid_instance_id(instance_id) {
+        if !valid_secret_instance_id(instance_id) {
             return Err(Failure::Other);
         }
         let mut credential_aliases: Vec<String> = aliases.to_vec();
@@ -147,7 +147,7 @@ impl ConnectionBindings {
 
     /// Removes the stored binding for `instance_id`. Removing none is fine.
     pub fn clear(&self, instance_id: &str) -> Result<(), Failure> {
-        if !valid_instance_id(instance_id) {
+        if !valid_secret_instance_id(instance_id) {
             return Ok(());
         }
         self.backend.delete(&self.service, instance_id)

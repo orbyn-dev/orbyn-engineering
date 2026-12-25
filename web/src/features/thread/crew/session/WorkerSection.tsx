@@ -1,9 +1,9 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import { useUi } from "../../../../product/state/ui";
+import { PARALLEL_UNIT_LABELS, clearLiveHumanStop, type ParallelUnitState } from "../../../crew";
 import { newClientMessageId } from "../direct/directModel";
 import { postDirectBotMessage } from "./sessionViewApi";
-import { clearLiveHumanStop } from "../continuity/liveStop";
 import { todoSummary } from "../todos/ToDoDock";
 import {
   checkpointDetailLines,
@@ -25,6 +25,16 @@ const GROUP_TONE: Record<string, string> = {
   waiting: "muted",
   settled: "good",
 };
+
+function workerParallelState(row: WorkerRow): ParallelUnitState {
+  if (row.group === "running") return "executing";
+  if (row.group === "waiting") return "waiting";
+  const stopCode = row.worker.stop_code ?? "";
+  if (row.failureEventId || stopCode === "failed" || stopCode === "restart_interrupted") return "failed";
+  if (row.group === "attention") return "waiting";
+  if (row.verifiedResult === true) return "verified";
+  return "unknown";
+}
 
 function rowDetail(row: WorkerRow): string {
   const parts = [row.activity];
@@ -77,6 +87,7 @@ export function WorkerSection({
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const detailBaseId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
   const [continuingId, setContinuingId] = useState<string | null>(null);
   const continueWorker = (row: WorkerRow) => {
     const botId = row.worker.bot_id;
@@ -98,8 +109,8 @@ export function WorkerSection({
   };
   return (
     <>
-      <div className="crew-sp-rows" role="list" aria-label="Workers">
-        {rows.map((row) => {
+      <div ref={listRef} className="crew-sp-rows" role="list" aria-label="Workers">
+        {rows.map((row, index) => {
           const id = row.worker.bot_id;
           // A worker can appear twice (running and settled attempts of the same bot), so the
           // disclosure key names the worker's session/attempt, not only its bot id.
@@ -108,8 +119,10 @@ export function WorkerSection({
           const detailId = detailBaseId + "-" + rowKey.replace(/[^A-Za-z0-9_-]/g, "_");
           const restore = restoreSummaryOf(row.worker);
           const restoreDetail = restore;
+          const unitState = workerParallelState(row);
+          const rowTone = unitState === "failed" ? "bad" : (GROUP_TONE[row.group] ?? "muted");
           return (
-            <div key={rowKey} role="listitem" className={expanded ? "crew-sp-worker is-expanded" : "crew-sp-worker"}>
+            <div key={rowKey} role="listitem" className={expanded ? "crew-sp-worker is-expanded" : "crew-sp-worker"} data-worker-state={unitState}>
               <button
                 type="button"
                 className="crew-sp-row"
@@ -117,8 +130,27 @@ export function WorkerSection({
                 aria-expanded={expanded}
                 aria-controls={expanded ? detailId : undefined}
                 onClick={() => setExpandedId((current) => (current === rowKey ? null : rowKey))}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && expanded) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setExpandedId(null);
+                    return;
+                  }
+                  if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+                  const buttons = listRef.current?.querySelectorAll<HTMLButtonElement>("button.crew-sp-row");
+                  if (!buttons || buttons.length === 0) return;
+                  event.preventDefault();
+                  const next =
+                    event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? buttons.length - 1
+                        : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+                  buttons[next]?.focus();
+                }}
               >
-                <span className={"crew-sp-dot " + (GROUP_TONE[row.group] ?? "muted")} aria-hidden="true" />
+                <span className={"crew-sp-dot " + rowTone} aria-hidden="true" />
                 <span className="crew-sp-main">
                   <b>{row.name}</b>
                   <small>{rowDetail(row)}</small>
@@ -134,13 +166,37 @@ export function WorkerSection({
                   ) : null}
                 </span>
                 <span className="crew-sp-meta">
-                  <span className={"crew-sp-pill " + (GROUP_TONE[row.group] ?? "muted")}>{workerGroupLabel(row.group)}</span>
+                  <span className={"crew-sp-pill " + rowTone}>{workerGroupLabel(row.group)}</span>
                   <span className="crew-sp-row-chev" aria-hidden="true">{expanded ? "⌄" : "›"}</span>
                 </span>
               </button>
               {expanded ? (
-                <div id={detailId} className="crew-sp-detail-card" role="note" aria-label={"Details for " + row.name} data-session-progress={row.progress ? "present" : "absent"}>
-                  <b>{row.name}</b>
+                <div
+                  id={detailId}
+                  className="crew-sp-detail-card"
+                  role="note"
+                  aria-label={"Details for " + row.name}
+                  data-session-progress={row.progress ? "present" : "absent"}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setExpandedId(null);
+                      listRef.current?.querySelectorAll<HTMLButtonElement>("button.crew-sp-row")[index]?.focus();
+                    }
+                  }}
+                >
+                  <div className="crew-sp-detail-head">
+                    <b>{row.name}</b>
+                    <span className="crew-sp-pstate" data-parallel-state={unitState}>
+                      {PARALLEL_UNIT_LABELS[unitState]}
+                    </span>
+                  </div>
+                  {row.group === "running" ? (
+                    <small className="crew-sp-stop-scope" data-stop-scope="worker">
+                      Stop scope: open this worker’s conversation to stop {row.name} only — other parallel workers keep running.
+                    </small>
+                  ) : null}
                   <small>
                     {row.attemptNumber !== null ? "Attempt " + row.attemptNumber : "Attempt Unknown"}
                     {row.attemptId ? " · " + row.attemptId : ""}

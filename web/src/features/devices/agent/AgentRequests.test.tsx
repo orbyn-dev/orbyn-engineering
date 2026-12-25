@@ -1,4 +1,4 @@
-import { render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { createAgentDeviceApiMock, createDevicesMock, createDevicesPlannedMock, stateFixture } from "../../../../mock/devices";
@@ -11,7 +11,7 @@ import { AgentPermissionCard } from "./AgentDevice";
 import { DevicesAgentRequest, useAgentWaiting } from "./AgentRequests";
 import { useAgentAccess } from "./useAgentAccess";
 
-afterEach(() => { setAgentApi(null); setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); setAgentApi(null); setDevicesApi(null); setDevicesPlannedApi(null); vi.unstubAllGlobals(); });
 
 const device = stateFixture("booted", "ios");
 const request = { id: "req-1", agent: "Claude Code", device: "iPhone 16", thread: "t-1" };
@@ -173,6 +173,7 @@ it("counts nothing, and reads nothing, while the tab is not shown", async () => 
   const agent = createAgentDeviceApiMock({ access: true, request });
   setAgentApi(agent);
   const { result } = renderHook(() => useAgentWaiting(false));
+  await act(async () => { await Promise.resolve(); });
   expect(result.current).toBe(0);
   expect(agent.reads).toBe(0);
 });

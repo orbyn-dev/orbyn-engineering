@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { hexRows } from "./FileMedia";
+import { hexRows } from "../../../product/filePreview/FileMedia";
 
 describe("hexRows", () => {
   it("lays out offset, bytes and printable text", () => {

@@ -425,6 +425,27 @@ fn git_changes_rules(ctx: &Ctx<'_>) -> bool {
     false
 }
 
+fn bare_network_host(target: &str) -> &str {
+    let authority = target.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.starts_with('[') {
+        if let Some(end) = authority.find(']') {
+            let rest = &authority[end + 1..];
+            if rest.is_empty()
+                || rest.strip_prefix(':').is_some_and(|port| {
+                    !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+                })
+            {
+                return &authority[..=end];
+            }
+        }
+        return authority;
+    }
+    if authority.bytes().filter(|&b| b == b':').count() > 1 {
+        return authority;
+    }
+    authority.split(':').next().unwrap_or("")
+}
+
 /// N3: a host the repository has not allowed.
 pub fn n3(ctx: &Ctx<'_>) -> bool {
     // A target that holds an unresolved expansion is a host nobody listed.
@@ -454,7 +475,7 @@ pub fn n3(ctx: &Ctx<'_>) -> bool {
         if ctx.kind == ActionKind::Network {
             let target = ctx.text.lines().next().unwrap_or("").trim();
             if !target.contains("://") {
-                let host = target.split(['/', ':', '?']).next().unwrap_or("");
+                let host = bare_network_host(target);
                 if !host.is_empty() {
                     found.push(host.to_lowercase());
                 }

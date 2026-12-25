@@ -7,7 +7,7 @@ export type MemoryFrameId = (typeof MEMORY_FRAMES)[number];
  */
 export function memoryPreviewRoute(hash: string): MemoryFrameId | null {
   if (!__ORBYN_PREVIEWS__) return null;
-  const frames: readonly string[] = ["t-memory", "t-memory-detail", "t-memory-forget", "t-memory-states"];
+  const frames: readonly string[] = MEMORY_FRAMES;
   const pathMatch = /^#\/preview\/memory\/([a-z0-9-]+)(?:\?.*)?$/.exec(hash);
   if (pathMatch?.[1] && frames.includes(pathMatch[1])) return pathMatch[1] as MemoryFrameId;
   if (hash === "#/preview/memory" || hash.startsWith("#/preview/memory?")) {

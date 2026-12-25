@@ -1,9 +1,10 @@
 #!/bin/bash
-# Signs a built macOS app bundle for release, per binary: only orbyn-engine-host gets engine-host/entitlements.plist;
-# the app and every other binary keep the default hardened runtime with no entitlements.
+# Signs a built macOS app bundle for release, per binary: orbyn-engine-host gets engine-host/entitlements.plist,
+# the main app bundle gets desktop/src-tauri/entitlements.plist (audio-input only for Microphone under hardened runtime),
+# and every other binary (orbynd, orbyn, frameworks, SDK/model native files) keeps the default hardened runtime with no entitlements.
 #
-# Why per binary: Tauri's bundle.macOS.entitlements is one file, and Tauri applies it to the app and every sidecar, so it
-# cannot give the host its three entitlements without also giving them to orbynd. tauri.conf.json no longer sets it.
+# Why per binary: Tauri's bundle.macOS.entitlements is one file, so release signing signs every sidecar and native file
+# individually before sealing the app bundle with the main app's minimal entitlements.
 #
 # The order is inside-out: the engine SDK native files, then the other sidecars, then the host, then the bundle itself.
 # The bundle seal is made last because it hashes every binary it covers; signing one after it would break the bundle.
@@ -62,6 +63,25 @@ while IFS= read -r -d '' file; do
   esac
 done < <(find "$app/Contents/Resources/sdk" "$app/Contents/Resources/models" "$app/Contents/Frameworks" -type f -print0 2>/dev/null)
 
+# Nested helper .app bundles (e.g., Orbyn Computer Use.app) are signed inside-out with hardened runtime
+# and no entitlements before sealing the outer app bundle.
+for helper_dir in "$app/Contents/Helpers" "$app/Contents/Resources/helpers"; do
+  [ -d "$helper_dir" ] || continue
+  while IFS= read -r -d '' helper_app; do
+    while IFS= read -r -d '' helper_bin; do
+      case "$(file -b "$helper_bin")" in
+        *Mach-O*)
+          sign_file "$helper_bin"
+          echo "Signed (no entitlements): $helper_bin"
+          ;;
+      esac
+    done < <(find "$helper_app/Contents" -type f -print0 2>/dev/null)
+    sign_file "$helper_app"
+    codesign --verify --deep --strict "$helper_app"
+    echo "Signed nested helper (no entitlements): $helper_app"
+  done < <(find "$helper_dir" -maxdepth 1 -type d -name '*.app' -print0 2>/dev/null)
+done
+
 # b. Every other Mach-O in MacOS except the main executable (the bundle's signature signs it) and the host.
 main_executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
 while IFS= read -r -d '' file; do
@@ -77,16 +97,17 @@ while IFS= read -r -d '' file; do
   esac
 done < <(find "$app/Contents/MacOS" -type f -print0 2>/dev/null)
 
-# c. The host is the only binary that gets the entitlements.
+# c. The host gets only its three V8/Node entitlements.
 host="$app/Contents/MacOS/orbyn-engine-host"
 if [ -f "$host" ]; then
   sign_file --entitlements "$(dirname "$0")/../engine-host/entitlements.plist" "$host"
   echo "Signed (engine-host entitlements): $host"
 fi
 
-# d. The bundle last, with no --deep and no entitlements: its seal covers the binaries signed above.
-codesign "${codesign_args[@]}" "$app"
-echo "Signed bundle: $app"
+# d. The bundle last, with no --deep and only the main app's minimal entitlements (audio-input):
+# its seal covers the binaries signed above without changing sidecar signatures.
+codesign "${codesign_args[@]}" --entitlements "$(dirname "$0")/../desktop/src-tauri/entitlements.plist" "$app"
+echo "Signed bundle (main app entitlements): $app"
 
 # e. The release check is the gate; exit with its status.
 status=0

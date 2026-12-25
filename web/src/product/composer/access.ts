@@ -2,20 +2,22 @@ import { Lock, PenLine, ShieldOff, Sparkles, type LucideIcon } from "lucide-reac
 import type { EngineStatus, PermissionMode } from "../../api/types";
 import { askBeforeFollowOn } from "../engines/unmanaged";
 
-export const ACCESS: Record<PermissionMode, { label: string; description: string; icon: LucideIcon }> = {
-  supervised: { label: "Supervised", description: "Ask before commands and file changes.", icon: Lock },
+export const ACCESS: Record<PermissionMode, { label: string; shortLabel: string; description: string; icon: LucideIcon }> = {
+  supervised: { label: "Supervised", shortLabel: "Supervised", description: "Ask before commands and file changes.", icon: Lock },
   auto_edits: {
     label: "Auto-accept edits",
+    shortLabel: "Auto edits",
     description: "Auto-approve edits, ask before other actions.",
     icon: PenLine,
   },
   auto: {
     label: "Auto",
+    shortLabel: "Auto",
     description: "Supported engines approve routine actions; others still ask.",
     icon: Sparkles,
   },
-  full_access: { label: "Full access", description: "Runs all commands without restrictions.", icon: ShieldOff },
-  no_approvals: { label: "No approvals", description: "The engine never asks before acting, so this thread has one mode.", icon: ShieldOff },
+  full_access: { label: "Full access", shortLabel: "Full access", description: "Runs all commands without restrictions.", icon: ShieldOff },
+  no_approvals: { label: "No approvals", shortLabel: "No approvals", description: "The engine never asks before acting, so this thread has one mode.", icon: ShieldOff },
 };
 
 /**

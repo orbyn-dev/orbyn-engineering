@@ -1,19 +1,8 @@
 import type { SnapShotSettings, SnapShotSource, SnapShotState, SnapShotTake } from "./types";
 
-export const SETTINGS_KEYS = [
-  "snapshot_enabled",
-  "snapshot_shortcut",
-  "snapshot_include_accessibility",
-  "snapshot_play_sound",
-  "snapshot_sound",
-  "snapshot_flash",
-  "snapshot_animations",
-  "snapshot_excluded_apps",
-] as const;
-
 export const DEFAULT_SETTINGS: SnapShotSettings = {
-  snapshot_enabled: false,
-  snapshot_shortcut: { kind: "chord", key: "9", mod: true, shift: true, alt: false, ctrl: false },
+  snapshot_enabled: true,
+  snapshot_shortcut: { kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false },
   snapshot_include_accessibility: false,
   snapshot_play_sound: true,
   snapshot_sound: "soft-pop",
@@ -59,6 +48,7 @@ export const takeOf = (patch: Partial<SnapShotTake> = {}): SnapShotTake => ({
 export function recordingTarget(kind: "thread" | "draft" = "thread", label = "Fix login redirect") {
   const delivered: unknown[] = [];
   const phases: Array<"capturing" | null> = [];
+  let focusCalls = 0;
   return {
     target: {
       kind,
@@ -69,8 +59,14 @@ export function recordingTarget(kind: "thread" | "draft" = "thread", label = "Fi
       phase(phase: "capturing" | null) {
         phases.push(phase);
       },
+      focus() {
+        focusCalls += 1;
+      },
     },
     delivered,
     phases,
+    get focusCalls() {
+      return focusCalls;
+    },
   };
 }

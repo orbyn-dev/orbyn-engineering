@@ -92,8 +92,12 @@ impl Core {
     }
 
     fn held_ended(&self, ended: Vec<Held>) {
+        let changed = !ended.is_empty();
         for held in ended {
             self.held_row(&held, "hold_ended", &json!({ "why": "expired" }));
+        }
+        if changed {
+            self.notify_needs_you_changed();
         }
     }
 
@@ -176,6 +180,7 @@ impl Core {
                     "held",
                     &json!({ "reason": held.reason, "readable": held.readable, "expires_in_secs": HELD_LIFETIME_SECS }),
                 );
+                self.notify_needs_you_changed();
                 Some(id)
             }
             Added::Existing(id) => Some(id),
@@ -243,9 +248,10 @@ impl Core {
             })
             .collect();
         open.into_iter()
-            .filter(|(waiting, thread)| {
-                self.live_worker(thread)
-                    .is_some_and(|(task, _)| task.id == waiting.task_id)
+            .filter(|(waiting, thread)| match self.live_worker(thread) {
+                Ok(Some((task, _))) => task.id == waiting.task_id,
+                Ok(None) => false,
+                Err(_) => true,
             })
             .map(|(waiting, _)| waiting)
             .collect()
@@ -280,8 +286,15 @@ impl Core {
             .map(|i| (i.id.clone(), i.thread_id.clone()))
             .collect();
         for (id, thread) in open {
-            if self.live_worker(&thread).is_none() {
-                self.held_ended_by_task(&id);
+            match self.live_worker(&thread) {
+                Ok(None) => self.held_ended_by_task(&id),
+                Ok(Some(_)) => {}
+                Err(error) => tracing::warn!(
+                    %error,
+                    hold = %id,
+                    thread = %thread,
+                    "could not verify whether held worker task is still live; keeping hold open"
+                ),
             }
         }
     }
@@ -300,15 +313,18 @@ impl Core {
             item.clone()
         };
         self.held_row(&closed, "hold_ended", &json!({ "why": "task_ended" }));
+        self.notify_needs_you_changed();
     }
 
     /// The task and run of a worker thread that is still running a task.
     pub(in crate::crew::autopilot) fn live_worker(
         &self,
         thread_id: &str,
-    ) -> Option<(CrewTask, CrewRun)> {
-        let (task, run) = self.store.crew_task_for_worker(thread_id).ok().flatten()?;
-        (!is_final(&task.state)).then_some((task, run))
+    ) -> Result<Option<(CrewTask, CrewRun)>> {
+        Ok(self
+            .store
+            .crew_task_for_worker(thread_id)?
+            .filter(|(task, _)| !is_final(&task.state)))
     }
 
     fn held_failure(failure: Failure) -> CoreError {
@@ -365,7 +381,7 @@ impl Core {
         }
         let held = self.held_book().open(id).map_err(Self::held_failure)?;
         let Some((task, run)) = self
-            .live_worker(&held.thread_id)
+            .live_worker(&held.thread_id)?
             .filter(|(t, _)| t.id == held.task_id)
         else {
             self.held_ended_by_task(id);
@@ -384,6 +400,7 @@ impl Core {
                     body["detail"] = json!(detail);
                 }
                 self.held_row(&closed, "denied_by_person", &body);
+                self.notify_needs_you_changed();
             }
             return Err(CoreError::PolicyDenied(super::super::review::denied_words(
                 refusal.id,
@@ -408,6 +425,7 @@ impl Core {
             "approved_once",
             &json!({ "via": "desktop_presence", "expires_in_secs": APPROVAL_LIFETIME_SECS }),
         );
+        self.notify_needs_you_changed();
         Ok(HeldBook::view(&held, now))
     }
 
@@ -489,6 +507,7 @@ impl Core {
             .decide(id, now, stage)
             .map_err(Self::held_failure)?;
         self.held_row(&held, kind, &json!({ "via": "local_session" }));
+        self.notify_needs_you_changed();
         Ok(HeldBook::view(&held, now))
     }
 }

@@ -6,7 +6,7 @@ import { navigate, routeHref } from "../../../product/state/route";
 
 /**
  * Neutral header chip shown beside the branch when "What agents read" redaction is off for this thread's project.
- * Never red: nothing failed, and clicking opens Settings › Secrets › Manage.
+ * Never red: nothing failed, and clicking opens Settings › Privacy & Redaction › Manage.
  */
 export function RedactionOffChip({ projectId }: { projectId: string }) {
   const read = useAsync("settings-secrets", (signal) => readSecrets(signal), { keep: true });
@@ -21,7 +21,7 @@ export function RedactionOffChip({ projectId }: { projectId: string }) {
       className="page-sub-item redact-off-chip"
       href={routeHref(target)}
       title="Redaction is off for this project"
-      aria-label="Redaction off — open Settings › Secrets › Manage"
+      aria-label="Redaction off — open Settings › Privacy & Redaction › Manage"
       onClick={(event) => {
         event.preventDefault();
         navigate(target);

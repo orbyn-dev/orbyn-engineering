@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeybindingRule } from "../../api/types";
 import { useUi } from "../../product/state/ui";
+import { getScreenSharePrivacy, setScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import "../routeScreens.test-support";
 import { App } from "../App";
@@ -83,5 +84,29 @@ describe("right panel shortcut keys (K42)", () => {
     expect(screen.queryByRole("menu", { name: "Open a tab" })).toBeNull();
     await user.keyboard("{Control>}{Alt>}{Shift>}b{/Shift}{/Alt}{/Control}");
     expect(useUi.getState().panelMaximized).toBe(false);
+  });
+
+  it("privacy.toggle fires from mod+alt+p and stays in sync with Thread menu privacy toggle", async () => {
+    setScreenSharePrivacy(false);
+    const user = userEvent.setup();
+    window.location.hash = "#/threads/t-done";
+    render(<App />);
+    const menuBtn = await screen.findByRole("button", { name: "Thread menu" }, { timeout: 8000 });
+    await waitForKeymap();
+    expect(document.documentElement.getAttribute("data-privacy-mode")).toBeNull();
+    expect(screen.queryByText("Privacy on")).toBeNull();
+
+    await user.keyboard("{Control>}{Alt>}p{/Alt}{/Control}");
+    expect(getScreenSharePrivacy()).toBe(true);
+    expect(document.documentElement.getAttribute("data-privacy-mode")).toBe("on");
+    expect(screen.getByText("Privacy on")).toBeInTheDocument();
+
+    await user.click(menuBtn);
+    const privacyItem = await screen.findByRole("menuitemcheckbox", { name: /Screen-sharing privacy mode/i });
+    expect(privacyItem).toHaveAttribute("aria-checked", "true");
+    await user.click(privacyItem);
+    expect(getScreenSharePrivacy()).toBe(false);
+    expect(document.documentElement.getAttribute("data-privacy-mode")).toBeNull();
+    expect(screen.queryByText("Privacy on")).toBeNull();
   });
 });

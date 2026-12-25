@@ -1,9 +1,11 @@
-import { DEFAULT_BOT_FACE_STYLE, isBotFaceStyle } from "../bot-faces";
+import { DEFAULT_BOT_FACE_STYLE, isBotFaceShape, isBotFaceStyle } from "../bot-faces";
 import { isWriterBotRole, type HomeBotRole as BotRole } from "./botRole";
-import { effortFromModelOptionId } from "./crewProfileCodec";
+import { effortFromModelOptionId, isLegacyDefaultBabyBoss } from "./crewProfileCodec";
+import { cloneRoles } from "./crewProfileModel";
 import { sanitizeChiefWakeCeiling, sanitizeExecutionPolicy } from "./execution/crewExecutionPolicy";
 import type {
   BotAnimMode,
+  ChiefCommsMode,
   CrewGlobalDefaults,
   CrewRoleConfig,
   CrewThreadMode,
@@ -23,6 +25,7 @@ const VALID_ROLES = new Set<BotRole>([
   "custom",
 ]);
 const VALID_THREAD_MODES = new Set<CrewThreadMode>(["team", "solo"]);
+const VALID_CHIEF_COMMS_MODES = new Set<ChiefCommsMode>(["standard", "tool_only"]);
 const VALID_ANIM_MODES = new Set<BotAnimMode>(["subtle", "expressive", "off"]);
 const VALID_WORK_MODES = new Set<CrewWorkMode>(["isolated", "parallel"]);
 const VALID_CLEANUP_MODES = new Set<WorktreeCleanup>(["on_archive", "on_complete", "manual"]);
@@ -30,9 +33,6 @@ const VALID_STATUSES = new Set<ProjectSetupStatus>(["unconfigured", "probing", "
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-const cloneRoles = (roles: readonly CrewRoleConfig[]): CrewRoleConfig[] =>
-  roles.map((role) => ({ ...role }));
 
 function clampParallel(raw: unknown, fallback: number): number {
   return typeof raw === "number" && Number.isFinite(raw)
@@ -43,12 +43,7 @@ function clampParallel(raw: unknown, fallback: number): number {
 function savedFace(raw: unknown): CrewRoleConfig["savedFace"] {
   if (!isRecord(raw) || typeof raw.face_color !== "string") return undefined;
   const shape = raw.face_shape;
-  switch (shape) {
-    case "circle": case "squircle": case "hex": case "pill": case "diamond": case "arch":
-      return { face_shape: shape, face_color: raw.face_color };
-    default:
-      return undefined;
-  }
+  return isBotFaceShape(shape) ? { face_shape: shape, face_color: raw.face_color } : undefined;
 }
 
 function sanitizeRole(
@@ -64,6 +59,7 @@ function sanitizeRole(
   return {
     id: raw.id,
     savedFace: savedFace(raw.savedFace),
+    ...(typeof raw.sunglasses === "boolean" ? { sunglasses: raw.sunglasses } : {}),
     ...(typeof raw.skillProfile === "string" ? { skillProfile: raw.skillProfile } : {}),
     role: raw.role as BotRole,
     faceStyle: isBotFaceStyle(raw.faceStyle) ? raw.faceStyle : fallbackFaceStyle,
@@ -107,17 +103,26 @@ export function sanitizeGlobal(
   const parsedDefaultFaceStyle = isBotFaceStyle(raw.defaultFaceStyle)
     ? raw.defaultFaceStyle
     : fallback.defaultFaceStyle;
+  const faceStyleExplicit = raw.defaultFaceStyleExplicit === true;
+  const parsedRoles = sanitizeRoles(raw.roles, fallback.roles, defaultModelFor, parsedDefaultFaceStyle);
+  const legacy = isLegacyDefaultBabyBoss(parsedDefaultFaceStyle, parsedRoles, faceStyleExplicit);
+  const roles = legacy ? parsedRoles.map((r) => ({ ...r, faceStyle: DEFAULT_BOT_FACE_STYLE })) : parsedRoles;
   return {
     defaultThreadMode:
       typeof raw.defaultThreadMode === "string" && VALID_THREAD_MODES.has(raw.defaultThreadMode as CrewThreadMode)
         ? (raw.defaultThreadMode as CrewThreadMode)
         : fallback.defaultThreadMode,
+    chiefCommsMode:
+      typeof raw.chiefCommsMode === "string" && VALID_CHIEF_COMMS_MODES.has(raw.chiefCommsMode as ChiefCommsMode)
+        ? (raw.chiefCommsMode as ChiefCommsMode)
+        : fallback.chiefCommsMode,
     autoSetupProjects: typeof raw.autoSetupProjects === "boolean" ? raw.autoSetupProjects : fallback.autoSetupProjects,
     botAnimations:
       typeof raw.botAnimations === "string" && VALID_ANIM_MODES.has(raw.botAnimations as BotAnimMode)
         ? (raw.botAnimations as BotAnimMode)
         : fallback.botAnimations,
-    defaultFaceStyle: parsedDefaultFaceStyle,
+    defaultFaceStyle: legacy ? DEFAULT_BOT_FACE_STYLE : parsedDefaultFaceStyle,
+    ...(faceStyleExplicit ? { defaultFaceStyleExplicit: true } : {}),
     maxParallelBots: clampParallel(raw.maxParallelBots, fallback.maxParallelBots),
     turnLimit:
       typeof raw.turnLimit === "number" && Number.isFinite(raw.turnLimit) && raw.turnLimit > 0
@@ -127,7 +132,7 @@ export function sanitizeGlobal(
       typeof raw.worktreeCleanup === "string" && VALID_CLEANUP_MODES.has(raw.worktreeCleanup as WorktreeCleanup)
         ? (raw.worktreeCleanup as WorktreeCleanup)
         : fallback.worktreeCleanup,
-    roles: sanitizeRoles(raw.roles, fallback.roles, defaultModelFor, parsedDefaultFaceStyle),
+    roles,
   };
 }
 
@@ -149,6 +154,12 @@ function sanitizeProjectProfile(
     typeof raw.defaultThreadMode === "string" && VALID_THREAD_MODES.has(raw.defaultThreadMode as CrewThreadMode)
       ? (raw.defaultThreadMode as CrewThreadMode)
       : raw.defaultThreadMode === null
+        ? null
+        : undefined;
+  const chiefCommsMode =
+    typeof raw.chiefCommsMode === "string" && VALID_CHIEF_COMMS_MODES.has(raw.chiefCommsMode as ChiefCommsMode)
+      ? (raw.chiefCommsMode as ChiefCommsMode)
+      : raw.chiefCommsMode === null
         ? null
         : undefined;
   const turnLimit =
@@ -179,6 +190,7 @@ function sanitizeProjectProfile(
     roles: sanitizeRoles(raw.roles, global.roles, defaultModelFor),
     ...(staleReasons ? { staleReasons } : {}),
     ...(defaultThreadMode !== undefined ? { defaultThreadMode } : {}),
+    ...(chiefCommsMode !== undefined ? { chiefCommsMode } : {}),
     ...(turnLimit !== undefined ? { turnLimit } : {}),
     ...(executionPolicy ? { executionPolicy } : {}),
     ...(chiefWakeCeiling !== undefined ? { chiefWakeCeiling } : {}),

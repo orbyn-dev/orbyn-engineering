@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../api/client";
@@ -6,38 +6,19 @@ import { PIXEL_PNG, createDevicesMock } from "../../../mock/devices";
 import { DevicesPanel } from "./DevicesPanel";
 import { DeviceView } from "./DeviceView";
 import { setDevicesApi } from "./api";
-import type { ActionResult, Device, DeviceAction, DevicesApi } from "./contract";
+import type { ActionResult, DeviceAction } from "./contract";
 import { setDevicesPlannedApi } from "./planned";
+import { PIXEL_DEVICE as PIXEL, installDeviceApi } from "./tests/test-support";
 
-const PIXEL: Device = {
-  id: "android:Pixel_8_API_35",
-  name: "Pixel 8",
-  platform: "android",
-  state: "booted",
-  version: "15",
-  foldable: false,
-  orientation: "portrait",
-};
-
-afterEach(() => { setDevicesApi(null); setDevicesPlannedApi(null); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); setDevicesApi(null); setDevicesPlannedApi(null); vi.restoreAllMocks(); });
 
 /** An Android device whose detail lists touch and typing, so the live screen and its type field are drawn. */
 function install(act?: (action: DeviceAction) => Promise<ActionResult>) {
-  const calls: DeviceAction[] = [];
-  const api: DevicesApi = {
-    list: async () => ({ devices: [PIXEL], platforms: [] }),
-    detail: async () => ({ ...PIXEL, actions: ["screenshot", "frame", "tap", "swipe", "type_text", "power_off"] }),
-    act: async (_id, action) => {
-      calls.push(action);
-      return act ? act(action) : { ok: true, device: PIXEL, image: PIXEL_PNG };
-    },
-    tools: async () => ({ tools: [], checked_at: "2026-11-08T10:00:00Z" }),
-    installAgentDevice: async () => ({ state: "done" as const }),
-    start: async () => { throw new Error("not used"); },
-    restart: async () => { throw new Error("not used"); },
-  };
-  setDevicesApi(api);
-  return calls;
+  return installDeviceApi({
+    actions: ["screenshot", "frame", "tap", "swipe", "type_text", "power_off"],
+    image: PIXEL_PNG,
+    act,
+  }).calls;
 }
 
 async function renderLive() {

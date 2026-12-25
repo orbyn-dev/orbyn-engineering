@@ -29,6 +29,22 @@ pub fn affected<'a>(plan: &'a CrewGoalPlan, id: &'a str) -> BTreeSet<&'a str> {
     }
 }
 
+/// Walk prerequisite edges transitively from `id`, excluding `id` itself.
+pub fn upstream<'a>(plan: &'a CrewGoalPlan, id: &'a str) -> BTreeSet<&'a str> {
+    let mut reached = BTreeSet::new();
+    let mut frontier = vec![id];
+    while let Some(current) = frontier.pop() {
+        if let Some(step) = plan.steps.iter().find(|s| s.id == current) {
+            for dep in &step.depends_on {
+                if reached.insert(dep.as_str()) {
+                    frontier.push(dep.as_str());
+                }
+            }
+        }
+    }
+    reached
+}
+
 pub fn validate(plan: &CrewGoalPlan) -> Result<()> {
     line(&plan.objective, "objective", 200)?;
     line(&plan.acceptance, "acceptance", 2000)?;

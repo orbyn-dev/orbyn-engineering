@@ -5,13 +5,14 @@ import { tabKeys } from "../../../../ui/tabKeys";
 import { ProofFromCrewCard, RunTab } from "../../../crew";
 import { ProviderNotice } from "../ProviderNotice";
 import { PullCode } from "../PullCode";
-import { PullConversation } from "../PullConversation";
+import { PullConversation, type PullConversationRead } from "../PullConversation";
 import { FilesCard } from "../PullDetailBlocks";
 import { PAGE_LABELS, type Tab } from "../PullDetailParts";
 import { PullGuide } from "../PullGuide";
 import { ChangeBreakdownCard } from "../PullLinkedCards";
 import type { useFileList } from "../pullRepo";
 import { Checks } from "../PullSummaryCards";
+import { PullArtifacts } from "./PullArtifacts";
 import { TimelineList, type TimelineRead } from "../PullTimeline";
 import { RequestedChangesEntry } from "../RequestChanges";
 import type { usePullChecks } from "../usePullChecks";
@@ -39,6 +40,7 @@ export interface PullPageBodyProps {
   review: ReturnType<typeof usePullReview>["review"];
   requested: ReturnType<typeof usePullReview>["requested"];
   activity: TimelineRead;
+  conversation: PullConversationRead;
   runTask: string | null;
   runPending: boolean;
   runResolved: boolean;
@@ -104,6 +106,7 @@ export function PullPageBody({
   review,
   requested,
   activity,
+  conversation,
   runTask,
   runPending,
   runResolved,
@@ -125,15 +128,25 @@ export function PullPageBody({
               <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} shared={fileList} onReviewed={reloadDetail} onStale={reloadDetailNow} />
             ) : tab === "timeline" ? (
               <>
-                <PullConversation review={review} projectId={projectId} number={number} />
-                <TimelineList events={activity} />
+                <PullConversation review={review} projectId={projectId} number={number} shared={conversation} />
+                <TimelineList
+                  events={activity}
+                  hasConversation={
+                    conversation.status === "loading"
+                    || (conversation.data?.comments.length ?? 0) > 0
+                    || (conversation.data?.threads.length ?? 0) > 0
+                  }
+                />
               </>
             ) : tab === "run" && runTask !== null ? (
               <RunTab task={runTask} pull={number} currentHead={current.head_sha} />
             ) : tab === "run" ? (
               <Loading label="Opening the run page" />
             ) : (
-              <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
+              <>
+                <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
+                <PullArtifacts projectId={projectId} number={number} pullUrl={pull.url} forge={current.forge} headSha={current.head_sha} />
+              </>
             )}
           </div>
           <div className="pull-side">{side}</div>

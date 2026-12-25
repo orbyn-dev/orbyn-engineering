@@ -87,6 +87,7 @@ impl Store {
                         "max_parallel_bots": settings.max_parallel_bots,
                         "turn_budget": settings.turn_budget,
                         "cleanup_worktrees": settings.cleanup_worktrees,
+                        "chief_comms_mode": settings.chief_comms_mode,
                         "roster_count": settings.default_roster.len(),
                         "selections_pruned": selections_pruned,
                     }),
@@ -199,6 +200,7 @@ impl Store {
                         "max_parallel_bots": profile.max_parallel_bots,
                         "turn_budget": profile.turn_budget,
                         "chief_wake_ceiling": profile.chief_wake_ceiling,
+                        "chief_comms_mode": profile.chief_comms_mode,
                         "execution_policy": profile.execution_policy,
                         "max_depth": profile.max_depth,
                         "selections_pruned": selections_pruned,
@@ -262,6 +264,7 @@ impl Store {
                             "max_parallel_bots": next.max_parallel_bots,
                             "turn_budget": next.turn_budget,
                             "chief_wake_ceiling": next.chief_wake_ceiling,
+                            "chief_comms_mode": next.chief_comms_mode,
                             "execution_policy": next.execution_policy,
                             "max_depth": next.max_depth,
                             "selections_pruned": selections_pruned,
@@ -438,7 +441,7 @@ mod tests {
     use crate::testing::TempDir;
 
     #[test]
-    fn legacy_profile_round_trip_preserves_none_fields_and_effective_finite_policy() {
+    fn legacy_profile_round_trip_preserves_none_fields_and_resolves_continuous_policy() {
         let dir = TempDir::new();
         let store = Store::open(&dir.path().join("state.db"), "test-epoch").unwrap();
         let project = store
@@ -479,13 +482,13 @@ mod tests {
         assert_eq!(loaded.chief_wake_ceiling, None);
         assert_eq!(
             loaded.effective_execution_policy(),
-            CrewExecutionPolicy::default()
+            CrewExecutionPolicy::continuous()
         );
         assert_eq!(loaded.effective_chief_wake_ceiling(), 40);
 
         let policy = loaded.policy_read();
         assert_eq!(policy.saved_policy, None);
-        assert_eq!(policy.effective_policy.mode, CrewExecutionMode::Finite);
+        assert_eq!(policy.effective_policy.mode, CrewExecutionMode::Continuous);
         assert!(!policy.fallback);
         assert_eq!(policy.turn_budget, 40);
         assert_eq!(policy.chief_wake_ceiling, 40);
@@ -500,5 +503,43 @@ mod tests {
             .unwrap();
         assert!(!raw_after.contains("execution_policy"));
         assert!(!raw_after.contains("chief_wake_ceiling"));
+
+        // Legacy stored finite object and bare string both decode cleanly as Continuous.
+        for legacy_policy in [json!({"version": 1, "mode": "finite"}), json!("finite")] {
+            let finite_json = json!({
+                "project_id": project.id,
+                "state": "ready",
+                "roster": [],
+                "max_parallel_bots": 4,
+                "turn_budget": 40,
+                "execution_policy": legacy_policy,
+                "cleanup_worktrees": true,
+                "max_depth": 1
+            })
+            .to_string();
+            store
+                .commit(|tx, _| {
+                    tx.execute(
+                        "UPDATE project_preferences SET value = ?3 WHERE project_id = ?1 AND key = ?2",
+                        params![project.id, PROJECT_PROFILE_KEY, finite_json],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+
+            let loaded = store
+                .project_crew_profile(&project.id)
+                .unwrap()
+                .expect("legacy finite profile must decode without StoredDataDamaged");
+            assert_eq!(
+                loaded.execution_policy,
+                Some(CrewExecutionPolicy::continuous())
+            );
+            assert_eq!(
+                loaded.effective_execution_policy(),
+                CrewExecutionPolicy::continuous()
+            );
+            assert_eq!(loaded.effective_chief_wake_ceiling(), 40);
+        }
     }
 }

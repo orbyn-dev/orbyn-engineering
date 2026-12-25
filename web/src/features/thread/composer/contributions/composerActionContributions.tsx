@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { ContributionHost, orderContributions, validateContributionEntries, type ContributionEntry } from "../../../../product/contributions/registry";
-import { BotFace, resolveConfiguredFaceStyle, useCrewProfiles } from "../../../crew";
+import { useWorkspace } from "../../../../product/state/workspace";
+import { BotFace, resolveConfiguredBotAvatar, useBotStateReaction, useCrewProfiles } from "../../../crew";
 import { ComposerVoiceButton } from "../../../voice";
 
 export interface ComposerActionContributionProps {
@@ -13,12 +14,34 @@ export interface ComposerActionContributionProps {
   crewActions: ReactNode;
 }
 
-function ComposerCrewModeAction({ projectId, busy, serviceDown, crewModeToggle }: Pick<ComposerActionContributionProps, "projectId" | "busy" | "serviceDown" | "crewModeToggle">) {
-  const chiefFaceStyle = useCrewProfiles((state) => resolveConfiguredFaceStyle(state.global, state.projects[projectId], "chief_of_staff"));
+function ComposerCrewModeAction({ threadId, projectId, busy, serviceDown, crewModeToggle }: Pick<ComposerActionContributionProps, "threadId" | "projectId" | "busy" | "serviceDown" | "crewModeToggle">) {
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
+  const chiefAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, "chief_of_staff");
+  const lastRunState = useWorkspace((state) => (threadId ? state.threads[threadId]?.last_run_state ?? null : null));
+  const activeRunId = useWorkspace((state) => (threadId ? state.threads[threadId]?.active_run?.id ?? null : null));
+  const chiefState = busy ? "working" : "idle";
+  const chiefReaction = useBotStateReaction(`composer:${threadId || projectId}`, chiefState, { lastRunState, activeRunId });
   return (
-    <div className="composer-plus-chief" role="group" aria-label="Chief of Staff and reply scope">
+    <div
+      className="composer-plus-chief"
+      role="group"
+      aria-label="Chief of Staff and reply scope"
+      style={{ "--composer-bot-accent": chiefAvatar.colorHex } as CSSProperties}
+    >
       <span title="Chief of Staff" className="composer-chief">
-        <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={28} label="Chief of Staff" animated={serviceDown ? false : undefined} state={busy ? "working" : "idle"} />
+        <BotFace
+          role="chief_of_staff"
+          faceStyle={chiefAvatar.faceStyle}
+          shape={chiefAvatar.silhouetteShape}
+          color={chiefAvatar.colorHex}
+          phaseSeed={threadId || projectId || "chief"}
+          size={28}
+          label="Chief of Staff"
+          animated={serviceDown ? false : undefined}
+          state={chiefState}
+          reaction={chiefReaction}
+        />
       </span>
       <span className="composer-plus-chief-name">
         <b>Chief of Staff</b>
@@ -34,8 +57,9 @@ export const COMPOSER_ACTION_CONTRIBUTIONS: readonly ContributionEntry<ComposerA
     {
       id: "composer.crew-mode",
       order: 5,
-      render: ({ projectId, busy, serviceDown, crewModeToggle }) => (
-        <ComposerCrewModeAction projectId={projectId} busy={busy} serviceDown={serviceDown} crewModeToggle={crewModeToggle} />
+      when: ({ crewModeToggle }) => crewModeToggle !== null && crewModeToggle !== undefined && crewModeToggle !== false,
+      render: ({ threadId, projectId, busy, serviceDown, crewModeToggle }) => (
+        <ComposerCrewModeAction threadId={threadId} projectId={projectId} busy={busy} serviceDown={serviceDown} crewModeToggle={crewModeToggle} />
       ),
     },
     {

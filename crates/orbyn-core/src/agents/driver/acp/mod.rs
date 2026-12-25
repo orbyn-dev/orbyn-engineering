@@ -1,5 +1,5 @@
 //! One driver for any Agent Client Protocol agent: JSON-RPC 2.0 over stdio,
-//! protocol version 1. The client advertises no file or terminal methods, so an
+//! protocol versions 1 and 2. The client advertises no file or terminal methods, so an
 //! agent cannot act through Orbyn without asking.
 
 mod antigravity;
@@ -33,28 +33,28 @@ use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-#[cfg(test)]
-use super::EngineOutcome;
 use super::pipes::{resolve_engine, track_worker_tree};
-use super::rpc::RpcClient;
 use super::worker_identity::worker_env;
 use super::{
     CompactionRoute, EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, MCP_SERVER_NAME,
-    ModelCatalog, ProbeDir, RunHandle, RunSpec, acp_route, refuse_static_compact,
+    ModelCatalog, RunHandle, RunSpec, acp_route, refuse_static_compact,
 };
+#[cfg(test)]
+use super::{EngineOutcome, ProbeDir};
 use crate::agents::deepseek::compaction;
 use crate::agents::engines::start_issue::clear_start_issue;
 #[cfg(test)]
 use crate::agents::selection::MODE;
 use crate::error::{CoreError, Result};
+pub(in crate::agents::driver) use antigravity::non_empty_str;
 pub(crate) use antigravity::{
     attach_security_warning, host_wire_mode as antigravity_host_wire_mode,
 };
-use efforts::{delete_probe_session, probe_model_options};
+use efforts::{delete_probe_session, open_probe_session, probe_model_options};
 pub(crate) use events::UpdateMapper;
-use handshake::{StartFailure, StartNotes, note_start_failure, open_raw};
 #[cfg(test)]
-use handshake::{servers_for, servers_for_family};
+use handshake::servers_for_family;
+use handshake::{StartFailure, StartNotes, note_start_failure};
 use models::{parse_models, parse_session_options};
 use run::{ProtocolRunContext, run_protocol};
 #[cfg(test)]
@@ -226,40 +226,21 @@ impl AcpDriver {
         {
             return Ok(catalog);
         }
-        let args: Vec<OsString> = self.engine.args.iter().map(OsString::from).collect();
-        let dir = ProbeDir::new().map_err(StartFailure::core)?;
-        let family = self.family();
-        let owned = self.base_env();
-        let env: Vec<(&str, &str)> = owned
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        let process = spawn_confined_for(
-            &family,
-            &command,
-            &args,
-            dir.path(),
-            &env,
-            None,
-            self.secret_source.as_ref(),
-        )
-        .map_err(StartFailure::core)?;
-        let (rpc, _inbound) = RpcClient::start(process.stdin, process.stdout, true);
-        let (id, session, init) =
-            open_raw(&rpc, dir.path(), None, dir.path(), &self.sign_in_slot()).await?;
+        let probe = open_probe_session(self, &command, &family).await?;
+        let (rpc, id, session, init) = (&probe.rpc, &probe.id, &probe.session, &probe.init);
         if antigravity::is_antigravity(&family) {
             self.advertises_auto.store(
-                antigravity::advertises_auto_mode(&session),
+                antigravity::advertises_auto_mode(session),
                 Ordering::Relaxed,
             );
         }
-        let mut options = parse_session_options(&session, &family);
-        let mut models = parse_models(&session);
-        let probing = probe_model_options(&rpc, &id, &session, &options, &mut models, &family);
+        let mut options = parse_session_options(session, &family);
+        let mut models = parse_models(session);
+        let probing = probe_model_options(rpc, id, session, &options, &mut models, &family);
         if tokio::time::timeout(PROBE_TIMEOUT, probing).await.is_err() {
             tracing::debug!("an agent took too long to list its models' options");
         }
-        delete_probe_session(&rpc, &init, &id).await;
+        delete_probe_session(rpc, init, id).await;
         if family == "opencode" {
             // OpenCode's effort option is per-model (the probe keeps only accepted values);
             // the generic session list would offer values a model refuses.
@@ -514,6 +495,18 @@ impl EngineDriver for AcpDriver {
             }
         }
         crate::agents::agent_access::merge_env(&mut owned, crate::agents::agent_access::env(&spec));
+        let forge = crate::agents::driver::forge_env::prepare_run_forge_env(
+            &spec.run_dir,
+            spec.forge_identity.as_ref(),
+        )?;
+        if spec.forge_identity.is_some() {
+            owned.retain(|(k, _)| {
+                !crate::source_control::forge::auth_context::AMBIENT_GITHUB_ENV_VARS
+                    .iter()
+                    .any(|s| k.eq_ignore_ascii_case(s))
+            });
+            crate::agents::agent_access::merge_env(&mut owned, forge);
+        }
         let env: Vec<(&str, &str)> = owned
             .iter()
             .map(|(name, value)| (name.as_str(), value.as_str()))

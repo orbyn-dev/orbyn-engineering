@@ -235,34 +235,8 @@ describe("ProofFromCrewCard (orbyn-designs#892)", () => {
   it("proof-stale: shows amber Stale badge and Check <nowShort> action that refreshes run on proof", async () => {
     const user = userEvent.setup();
     let proved = false;
-    mockRoutes({
-      run: () =>
-        runPage({
-          commit: PROOF_HEAD,
-          pull: {
-            number: 142,
-            branch: "crew/task-redirect",
-            commit: PROOF_HEAD,
-            head: PROOF_HEAD,
-            proof: proved
-              ? {
-                  head: NOW_HEAD,
-                  outcome: "passed",
-                  at: "2026-11-07T15:10:00Z",
-                  checks: [
-                    { label: "pnpm lint", outcome: "pass", exit_code: 0, duration_ms: 3000, proves: "Style.", commit: NOW_HEAD.slice(0, 7) },
-                  ],
-                }
-              : null,
-          },
-        }),
-      proveHead: () => {
-        proved = true;
-        return answer({ task: "task-redirect", pull: 142, head: NOW_HEAD, total: 1, ran: 1, passed: 1, refused: 0, skipped: 0, gate: "pass" });
-      },
-    });
+    const baseFetch = mockRoutes();
     // Override run handler to evaluate dynamic `proved`
-    const baseFetch = vi.mocked(globalThis.fetch);
     baseFetch.mockImplementation(async (input: unknown, init?: RequestInit) => {
       const url = String(input);
       if (init?.method === "POST" && url.endsWith("/prove-head")) {
@@ -311,6 +285,20 @@ describe("ProofFromCrewCard (orbyn-designs#892)", () => {
 
     await waitFor(() => expect(screen.queryByText("Stale")).toBeNull());
     expect(screen.getByText("1 of 1 passed on e7d03bb")).toBeVisible();
+  });
+
+  it("retires a confirmation when the pull request head moves on", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockRoutes();
+    const card = (head: string) => <ProofFromCrewCard taskId="task-redirect" runResolved currentHead={head} onOpenRun={vi.fn()} />;
+    const view = render(card(NOW_HEAD));
+    await user.click(await screen.findByRole("button", { name: "Check e7d03bb" }));
+    expect(await screen.findByRole("button", { name: "Run the checks" })).toBeVisible();
+    view.rerender(card(PROOF_HEAD));
+    expect(screen.queryByRole("button", { name: "Run the checks" })).toBeNull();
+    view.rerender(card(NOW_HEAD));
+    expect(screen.queryByRole("button", { name: "Run the checks" })).toBeNull();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/prove-head"))).toHaveLength(0);
   });
 
   it("sanitizes hostile text and degrades gracefully on minimal/partial responses", async () => {

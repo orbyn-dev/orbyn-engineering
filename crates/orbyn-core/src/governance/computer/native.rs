@@ -1,24 +1,36 @@
 //! Native Rust desktop driver dispatch and overlay command validation.
 
+use std::sync::Arc;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use orbyn_computer::{
-    AxAction, ComputerError, DesktopDriver, KeyAction, KeyModifier, NativeApp, NativeWindow,
-    ObserveOptions, PasteOptions, PermissionDiagnostics, PermissionStatus, PointerAction,
-    PointerButton, WindowObservation,
-};
-use orbyn_contracts::SystemPermissionStatus;
+use orbyn_computer::{ComputerError, DesktopDriver, NativeApp, NativeWindow, PasteOptions};
 use serde_json::{Value, json};
 
 use super::ResolvedTarget;
+pub use super::native_parse::{
+    app_to_json, map_error, observation_to_json, permissions_to_contract, plain_permission_status,
+};
+use super::native_parse::{
+    opt_str, opt_u64, parse_ax_action, parse_key_action, parse_observe_options,
+    parse_pointer_action, pointer_needs_target_grounding,
+};
+use super::overlay::feedback;
 pub use super::overlay::validate_overlay_command;
+use super::resolver::{self, VisionGrounder};
 use crate::error::{CoreError, Result};
+use crate::host::shell::ShellBridge;
 
 const NATIVE_COMMANDS: &[&str] = &[
     "status",
     "list-apps",
     "list-windows",
+    "list-displays",
     "observe-window",
+    "find",
+    "screenshot",
+    "launch",
+    "wait",
     "ax-action",
     "pointer",
     "key",
@@ -31,71 +43,27 @@ pub fn is_native_command(cmd: &str) -> bool {
     NATIVE_COMMANDS.contains(&cmd)
 }
 
-pub fn permissions_to_contract(diag: &PermissionDiagnostics) -> SystemPermissionStatus {
-    let detail = if diag.notes.is_empty() {
-        None
-    } else {
-        Some(diag.notes.join("; "))
-    };
-    SystemPermissionStatus {
-        accessibility: diag.accessibility == PermissionStatus::Granted,
-        screen_recording: diag.screen_recording == PermissionStatus::Granted,
-        microphone: false,
-        platform: std::env::consts::OS.to_owned(),
-        detail,
-    }
-}
-
-pub fn app_to_json(app: &NativeApp) -> Value {
-    let icon_data_url = app
-        .icon_png
-        .as_deref()
-        .filter(|bytes| !bytes.is_empty())
-        .map(|bytes| format!("data:image/png;base64,{}", STANDARD.encode(bytes)));
-    json!({
-        "id": app.id,
-        "name": app.name,
-        "pid": app.pid,
-        "bundle_id": app.bundle_id,
-        "is_active": app.is_active,
-        "icon_data_url": icon_data_url,
-    })
-}
-
-pub fn observation_to_json(obs: &WindowObservation) -> Value {
-    let landmarks = super::overlay::derive_landmarks(&obs.snapshot.elements);
-    let screenshot = obs.screenshot.as_ref().map(|shot| {
-        json!({
-            "png_base64": STANDARD.encode(&shot.png_bytes),
-            "width": shot.width,
-            "height": shot.height,
-            "scale_factor": shot.scale_factor,
-        })
-    });
-    json!({
-        "window": obs.window,
-        "snapshot": {
-            "snapshot_id": obs.snapshot.snapshot_id,
-            "window_id": obs.snapshot.window_id,
-            "elements": obs.snapshot.elements,
-            "truncated": obs.snapshot.truncated,
-            "max_depth_reached": obs.snapshot.max_depth_reached,
-            "landmarks": landmarks,
-        },
-        "ocr": obs.ocr,
-        "screenshot": screenshot,
-    })
-}
-
-pub fn map_error(err: ComputerError) -> CoreError {
-    match err {
-        ComputerError::InvalidCoordinates(msg) | ComputerError::InvalidInput(msg) => {
-            CoreError::Invalid(msg)
+/// Lists running non-protected desktop applications (with icons) for the UI consent picker.
+pub async fn list_non_protected_apps(driver: &dyn DesktopDriver) -> Result<Value> {
+    match driver.list_apps().await {
+        Ok(mut apps) => {
+            apps.retain(|app| {
+                !crate::store::Store::is_protected_computer_app(&app.id)
+                    && !app
+                        .bundle_id
+                        .as_deref()
+                        .is_some_and(crate::store::Store::is_protected_computer_app)
+                    && !crate::store::Store::is_protected_computer_app(&app.name)
+            });
+            apps.sort_by(|a, b| {
+                b.is_active
+                    .cmp(&a.is_active)
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            });
+            Ok(Value::Array(apps.iter().map(app_to_json).collect()))
         }
-        ComputerError::PermissionDenied { permission, detail } => CoreError::PolicyDenied(format!(
-            "Desktop permission denied ({permission}): {detail}"
-        )),
-        other => CoreError::Computer(other.to_string()),
+        Err(ComputerError::UnsupportedPlatform(_)) => Ok(Value::Array(Vec::new())),
+        Err(err) => Err(map_error(err)),
     }
 }
 
@@ -150,6 +118,62 @@ fn explicit_window_id(target: &str, args: &Value) -> Result<Option<u64>> {
     Ok(None)
 }
 
+/// Resolves the currently active application and its focused window without filtering protected apps,
+/// so Layer 3 policy always sees and blocks protected foreground windows.
+pub async fn active_window_target(driver: &dyn DesktopDriver) -> Result<Option<(String, u64)>> {
+    let apps = match driver.list_apps().await {
+        Ok(apps) => apps,
+        Err(ComputerError::UnsupportedPlatform(_)) => return Ok(None),
+        Err(err) => return Err(map_error(err)),
+    };
+    let Some(active) = apps.iter().find(|app| app.is_active) else {
+        return Ok(None);
+    };
+    let windows = match driver.list_windows(&active.id).await {
+        Ok(windows) => windows,
+        Err(ComputerError::AppNotFound(_)) => return Ok(None),
+        Err(err) => return Err(map_error(err)),
+    };
+    let Some(win) = windows
+        .iter()
+        .find(|w| w.is_focused)
+        .or_else(|| windows.first())
+    else {
+        return Ok(None);
+    };
+    Ok(Some((active.id.clone(), win.id)))
+}
+
+pub(super) async fn resolve_window_target(
+    driver: &dyn DesktopDriver,
+    window_id: u64,
+) -> Result<ResolvedTarget> {
+    let win = driver.resolve_window(window_id).await.map_err(map_error)?;
+    let apps = driver.list_apps().await.ok().unwrap_or_default();
+    let app = find_app_for_window(&apps, &win);
+    let app_id = app
+        .map(|a| a.id.clone())
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| win.app_id.clone());
+    Ok(ResolvedTarget {
+        app_id,
+        bundle_id: app.and_then(|a| a.bundle_id.clone()),
+        app_name: app.map(|a| a.name.clone()),
+        window_title: (!win.title.trim().is_empty()).then_some(win.title),
+        window_id: Some(window_id),
+    })
+}
+
+fn app_resolved_target(app: &NativeApp) -> ResolvedTarget {
+    ResolvedTarget {
+        app_id: app.id.clone(),
+        bundle_id: app.bundle_id.clone(),
+        app_name: Some(app.name.clone()),
+        window_title: None,
+        window_id: None,
+    }
+}
+
 /// Resolves the authoritative owning app/window metadata from the native driver before policy checks.
 pub async fn resolve_target(
     driver: &dyn DesktopDriver,
@@ -158,106 +182,54 @@ pub async fn resolve_target(
     args: &Value,
 ) -> Result<Option<ResolvedTarget>> {
     match command {
-        "observe-window" | "ax-action" | "pointer" | "key" | "paste" | "activate-window"
-        | "focus-window" => {
+        "observe-window" | "find" | "screenshot" | "ax-action" | "pointer" | "key" | "paste"
+        | "activate-window" | "focus-window" => {
             if let Some(window_id) = explicit_window_id(target, args)? {
-                let win = driver.resolve_window(window_id).await.map_err(map_error)?;
-                let apps = driver.list_apps().await.ok().unwrap_or_default();
-                let app = find_app_for_window(&apps, &win);
-                let app_id = app
-                    .map(|a| a.id.clone())
-                    .filter(|id| !id.trim().is_empty())
-                    .unwrap_or_else(|| win.app_id.clone());
-                return Ok(Some(ResolvedTarget {
-                    app_id,
-                    bundle_id: app.and_then(|a| a.bundle_id.clone()),
-                    app_name: app.map(|a| a.name.clone()),
-                    window_title: (!win.title.trim().is_empty()).then_some(win.title),
-                }));
+                return Ok(Some(resolve_window_target(driver, window_id).await?));
             }
-            let Some(app_ref) = resolve_app_id(target, args) else {
-                return Ok(None);
-            };
-            let apps = driver.list_apps().await.map_err(map_error)?;
-            Ok(find_app_by_ref(&apps, &app_ref).map(|app| ResolvedTarget {
-                app_id: app.id.clone(),
-                bundle_id: app.bundle_id.clone(),
-                app_name: Some(app.name.clone()),
-                window_title: None,
-            }))
+            if let Some(app_ref) = resolve_app_id(target, args) {
+                let apps = driver.list_apps().await.map_err(map_error)?;
+                return Ok(find_app_by_ref(&apps, &app_ref).map(app_resolved_target));
+            }
+            if command == "find"
+                && let Some((_, window_id)) = active_window_target(driver).await?
+            {
+                return Ok(Some(resolve_window_target(driver, window_id).await?));
+            }
+            Ok(None)
         }
         "list-windows" => {
             let Some(app_ref) = resolve_app_id(target, args) else {
                 return Ok(None);
             };
             let apps = driver.list_apps().await.map_err(map_error)?;
-            Ok(find_app_by_ref(&apps, &app_ref).map(|app| ResolvedTarget {
-                app_id: app.id.clone(),
-                bundle_id: app.bundle_id.clone(),
-                app_name: Some(app.name.clone()),
+            Ok(find_app_by_ref(&apps, &app_ref).map(app_resolved_target))
+        }
+        "launch" => {
+            let Some(app_ref) = resolve_app_id(target, args) else {
+                return Ok(None);
+            };
+            let apps = driver.list_apps().await.map_err(map_error)?;
+            if let Some(app) = find_app_by_ref(&apps, &app_ref) {
+                return Ok(Some(app_resolved_target(app)));
+            }
+            Ok(Some(ResolvedTarget {
+                app_id: app_ref.clone(),
+                bundle_id: app_ref.contains('.').then(|| app_ref.clone()),
+                app_name: Some(app_ref),
                 window_title: None,
+                window_id: None,
             }))
         }
         _ => Ok(None),
     }
 }
 
-fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
-    args.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
-fn opt_u64(args: &Value, key: &str) -> Result<Option<u64>> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Number(n)) => n
-            .as_u64()
-            .map(Some)
-            .ok_or_else(|| CoreError::Invalid(format!("{key} must be a non-negative integer."))),
-        Some(Value::String(s)) => {
-            let trimmed = s.trim();
-            if trimmed.is_empty() {
-                return Ok(None);
-            }
-            trimmed
-                .parse::<u64>()
-                .map(Some)
-                .map_err(|_| CoreError::Invalid(format!("{key} must be an integer window id.")))
-        }
-        _ => Err(CoreError::Invalid(format!("{key} must be an integer."))),
-    }
-}
-
-fn req_f64(args: &Value, key: &str) -> Result<f64> {
-    let val = args
-        .get(key)
-        .and_then(Value::as_f64)
-        .ok_or_else(|| CoreError::Invalid(format!("Missing numeric field {key}.")))?;
-    if !val.is_finite() {
-        return Err(CoreError::Invalid(format!("Field {key} must be finite.")));
-    }
-    Ok(val)
-}
-
-fn opt_f64(args: &Value, key: &str, default: f64) -> Result<f64> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(default),
-        Some(v) => {
-            let val = v
-                .as_f64()
-                .ok_or_else(|| CoreError::Invalid(format!("Field {key} must be numeric.")))?;
-            if !val.is_finite() {
-                return Err(CoreError::Invalid(format!("Field {key} must be finite.")));
-            }
-            Ok(val)
-        }
-    }
-}
-
 fn resolve_app_id(target: &str, args: &Value) -> Option<String> {
-    if let Some(id) = opt_str(args, "app_id").or_else(|| opt_str(args, "bundle_or_aumid")) {
+    if let Some(id) = opt_str(args, "app_id")
+        .or_else(|| opt_str(args, "bundle_or_aumid"))
+        .or_else(|| opt_str(args, "app"))
+    {
         return Some(id.to_owned());
     }
     let trimmed = target.trim();
@@ -270,7 +242,11 @@ fn resolve_app_id(target: &str, args: &Value) -> Option<String> {
         .find(|s| !s.is_empty())
 }
 
-async fn resolve_window_id(driver: &dyn DesktopDriver, target: &str, args: &Value) -> Result<u64> {
+pub(super) async fn resolve_window_id(
+    driver: &dyn DesktopDriver,
+    target: &str,
+    args: &Value,
+) -> Result<u64> {
     if let Some(id) = opt_u64(args, "window_id")? {
         return Ok(id);
     }
@@ -296,174 +272,10 @@ async fn resolve_window_id(driver: &dyn DesktopDriver, target: &str, args: &Valu
     ))
 }
 
-fn parse_observe_options(args: &Value) -> ObserveOptions {
-    let mut opts = ObserveOptions::default();
-    if let Some(v) = args.get("include_screenshot").and_then(Value::as_bool) {
-        opts.include_screenshot = v;
-    }
-    if let Some(v) = args.get("include_ocr").and_then(Value::as_bool) {
-        opts.include_ocr = v;
-    }
-    if let Some(v) = args.get("max_elements").and_then(Value::as_u64) {
-        opts.max_elements = v as usize;
-    }
-    if let Some(v) = args.get("max_depth").and_then(Value::as_u64) {
-        opts.max_depth = v as usize;
-    }
-    opts
-}
-
-fn parse_ax_action(args: &Value) -> Result<(String, AxAction)> {
-    let action_name = opt_str(args, "action")
-        .ok_or_else(|| CoreError::Invalid("ax-action requires an `action` field.".into()))?;
-    let action = match action_name.to_ascii_lowercase().as_str() {
-        "press" | "confirm" => AxAction::Press,
-        "set_value" | "set-value" => {
-            let value = args
-                .get("text")
-                .or_else(|| args.get("value"))
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    CoreError::Invalid("ax-action `set_value` requires a `text` field.".into())
-                })?
-                .to_owned();
-            AxAction::SetValue { value }
-        }
-        "focus" => AxAction::Focus,
-        "raise" => AxAction::Raise,
-        "show_menu" | "show-menu" => AxAction::ShowMenu,
-        "increment" => AxAction::Increment,
-        "decrement" => AxAction::Decrement,
-        "scroll_to_visible" | "scroll-to-visible" => AxAction::ScrollToVisible,
-        other => {
-            return Err(CoreError::Invalid(format!(
-                "Unsupported ax-action `{other}`."
-            )));
-        }
-    };
-    Ok((action_name.to_owned(), action))
-}
-
-fn parse_pointer_action(args: &Value) -> Result<(String, PointerAction)> {
-    let kind = opt_str(args, "kind")
-        .or_else(|| opt_str(args, "type"))
-        .or_else(|| opt_str(args, "action"))
-        .ok_or_else(|| CoreError::Invalid("pointer requires a `kind` field.".into()))?;
-    let action = match kind.to_ascii_lowercase().as_str() {
-        "click" => PointerAction::Click {
-            x: req_f64(args, "x")?,
-            y: req_f64(args, "y")?,
-            button: PointerButton::Left,
-            click_count: 1,
-        },
-        "double_click" | "double-click" => PointerAction::Click {
-            x: req_f64(args, "x")?,
-            y: req_f64(args, "y")?,
-            button: PointerButton::Left,
-            click_count: 2,
-        },
-        "right_click" | "right-click" => PointerAction::Click {
-            x: req_f64(args, "x")?,
-            y: req_f64(args, "y")?,
-            button: PointerButton::Right,
-            click_count: 1,
-        },
-        "hover" | "move" => PointerAction::Move {
-            x: req_f64(args, "x")?,
-            y: req_f64(args, "y")?,
-        },
-        "drag" => PointerAction::Drag {
-            from_x: req_f64(args, "from_x")?,
-            from_y: req_f64(args, "from_y")?,
-            to_x: req_f64(args, "to_x")?,
-            to_y: req_f64(args, "to_y")?,
-            button: PointerButton::Left,
-        },
-        "scroll" => PointerAction::Scroll {
-            x: opt_f64(args, "x", 500.0)?,
-            y: opt_f64(args, "y", 500.0)?,
-            delta_x: opt_f64(args, "delta_x", 0.0)?,
-            delta_y: opt_f64(args, "delta_y", 0.0)?,
-        },
-        other => {
-            return Err(CoreError::Invalid(format!(
-                "Unsupported pointer kind `{other}`."
-            )));
-        }
-    };
-    Ok((kind.to_owned(), action))
-}
-
-fn parse_modifiers(args: &Value) -> Result<Vec<KeyModifier>> {
-    let Some(items) = args.get("modifiers").and_then(Value::as_array) else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::with_capacity(items.len());
-    for item in items {
-        let raw = item
-            .as_str()
-            .ok_or_else(|| CoreError::Invalid("Key modifier must be a string.".into()))?;
-        let modifier = match raw.to_ascii_lowercase().as_str() {
-            "shift" => KeyModifier::Shift,
-            "control" | "ctrl" => KeyModifier::Control,
-            "alt" | "option" => KeyModifier::Alt,
-            "meta" | "cmd" | "command" | "super" => KeyModifier::Meta,
-            other => {
-                return Err(CoreError::Invalid(format!(
-                    "Unsupported key modifier `{other}`."
-                )));
-            }
-        };
-        out.push(modifier);
-    }
-    Ok(out)
-}
-
-fn parse_key_action(args: &Value) -> Result<KeyAction> {
-    let kind = opt_str(args, "kind")
-        .or_else(|| opt_str(args, "type"))
-        .or_else(|| opt_str(args, "action"));
-    match kind.map(str::to_ascii_lowercase).as_deref() {
-        Some("press_key" | "press") => {
-            let key = opt_str(args, "key")
-                .ok_or_else(|| CoreError::Invalid("key press requires a `key` field.".into()))?
-                .to_owned();
-            let modifiers = parse_modifiers(args)?;
-            Ok(KeyAction::Press { key, modifiers })
-        }
-        Some("type_text" | "type") => {
-            let text = args
-                .get("text")
-                .and_then(Value::as_str)
-                .ok_or_else(|| CoreError::Invalid("key type_text requires a `text` field.".into()))?
-                .to_owned();
-            Ok(KeyAction::TypeText { text })
-        }
-        None => {
-            if let Some(key) = opt_str(args, "key") {
-                let modifiers = parse_modifiers(args)?;
-                Ok(KeyAction::Press {
-                    key: key.to_owned(),
-                    modifiers,
-                })
-            } else if let Some(text) = args.get("text").and_then(Value::as_str) {
-                Ok(KeyAction::TypeText {
-                    text: text.to_owned(),
-                })
-            } else {
-                Err(CoreError::Invalid(
-                    "key action requires either `key` or `text`.".into(),
-                ))
-            }
-        }
-        Some(other) => Err(CoreError::Invalid(format!(
-            "Unsupported key action `{other}`."
-        ))),
-    }
-}
-
 pub async fn perform_native(
     driver: &dyn DesktopDriver,
+    vision: &dyn VisionGrounder,
+    shell: Option<&Arc<ShellBridge>>,
     command: &str,
     target: &str,
     args: &Value,
@@ -487,6 +299,61 @@ pub async fn perform_native(
             let windows = driver.list_windows(&app_id).await.map_err(map_error)?;
             Ok(json!({ "windows": windows }))
         }
+        "list-displays" => {
+            let displays = driver.list_displays().await.map_err(map_error)?;
+            Ok(json!({ "displays": displays }))
+        }
+        "launch" => {
+            let app_ref = resolve_app_id(target, args)
+                .ok_or_else(|| CoreError::Invalid("launch requires an app_id.".into()))?;
+            let app = driver.launch_app(&app_ref).await.map_err(map_error)?;
+            Ok(json!({
+                "ok": true,
+                "app": app_to_json(&app),
+            }))
+        }
+        "screenshot" => {
+            let screenshot = if explicit_window_id(target, args)?.is_some()
+                || resolve_app_id(target, args).is_some()
+            {
+                let window_id = resolve_window_id(driver, target, args).await?;
+                driver.capture_window(window_id).await.map_err(map_error)?
+            } else {
+                let display_id = opt_u64(args, "display_id")?
+                    .map(|id| {
+                        u32::try_from(id)
+                            .map_err(|_| CoreError::Invalid("display_id must fit in u32.".into()))
+                    })
+                    .transpose()?;
+                driver
+                    .capture_display(display_id)
+                    .await
+                    .map_err(map_error)?
+            };
+            Ok(json!({
+                "png_base64": STANDARD.encode(&screenshot.png_bytes),
+                "mime_type": orbyn_computer::screenshot::detect_mime_type(&screenshot.png_bytes),
+                "width": screenshot.width,
+                "height": screenshot.height,
+                "scale_factor": screenshot.scale_factor,
+            }))
+        }
+        "wait" => {
+            let ms = opt_u64(args, "ms")?
+                .or(opt_u64(args, "duration_ms")?)
+                .or_else(|| target.trim().parse::<u64>().ok())
+                .unwrap_or(500);
+            if ms > 30_000 {
+                return Err(CoreError::Invalid(
+                    "wait duration must be between 0 and 30000 ms.".into(),
+                ));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            Ok(json!({
+                "ok": true,
+                "waited_ms": ms,
+            }))
+        }
         "observe-window" => {
             let window_id = resolve_window_id(driver, target, args).await?;
             let options = parse_observe_options(args);
@@ -496,34 +363,118 @@ pub async fn perform_native(
                 .map_err(map_error)?;
             Ok(observation_to_json(&obs))
         }
+        "find" => {
+            let semantic_target = opt_str(args, "target").ok_or_else(|| {
+                CoreError::Invalid("find requires a `target` description.".into())
+            })?;
+            // Windowless `find` pins its resolved `window_id` before policy evaluation;
+            // never re-query the active window here to prevent Layer 3 TOCTOU bypass.
+            let window_id = resolve_window_id(driver, target, args).await?;
+            let hit =
+                resolver::resolve_target_in_window(driver, vision, window_id, semantic_target)
+                    .await?;
+            Ok(match hit {
+                Some(h) => json!({
+                    "found": true, "window_id": window_id, "target": semantic_target,
+                    "center_x": h.center_x, "center_y": h.center_y,
+                    "snapshot_id": h.snapshot_id, "element_id": h.element_id,
+                    "role": h.role, "label": h.label, "bounds": h.bounds,
+                    "confidence": h.confidence, "source": h.source, "match": h,
+                }),
+                None => json!({
+                    "found": false, "window_id": window_id, "target": semantic_target, "match": null,
+                }),
+            })
+        }
         "ax-action" => {
             let window_id = resolve_window_id(driver, target, args).await?;
-            let snapshot_id = opt_str(args, "snapshot_id")
-                .ok_or_else(|| CoreError::Invalid("ax-action requires `snapshot_id`.".into()))?;
-            let element_id = opt_str(args, "element_id")
-                .ok_or_else(|| CoreError::Invalid("ax-action requires `element_id`.".into()))?;
             let (action_name, action) = parse_ax_action(args)?;
+            let snap = opt_str(args, "snapshot_id").map(str::to_owned);
+            let elem = opt_str(args, "element_id")
+                .or_else(|| opt_str(args, "element_ref"))
+                .map(str::to_owned);
+            let (snapshot_id, element_id, resolved_hit) = match (snap, elem) {
+                (Some(sid), Some(eid)) => (sid, eid, None),
+                _ => {
+                    let semantic = opt_str(args, "target").ok_or_else(|| {
+                        CoreError::Invalid(
+                            "ax-action requires `snapshot_id` and `element_id`, or `target`."
+                                .into(),
+                        )
+                    })?;
+                    let hit = resolver::resolve_target_in_window(
+                        driver,
+                        &resolver::NoopVisionGrounder,
+                        window_id,
+                        semantic,
+                    )
+                    .await?
+                    .ok_or_else(|| {
+                        CoreError::Computer(format!(
+                            "Could not find target `{semantic}` in window {window_id}."
+                        ))
+                    })?;
+                    let (Some(sid), Some(eid)) = (hit.snapshot_id.clone(), hit.element_id.clone())
+                    else {
+                        return Err(CoreError::Computer(format!(
+                            "Target `{semantic}` in window {window_id} has no accessibility element reference."
+                        )));
+                    };
+                    (sid, eid, Some(hit))
+                }
+            };
+            feedback::emit_ax_feedback(driver, shell, window_id, &action, resolved_hit.as_ref())
+                .await;
             driver
-                .ax_action(window_id, snapshot_id, element_id, action)
+                .ax_action(window_id, &snapshot_id, &element_id, action)
                 .await
                 .map_err(map_error)?;
-            Ok(json!({
-                "ok": true,
-                "window_id": window_id,
-                "snapshot_id": snapshot_id,
-                "element_id": element_id,
-                "action": action_name,
-            }))
+            let mut out = json!({
+                "ok": true, "window_id": window_id,
+                "snapshot_id": snapshot_id, "element_id": element_id, "action": action_name,
+            });
+            if let Some(hit) = resolved_hit {
+                out["resolved"] = json!(hit);
+            }
+            Ok(out)
         }
         "pointer" => {
             let window_id = resolve_window_id(driver, target, args).await?;
-            let (kind, action) = parse_pointer_action(args)?;
+            let mut resolved_hit = None;
+            let effective_args = if pointer_needs_target_grounding(args)? {
+                let semantic = opt_str(args, "target").ok_or_else(|| {
+                    CoreError::Invalid("pointer requires coordinates or a `target`.".into())
+                })?;
+                let hit = resolver::resolve_target_in_window(driver, vision, window_id, semantic)
+                    .await?
+                    .ok_or_else(|| {
+                        CoreError::Computer(format!(
+                            "Could not find target `{semantic}` in window {window_id}."
+                        ))
+                    })?;
+                let mut patched = args.as_object().cloned().unwrap_or_default();
+                patched.insert("x".into(), json!(hit.center_x));
+                patched.insert("y".into(), json!(hit.center_y));
+                resolved_hit = Some(hit);
+                Value::Object(patched)
+            } else {
+                args.clone()
+            };
+            let (kind, action) = parse_pointer_action(&effective_args)?;
+            feedback::emit_pointer_feedback(
+                driver,
+                shell,
+                window_id,
+                &action,
+                resolved_hit.as_ref(),
+            )
+            .await;
             driver.pointer(window_id, action).await.map_err(map_error)?;
-            Ok(json!({
-                "ok": true,
-                "window_id": window_id,
-                "kind": kind,
-            }))
+            let mut out = json!({ "ok": true, "window_id": window_id, "kind": kind });
+            if let Some(hit) = resolved_hit {
+                out["resolved"] = json!(hit);
+            }
+            Ok(out)
         }
         "key" => {
             let window_id = resolve_window_id(driver, target, args).await?;

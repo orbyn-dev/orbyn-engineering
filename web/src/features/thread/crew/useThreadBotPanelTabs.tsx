@@ -10,6 +10,9 @@ import {
   BotFace,
   DEFAULT_BOT_FACE_STYLE,
   canonicalBotIdMatches,
+  normalizeBotSilhouette,
+  resolveBotColor,
+  resolveConfiguredBotAvatar,
   resolveConfiguredFaceStyle,
   resolveCrewSubagentBot,
   resolveEffectiveRoles,
@@ -24,7 +27,8 @@ import {
   type FocusedBotSession,
   type ProjectCrewProfile,
 } from "../../crew";
-import { botFaceRoleOf, botFaceStateOf } from "./botMapping";
+import { botFaceRoleOf, botFaceStateOf, isDelegatedBotLive } from "./botMapping";
+import { useBotStopDelivery } from "./continuity/useCrewStopQueue";
 import { BotSessionPanel } from "./BotSessionPanel";
 import { isBotActiveState } from "./botSessionTypes";
 
@@ -217,9 +221,10 @@ export function useThreadBotPanelTabs({
   bots: readonly DelegatedBotSummary[];
   onRefreshThread: (id: string) => Promise<void>;
   onRefreshBots?: () => void;
-  onStopBot?: (botId: string) => Promise<unknown> | void;
+  onStopBot?: (botId: string, afterConfirmation: () => void) => Promise<unknown> | void;
   goalActive?: boolean;
 }) {
+  const deliver = useBotStopDelivery();
   const panelOpen = useUi((state) => state.panelOpen);
   const panelTab = useUi((state) => state.panelTab);
   const openPanelTab = useUi((state) => state.openPanelTab);
@@ -330,18 +335,39 @@ export function useThreadBotPanelTabs({
       if (bot) {
         const role = botFaceRoleOf(bot.role, bot.bot_id);
         const state = botFaceStateOf(bot);
+        const avatar = resolveConfiguredBotAvatar(global, projectProfile, role, bot.bot_id, {
+          face_shape: bot.face_shape,
+          face_color: bot.face_color,
+          face_style: bot.face_style ?? undefined,
+          botName: bot.bot_name,
+        });
         return {
           label: bot.bot_name,
-          icon: <BotFace role={role} faceStyle={bot.face_style ?? DEFAULT_BOT_FACE_STYLE} phaseSeed={bot.bot_id} state={state} size={16} animated={animated} />,
+          icon: (
+            <BotFace
+              role={role}
+              faceStyle={avatar.faceStyle}
+              shape={avatar.silhouetteShape}
+              color={avatar.colorHex}
+              phaseSeed={bot.bot_id}
+              state={state}
+              size={16}
+              animated={animated}
+            />
+          ),
         };
       }
       if (focusedBot && (focusedBot.id === botId || focusedBot.workerThreadId === botId)) {
+        const focusedStyle = focusedBot.faceStyle ?? DEFAULT_BOT_FACE_STYLE;
+        const focusedColor = resolveBotColor(focusedBot.color, focusedBot.role);
         return {
           label: focusedBot.label ?? focusedBot.name ?? botId,
           icon: (
             <BotFace
               role={focusedBot.role}
-              faceStyle={focusedBot.faceStyle ?? DEFAULT_BOT_FACE_STYLE}
+              faceStyle={focusedStyle}
+              shape={focusedStyle === "mochi" ? normalizeBotSilhouette(focusedBot.shape, focusedBot.role) : undefined}
+              color={focusedColor.bg}
               phaseSeed={focusedBot.id}
               state={focusedBot.state ?? "idle"}
               size={16}
@@ -352,7 +378,7 @@ export function useThreadBotPanelTabs({
       }
       return null;
     },
-    [resolveBotForTab, focusedBot, animated],
+    [resolveBotForTab, focusedBot, animated, global, projectProfile],
   );
 
   const renderBotTab = useCallback(
@@ -380,24 +406,28 @@ export function useThreadBotPanelTabs({
           worktree={bot.worktree ?? thread.worktree?.branch ?? null}
           subagents={bot.subagents}
           helpers={bot.helpers}
-          onStop={(targetBotId) => {
-            const stop = onStopBot
-              ? Promise.resolve(onStopBot(targetBotId))
-              : stopThreadBot(thread.id, targetBotId);
-            void stop
-              .then(() => {
+          onStop={bots.includes(bot) && isDelegatedBotLive(bot) ? (targetBotId) => {
+            const failed = () => useUi.getState().pushToast("Couldn’t stop " + bot.bot_name + ". Try again.");
+            const refresh = async () => {
+              try {
                 onRefreshBots?.();
-                return onRefreshThread(thread.id);
-              })
-              .catch(() => useUi.getState().pushToast("Couldn’t stop " + bot.bot_name + ". Try again."));
-          }}
+                await onRefreshThread(thread.id);
+              } catch {
+                useUi.getState().pushToast("Couldn’t refresh this chat.");
+              }
+            };
+            const stop = onStopBot
+              ? onStopBot(targetBotId, refresh)
+              : deliver(thread.id, targetBotId, () => stopThreadBot(thread.id, targetBotId));
+            if (stop) void stop.then(refresh, failed);
+          } : undefined}
           onRefreshBots={onRefreshBots}
           onViewDiff={() => openPanelTab("diff")}
           goalActive={goalActive}
         />
       );
     },
-    [resolveBotForTab, thread, onStopBot, onRefreshBots, onRefreshThread, openPanelTab, goalActive],
+    [resolveBotForTab, thread, bots, deliver, onStopBot, onRefreshBots, onRefreshThread, openPanelTab, goalActive],
   );
 
   return {

@@ -22,7 +22,7 @@ const PERMISSIONS: Record<string, { title: string; missing?: string; open: Shell
 };
 
 /** What only the desktop app can do. Nothing shows on a plain server. */
-export function DesktopApp() {
+export function DesktopApp({ mode = "all" }: { mode?: "all" | "cli" } = {}) {
   const status = useAsync("shell-status", (signal, how) => api.shell(signal, how.force), { keep: true });
   const pushToast = useUi((state) => state.pushToast);
   // A shell-changed event reads past any read in flight: that answer may hold the older facts.
@@ -30,12 +30,15 @@ export function DesktopApp() {
   useEffect(() => onShellChange(reload), [reload]);
   if (!status.data?.attached) return null;
   const { cli, permissions } = status.data.facts;
+  const showCli = Boolean(cli);
+  const knownPermissions = mode === "cli" ? [] : permissions.filter((permission) => Boolean(PERMISSIONS[permission.id]));
+  if (!showCli && knownPermissions.length === 0) return null;
   const act = (action: ShellAction) => {
     api.shellAction(action).catch((failure: unknown) => pushToast(toFailure(failure).message));
   };
   return (
-    <SettingGroup>
-      {cli ? (
+    <SettingGroup title={mode === "cli" ? "Command line tool" : "Desktop"}>
+      {showCli && cli ? (
         <SettingRow
           title={settingsLabel("general-command-line-tool")}
           description={cli.installed ? `Installed at ${cli.path}.` : `Not installed. Installs orbyn into ${cli.path}.`}
@@ -50,9 +53,8 @@ export function DesktopApp() {
           </Button>
         </SettingRow>
       ) : null}
-      {permissions.map((permission) => {
-        const known = PERMISSIONS[permission.id];
-        if (!known) return null;
+      {knownPermissions.map((permission) => {
+        const known = PERMISSIONS[permission.id]!;
         return (
           <SettingRow key={permission.id} title={known.title} description={permission.granted ? "Granted by macOS" : known.missing}>
             {permission.granted ? (

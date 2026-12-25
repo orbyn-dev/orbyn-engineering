@@ -6,6 +6,14 @@ import type { SessionCheckpoint } from "./SessionCheckpoint";
  */
 export type SessionAttempt = { task_id: string, bot_id: string, bot_name: string, state: string, 
 /**
+ * 1-based attempt number for this step when known.
+ */
+attempt_number?: number, 
+/**
+ * RFC 3339 time the attempt was queued, when recorded.
+ */
+queued_at?: string, 
+/**
  * The worker that executed it, when a run is linked to the task.
  */
 worker_thread_id?: string | null, started_at?: string | null, ended_at?: string | null, evidence?: string | null, superseded: boolean, writer_head?: string | null, 

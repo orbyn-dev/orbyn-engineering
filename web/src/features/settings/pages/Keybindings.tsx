@@ -2,15 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { readKeybindings, resetKeybinding, saveKeybinding } from "../api";
 import { inDesktopApp } from "../api";
 import type { KeybindingViewRule } from "../../../generated/KeybindingViewRule";
+import type { KeybindingsView } from "../../../generated/KeybindingsView";
 import { commandLabel, whenClause, whenPhrase } from "./commandLabels";
 import { formatShortcut, runHandlers, shortcutForEvent } from "../../../product/shell/shortcuts";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { AlertCircle, MoreHorizontal, Pencil, Search } from "lucide-react";
 import { IconButton } from "../../../ui/controls";
-import { StatusPill } from "../../../ui/native";
+import { ConfirmDialog } from "../../../ui/Dialog";
+import { NativeButton, StatusPill } from "../../../ui/native";
 import { Menu } from "../../../ui/Menu";
 import { useUi } from "../../../product/state/ui";
 import { ErrorState, Loading } from "../../../product/ui/states";
+import { QuickLauncherSettingsSection } from "../../launcher";
 import "./keybindings.css";
 
 const CAP_GLYPHS: Record<string, string> = { Enter: "↵", Backspace: "⌫" };
@@ -65,11 +68,19 @@ export function KeybindingsSection() {
   useEffect(() => { if (editing) captureRef.current?.focus(); }, [editing]);
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; rule: KeybindingViewRule } | null>(null);
+  const [resettingAll, setResettingAll] = useState(false);
   const pushToast = useUi((state) => state.pushToast);
   // The service stops listing a removed built-in key, so the page keeps the rows it unbound itself, where they were, until the page is left.
   const [unbound, setUnbound] = useState<{ rule: KeybindingViewRule; at: number }[]>([]);
+  const customRules = view.status === "ready" ? view.data.rules.filter((rule) => !rule.remove && isCustom(rule)) : [];
+  const unboundRestorable = view.status === "ready"
+    ? unbound.filter((entry) => !view.data.rules.some((rule) => sameRow(rule, entry.rule)) && ((entry.rule.default_keys?.length ?? 0) > 0 || !isCustom(entry.rule)))
+    : [];
+  const customCount = customRules.length + unboundRestorable.length;
   const menuIsUnbound = menu ? unbound.some((one) => sameRow(one.rule, menu.rule)) : false;
-  const menuReset = menuIsUnbound ? menu?.rule.key : menu && isCustom(menu.rule) ? menu.rule.default_keys?.[0] || undefined : undefined;
+  const menuHasDefault = menu ? ((menu.rule.default_keys?.length ?? 0) > 0 || !isCustom(menu.rule)) : false;
+  const menuDefaultKey = menu ? (menu.rule.default_keys?.[0] || (!isCustom(menu.rule) ? menu.rule.key : undefined)) : undefined;
+  const menuReset = menuIsUnbound ? menuDefaultKey : menu && isCustom(menu.rule) ? menu.rule.default_keys?.[0] || undefined : undefined;
 
   const resetToDefault = (rule: KeybindingViewRule) => {
     const previous = rule.key;
@@ -94,19 +105,24 @@ export function KeybindingsSection() {
     );
   };
 
-  /** Unbinds a built-in key. The service stops listing a removed default, so the Undo on the toast is the way back; no confirm. */
-  const removeShortcut = (rule: KeybindingViewRule) => {
+  /** Unbinds a shortcut (built-in or custom). The service stops listing a removed rule, so the Undo on the toast is the way back; no confirm. */
+  const removeShortcut = async (rule: KeybindingViewRule) => {
     const label = commandLabel(rule.command);
     const at = view.data?.rules.findIndex((one) => sameRow(one, rule)) ?? -1;
-    saveKeybinding({ key: rule.key, command: rule.command, when: rule.when, remove: true }).then(
-      (next) => {
-        view.setData(next);
-        runHandlers("keybindings.reload");
-        setUnbound((now) => [...now.filter((one) => !sameRow(one.rule, rule)), { rule, at: Math.max(at, 0) }]);
-        pushToast(`Removed the shortcut for ${label}`, undefined, { label: "Undo", run: () => putBack(rule) });
-      },
-      (failure: unknown) => setError(toFailure(failure).message),
-    );
+    // When removing a custom override of a built-in shortcut, suppress every built-in default key so none reappear.
+    const keys = isCustom(rule) && rule.default_keys?.length ? rule.default_keys : [rule.key];
+    try {
+      let next: KeybindingsView | null = null;
+      for (const key of keys) {
+        next = await saveKeybinding({ key, command: rule.command, when: rule.when, remove: true });
+      }
+      if (next) view.setData(next);
+      runHandlers("keybindings.reload");
+      setUnbound((now) => [...now.filter((one) => !sameRow(one.rule, rule)), { rule, at: Math.max(at, 0) }]);
+      pushToast(`Removed the shortcut for ${label}`, undefined, { label: "Undo", run: () => putBack(rule) });
+    } catch (failure: unknown) {
+      setError(toFailure(failure).message);
+    }
   };
 
   /** Saves a built-in key back; the service's own reset keeps a removed default removed, so this is the way back. */
@@ -134,17 +150,48 @@ export function KeybindingsSection() {
       (next) => {
         view.setData(next);
         runHandlers("keybindings.reload");
+        setUnbound((now) => now.filter((one) => !sameRow(one.rule, { command, when })));
       },
       (failure: unknown) => setError(toFailure(failure).message),
     );
   };
 
+  const resetAllCustom = async () => {
+    let latest: KeybindingsView | null = null;
+    try {
+      for (const rule of customRules) {
+        latest = await resetKeybinding({ command: rule.command, when: rule.when });
+      }
+      for (const entry of unboundRestorable) {
+        const key = entry.rule.default_keys?.[0] || entry.rule.key;
+        latest = await saveKeybinding({ key, command: entry.rule.command, when: entry.rule.when, remove: false });
+      }
+      if (latest) view.setData(latest);
+      setUnbound((now) => now.filter((entry) => !unboundRestorable.some((restored) => sameRow(restored.rule, entry.rule))));
+      runHandlers("keybindings.reload");
+      setError(null);
+      pushToast("Reset all shortcuts to defaults");
+    } catch (failure: unknown) {
+      if (latest) {
+        view.setData(latest);
+        runHandlers("keybindings.reload");
+      }
+      throw failure;
+    }
+  };
+
   return (
     <>
-      <label className="set-find">
-        <Search size={13} aria-hidden />
-        <input aria-label="Filter keybindings" placeholder="Find a shortcut" value={filter} onChange={(event) => setFilter(event.target.value)} />
-      </label>
+      <QuickLauncherSettingsSection />
+      <div className="kb-toolbar">
+        <label className="set-find">
+          <Search size={13} aria-hidden />
+          <input aria-label="Filter keybindings" placeholder="Find a shortcut" value={filter} onChange={(event) => setFilter(event.target.value)} />
+        </label>
+        {customCount > 0 ? (
+          <NativeButton size="sm" onClick={() => setResettingAll(true)}>Reset all</NativeButton>
+        ) : null}
+      </div>
       <p className="setting-line-desc">
         {inDesktopApp()
           ? `${formatShortcut("mod+w")} is reserved: it never closes the window.`
@@ -187,6 +234,7 @@ export function KeybindingsSection() {
                 .filter((rule) => !rule.remove && `${commandLabel(rule.command)} ${rule.command} ${whenPhrase(rule.when)} ${rule.key}`.toLowerCase().includes(filter.toLowerCase()))
                 .map((rule) => {
                   const off = unbound.some((one) => sameRow(one.rule, rule)) && !view.data.rules.some((one) => sameRow(one, rule));
+                  const defaultKey = rule.default_keys?.[0] || (!isCustom(rule) ? rule.key : undefined);
                   const id = `${rule.command}:${rule.key}:${rule.when ?? ""}`;
                   const clash = off ? undefined : view.data.conflicts.find((conflict) => sameKey(conflict.key, rule.key) && ((conflict.when ?? "") === (rule.when ?? "") || !rule.when?.trim()) && conflict.commands.includes(rule.command));
                   return (
@@ -196,7 +244,7 @@ export function KeybindingsSection() {
                       <span role="cell">
                         {editing === id ? <button type="button" className="btn btn-small" ref={captureRef}
                           onKeyDown={(event) => capture(event, rule.command, rule.when)} onBlur={() => setEditing(null)}>Press keys…</button>
-                          : off ? <span className="kb-shortcut"><span className="t3">Not set</span><small className="t3">Default: {formatShortcut(rule.key)}</small></span>
+                          : off ? <span className="kb-shortcut"><span className="t3">Not set</span>{defaultKey ? <small className="t3">Default: {formatShortcut(defaultKey)}</small> : null}</span>
                           : <span className="kb-shortcut">
                               <span className="keycaps" aria-label={formatShortcut(rule.key)}>{keyCaps(rule.key).map((cap, at) => <span key={at} className={clash ? "kc warn" : "kc"} aria-hidden>{cap}</span>)}</span>
                               {isCustom(rule) ? <StatusPill tone="idle" label="Custom" /> : null}
@@ -229,23 +277,37 @@ export function KeybindingsSection() {
               items={[{
                 label: "Copy id",
                 onSelect: () => void navigator.clipboard?.writeText(menu.rule.command).then(() => pushToast(`Copied ${menu.rule.command}`)),
-              }, ...(isCustom(menu.rule) || menuIsUnbound ? [] : [{
+              }, ...(menuIsUnbound ? [] : [{
                 label: "Remove shortcut",
-                onSelect: () => removeShortcut(menu.rule),
+                onSelect: () => void removeShortcut(menu.rule),
               }]), {
                 label: "Reset to default",
                 disabled: menuReset === undefined,
-                title: menuReset === undefined ? "Already the default" : undefined,
+                title: menuReset === undefined ? (menuHasDefault ? "Already the default" : "No built-in default") : undefined,
                 shortcut: menuReset === undefined ? undefined : formatShortcut(menuReset),
                 onSelect: () => {
                   if (menuReset === undefined) return;
-                  if (menuIsUnbound) putBack(menu.rule);
+                  if (menuIsUnbound) putBack({ ...menu.rule, key: menuReset });
                   else resetToDefault(menu.rule);
                 },
               }]}
             />
           ) : null}
           <div className="set-stored"><span className="t3">Stored in</span><span className="set-path mono" title={view.data.path}>{view.data.path}</span></div>
+          {resettingAll ? (
+            <ConfirmDialog
+              title="Reset all custom shortcuts?"
+              confirmLabel="Reset all"
+              cancelFocus
+              onConfirm={resetAllCustom}
+              onClose={() => setResettingAll(false)}
+            >
+              <p>
+                Reset your custom shortcuts to their defaults? This restores{" "}
+                {customCount === 1 ? "1 changed shortcut" : `${customCount} changed shortcuts`} (and any removed in this session); edit keybindings.json for shortcuts removed earlier.
+              </p>
+            </ConfirmDialog>
+          ) : null}
         </>
       )}
     </>

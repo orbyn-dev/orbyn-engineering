@@ -1,11 +1,10 @@
 import "./ThreadBanners.css";
-import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { useNow } from "../../../lib/useNow";
 import { CircleAlert, Clock, Gauge, Loader2, Minimize2, RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EngineStatus, Thread, UpdateThread } from "../../../api/types";
-import { waitLeft } from "../../../lib/format";
+import { usageLimitCopy, waitLeft } from "../../../lib/format";
 import { topics } from "../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
@@ -64,6 +63,7 @@ const KNOWN_ENGINE_NAMES: Record<string, string> = {
   pi: "Pi",
   muse: "Muse",
   kiro: "Kiro",
+  "orbyn-harness": "Orbyn Harness",
 };
 
 export function displayEngineName(engineId: string | null | undefined, engines?: readonly EngineStatus[] | null): string | null {
@@ -232,8 +232,7 @@ export function ContextFullBanner({ thread }: { thread: Thread }) {
   }, [nearlyFull, inProgress, thread.active_run]);
 
   if (dismissed) return null;
-  if (!inProgress && !error && (!nearlyFull || thread.active_run !== null)) return null;
-  if (thread.active_run !== null && !inProgress) return null;
+  if (!inProgress && (thread.active_run !== null || (!error && !nearlyFull))) return null;
   if (!commands.data?.some((command) => command.name === "compact")) return null;
 
   const compact = () => {
@@ -320,8 +319,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   const engines = useWorkspace((state) => state.engines.data);
   const crew = useComposerCrew(thread, thread.lifecycle?.relation === "side", thread.active_run != null, (m) => { if (m) pushToast(m); });
   const canShow = !thread.active_run && thread.last_run_state === "failed" && !thread.lifecycle?.limit && Boolean(items);
-  const rawFailure = canShow ? items?.findLast((item): item is NoticeItem => item.kind === "notice" && item.tone === "error") : undefined;
-  const failure = rawFailure?.kind === "notice" ? rawFailure : undefined;
+  const failure = canShow ? items?.findLast((item): item is NoticeItem => item.kind === "notice" && item.tone === "error") : undefined;
   const failedEngineId = failure ? failedEngineOf(failure, thread.engine) : null;
   const failedEngine = failedEngineId ? engines?.find((entry) => entry.id === failedEngineId) : undefined;
   const sessionBusy = Boolean(failure) && !isHistoricalRecord(thread) && (failedEngineId === "codex" || failedEngine?.instance_of === "codex")
@@ -379,17 +377,19 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       void startDirect().finally(() => { pending.current = false; setRetrying(false); });
       return;
     }
-    void crew.routeChannelPost(text.trim(), false).then((outcome) => (outcome === "blocked" ? undefined : startDirect()))
+    void crew.routeChannelPost(text.trim()).then((outcome) => (outcome === "blocked" ? undefined : startDirect()))
       .finally(() => { pending.current = false; setRetrying(false); });
   };
-  const showProviderSettings = copy.bundledSignIn || (failure.signIn && !failure.signIn.command);
+  const harnessEngine = engines?.find((entry) => entry.id === "orbyn-harness");
+  const disabledHarness = thread.engine === "orbyn-harness" && engines !== null && (!harnessEngine || !harnessEngine.installed);
+  const showProviderSettings = copy.bundledSignIn || (failure.signIn && !failure.signIn.command) || disabledHarness;
   return (
     <div className="thread-error" role="alert">
       <CircleAlert size={14} aria-hidden />
       <span>{copy.text}</span>
-      {showProviderSettings ? <Button small tone="primary" onClick={() => navigate({ name: "settings", section: "providers" })}>Open provider settings</Button> : null}
-      {!isHistoricalRecord(thread) && prompt && resend ? <ResendButton threadId={thread.id} seq={failure.seq} label="Resend" /> : null}
-      {!isHistoricalRecord(thread) && prompt && !resend && !refusal ? (
+      {showProviderSettings ? <Button small tone="primary" onClick={() => navigate({ name: "settings", section: disabledHarness ? "harness" : "providers" })}>Open provider settings</Button> : null}
+      {!isHistoricalRecord(thread) && !disabledHarness && prompt && resend ? <ResendButton threadId={thread.id} seq={failure.seq} label="Resend" /> : null}
+      {!isHistoricalRecord(thread) && !disabledHarness && prompt && !resend && !refusal ? (
         <Button small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>Retry</Button>
       ) : null}
       <IconButton label="Dismiss error" onClick={() => { if (scopedFailureKey) dismissed.add(scopedFailureKey); notifyBannerListeners(); redraw((c) => c + 1); }}>
@@ -475,7 +475,7 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
       return;
     }
     void crew
-      .routeChannelPost(text.trim(), false)
+      .routeChannelPost(text.trim())
       .then((outcome) => {
         if (outcome === "blocked") return;
         return startDirect();

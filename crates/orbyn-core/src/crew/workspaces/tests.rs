@@ -371,7 +371,6 @@ fn channel_browser_requires_live_host_binding_and_fences_takeover_and_revocation
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     let permit = || core.crew_workspace_permit(&project, "child", "turn", "orbyn_preview_open");
@@ -475,4 +474,63 @@ fn channel_browser_requires_live_host_binding_and_fences_takeover_and_revocation
             .status,
         RoleWorkspaceStatus::TornDown
     );
+}
+
+#[test]
+fn role_grants_persist_active_and_keep_expired_and_revoked_denied_across_restart() {
+    let (core, dir, project_id) = test_core();
+    let grant = |role, app: &str, scope, ttl_secs| {
+        core.grant_role_app_access(
+            &project_id,
+            CreateRoleGrantRequest {
+                role,
+                app_id: app.into(),
+                scope,
+                ttl_secs,
+            },
+            "person",
+            Some("2026-12-14T04:00:00Z"),
+        )
+        .unwrap()
+    };
+
+    let _active = grant(
+        WorkspaceRole::Delivery,
+        "vercel-preview",
+        RoleGrantScope::DeployPreview,
+        600,
+    );
+    let _expiring = grant(WorkspaceRole::Frontend, "figma", RoleGrantScope::Read, 60);
+    let revoked = grant(WorkspaceRole::Backend, "github", RoleGrantScope::Write, 600);
+    core.revoke_role_grant(&project_id, &revoked.id).unwrap();
+    drop(core);
+
+    let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+    cfg.crew_preview = true;
+    cfg.crew_confine_workers = false;
+    let reopened = Core::open(cfg).unwrap();
+    let allowed = |role, app, scope, at| {
+        reopened
+            .check_role_app_access(&project_id, role, app, scope, Some(at))
+            .unwrap()
+    };
+
+    assert!(allowed(
+        WorkspaceRole::Delivery,
+        "vercel-preview",
+        RoleGrantScope::DeployPreview,
+        "2026-12-14T04:05:00Z"
+    ));
+    assert!(!allowed(
+        WorkspaceRole::Frontend,
+        "figma",
+        RoleGrantScope::Read,
+        "2026-12-14T04:05:00Z"
+    ));
+    assert!(!allowed(
+        WorkspaceRole::Backend,
+        "github",
+        RoleGrantScope::Write,
+        "2026-12-14T04:00:10Z"
+    ));
 }

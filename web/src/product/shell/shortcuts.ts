@@ -1,8 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { KeybindingRule } from "../../api/types";
 import { inDesktopApp } from "../../api/shell";
 import { clientPlatform, isMacClient, isMacPlatform } from "../../lib/platform";
-import { actionIdFromCommand } from "../composer/actionCommand";
+
+export const actionCommand = (id: string) => `script.${id}.run`;
+export const actionIdFromCommand = (command: string): string | null => /^script\.([A-Za-z0-9_-]{1,128})\.run$/.exec(command)?.[1] ?? null;
 
 /** Handlers live with what they act on, and register while mounted. */
 type CommandHandler = { run(argument?: string): boolean | void; available(argument?: string): boolean };
@@ -55,7 +57,6 @@ export function useCommand(command: string, handler: (argument?: string) => bool
   }, [command]);
 }
 
-const mac = () => isMacClient();
 const SHIFTED_CODE = /^(Digit|Bracket)/;
 
 type ShortcutEvent = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
@@ -74,10 +75,11 @@ const eventKey = (event: ShortcutEvent): string => {
 
 export function shortcutForEvent(event: ShortcutEvent): string | null {
   if (["Meta", "Control", "Alt", "Shift"].includes(event.key)) return null;
+  const onMac = isMacClient();
   return [
-    (mac() ? event.metaKey : event.ctrlKey) ? "mod" : null,
-    mac() && event.ctrlKey ? "ctrl" : null,
-    !mac() && event.metaKey ? "meta" : null,
+    (onMac ? event.metaKey : event.ctrlKey) ? "mod" : null,
+    onMac && event.ctrlKey ? "ctrl" : null,
+    !onMac && event.metaKey ? "meta" : null,
     event.altKey ? "alt" : null, event.shiftKey ? "shift" : null,
     eventKey(event),
   ].filter(Boolean).join("+");
@@ -87,8 +89,9 @@ export function matchesKey(rule: string, event: KeyboardEvent): boolean {
   const parts = rule.toLowerCase().split(/\+(?=.)/);
   const key = parts.pop();
   const has = (name: string) => parts.includes(name);
-  const wantsMeta = (has("mod") && mac()) || has("meta") || has("cmd");
-  const wantsCtrl = (has("mod") && !mac()) || has("ctrl");
+  const onMac = isMacClient();
+  const wantsMeta = (has("mod") && onMac) || has("meta") || has("cmd");
+  const wantsCtrl = (has("mod") && !onMac) || has("ctrl");
   return (
     event.metaKey === wantsMeta &&
     event.ctrlKey === wantsCtrl &&
@@ -164,14 +167,16 @@ export function whenHolds(when: string | null, context: WhenContext): boolean {
   );
 }
 
-const KEY_LABELS: Record<string, string> = {
+export const KEY_LABELS: Record<string, string> = {
   space: "Space",
   esc: "Esc",
   escape: "Esc",
   enter: "Enter",
+  return: "Enter",
   tab: "Tab",
   backspace: "Backspace",
   delete: "Delete",
+  insert: "Insert",
   home: "Home",
   end: "End",
   pageup: "PageUp",
@@ -205,13 +210,27 @@ export function formatShortcut(rule: string, platform = clientPlatform()): strin
   return onMac ? `${modifiers.join("")}${label}` : [...modifiers, label].join("+");
 }
 
+/** Resolves the last active chord for `command` from an ordered rule list, honoring `remove: true` in order. */
+export function resolveActiveCommandChord(rules: readonly KeybindingRule[], command: string): string | null {
+  const active: string[] = [];
+  for (const rule of rules) {
+    if (rule.command !== command) continue;
+    const key = rule.key.trim();
+    if (!key) continue;
+    if (rule.remove) {
+      const norm = key.toLowerCase();
+      for (let i = active.length - 1; i >= 0; i -= 1) if (active[i]!.toLowerCase() === norm) active.splice(i, 1);
+    } else {
+      active.push(key);
+    }
+  }
+  return active.at(-1) ?? null;
+}
+
 /** The active key for a command, from the service's rules or the fallback. */
-export function commandShortcut(rules: KeybindingRule[] | null | undefined, command: string): string | null {
-  const known = rules?.filter((rule) => rule.command === command) ?? [];
-  const chosen = known.length > 0
-    ? known.find((rule) => !rule.remove)
-    : FALLBACK_RULES.find((rule) => rule.command === command && !rule.remove);
-  return chosen?.key ?? null;
+export function commandShortcut(rules: readonly KeybindingRule[] | null | undefined, command: string): string | null {
+  const hasCommand = rules?.some((rule) => rule.command === command) ?? false;
+  return resolveActiveCommandChord(hasCommand ? rules! : FALLBACK_RULES, command);
 }
 
 /**
@@ -226,6 +245,12 @@ export function closeTabShortcut(rules: KeybindingRule[] | null | undefined, des
   return formatShortcut((desktop ? null : browserAlternate(key)) ?? key);
 }
 
+let activeRules: KeybindingRule[] | null = null;
+const ruleListeners = new Set<() => void>();
+export const getActiveKeybindingRules = (): KeybindingRule[] | null => activeRules;
+export const setActiveKeybindingRules = (rules: KeybindingRule[] | null): void => { if (activeRules !== rules) { activeRules = rules; ruleListeners.forEach((fn) => fn()); } };
+export const useShortcuts = (): KeybindingRule[] | null => useSyncExternalStore((fn) => (ruleListeners.add(fn), () => { ruleListeners.delete(fn); }), getActiveKeybindingRules, () => null);
+
 /** What applies before the service's list arrives, or if it can't be read. */
 export const FALLBACK_RULES: KeybindingRule[] = (
   [
@@ -236,7 +261,9 @@ export const FALLBACK_RULES: KeybindingRule[] = (
     // Maximise is the shift variant of the panel toggle, as appearance.cycle is of theme.select.
     ["mod+alt+shift+b", "rightPanel.maximize", "rightPanelOpen && !terminalFocus"],
     ["mod+shift+b", "threadPanel.toggle", "!terminalFocus"],
-    ["mod+d", "diff.toggle", "!terminalFocus"],
+    ["mod+shift+d", "diff.toggle", "!terminalFocus && !dialogOpen"],
+    ["mod+d", "composer.dictate", "!terminalFocus"],
+    ["mod+n", "chat.new", "!terminalFocus"],
     ["mod+k", "commandPalette.toggle", "!terminalFocus"],
     ["mod+p", "filePicker.toggle", "!terminalFocus"],
     ["mod+o", "editor.openFavorite", null],
@@ -249,5 +276,6 @@ export const FALLBACK_RULES: KeybindingRule[] = (
     ["mod+shift+p", "thread.pin", "!terminalFocus"],
     ["mod+alt+e", "ide.toggleMode", null],
     ["mod+alt+f", "focus.toggle", "!previewFocus"],
+    ["mod+alt+p", "privacy.toggle", null],
   ] as const
 ).map(([key, command, when]) => ({ key, command, when, remove: false }));

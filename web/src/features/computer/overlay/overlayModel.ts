@@ -20,8 +20,10 @@ export type OverlayMode = "guide_only" | "controlled";
 
 export type DesktopOverlayCommand =
   | { kind: "mark"; rect: OverlayRect; label?: string | null; mode?: OverlayMode | null }
+  | { kind: "circle"; x: number; y: number; radius: number; label?: string | null; mode?: OverlayMode | null }
   | { kind: "arrow"; from: OverlayPoint; to: OverlayPoint; label?: string | null; mode?: OverlayMode | null }
   | { kind: "landmarks"; items: readonly OverlayLandmarkItem[]; mode?: OverlayMode | null }
+  | { kind: "answer_card"; x: number; y: number; title?: string | null; body: string; mode?: OverlayMode | null }
   | { kind: "pre_click_ripple"; x: number; y: number; mode?: OverlayMode | null }
   | { kind: "clear"; mode?: OverlayMode | null };
 
@@ -55,10 +57,28 @@ export interface OverlayRipple {
   createdAt: number;
 }
 
+export interface OverlayCircle {
+  id: number;
+  x: number;
+  y: number;
+  radius: number;
+  label: string | null;
+}
+
+export interface OverlayAnswerCard {
+  id: number;
+  x: number;
+  y: number;
+  title: string | null;
+  body: string;
+}
+
 export interface OverlayState {
   marks: readonly OverlayMark[];
+  circles: readonly OverlayCircle[];
   arrows: readonly OverlayArrow[];
   landmarks: readonly OverlayLandmarkItem[];
+  answerCards: readonly OverlayAnswerCard[];
   ripples: readonly OverlayRipple[];
   mode: OverlayMode | null;
   nextId: number;
@@ -90,8 +110,10 @@ const BADGE_SIZE = 20;
 export function createEmptyOverlayState(mode: OverlayMode | null = null): OverlayState {
   return {
     marks: [],
+    circles: [],
     arrows: [],
     landmarks: [],
+    answerCards: [],
     ripples: [],
     mode,
     nextId: 1,
@@ -141,6 +163,21 @@ export function applyOverlayCommand(
         nextId: state.nextId + 1,
       };
     }
+    case "circle": {
+      const circle: OverlayCircle = {
+        id: state.nextId,
+        x: cmd.x,
+        y: cmd.y,
+        radius: Math.max(4, Math.abs(cmd.radius)),
+        label: normalizeLabel(cmd.label),
+      };
+      return {
+        ...state,
+        mode,
+        circles: [...state.circles, circle],
+        nextId: state.nextId + 1,
+      };
+    }
     case "arrow": {
       const arrow: OverlayArrow = {
         id: state.nextId,
@@ -167,6 +204,23 @@ export function applyOverlayCommand(
         landmarks: items,
       };
     }
+    case "answer_card": {
+      const body = cmd.body.trim();
+      if (!body) return { ...state, mode };
+      const card: OverlayAnswerCard = {
+        id: state.nextId,
+        x: cmd.x,
+        y: cmd.y,
+        title: normalizeLabel(cmd.title),
+        body,
+      };
+      return {
+        ...state,
+        mode,
+        answerCards: [...state.answerCards, card],
+        nextId: state.nextId + 1,
+      };
+    }
     case "pre_click_ripple": {
       const ripple: OverlayRipple = {
         id: state.nextId,
@@ -186,8 +240,10 @@ export function applyOverlayCommand(
         ...state,
         mode,
         marks: [],
+        circles: [],
         arrows: [],
         landmarks: [],
+        answerCards: [],
         ripples: [],
       };
     }
@@ -220,8 +276,10 @@ export function pruneExpiredRipples(
 export function hasActiveAnnotations(state: OverlayState): boolean {
   return (
     state.marks.length > 0 ||
+    state.circles.length > 0 ||
     state.arrows.length > 0 ||
     state.landmarks.length > 0 ||
+    state.answerCards.length > 0 ||
     state.ripples.length > 0
   );
 }
@@ -260,8 +318,7 @@ function parseOptionalMode(raw: unknown): OverlayMode | null | undefined {
   return undefined;
 }
 
-function parseOptionalLabel(raw: unknown): string | null | undefined {
-  if (raw === undefined || raw === null) return null;
+function parseOptionalLabel(raw: unknown): string | null {
   return typeof raw === "string" ? raw : null;
 }
 
@@ -281,6 +338,12 @@ export function parseOverlayCommand(raw: unknown): DesktopOverlayCommand | null 
       if (!rect) return null;
       return { kind: "mark", rect, label: parseOptionalLabel(raw.label), mode };
     }
+    case "circle": {
+      if (!isFiniteNumber(raw.x) || !isFiniteNumber(raw.y) || !isFiniteNumber(raw.radius) || raw.radius <= 0) {
+        return null;
+      }
+      return { kind: "circle", x: raw.x, y: raw.y, radius: raw.radius, label: parseOptionalLabel(raw.label), mode };
+    }
     case "arrow": {
       const from = parsePoint(raw.from);
       const to = parsePoint(raw.to);
@@ -297,6 +360,19 @@ export function parseOverlayCommand(raw: unknown): DesktopOverlayCommand | null 
         items.push({ id: entry.id, rect, label: parseOptionalLabel(entry.label) });
       }
       return { kind: "landmarks", items, mode };
+    }
+    case "answer_card": {
+      if (!isFiniteNumber(raw.x) || !isFiniteNumber(raw.y) || typeof raw.body !== "string" || !raw.body.trim()) {
+        return null;
+      }
+      return {
+        kind: "answer_card",
+        x: raw.x,
+        y: raw.y,
+        title: parseOptionalLabel(raw.title),
+        body: raw.body,
+        mode,
+      };
     }
     case "pre_click_ripple": {
       if (!isFiniteNumber(raw.x) || !isFiniteNumber(raw.y)) return null;
@@ -418,5 +494,14 @@ export function computeLandmarkBadgePos(rect: OverlayRect, viewport: ViewportSiz
   return {
     x: clamp(idealX, EDGE_MARGIN, Math.max(EDGE_MARGIN, viewport.width - BADGE_SIZE - EDGE_MARGIN)),
     y: clamp(idealY, EDGE_MARGIN, Math.max(EDGE_MARGIN, viewport.height - BADGE_SIZE - EDGE_MARGIN)),
+  };
+}
+
+export function computeAnswerCardPos(point: OverlayPoint, viewport: ViewportSize): OverlayPoint {
+  const cardWidth = 320;
+  const cardHeight = 120;
+  return {
+    x: clamp(point.x, EDGE_MARGIN, Math.max(EDGE_MARGIN, viewport.width - cardWidth - EDGE_MARGIN)),
+    y: clamp(point.y, EDGE_MARGIN, Math.max(EDGE_MARGIN, viewport.height - cardHeight - EDGE_MARGIN)),
   };
 }

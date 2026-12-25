@@ -7,13 +7,37 @@ use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::{Value, json};
 
 use crate::error::{CoreError, Result};
+use crate::threads::search::{can_use_trigram, fts_trigram_phrase};
 use crate::util::{new_id, now, parse_time, unix_now};
 use crate::{AuditRecord, Store, insert_audit};
 
 /// Seconds a forgotten memory stays restorable via Undo.
 pub const MEMORY_UNDO_SECS: i64 = 10;
+/// Reserved `saved_by` marker for reviewable project rule proposals stored in `memories`.
+pub const RULE_PROPOSAL_SAVED_BY: &str = "crew-rule-proposal";
 
-const COLUMNS: &str = "id, title, lesson, why, scope, project_id, saved_by, status, created_at, updated_at, checked_at";
+pub(super) const COLUMNS: &str = "id, title, lesson, why, scope, project_id, saved_by, status, created_at, updated_at, checked_at";
+const LIST_MEMORIES_FTS_SQL: &str = "SELECT m.id, m.title, m.lesson, m.why, m.scope, m.project_id, m.saved_by, m.status, m.created_at, m.updated_at, m.checked_at
+    FROM memories_fts
+    JOIN memories m ON m.rowid = memories_fts.rowid
+    WHERE memories_fts MATCH ?4
+      AND m.deleted_at IS NULL
+      AND LOWER(m.saved_by) != LOWER(?5)
+      AND (?1 IS NULL OR m.scope = ?1)
+      AND (?2 IS NULL OR m.project_id = ?2)
+      AND (?3 IS NULL OR LOWER(m.saved_by) = LOWER(?3))
+    ORDER BY m.updated_at DESC, m.created_at DESC, m.id DESC";
+const LIST_MEMORIES_LIKE_SQL: &str = "SELECT id, title, lesson, why, scope, project_id, saved_by, status, created_at, updated_at, checked_at
+    FROM memories
+    WHERE deleted_at IS NULL
+      AND LOWER(saved_by) != LOWER(?5)
+      AND (?1 IS NULL OR scope = ?1)
+      AND (?2 IS NULL OR project_id = ?2)
+      AND (?3 IS NULL OR LOWER(saved_by) = LOWER(?3))
+      AND (?4 IS NULL OR LOWER(title) LIKE ?4 ESCAPE '\\'
+           OR LOWER(lesson) LIKE ?4 ESCAPE '\\'
+           OR LOWER(why) LIKE ?4 ESCAPE '\\')
+    ORDER BY updated_at DESC, created_at DESC, id DESC";
 
 /// Query filters for `Store::list_memories`.
 #[derive(Clone, Debug, Default)]
@@ -36,14 +60,14 @@ pub struct NewMemory {
     pub status: MemoryStatus,
 }
 
-fn scope_str(scope: MemoryScope) -> &'static str {
+pub(super) fn scope_str(scope: MemoryScope) -> &'static str {
     match scope {
         MemoryScope::Project => "project",
         MemoryScope::Personal => "personal",
     }
 }
 
-fn status_str(status: MemoryStatus) -> &'static str {
+pub(super) fn status_str(status: MemoryStatus) -> &'static str {
     match status {
         MemoryStatus::Pending => "pending",
         MemoryStatus::Approved => "approved",
@@ -76,7 +100,7 @@ fn parse_status(value: &str) -> rusqlite::Result<MemoryStatus> {
     }
 }
 
-fn memory_row(row: &Row<'_>) -> rusqlite::Result<MemoryEntry> {
+pub(super) fn memory_row(row: &Row<'_>) -> rusqlite::Result<MemoryEntry> {
     let scope_raw: String = row.get("scope")?;
     let status_raw: String = row.get("status")?;
     Ok(MemoryEntry {
@@ -94,7 +118,7 @@ fn memory_row(row: &Row<'_>) -> rusqlite::Result<MemoryEntry> {
     })
 }
 
-fn audit(tx: &Transaction<'_>, action: &str, target: &str, detail: Value) -> Result<()> {
+pub(super) fn audit(tx: &Transaction<'_>, action: &str, target: &str, detail: Value) -> Result<()> {
     insert_audit(
         tx,
         &AuditRecord {
@@ -129,7 +153,7 @@ fn escape_like(needle: &str) -> String {
     format!("%{out}%")
 }
 
-fn purge_expired(tx: &Transaction<'_>) -> Result<()> {
+pub(super) fn purge_expired(tx: &Transaction<'_>) -> Result<()> {
     let cutoff = unix_now() - MEMORY_UNDO_SECS;
     let deleted: Vec<(String, String, Option<String>, String)> = {
         let mut stmt = tx.prepare(
@@ -158,8 +182,11 @@ fn purge_expired(tx: &Transaction<'_>) -> Result<()> {
 
 fn read_live(tx: &Transaction<'_>, id: &str) -> Result<MemoryEntry> {
     tx.query_row(
-        &format!("SELECT {COLUMNS} FROM memories WHERE id = ?1 AND deleted_at IS NULL"),
-        [id],
+        &format!(
+            "SELECT {COLUMNS} FROM memories
+             WHERE id = ?1 AND deleted_at IS NULL AND LOWER(saved_by) != LOWER(?2)"
+        ),
+        params![id, RULE_PROPOSAL_SAVED_BY],
         memory_row,
     )
     .optional()?
@@ -173,35 +200,59 @@ impl Store {
         let scope = filter.scope.map(scope_str);
         let project_id = filter.project_id.as_deref();
         let saved_by = filter.saved_by.as_deref();
-        let q_pattern = filter
+        let q_lower = filter
             .q
             .as_deref()
             .map(str::trim)
             .filter(|q| !q.is_empty())
-            .map(|q| escape_like(&q.to_lowercase()));
+            .map(str::to_lowercase);
 
-        let mut stmt = reader.prepare(&format!(
-            "SELECT {COLUMNS} FROM memories
-             WHERE deleted_at IS NULL
-               AND (?1 IS NULL OR scope = ?1)
-               AND (?2 IS NULL OR project_id = ?2)
-               AND (?3 IS NULL OR LOWER(saved_by) = LOWER(?3))
-               AND (?4 IS NULL OR LOWER(title) LIKE ?4 ESCAPE '\\'
-                    OR LOWER(lesson) LIKE ?4 ESCAPE '\\'
-                    OR LOWER(why) LIKE ?4 ESCAPE '\\')
-             ORDER BY updated_at DESC, created_at DESC, id DESC"
-        ))?;
-        let entries = stmt
-            .query_map(params![scope, project_id, saved_by, q_pattern], memory_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut entries = if let Some(needle) = q_lower.as_deref().filter(|q| can_use_trigram(q)) {
+            let match_expr = fts_trigram_phrase(needle);
+            let mut stmt = reader.prepare_cached(LIST_MEMORIES_FTS_SQL)?;
+            stmt.query_map(
+                params![
+                    scope,
+                    project_id,
+                    saved_by,
+                    match_expr,
+                    RULE_PROPOSAL_SAVED_BY
+                ],
+                memory_row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            // SQLite `LOWER()` folds ASCII only; non-ASCII queries filter in Rust below.
+            let q_pattern = q_lower.as_deref().filter(|q| q.is_ascii()).map(escape_like);
+            let mut stmt = reader.prepare_cached(LIST_MEMORIES_LIKE_SQL)?;
+            stmt.query_map(
+                params![
+                    scope,
+                    project_id,
+                    saved_by,
+                    q_pattern,
+                    RULE_PROPOSAL_SAVED_BY
+                ],
+                memory_row,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        if let Some(needle) = q_lower.as_deref() {
+            entries.retain(|entry| {
+                entry.title.to_lowercase().contains(needle)
+                    || entry.lesson.to_lowercase().contains(needle)
+                    || entry.why.to_lowercase().contains(needle)
+            });
+        }
 
         let (pending, total): (i64, i64) = reader.query_row(
             "SELECT
                 COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
                 COUNT(*)
              FROM memories
-             WHERE deleted_at IS NULL",
-            [],
+             WHERE deleted_at IS NULL
+               AND LOWER(saved_by) != LOWER(?1)",
+            [RULE_PROPOSAL_SAVED_BY],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
 
@@ -212,12 +263,15 @@ impl Store {
         ))
     }
 
-    /// Reads one live memory entry by id.
+    /// Reads one live memory entry by id (excluding reserved project rule proposal rows).
     pub fn get_memory(&self, id: &str) -> Result<MemoryEntry> {
         self.reader()
             .query_row(
-                &format!("SELECT {COLUMNS} FROM memories WHERE id = ?1 AND deleted_at IS NULL"),
-                [id],
+                &format!(
+                    "SELECT {COLUMNS} FROM memories
+                     WHERE id = ?1 AND deleted_at IS NULL AND LOWER(saved_by) != LOWER(?2)"
+                ),
+                params![id, RULE_PROPOSAL_SAVED_BY],
                 memory_row,
             )
             .optional()?
@@ -343,8 +397,9 @@ impl Store {
         self.commit(|tx, _| {
             let row: Option<(Option<String>, String, Option<String>)> = tx
                 .query_row(
-                    "SELECT deleted_at, scope, project_id FROM memories WHERE id = ?1",
-                    [id],
+                    "SELECT deleted_at, scope, project_id FROM memories
+                     WHERE id = ?1 AND LOWER(saved_by) != LOWER(?2)",
+                    params![id, RULE_PROPOSAL_SAVED_BY],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;

@@ -61,7 +61,7 @@ test("composer keys open the model picker, effort and the branch switcher", asyn
   await expect(page.getByRole("dialog", { name: "Switch branch" })).toBeVisible();
 });
 
-test("alt+up takes the last queued message back, and a terminal key opens one", async ({ page }) => {
+test("alt+up edits the last queued message without changing the draft, and a terminal key opens one", async ({ page }) => {
   await fresh(page, "[hang]");
   await expect(page.getByRole("button", { name: "Stop" })).toBeVisible({ timeout: 15_000 });
   await expect.poll(async () => (await service.api<{ active_run: { state: string } | null }>("GET", `/api/threads/${threadIdOf(page)}`)).active_run?.state).toBe("running");
@@ -69,8 +69,15 @@ test("alt+up takes the last queued message back, and a terminal key opens one", 
   await box(page).press("Enter");
   await expect(page.getByLabel("Queued messages").getByText("come back")).toBeVisible();
   await expect(box(page)).toHaveValue("");
+  await box(page).fill("separate draft");
   await box(page).press("Alt+ArrowUp");
-  await expect(box(page)).toHaveValue("come back");
+  const editor = page.getByLabel("Edit queued message", { exact: true });
+  await expect(editor).toHaveValue("come back");
+  await editor.fill("discard me");
+  await editor.press("Escape");
+  await expect(box(page)).toHaveValue("separate draft");
+  await page.getByRole("button", { name: "Remove: come back" }).click();
+  await expect(page.getByLabel("Queued messages")).toBeHidden();
   await box(page).fill("");
   await page.getByRole("button", { name: "Stop" }).click();
   await settled(service, threadIdOf(page));

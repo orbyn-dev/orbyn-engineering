@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
-import { useCrewFlag } from "../../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../../product/state/connection";
 import { Frame } from "../../shared/Frame";
 import type { CrewOrigin } from "../../../../product/state/route";
+import { WindowCapacityDrawer } from "../window/WindowCapacityDrawer";
 import { LiveCoverage } from "./LiveCoverage";
 import { LiveSettings } from "./LiveSettings";
 
@@ -33,7 +34,15 @@ export function LiveCapacity({
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);
-  const [chosen, setChosen] = useState<string | null>(initial ?? null);
+  const [pick, setPick] = useState<{ initial: string | undefined; id: string | null }>({
+    initial,
+    id: initial ?? null,
+  });
+  useEffect(() => {
+    setPick({ initial, id: initial ?? null });
+  }, [initial]);
+  const chosen = pick.initial === initial ? pick.id : (initial ?? null);
+  const setChosen = (id: string) => setPick({ initial, id });
   useEffect(() => {
     if (on) void refresh();
   }, [on, refresh]);
@@ -41,9 +50,14 @@ export function LiveCapacity({
   if (projects === null) return <Card>{failure ? <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} /> : <Loading label="Reading projects" rows={2} />}</Card>;
   const project = projects.find((entry) => entry.id === chosen) ?? projects[0];
   if (!project) return <Card><Empty title="No project to show" /></Card>;
-  return view === "settings" ? (
-    <LiveSettings key={project.id} project={project.id} />
-  ) : (
-    <LiveCoverage key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} from={from} area={area} />
+  return (
+    <>
+      {view === "settings" ? (
+        <LiveSettings key={project.id} project={project.id} />
+      ) : (
+        <LiveCoverage key={project.id} project={project.id} name={project.name} projects={projects} onPick={setChosen} from={from} area={area} />
+      )}
+      <WindowCapacityDrawer key={`window-${project.id}`} projectId={project.id} projectName={project.name} />
+    </>
   );
 }

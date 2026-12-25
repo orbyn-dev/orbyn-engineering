@@ -537,7 +537,7 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
                         .channel_runs
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    reg.active_by_child.remove(worker);
+                    reg.remove_active_child(worker);
                     reg.stall_episodes.remove(&task);
                     if goal_target {
                         reg.clear_goal_proof(&task);

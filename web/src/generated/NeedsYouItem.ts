@@ -95,4 +95,8 @@ free_bytes?: number | null,
 /**
  * Configured free-space floor in GB when `code` is `disk_low`.
  */
-floor_gb?: number | null, };
+floor_gb?: number | null, 
+/**
+ * Deterministic version token for this wait (`since` + authoritative source identity), used for stale-write checks.
+ */
+version?: string | null, };

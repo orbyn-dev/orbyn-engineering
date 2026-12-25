@@ -152,14 +152,13 @@ pub fn redactor_from(
 ) -> Result<Arc<Redactor>> {
     let text = store.redaction_json()?;
     let raw = text.as_deref().unwrap_or("");
+    let (rev, needles) = store.vault_redaction_needles();
     let key = match surface {
-        // The terminal set reads no project, so every project shares its one entry.
-        Surface::Terminal => format!("terminal|{raw}"),
-        // The agents set is keyed by project: a project can be switched off on its own.
-        Surface::Agents => format!("agents|{}|{raw}", project_id.unwrap_or("")),
+        Surface::Terminal => format!("terminal|v{rev}|{raw}"),
+        Surface::Agents => format!("agents|{}|v{rev}|{raw}", project_id.unwrap_or("")),
     };
     Ok(cached(key, || {
-        Stored::parse(text.as_deref()).redactor(surface, project_id)
+        Stored::parse(text.as_deref()).with_vault(Some((surface, project_id)), true, &needles)
     }))
 }
 
@@ -183,9 +182,10 @@ pub fn display_redactor(store: &Store) -> Result<Arc<Redactor>> {
             "the redaction settings do not read".into(),
         ));
     }
-    let key = format!("display||{}", text.as_deref().unwrap_or(""));
+    let (rev, needles) = store.vault_redaction_needles();
+    let key = format!("display|v{rev}|{}", text.as_deref().unwrap_or(""));
     Ok(cached(key, || {
-        Stored::parse(text.as_deref()).person_redactor()
+        Stored::parse(text.as_deref()).with_vault(None, false, &needles)
     }))
 }
 
@@ -193,9 +193,10 @@ pub fn display_redactor(store: &Store) -> Result<Arc<Redactor>> {
 /// (every format, no custom ones), never an empty set.
 pub fn export_redactor(store: &Store) -> Result<Arc<Redactor>> {
     let text = store.redaction_json()?;
-    let key = format!("export||{}", text.as_deref().unwrap_or(""));
+    let (rev, needles) = store.vault_redaction_needles();
+    let key = format!("export|v{rev}|{}", text.as_deref().unwrap_or(""));
     Ok(cached(key, || {
-        Stored::parse(text.as_deref()).export_redactor()
+        Stored::parse(text.as_deref()).with_vault(None, true, &needles)
     }))
 }
 

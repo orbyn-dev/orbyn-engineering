@@ -97,7 +97,7 @@ test("a zip lists its folders and reads a deflated entry in a real browser", asy
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill("bundle.zip");
-  await palette.getByRole("button", { name: /bundle\.zip/ }).first().click();
+  await palette.getByRole("option", { name: /bundle\.zip/ }).first().click();
 
   // The central directory is parsed: a folder, two files, and the sizes are real.
   await expect(page.getByRole("button", { name: /^docs/ })).toBeVisible({ timeout: 15_000 });

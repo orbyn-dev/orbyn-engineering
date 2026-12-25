@@ -26,6 +26,7 @@ use crate::types::{
     ComputerError, KeyAction, KeyModifier, NativeWindow, PasteOptions, PasteResult, PointerAction,
     PointerButton,
 };
+pub use orbyn_contracts::ORBYN_SYNTHETIC_EVENT_TAG;
 
 use super::apps::hwnd_from_u64;
 use super::uia;
@@ -35,6 +36,7 @@ const FOREGROUND_WAIT_TIMEOUT_MS: u64 = 1_000;
 const FOREGROUND_POLL_INTERVAL_MS: u64 = 10;
 
 const ABS_VIRTUAL: MOUSE_EVENT_FLAGS = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+const SYNTHETIC_EXTRA_INFO: usize = ORBYN_SYNTHETIC_EVENT_TAG as usize;
 
 pub(crate) fn perform_pointer(
     window: &NativeWindow,
@@ -364,7 +366,7 @@ fn mouse_input(dx: i32, dy: i32, mouse_data: u32, flags: MOUSE_EVENT_FLAGS) -> I
                 mouseData: mouse_data,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: SYNTHETIC_EXTRA_INFO,
             },
         },
     }
@@ -379,7 +381,7 @@ fn vk_input(vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
                 wScan: 0,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: SYNTHETIC_EXTRA_INFO,
             },
         },
     }
@@ -394,7 +396,7 @@ fn unicode_input(code_unit: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
                 wScan: code_unit,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: SYNTHETIC_EXTRA_INFO,
             },
         },
     }
@@ -426,6 +428,9 @@ fn modifier_to_vk(modifier: KeyModifier) -> VIRTUAL_KEY {
 }
 
 fn key_name_to_vk(key: &str) -> Result<VIRTUAL_KEY, ComputerError> {
+    if key == " " {
+        return Ok(VK_SPACE);
+    }
     let lower = key.trim().to_ascii_lowercase();
     match lower.as_str() {
         "enter" | "return" => return Ok(VK_RETURN),
@@ -433,7 +438,7 @@ fn key_name_to_vk(key: &str) -> Result<VIRTUAL_KEY, ComputerError> {
         "escape" | "esc" => return Ok(VK_ESCAPE),
         "backspace" | "back" => return Ok(VK_BACK),
         "delete" | "del" => return Ok(VK_DELETE),
-        "space" | " " => return Ok(VK_SPACE),
+        "space" => return Ok(VK_SPACE),
         "left" | "arrowleft" => return Ok(VK_LEFT),
         "right" | "arrowright" => return Ok(VK_RIGHT),
         "up" | "arrowup" => return Ok(VK_UP),
@@ -551,5 +556,28 @@ mod tests {
             finish_paste(true, restore_after_paste(|| Ok(false)), 250),
             PasteResult::Consumed { restored: false }
         );
+    }
+
+    #[test]
+    fn synthetic_inputs_carry_orbyn_synthetic_event_tag() {
+        let expected = ORBYN_SYNTHETIC_EVENT_TAG as usize;
+        let mouse = abs_mouse(100, 200, MOUSEEVENTF_MOVE);
+        let key = vk_input(VK_A, 0);
+        let uni = unicode_input('x' as u16, KEYEVENTF_UNICODE);
+        // SAFETY: each INPUT was constructed with its matching union variant above.
+        unsafe {
+            assert_eq!(mouse.Anonymous.mi.dwExtraInfo, expected);
+            assert_eq!(key.Anonymous.ki.dwExtraInfo, expected);
+            assert_eq!(uni.Anonymous.ki.dwExtraInfo, expected);
+        }
+    }
+
+    #[test]
+    fn key_name_to_vk_maps_literal_space_and_space_name() {
+        assert_eq!(key_name_to_vk(" ").ok(), Some(VK_SPACE));
+        assert_eq!(key_name_to_vk("space").ok(), Some(VK_SPACE));
+        assert_eq!(key_name_to_vk(" Space ").ok(), Some(VK_SPACE));
+        assert!(key_name_to_vk("").is_err());
+        assert!(key_name_to_vk("   ").is_err());
     }
 }

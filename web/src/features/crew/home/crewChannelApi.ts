@@ -2,11 +2,13 @@ import { authHeaders, request } from "../../../api/client";
 import { serviceUrl } from "../../../api/origin";
 import { followTopic } from "../../../api/streamHub";
 import type { Run } from "../../../generated/Run";
+import type { ChiefCommsMode } from "../../../generated/ChiefCommsMode";
 import type { CrewGoal } from "../../../generated/CrewGoal";
 import type { CrewGlobalSettings } from "../../../generated/CrewGlobalSettings";
 import type { ProjectCrewProfile as WireProjectCrewProfile } from "../../../generated/ProjectCrewProfile";
 import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import type { SelectionRecord } from "../../../generated/SelectionRecord";
+import type { SetThreadChiefCommsMode } from "../../../generated/SetThreadChiefCommsMode";
 import type { SetupProbeProposal } from "../../../generated/SetupProbeProposal";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import type { ThreadChannelEvent } from "../../../generated/ThreadChannelEvent";
@@ -164,6 +166,21 @@ export function stopAllThreadBots(
     "POST",
     `/api/crew/threads/${q(threadId)}/stop-all`,
     undefined,
+    signal,
+  );
+}
+
+/** Sets or clears (`null`) a thread's Chief communication mode override (`PUT /api/crew/threads/{id}/comms-mode`). */
+export function setThreadChiefCommsMode(
+  threadId: string,
+  mode: ChiefCommsMode | null,
+  signal?: AbortSignal,
+): Promise<ThreadBotsResponse> {
+  const body: SetThreadChiefCommsMode = { mode };
+  return request<ThreadBotsResponse>(
+    "PUT",
+    `/api/crew/threads/${q(threadId)}/comms-mode`,
+    body,
     signal,
   );
 }

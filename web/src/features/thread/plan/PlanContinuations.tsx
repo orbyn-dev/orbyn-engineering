@@ -1,7 +1,7 @@
 import { continuationSteps } from "../../../lib/planChecks";
 import { StepCheckText } from "../session-plan/SessionPlanFields";
 import { dependencyLabel } from "../../../lib/sessionPlanSteps";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Thread } from "../../../api/types";
 import type { SessionPlanContinuation } from "../../../generated/SessionPlanContinuation";
 import type { SessionPlanStep } from "../../../generated/SessionPlanStep";
@@ -38,6 +38,27 @@ function Links({ threadId, current, canWrite, onNavigate, source, projectName }:
   const [created, setCreated] = useState<SessionPlanContinuation | null>(null);
   const [failure, setFailure] = useState("");
   const pending = useRef(false);
+  const dismiss = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // Creation disables or replaces the focused submit button. Keep keyboard users
+    // inside the preview without moving focus from a control they chose while waiting.
+    const button = dismiss.current;
+    if (saving || !(created || failure) || !button) return;
+    const dialog = button.closest("dialog[open]");
+    const active = document.activeElement;
+    // WebKit can still report the disabled Create button before moving focus to body.
+    if (dialog && (active === document.body || active === dialog || dialog.contains(active) && active?.matches(":disabled"))) {
+      button.focus();
+    }
+  }, [created, failure, saving]);
+  const opener = useRef<{ button: HTMLButtonElement; parent: HTMLDialogElement | null } | null>(null);
+  useLayoutEffect(() => {
+    if (preview || !opener.current) return;
+    // WebKit can leave pointer focus on the outer dialog. Saving can remove the button.
+    const { button, parent } = opener.current;
+    opener.current = null;
+    if (parent?.open) (button.isConnected ? button : parent).focus({ preventScroll: true });
+  }, [preview]);
   const { plan, revision } = current;
   const eligible = canWrite && plan && !source.lifecycle?.archived_at && !source.lifecycle?.parent_thread_id && source.engine !== "terminal";
   if (read.status === "error") return <p role="alert">Couldn’t load linked sessions. <Button small onClick={read.reload}>Retry links</Button></p>;
@@ -73,7 +94,10 @@ function Links({ threadId, current, canWrite, onNavigate, source, projectName }:
   const close = () => setPreview(false);
   return <>
     {!preview && failure && <p role="alert">{failure}</p>}
-    {eligible && !exists && !failure && <Button small onClick={() => setPreview(true)}>Continue in new session…</Button>}
+    {eligible && !exists && !failure && <Button small onClick={(event) => {
+      opener.current = { button: event.currentTarget, parent: event.currentTarget.closest("dialog") };
+      setPreview(true);
+    }}>Continue in new session…</Button>}
     {links.map((link) => {
       const inbound = link.target_thread_id === threadId;
       if (!inbound && link.source_thread_id !== threadId) return null;
@@ -85,9 +109,9 @@ function Links({ threadId, current, canWrite, onNavigate, source, projectName }:
       </div>;
     })}
     {preview && eligible && plan && <Dialog className="session-plan" title="Continue in new session" busy={saving} onClose={close}
-      footer={created ? <><Button onClick={close}>Done</Button>
+      footer={created ? <><Button ref={dismiss} onClick={close}>Done</Button>
         <OpenSession sourceId={threadId} id={created.target_thread_id} projectId={source.project_id} onNavigate={onNavigate} receipt /></>
-        : <><Button disabled={saving} data-dialog-focus onClick={close}>Cancel</Button>
+        : <><Button ref={dismiss} disabled={saving} data-dialog-focus onClick={close}>Cancel</Button>
           <Button tone="primary" busy={saving} disabled={Boolean(failure) || exists} onClick={() => void create()}>Create linked session</Button></>}>
       {created ? <p role="status">Linked session created. No work started.</p> : <>
         <strong>{plan.title} · Revision {revision}</strong>

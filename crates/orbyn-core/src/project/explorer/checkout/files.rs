@@ -1,11 +1,20 @@
-//! Read and search through the same guard as the tree, including non-Git folders.
-use orbyn_contracts::{CheckoutSearchResults, FileContent, SearchHit, WriteFile};
+//! Read, search, and external-open through the same guard as the tree, including non-Git folders.
+use std::io::Read;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use orbyn_contracts::{
+    CheckoutSearchResults, FileContent, OpenCheckoutFileOutside, SearchHit, WriteFile,
+};
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::{CodeCheckout, CoreError, Guard, Result, sha256_hex, write};
-use crate::project::files::{MAX_FULL_READ_BYTES, MAX_HITS, MAX_READ_BYTES};
+use crate::project::files::{
+    FILE_MANAGER, MAX_FULL_READ_BYTES, MAX_HITS, MAX_READ_BYTES, resolve_editor_launch,
+    spawn_external,
+};
+use crate::store::AuditRecord;
 
 impl CodeCheckout {
     pub async fn read(self, path: String, full: bool) -> Result<FileContent> {
@@ -55,6 +64,63 @@ impl CodeCheckout {
         .await
     }
 
+    /// Reveals or opens a verified checkout file or folder in an external editor or the system
+    /// file manager without requiring a Chat thread.
+    pub async fn open_outside(self, request: OpenCheckoutFileOutside, actor: &str) -> Result<()> {
+        if request.column.is_some() && request.line.is_none()
+            || request.line == Some(0)
+            || request.column == Some(0)
+        {
+            return Err(CoreError::Invalid(
+                "Lines and columns start at 1, and a column needs a line.".into(),
+            ));
+        }
+        let editor_id = if request.reveal == Some(true) {
+            FILE_MANAGER
+        } else {
+            match request.editor.as_deref() {
+                Some(id) if !id.is_empty() => id,
+                _ => {
+                    return Err(CoreError::Invalid(
+                        "Choose a known editor or set reveal to true.".into(),
+                    ));
+                }
+            }
+        };
+        let resolved = self.guard.resolve(&request.path)?;
+        let meta = std::fs::metadata(&resolved.real).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                CoreError::FileMissing
+            } else {
+                error.into()
+            }
+        })?;
+        if !(meta.is_file() || meta.is_dir()) {
+            return Err(CoreError::Invalid(
+                "Only files and folders can be opened outside Orbyn.".into(),
+            ));
+        }
+        self.check()?;
+        let (command, args) =
+            resolve_editor_launch(editor_id, &resolved.real, request.line, request.column)?;
+        self.core.store.append_audit(&AuditRecord {
+            actor: actor.to_owned(),
+            action: "code.file.open_outside".into(),
+            target: self.target.project.id.clone(),
+            decision: None,
+            source: "user".into(),
+            thread_id: None,
+            run_id: None,
+            detail: json!({
+                "worktree_id": self.target.id,
+                "repo_id": self.repo,
+                "editor": editor_id,
+                "line": request.line,
+            }),
+        })?;
+        spawn_external(&command, &args, self.guard.root()).await
+    }
+
     pub async fn search(self, query: String, content: bool) -> Result<CheckoutSearchResults> {
         if query.is_empty() {
             return Ok(CheckoutSearchResults {
@@ -84,6 +150,7 @@ impl CodeCheckout {
 }
 
 const SEARCH_TIME: Duration = Duration::from_secs(3);
+const BINARY_PROBE_BYTES: u64 = 8 * 1024;
 
 struct SearchBudget {
     stop: CancellationToken,
@@ -161,15 +228,68 @@ fn search(
                 });
             }
         } else {
-            let cap = budget.bytes.min(MAX_READ_BYTES);
-            let Ok((_, _, Some(bytes))) = guard.read(&path, cap) else {
+            // Skip oversized (>4 MB) assets before opening so they never poison search as truncated.
+            if entry
+                .metadata()
+                .ok()
+                .is_some_and(|meta| meta.len() > MAX_READ_BYTES)
+            {
+                continue;
+            }
+            let (_, mut file, meta) = match guard.open_file(&path) {
+                Ok(opened) => opened,
+                Err(CoreError::NotFound(_) | CoreError::FileMissing) => continue,
+                Err(_) => {
+                    truncated = true;
+                    continue;
+                }
+            };
+            let size = meta.len();
+            if size > MAX_READ_BYTES {
+                continue;
+            }
+            let probe_cap = usize::try_from(size.min(BINARY_PROBE_BYTES)).unwrap_or(0);
+            let mut bytes = Vec::with_capacity(probe_cap);
+            if file
+                .by_ref()
+                .take(BINARY_PROBE_BYTES)
+                .read_to_end(&mut bytes)
+                .is_err()
+            {
                 truncated = true;
                 continue;
-            };
-            budget.bytes -= bytes.len() as u64;
+            }
             if bytes.contains(&0) {
                 continue;
             }
+            if size > budget.bytes || bytes.len() as u64 > budget.bytes {
+                truncated = true;
+                break;
+            }
+            if bytes.len() as u64 == BINARY_PROBE_BYTES {
+                let cap = budget.bytes.min(MAX_READ_BYTES);
+                let remaining = cap.saturating_sub(bytes.len() as u64);
+                if file
+                    .by_ref()
+                    .take(remaining + 1)
+                    .read_to_end(&mut bytes)
+                    .is_err()
+                {
+                    truncated = true;
+                    continue;
+                }
+                if bytes.len() as u64 > MAX_READ_BYTES {
+                    continue;
+                }
+                if bytes.len() as u64 > cap {
+                    truncated = true;
+                    break;
+                }
+                if bytes.contains(&0) {
+                    continue;
+                }
+            }
+            budget.bytes -= bytes.len() as u64;
             let Ok(text) = std::str::from_utf8(&bytes) else {
                 continue;
             };
@@ -242,5 +362,38 @@ mod tests {
         let empty = search(&guard, "not present", true, budget());
         assert!(!empty.truncated);
         assert!(empty.hits.is_empty());
+    }
+
+    #[test]
+    fn binary_and_oversized_files_do_not_mark_content_search_truncated() {
+        let dir = TempDir::new();
+        let root = dir.path().join("app");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("code.rs"), "pub fn needle() {}\n").unwrap();
+        std::fs::write(root.join("asset.bin"), b"\x89PNG\r\n\x1a\n\0\0\0needle").unwrap();
+        std::fs::write(
+            root.join("huge.txt"),
+            vec![b'x'; (MAX_READ_BYTES + 1024) as usize],
+        )
+        .unwrap();
+        let guard = Guard::new(&root, &dir.path().join("data"), None).unwrap();
+        let found = search(
+            &guard,
+            "needle",
+            true,
+            SearchBudget::new(CancellationToken::new()),
+        );
+        assert!(!found.truncated);
+        assert_eq!(found.hits.len(), 1);
+        assert_eq!(found.hits[0].path, "code.rs");
+
+        let miss = search(
+            &guard,
+            "absent-token",
+            true,
+            SearchBudget::new(CancellationToken::new()),
+        );
+        assert!(!miss.truncated);
+        assert!(miss.hits.is_empty());
     }
 }

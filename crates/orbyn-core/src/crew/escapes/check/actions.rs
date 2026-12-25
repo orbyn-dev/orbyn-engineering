@@ -311,8 +311,8 @@ impl Core {
         let (escape, check, was) =
             self.store
                 .withdraw_escape_check(&body.project, id, &body.seen, unix_now())?;
-        if let Some(token) = driving().lock().unwrap_or_else(|e| e.into_inner()).get(id) {
-            token.cancel();
+        if let Some(entry) = driving().lock().unwrap_or_else(|e| e.into_inner()).get(id) {
+            entry.token.cancel();
         }
         let mut check = check;
         if let (Some(task), Some(was)) = (&check.task_id, was) {

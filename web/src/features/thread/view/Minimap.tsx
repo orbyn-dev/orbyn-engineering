@@ -89,6 +89,7 @@ export const Minimap = memo(function Minimap({
             onChange={(event) => {
               const next = event.currentTarget.valueAsNumber;
               setActive(next);
+              if (document.activeElement === event.currentTarget) setHover(prompts[next]!);
               goTo(prompts[next]!.key);
             }}
             onPointerMove={(event) => {
@@ -96,7 +97,9 @@ export const Minimap = memo(function Minimap({
               const ratio = Math.min(1, Math.max(0, (event.clientY - rect.top) / (rect.height || 1)));
               setHover(prompts[Math.round(ratio * (prompts.length - 1))]!);
             }}
-            onPointerLeave={() => setHover(null)} />
+            onPointerLeave={() => setHover(null)}
+            onFocus={() => setHover(prompts[selected]!)}
+            onBlur={() => setHover(null)} />
         </> : items.map((item, at) =>
           item.kind === "failed" || item.kind === "ask" ? (
             <span
@@ -115,6 +118,8 @@ export const Minimap = memo(function Minimap({
             style={{ top: `${items.length > 1 ? (at / (items.length - 1)) * 100 : 0}%` }}
             onPointerEnter={() => setHover(item)}
             onPointerLeave={() => setHover(null)}
+            onFocus={() => setHover(item)}
+            onBlur={() => setHover(null)}
             onClick={() => goTo(item.key)}
           />
           ),

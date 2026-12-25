@@ -2,7 +2,7 @@
 //! holds a token.
 
 use orbyn_contracts::{IssueKey, IssueRef, TrackerKind};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use std::collections::BTreeMap;
 
 use crate::Store;
@@ -152,19 +152,6 @@ impl Store {
             |row| row.get(0),
         )?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
-    }
-
-    #[allow(dead_code)]
-    fn has_tracker(&self, tracker: TrackerKind) -> Result<bool> {
-        let reader = self.reader();
-        Ok(reader
-            .query_row(
-                "SELECT 1 FROM issue_trackers WHERE tracker = ?1",
-                params![tracker_text(tracker)],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some())
     }
 }
 

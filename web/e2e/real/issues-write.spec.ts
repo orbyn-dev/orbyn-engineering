@@ -64,13 +64,30 @@ test("New issue creates one issue through the real route and opens it", async ({
 
 test("a template from the repository's files fills the description, and the create names it", async ({ page }) => {
   service.ghEdit(0, { templates: [{ name: "bug_report.md", content: "---\nname: Bug report\nabout: Something is broken\nlabels: 'bug'\n---\n\n**What happened?**\n" }] });
+  // Make the optional fields arrive while the Template menu is open.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const candidates = (url: URL) => url.pathname === "/api/issues/candidates" && url.searchParams.has("scope");
+  await page.route(candidates, async (route) => {
+    await held;
+    await route.continue();
+  });
   const before = creates().length;
   const dialog = await openDialog(page);
   await dialog.getByRole("button", { name: "Template: Blank" }).click();
   const menu = page.getByRole("menu", { name: "Template" });
   // The one line the file's own front matter gives sits under the template's name.
   await expect(menu.getByText("Something is broken")).toBeVisible();
-  await menu.getByRole("menuitem", { name: "Bug report" }).click();
+  const loaded = page.waitForResponse((response) => candidates(new URL(response.url())));
+  release();
+  const response = await loaded;
+  expect(response.status()).toBe(200);
+  await response.finished();
+  // Allow the dialog layout and its resize observer to run before choosing.
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await menu.getByRole("menuitem", { name: "Bug report" }).click({ timeout: 5_000 });
+  await expect(dialog.getByRole("group", { name: "Labels" })).toBeVisible();
+  await expect(dialog.getByRole("group", { name: "Assignees" })).toBeVisible();
   const description = dialog.getByRole("textbox", { name: "Description" });
   await expect(description).toHaveValue(/What happened\?/);
   await dialog.getByRole("textbox", { name: "Title" }).fill("Crash when the template is used");

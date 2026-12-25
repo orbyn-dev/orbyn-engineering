@@ -26,10 +26,19 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: calc(var(--titlebar-h) + 12px) 32px 28px;
+  padding: 16px 32px 32px;
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.shell:has(> .titlebar[data-nav="shown"][data-bar="float"]) .mem-main > .mem-head {
+  padding-right: max(0px, calc(var(--bar-end-w, 0px) + 14px + 12px - 32px));
+}
+
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-nav="shown"][data-bar="float"]) .mem-main:has(> .mem-banner),
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) .mem-main {
+  padding-top: calc(var(--titlebar-h) + 12px);
 }
 
 .mem-head {
@@ -47,8 +56,16 @@
   flex-wrap: wrap;
 }
 
-.mem-count,
-.mem-muted {
+.mem-head-title h1 {
+  margin: 0;
+  font-size: var(--text-page);
+  font-weight: 500;
+  line-height: 28px;
+  letter-spacing: -0.015em;
+  color: var(--color-text);
+}
+
+.mem-count {
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
@@ -183,14 +200,6 @@
   margin: 0;
   color: var(--color-muted);
   font-size: var(--text-meta);
-}
-
-.mem-empty-copy {
-  margin: 0;
-  max-width: 440px;
-  color: var(--color-muted);
-  font-size: var(--text-small);
-  text-align: center;
 }
 
 .mem-drawer {
@@ -431,6 +440,17 @@
   color: var(--color-textSoft);
 }
 
+.mem-form .segmented {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.mem-form .segmented button {
+  flex: 1 1 0;
+  height: 28px;
+}
+
 @container mem (max-width: 560px) {
   .mem-shell {
     flex-direction: column;
@@ -532,11 +552,9 @@
 }
 
 
-.mem-main > * { width: 100%; max-width: 760px; margin-inline: auto; box-sizing: border-box; }
+.mem-main > * { width: 100%; max-width: none; margin-inline: 0; box-sizing: border-box; }
 .mem-controls, .mem-row-meta, .mem-pending-select { min-width: 0; overflow-wrap: anywhere; }
 .mem-pending-select:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
-.mem-controls { flex-wrap: wrap; }
-.mem-controls .mem-project-select { max-width: 100%; }
 
 .mem-preview-changes { border-block: 1px solid var(--color-divider); padding-block: 8px; overflow-wrap: anywhere; }
 .mem-preview-changes summary { cursor: pointer; padding-block: 4px; font-size: var(--text-small); }

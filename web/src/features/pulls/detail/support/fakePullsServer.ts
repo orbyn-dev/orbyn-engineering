@@ -6,6 +6,7 @@ import type {
   PullCheck,
   PullCheckLog,
   PullCheckout,
+  PullConversation,
   PullDetailsResponse,
   PullFile,
   PullRequest,
@@ -18,6 +19,7 @@ import type {
 import type { PullChangeBreakdown } from "../../../../generated/PullChangeBreakdown";
 import type { PullRevision } from "../../../../generated/PullRevision";
 import type { RepoRow } from "../../../../generated/RepoRow";
+import type { ResolvedForgeIdentity } from "../../../../generated/ResolvedForgeIdentity";
 
 export interface RecordedCall {
   method: string;
@@ -145,6 +147,7 @@ export class FakePullsServer {
   checks: PullCheck[] = [];
   checkLogs: Record<string, PullCheckLog> = {};
   timeline: PullTimelineEvent[] = [];
+  conversation: PullConversation = { comments: [], threads: [] };
   files: PullFile[] = [];
   breakdown: PullChangeBreakdown = {
     files: 1n,
@@ -157,10 +160,23 @@ export class FakePullsServer {
   };
   linkedThreads: Thread[] = [];
   revisions: PullRevision[] = [];
-  stack: PullStack = { layers: [], position: 0 } as unknown as PullStack;
+  stack: PullStack = { layers: [], position: 0 };
   reviewerCandidates: PullCandidate[] = [];
   labelCandidates: PullCandidate[] = [];
   repos: RepoRow[] = [];
+  forgeIdentity: ResolvedForgeIdentity = {
+    provider: "github",
+    host: "github.com",
+    repository: "o/r",
+    account: "me",
+    rule_scope: "repository",
+    rule_target: "o/r",
+    rule_label: "repository rule",
+    status: "ready",
+    available_accounts: ["me"],
+    problem: null,
+    origin_id: "origin-1",
+  };
   details: PullDetailsResponse = { details: [], paused: [] };
   workResult: { id: string } = { id: "t-work" };
   checkoutResult: PullCheckout = { branch: "fix/login", warning: null } as unknown as PullCheckout;
@@ -310,6 +326,9 @@ export class FakePullsServer {
     if (method === "GET" && /^\/api\/projects\/[^/]+\/repos$/.test(path)) {
       return jsonResponse({ repositories: this.repos });
     }
+    if (method === "GET" && /^\/api\/projects\/[^/]+\/forge-identity$/.test(path)) {
+      return jsonResponse(this.forgeIdentity);
+    }
     if (method === "GET" && /^\/api\/projects\/[^/]+\/pulls\/reviewers$/.test(path)) {
       return jsonResponse(this.reviewerCandidates);
     }
@@ -332,6 +351,7 @@ export class FakePullsServer {
       }
       if (sub === "checks/rerun" && method === "POST") return emptyResponse();
       if (sub === "timeline" && method === "GET") return jsonResponse(this.timeline);
+      if (sub === "comments" && method === "GET") return jsonResponse(this.conversation);
       if (sub === "files" && method === "GET") return jsonResponse(this.files);
       if (sub === "viewed" && method === "POST") return emptyResponse();
       if (sub === "breakdown" && method === "GET") return jsonResponse(this.breakdown);

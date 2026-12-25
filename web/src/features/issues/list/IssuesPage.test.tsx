@@ -21,8 +21,8 @@ it("lists the open issues of every connected tracker, with the tabs counted befo
   render(<IssuesPage />);
   expect(await screen.findByRole("button", { name: "Login sends people back to /home" })).toBeVisible();
   expect(rows()).toHaveLength(6);
-  expect(screen.getByRole("button", { name: "Open · 6" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("button", { name: "Closed · 2" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Open 6" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Closed 2" })).toBeVisible();
   const first = rows()[0] as HTMLElement;
   expect(within(first).getByText("#412 · GitHub · opened by riley")).toBeVisible();
   expect(within(first).getByText("Open")).toBeVisible();
@@ -40,7 +40,7 @@ it("opens a row on the detail route", async () => {
 it("shows the closed tab with the closed word and the not planned word", async () => {
   setIssuesApi(createIssuesMock());
   render(<IssuesPage />);
-  fireEvent.click(await screen.findByRole("button", { name: "Closed · 2" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Closed 2" }));
   expect(await screen.findByText("Closed as not planned")).toBeVisible();
   expect(rows()).toHaveLength(2);
 });
@@ -69,7 +69,7 @@ it("sends Connect to Settings, Source control, and picking a tracker that is not
   await user.click(within(await screen.findByRole("dialog", { name: "Tracker" })).getByRole("button", { name: /GitLab/ }));
   expect(await screen.findByRole("heading", { name: "Connect a tracker" })).toBeVisible();
   await user.click(screen.getAllByRole("button", { name: "Connect" })[0]!);
-  expect(window.location.hash).toBe("#/settings/source-control");
+  expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
 });
 
 it("shows the connect page, and no list, when no tracker is connected", async () => {
@@ -357,7 +357,7 @@ it("adds when a closed issue was closed to the line under its title, from closed
   setIssuesApi(createIssuesMock());
   const user = userEvent.setup();
   render(<IssuesPage />);
-  await user.click(await screen.findByRole("button", { name: "Closed · 2" }));
+  await user.click(await screen.findByRole("button", { name: "Closed 2" }));
   const dated = (await screen.findByRole("button", { name: "Settings rows jump when a scope changes" })).closest("li")!;
   expect(within(dated).getByText(/opened by riley · closed 2 days ago/)).toBeVisible();
   const undated = screen.getByRole("button", { name: "Offer a dark favicon" }).closest("li")!;
@@ -513,4 +513,46 @@ it("keeps issue row buttons, Copy link, and Search issues input at WCAG 24px+ ta
   expect(css).toMatch(/\.iss-search\s+input\s*\{[^}]*height:\s*26px;/s);
   expect(css).toMatch(/\.iss-clear\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/s);
   expect(css).toMatch(/\.iss-open\s*\{[^}]*min-height:\s*24px;/s);
+});
+
+it("scopes compact rail New issue button styling to direct children and keeps New issue accessible on phone", async () => {
+  const css = readFileSync(join(process.cwd(), "src/features/issues/issues.css"), "utf8");
+  expect(css).toMatch(/\.iss-rail\s+\.iss-ctls\s*>\s*\.btn\s*\{/);
+  expect(css).not.toMatch(/\.iss-rail\s+\.iss-ctls\s+\.btn\s*\{/);
+
+  setViewportWidth(390);
+  setIssuesApi(createIssuesMock());
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  const trigger = await screen.findByRole("button", { name: "New issue" });
+  expect(trigger).toBeVisible();
+  await user.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "New issue" });
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeVisible();
+  expect(within(dialog).getByRole("button", { name: "Create issue" })).toBeVisible();
+  setViewportWidth(1200);
+});
+
+it("opens the All trackers popover start-aligned rightward instead of leftward over the sidebar", async () => {
+  setViewportWidth(1280);
+  setIssuesApi(createIssuesMock());
+  const user = userEvent.setup();
+  render(<IssuesPage />);
+  const trigger = await screen.findByRole("button", { name: "Tracker: All trackers" });
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(272, 80, 96, 26));
+  await user.click(trigger);
+  const pop = await screen.findByRole("dialog", { name: "Tracker" });
+  expect(pop.style.left).toBe("272px");
+  expect(pop.style.right).toBe("");
+  expect(pop.style.transformOrigin).toBe("top left");
+});
+
+it("omits a leading ' on ' when the only connected tracker has no scope", async () => {
+  const mock = createIssuesMock({
+    trackers: [{ tracker: "linear", connected: true, scope: null }],
+    issues: [],
+  });
+  setIssuesApi(mock);
+  render(<IssuesPage />);
+  expect(await screen.findByText("Open issues from Linear show up here.")).toBeVisible();
 });

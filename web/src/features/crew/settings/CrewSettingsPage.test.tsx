@@ -2,26 +2,16 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import type { EngineModels, EngineStatus, Project } from "../../../api/types";
+import type { EngineModels } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
 import { toWireGlobalSettings, toWireProjectProfile } from "../home/crewProfileCodec";
 import * as channel from "../home/crewChannelApi";
-import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles, useCrewProfileWrites } from "../home/crewProfileStore";
+import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../home/crewProfileStore";
+import { makeEngineStatus } from "../home/tests/test-support";
 import { auditA11y } from "../shared/a11yAudit.test-support";
 import { CrewSettingsPage } from "./CrewSettingsPage";
-
-const makeProject = (id: string, name: string): Project => ({
-  id,
-  name,
-  path: `/workspace/${name}`,
-  trusted: true,
-  is_git: true,
-  created_at: "2026-01-01T00:00:00Z",
-  managed: false,
-  scratch: false,
-});
+import { makeProject, resetCrewSettingsTest } from "./test-support";
 
 let mock: MockApi;
 
@@ -37,25 +27,7 @@ async function pickModel(
 }
 
 beforeEach(() => {
-  mock = installMockFetch();
-  mock.reset("crew");
-  useCrewProfileWrites.setState(new Map(), true);
-  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
-  useCrewProfiles.setState({
-    global: {
-      ...DEFAULT_CREW_GLOBAL,
-      roles: DEFAULT_CREW_GLOBAL.roles.map((role) => ({ ...role })),
-    },
-    projects: {},
-  });
-  useWorkspace.setState({
-    projects: {
-      data: [makeProject("p-app", "orbyn-app"), makeProject("p-web", "orbyn-web")],
-      error: null,
-      loading: false,
-    },
-    engines: { data: [], error: null, loading: false },
-  });
+  mock = resetCrewSettingsTest([makeProject("p-app", "orbyn-app"), makeProject("p-web", "orbyn-web")]);
 });
 
 describe("Settings › Crew (CrewSettingsPage)", () => {
@@ -193,6 +165,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
       );
     });
     expect(screen.getByRole("switch", { name: "Auto-setup new projects" })).not.toBeChecked();
+    await userEvent.setup().click(screen.getByRole("button", { name: /Per-project teams/ }));
     expect(screen.getByText("Proposal ready")).toBeVisible();
     expect(fetchSpy.mock.calls.some(([url]) => String(url).includes("/api/crew/settings"))).toBe(true);
     expect(
@@ -240,58 +213,11 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     await user.click(within(table).getByRole("switch", { name: "Enable Builder" }));
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")?.enabled).toBe(false);
 
-    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" })); await user.click(screen.getByRole("button", { name: "Add role" }));
     expect(within(table).getAllByRole("row").slice(1)).toHaveLength(5);
   });
 
-  it("renders Per-project teams CTAs linking to #/crew/setup?project=<id>, including stale status", () => {
-    const customProfile = buildDefaultProjectProfile("p-app", DEFAULT_CREW_GLOBAL, "ready");
-    customProfile.useGlobalDefaults = false;
-    const globalProfile = buildDefaultProjectProfile("p-global", DEFAULT_CREW_GLOBAL, "ready");
-    globalProfile.useGlobalDefaults = true;
-    const staleProfile = buildDefaultProjectProfile("p-stale", DEFAULT_CREW_GLOBAL, "stale");
-    staleProfile.useGlobalDefaults = false;
-
-    useWorkspace.setState({
-      projects: {
-        data: [
-          makeProject("p-app", "orbyn-app"),
-          makeProject("p-global", "orbyn-global"),
-          makeProject("p-stale", "orbyn-stale"),
-          makeProject("p-web", "orbyn-web"),
-        ],
-        error: null,
-        loading: false,
-      },
-    });
-
-    useCrewProfiles.setState({
-      projects: {
-        "p-app": customProfile,
-        "p-global": globalProfile,
-        "p-stale": staleProfile,
-      },
-    });
-
-    render(<CrewSettingsPage />);
-
-    expect(screen.getByText("Custom team · 4 bots · Isolated")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Edit team" })).toHaveAttribute("href", "#/crew/setup?project=p-app");
-
-    expect(screen.getByText("Using global defaults · 4 bots")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Customize" })).toHaveAttribute("href", "#/crew/setup?project=p-global");
-
-    expect(screen.getByText("Needs re-check")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Re-scan" })).toHaveAttribute("href", "#/crew/setup?project=p-stale");
-
-    expect(screen.getByText("Not set up yet")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Set up with Chief of Staff" })).toHaveAttribute(
-      "href",
-      "#/crew/setup?project=p-web",
-    );
-  });
-
-  it("toggles Advanced and updates Max parallel bots, Turn limit, and Clean up bot worktrees", async () => {
+  it("toggles Advanced and updates Max parallel bots and Clean up bot worktrees", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
 
@@ -306,9 +232,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     await user.click(screen.getByRole("button", { name: "Decrease max parallel bots" }));
     expect(useCrewProfiles.getState().global.maxParallelBots).toBe(3);
 
-    await user.click(screen.getByRole("button", { name: "Turn limit per task" }));
-    await user.click(screen.getByRole("option", { name: "60 turns" }));
-    expect(useCrewProfiles.getState().global.turnLimit).toBe(60);
+    expect(screen.queryByRole("button", { name: "Turn limit per task" })).toBeNull();
+    expect(document.getElementById("crew-turn-limit-per-task")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Clean up bot worktrees" }));
     await user.click(screen.getByRole("option", { name: "Manually" }));
@@ -317,25 +242,26 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(document.getElementById("crew-advanced")).not.toBeNull();
   });
 
-  it("shows the active Advanced controls at global scope, including read-only Sub-bot delegation, and does not mount retired legacy doors", async () => {
+  it("shows the active Advanced controls at global scope, drops static Sub-bot delegation, and mounts Crew limits and links", async () => {
     const user = userEvent.setup();
     render(<CrewSettingsPage />);
 
     await user.click(screen.getByRole("button", { name: "Advanced" }));
 
     expect(screen.getByRole("group", { name: "Max parallel bots" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "Turn limit per task" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Turn limit per task" })).toBeNull();
     expect(screen.getByRole("button", { name: "Clean up bot worktrees" })).toBeVisible();
-    expect(screen.getByText("Sub-bot delegation")).toBeVisible(); expect(screen.getByText("1 level (Chief of Staff only)")).toBeVisible();
+    expect(screen.queryByText("Sub-bot delegation")).toBeNull();
+    expect(screen.queryByText("1 level (Chief of Staff only)")).toBeNull();
 
-    expect(screen.queryByRole("region", { name: "Review capacity" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Escapes" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Independent oracle" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Reviewer backtest" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Free disk space Crew needs" })).toBeNull();
-    expect(screen.queryByText(/Independent oracle|Reviewer backtest|Free disk space Crew needs/i)).toBeNull();
+    expect(await screen.findByLabelText("Crew turn budget")).toBeVisible();
+    expect(screen.getByRole("spinbutton", { name: "Free disk space Crew needs" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open Review capacity" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
+    expect(screen.getByRole("link", { name: "Open Crew" })).toHaveAttribute("href", "#/crew/team");
+
+    expect(screen.queryByRole("region", { name: "Crew pages" })).toBeNull();
+    expect(screen.queryByText(/Independent oracle|Reviewer backtest/i)).toBeNull();
     expect(screen.queryByRole("link", { name: /Open Independent oracle|Open Reviewer backtest/ })).toBeNull();
-    expect(document.getElementById("crew-free-disk-space")).toBeNull();
   });
 
   it("renders Provider default, live engine model IDs, unrecognized options, and picks Claude Sonnet 4.6 via cross-provider picker", async () => {
@@ -374,8 +300,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     useWorkspace.setState({
       engines: {
         data: [
-          { id: "claude", name: "Claude Code", installed: true } as unknown as EngineStatus,
-          { id: "codex", name: "Codex", installed: true } as unknown as EngineStatus,
+          makeEngineStatus("claude", "Claude Code"),
+          makeEngineStatus("codex", "Codex"),
         ],
         error: null,
         loading: false,
@@ -387,20 +313,20 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const chiefTrigger = screen.getByRole("button", { name: "Model for Chief of Staff" });
     expect(chiefTrigger).toHaveAttribute("data-model", "legacy-display-name");
     await user.click(chiefTrigger);
-    const claudeGroup = within(screen.getByRole("dialog", { name: "Model for Chief of Staff" })).getByRole("group", { name: "Claude SDK" });
+    const claudeGroup = within(screen.getByRole("dialog", { name: "Model for Chief of Staff" })).getByRole("group", { name: "Claude Code" });
     expect(within(claudeGroup).getByRole("option", { name: "legacy-display-name (unrecognized)" })).toHaveAttribute("aria-selected", "true");
     expect(within(claudeGroup).getByRole("option", { name: "Provider default" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
     expect(screen.getByRole("button", { name: "Model for Builder" })).toHaveAttribute("data-model", "default");
 
-    await pickModel(user, "Model for Builder", "Claude SDK", "Claude Sonnet 4.6");
+    await pickModel(user, "Model for Builder", "Claude Code", "Claude Sonnet 4.6");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")).toMatchObject({
       provider: "Claude SDK",
       model: "claude-sonnet-4-6",
     });
 
-    await pickModel(user, "Model for Chief of Staff", "Claude SDK", "Claude Opus 4.6");
+    await pickModel(user, "Model for Chief of Staff", "Claude Code", "Claude Opus 4.6");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "chief")?.model).toBe(
       "claude-opus-4-6",
     );
@@ -625,7 +551,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     expect(appProfile?.roles.find((r) => r.id === "review")?.enabled).toBe(false);
     expect(useCrewProfiles.getState().global.defaultThreadMode).toBe("team");
 
-    // Select p-web and edit via sibling handlers (maxParallelBots, turnLimit, cleanup, updateRole, addRole, removeRole).
+    // Select p-web and edit via sibling handlers (maxParallelBots, cleanup, updateRole, addRole, removeRole).
     await user.click(scopeSelect); await user.click(screen.getByRole("option", { name: "orbyn-web" }));
     await user.click(screen.getByRole("button", { name: "Advanced" }));
     await user.click(screen.getByRole("button", { name: "Increase max parallel bots" }));
@@ -638,16 +564,15 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     });
     expect(useCrewProfiles.getState().projects["p-web"]?.roles.find((r) => r.id === "review")?.enabled).toBe(false);
 
-    await user.click(screen.getByRole("button", { name: "Turn limit per task" })); await user.click(screen.getByRole("option", { name: "24 turns" }));
     await user.click(screen.getByRole("button", { name: "Clean up bot worktrees" })); await user.click(screen.getByRole("option", { name: "When task finishes" }));
     await user.click(screen.getByRole("switch", { name: "Enable Builder" }));
-    await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
-    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" })); await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
+    await user.click(screen.getByRole("button", { name: "Add role" }));
 
     const webAfterAdd = useCrewProfiles.getState().projects["p-web"];
     expect(webAfterAdd).toMatchObject({
       maxParallelBots: 6,
-      turnLimit: 24,
+      turnLimit: 60,
       worktreeCleanup: "on_complete",
     });
     expect(webAfterAdd?.roles.find((r) => r.id === "build")?.enabled).toBe(false);
@@ -668,8 +593,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const table = screen.getByRole("table", { name: "Default team template" });
     expect(table).not.toHaveAttribute("data-has-removable");
 
-    await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
-    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" })); await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
+    await user.click(screen.getByRole("button", { name: "Add role" }));
 
     expect(table).toHaveAttribute("data-has-removable", "true");
     expect(container.querySelector('.crew-role-dot[data-role="design"]')).not.toBeNull();

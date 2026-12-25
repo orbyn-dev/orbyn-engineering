@@ -14,6 +14,7 @@ import { AlwaysOnCard } from "./AlwaysOnCard";
 import { crewNextGenApi, getBriefing } from "./api";
 import { ContinuityCard } from "./ContinuityCard";
 import { FeatureHealthCard } from "./FeatureHealthCard";
+import { fetchOutcomeDigest } from "../brief/outcomeDigestApi";
 import { hasBriefingContent, ProjectReturnBriefing } from "./ReturnBriefingCard";
 import { RealityRecords } from "./RealityRecord";
 import { WorkspacesRecord } from "./WorkspacesRecord";
@@ -139,20 +140,26 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
         <RecordSlot onReady={onOpenerReady} view={briefing} id="while-away" label="While you were away" render={(data, view) => {
           const approvals = (data.pausedRoutineReceipts ?? []).filter((receipt) => receipt.status === "paused_for_approval" && data.routines.some((routine) => routine.id === receipt.routineId)).length;
           const blockers = data.unresolvedBlockers.length;
+          const regressions = data.discoveredRegressions.length;
           const challenged = data.decisionsNeedingAttention.length;
           const parts = [blockers ? `${blockers} ${blockers === 1 ? "blocker" : "blockers"}` : null, challenged ? `${challenged} challenged ${challenged === 1 ? "decision" : "decisions"}` : null, approvals ? `${approvals} approval${approvals === 1 ? "" : "s"} needed` : null].filter(Boolean);
           const extra = [data.pausedCheckpoints, data.discoveredRegressions, data.verifiedOutcomes, data.recommendedNextActions].map((items, index) => items.length ? `${items.length} ${["paused checkpoint", "regression", "verified outcome", "next action"][index]}${items.length === 1 ? "" : "s"}` : null).filter(Boolean);
           const empty = !hasBriefingContent(data), summary = empty ? "No updates yet." : (parts.length ? parts : extra).join(" · ");
-          return <Receipt id="while-away" label="While you were away" tone={empty ? "good" : "wait"} mark={empty ? "✓" : "!"} state={empty ? "empty" : "ready"} summary={summary} writeError={view.writeError} onRetry={view.retry}
+          const urgent = blockers > 0 || regressions > 0;
+          const tone = empty ? "good" : urgent ? "bad" : "wait";
+          const mark = empty ? "✓" : urgent ? "!" : "•";
+          return <Receipt id="while-away" label="While you were away" tone={tone} mark={mark} state={empty ? "empty" : "ready"} summary={summary} writeError={view.writeError} onRetry={view.retry}
             actions={<button type="button" className="cng-rec-act primary" aria-label="Review while you were away" {...opener("while-away")}>Review</button>} />;
         }} />
         <RecordSlot onReady={onOpenerReady} view={continuity} id="continuity" label="Continuity" render={(state, view) => {
           const paused = state.checkpoints.find((checkpoint) => checkpoint.status === "paused_for_owner");
           const holds = state.activeHolds.filter((hold) => !hold.clearedAt);
-          const mode = state.policies[0]?.mode === "authorized_fallback" ? "Authorized fallback" : "Strict (NoSilentModelSwap)";
+          const mode = state.policies[0]?.mode === "authorized_fallback" ? "Authorized fallback" : "Strict — keeps selected model";
           const summary = paused ? paused.interruptionReason ?? paused.objective : holds.length ? `${holds.length} active provider ${holds.length === 1 ? "hold" : "holds"}` : "No paused checkpoints";
           const alert = Boolean(paused || holds.length);
-          return <Receipt id="continuity" label="Continuity" tone={alert ? "wait" : "good"} mark={alert ? "!" : "✓"} state={alert ? "ready" : "empty"} summary={summary} meta={paused ? `${mode} · PauseForOwner` : mode} writeError={view.writeError} onRetry={view.retry}
+          const tone = !alert ? "good" : holds.length && !paused ? "bad" : "wait";
+          const mark = !alert ? "✓" : paused ? "⏸" : "!";
+          return <Receipt id="continuity" label="Continuity" tone={tone} mark={mark} state={alert ? "ready" : "empty"} summary={summary} meta={paused ? `${mode} · Pause for owner` : mode} writeError={view.writeError} onRetry={view.retry}
             actions={<>{paused ? <button type="button" className="cng-rec-act primary" disabled={view.busy} onClick={() => void view.write(() => api.resumeCheckpoint(paused.id))}>Resume</button> : null}
               <button type="button" className="cng-rec-act" aria-label="Open Continuity detail" {...opener("continuity")}>Open</button></>} />;
         }} />
@@ -163,30 +170,33 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
           const empty = count === 0 && grants.length === 0;
           const scopes = [...new Set(grants.map((grant) => grant.scope))].map((scope) => `${SCOPE_LABELS[scope]} granted`);
           const summary = empty ? "No active workspaces or grants" : `${count} ${count === 1 ? "workspace" : "workspaces"} · ${grants.length} ${grants.length === 1 ? "grant" : "grants"} · ${takeover ? "owner in control" : "browser control idle"}`;
-          return <Receipt id="workspace" label="Workspace access" tone={empty ? "good" : takeover ? "wait" : "blue"} mark={empty ? "✓" : takeover ? "!" : "↻"} state={empty ? "empty" : "ready"} summary={summary} meta={empty || scopes.length === 0 ? undefined : scopes.join(" · ")} writeError={view.writeError} onRetry={view.retry}
+          return <Receipt id="workspace" label="Workspace access" tone={empty ? "good" : takeover ? "wait" : "blue"} mark={empty ? "✓" : takeover ? "•" : "↻"} state={empty ? "empty" : "ready"} summary={summary} meta={empty || scopes.length === 0 ? undefined : scopes.join(" · ")} writeError={view.writeError} onRetry={view.retry}
             actions={<button type="button" className="cng-rec-act" aria-label="Open workspace access detail" {...opener("workspace")}>Open</button>} />;
         }} />
         <RecordSlot onReady={onOpenerReady} view={always} id="always-on" label="Always-On" render={(state, view) => {
           const openObservations = state.observations.filter((observation) => observation.status === "open");
           const first = openObservations[0];
           const leases = state.runnerLeases.length;
-          const leaseCount = `${leases} ${leases === 1 ? "runner lease" : "runner leases"}`;
+          const leaseCount = `${leases} ${leases === 1 ? "active runner" : "active runners"}`;
           const summary = view.busy && first
             ? `${OBSERVATION_KIND_LABELS[first.kind]} open · ${leaseCount}`
             : `${openObservations.length} open ${openObservations.length === 1 ? "observation" : "observations"} · ${leaseCount}`;
-          return <Receipt id="always-on" label="Always-On" tone={first ? "wait" : "good"} mark={first ? "!" : "✓"} state={view.busy ? "busy" : first ? "ready" : "empty"} summary={summary} meta={first ? `${OBSERVATION_KIND_LABELS[first.kind]} at ${first.revision}` : undefined} writeError={view.writeError} onRetry={view.retry}
+          const urgent = first?.kind === "ci_failure" || first?.kind === "perf_regression";
+          const tone = !first ? "good" : urgent ? "bad" : "blue";
+          const mark = !first ? "✓" : urgent ? "!" : "●";
+          return <Receipt id="always-on" label="Always-On" tone={tone} mark={mark} state={view.busy ? "busy" : first ? "ready" : "empty"} summary={summary} meta={first ? `${OBSERVATION_KIND_LABELS[first.kind]} at ${first.revision}` : undefined} writeError={view.writeError} onRetry={view.retry}
             actions={<><button type="button" className="cng-rec-act" disabled={view.busy || !first} onClick={() => { if (first) void view.write(() => api.dismissObservation(first.id)); }}>{view.busy ? "Dismissing…" : "Dismiss"}</button>
               <button type="button" className="cng-rec-act" aria-label="Open Always-On detail" {...opener("always-on")}>Open</button></>} />;
         }} />
         <RecordSlot onReady={onOpenerReady} view={compare} id="compare" label="Compare evidence" render={(data, view) => {
           const run = data.runs[0];
           const outcome = !run ? { tone: "good" as const, mark: "✓", state: "empty", summary: "No comparisons yet." }
-            : run.status === "no_winner" || run.status === "inconclusive" ? { tone: "wait" as const, mark: "!", state: "ready", summary: "No winner · Inconclusive" }
+            : run.status === "no_winner" || run.status === "inconclusive" ? { tone: "wait" as const, mark: "?", state: "ready", summary: "No winner · Inconclusive" }
             : run.status === "cancelled" ? { tone: "muted" as const, mark: "↻", state: "ready", summary: "Comparison cancelled" }
             : run.status === "proposed" || run.status === "running" ? { tone: "blue" as const, mark: "↻", state: "running", summary: `Comparison running · ${run.candidates.length} ${run.candidates.length === 1 ? "candidate" : "candidates"}` }
             : { tone: "blue" as const, mark: "↻", state: "ready", summary: "Comparison complete · Owner decision required" };
           const running = run?.status === "proposed" || run?.status === "running";
-          const meta = run ? `${running ? "" : `${run.candidates.length} ${run.candidates.length === 1 ? "candidate" : "candidates"} · `}Base ${run.baseRevision} · Fixture ${run.fixtureDigest}` : undefined;
+          const meta = run ? `${running ? "" : `${run.candidates.length} ${run.candidates.length === 1 ? "candidate" : "candidates"} · `}Base ${run.baseRevision}` : undefined;
           return <Receipt id="compare" label="Compare evidence" {...outcome} summary={outcome.summary} meta={meta} writeError={view.writeError} onRetry={view.retry}
             actions={<button type="button" className="cng-rec-act" aria-label="Open compare evidence detail" {...opener("compare")}>Open</button>} />;
         }} />
@@ -203,8 +213,9 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
           const empty = features.length === 0;
           const summary = empty ? "No maintained features registered for this project yet." : paused ? "Watcher paused · Evidence preserved" : parts.length > 0 ? parts.join(" · ") : `${verified} verified`;
           const meta = empty ? undefined : paused ? `${decisions} bound ${decisions === 1 ? "decision" : "decisions"} · ${checks} ${checks === 1 ? "check" : "checks"}` : "Watcher on";
-          const tone = empty || paused || atRisk || invalidated ? (empty ? "good" : "wait") : "good";
-          return <Receipt id="feature-health" label="Feature health" tone={tone} mark={tone === "good" ? "✓" : "!"} state={empty ? "empty" : paused ? "paused" : "ready"} summary={summary} meta={meta} writeError={view.writeError} onRetry={view.retry}
+          const tone = empty ? "good" : invalidated > 0 ? "bad" : paused || atRisk > 0 ? "wait" : "good";
+          const mark = tone === "good" ? "✓" : tone === "bad" ? "!" : "◐";
+          return <Receipt id="feature-health" label="Feature health" tone={tone} mark={mark} state={empty ? "empty" : paused ? "paused" : "ready"} summary={summary} meta={meta} writeError={view.writeError} onRetry={view.retry}
             actions={<button type="button" className="cng-rec-act" aria-label="Open feature health detail" {...opener("feature-health")}>Open</button>} />;
         }} />
       </div>
@@ -242,7 +253,14 @@ export function RecordDestination({ projectId, destination, proofRows = [], runR
         <button ref={back} type="button" className="cng-dest-back" aria-label="Back to Activity" onClick={onBack}>← Activity</button>
         <h2 className="cng-dest-title">{title}</h2>
       </div>
-      {destination === "while-away" ? <ProjectReturnBriefing projectId={projectId} proofRows={proofRows} runRows={runRows} />
+      {destination === "while-away" ? (
+        <ProjectReturnBriefing
+          projectId={projectId}
+          proofRows={proofRows}
+          runRows={runRows}
+          outcomeDigestFetcher={fetchOutcomeDigest}
+        />
+      )
         : destination === "continuity" ? (
           <DestinationRecord projectId={projectId} load={loadContinuity} name="continuity">
             {(state, write, busy) => <ContinuityCard state={state} bots={state.botIds} disabled={busy}

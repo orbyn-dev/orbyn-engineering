@@ -13,8 +13,8 @@ use super::ownership::{
 };
 use super::providers::current_platform;
 use super::{
-    InstallRoots, PackageSpec, home_dir, install_roots, is_nix_store_path, normalize,
-    plan_from_paths, tool_answer, under, volta_home,
+    InstallRoots, PackageSpec, install_roots, is_nix_store_path, normalize, plan_from_paths,
+    tool_answer, under, volta_home,
 };
 use crate::agents::driver::{EngineProbe, UpdatePlan};
 use crate::agents::engines::lifecycle::probe::real_path;
@@ -264,16 +264,12 @@ pub(super) async fn resolve_pi(probe: &EngineProbe) -> ResolvedMaintenance {
     {
         return mise;
     }
-    if let Some(port) = resolve_macports_owner(command, &real, cfg!(windows)).await {
-        let mut res = ResolvedMaintenance::manual(latest);
-        if !port.is_empty() {
-            res.manual_hint = Some(format!("sudo port upgrade {port}"));
-        }
+    if let Some(res) = super::providers::resolve_macports_manual(command, &real, latest).await {
         return res;
     }
     let mut roots = install_roots(&normalize(&real.to_string_lossy())).await;
     roots.volta = volta_home(&real, command, &PI_SPEC);
-    let home = home_dir();
+    let home = crate::util::home_dir();
     resolve_pi_from(&real, command, &roots, &env, home.as_deref())
 }
 

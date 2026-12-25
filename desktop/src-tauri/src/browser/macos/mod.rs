@@ -96,15 +96,6 @@ pub(super) use self::capture::capture;
 /// The longest probe result accepted back from the page, in bytes: the limit the probe text has.
 const MAX_PROBE_RESULT: usize = super::page_js::MAX_PROBE_TEXT_BYTES;
 
-/// What a job says when the page's console could not be read.
-const NO_CONSOLE: &str = "The page's console could not be read.";
-
-/// What a job says when the page could not be measured.
-const NO_MEASURES: &str = "The page could not be measured.";
-
-/// What a job says when the page probe could not run.
-const NO_PROBE: &str = "The page probe could not run.";
-
 /// What a job says when WebKit could not compile and add the network guard. Nothing is loaded then.
 const NO_GUARD: &str = "The page's network guard could not be prepared.";
 
@@ -250,7 +241,6 @@ fn decide_action(
             // No main-frame response has been accepted yet: this is the first navigation's own
             // server redirect (the loopback check above already ran), still the same document.
             if progress.status.is_none() && progress.loaded.is_none() {
-                progress.status = None;
                 return ActionDecision::Allow;
             }
             progress.moved = true;
@@ -328,7 +318,7 @@ fn decide_response(
     if !main_frame {
         return ResponseDecision::Allow;
     }
-    if !progress.requested || !progress.started || progress.moved || progress.left {
+    if !progress.requested || !progress.started {
         return ResponseDecision::Cancel;
     }
     let Some(code) = status else {

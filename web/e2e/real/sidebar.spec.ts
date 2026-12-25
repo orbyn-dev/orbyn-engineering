@@ -5,7 +5,9 @@ import { type Service, libraryReady, openPanelTab, startService, toggleTerminal 
 interface Thread {
   id: string;
   title: string;
-  lifecycle: { pinned_at: string | null; settled_at: string | null; snoozed_until: string | null; position: number };
+  model: string | null;
+  effort?: string | null;
+  lifecycle: { pinned_at: string | null; settled_at: string | null; snoozed_until: string | null; position: number; permission_mode?: string };
 }
 
 let service: Service;
@@ -52,7 +54,7 @@ test.beforeEach(async ({ page }) => {
 
 test("settle moves to the shelf and undo restores it", async ({ page }) => {
   await row(page, "Alpha").hover();
-  await row(page, "Alpha").getByRole("button", { name: "Settle thread" }).click();
+  await row(page, "Alpha").getByRole("button", { name: "Settle chat" }).click();
   await expect(page.getByRole("button", { name: "Settled" })).toBeVisible();
   await expect.poll(async () => (await thread(ids.Alpha ?? "")).lifecycle.settled_at).not.toBeNull();
   await page.getByRole("button", { name: /to undo/ }).click();
@@ -62,10 +64,10 @@ test("settle moves to the shelf and undo restores it", async ({ page }) => {
 
 test("the menu pins, snoozes through Custom and wakes", async ({ page }) => {
   await row(page, "Bravo").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Pin thread" }).click();
+  await page.getByRole("menuitem", { name: "Pin chat" }).click();
   await expect.poll(async () => (await thread(ids.Bravo ?? "")).lifecycle.pinned_at).not.toBeNull();
   await row(page, "Bravo").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Unpin thread" }).click();
+  await page.getByRole("menuitem", { name: "Unpin chat" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Unpinned" })).toBeVisible();
 
   await row(page, "Bravo").click({ button: "right" });
@@ -75,7 +77,7 @@ test("the menu pins, snoozes through Custom and wakes", async ({ page }) => {
   await expect.poll(async () => (await thread(ids.Bravo ?? "")).lifecycle.snoozed_until).not.toBeNull();
   await expect(page.getByRole("button", { name: /^Snoozed/ })).toBeVisible();
   await row(page, "Bravo").hover();
-  await row(page, "Bravo").getByRole("button", { name: "Wake thread now" }).click();
+  await row(page, "Bravo").getByRole("button", { name: "Wake chat now" }).click();
   await expect.poll(async () => (await thread(ids.Bravo ?? "")).lifecycle.snoozed_until).toBeNull();
 });
 
@@ -143,7 +145,7 @@ test("multi-select settles in bulk, and press-drag settles a range", async ({ pa
   const rows = page.locator("li[data-section=active]");
   const first = rows.first();
   await first.hover();
-  const settle = await first.getByRole("button", { name: "Settle thread" }).boundingBox();
+  const settle = await first.getByRole("button", { name: "Settle chat" }).boundingBox();
   const end = await rows.nth(1).boundingBox();
   if (!settle || !end) throw new Error("no rows");
   await page.mouse.move(settle.x + 8, settle.y + 8);
@@ -192,25 +194,24 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
     .filter({ has: page.locator("b", { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
   await expect(claudeOption).toHaveCount(1);
   await claudeOption.click();
-  await expect.poll(async () => (await thread(id) as unknown as { model: string | null }).model).not.toBeNull();
+  await expect.poll(async () => (await thread(id)).model).not.toBeNull();
   await expect(trigger).toBeVisible();
   await expect(trigger).toContainText(label === "Default" ? "Default model" : label.replace(/^(gpt-|claude[ -])/i, ""));
 
   const effort = page.getByRole("menuitem", { name: /^Effort:/ });
-  if (await effort.isVisible()) {
-    await effort.click();
-    const value = page.getByRole("menuitemradio").first();
-    const name = (await value.locator("span").first().innerText()).trim();
-    await value.click();
-    await expect(page.getByRole("menuitem", { name: new RegExp(`^Effort: ${name}`) })).toBeVisible();
-    expect((await thread(id) as unknown as { effort: string | null }).effort).not.toBeNull();
-  }
+  await expect(effort).toBeVisible();
+  await effort.click();
+  const value = page.getByRole("menuitemradio").first();
+  const name = (await value.locator("span").first().innerText()).trim();
+  await value.click();
+  await expect(page.getByRole("menuitem", { name: new RegExp(`^Effort: ${name}`) })).toBeVisible();
+  await expect.poll(async () => (await thread(id)).effort).not.toBeNull();
 
   await page.getByRole("menuitem", { name: "Permissions: Full access", exact: true }).click();
   await expect(page.getByText("Runs all commands without restrictions.")).toBeVisible();
   await page.getByRole("menuitemradio", { name: "Supervised" }).click();
   await expect
-    .poll(async () => (await thread(id) as unknown as { lifecycle: { permission_mode: string } }).lifecycle.permission_mode)
+    .poll(async () => (await thread(id)).lifecycle.permission_mode)
     .toBe("supervised");
   await expect(page.getByRole("menuitem", { name: "Permissions: Supervised", exact: true })).toBeVisible();
   await service.api("PATCH", `/api/threads/${id}`, { permission_mode: "full_access" });
@@ -304,11 +305,9 @@ test("every settings section loads from the real service", async ({ page }) => {
   await page.goto(`${service.page}#/settings/general`);
   const nav = page.getByRole("navigation", { name: "Settings sections" });
   for (const [group, sections] of [
-    ["General", ["Keybindings", "About"]],
-    ["Projects", ["Source control", "Worktrees"]],
-    ["Crew & automation", ["Schedule defaults"]],
-    ["Account & usage", ["Maintenance", "Labs"]],
-    ["Chat & Code", ["Diffs & pull requests", "Chat"]],
+    ["Preferences", ["Keybindings"]],
+    ["Privacy & System", ["System & About"]],
+    ["Workspace & AI", ["Git & Pull Requests", "Chat & Threads"]],
   ] as const) {
     const pages = nav.getByRole("group", { name: group, exact: true });
     for (const name of sections) {

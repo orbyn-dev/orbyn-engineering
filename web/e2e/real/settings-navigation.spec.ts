@@ -16,17 +16,16 @@ test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 })
 const settings = (page: Page) => page.getByRole("region", { name: "Settings" });
 const nav = (page: Page) => settings(page).getByRole("navigation", { name: "Settings sections" });
 
-test("six settings group headings list all 19 enabled pages and every address opens its page", async ({ page }) => {
+test("three settings clusters list all 10 enabled pages and every address opens its page", async ({ page }) => {
   test.setTimeout(150_000);
   await page.goto(`${service.page}#/settings/general`);
   await expect(nav(page)).toBeVisible({ timeout: 30_000 });
-  for (const group of ["General", "Chat & Code", "Projects", "Crew & automation", "Connections & access", "Account & usage"]) {
+  for (const group of ["Preferences", "Workspace & AI", "Privacy & System"]) {
     await expect(nav(page).getByRole("group", { name: group, exact: true })).toBeVisible();
   }
   const hrefs = await nav(page).locator('a[href^="#/settings/"]').evaluateAll((items) => items.map((item) => item.getAttribute("href")!));
-  expect(hrefs).toHaveLength(19);
-  expect(new Set(hrefs).size).toBe(19);
-  expect(hrefs.some((href) => href.endsWith("/connections"))).toBe(true);
+  expect(hrefs).toHaveLength(10);
+  expect(new Set(hrefs).size).toBe(10);
   expect(hrefs.some((href) => href.endsWith("/crew"))).toBe(true);
   expect(hrefs.some((href) => href.endsWith("/account"))).toBe(false);
   for (const href of hrefs) {
@@ -57,8 +56,8 @@ test("a sub-page shows its breadcrumb, and an unknown or switched-off page opens
 });
 
 test("an address that names a row scrolls it into view, focuses and rings it, and a click takes the ring away", async ({ page }) => {
-  await page.goto(`${service.page}#/settings/chat/search-engine`);
-  const row = page.locator("#chat-search-engine");
+  await page.goto(`${service.page}#/settings/chat/word-wrap`);
+  const row = page.locator("#chat-word-wrap");
   await expect(row).toHaveAttribute("data-anchored", "true", { timeout: 30_000 });
   await expect(row).toBeFocused();
   const box = await row.boundingBox();
@@ -72,6 +71,6 @@ test("an address that names a row scrolls it into view, focuses and rings it, an
 
   // A row the page does not have opens the page and rings nothing.
   await page.goto(`${service.page}#/settings/chat/no-such-row`);
-  await expect(settings(page).getByRole("heading", { level: 1, name: "Chat" })).toBeAttached();
+  await expect(settings(page).getByRole("heading", { level: 1, name: "Chat & Threads" })).toBeAttached();
   await expect(page.locator("[data-anchored='true']")).toHaveCount(0);
 });

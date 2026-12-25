@@ -1,11 +1,32 @@
-import { CornerDownRight, Pencil, Send, X } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api } from "../api";
+import "./queueEditor.css";
+import { ArrowDown, ArrowUp, CornerDownRight, GripVertical, Pencil, Send, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCommand } from "../../../product/shell/shortcuts";
+import { SESSION_TAB, useUi } from "../../../product/state/ui";
+import { ApiFailure, api, ignoreStaleConflict } from "../api";
 import { steerWithMark } from "../../../product/state/steerMarks";
-import { isCrewWakePrompt } from "../../../product/timeline/botResult";
+import { isCrewChiefNudgePrompt, isCrewWakePrompt } from "../../../product/timeline/botResult";
 import type { QueuedMessage } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { Button, IconButton } from "../../../ui/controls";
+
+const isMovable = (item: QueuedMessage) => !item.held && !isCrewWakePrompt(item.prompt);
+
+const isStaleConflict = (failure: unknown): boolean =>
+  failure instanceof ApiFailure
+    ? failure.status === 409
+    : typeof failure === "object" && failure !== null && (failure as { status?: unknown }).status === 409;
+
+function canDropRange(items: QueuedMessage[], from: number, to: number): boolean {
+  if (from < 0 || to < 0 || from === to || from >= items.length || to >= items.length) return false;
+  for (let i = Math.min(from, to); i <= Math.max(from, to); i += 1) {
+    if (!isMovable(items[i]!)) return false;
+  }
+  return true;
+}
+
+const beforeIdForMove = (items: QueuedMessage[], from: number, to: number): string | null =>
+  to < from ? (items[to]?.id ?? null) : (items[to + 1]?.id ?? null);
 
 /** Messages waiting for the current turn, each with its own way to go sooner. */
 export function QueuedMessages({
@@ -14,8 +35,17 @@ export function QueuedMessages({
   running,
   canSteer = false,
   heldByTask = false,
+  onInspectHeldTask,
   onChange,
-  onEdit,
+  side = false,
+  onSaved,
+  onReordered,
+  onClose,
+  steeringQueue = false,
+  isSteeringQueue,
+  acquireSteerQueue,
+  onEditingChange,
+  onReorderingChange,
 }: {
   threadId: string;
   items: QueuedMessage[];
@@ -24,81 +54,319 @@ export function QueuedMessages({
   canSteer?: boolean;
   /** True when the session view shows the thread's task held needs_person: the prompt cannot resume past it. */
   heldByTask?: boolean;
+  onInspectHeldTask?(): void;
   onChange(): void;
-  /** Takes the text back into the composer once it has left the queue. */
-  onEdit(prompt: string): void;
+  side?: boolean;
+  onSaved?(saved: QueuedMessage): void;
+  onReordered?(items: QueuedMessage[]): void;
+  onClose?(): void;
+  steeringQueue?: boolean;
+  isSteeringQueue?: () => boolean;
+  acquireSteerQueue?: () => (() => void) | null;
+  onEditingChange?(editing: boolean): void;
+  onReorderingChange?(reordering: boolean): void;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const [staleMessage, setStaleMessage] = useState<string | null>(null);
+  const [editing, setEditing] = useState<QueuedMessage | null>(null);
+  const editingRef = useRef(false);
+  const [localSteering, setLocalSteering] = useState(false);
+  const localSteeringRef = useRef(false);
+  const [reordering, setReordering] = useState(false);
+  const reorderingRef = useRef(false);
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const draggingIdRef = useRef<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const moveButtonsRef = useRef(new Map<string, HTMLButtonElement | null>());
+  const refreshBtnRef = useRef<HTMLButtonElement | null>(null);
+  const pendingFocusRef = useRef<
+    | { kind: "move"; id: string; direction: "up" | "down"; previousIds: string; restoreOnSettle?: boolean }
+    | { kind: "refresh" }
+    | null
+  >(null);
+  const steering = Boolean(steeringQueue || localSteering);
+  const steeringNow = () => Boolean(isSteeringQueue?.() || steeringQueue || localSteeringRef.current);
+  const itemsKey = items.map((item) => item.id).join(",");
 
-  useEffect(() => setError(null), [items.length]);
+  const setEditingState = (next: QueuedMessage | null) => {
+    editingRef.current = next !== null;
+    setEditing(next);
+    onEditingChange?.(next !== null);
+  };
+
+  const setReorderingState = (active: boolean) => {
+    reorderingRef.current = active;
+    setReordering(active);
+    onReorderingChange?.(active);
+  };
+
+  useEffect(
+    () => () => {
+      editingRef.current = false;
+      onEditingChange?.(false);
+      reorderingRef.current = false;
+      onReorderingChange?.(false);
+    },
+    [onEditingChange, onReorderingChange],
+  );
+
+  useCommand("thread.editQueuedMessage", () => {
+    const last = items.findLast((item) => !isCrewWakePrompt(item.prompt));
+    if (side || editingRef.current || editing || steeringNow() || reorderingRef.current || !last) return false;
+    setEditingState(last);
+  });
+
+  useEffect(() => { setError(null); setStaleMessage(null); }, [itemsKey]);
+
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || reordering) return;
+    if (pending.kind === "refresh") {
+      if (!staleMessage) return;
+      pendingFocusRef.current = null;
+      refreshBtnRef.current?.focus();
+      return;
+    }
+    if (!pending.restoreOnSettle && itemsKey === pending.previousIds) return;
+    pendingFocusRef.current = null;
+    const primary = moveButtonsRef.current.get(`${pending.id}:${pending.direction}`);
+    const fallback = moveButtonsRef.current.get(`${pending.id}:${pending.direction === "up" ? "down" : "up"}`);
+    if (primary && !primary.disabled) primary.focus();
+    else if (fallback && !fallback.disabled) fallback.focus();
+  }, [itemsKey, reordering, staleMessage, error]);
 
   const act = (work: Promise<unknown>) => {
     setError(null);
     work.then(onChange, (failure: unknown) => setError(toFailure(failure).message));
   };
 
-  if (items.length === 0) return null;
+  const reorderItem = (fromIndex: number, toIndex: number, focusDirection?: "up" | "down") => {
+    if (editingRef.current || editing || steeringNow() || reorderingRef.current) return;
+    if (!canDropRange(items, fromIndex, toIndex)) return;
+    const source = items[fromIndex]!;
+    setReorderingState(true);
+    setError(null);
+    setStaleMessage(null);
+    pendingFocusRef.current = focusDirection
+      ? { kind: "move", id: source.id, direction: focusDirection, previousIds: itemsKey }
+      : null;
+    api
+      .reorderQueue(threadId, source.id, beforeIdForMove(items, fromIndex, toIndex), items.map((item) => item.id))
+      .then(
+        (updated) => {
+          if (onReordered) {
+            onReordered(updated);
+          } else {
+            pendingFocusRef.current = null;
+            onChange();
+          }
+        },
+        (failure: unknown) => {
+          if (isStaleConflict(failure)) {
+            pendingFocusRef.current = { kind: "refresh" };
+            setStaleMessage(toFailure(failure).message || "The queue changed. Refresh it and try again.");
+          } else {
+            if (pendingFocusRef.current?.kind === "move") {
+              pendingFocusRef.current = { ...pendingFocusRef.current, restoreOnSettle: true };
+            }
+            setError(toFailure(failure).message);
+          }
+        },
+      )
+      .finally(() => { setReorderingState(false); });
+  };
+
+  const clearDrag = () => { draggingIdRef.current = null; setDraggingId(null); setDropTargetId(null); };
+  const bindMoveRef = (key: string) => (node: HTMLButtonElement | null) => {
+    if (node) moveButtonsRef.current.set(key, node);
+    else moveButtonsRef.current.delete(key);
+  };
+
+  if (items.length === 0 && !editing) return null;
+  const waiting = items.some((item) => item.id === editing?.id);
   const held = items.some((item) => item.held);
+  const movableCount = items.filter(isMovable).length;
+  const controlsLocked = Boolean(editing) || steering || reordering;
   return (
-    <div className="queue" aria-label="Queued messages">
-      <span className="queue-label">{running ? "Queued · sends when this turn ends" : "Queued"}</span>
-      {items.map((item) =>
-        isCrewWakePrompt(item.prompt) ? (
-          <div key={item.id} className="queue-row">
-            <span className="queue-text muted">Bot results queued for Chief of Staff</span>
-            <IconButton label="Remove queued bot results" onClick={() => act(api.removeQueued(item.id))}>
-              <X size={14} aria-hidden />
-            </IconButton>
-          </div>
-        ) : (
-          <div key={item.id} className="queue-row">
+    <div className="queue" role="region" aria-label="Queued messages" data-queue-count={items.length}>
+      <div className="queue-head">
+        <span className="queue-label">{running ? "Queued · sends when this turn ends" : "Queued"}</span>
+        {items.length > 0 ? (
+          <span className="queue-count" data-queue-badge={items.length}>
+            {running ? `Queued · ${items.length}` : held ? `${items.length} held` : items.length}
+          </span>
+        ) : null}
+      </div>
+      {staleMessage ? (
+        <div className="queue-stale-banner" role="status" data-queue-stale="409">
+          <span className="queue-stale-text">{staleMessage}</span>
+          <Button ref={refreshBtnRef} small tone="primary" disabled={reordering} onClick={() => { setStaleMessage(null); setError(null); onChange(); }}>
+            Refresh order
+          </Button>
+        </div>
+      ) : null}
+      {editing && !waiting && (
+        <p className="field-error" role="alert">This message is no longer queued.</p>
+      )}
+      {editing && (
+        <QueueEditor
+          item={editing}
+          waiting={waiting}
+          onClose={(saved) => {
+            if (saved) onSaved?.(saved);
+            setEditingState(null);
+            onClose?.();
+          }}
+          onChange={onChange}
+        />
+      )}
+      <ol className="queue-list">
+      {items.map((item, index) => {
+        if (item.id === editing?.id) return null;
+        if (isCrewWakePrompt(item.prompt)) {
+          const nudge = isCrewChiefNudgePrompt(item.prompt);
+          return (
+            <li key={item.id} className="queue-row">
+              <span className="queue-text muted">
+                {nudge ? "Waiting for Chief of Staff update" : "Bot results queued for Chief of Staff"}
+              </span>
+              <IconButton
+                label={nudge ? "Remove queued Chief update request" : "Remove queued bot results"}
+                disabled={reordering}
+                onClick={() => { if (!reorderingRef.current) act(api.removeQueued(item.id)); }}
+              >
+                <X size={14} aria-hidden />
+              </IconButton>
+            </li>
+          );
+        }
+        const movable = isMovable(item) && movableCount > 1;
+        const canMoveUp = movable && index > 0 && isMovable(items[index - 1]!);
+        const canMoveDown = movable && index < items.length - 1 && isMovable(items[index + 1]!);
+        const canDrag = movable && !controlsLocked;
+        return (
+          <li
+            key={item.id}
+            className="queue-row"
+            draggable={canDrag}
+            data-queue-item={item.id}
+            data-dragging={draggingId === item.id ? "true" : undefined}
+            data-drop-target={dropTargetId === item.id ? "true" : undefined}
+            onDragStart={(event) => {
+              if (!canDrag) return;
+              draggingIdRef.current = item.id;
+              setDraggingId(item.id);
+              event.dataTransfer?.setData("text/plain", item.id);
+              if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+            }}
+            onDragOver={(event) => {
+              const fromIndex = draggingIdRef.current ? items.findIndex((entry) => entry.id === draggingIdRef.current) : -1;
+              if (!canDropRange(items, fromIndex, index)) return;
+              event.preventDefault();
+              if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+              if (dropTargetId !== item.id) setDropTargetId(item.id);
+            }}
+            onDragLeave={(event) => {
+              if (dropTargetId === item.id && !event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTargetId(null);
+            }}
+            onDrop={(event) => {
+              const sourceId = draggingIdRef.current ?? event.dataTransfer?.getData("text/plain") ?? null;
+              clearDrag();
+              const fromIndex = sourceId ? items.findIndex((entry) => entry.id === sourceId) : -1;
+              if (!canDropRange(items, fromIndex, index)) return;
+              event.preventDefault();
+              reorderItem(fromIndex, index);
+            }}
+            onDragEnd={clearDrag}
+          >
+            {movable ? (
+              <span className="queue-drag-handle" aria-hidden="true" title="Drag to reorder" data-queue-drag-handle="true">
+                <GripVertical size={14} aria-hidden />
+              </span>
+            ) : null}
             <span className="queue-text">{item.prompt}</span>
             <div className="queue-actions">
+              {movable ? (
+                <>
+                  <IconButton ref={bindMoveRef(`${item.id}:up`)} label={`Move up: ${item.prompt}`} title="Move up" disabled={!canMoveUp || controlsLocked} onClick={() => reorderItem(index, index - 1, "up")}>
+                    <ArrowUp size={14} aria-hidden />
+                  </IconButton>
+                  <IconButton ref={bindMoveRef(`${item.id}:down`)} label={`Move down: ${item.prompt}`} title="Move down" disabled={!canMoveDown || controlsLocked} onClick={() => reorderItem(index, index + 1, "down")}>
+                    <ArrowDown size={14} aria-hidden />
+                  </IconButton>
+                </>
+              ) : null}
               {running && canSteer && item.attachment_ids.length === 0 ? (
                 <IconButton
                   label={`Add to the running turn: ${item.prompt}`}
-                  onClick={() =>
+                  disabled={controlsLocked}
+                  onClick={() => {
+                    if (editingRef.current || editing || steeringNow() || reorderingRef.current) return;
+                    const releaseParent = acquireSteerQueue ? acquireSteerQueue() : () => undefined;
+                    if (!releaseParent) return;
+                    localSteeringRef.current = true;
+                    setLocalSteering(true);
                     act(
-                      steerWithMark(threadId, item.prompt).then((result) => {
-                        if (result.state === "delivered") return api.removeQueued(item.id);
-                        if (result.state === "queued" && result.queued_message_id && result.queued_message_id !== item.id) {
-                          return api.removeQueued(result.queued_message_id);
-                        }
-                        return undefined;
-                      }),
-                    )
-                  }
+                      steerWithMark(threadId, item.prompt)
+                        .then((result) => {
+                          if (result.state === "delivered") {
+                            return ignoreStaleConflict(api.removeQueued(item.id, item.prompt));
+                          }
+                          if (result.state === "queued" && result.queued_message_id && result.queued_message_id !== item.id) {
+                            return api.removeQueued(result.queued_message_id);
+                          }
+                          return undefined;
+                        })
+                        .finally(() => {
+                          localSteeringRef.current = false;
+                          setLocalSteering(false);
+                          releaseParent();
+                        }),
+                    );
+                  }}
                 >
                   <CornerDownRight size={14} aria-hidden />
                 </IconButton>
               ) : null}
               <IconButton
                 label={`Edit: ${item.prompt}`}
-                onClick={() => act(api.removeQueued(item.id).then(() => onEdit(item.prompt)))}
+                disabled={controlsLocked}
+                onClick={() => {
+                  if (editingRef.current || editing || steeringNow() || reorderingRef.current) return;
+                  setEditingState(item);
+                }}
               >
                 <Pencil size={14} aria-hidden />
               </IconButton>
               {heldByTask ? null : (
-                <IconButton label={`Send now: ${item.prompt}`} onClick={() => act(api.sendQueuedNow(item.id))}>
+                <IconButton label={`Send now: ${item.prompt}`} disabled={reordering} onClick={() => { if (!reorderingRef.current) act(api.sendQueuedNow(item.id)); }}>
                   <Send size={14} aria-hidden />
                 </IconButton>
               )}
-              <IconButton label={`Remove: ${item.prompt}`} onClick={() => act(api.removeQueued(item.id))}>
+              <IconButton label={`Remove: ${item.prompt}`} disabled={reordering} onClick={() => { if (!reorderingRef.current) act(api.removeQueued(item.id)); }}>
                 <X size={14} aria-hidden />
               </IconButton>
             </div>
-          </div>
-        ),
-      )}
+          </li>
+        );
+      })}
+      </ol>
       {held ? (
         heldByTask ? (
           <div className="queue-row" data-held-by-task="true">
             <span className="queue-text muted">Held while the task needs a person. Resume the task first; this queued prompt stays held.</span>
+            <Button
+              small
+              disabled={reordering}
+              onClick={() => (onInspectHeldTask ? onInspectHeldTask() : useUi.getState().openPanelTab(SESSION_TAB))}
+            >
+              Inspect held task
+            </Button>
           </div>
         ) : (
           <div className="queue-row">
             <span className="queue-text muted">Held after the last run stopped.</span>
-            <Button small onClick={() => act(api.resumeQueue(threadId))}>
+            <Button small disabled={reordering} onClick={() => { if (!reorderingRef.current) act(api.resumeQueue(threadId)); }}>
               Resume
             </Button>
           </div>
@@ -109,6 +377,67 @@ export function QueuedMessages({
           {error}
         </p>
       ) : null}
+    </div>
+  );
+}
+
+function QueueEditor({ item, waiting, onClose, onChange }: {
+  item: QueuedMessage;
+  waiting: boolean;
+  onClose(saved?: QueuedMessage): void;
+  onChange(): void;
+}) {
+  const [text, setText] = useState(item.prompt);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // A dispatch or navigation can change the queue while PATCH is in flight.
+  const close = useRef<typeof onClose | null>(null);
+  useLayoutEffect(() => {
+    close.current = onClose;
+    return () => { close.current = null; };
+  }, [onClose]);
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      const saved = await api.editQueued(item.id, text, item.prompt);
+      close.current?.(saved);
+    } catch (failure) {
+      setError(toFailure(failure).message);
+      setSaving(false);
+    }
+    if (close.current) onChange();
+  }
+
+  return (
+    <div
+      className="queue-row"
+      onKeyDown={(event) => {
+        // The surrounding composer also binds send and stash shortcuts.
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          if (!saving && !event.nativeEvent.isComposing) onClose();
+        } else if ((event.ctrlKey || event.metaKey) && (event.key === "Enter" || event.key.toLowerCase() === "s")) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
+      <textarea
+        aria-label="Edit queued message"
+        autoFocus
+        rows={2}
+        value={text}
+        readOnly={saving}
+        onChange={(event) => setText(event.target.value)}
+      />
+      {waiting && error && <p className="field-error" role="alert">{error}</p>}
+      <div className="queue-actions">
+        <Button small disabled={saving} onClick={() => onClose()}>Cancel</Button>
+        <Button small busy={saving} disabled={!waiting || !text.trim()} onClick={() => void save()}>Save</Button>
+      </div>
     </div>
   );
 }

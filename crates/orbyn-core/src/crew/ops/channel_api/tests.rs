@@ -343,6 +343,7 @@ async fn persisted_channel_bots_resolves_face_style_from_project_global_and_defa
                 state: ProjectCrewProfileState::Ready,
                 stale_reasons: Vec::new(),
                 default_thread_mode: None,
+                chief_comms_mode: None,
                 work_mode: CrewWorkMode::Isolated,
                 roster: vec![CrewBotConfig {
                     id: "build".to_owned(),
@@ -367,6 +368,7 @@ async fn persisted_channel_bots_resolves_face_style_from_project_global_and_defa
                 checks: Vec::new(),
                 detected_stack: Vec::new(),
                 updated_at: None,
+                bot_sunglasses: Default::default(),
             },
             "test",
         )

@@ -10,11 +10,12 @@
 
 mod checkout;
 pub(crate) mod checkpoint;
+pub(crate) mod chief_comms;
 pub(crate) mod context_restore;
 mod delegate;
 pub(crate) use delegate::CrewDelegateOptions;
 mod drain;
-mod goals;
+pub(in crate::crew) mod goals;
 mod observe;
 pub(super) mod parallel;
 mod planning;
@@ -82,13 +83,11 @@ pub(crate) struct ActiveChannelBotRun {
     pub reports_subagents: bool,
     pub native_subagents: crate::crew::flow::helpers::NativeSubagentTracker,
     pub waiting_approval: bool,
-    /// Effective execution policy captured at launch: a mid-run profile edit never changes this
-    /// run's window behavior.
+    /// Effective execution policy captured at launch (always continuous).
     pub execution_policy: CrewExecutionPolicy,
     pub turn_budget: u32,
     pub turns_used: u32,
     pub step_count: u32,
-    pub turn_budget_hit: bool,
 }
 
 /// Core-authored review information stays separate from the bot's run-scoped reply.
@@ -114,26 +113,33 @@ impl ReviewGateMeta {
     }
 }
 
-/// Bounded launch snapshot retained when a run ends (or an admission turn-budget pause occurs),
-/// so paused/stopped rows can show the launch policy, effective turns and hit flag. Persisted
-/// (bounded, keyed by task id) across daemon restarts.
+/// Bounded launch snapshot retained when a run ends, so stopped rows can show the launch policy
+/// and effective turns. Persisted (bounded, keyed by task id) across daemon restarts.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LastLaunchTurns {
     pub execution_policy: orbyn_contracts::CrewExecutionPolicy,
     pub turn_budget: u32,
-    /// Effective window turns: `turns_used + step_count - 1` at run end, or the prior window
-    /// count at an admission turn-budget pause.
+    /// Effective turns: `turns_used + step_count - 1` at run end.
     pub turns_used: u32,
-    pub turn_budget_hit: bool,
 }
 
 const MAX_LAST_LAUNCH_TURNS: usize = 256;
+
+/// Run-ID fence for an active channel bot child thread, kept in a side map on
+/// `ChannelRunRegistry` so `crew_channel_run_ended` ignores delayed end callbacks from superseded
+/// runs without widening `ActiveChannelBotRun`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ActiveChannelRunFence {
+    pub task_id: String,
+    pub run_id: Option<String>,
+}
 
 /// Tracks active child bot runs and persistent `(parent_thread_id, bot_id) -> child_thread_id`
 /// sessions so follow-ups reuse the same child thread when engine and checkout match.
 #[derive(Default)]
 pub(crate) struct ChannelRunRegistry {
     pub active_by_child: HashMap<String, ActiveChannelBotRun>,
+    pub active_run_fence_by_child: HashMap<String, ActiveChannelRunFence>,
     pub persistent_child: HashMap<(String, String), String>,
     /// Explicit optional `target_repo` slug per queued `task_id` supplied to `crew_delegate`.
     pub task_target_repo: HashMap<String, String>,
@@ -150,7 +156,7 @@ pub(crate) struct ChannelRunRegistry {
     /// Bounded last-launch snapshots keyed by task id; cleared on the next launch, persisted.
     pub(crate) last_launch_turns: HashMap<String, LastLaunchTurns>,
     /// Verification signals for the current attempt only, keyed by its unique task ID.
-    goal_proofs: HashMap<String, goals::GoalProof>,
+    pub(in crate::crew) goal_proofs: HashMap<String, goals::GoalProof>,
     /// At most one corrective idle reminder per (goal ID, progress key), subject to the wake ceiling.
     goal_idle_rounds: HashMap<String, (String, String)>,
     goal_ci_rechecks: HashMap<String, (String, usize)>,
@@ -159,6 +165,32 @@ pub(crate) struct ChannelRunRegistry {
 }
 
 impl ChannelRunRegistry {
+    /// Registers an active channel bot turn on `child_thread_id` together with an empty run-ID
+    /// fence that will be stamped once `RunManager::launch` admits its run.
+    pub(crate) fn insert_active_child(
+        &mut self,
+        child_thread_id: String,
+        active: ActiveChannelBotRun,
+    ) {
+        self.active_run_fence_by_child.insert(
+            child_thread_id.clone(),
+            ActiveChannelRunFence {
+                task_id: active.task_id.clone(),
+                run_id: None,
+            },
+        );
+        self.active_by_child.insert(child_thread_id, active);
+    }
+
+    /// Removes the active channel bot turn and its run-ID fence for `child_thread_id`.
+    pub(crate) fn remove_active_child(
+        &mut self,
+        child_thread_id: &str,
+    ) -> Option<ActiveChannelBotRun> {
+        self.active_run_fence_by_child.remove(child_thread_id);
+        self.active_by_child.remove(child_thread_id)
+    }
+
     /// Retains one bounded launch snapshot for a task; evicts a deterministic key when full.
     pub(crate) fn retain_last_launch_turns(&mut self, task: &str, snapshot: LastLaunchTurns) {
         if !self.last_launch_turns.contains_key(task)
@@ -308,6 +340,40 @@ fn is_persisted_crew_child_thread(thread: &Thread) -> bool {
 }
 
 impl Core {
+    /// Records the admitted `run_id` on an active channel bot's fence before its task is spawned,
+    /// so `crew_channel_run_ended` only settles the matching run and ignores delayed end events
+    /// from an earlier stopped/cancelled run on the same reusable child thread.
+    ///
+    /// Refuses runs that are already terminal or belong to another thread, and never overwrites
+    /// an already-stamped `Some(_)` fence on the same active task.
+    pub(crate) fn note_crew_channel_run_admitted(&self, child_thread_id: &str, run_id: &str) {
+        let Ok(run) = self.store.run(run_id) else {
+            return;
+        };
+        if run.thread_id != child_thread_id || run.state.is_terminal() {
+            return;
+        }
+        let mut reg = self
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(active_task_id) = reg
+            .active_by_child
+            .get(child_thread_id)
+            .map(|entry| entry.task_id.as_str())
+        else {
+            return;
+        };
+        let active_task_id = active_task_id.to_owned();
+        if let Some(fence) = reg.active_run_fence_by_child.get_mut(child_thread_id)
+            && fence.task_id == active_task_id
+            && fence.run_id.is_none()
+        {
+            fence.run_id = Some(run_id.to_owned());
+        }
+    }
+
     /// Returns true when `thread_id` is an active or persistent child thread owned by a
     /// channel-delegated Crew bot (including persisted `"Crew @<id>"` subagent rows after restart).
     pub(crate) fn is_channel_bot_thread(&self, thread_id: &str) -> bool {

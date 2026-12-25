@@ -48,7 +48,7 @@ test("cleanup is environment-only and changes only its touched rule", async ({ p
     const project = `${service.page}#/settings/maintenance?project=${encodeURIComponent(group.key)}`;
     for (const url of [`${service.page}#/settings/maintenance`, project, `${service.page}#/settings/maintenance?project=missing-project`, `${project}&checkout=${encodeURIComponent(projectId)}`]) {
       await page.goto(url);
-      await expect(page.getByRole("heading", { name: "Retention", exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Storage & retention", exact: true })).toBeVisible();
       await expect(logs(page)).toHaveValue("8");
       await expect(artifacts(page)).toHaveValue("10");
       await expect(deleteNow(page)).toBeEnabled();
@@ -79,7 +79,7 @@ test("cleanup is environment-only and changes only its touched rule", async ({ p
     expect(deletions).toEqual([]);
     const legacy = await service.api<{ key: string; project_id: string | null; value: unknown }[]>("GET", `/api/preferences?project_id=${projectId}`);
     expect(legacy.find((entry) => entry.key === "storage_cleanup")?.value).toEqual({ logs_after_days: 1, opaque: "legacy-project" });
-    await page.getByRole("heading", { name: "Retention", exact: true }).scrollIntoViewIfNeeded();
+    await page.getByRole("heading", { name: "Storage & retention", exact: true }).scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath("environment-cleanup.png") });
     await deleteNow(page).scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath("environment-cleanup-action.png") });
@@ -117,7 +117,7 @@ async function leaveMaintenance(page: Page, key: string) {
   await expect(page.getByRole("button", { name: /^Project scope:/ })).toBeEnabled();
   await expect(logs(page)).toHaveCount(0);
   await expect(deleteNow(page)).toHaveCount(0);
-  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Maintenance", exact: true }).click();
+  await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "System & About", exact: true }).click();
 }
 
 test("a delayed cleanup setting response cannot replace a new environment draft", async ({ page }) => {

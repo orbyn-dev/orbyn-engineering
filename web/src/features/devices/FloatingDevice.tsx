@@ -1,4 +1,9 @@
 import { IconButton } from "../../ui/controls";
+import "../../styles/thread-panels.css";
+import "../../styles/panels/panel-surface.css";
+import "../../styles/toolcalls.css";
+import "../../styles/detailsCard.css";
+import "../../styles/panelTabs.css";
 import { NativeButton } from "../../ui/native";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -96,7 +101,7 @@ function FloatWindow({ threadId }: { threadId: string }) {
             className="dev-float-dock"
             onClick={() => {
               setPrefs({ devices: { ...devices, active: float.id, float: null } });
-              useUi.getState().reopenPanelTab("devices");
+              useUi.getState().openPanelTab("devices");
             }}
           >
             Dock

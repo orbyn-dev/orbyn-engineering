@@ -82,7 +82,10 @@ mod tests {
 
     #[test]
     fn setup_names_what_blocks_the_next_capture() {
-        let mut settings = Settings::default();
+        let mut settings = Settings {
+            snapshot_enabled: false,
+            ..Settings::default()
+        };
         let mut facts = facts();
         assert_eq!(compute(&settings, false, None, &facts).needs_setup, None);
 

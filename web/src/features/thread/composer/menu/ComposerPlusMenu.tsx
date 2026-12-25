@@ -1,6 +1,10 @@
-import { Archive, Paperclip, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Archive, BookOpen, Crosshair, Paperclip, Repeat, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useEffect, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { snapshotShortcutLabel } from "../../../../product/shell/shortcutLabels";
+import { useUi } from "../../../../product/state/ui";
 import { usePopover } from "../../../../ui/usePopover";
+import { useSnapshot } from "../../../snapshot";
+import { openSkillsWorkflows, triggerPointAndChat } from "./composerQuickActions";
 
 /** The composer + menu: attach, model, effort, permissions, Chief and reply scope, optional actions and stashes. */
 export function ComposerPlusMenu({
@@ -10,7 +14,11 @@ export function ComposerPlusMenu({
   trigger,
   onClose,
   onAttach,
+  onPointAndChat = triggerPointAndChat,
+  onCreateRoutine,
+  onOpenSkills = openSkillsWorkflows,
   modelValue,
+  modelTitle,
   modelDisabled,
   modelOpen,
   modelNote,
@@ -30,7 +38,11 @@ export function ComposerPlusMenu({
   trigger(): HTMLElement | null;
   onClose(): void;
   onAttach(): void;
+  onPointAndChat?(): void;
+  onCreateRoutine?(): void;
+  onOpenSkills?(): void;
   modelValue: string;
+  modelTitle: string;
   modelDisabled: boolean;
   modelOpen: boolean;
   modelNote?: ReactNode;
@@ -46,6 +58,12 @@ export function ComposerPlusMenu({
   children?: ReactNode;
 }) {
   const popover = usePopover({ kind: "menu", root: panelRef, trigger, active: open, onClose });
+  const snapshotShortcut = useUi((state) => state.snapshotShortcut);
+  const snapshotStatus = useSnapshot((state) => state.status);
+  const snapshotSupported = useSnapshot((state) => state.state?.supported ?? false);
+  const snapshotPlatform = useSnapshot((state) => state.state?.platform);
+  const showPointAndChat = snapshotStatus === "ready" && snapshotSupported;
+  const pointAndChatBadge = snapshotShortcutLabel(snapshotShortcut, snapshotPlatform ? snapshotPlatform === "macos" : undefined);
 
   useEffect(() => {
     if (!open) return;
@@ -71,11 +89,17 @@ export function ComposerPlusMenu({
     items[at === -1 && event.key === "ArrowUp" ? items.length - 1 : next]?.focus();
   };
 
-  // Option rows keep the menu open for their picker; every other row closes it after its action.
+  // Every menu item closes the + menu after acting; sub-pickers anchor to the + trigger instead of overlapping the menu.
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     const item = event.target instanceof Element ? event.target.closest<HTMLElement>('[role="menuitem"]') : null;
-    if (!item || item.hasAttribute("data-keep-open")) return;
+    if (!item) return;
     popover.dismiss("select");
+  };
+
+  const openPicker = (openSub: (anchor: HTMLElement) => void) => (event: MouseEvent<HTMLButtonElement>) => {
+    const anchor = trigger() ?? event.currentTarget;
+    popover.dismiss("select");
+    openSub(anchor);
   };
 
   return (
@@ -89,33 +113,77 @@ export function ComposerPlusMenu({
       onClick={onClick}
       onKeyDown={onKeyDown}
     >
-      <button
-        type="button"
-        role="menuitem"
-        className="composer-plus-item"
-        onClick={() => {
-          popover.dismiss("select");
-          onAttach();
-        }}
-      >
-        <Paperclip size={17} aria-hidden />
-        <span className="composer-plus-label">Attach files</span>
-      </button>
+      <div className="composer-plus-actions" data-composer-plus="4-items">
+        <button
+          type="button"
+          role="menuitem"
+          className="composer-plus-item"
+          onClick={() => {
+            popover.dismiss("select");
+            onAttach();
+          }}
+        >
+          <Paperclip size={17} aria-hidden />
+          <span className="composer-plus-label">Attach files</span>
+        </button>
+        {showPointAndChat ? (
+          <button
+            type="button"
+            role="menuitem"
+            className="composer-plus-item"
+            onClick={() => {
+              popover.dismiss("select");
+              onPointAndChat();
+            }}
+          >
+            <Crosshair size={17} aria-hidden />
+            <span className="composer-plus-label">Point and Chat</span>
+            <kbd className="composer-plus-kbd">{pointAndChatBadge}</kbd>
+          </button>
+        ) : null}
+        {onCreateRoutine ? (
+          <button
+            type="button"
+            role="menuitem"
+            className="composer-plus-item"
+            onClick={() => {
+              popover.dismiss("select");
+              onCreateRoutine();
+            }}
+          >
+            <Repeat size={17} aria-hidden />
+            <span className="composer-plus-label">Create a routine</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          role="menuitem"
+          className="composer-plus-item"
+          onClick={() => {
+            popover.dismiss("select");
+            onOpenSkills();
+          }}
+        >
+          <BookOpen size={17} aria-hidden />
+          <span className="composer-plus-label">Skills &amp; workflows</span>
+        </button>
+      </div>
       <div className="composer-plus-sep" role="separator" />
       <button
         type="button"
         role="menuitem"
         className="composer-plus-item"
-        data-keep-open=""
         data-model-trigger=""
+        title={modelTitle}
         aria-haspopup="dialog"
         aria-expanded={modelOpen}
         disabled={modelDisabled}
-        onClick={(event) => onOpenModel(event.currentTarget)}
+        onClick={openPicker(onOpenModel)}
       >
         <Sparkles size={17} aria-hidden />
         <span className="composer-plus-label">Model</span>
-        <span className="composer-plus-val">{modelValue}</span>
+        <span className="composer-plus-val" aria-hidden={modelTitle !== modelValue}>{modelValue}</span>
+        {modelTitle !== modelValue && <span className="sr-only">{modelTitle}</span>}
         {modelNote}
         <span className="composer-plus-chev" aria-hidden>›</span>
       </button>
@@ -124,12 +192,11 @@ export function ComposerPlusMenu({
           type="button"
           role="menuitem"
           className="composer-plus-item"
-          data-keep-open=""
           data-effort-trigger=""
           aria-haspopup="menu"
           aria-label={`Effort: ${effortLabel}`}
           disabled={effortDisabled}
-          onClick={(event) => onOpenEffort(event.currentTarget)}
+          onClick={openPicker(onOpenEffort)}
         >
           <SlidersHorizontal size={17} aria-hidden />
           <span className="composer-plus-label">Effort</span>
@@ -142,13 +209,12 @@ export function ComposerPlusMenu({
           type="button"
           role="menuitem"
           className="composer-plus-item"
-          data-keep-open=""
           aria-haspopup="menu"
           aria-label={`Permissions: ${access.label}`}
           title={access.locked ?? undefined}
           data-dimmed={access.dimmed || undefined}
           disabled={access.disabled}
-          onClick={(event) => onOpenAccess(event.currentTarget)}
+          onClick={openPicker(onOpenAccess)}
         >
           <ShieldCheck size={17} aria-hidden />
           <span className="composer-plus-label">Permissions</span>

@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dataChanged } from "../../../api/shell";
+import { MOTION } from "../../../lib/motion";
 import { COALESCE_MS, startDataRefresh } from "../../../lib/dataRefresh";
 import type { PullRequestDetail } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
@@ -123,7 +124,7 @@ describe("the page's More actions menu", () => {
     expect(within(dialog).getByText("Delete the branch?")).toBeInTheDocument();
     expect(within(dialog).getByText("fix/login is deleted from the forge.")).toBeInTheDocument();
     expect(server.calls("POST", "/api/projects/p/pulls/142/action")).toHaveLength(0);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete branch" }));
+    await flush(); fireEvent.click(within(dialog).getByRole("button", { name: "Delete branch" }));
     await flush();
     expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "delete_branch" });
     expect(toasts()).toContain("Branch deleted");
@@ -215,7 +216,7 @@ describe("the page's More actions menu", () => {
 describe("the base branch field", () => {
   const field = () => screen.getByRole("textbox", { name: "Base branch" });
   const begin = async () => {
-    await show(detail({}, { can_change_base: true } as never));
+    await show(detail({}, { capabilities: ["base"] }));
     openMenu();
     choose("Change base branch");
   };
@@ -376,7 +377,7 @@ describe("the compact panel", () => {
     const dialog = screen.getByRole("dialog", { hidden: true });
     expect(within(dialog).getByText("Close #142 without merging?")).toBeInTheDocument();
     expect(within(dialog).getByText(`“${server.detail.pull.title}” can be reopened later.`)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close pull request" }));
+    await flush(); fireEvent.click(within(dialog).getByRole("button", { name: "Close pull request" }));
     await flush();
     expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "close" });
     expect(toasts()).toContain("Closed");
@@ -510,9 +511,11 @@ it.each(["extras", "viewer", "detail"] as const)("reserves the warm review banne
     await act(async () => reads[key].resolveJson(answers[key]));
     await flush();
     if (key !== last) waiting();
+    if (first === "extras" && key === "detail") expect(screen.getByText("Requested from @me")).not.toBeVisible();
   }
   expect(screen.getByText("Your review is requested")).toBeVisible();
   expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+  expect(screen.getByText("Requested from you")).toBeVisible();
 });
 
 it.each(["negative", "failed", "ordinary", "another reviewer", "offline"] as const)("releases the review slot for a %s reviewer read", async (result) => {
@@ -537,7 +540,7 @@ it.each(["negative", "failed", "ordinary", "another reviewer", "offline"] as con
   expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
 });
 
-it("does not reserve someone else's review while the viewer reloads", async () => {
+it.each(["resolved", "failed"])("does not reserve someone else's review while the viewer reloads (%s)", async (result) => {
   const pull = detail({}, { reviewers: ["sam"] });
   server.details = { details: [{ project_id: "p", number: 142, requested_reviewers: [{ name: "sam", kind: "user" }] }], paused: [] };
   await show(pull);
@@ -551,7 +554,14 @@ it("does not reserve someone else's review while the viewer reloads", async () =
   expect(document.querySelector(".pulls-banner")).toBeNull();
   await act(async () => extras.resolveJson(server.details));
   expect(document.querySelector(".pulls-banner")).toBeNull();
-  await act(async () => viewer.resolveJson(server.forges));
+  expect(screen.getByText("Requested from @sam")).not.toBeVisible();
+  expect(screen.getByRole("status", { name: "Loading reviewers" })).toHaveAttribute("aria-busy", "true");
+  expect(screen.queryByText("Loading reviewers…")).toBeNull();
+  await act(async () => void (await vi.advanceTimersByTimeAsync(MOTION.wait)));
+  expect(screen.getByText("Loading reviewers…")).toBeVisible();
+  await act(async () => result === "failed" ? viewer.fail(503, "failed", "Timeout") : viewer.resolveJson(server.forges));
+  expect(screen.getByText("Requested from @sam")).toBeVisible();
+  expect(screen.queryByRole("status", { name: "Loading reviewers" })).toBeNull();
   expect(document.querySelector(".pulls-banner")).toBeNull();
 });
 
