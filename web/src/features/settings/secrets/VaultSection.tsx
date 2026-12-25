@@ -100,19 +100,34 @@ export function VaultSection() {
   };
   return (
     <>
-      <section id="secrets-vault" tabIndex={-1} className="vault-card" aria-label="Local encrypted Vault" data-vault-panel="encrypted">
+      <section id="secrets-vault" tabIndex={-1} className="vault-section" aria-label="Local encrypted Vault" data-vault-panel="encrypted">
         <div className="vault-head">
-          <div className="vault-head-title"><h2 className="vault-title">Vault</h2><span className="vault-badge"><Lock size={12} aria-hidden /><span>{data?.cipher ?? "XChaCha20-Poly1305"} · {data ? BACKENDS[data.backend] : "Local Keychain"}</span></span></div>
-          <Button tone="primary" small icon={<Plus size={13} aria-hidden />} onClick={() => setDialog({ editing: null })}>Add item</Button>
+          <div className="vault-head-title">
+            <span className="vault-badge"><Lock size={12} aria-hidden /><span>{data?.cipher ?? "XChaCha20-Poly1305"} · {data ? BACKENDS[data.backend] : "Local Keychain"}</span></span>
+          </div>
+          {items.length > 0 ? (
+            <Button tone="primary" small icon={<Plus size={13} aria-hidden />} onClick={() => setDialog({ editing: null })}>Add item</Button>
+          ) : null}
         </div>
-        <p className="vault-subtitle">100% local encrypted secrets — never synced to the cloud. Stored values are injected into approved workflows and automatically scrubbed from outputs, Crew ledgers, and prompt logs.</p>
+        {items.length > 0 ? <p className="vault-subtitle">Local encrypted secrets, never synced to the cloud.</p> : null}
         {error ? <SettingsBanner tone="err">{error}</SettingsBanner> : null}
         {read.error && !data ? <SettingsBanner tone="err" actions={<Button small onClick={read.reload}>Try again</Button>}>Vault could not be read. {read.error.message}</SettingsBanner> : null}
-        <div className="vault-controls">
-          <div className="vault-tabs" role="tablist" aria-label="Vault categories" data-vault-categories="5">{TABS.map((t) => <button key={t.id} type="button" role="tab" aria-selected={category === t.id} className="vault-tab" onClick={() => setCategory(t.id)}><span>{t.label}</span><span className="vault-tab-count">{counts[t.id]}</span></button>)}</div>
-          <div className="vault-search"><Search size={13} className="vault-search-icon" aria-hidden /><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter vault items…" aria-label="Filter vault items" /></div>
-        </div>
-        {!data && !read.error ? <p className="muted" role="status">Loading…</p> : filtered.length === 0 ? <div className="vault-empty">{items.length === 0 ? "No encrypted vault items yet. Add an environment secret, API token, login, or contact detail." : "No vault items match the current category or filter."}</div> : (
+        {items.length > 0 ? (
+          <div className="vault-controls">
+            <div className="vault-tabs" role="tablist" aria-label="Vault categories" data-vault-categories="5">{TABS.map((t) => <button key={t.id} type="button" role="tab" aria-selected={category === t.id} className="vault-tab" onClick={() => setCategory(t.id)}><span>{t.label}</span><span className="vault-tab-count">{counts[t.id]}</span></button>)}</div>
+            <div className="vault-search"><Search size={13} className="vault-search-icon" aria-hidden /><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter vault items…" aria-label="Filter vault items" /></div>
+          </div>
+        ) : null}
+        {!data && !read.error ? <p className="muted" role="status">Loading…</p> : filtered.length === 0 ? (
+          items.length === 0 ? (
+            <div className="vault-empty">
+              <p className="vault-empty-text">No saved secrets yet.</p>
+              <Button tone="primary" small icon={<Plus size={13} aria-hidden />} onClick={() => setDialog({ editing: null })}>Add item</Button>
+            </div>
+          ) : (
+            <div className="vault-empty">No matching vault items.</div>
+          )
+        ) : (
           <div className="vault-table-wrap"><table className="vault-table">
             <thead><tr><th>Name</th><th>Category</th><th>Value</th><th aria-label="Actions" /></tr></thead>
             <tbody>{filtered.map((item) => {
