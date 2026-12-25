@@ -127,17 +127,12 @@ export function hostActionLabel(row: HostRow): string | null {
   return row.can_retry ? "Try again" : null;
 }
 
-/** The ghost Try again / Start / Restart button; while the request is out it shows the spinner. */
-export function TryAgainButton({ busy, onClick, label = "Try again" }: { busy: boolean; onClick(): void; label?: string }) {
-  return <NativeButton size="sm" busy={busy} onClick={onClick}>{label}</NativeButton>;
-}
-
 /** Action button beside a row, with the failure under it. It stays on the row if the request fails. */
-export function TryAgain({ row, onDone, label }: { row: HostRow; onDone(): void; label?: string }) {
+export function TryAgain({ row, onDone, label = "Try again" }: { row: HostRow; onDone(): void; label?: string }) {
   const { busy, error, click } = useTryAgain(row.id, onDone);
   return (
     <>
-      <TryAgainButton busy={busy} label={label} onClick={click} />
+      <NativeButton size="sm" busy={busy} onClick={click}>{label}</NativeButton>
       {error ? <p className="field-error eh-row-error" role="alert">{error}</p> : null}
     </>
   );

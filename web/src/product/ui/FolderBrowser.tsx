@@ -1,4 +1,5 @@
 import { ArrowUp, Folder, GitBranch } from "lucide-react";
+import "../../styles/pages.css";
 import { useState } from "react";
 import { api } from "../../api/client";
 import { parentPath } from "../../lib/fsPath";

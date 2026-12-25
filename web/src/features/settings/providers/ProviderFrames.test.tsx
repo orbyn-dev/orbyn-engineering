@@ -2,7 +2,6 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import type { EngineStatus } from "../../../api/types";
 import type { ProviderEntry } from "../../../generated/ProviderEntry";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -11,6 +10,7 @@ import { seedPreference } from "../rows/seedPreference.test-support";
 import { AddProviderView } from "./AddEngineView";
 import { ProviderTable } from "./ProviderTable";
 import { ProvidersSection } from "./Providers";
+import { makeEngine as engine, makeInstanceStore } from "./workspace/tests/test-support";
 import { RuntimeExtras } from "./workspace/providerRuntimeExtras";
 
 /** Settings > Providers as the Engineer designs draw it (frames s-providers, s-x-provider-detail, s-x-provider-detail-update, s-x-provider-states, s-x-provider-add, acp-label, acp-detail). */
@@ -24,12 +24,8 @@ afterEach(() => {
   useConnection.setState({ offline: false });
 });
 
-const engine = (patch: Partial<EngineStatus>): EngineStatus => ({
-  id: "claude", name: "Claude Code", tier: "native", installed: true, path: "/opt/homebrew/bin/claude", version: "2.1.318", auth: "logged_in",
-  latest: null, support: "tested", update_command: null, sign_in_command: null, updating: false, problem: null, capabilities: {}, ...patch,
-} as unknown as EngineStatus);
 const entry = (patch: Partial<ProviderEntry>): ProviderEntry => ({ id: "claude", name: "Claude Code", group: "in_use", labels: [], registered: true, openable: true, ...patch });
-const detailStore = { instances: [], raw: [], disabled: false, save: async () => null } as never;
+const detailStore = makeInstanceStore();
 
 it("s-providers: lists each provider with its version and status, an Edit on instances, and the Add provider, Check again, history import and ACP registry rows", async () => {
   seedPreference(mock, "disabled_engines", []);
@@ -73,7 +69,7 @@ it("s-providers: the page has Add provider, Recheck, and focused Advanced global
 });
 
 it("s-x-provider-states: while the engines are read the list says it is loading", () => {
-  useWorkspace.setState({ engines: { data: null, error: null, loading: true } as never });
+  useWorkspace.setState({ engines: { data: null, error: null, loading: true } });
   render(<ProvidersSection />);
   expect(screen.getByRole("status")).toHaveTextContent("Loading providers");
 });

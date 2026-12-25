@@ -238,7 +238,6 @@ pub(super) fn send_failed(family: &str, engine_id: &str, error: RequestError) ->
     begin_failed(family, false, engine_id, error)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn begin(
     connection: &Arc<Connection>,
     family: &str,

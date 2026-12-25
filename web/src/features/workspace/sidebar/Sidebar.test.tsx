@@ -8,9 +8,13 @@ import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import * as crewShell from "../../crew/shell";
+import { installCrewShell } from "../crewShell";
 import { Sidebar } from "./Sidebar";
 import { SidebarRail } from "./SidebarChrome";
 import { setThreadBotsAdapter } from "./threadBots";
+
+installCrewShell(crewShell);
 
 const flushMicrotasks = () =>
   act(async () => {
@@ -42,7 +46,7 @@ beforeEach(() => {
     threads: Object.fromEntries(threads.map((entry) => [entry.id, entry])),
     approvals: { data: [], error: null, loading: false },
   });
-  useUi.setState({ workspaceLayout: "console", leftBarView: "threads", groups: {}, projectFilter: [], projectFolders: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, sidebarWidthCustom: false });
+  useUi.setState({ workspaceLayout: "console", groups: {}, projectFilter: [], projectFolders: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, sidebarWidthCustom: false });
 });
 afterEach(() => {
   setThreadBotsAdapter(null);
@@ -62,20 +66,24 @@ it("shell-thread-row-actions: every thread row carries Snooze and Settle after i
     const actions = row.querySelector(".row-actions")!;
     expect(rest.querySelector("time")).not.toBeNull();
     expect(rest.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(row).getByRole("button", { name: "Snooze thread" })).toHaveAttribute("title", "Snooze");
-    expect(within(row).getByRole("button", { name: "Settle thread" })).toHaveAttribute("title", "Settle");
+    expect(within(row).getByRole("button", { name: "Snooze chat" })).toHaveAttribute("title", "Snooze");
+    expect(within(row).getByRole("button", { name: "Settle chat" })).toHaveAttribute("title", "Settle");
   }
 });
 
 it("shell-project-controls: Projects get filter and add buttons, a chosen-icon or swatch per project, a New chat in project plus, and Quick jump", async () => {
   render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
   await flushMicrotasks();
-  expect(screen.getByRole("button", { name: /^Search chats$/ })).toBeVisible();
+  const searchTrigger = screen.getByRole("button", { name: /^Search chats$/ });
+  expect(searchTrigger).toBeVisible();
+  expect(searchTrigger).toHaveTextContent(/Quick jump/);
   expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
-  const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest<HTMLElement>(".sidebar-proj-hd")!;
+  const tools = screen.getByRole("button", { name: "Filter chats by project" }).closest<HTMLElement>(".sidebar-proj-hd")!;
   expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Filter threads by project", "Active chats only", "Sidebar display options", "Add project",
+    "Filter chats by project", "Active chats only", "Sidebar display options", "Add project",
   ]);
+  const projCtrls = tools.querySelector<HTMLElement>(".sidebar-proj-ctrls")!;
+  expect(within(projCtrls).getAllByRole("button").every((button) => button.classList.contains("native-btn") && button.classList.contains("icon-btn"))).toBe(true);
   const first = screen.getByRole("button", { name: /orbyn-engineering/ }).closest("li")!;
   expect(first.querySelector(".project-swatch")).not.toBeNull();
   expect(within(first).getByRole("link", { name: "New chat in orbyn-engineering" })).toHaveAttribute("title", "New chat in orbyn-engineering");
@@ -90,12 +98,12 @@ it("shell-project-controls: Projects get filter and add buttons, a chosen-icon o
   const emptyItem = plannerHead.nextElementSibling as HTMLElement;
   expect(emptyItem).toHaveClass("folder-empty");
   expect(emptyItem).toHaveTextContent("No threads");
-  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "260");
+  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "224");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemin", "180");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemax", "420");
 });
 
-it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 260 px", () => {
+it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 224 px", () => {
   const { container } = render(
     <div className="shell" style={{ "--sidebar-w": `${DEFAULT_SIDEBAR_WIDTH}px` } as CSSProperties}>
       <SidebarRail />
@@ -106,7 +114,7 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   rail.setPointerCapture = vi.fn();
 
   expect(rail).not.toHaveAttribute("data-dragging");
-  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 260 });
+  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 224 });
   expect(rail.setPointerCapture).toHaveBeenCalledExactlyOnceWith(1);
   expect(rail).toHaveAttribute("data-dragging", "true");
 
@@ -125,18 +133,18 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   expect(rail).toHaveAttribute("aria-valuenow", "272");
 
   fireEvent.dblClick(rail);
-  expect(useUi.getState().sidebarWidth).toBe(260);
-  expect(rail).toHaveAttribute("aria-valuenow", "260");
+  expect(useUi.getState().sidebarWidth).toBe(224);
+  expect(rail).toHaveAttribute("aria-valuenow", "224");
 });
 
-it("keeps an explicit 260px sidebar width on Windows and resets to the Windows default on double-click", () => {
+it("keeps an explicit 224px sidebar width on Windows and resets to the Windows default on double-click", () => {
   document.documentElement.dataset.windowFrame = "windows";
   render(<SidebarRail />);
   const rail = screen.getByRole("separator", { name: "Resize sidebar" });
   expect(rail).toHaveAttribute("aria-valuenow", String(DEFAULT_SIDEBAR_WIDTH));
 
-  act(() => useUi.getState().setSidebarWidth(276));
-  expect(rail).toHaveAttribute("aria-valuenow", "276");
+  act(() => useUi.getState().setSidebarWidth(240));
+  expect(rail).toHaveAttribute("aria-valuenow", "240");
   fireEvent.keyDown(rail, { key: "ArrowLeft" });
   expect(useUi.getState().sidebarWidth).toBe(DEFAULT_SIDEBAR_WIDTH);
   expect(useUi.getState().sidebarWidthCustom).toBe(true);
@@ -434,7 +442,7 @@ it("keeps the collapsed rail to recent visible non-side threads with their bot f
     }
   }
 });
-it("draws teammate-first rows and labels the flat conversation list Teammates", async () => {
+it("draws teammate-first rows and labels the flat conversation list Active chats", async () => {
   const row = thread("frame-sb-bot", "Keep explicit notification choices", "frame-sb-p1");
   useWorkspace.setState({
     threadIds: {
@@ -454,7 +462,8 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   const link = screen.getByRole("link", { name: /Keep explicit notification choices/ });
   expect(link).toHaveClass("teammate-row");
   expect(link.querySelector(".thread-row-title")).toHaveTextContent("Keep explicit notification choices");
-  expect(link.querySelector(".thread-row-name")).toHaveTextContent("Builder · Building");
+  expect(link.querySelector(".thread-row-name")).toBeNull();
+  expect(link).toHaveAttribute("title", expect.stringContaining("Builder · Building"));
   expect(link.querySelector(".row-rest time")).not.toBeNull();
   const face = link.querySelector(".sb-bot-face .bf-root");
   expect(face).toHaveAttribute("data-role", "chief_of_staff");
@@ -465,44 +474,51 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   useUi.setState({ projectFolders: false });
   render(<Sidebar route={{ name: "home" }} />);
   await flushMicrotasks();
-  expect(screen.getByText("Teammates")).toBeVisible();
+  expect(screen.getByText("Active chats")).toBeVisible();
+  expect(screen.queryByText("Teammates")).toBeNull();
 });
-it("uses thread-title-first sidebar rows, narrow drawer values, zero horizontal overflow and a tokenized bottom fade", () => {
+it("uses single-line 28px/6px sidebar rows, raised Quick jump pill, full-width Tools & Apps trigger, unpadded folder headers, and tokenized bottom fade", () => {
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
   const layoutCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-layout.css"), "utf8");
   const groupsCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-groups.css"), "utf8");
-  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*8px;[^}]*min-height:\s*34px;[^}]*padding:\s*6px 8px;[^}]*border-radius:\s*8px;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*flex-direction:\s*column;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*order:\s*1;[^}]*color:\s*var\(--color-text\);[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-name\s*\{[^}]*order:\s*2;[^}]*color:\s*var\(--color-muted\);[^}]*font-size:\s*11\.5px;/s);
-  expect(css).toMatch(/@container teammate-row \(max-width: 200px\)\s*\{\s*\.sidebar \.teammate-row\s*\{\s*min-height:\s*28px;\s*padding-block:\s*4px;\s*\}\s*\.sidebar \.teammate-row \.thread-row-name\s*\{\s*display:\s*none;\s*\}/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*8px;[^}]*min-height:\s*28px;[^}]*padding:\s*4px 8px;[^}]*border-radius:\s*var\(--radius-sm\);/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*align-items:\s*baseline;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*color:\s*var\(--color-text\);[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row\[data-multiline\] \.thread-row-title\s*\{\s*white-space:\s*normal;\s*\}/s);
   expect(css).not.toMatch(/\.sidebar\s+\.thread-row\s*\{/);
   expect(css).not.toMatch(/\.sidebar \.thread-row-title\s*\{/);
+  expect(css).toMatch(/\.sidebar \.nav-row\s*\{\s*flex:\s*none;\s*\}/s);
+  expect(css).toMatch(/\.sidebar-ws-disclosure \.native-disclosure-trigger\s*\{[^}]*flex:\s*1 1 auto;\s*width:\s*100%;/s);
+  expect(css).toMatch(/\.sidebar \.sidebar-actions > button\.nav-row:not\(\.sidebar-search-trigger\)/);
+  expect(css).toMatch(/\.sidebar \.sidebar-top \.sidebar-search-trigger\s*\{[^}]*border-radius:\s*var\(--radius-9\);[^}]*background:\s*var\(--color-raised\);/s);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-new-chat\s*\{\s*order:\s*1;\s*\}/s);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-search-trigger\s*\{\s*order:\s*2;\s*\}/s);
   expect(css).toMatch(/\.shell\[data-nav-mode="drawer"\] \.sidebar\s*\{[^}]*max-width:\s*82%;[^}]*box-shadow:\s*16px 0 48px var\(--color-panelShadow\);/s);
   expect(layoutCss).toMatch(/\.sidebar\s*\{[^}]*overflow-x:\s*hidden;/s);
+  expect(groupsCss).not.toMatch(/\.folder-head(?::hover|:has\(:focus-visible\)|\[data-empty\])\s*\{[^}]*padding-inline-end/s);
+  expect(groupsCss).toMatch(/\.folder-head\s*\{[^}]*padding-inline-end:\s*26px;/s);
+  expect(groupsCss).toMatch(/\.folder-needs\s*\{[^}]*text-decoration:\s*none;/s);
+  expect(css).toMatch(/\.thread-row-disambig\s*\{[^}]*max-width:\s*45%;[^}]*text-overflow:\s*ellipsis;/s);
   expect(groupsCss).toMatch(/\.sidebar-foot::before\s*\{[^}]*background:\s*linear-gradient\(to bottom, transparent, var\(--color-sidebar\)\);/s);
   expect(groupsCss).toMatch(/\.sidebar > \.sidebar-rail-wrap \.sidebar-rail\s*\{[^}]*right:\s*0;[^}]*width:\s*8px;/s);
 });
-it("centers narrow trailing indicators, aligns 2-line row-rest, and tightens nested teammate indent (#4535)", () => {
+it("centers narrow trailing indicators and tightens nested teammate indent (#4535)", () => {
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
   expect(css).toMatch(/\.sidebar \.teammate-row\[data-nested\]\s*\{\s*padding-inline-start:\s*14px;\s*\}/s);
   expect(css).toMatch(/\.sidebar \.teammate-row \.row-rest\s*\{[^}]*min-height:\s*16px;[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/s);
   const narrowBlock = css.match(/@container teammate-row \(max-width: 200px\)\s*\{([\s\S]*?)\n\}/);
   expect(narrowBlock).not.toBeNull();
   const body = narrowBlock![1];
-  expect(body).toMatch(/\.sidebar \.teammate-row\s*\{\s*gap:\s*7px;\s*\}/);
+  expect(body).toMatch(/\.sidebar \.teammate-row\s*\{\s*gap:\s*7px;\s*min-height:\s*28px;\s*padding-block:\s*4px;\s*\}/);
   expect(body).toMatch(/\.sidebar \.teammate-row \.sb-bot-face\s*\{\s*width:\s*20px;\s*height:\s*20px;\s*\}/);
   expect(body).toMatch(/\.sidebar \.teammate-row \.row-trailing\s*\{\s*align-self:\s*center;\s*padding-top:\s*0;\s*\}/);
 });
 
-it("exposes project grouping, project order, thread order, working section, and wrap long titles in the sidebar display menu", async () => {
+it("exposes project grouping, project order, chat order, and wrap long titles in the sidebar display menu without a dead working section toggle", async () => {
   useUi.setState({
     projectGrouping: "separate",
     projectSort: "updated_at",
     threadSort: "updated_at",
-    workingSection: false,
     multilineRows: false,
   });
   render(<Sidebar route={{ name: "home" }} />);
@@ -514,16 +530,18 @@ it("exposes project grouping, project order, thread order, working section, and 
   expect(trigger).toHaveAttribute("aria-expanded", "true");
 
   const menu = screen.getByRole("menu", { name: "Sidebar display options" });
-  const workingItem = within(menu).getByRole("menuitemcheckbox", { name: "Working section" });
+  expect(within(menu).queryByRole("menuitemcheckbox", { name: "Working section" })).toBeNull();
+  expect(within(menu).queryByText("Working section")).toBeNull();
   const wrapItem = within(menu).getByRole("menuitemcheckbox", { name: "Wrap long chat titles" });
-  expect(workingItem).toHaveAttribute("aria-checked", "false");
   expect(wrapItem).toHaveAttribute("aria-checked", "false");
-  fireEvent.click(workingItem);
   fireEvent.click(wrapItem);
-  expect(useUi.getState().workingSection).toBe(true);
   expect(useUi.getState().multilineRows).toBe(true);
 
   const groupingTrigger = within(menu).getByRole("menuitem", { name: "Project grouping" });
+  expect(groupingTrigger.querySelector(".menu-value")).toHaveTextContent("Separate");
+  expect(within(menu).getByRole("menuitem", { name: "Project order" }).querySelector(".menu-value")).toHaveTextContent("Last user message");
+  expect(within(menu).getByRole("menuitem", { name: "Chat order" }).querySelector(".menu-value")).toHaveTextContent("Last user message");
+  expect(within(menu).queryByRole("menuitem", { name: "Thread order" })).toBeNull();
   fireEvent.click(groupingTrigger);
   const groupingMenu = screen.getByRole("menu", { name: "Project grouping" });
   const separateRadio = within(groupingMenu).getByRole("menuitemradio", { name: "Separate" });
@@ -532,8 +550,9 @@ it("exposes project grouping, project order, thread order, working section, and 
   expect(repoRadio).toHaveAttribute("aria-checked", "false");
   fireEvent.click(repoRadio);
   expect(useUi.getState().projectGrouping).toBe("repository");
-  // Live submenu stays open and reflects the updated checked state immediately without stale snapshot.
+  // Live submenu stays open and reflects the updated checked state and summary value immediately.
   expect(groupingTrigger).toHaveAttribute("aria-expanded", "true");
+  expect(groupingTrigger.querySelector(".menu-value")).toHaveTextContent("Repository");
   expect(within(groupingMenu).getByRole("menuitemradio", { name: "Repository" })).toHaveAttribute("aria-checked", "true");
   expect(within(groupingMenu).getByRole("menuitemradio", { name: "Separate" })).toHaveAttribute("aria-checked", "false");
 
@@ -541,9 +560,37 @@ it("exposes project grouping, project order, thread order, working section, and 
   const projectOrderMenu = screen.getByRole("menu", { name: "Project order" });
   fireEvent.click(within(projectOrderMenu).getByRole("menuitemradio", { name: "Created" }));
   expect(useUi.getState().projectSort).toBe("created_at");
+  expect(within(menu).getByRole("menuitem", { name: "Project order" }).querySelector(".menu-value")).toHaveTextContent("Created");
 
-  fireEvent.click(within(menu).getByRole("menuitem", { name: "Thread order" }));
-  const threadOrderMenu = screen.getByRole("menu", { name: "Thread order" });
-  fireEvent.click(within(threadOrderMenu).getByRole("menuitemradio", { name: "Created" }));
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Chat order" }));
+  const chatOrderMenu = screen.getByRole("menu", { name: "Chat order" });
+  fireEvent.click(within(chatOrderMenu).getByRole("menuitemradio", { name: "Created" }));
   expect(useUi.getState().threadSort).toBe("created_at");
+  expect(within(menu).getByRole("menuitem", { name: "Chat order" }).querySelector(".menu-value")).toHaveTextContent("Created");
+});
+
+it("hides Archived chats in the sticky sidebar footer when the workspace has zero projects (UX-069)", async () => {
+  useWorkspace.setState({ projects: { data: [], error: null, loading: false }, threadIds: {}, threads: {} });
+  render(<Sidebar route={{ name: "home" }} />);
+  await flushMicrotasks();
+  expect(screen.queryByRole("link", { name: "Archived chats" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Settings" })).toBeVisible();
+});
+
+it("disambiguates colliding thread titles within the same folder without suppressing sr-only status or repeating idle age", async () => {
+  const first = { ...thread("dup-a", "Fix login redirect", "frame-sb-p1"), updated_at: "2026-11-02T10:12:00Z" };
+  const second = { ...thread("dup-b", "Fix login redirect", "frame-sb-p1"), updated_at: "2026-11-02T10:05:00Z", last_run_state: "failed" as const };
+  useWorkspace.setState({
+    threadIds: { "frame-sb-p1": { data: [first.id, second.id], error: null, loading: false }, "frame-sb-p2": { data: [], error: null, loading: false } },
+    threads: { [first.id]: first, [second.id]: second },
+  });
+  render(<Sidebar route={{ name: "home" }} />);
+  await flushMicrotasks();
+  const dupLinks = screen.getAllByRole("link", { name: /^Fix login redirect/ });
+  expect(dupLinks).toHaveLength(2);
+  expect(dupLinks[0]).not.toHaveAttribute("aria-label");
+  expect(dupLinks[0]?.querySelector(".row-age")).toBeNull();
+  expect(dupLinks[1]?.querySelector(".status-dot.tone-danger")).not.toBeNull();
+  expect(dupLinks[1]?.querySelector(".sr-only")).toHaveTextContent("Failed");
+  expect(dupLinks[0]?.querySelector(".thread-row-disambig")?.textContent).not.toBe(dupLinks[1]?.querySelector(".thread-row-disambig")?.textContent);
 });

@@ -46,7 +46,6 @@ pub(super) struct VoiceRuntimeState {
     session_id: Option<String>,
     listening: bool,
     configured_engine: VoiceEngineKind,
-    active_engine: VoiceEngineKind,
     last_transcript: Option<String>,
     last_routed_prompt: Option<String>,
     last_utterance_seq: Option<u64>,
@@ -65,7 +64,6 @@ impl Default for VoiceRuntimeState {
             session_id: None,
             listening: false,
             configured_engine: VoiceEngineKind::BuiltinSherpa,
-            active_engine: VoiceEngineKind::BuiltinSherpa,
             last_transcript: None,
             last_routed_prompt: None,
             last_utterance_seq: None,
@@ -113,7 +111,6 @@ impl DesktopVoiceState {
     pub fn begin_session(
         &self,
         configured_engine: VoiceEngineKind,
-        active_engine: VoiceEngineKind,
         arb: Option<&AudioArbiter>,
     ) -> Result<(String, Arc<AtomicBool>, Arc<AtomicBool>), String> {
         let seq = self.next_session_seq.fetch_add(1, Ordering::SeqCst);
@@ -138,12 +135,24 @@ impl DesktopVoiceState {
         guard.session_id = Some(session_id.clone());
         guard.listening = true;
         guard.configured_engine = configured_engine;
-        guard.active_engine = active_engine;
         guard.last_transcript = None;
         guard.last_routed_prompt = None;
         guard.last_utterance_seq = None;
         guard.last_error = None;
         Ok((session_id, finish_flag, cancel_flag))
+    }
+
+    /// Claims the dictation audio lease on `arb` before stopping any active live-capture session,
+    /// eliminating the TOCTOU window where a concurrent live-capture start could acquire the
+    /// microphone between `live_capture.stop` and `begin_session`.
+    pub fn begin_session_preempting_live(
+        &self,
+        configured_engine: VoiceEngineKind,
+        arb: Option<&AudioArbiter>,
+    ) -> Result<(String, Arc<AtomicBool>, Arc<AtomicBool>), String> {
+        let started = self.begin_session(configured_engine, arb)?;
+        let _ = self.live_capture.stop(true);
+        Ok(started)
     }
 
     /// Requests graceful finalization of any active session (`stream.finish()` -> final transcript),
@@ -344,10 +353,6 @@ impl DesktopVoiceState {
             push_to_talk,
         )
     }
-
-    fn unregister_hotkey(&self, app: &AppHandle) {
-        hotkey::unregister_hotkey(&self.inner, &self.hotkey_apply_lock, app);
-    }
 }
 
 /// Stops any active voice session and unregisters the voice hotkey cleanly on `RunEvent::Exit`.
@@ -355,7 +360,7 @@ pub fn shutdown(app: &AppHandle) {
     if let Some(voice) = app.try_state::<DesktopVoiceState>() {
         let _ = voice.live_capture.stop(true);
         let _ = voice.cancel_session(app.try_state::<AudioArbiter>().as_deref());
-        voice.unregister_hotkey(app);
+        hotkey::unregister_hotkey(&voice.inner, &voice.hotkey_apply_lock, app);
     }
 }
 
@@ -460,9 +465,8 @@ pub fn voice_start(
     let worker_app = app.clone();
     let arbiter = app.try_state::<AudioArbiter>();
     let arb = arbiter.as_deref();
-    let _ = state.live_capture.stop(true);
     let (session_id, finish_flag, cancel_flag) =
-        state.begin_session(requested_engine, engine, arb)?;
+        state.begin_session_preempting_live(requested_engine, arb)?;
     let inner = Arc::clone(&state.inner);
     let worker_session_id = session_id.clone();
     if let Err(err) = std::thread::Builder::new()

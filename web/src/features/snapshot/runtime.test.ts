@@ -375,6 +375,56 @@ describe("failures and exclusions", () => {
     mock.emit("snapshot://failed", { id, reason: "capture_error", message: "SCScreenshotManager failed: stream busy" });
     await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("SCScreenshotManager failed: stream busy"));
   });
+
+  it("strips noisy trailing internal diagnostic brackets from permission and capture_error toasts", async () => {
+    await start();
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
+    useSnapshot.getState().registerTarget(recordingTarget().target);
+
+    await useSnapshot.getState().captureFromPerson();
+    mock.emit("snapshot://failed", {
+      id: useSnapshot.getState().capture!.id,
+      reason: "permission",
+      message: "Screen Recording permission is required in System Settings. [CGPreflightScreenCaptureAccess: Screen Recording TCC access not granted]",
+    });
+    await vi.waitFor(() =>
+      expect(useUi.getState().toasts.at(-1)?.text).toBe("Screen Recording is not allowed. Screen Recording permission is required in System Settings."),
+    );
+    expect(useUi.getState().toasts.at(-1)?.action?.label).toBe("Allow Screen Recording");
+
+    await useSnapshot.getState().captureFromPerson();
+    mock.emit("snapshot://failed", {
+      id: useSnapshot.getState().capture!.id,
+      reason: "capture_error",
+      message: "Window capture could not start. [SCShareableContent::get: declined]",
+    });
+    await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toBe("Could not capture. Window capture could not start."));
+
+    await useSnapshot.getState().captureFromPerson();
+    mock.emit("snapshot://failed", {
+      id: useSnapshot.getState().capture!.id,
+      reason: "permission",
+      message: "[CGPreflightScreenCaptureAccess: denied]",
+    });
+    await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("macOS has not allowed Screen Recording for Orbyn."));
+  });
+
+  it("surfaces a capture failure toast and delivers nothing when snapshot_take returns invalid base64", async () => {
+    mock.setTake(takeOf({ png_base64: "%%%not-base64%%%" }));
+    await start();
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
+    const { target, delivered, phases } = recordingTarget();
+    useSnapshot.getState().registerTarget(target);
+    await useSnapshot.getState().captureFromPerson();
+    mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("Could not capture"));
+    expect(useUi.getState().toasts.at(-1)?.kind).toBe("failed");
+    expect(delivered).toHaveLength(0);
+    expect(useSnapshot.getState().capture).toBeNull();
+    expect(phases.at(-1)).toBeNull();
+  });
 });
 
 describe("the no-thread composer", () => {

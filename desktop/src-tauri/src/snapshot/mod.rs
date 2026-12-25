@@ -11,9 +11,6 @@ mod exclusion;
 mod flow;
 #[cfg(target_os = "macos")]
 mod macos;
-// The both-Shift and modifier-pair rules; the native key tap that feeds them is not built, so only tests use them.
-#[cfg_attr(not(test), allow(dead_code))]
-mod modifier_gesture;
 mod overlay;
 mod pending;
 pub(crate) mod settings;
@@ -66,11 +63,17 @@ use state::PlatformFacts;
 struct ReaperState {
     stop: bool,
     deadlines: VecDeque<Instant>,
+    pending: Arc<Mutex<Pending>>,
+    thread: Option<JoinHandle<()>>,
+    #[cfg(test)]
+    sweeps: Arc<(Mutex<u64>, Condvar)>,
 }
 
-fn schedule_reaper(sync: &(Mutex<ReaperState>, Condvar), at: Instant) {
-    let (lock, cv) = sync;
-    if let Ok(mut state) = lock.lock() {
+fn schedule_reaper(sync: &Arc<(Mutex<ReaperState>, Condvar)>, at: Instant) {
+    let (lock, cv) = &**sync;
+    if let Ok(mut state) = lock.lock()
+        && !state.stop
+    {
         let pos = state
             .deadlines
             .iter()
@@ -79,6 +82,14 @@ fn schedule_reaper(sync: &(Mutex<ReaperState>, Condvar), at: Instant) {
         state.deadlines.insert(pos, at);
         while state.deadlines.len() > pending::MAX_PENDING {
             state.deadlines.pop_front();
+        }
+        if state.thread.is_none() {
+            state.thread = Some(SnapShot::spawn_reaper(
+                sync.clone(),
+                state.pending.clone(),
+                #[cfg(test)]
+                state.sweeps.clone(),
+            ));
         }
         cv.notify_one();
     }
@@ -89,9 +100,11 @@ pub struct SnapShot {
     pub(crate) pending: Arc<Mutex<Pending>>,
     pub(crate) gate: Arc<Gate>,
     registration: Mutex<Registration>,
+    /// Lightweight mirror of `(registered, message)` never held across OS global-shortcut calls,
+    /// so main-thread `state()` reads stay deadlock-free and never fall back to `(false, None)`.
+    registration_view: Mutex<(bool, Option<String>)>,
     screen_recording_setup: Mutex<ScreenRecordingSetup>,
     reaper_sync: Arc<(Mutex<ReaperState>, Condvar)>,
-    reaper: Option<JoinHandle<()>>,
     #[cfg(test)]
     sweeps: Arc<(Mutex<u64>, Condvar)>,
 }
@@ -99,20 +112,39 @@ pub struct SnapShot {
 impl Default for SnapShot {
     fn default() -> Self {
         let pending = Arc::new(Mutex::new(Pending::default()));
-        let reaper_sync = Arc::new((
-            Mutex::new(ReaperState {
-                stop: false,
-                deadlines: VecDeque::new(),
-            }),
-            Condvar::new(),
-        ));
-        let watched = pending.clone();
-        let sync_in_thread = reaper_sync.clone();
         #[cfg(test)]
         let sweeps = Arc::new((Mutex::new(0u64), Condvar::new()));
-        #[cfg(test)]
-        let sweeps_in_thread = sweeps.clone();
-        let reaper = thread::spawn(move || {
+        Self {
+            settings: Mutex::new(Settings::default()),
+            pending: pending.clone(),
+            gate: Arc::new(Gate::default()),
+            registration: Mutex::new(Registration::default()),
+            registration_view: Mutex::new((false, None)),
+            screen_recording_setup: Mutex::new(ScreenRecordingSetup::default()),
+            reaper_sync: Arc::new((
+                Mutex::new(ReaperState {
+                    stop: false,
+                    deadlines: VecDeque::new(),
+                    pending,
+                    thread: None,
+                    #[cfg(test)]
+                    sweeps: sweeps.clone(),
+                }),
+                Condvar::new(),
+            )),
+            #[cfg(test)]
+            sweeps,
+        }
+    }
+}
+
+impl SnapShot {
+    fn spawn_reaper(
+        sync_in_thread: Arc<(Mutex<ReaperState>, Condvar)>,
+        watched: Arc<Mutex<Pending>>,
+        #[cfg(test)] sweeps_in_thread: Arc<(Mutex<u64>, Condvar)>,
+    ) -> JoinHandle<()> {
+        thread::spawn(move || {
             let (lock, cv) = &*sync_in_thread;
             let mut state = lock
                 .lock()
@@ -155,29 +187,21 @@ impl Default for SnapShot {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                 };
             }
-        });
-        Self {
-            settings: Mutex::new(Settings::default()),
-            pending,
-            gate: Arc::new(Gate::default()),
-            registration: Mutex::new(Registration::default()),
-            screen_recording_setup: Mutex::new(ScreenRecordingSetup::default()),
-            reaper_sync,
-            reaper: Some(reaper),
-            #[cfg(test)]
-            sweeps,
-        }
+        })
     }
 }
 
 impl Drop for SnapShot {
     fn drop(&mut self) {
         let (lock, cv) = &*self.reaper_sync;
-        if let Ok(mut state) = lock.lock() {
-            state.stop = true;
-            cv.notify_all();
-        }
-        if let Some(reaper) = self.reaper.take() {
+        let mut state = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.stop = true;
+        cv.notify_all();
+        let reaper = state.thread.take();
+        drop(state);
+        if let Some(reaper) = reaper {
             let _ = reaper.join();
         }
     }
@@ -193,10 +217,11 @@ impl SnapShot {
             Ok(settings) => settings.clone(),
             Err(_) => Settings::default(),
         };
-        let (registered, message) = match self.registration.try_lock() {
-            Ok(registration) => (registration.registered, registration.message.clone()),
-            Err(_) => (false, None),
-        };
+        let (registered, message) = self
+            .registration_view
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         state::compute(&settings, registered, message, &facts)
     }
 
@@ -272,6 +297,11 @@ impl SnapShot {
         let supported = platform::facts().supported;
         if let Ok(mut registration) = self.registration.lock() {
             shortcut::apply(app, &settings, &mut registration, supported);
+            let mut view = self
+                .registration_view
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *view = (registration.registered, registration.message.clone());
         }
     }
 
@@ -371,9 +401,11 @@ mod tests {
             (expired, fresh, before)
         };
 
+        assert!(snapshot.reaper_sync.0.lock().unwrap().thread.is_none());
         // Wake the reaper immediately and wait for it to finish one sweep without touching
         // `pending` from the test thread.
         schedule_reaper(&snapshot.reaper_sync, Instant::now());
+        assert!(snapshot.reaper_sync.0.lock().unwrap().thread.is_some());
         let (count, cv) = &*snapshot.sweeps;
         let guard = count.lock().expect("the sweep counter lock");
         let (_guard, wait_result) = cv
@@ -393,5 +425,30 @@ mod tests {
             "the expired capture is gone"
         );
         assert!(pending.take(&fresh).is_some(), "the fresh capture is kept");
+    }
+
+    #[test]
+    fn state_with_preserves_registered_state_while_registration_lock_is_contended() {
+        let snapshot = SnapShot::default();
+        {
+            let mut settings = snapshot.settings.lock().unwrap();
+            settings.snapshot_enabled = true;
+            *snapshot.registration_view.lock().unwrap() = (true, None);
+        }
+        // Hold `self.registration` to simulate an active OS global-shortcut registration call.
+        let _contended = snapshot.registration.lock().unwrap();
+        let state = snapshot.state_with(PlatformFacts {
+            supported: true,
+            platform: "macos",
+            message: None,
+            permissions: state::Permissions {
+                screen_recording: true,
+                accessibility: true,
+            },
+        });
+        assert!(
+            state.shortcut_registered,
+            "state_with must not drop to unregistered while registration lock is held"
+        );
     }
 }

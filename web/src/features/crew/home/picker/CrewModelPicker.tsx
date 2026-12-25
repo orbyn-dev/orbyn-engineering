@@ -50,6 +50,8 @@ interface PickerGroup {
   showHarnessSetupLink: boolean;
 }
 
+const providerDisplayName = (name: string) => (name === "Claude SDK" ? "Claude Code" : name);
+
 function fallbackNoteForProvider(
   provider: string,
   loading: boolean,
@@ -57,16 +59,17 @@ function fallbackNoteForProvider(
   storeError: string | null | undefined,
   hasCustomModel: boolean,
 ): string {
-  if (loading) return `Loading live models from ${provider}…`;
+  const label = providerDisplayName(provider);
+  if (loading) return `Loading live models from ${label}…`;
   if (entry?.error || storeError) {
     return hasCustomModel
       ? "Live model list unavailable — keeping your selected model or provider default."
-      : `Live model list unavailable — ${provider} will use its default model.`;
+      : `Live model list unavailable — ${label} will use its default model.`;
   }
   if (entry?.source === "documented" || entry?.fallback) {
     return hasCustomModel
       ? "Live model list not reported — keeping your selected model or provider default."
-      : `Live model list not reported — ${provider} will use its default model.`;
+      : `Live model list not reported — ${label} will use its default model.`;
   }
   if (isOrbynHarnessEngine(toWireProvider(provider))) {
     return hasCustomModel
@@ -74,8 +77,8 @@ function fallbackNoteForProvider(
       : "No API providers connected yet — connect one in Orbyn Harness.";
   }
   return hasCustomModel
-    ? `Only your selected model and provider default are available until ${provider} reports live models.`
-    : `Only provider default is available until ${provider} reports live models.`;
+    ? `Only your selected model and provider default are available until ${label} reports live models.`
+    : `Only provider default is available until ${label} reports live models.`;
 }
 
 export interface CrewModelPickerProps {
@@ -186,7 +189,7 @@ function CrewModelPopover({
         liveModelsFor(p) ??
         (isAuthoritativeEngineModels(engineEntry) ? engineEntry.models : undefined);
       const liveById = new Map((live ?? []).map((entry) => [entry.id, entry]));
-      const options = modelOptionsForProvider(p, p === provider ? model : undefined, live);
+      const options = modelOptionsForProvider(p === provider ? model : undefined, live);
       const rows: PickerRow[] = [];
       for (const option of options) {
         if (words.length > 0) {
@@ -360,7 +363,7 @@ function CrewModelPopover({
                 }}
               >
                 {id !== ALL ? <ProviderLogo provider={id} size={14} decorative /> : null}
-                {id === ALL ? "All" : id}
+                {id === ALL ? "All" : providerDisplayName(id)}
               </button>
             ))}
           </div>
@@ -381,11 +384,11 @@ function CrewModelPopover({
           onScroll={measure}
         >
           {groups.map((group) => (
-            <div key={group.provider} role="group" aria-label={group.provider}>
+            <div key={group.provider} role="group" aria-label={providerDisplayName(group.provider)}>
               <div className="model-heading" aria-hidden>
                 <span className="model-group-title">
                   <ProviderLogo provider={group.provider} size={16} decorative />
-                  <span>{group.provider}</span>
+                  <span>{providerDisplayName(group.provider)}</span>
                   {isPreviewProvider(group.provider) ? (
                     <span className="model-preview-pill">Preview</span>
                   ) : null}
@@ -499,8 +502,8 @@ export function CrewModelPicker({
   const selectedModel = isDefaultCrewModel(model) ? DEFAULT_CREW_MODEL : model.trim();
   const liveModels = liveModelsFor(provider);
   const currentOptions = useMemo(
-    () => modelOptionsForProvider(provider, model, liveModels),
-    [provider, model, liveModels],
+    () => modelOptionsForProvider(model, liveModels),
+    [model, liveModels],
   );
   const selectedOption = currentOptions.find((opt) => opt.value === selectedModel);
   const selectedLive = liveModels?.find((entry) => entry.id === selectedModel);
@@ -512,6 +515,7 @@ export function CrewModelPicker({
     (selectedModel === DEFAULT_CREW_MODEL ? "Provider default" : selectedModel);
   const isDefault = selectedModel === DEFAULT_CREW_MODEL;
 
+  const displayProvider = providerDisplayName(provider);
   return (
     <div className={wrapperClassName}>
       <button
@@ -524,7 +528,7 @@ export function CrewModelPicker({
         aria-haspopup="dialog"
         aria-expanded={anchor !== null}
         aria-label={ariaLabel}
-        title={`${provider} · ${selectedLabel}`}
+        title={`${displayProvider} · ${selectedLabel}`}
         disabled={disabled}
         onClick={(event) =>
           setAnchor(anchor ? null : event.currentTarget.getBoundingClientRect())
@@ -538,7 +542,7 @@ export function CrewModelPicker({
         <span className="crew-model-trigger-text">
           <span className="crew-model-trigger-label">{selectedLabel}</span>
           {isDefault ? (
-            <span className="crew-model-trigger-provider">{provider}</span>
+            <span className="crew-model-trigger-provider">{displayProvider}</span>
           ) : null}
         </span>
         <ChevronDown size={13} className="crew-model-trigger-chevron" aria-hidden />

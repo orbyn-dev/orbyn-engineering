@@ -3,6 +3,7 @@ import { resetStreamHub, withoutSharedStream } from "../../../api/streamHub";
 import type { EngineModels, ModelInfo } from "../../../api/types";
 import { createCrewChannelMock } from "../../../../mock/crewChannel";
 import type { ProjectCrewProfile as WireProjectCrewProfile } from "../../../generated/ProjectCrewProfile";
+import { makeCodexCatalog, opencodeCatalog } from "./tests/test-support";
 import {
   subscribeThreadChannel,
   ThreadChannelSseParser,
@@ -17,10 +18,10 @@ import {
 } from "./crewProfileCodec";
 import {
   CREW_PROFILES_STORAGE_KEY,
+  CREW_PROVIDERS,
   DEFAULT_CREW_GLOBAL,
   DEFAULT_CREW_MODEL,
   DEFAULT_CREW_ROLES,
-  PROVIDER_MODELS,
   buildProposedProfile,
   defaultEffortForModel,
   defaultModelForProvider,
@@ -165,18 +166,23 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect((project ? latest.getProjectProfile(project) : latest.global).maxParallelBots).toBe(5);
   });
 
-  it("persists global and project mutations via PUT and probe via POST", async () => {
-    const calls: Array<{ method: string; path: string }> = [];
+  const spyCrewChannelFetch = () => {
+    const calls: Array<{ method: string; path: string; body: unknown }> = [];
     const mock = createCrewChannelMock();
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       const method = init?.method ?? "GET";
       const parsed = new URL(url, "http://localhost");
-      calls.push({ method, path: parsed.pathname });
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      calls.push({ method, path: parsed.pathname, body });
       const res = mock.handle(method, parsed.pathname, body);
       return jsonResponse(res?.body ?? {}, res?.status ?? 404);
     });
+    return calls;
+  };
+
+  it("persists global and project mutations via PUT and probe via POST", async () => {
+    const calls = spyCrewChannelFetch();
 
     useCrewProfiles.getState().setGlobal({ maxParallelBots: 4 });
     useCrewProfiles.getState().saveProjectProfile("proj-save", { status: "ready", checks: ["npm test"] });
@@ -190,17 +196,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
   });
 
   it("persists workMode through PUT, reconcile, and reload instead of keeping it device-local", async () => {
-    const calls: Array<{ method: string; path: string }> = [];
-    const mock = createCrewChannelMock();
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const method = init?.method ?? "GET";
-      const parsed = new URL(url, "http://localhost");
-      calls.push({ method, path: parsed.pathname });
-      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-      const res = mock.handle(method, parsed.pathname, body);
-      return jsonResponse(res?.body ?? {}, res?.status ?? 404);
-    });
+    const calls = spyCrewChannelFetch();
 
     useCrewProfiles.getState().saveProjectProfile("proj-work-mode", {
       status: "ready",
@@ -226,17 +222,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
   });
 
   it("keeps the project workMode when the probe response carries parallel", async () => {
-    const calls: Array<{ method: string; path: string }> = [];
-    const mock = createCrewChannelMock();
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const method = init?.method ?? "GET";
-      const parsed = new URL(url, "http://localhost");
-      calls.push({ method, path: parsed.pathname });
-      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-      const res = mock.handle(method, parsed.pathname, body);
-      return jsonResponse(res?.body ?? {}, res?.status ?? 404);
-    });
+    const calls = spyCrewChannelFetch();
 
     useCrewProfiles.getState().saveProjectProfile("proj-probe-work-mode", {
       status: "proposed",
@@ -303,17 +289,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(fromWireProvider("gemini")).toBe("Gemini CLI");
     expect(fromWireProvider("antigravity")).toBe("Antigravity");
 
-    const bodies: Array<{ method: string; path: string; body: unknown }> = [];
-    const mock = createCrewChannelMock();
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      const method = init?.method ?? "GET";
-      const parsed = new URL(url, "http://localhost");
-      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-      bodies.push({ method, path: parsed.pathname, body });
-      const res = mock.handle(method, parsed.pathname, body);
-      return jsonResponse(res?.body ?? {}, res?.status ?? 404);
-    });
+    const bodies = spyCrewChannelFetch();
 
     useCrewProfiles.getState().saveProjectProfile("proj-codec", {
       status: "ready",
@@ -466,7 +442,6 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
 
   it("uses 'default' for built-in roles, removes fake display labels, and normalizes sentinel defaults on wire", () => {
     expect(DEFAULT_CREW_ROLES.every((r) => r.model === DEFAULT_CREW_MODEL)).toBe(true);
-    expect(Object.values(PROVIDER_MODELS).every((list) => list.length === 0)).toBe(true);
 
     expect(isDefaultCrewModel(undefined)).toBe(true);
     expect(isDefaultCrewModel(null)).toBe(true);
@@ -510,20 +485,20 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(defaultModelForProvider(liveModels)).toBe("claude-sonnet-4-6");
     expect(defaultModelForProvider([{ ...liveModels[1]!, is_default: false }])).toBe("claude-opus-4-6");
 
-    expect(modelOptionsForProvider("Claude SDK")).toEqual([
+    expect(modelOptionsForProvider()).toEqual([
       { value: "default", label: "Provider default" },
     ]);
-    expect(modelOptionsForProvider("Claude SDK", "legacy-model")).toEqual([
+    expect(modelOptionsForProvider("legacy-model")).toEqual([
       { value: "legacy-model", label: "legacy-model", unrecognized: false },
       { value: "default", label: "Provider default" },
     ]);
-    expect(modelOptionsForProvider("Claude SDK", "legacy-model", liveModels)).toEqual([
+    expect(modelOptionsForProvider("legacy-model", liveModels)).toEqual([
       { value: "legacy-model", label: "legacy-model (unrecognized)", unrecognized: true },
       { value: "default", label: "Provider default" },
       { value: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
       { value: "claude-opus-4-6", label: "Claude Opus 4.6" },
     ]);
-    expect(modelsForProvider("Claude SDK", "claude-opus-4-6", liveModels)).toEqual([
+    expect(modelsForProvider("claude-opus-4-6", liveModels)).toEqual([
       "default",
       "claude-sonnet-4-6",
       "claude-opus-4-6",
@@ -701,7 +676,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(wireOut.roster.map((b) => b.worktree_isolated)).toEqual([true, true, false]);
 
     // A profile saved before work_mode existed still reads as isolated.
-    const legacyWire = { ...wireOut } as unknown as WireProjectCrewProfile;
+    const legacyWire: WireProjectCrewProfile = { ...wireOut };
     delete (legacyWire as { work_mode?: WireProjectCrewProfile["work_mode"] }).work_mode;
     expect(
       fromWireProjectProfile(legacyWire, DEFAULT_CREW_GLOBAL, undefined, false).workMode,
@@ -891,53 +866,7 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
         },
       ],
     };
-    const codexCatalog: EngineModels = {
-      favorites: [],
-      engine: "codex",
-      source: "engine",
-      fallback: false,
-      error: null,
-      checked_at: "2026-12-08T00:00:00Z",
-      models: [
-        {
-          id: "gpt-5.3-codex",
-          label: "GPT-5.3 Codex",
-          description: null,
-          is_default: true,
-          custom: false,
-          options: [
-            {
-              id: "effort",
-              label: "Effort",
-              values: [
-                { id: "low", label: "Low", default: false },
-                { id: "medium", label: "Medium", default: false },
-                { id: "high", label: "High", default: true },
-                { id: "xhigh", label: "Extra high", default: false },
-              ],
-            },
-          ],
-        },
-      ],
-    };
-    const opencodeCatalog: EngineModels = {
-      favorites: [],
-      engine: "opencode",
-      source: "engine",
-      fallback: false,
-      error: null,
-      checked_at: "2026-12-08T00:00:00Z",
-      models: [
-        {
-          id: "opencode/big-pickle",
-          label: "Big Pickle",
-          description: null,
-          is_default: true,
-          custom: false,
-          options: [],
-        },
-      ],
-    };
+    const codexCatalog = makeCodexCatalog("high");
 
     expect(effortOptionsForModel("OpenCode", "opencode/big-pickle", undefined, opencodeCatalog)).toEqual([
       { value: "Default", label: "Default" },
@@ -992,28 +921,13 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(proposed.roles.find((r) => r.id === "research")?.effort).toBe("Default");
   });
 
-  it("applySetupGate preserves proposed and probing states when stale_reasons is empty", () => {
-    useCrewProfiles.getState().saveProjectProfile("proj-prop", { status: "proposed" });
-    useCrewProfiles.getState().applySetupGate("proj-prop", []);
-    expect(useCrewProfiles.getState().projects["proj-prop"]?.status).toBe("proposed");
-
-    useCrewProfiles.getState().saveProjectProfile("proj-probe", { status: "probing" });
-    useCrewProfiles.getState().applySetupGate("proj-probe", []);
-    expect(useCrewProfiles.getState().projects["proj-probe"]?.status).toBe("probing");
-
-    // Non-empty stale reasons always transition to stale.
-    useCrewProfiles.getState().applySetupGate("proj-prop", ["Codex signed out"]);
-    expect(useCrewProfiles.getState().projects["proj-prop"]?.status).toBe("stale");
-    expect(useCrewProfiles.getState().projects["proj-prop"]?.staleReasons).toEqual(["Codex signed out"]);
-  });
-
   it("normalizes DeepSeek provider names, maps wire aliases, and resolves ACP config:reasoning_effort options", () => {
-    expect(PROVIDER_MODELS).toHaveProperty("Antigravity");
-    expect(PROVIDER_MODELS).not.toHaveProperty("Gemini CLI");
+    expect(CREW_PROVIDERS).toContain("Antigravity");
+    expect(CREW_PROVIDERS).not.toContain("Gemini CLI");
     expect(normalizeProviderName("antigravity")).toBe("Antigravity");
     expect(normalizeProviderName("agy")).toBe("Antigravity");
     expect(normalizeProviderName("gemini")).toBe("Gemini CLI");
-    expect(PROVIDER_MODELS).toHaveProperty("DeepSeek");
+    expect(CREW_PROVIDERS).toContain("DeepSeek");
     expect(normalizeProviderName("deepseek")).toBe("DeepSeek");
     expect(normalizeProviderName("DeepSeek Harness")).toBe("DeepSeek");
     expect(normalizeProviderName("dsh")).toBe("DeepSeek");

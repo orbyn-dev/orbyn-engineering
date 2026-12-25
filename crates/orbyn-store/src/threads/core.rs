@@ -5,6 +5,11 @@ use orbyn_contracts::{
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
+#[path = "hydrate.rs"]
+mod hydrate;
+pub(crate) use hydrate::hydrated_select;
+use hydrate::hydrated_thread_row;
+
 use super::lifecycle::thread_family_ids;
 use crate::error::{CoreError, Result};
 use crate::projects::core::prune_scratch;
@@ -88,13 +93,22 @@ impl Store {
         self.thread(id)
     }
 
+    /// Whether `project_id` has at least one thread, live or archived.
+    pub fn project_has_threads(&self, project_id: &str) -> Result<bool> {
+        Ok(self.reader().query_row(
+            "SELECT EXISTS (SELECT 1 FROM threads WHERE project_id = ?1)",
+            [project_id],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn thread(&self, id: &str) -> Result<Thread> {
         let conn = self.reader();
-        let thread = conn
-            .query_row("SELECT * FROM threads WHERE id = ?1", [id], thread_row)
+        let sql = format!("{} WHERE t.id = ?1", hydrated_select("FROM threads t"));
+        conn.prepare_cached(&sql)?
+            .query_row([id], hydrated_thread_row)
             .optional()?
-            .ok_or_else(|| CoreError::NotFound("thread".into()))?;
-        with_run_state(&conn, thread)
+            .ok_or_else(|| CoreError::NotFound("thread".into()))
     }
 
     /// The thread's whole family: the topmost thread and everything below it. The
@@ -104,34 +118,43 @@ impl Store {
     /// store holds and not a view of it.
     pub fn thread_family(&self, id: &str) -> Result<ThreadFamily> {
         let conn = self.reader();
-        let mut root = id.to_owned();
-        let mut walked = std::collections::BTreeSet::new();
-        // Walk to the top. A thread that changed parent in a way that made a loop
-        // would otherwise never end here.
-        loop {
-            if !walked.insert(root.clone()) {
+        let (root, found, missing_parent): (Option<String>, bool, bool) = conn
+            .prepare_cached(
+                "WITH RECURSIVE up(id, parent_id) AS (
+                     SELECT id, parent_thread_id FROM threads WHERE id = ?1
+                     UNION
+                     SELECT t.id, t.parent_thread_id FROM threads t JOIN up ON t.id = up.parent_id
+                 )
+                 SELECT (SELECT id FROM up WHERE parent_id IS NULL LIMIT 1),
+                        EXISTS(SELECT 1 FROM up),
+                        EXISTS(SELECT 1 FROM up WHERE parent_id IS NOT NULL
+                               AND NOT EXISTS (SELECT 1 FROM threads p WHERE p.id = up.parent_id))",
+            )?
+            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let root = match root {
+            Some(root) => root,
+            None if !found || missing_parent => return Err(CoreError::NotFound("thread".into())),
+            None => {
                 return Err(CoreError::Invalid(
                     "A thread cannot be its own ancestor.".into(),
                 ));
             }
-            let parent: Option<Option<String>> = conn
-                .query_row(
-                    "SELECT parent_thread_id FROM threads WHERE id = ?1",
-                    [&root],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            match parent {
-                None => return Err(CoreError::NotFound("thread".into())),
-                Some(Some(parent)) => root = parent,
-                Some(None) => break,
-            }
-        }
-        let mut threads = Vec::new();
-        for member in thread_family_ids(&conn, &root)? {
-            let thread =
-                conn.query_row("SELECT * FROM threads WHERE id = ?1", [&member], thread_row)?;
-            threads.push(with_run_state(&conn, thread)?);
+        };
+        let sql = format!(
+            "WITH RECURSIVE family(id, depth) AS (
+                 SELECT id, 0 FROM threads WHERE id = ?1
+                 UNION
+                 SELECT threads.id, family.depth + 1 FROM threads
+                 JOIN family ON threads.parent_thread_id = family.id
+             ) {} ORDER BY family.depth, family.id",
+            hydrated_select("FROM family JOIN threads t ON t.id = family.id")
+        );
+        let mut statement = conn.prepare_cached(&sql)?;
+        let threads = statement
+            .query_map([&root], hydrated_thread_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        if threads.is_empty() {
+            return Err(CoreError::NotFound("thread".into()));
         }
         Ok(ThreadFamily {
             thread_id: id.to_owned(),
@@ -143,18 +166,47 @@ impl Store {
     /// Live threads, or archived ones, pinned first and then by saved position.
     pub fn list_threads(&self, project_id: Option<&str>, archived: bool) -> Result<Vec<Thread>> {
         let conn = self.reader();
-        let mut statement = conn.prepare(
-            "SELECT * FROM threads
-             WHERE (?1 IS NULL OR project_id = ?1) AND (archived_at IS NOT NULL) = ?2
-             ORDER BY pinned_at IS NULL, position, created_at DESC",
-        )?;
-        let threads = statement
-            .query_map(params![project_id, archived], thread_row)?
-            .collect::<Result<Vec<_>, _>>()?;
-        threads
-            .into_iter()
-            .map(|thread| with_run_state(&conn, thread))
-            .collect()
+        let archived_pred = if archived {
+            "t.archived_at IS NOT NULL"
+        } else {
+            "t.archived_at IS NULL"
+        };
+        let filter = if project_id.is_some() {
+            format!("t.project_id = ?1 AND {archived_pred}")
+        } else {
+            archived_pred.to_owned()
+        };
+        let sql = format!(
+            "{} WHERE {filter} ORDER BY (t.pinned_at IS NULL), t.position, t.created_at DESC",
+            hydrated_select("FROM threads t")
+        );
+        let mut statement = conn.prepare_cached(&sql)?;
+        let rows = match project_id {
+            Some(pid) => statement.query_map([pid], hydrated_thread_row)?,
+            None => statement.query_map([], hydrated_thread_row)?,
+        };
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// Live threads across all projects holding an active run (`runs_one_active`).
+    pub fn list_active_run_threads(&self) -> Result<Vec<Thread>> {
+        let conn = self.reader();
+        let sql = format!(
+            "{} WHERE ar.state IN {ACTIVE_STATES} AND t.archived_at IS NULL",
+            hydrated_select("FROM runs ar JOIN threads t ON t.id = ar.thread_id")
+        );
+        let mut statement = conn.prepare_cached(&sql)?;
+        let rows = statement.query_map([], hydrated_thread_row)?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// Ids of all live threads, used only when live engine consoles may exist.
+    pub fn list_live_thread_ids(&self) -> Result<Vec<String>> {
+        let conn = self.reader();
+        let mut statement =
+            conn.prepare_cached("SELECT id FROM threads WHERE archived_at IS NULL")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
     }
 
     /// Threads of one project that linked a pull request number, most recently changed
@@ -172,38 +224,34 @@ impl Store {
         number: u64,
     ) -> Result<Vec<Thread>> {
         let conn = self.reader();
-        let mut statement = conn.prepare(
-            "SELECT threads.* FROM threads
-             JOIN thread_pull_requests ON thread_pull_requests.thread_id = threads.id
-             WHERE threads.project_id = ?1 AND thread_pull_requests.repo_id = ?2
-               AND thread_pull_requests.number = ?3
-             ORDER BY threads.updated_at DESC, threads.created_at DESC",
-        )?;
+        let sql = format!(
+            "{} WHERE t.project_id = ?1 AND pr.repo_id = ?2 AND pr.number = ?3
+             ORDER BY t.updated_at DESC, t.created_at DESC",
+            hydrated_select("FROM threads t JOIN thread_pull_requests pr ON pr.thread_id = t.id")
+        );
+        let mut statement = conn.prepare_cached(&sql)?;
         let threads = statement
-            .query_map(params![project_id, repo_id, number as i64], thread_row)?
-            .collect::<Result<Vec<_>, _>>()?;
-        threads
-            .into_iter()
-            .map(|thread| with_run_state(&conn, thread))
-            .collect()
+            .query_map(
+                params![project_id, repo_id, number as i64],
+                hydrated_thread_row,
+            )?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(threads)
     }
 
     /// The live thread in a trusted project that changed last, where a web link from
     /// another app opens.
     pub fn latest_trusted_thread(&self) -> Result<Option<Thread>> {
         let conn = self.reader();
-        let thread = conn
-            .query_row(
-                "SELECT threads.* FROM threads JOIN projects ON projects.id = threads.project_id
-                 WHERE threads.archived_at IS NULL AND projects.trusted
-                 ORDER BY threads.updated_at DESC, threads.created_at DESC LIMIT 1",
-                [],
-                thread_row,
-            )
-            .optional()?;
-        thread
-            .map(|thread| with_run_state(&conn, thread))
-            .transpose()
+        let sql = format!(
+            "{} WHERE t.archived_at IS NULL AND p.trusted
+             ORDER BY t.updated_at DESC, t.created_at DESC LIMIT 1",
+            hydrated_select("FROM threads t JOIN projects p ON p.id = t.project_id")
+        );
+        Ok(conn
+            .prepare_cached(&sql)?
+            .query_row([], hydrated_thread_row)
+            .optional()?)
     }
 
     /// Deletes a thread with its descendants and their logs. Refused while any

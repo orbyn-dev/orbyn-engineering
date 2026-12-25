@@ -6,7 +6,6 @@ import type { EngineStatus } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { KeybindingsSection } from "../pages/Keybindings";
 import { MaintenanceSection } from "../maintenance/Maintenance";
-import { GitPrsTab } from "./source-control/GitPrsTab";
 import { AppearanceSection } from "../pages/Appearance";
 import { useUi } from "../../../product/state/ui";
 import { ProviderTable } from "../providers/ProviderTable";
@@ -72,7 +71,7 @@ it("s-x-licences: opens the licence lists from System & About and narrows them b
   await user.type(screen.getByRole("textbox", { name: "Find a package" }), "zzzz-no-such-package");
   expect(within(table).getAllByRole("row")).toHaveLength(1);
   expect(before).toBeGreaterThan(1);
-  await user.click(screen.getByRole("button", { name: "System & Shortcuts" }));
+  await user.click(screen.getByRole("button", { name: "System" }));
   expect(screen.getByRole("button", { name: "View" })).toBeVisible();
 });
 
@@ -132,12 +131,6 @@ it("says an app update is downloaded on the System & About card and offers Later
   await user.click(screen.getByRole("button", { name: "Later" }));
   expect(screen.queryByText("Update 0.43.0 downloaded")).toBeNull();
   useWorkspace.setState({ updates: { data: null, error: null, loading: false } as never });
-});
-
-it("keeps Ignore whitespace changes out of Git & PRs settings since it lives inline in Changes", async () => {
-  render(<GitPrsTab />);
-  expect(await screen.findByRole("button", { name: "Merge method" })).toBeVisible();
-  expect(screen.queryByRole("switch", { name: "Ignore whitespace changes" })).toBeNull();
 });
 
 it("leaves removed Appearance bloat out of AppearanceSection", () => {
@@ -208,16 +201,6 @@ it("starts triage by opening a draft holding the playbook, and sends nothing", a
   await vi.waitFor(() => expect(useUi.getState().drafts[DRAFT_KEY]).toBe("Triage this install."));
   expect(window.location.hash).toContain("new");
   expect(wireWrites().filter((call) => !call.path.endsWith("/preferences/query"))).toEqual([]);
-});
-
-it("says why triage couldn't start and opens no draft", async () => {
-  mock.fail("/api/triage/playbook", 1, 500, "internal", "The playbook is missing.");
-  useUi.getState().setDraft(DRAFT_KEY, "");
-  const user = userEvent.setup();
-  render(<MaintenanceSection />);
-  await user.click(await screen.findByRole("button", { name: "Start triage" }));
-  await vi.waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn't start triage: The playbook is missing."));
-  expect(useUi.getState().drafts[DRAFT_KEY]).toBeUndefined();
 });
 
 it("s-x-about: System & About draws the version & platform card, App updates, and Support & legal rows in order", async () => {

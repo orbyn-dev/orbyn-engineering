@@ -65,7 +65,7 @@ function seeds(scenario: CommandBlockScenario, now: number): Seed[] {
   }
 }
 
-export function createCommandBlocksMock(init: { delayMs?: number; scenario?: CommandBlockScenario } = {}): CommandBlocksApi & { writes: string[] } {
+export function createCommandBlocksMock(init: { delayMs?: number; scenario?: CommandBlockScenario } = {}): CommandBlocksApi {
   const hash = typeof location !== "undefined" ? location.hash : "";
   const named = COMMAND_BLOCK_SCENARIOS.find((name) => hash.includes(`?${name}`));
   const scenario = init.scenario ?? named ?? "default";
@@ -76,7 +76,6 @@ export function createCommandBlocksMock(init: { delayMs?: number; scenario?: Com
     if (signal.aborted) throw new DOMException("Aborted", "AbortError");
   };
   return {
-    writes: [],
     async list(_terminal: BlockTerminal, page: { before?: string }, signal: AbortSignal): Promise<BlockList> {
       await delay();
       gone(signal);

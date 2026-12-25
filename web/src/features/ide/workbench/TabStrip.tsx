@@ -31,6 +31,7 @@ interface TabStripProps {
   currentConflicted: boolean;
   canSplit: boolean;
   cwd: string;
+  showQuickOpen?: boolean;
   onSelect(path: string): void;
   onClose(doc: Document): void;
   onOpenPicker(): void;
@@ -52,6 +53,7 @@ export function TabStrip({
   currentConflicted,
   canSplit,
   cwd,
+  showQuickOpen = false,
   onSelect,
   onClose,
   onOpenPicker,
@@ -214,6 +216,8 @@ export function TabStrip({
     ];
   }, [menu, docs, session, cwd, narrow, onClose, onOpenInSplit]);
 
+  if (docs.length === 0 && !diffActive) return null;
+
   return (
     <div className="code-tabs" inert={blocked}>
       <div
@@ -277,7 +281,9 @@ export function TabStrip({
                       if (!doc.saving && !isDirty) requestAnimationFrame(() => {
                         if (document.activeElement !== document.body || !list?.isConnected) return;
                         const next = list.querySelector<HTMLElement>('[role="tab"][tabindex="0"]');
-                        (next ?? list.closest(".code-tabs")?.querySelector<HTMLElement>('[aria-label="Quick open"]'))?.focus();
+                        (next
+                          ?? list.closest(".code-tabs")?.querySelector<HTMLElement>('[aria-label="Quick open"]')
+                          ?? document.querySelector<HTMLElement>(".code-quick-open"))?.focus();
                       });
                       return;
                     }
@@ -312,7 +318,9 @@ export function TabStrip({
           })}
         </div>
       </div>
-      <IconButton label="Quick open" onClick={onOpenPicker}><Plus size={16} /></IconButton>
+      {showQuickOpen && (
+        <IconButton label="Quick open" onClick={onOpenPicker}><Plus size={16} /></IconButton>
+      )}
       <div className="code-space" />
       {current && !diffActive && (
         <IconButton

@@ -29,7 +29,7 @@ export function Banner({
       {actions?.length ? (
         <span className="crew-bn-acts">
           {actions.map((action) => (
-            <Act key={action.label} label={action.label} primary={action.primary} planned={action.planned} />
+            <Act key={action.label} label={action.label} primary={action.primary} />
           ))}
         </span>
       ) : null}

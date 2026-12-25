@@ -3,14 +3,22 @@
 //! (`finding_check`) and its standing comes from comparing the rounds of its lane by fingerprint. Only a finding a
 //! check confirmed, and that is still open, blocks; an unconfirmed or unchecked finding never does.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use orbyn_contracts::{CrewError, GateDecision, GateStage};
+use orbyn_contracts::{
+    CheckOutcome, CrewError, CrewHash, CrewId, CrewObject, CrewResult, CrewToken, Evidence, Gate,
+    GateDecider, GateDecision, GateStage, ResultState, RouteDecision,
+};
 use serde_json::{Value, json};
 
 use crate::app::Core;
-use crate::crew::leases::internal;
+use crate::crew::leases::{core_author, internal};
 use crate::crew::tool::invalid;
+use crate::crew::verify::short;
+use crate::store::{
+    AddedLane, CrewFix, CrewReview, CrewRun, CrewTask, FindingDismissal, FindingRepro,
+    ReviewControl, StoredFinding,
+};
 use crate::tools::mcp::McpBinding;
 
 /// A finding against the later rounds of its lane.
@@ -111,26 +119,150 @@ pub fn status_of(rounds: &[(u32, Vec<String>)], round: u32, fingerprint: &str) -
     }
 }
 
-impl Core {
-    /// What one review run spent, as the result it stored records it. A run that has not ended yet, or whose
-    /// engine reports no usage, has nothing to state: the fields stay null rather than zero.
-    fn spent_on_review(&self, task_id: &str) -> Result<LaneCost, CrewError> {
-        let mut results = self.store.crew_results(task_id).map_err(internal)?;
-        let Some(result) = results.pop() else {
-            return Ok(LaneCost {
-                runs: 1,
-                ..LaneCost::default()
-            });
-        };
-        Ok(LaneCost {
-            runs: 1,
-            turns: result.usage.turns,
-            minutes: result.usage.minutes,
-            tokens_in: result.usage.tokens_in,
-            tokens_out: result.usage.tokens_out,
-        })
-    }
+struct ReviewBatch {
+    reviews: BTreeMap<String, Vec<CrewReview>>,
+    controls: BTreeMap<String, Vec<ReviewControl>>,
+    added_lanes: BTreeMap<String, Vec<AddedLane>>,
+    findings: BTreeMap<String, Vec<StoredFinding>>,
+    fixes: BTreeMap<String, Vec<CrewFix>>,
+    gates: BTreeMap<String, Vec<Gate>>,
+    dismissals: BTreeMap<String, Vec<FindingDismissal>>,
+    tasks: BTreeMap<String, CrewTask>,
+    results: BTreeMap<String, Vec<CrewResult>>,
+    evidence: BTreeMap<String, Vec<Evidence>>,
+    runs: BTreeMap<String, CrewRun>,
+    routes: BTreeMap<String, Vec<RouteDecision>>,
+    repros: BTreeMap<String, FindingRepro>,
+}
 
+fn spent_on_review_batch(results: Option<&Vec<CrewResult>>) -> LaneCost {
+    let base = LaneCost {
+        runs: 1,
+        ..LaneCost::default()
+    };
+    results.and_then(|rs| rs.last()).map_or(base, |r| LaneCost {
+        runs: 1,
+        turns: r.usage.turns,
+        minutes: r.usage.minutes,
+        tokens_in: r.usage.tokens_in,
+        tokens_out: r.usage.tokens_out,
+    })
+}
+
+fn slice<'a, T>(m: &'a BTreeMap<String, Vec<T>>, k: &str) -> &'a [T] {
+    m.get(k).map_or(&[], Vec::as_slice)
+}
+
+fn lane_gate_from_cache(
+    rev: &CrewReview,
+    findings: &Value,
+    finding_lanes: &BTreeMap<String, String>,
+    b: &ReviewBatch,
+) -> Result<Option<Gate>, CrewError> {
+    let Some(task) = b.tasks.get(&rev.task_id) else {
+        return Ok(None);
+    };
+    let Some(passed) = slice(&b.results, &task.id)
+        .iter()
+        .rfind(|r| r.state == ResultState::Passed)
+    else {
+        return Ok(None);
+    };
+    let Some(ro_c) = passed
+        .checks
+        .iter()
+        .find(|c| c.check.as_str() == "chk-read-only")
+    else {
+        return Ok(None);
+    };
+    let Some(ro) = slice(&b.evidence, &task.id)
+        .iter()
+        .find(|e| e.id == ro_c.evidence && e.check == ro_c.check)
+    else {
+        return Ok(None);
+    };
+    let valid_run = task.state == "passed"
+        && passed.r#final
+        && passed.run_id.as_str() == task.run_id
+        && passed.brief.as_str() == task.id
+        && passed
+            .commit
+            .as_ref()
+            .is_some_and(|c| c.as_str() == rev.commit)
+        && ro_c.outcome == CheckOutcome::Pass
+        && ro.outcome == CheckOutcome::Pass
+        && ro.run_id.as_str() == task.run_id
+        && ro.commit.as_str() == rev.commit;
+    let held = findings.as_array().into_iter().flatten().any(|f| {
+        f["lane"] == rev.lane
+            && f["dismissed"].is_null()
+            && (f["blocks"] == true || matches!(f["check"].as_str(), Some("unchecked" | "pending")))
+    });
+    let reason = if !valid_run {
+        "The latest round has no completed valid read-only verification."
+    } else if held {
+        "This lane has a confirmed blocker or findings still awaiting a code-owned check."
+    } else {
+        "The latest read-only run completed at this commit and no unresolved finding holds the lane. This is not proof of code correctness."
+    };
+    let subject = b
+        .tasks
+        .get(&rev.subject_id)
+        .ok_or_else(|| invalid("the reviewed task is missing"))?;
+    let mut cited = vec![ro.id.clone()];
+    let mut created_at = ro.created_at.clone();
+    for g in slice(&b.gates, &subject.id)
+        .iter()
+        .filter(|g| g.stage == GateStage::FindingCheck || g.stage == GateStage::Checks)
+    {
+        if finding_lanes
+            .get(g.subject.as_str())
+            .is_some_and(|l| l == &rev.lane)
+        {
+            for id in &g.evidence {
+                if !cited.contains(id) && cited.len() < 64 {
+                    cited.push(id.clone());
+                }
+            }
+            if g.created_at.as_str() > created_at.as_str() {
+                created_at = g.created_at.clone();
+            }
+        }
+    }
+    for d in slice(&b.dismissals, &subject.id)
+        .iter()
+        .filter(|d| d.lane == rev.lane)
+    {
+        let at = crate::crew::leases::timestamp(d.created_unix)?;
+        if at.as_str() > created_at.as_str() {
+            created_at = at;
+        }
+    }
+    let mut gate = Gate {
+        v: 0,
+        id: CrewHash::new(format!("sha256:{}", "0".repeat(64))).map_err(invalid)?,
+        crew_id: CrewId::new(subject.crew_id.clone()).map_err(invalid)?,
+        author: core_author(),
+        created_at,
+        run_id: CrewId::new(subject.run_id.clone()).map_err(invalid)?,
+        stage: GateStage::Review,
+        subject: CrewHash::new(rev.task_id.clone()).map_err(invalid)?,
+        decision: if valid_run && !held {
+            GateDecision::Pass
+        } else {
+            GateDecision::Fail
+        },
+        decided_by: GateDecider::Code,
+        evidence: cited,
+        reason: short(reason)?,
+        lane: Some(CrewToken::new(rev.lane.clone()).map_err(invalid)?),
+    };
+    gate.validate()?;
+    gate.id = CrewObject::Gate(gate.clone()).computed_id()?;
+    Ok(Some(gate))
+}
+
+impl Core {
     pub(super) fn crew_status_tool(
         &self,
         binding: &McpBinding,
@@ -145,11 +277,72 @@ impl Core {
         self.review_status(&subject.id)
     }
 
+    /// Bulk review status hydration for a slice of work-task subject ids (`O(1)` queries).
+    pub(in crate::crew) fn review_statuses_by_subjects(
+        &self,
+        subjects: &[String],
+    ) -> Result<BTreeMap<String, Value>, CrewError> {
+        if subjects.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let s = &self.store;
+        let reviews = s.crew_reviews_by_tasks(subjects).map_err(internal)?;
+        let controls = s
+            .crew_review_controls_by_tasks(subjects)
+            .map_err(internal)?;
+        let added_lanes = s.crew_added_lanes_by_tasks(subjects).map_err(internal)?;
+        let findings = s.crew_findings_by_tasks(subjects).map_err(internal)?;
+        let fixes = s.crew_fixes_by_tasks(subjects).map_err(internal)?;
+        let gates = s.crew_gates_by_tasks(subjects).map_err(internal)?;
+        let dismissals = s
+            .crew_finding_dismissals_by_tasks(subjects)
+            .map_err(internal)?;
+        let rtids: Vec<String> = reviews
+            .values()
+            .flatten()
+            .map(|r| r.task_id.clone())
+            .collect();
+        let mut all_ids = rtids.clone();
+        all_ids.extend(fixes.values().flatten().map(|f| f.fix_task_id.clone()));
+        all_ids.extend(reviews.keys().cloned());
+        let fids: Vec<String> = findings
+            .values()
+            .flatten()
+            .map(|f| f.finding.id.as_str().to_owned())
+            .collect();
+        let batch = ReviewBatch {
+            tasks: s.crew_tasks_by_ids(&all_ids).map_err(internal)?,
+            results: s.crew_results_by_tasks(&rtids).map_err(internal)?,
+            evidence: s.crew_evidence_by_tasks(&rtids).map_err(internal)?,
+            runs: s.crew_runs_by_tasks(&rtids).map_err(internal)?,
+            routes: s.crew_route_decisions_by_tasks(&rtids).map_err(internal)?,
+            repros: s.crew_finding_repros_by_findings(&fids).map_err(internal)?,
+            reviews,
+            controls,
+            added_lanes,
+            findings,
+            fixes,
+            gates,
+            dismissals,
+        };
+        subjects
+            .iter()
+            .map(|sub| Ok((sub.clone(), Self::review_status_with_batch(sub, &batch)?)))
+            .collect()
+    }
+
     /// The review of finished work, as the lead reads it.
     pub fn review_status(&self, subject: &str) -> Result<Value, CrewError> {
-        let reviews = self.store.crew_reviews_of(subject).map_err(internal)?;
-        let controls = self.store.crew_review_controls(subject).map_err(internal)?;
-        let added_lanes = self.store.crew_added_lanes(subject).map_err(internal)?;
+        Ok(self
+            .review_statuses_by_subjects(&[subject.to_owned()])?
+            .remove(subject)
+            .unwrap_or_default())
+    }
+
+    fn review_status_with_batch(subject: &str, batch: &ReviewBatch) -> Result<Value, CrewError> {
+        let reviews = slice(&batch.reviews, subject);
+        let controls = slice(&batch.controls, subject);
+        let added_lanes = slice(&batch.added_lanes, subject);
         let is_cancelled_added = |task_id: &str| {
             added_lanes
                 .iter()
@@ -161,8 +354,12 @@ impl Core {
             .filter(|r| r.role == "finding_check")
             .map(|r| r.task_id.as_str())
             .collect();
-        let all_findings = self.store.crew_findings_of(subject).map_err(internal)?;
-        let cancelled_findings: std::collections::BTreeSet<String> = all_findings
+        let all_findings = slice(&batch.findings, subject);
+        let finding_lanes: BTreeMap<String, String> = all_findings
+            .iter()
+            .map(|f| (f.finding.id.as_str().to_owned(), f.lane.clone()))
+            .collect();
+        let cancelled_findings: BTreeSet<String> = all_findings
             .iter()
             .filter(|f| {
                 !second_runs.contains(&f.task_id.as_str()) && is_cancelled_added(&f.task_id)
@@ -170,19 +367,16 @@ impl Core {
             .map(|f| f.finding.id.as_str().to_owned())
             .collect();
         let findings: Vec<_> = all_findings
-            .into_iter()
+            .iter()
             .filter(|f| {
                 !second_runs.contains(&f.task_id.as_str()) && !is_cancelled_added(&f.task_id)
             })
             .collect();
-        let fixes = self.store.crew_fixes_of(subject).map_err(internal)?;
-        let gates = self.store.crew_gates(subject).map_err(internal)?;
-        let dismissals: BTreeMap<String, crate::store::FindingDismissal> = self
-            .store
-            .crew_finding_dismissals(subject)
-            .map_err(internal)?
-            .into_iter()
-            .map(|d| (d.finding_id.clone(), d))
+        let fixes = slice(&batch.fixes, subject);
+        let gates = slice(&batch.gates, subject);
+        let dismissals: BTreeMap<String, FindingDismissal> = slice(&batch.dismissals, subject)
+            .iter()
+            .map(|d| (d.finding_id.clone(), d.clone()))
             .collect();
 
         // Lane -> its rounds, with the fingerprints a finished round reported.
@@ -192,12 +386,11 @@ impl Core {
         // What the lanes cost, per run and in total, and what only the second blind lane cost (#1864).
         let mut lane_cost = LaneCost::default();
         let mut second_cost = LaneCost::default();
-        for review in &reviews {
-            let state = self
-                .store
-                .crew_task(&review.task_id)
-                .map_err(internal)?
-                .map_or_else(|| "gone".to_owned(), |t| t.state);
+        for review in reviews {
+            let state = batch
+                .tasks
+                .get(&review.task_id)
+                .map_or_else(|| "gone".to_owned(), |t| t.state.clone());
             if review.role == "finding_check" {
                 if review
                     .check_of
@@ -206,7 +399,7 @@ impl Core {
                 {
                     continue;
                 }
-                let cost = self.spent_on_review(&review.task_id)?;
+                let cost = spent_on_review_batch(batch.results.get(&review.task_id));
                 second_cost.add(cost);
                 seconds.push(json!({
                     "finding": review.check_of, "lane": review.lane, "task": review.task_id, "state": state,
@@ -215,7 +408,7 @@ impl Core {
                 continue;
             }
             let cancelled_added = is_cancelled_added(&review.task_id);
-            let cost = self.spent_on_review(&review.task_id)?;
+            let cost = spent_on_review_batch(batch.results.get(&review.task_id));
             if !cancelled_added {
                 lane_cost.add(cost);
             }
@@ -223,10 +416,10 @@ impl Core {
                 "round": review.round, "task": review.task_id, "state": state, "commit": review.commit,
                 "cancelled_added": cancelled_added,
                 "cost": cost.value(),
-                "same_engine_as_author": self.store.crew_run(&review.task_id).map_err(internal)?
+                "same_engine_as_author": batch.runs.get(&review.task_id)
                     .is_some_and(|r| r.worker_thread_id.is_some())
-                    && self.store.crew_route_decisions(&review.task_id).map_err(internal)?
-                    .iter().any(|d| d.reasons.iter().any(|r| r.code.as_str() == "same_engine_as_author")),
+                    && batch.routes.get(&review.task_id)
+                    .is_some_and(|ds| ds.iter().any(|d| d.reasons.iter().any(|r| r.code.as_str() == "same_engine_as_author"))),
             }));
             if state == "passed" && !cancelled_added {
                 let prints = findings
@@ -258,11 +451,10 @@ impl Core {
             })
         };
         let state_of = |task: &str| {
-            self.store
-                .crew_task(task)
-                .ok()
-                .flatten()
-                .map_or_else(String::new, |t| t.state)
+            batch
+                .tasks
+                .get(task)
+                .map_or_else(String::new, |t| t.state.clone())
         };
         // A place is a lane and a file: a reworded claim is the same place. It blocks once a finding there is confirmed,
         // and stops blocking only when a fix that names it, and whose key proves the file changed, has passed and no later
@@ -272,9 +464,13 @@ impl Core {
         let mut shown = Vec::new();
         let mut blocked = false;
         for stored in &findings {
+            let stored = *stored;
             let here = place(stored);
-            let cluster: Vec<&crate::store::StoredFinding> =
-                findings.iter().filter(|o| place(o) == here).collect();
+            let cluster: Vec<&crate::store::StoredFinding> = findings
+                .iter()
+                .copied()
+                .filter(|o| place(o) == here)
+                .collect();
             let confirmed = cluster.iter().any(|o| {
                 !dismissals.contains_key(o.finding.id.as_str())
                     && decision(o.finding.id.as_str()) == Some(GateDecision::Confirmed)
@@ -307,12 +503,7 @@ impl Core {
             let proven = cluster.iter().any(|o| {
                 !dismissals.contains_key(o.finding.id.as_str())
                     && decision(o.finding.id.as_str()) == Some(GateDecision::Confirmed)
-                    && self
-                        .store
-                        .crew_finding_repro(o.finding.id.as_str())
-                        .ok()
-                        .flatten()
-                        .is_some()
+                    && batch.repros.contains_key(o.finding.id.as_str())
             });
             let blocks_place = confirmed && (fix_round.is_none() || !proven || reappeared);
             let own = decision(stored.finding.id.as_str());
@@ -349,24 +540,17 @@ impl Core {
                 status_name
             };
             shown.push(json!({
-                "id": stored.finding.id,
-                "lane": stored.lane,
-                "round": stored.round,
-                "severity": stored.finding.severity,
-                "path": stored.finding.path,
-                "line": stored.finding.line,
-                "claim": stored.finding.claim,
-                "check": check,
-                "status": status_name,
-                "blocks": blocks,
-                "fix_task": fix.map(|f| &f.fix_task_id),
-                "loop_stopped": loop_stopped,
+                "id": stored.finding.id, "lane": stored.lane, "round": stored.round,
+                "severity": stored.finding.severity, "path": stored.finding.path,
+                "line": stored.finding.line, "claim": stored.finding.claim,
+                "check": check, "status": status_name, "blocks": blocks,
+                "fix_task": fix.map(|f| &f.fix_task_id), "loop_stopped": loop_stopped,
                 "dismissed": dismissed.map_or(Value::Null, |d| json!({
-                    "reason": d.reason,
-                    "at": d.created_unix,
+                    "reason": d.reason, "at": d.created_unix,
                 })),
             }));
         }
+        let shown_val = json!(shown);
         let lanes: Vec<Value> = lanes
             .into_iter()
             .map(|(lane, rounds)| {
@@ -376,10 +560,10 @@ impl Core {
                         r.role == "review" && r.lane == lane && !is_cancelled_added(&r.task_id)
                     })
                     .max_by_key(|r| r.round);
-                let gate = match latest {
-                    Some(review) => self.lane_gate(review, &review.commit, &json!(shown))?,
-                    None => None,
-                };
+                let gate = latest
+                    .map(|r| lane_gate_from_cache(r, &shown_val, &finding_lanes, batch))
+                    .transpose()?
+                    .flatten();
                 let removed = controls
                     .iter()
                     .any(|c| c.kind == "remove_lane" && c.state == "removed" && c.lane == lane);

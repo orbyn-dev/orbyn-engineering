@@ -235,7 +235,7 @@
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
-.set-pill.blue { background: var(--color-blueSoft); color: var(--color-blue); }
+.set-pill.blue { background: var(--color-selected); color: var(--color-text); }
 .set-run-reason { font-size: var(--text-meta); }
 .set-foot { margin: 0; padding: 8px 0 0; font-size: var(--text-meta); }
 
@@ -401,7 +401,7 @@
 }
 .schedule-list button:hover, .schedule-list button[aria-current] { background: var(--color-rowHover); }
 .schedule-list button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.schedule-list button[aria-current] { box-shadow: inset 2px 0 var(--color-blueSolid); }
+.schedule-list button[aria-current] { box-shadow: inset 2px 0 var(--color-text); }
 .schedule-list b, .schedule-list span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .schedule-list span, .schedule-scope span { color: var(--color-muted); font-size: var(--text-small); }
 .schedule-scope {
@@ -459,9 +459,9 @@
   overflow-wrap: anywhere;
 }
 .task-run-dest-badge[data-verified="true"] {
-  border: 1px solid color-mix(in srgb, var(--color-green) 24%, transparent);
-  background: var(--color-greenSoft);
-  color: var(--color-green);
+  border: 1px solid var(--color-borderStrong);
+  background: var(--color-sunken);
+  color: var(--color-text);
 }
 .task-run-dest-badge[data-verified="false"] {
   border: 1px dashed var(--color-borderStrong);

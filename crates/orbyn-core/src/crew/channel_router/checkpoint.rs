@@ -5,7 +5,8 @@ use orbyn_contracts::{
 };
 
 use super::ThreadChannelService;
-use super::state::{TrackedTask, is_builder_writer, status_label_for, summary_from_config};
+use super::state::{TrackedTask, status_label_for, summary_from_config};
+use crate::crew::channel_runner::is_writer_bot_config;
 use crate::error::Result;
 use crate::util::new_id;
 
@@ -65,7 +66,7 @@ impl ThreadChannelService {
                 rec.tasks.push(TrackedTask {
                     task_id: resumed_task.clone(),
                     bot_id: cfg.id.clone(),
-                    is_builder_root: is_builder_writer(&cfg),
+                    is_builder_root: is_writer_bot_config(&cfg),
                     paused: false,
                     reported: false,
                     failed: false,
@@ -81,7 +82,7 @@ impl ThreadChannelService {
                 .unwrap_or_else(|| format!("task-{}", new_id()));
             let snap =
                 self.enqueue_for_bot(thread_id, &project_id, &cfg, task_id.clone(), prompt)?;
-            let builder_root = is_builder_writer(&cfg);
+            let builder_root = is_writer_bot_config(&cfg);
             rec.tasks.push(TrackedTask {
                 task_id: task_id.clone(),
                 bot_id: cfg.id.clone(),

@@ -63,33 +63,18 @@
 html.window-translucent[data-window-frame="windows"] .shell[data-nav][data-ide-integrated="true"]:not([data-settings="true"]):is([data-layout="wide"], [data-layout="xwide"]) > .titlebar[data-code="true"] {
   background: var(--surface-vibrancy-titlebar);
 }
-/* The name sits in the middle of the bar's own row only: in the shared row it would cover the page's title. */
-:root[data-window-frame="windows"] .shell:not([data-layout="wide"], [data-layout="xwide"]) > .titlebar > .titlebar-brand {
-  display: none;
-}
 /* The reading layout's drawer starts below the page header. */
 :root[data-window-frame="windows"][data-workspace="reading"] .shell:is([data-layout="wide"], [data-layout="xwide"]) .context:not([data-maximized]) {
-  top: calc(var(--topbar-h) + 8px);
+  top: var(--topbar-h);
 }
-.titlebar > .titlebar-brand {
-  position: absolute;
-  left: 50%;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  color: var(--color-text);
-  font-size: 14.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  translate: -50% 0;
-  /* Dragging the name drags the window. */
-  pointer-events: none;
-}
-/* Too narrow for the name to sit between the bar's two ends. */
-@media (max-width: 760px) {
-  .titlebar > .titlebar-brand {
-    display: none;
-  }
+.titlebar.boot-titlebar {
+  --titlebar-h: 44px;
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  border-bottom: 0;
+  background: transparent;
 }
 /* The focus ring is drawn inside the buttons, so the window's edge never cuts it. */
 .titlebar[data-frame="windows"] .tbi:focus-visible,
@@ -145,6 +130,7 @@ html.window-translucent[data-window-frame="windows"] .shell[data-nav][data-ide-i
   .titlebar[data-frame="windows"] .window-controls {
     position: static;
     flex: none;
+    margin-left: auto;
   }
   .titlebar[data-frame="windows"] .window-control {
     width: 40px;
@@ -193,10 +179,6 @@ html.window-translucent[data-window-frame="windows"] .shell[data-nav][data-ide-i
 .window-menu-trigger[aria-expanded="true"] {
   background: var(--sel);
   color: var(--t1);
-}
-.window-menu-trigger:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: -2px;
 }
 /* Flush against one another and the top-right corner. The box is the whole bar height so the drag
    layer treats the area under the controls as no-drag. */
@@ -262,10 +244,6 @@ html.window-translucent[data-window-frame="windows"] .shell[data-nav][data-ide-i
 .window-controls[data-inactive] .window-control-close:hover,
 .window-controls[data-inactive] .window-control-close:active {
   color: var(--color-onDangerFill);
-}
-.window-control:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: -2px;
 }
 /* Maximized, the window has no corner to round: the page draws no corner in any state, and
    data-maximized is carried for the shell and the tests. */

@@ -8,39 +8,10 @@ import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useVoiceStore } from "../state/voiceStore";
 import { ComposerDictateButton, ComposerDictationBar } from "../ui/ComposerDictationControls";
 
-type FakeSpeechRec = {
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((e: { results: Array<{ 0: { transcript: string } }> }) => void) | null;
-  onerror: ((e: { error?: string; message?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: ReturnType<typeof vi.fn>;
-  stop: ReturnType<typeof vi.fn>;
-  abort: ReturnType<typeof vi.fn>;
-};
+import { installFakeSpeechRec } from "./test-support";
 
 const THREAD_ID = "t-dict-ui-1";
 const modKeyInit = () => (isMacClient() ? { metaKey: true, ctrlKey: false } : { ctrlKey: true, metaKey: false });
-
-function installFakeSpeechRec(options?: { throwOnStart?: () => Error | null }) {
-  const recs: FakeSpeechRec[] = [];
-  class MockSpeechRecognition {
-    continuous = false;
-    interimResults = false;
-    onresult: FakeSpeechRec["onresult"] = null;
-    onerror: FakeSpeechRec["onerror"] = null;
-    onend: FakeSpeechRec["onend"] = null;
-    start = vi.fn(() => {
-      const err = options?.throwOnStart?.();
-      if (err) throw err;
-    });
-    stop = vi.fn();
-    abort = vi.fn();
-    constructor() { recs.push(this as unknown as FakeSpeechRec); }
-  }
-  (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = MockSpeechRecognition;
-  return recs;
-}
 
 describe("ComposerDictationBar pause/resume, error preservation, and shortcut flow (#4659)", () => {
   beforeEach(() => {

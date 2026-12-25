@@ -45,20 +45,7 @@ pub fn validate_live_ws_url(url: &str) -> VoiceResult<String> {
 
     if let Some(rest) = trimmed.strip_prefix("ws://") {
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let host = if authority.starts_with('[') {
-            authority
-                .split(']')
-                .next()
-                .map(|h| format!("{h}]"))
-                .unwrap_or_default()
-        } else {
-            authority
-                .split(':')
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-        };
-        if matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
+        if is_loopback_authority(authority) {
             return Ok(trimmed.to_owned());
         }
         return Err(VoiceError::RuntimeUnavailable {
@@ -72,6 +59,38 @@ pub fn validate_live_ws_url(url: &str) -> VoiceResult<String> {
         engine: "live_websocket".to_owned(),
         detail: "Live Talker endpoint URL must use wss:// (or loopback ws://).".to_owned(),
     })
+}
+
+fn is_loopback_authority(authority: &str) -> bool {
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let Some((bracketed, after)) = rest.split_once(']') else {
+            return false;
+        };
+        let port = match after {
+            "" => None,
+            s => match s.strip_prefix(':') {
+                Some(p) => Some(p),
+                None => return false,
+            },
+        };
+        (format!("[{}]", bracketed.to_ascii_lowercase()), port)
+    } else if let Some((h, port_str)) = authority.split_once(':') {
+        (h.to_ascii_lowercase(), Some(port_str))
+    } else {
+        (authority.to_ascii_lowercase(), None)
+    };
+    if port.is_some_and(|p| {
+        p.is_empty()
+            || p.starts_with('0')
+            || !p.bytes().all(|b| b.is_ascii_digit())
+            || p.parse::<u16>().is_err()
+    }) {
+        return false;
+    }
+    matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]")
 }
 
 /// Connected JSON text frame session used by WebSocket-backed Live Talker providers.
@@ -129,7 +148,20 @@ impl LiveFrameSession for TungsteniteFrameSession {
 
     async fn close(&self) -> VoiceResult<()> {
         let _ = self.outbound_tx.send(None);
-        self.abort_tasks();
+        let (writer, reader) = match self.tasks.lock() {
+            Ok(mut guard) => (guard.0.take(), guard.1.take()),
+            Err(_) => (None, None),
+        };
+        if let Some(mut writer) = writer
+            && tokio::time::timeout(std::time::Duration::from_millis(500), &mut writer)
+                .await
+                .is_err()
+        {
+            writer.abort();
+        }
+        if let Some(reader) = reader {
+            reader.abort();
+        }
         Ok(())
     }
 }
@@ -223,5 +255,76 @@ impl LiveFrameTransport for TungsteniteWsTransport {
             }),
             inbound_rx,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_live_ws_url;
+
+    #[test]
+    fn validate_live_ws_url_rejects_userinfo_and_malformed_loopback_authorities() {
+        for bypass in [
+            "ws://localhost:80@evil.com/path",
+            "ws://localhost@evil.com",
+            "ws://127.0.0.1:1@evil.com",
+            "ws://[::1]@evil.com",
+            "ws://[::1]evil.com/path",
+            "ws://user:pass@localhost:8080/x",
+            "ws://localhost:notaport/x",
+            "ws://localhost:/x",
+            "ws://localhost:0/x",
+            "ws://localhost:08080/x",
+            "ws://localhost:99999/x",
+            "ws://localhost\\@evil.com/",
+            "ws://[::1%25eth0]:8080/",
+            "ws://localhost./",
+            "WS://localhost/x",
+        ] {
+            assert!(validate_live_ws_url(bypass).is_err(), "{bypass}");
+        }
+        for valid in [
+            "ws://localhost:8080/x",
+            "ws://127.0.0.1/x",
+            "ws://[::1]:9000/x",
+            "ws://[::1]/x",
+            "wss://example.com/v1/live",
+        ] {
+            assert_eq!(validate_live_ws_url(valid).unwrap(), valid);
+        }
+    }
+
+    #[tokio::test]
+    async fn tungstenite_session_close_flushes_websocket_close_frame() {
+        use super::{LiveFrameTransport, TungsteniteWsTransport};
+        use futures_util::StreamExt as _;
+        use tokio::net::TcpListener;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.expect("accept");
+            let mut ws = tokio_tungstenite::accept_async(tcp)
+                .await
+                .expect("handshake");
+            ws.next().await
+        });
+
+        let url = format!("ws://127.0.0.1:{}/live", addr.port());
+        let (session, _rx) = TungsteniteWsTransport
+            .connect(&url, Vec::new())
+            .await
+            .expect("connect");
+        session.close().await.expect("close");
+
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(2), server)
+            .await
+            .expect("server timely")
+            .expect("server join");
+        assert!(
+            matches!(frame, Some(Ok(Message::Close(_)))),
+            "expected graceful WebSocket Close frame, got {frame:?}"
+        );
     }
 }

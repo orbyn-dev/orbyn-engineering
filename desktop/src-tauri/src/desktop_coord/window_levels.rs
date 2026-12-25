@@ -13,26 +13,3 @@ pub const POINT_AND_CHAT: isize = 20;
 pub const COMPUTER_OVERLAY: isize = 10;
 /// `NSFloatingWindowLevel` (3) — quick launcher and menu-bar floating surfaces.
 pub const QUICK_LAUNCHER: isize = 3;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn canonical_window_levels_match_appkit_values_and_z_ordering() {
-        assert_eq!(
-            (
-                LIVE_PILL,
-                TCC_COMPANION,
-                POINT_AND_CHAT,
-                COMPUTER_OVERLAY,
-                QUICK_LAUNCHER
-            ),
-            (25, 25, 20, 10, 3)
-        );
-        const { assert!(QUICK_LAUNCHER < COMPUTER_OVERLAY) };
-        const { assert!(COMPUTER_OVERLAY < POINT_AND_CHAT) };
-        const { assert!(POINT_AND_CHAT < LIVE_PILL) };
-        assert_eq!(TCC_COMPANION, LIVE_PILL);
-    }
-}

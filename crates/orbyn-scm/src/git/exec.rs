@@ -59,6 +59,10 @@ pub(super) const ATTR_SOURCE_FROM: (u32, u32) = (2, 40);
 
 /// The repository's own empty tree. Reading attributes from it hides `.gitattributes`.
 pub(super) async fn no_attributes(cwd: &Path) -> Result<String> {
+    super::hardening_cache::no_attributes(cwd).await
+}
+
+pub(super) async fn uncached_no_attributes(cwd: &Path) -> Result<String> {
     Ok(text(
         &git(cwd, &["hash-object", "-t", "tree", "--stdin"]).await?,
     ))
@@ -136,7 +140,7 @@ pub async fn git_raw(cwd: &Path, args: &[&str]) -> Result<std::process::Output> 
 
 /// The `-c name=` overrides that switch off every filter and diff converter the repository's own config names: a clean filter
 /// can make an edit read as the original bytes, and each of them runs a program the worker chose.
-async fn converter_overrides(cwd: &Path) -> Vec<String> {
+pub(super) async fn uncached_converter_overrides(cwd: &Path) -> (Vec<String>, bool) {
     let Ok(out) = git_raw(
         cwd,
         &[
@@ -148,14 +152,16 @@ async fn converter_overrides(cwd: &Path) -> Vec<String> {
     )
     .await
     else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
-    String::from_utf8_lossy(&out.stdout)
+    let ok = matches!(out.status.code(), Some(0 | 1));
+    let overrides = String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .flat_map(|name| ["-c".to_owned(), format!("{name}=")])
-        .collect()
+        .collect();
+    (overrides, ok)
 }
 
 /// Git for the checks that read what a worker changed. Anything the worker could set in the repository to hide an edit, or to
@@ -175,8 +181,7 @@ pub async fn git_byte_exact(cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
 }
 
 async fn hardened_command(cwd: &Path, extra: &[&str], args: &[&str]) -> Result<Command> {
-    let overrides = converter_overrides(cwd).await;
-    let attributes = no_attributes(cwd).await?;
+    let (overrides, attributes) = super::hardening_cache::preflight(cwd).await?;
     let mut command = command(cwd);
     command
         .env("GIT_NO_REPLACE_OBJECTS", "1")
@@ -377,10 +382,9 @@ pub async fn git_user(cwd: &Path, args: &[&str], timeout: std::time::Duration) -
     })
 }
 
-/// Builds a Git process for `cwd`. Every Git Orbyn runs starts here, so its
-/// environment, streams and drop behaviour are set once.
-/// Applies the shared Git environment to a command: non-interactive, no repository overrides
-/// from the service environment, null stdin and piped output, with the tool child environment.
+/// Applies the shared Git environment to a `std::process::Command`: sets `cwd`, disables
+/// interactive prompts and optional locks, removes inherited `GIT_*` repo overrides, and configures
+/// null stdin with piped stdout/stderr. Callers apply `for_tool` and any async drop behaviour.
 fn configure_git_command(cwd: &Path, command: &mut std::process::Command) {
     command
         .current_dir(cwd)

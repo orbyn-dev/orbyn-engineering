@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import "../../../styles/toolcalls.css";
+import "../../../styles/tools.css";
 import { navigate, useRoute } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { Loading } from "../../../product/ui/states";

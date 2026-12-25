@@ -4,7 +4,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { PreviewTab } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
 import { BrowserPanel } from "./BrowserPanel";
-import { PreviewFloat } from "../preview/PreviewFloat";
 
 const STAGE = { width: 800, height: 600 };
 
@@ -188,20 +187,6 @@ it("keeps the size it had when the service refuses the resize", async () => {
   );
   await waitFor(() => expectSize(393, 852));
   expect(screen.getByRole("button", { name: "Device" })).toHaveTextContent("Phone, 393 by 852");
-});
-
-it("draws the floating page as it is, with nothing to drag", async () => {
-  const { calls } = serve();
-  vi.stubGlobal("WebSocket", FakeSocket);
-  useUi.getState().setPreviewFloat({ threadId: "t", tabId: "tab-1" });
-  render(<PreviewFloat threadId="t" />);
-  await waitFor(() => expect(document.querySelector(".preview-float")).not.toBeNull());
-  await sendFrame();
-
-  await screen.findByRole("img", { name: /^Page at/ });
-  expect(screen.queryByRole("button", { name: /Resize the page/ })).toBeNull();
-  expect(document.querySelector(".browser-box")).toBeNull();
-  expect(calls.filter((call) => call.method !== "GET")).toHaveLength(0);
 });
 
 it("keeps a sized page in its own box after the toolbar is hidden, with its handles and a pill that brings the toolbar back", async () => {

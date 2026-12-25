@@ -8,13 +8,6 @@
   font-size: var(--text-label);
   white-space: nowrap;
 }
-.pulls-refresh-spin {
-  width: 11px;
-  height: 11px;
-  border: 1.6px solid var(--color-borderStrong);
-  border-top-color: var(--color-blue);
-  border-radius: 50%;
-}
 
 /* Toolbar: pills left, search and the three selectors right. */
 .pulls-tb {
@@ -141,9 +134,9 @@
   color: var(--color-muted);
 }
 .pulls-fld:focus-within .pulls-inp {
-  background: var(--color-surface);
-  border-color: var(--color-borderStrong);
+  background: var(--color-surface); border-color: var(--color-borderStrong);
 }
+.pulls-fld:has(input:focus-visible) .pulls-inp { outline: 2px solid var(--color-focus); outline-offset: 1px; }
 .pulls-fld .pulls-inp input {
   flex: 1;
   min-width: 0;
@@ -717,9 +710,6 @@
     flex: none;
     white-space: nowrap;
   }
-  .pulls-sels {
-    margin-left: -16px;
-  }
 }
 
 /* A chip whose filter waits on details: a spinner where the x is. Failed, a warning leads it. */
@@ -735,8 +725,7 @@
   width: 8px;
   height: 8px;
 }
-.pulls-fchip[data-wait="failed"],
-.pulls-fchip[data-wait="paused"] {
+.pulls-fchip[data-wait="failed"] {
   color: var(--color-textSoft);
 }
 .pulls-chip-alert {

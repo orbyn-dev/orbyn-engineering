@@ -75,22 +75,6 @@ describe("Playful bot reactions", () => {
     }
   });
 
-  it.each([
-    ["look-up", "waiting", "waiting", undefined],
-    ["focus", "working", "building", undefined],
-    ["success", "idle", "verified", undefined],
-    ["send", "idle", "handoff", "sender"],
-    ["receive", "idle", "handoff", "recipient"],
-  ] as const)("maps legacy %s onto the canonical %s reaction", (legacy, state, expected, side) => {
-    const { container } = render(
-      <BotFace role="researcher" state={state as BotState} reaction={{ id: `legacy-${legacy}`, kind: legacy }} />,
-    );
-    const face = container.querySelector(".bf-root")!;
-    expect(face).toHaveAttribute("data-reaction", expected);
-    if (side) expect(face).toHaveAttribute("data-reaction-side", side);
-    if (expected === "verified") expect(container.querySelector(".bf-smile")).toBeInTheDocument();
-  });
-
   it("shows a static alternative and no animation under reduced motion or Off", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     for (const kind of ["assigned", "reading", "building", "waiting", "handoff", "verified", "failure"] as const) {
@@ -164,9 +148,6 @@ describe("Playful bot reactions", () => {
     );
     expect(right.container.querySelector(".bf-root")).toHaveAttribute("data-reaction-direction", "right");
     right.unmount();
-
-    const legacy = render(<BotFace role="builder" state="working" reaction={{ id: "handoff-legacy", kind: "send" }} />);
-    expect(legacy.container.querySelector(".bf-root")).toHaveAttribute("data-reaction-direction", "right");
   });
 
   it("dedupes by event and attempt through remounts, reconnect and replay", () => {

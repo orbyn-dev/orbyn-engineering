@@ -515,7 +515,8 @@ it("renders DeepSeek Preview pill, deepseek ProviderLogo, and reasoning_effort t
   expect(deepseekGroup.querySelector(".model-preview-pill")).toHaveTextContent("Preview");
 
   const reasonerOption = within(deepseekGroup).getByRole("option", { name: /DeepSeek Reasoner/ });
-  expect(reasonerOption.querySelector(".model-option-tag")).toHaveTextContent("reasoning_effort");
+  expect(reasonerOption.querySelector(".model-option-tag")).toHaveTextContent("Reasoning effort");
+  expect(reasonerOption.textContent).not.toContain("reasoning_effort");
 
   const plainOption = within(deepseekGroup).getByRole("option", { name: /DeepSeek Plain/ });
   expect(plainOption.querySelector(".model-option-tag")).toBeNull();
@@ -545,7 +546,7 @@ it("renders reasoning_effort tag when config:reasoning_effort is exposed at the 
     options: [
       {
         id: "config:reasoning_effort",
-        label: "Reasoning effort",
+        label: "reasoning_effort",
         values: [
           { id: "low", label: "Low", default: false },
           { id: "high", label: "High", default: true },
@@ -567,7 +568,8 @@ it("renders reasoning_effort tag when config:reasoning_effort is exposed at the 
   const picker = await screen.findByRole("dialog", { name: "Choose a model" });
   const deepseekGroup = within(picker).getByRole("group", { name: "DeepSeek" });
   const chatOption = within(deepseekGroup).getByRole("option", { name: /DeepSeek Chat/ });
-  expect(chatOption.querySelector(".model-option-tag")).toHaveTextContent("reasoning_effort");
+  expect(chatOption.querySelector(".model-option-tag")).toHaveTextContent("Reasoning effort");
+  expect(chatOption.textContent).not.toContain("reasoning_effort");
 });
 
 it("takes hidden models and order from the service catalog rather than browser-local preferences", async () => {

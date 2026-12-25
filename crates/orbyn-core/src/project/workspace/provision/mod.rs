@@ -29,9 +29,32 @@ use archive::{
     UNKNOWN, clear_staging, commit_snapshot, read_bundle, recover_replacement, settle_replaced,
     trace_phase, unpack, write_empty_library,
 };
-pub(super) use archive::{UNBUNDLED, idle_poll};
+pub(super) use archive::{IDLE_POLL, UNBUNDLED};
 
 impl Workspace {
+    /// Runs fast recovery and returns `true` when the managed library markers exist on disk.
+    pub fn prepare_warm(&self) -> Result<bool> {
+        let Some(state) = self.current() else {
+            return Ok(false);
+        };
+        std::fs::create_dir_all(&self.data_dir)?;
+        let data = canonicalize(&self.data_dir)?;
+        recover_replacement(&data)?;
+        clear_staging(&data)?;
+        Ok(!state.adopted
+            && state.root.join("skills/catalog.json").is_file()
+            && state.root.join("AGENTS.md").is_file())
+    }
+
+    /// Runs slow warm-startup checks under `upgrading` and aborts saving if `current()` mutated.
+    pub async fn settle_warm(&self) -> Result<()> {
+        let _one_at_a_time = self.upgrading.lock().await;
+        match self.current() {
+            Some(state) if !state.adopted && state.root.exists() => self.settle_state(state).await,
+            _ => Ok(()),
+        }
+    }
+
     /// Makes sure there is a library before the service answers anything. A library
     /// already in place is left exactly as it is, and an adopted one is never looked
     /// at, even when it has gone missing: that folder is the person's.
@@ -41,8 +64,7 @@ impl Workspace {
         recover_replacement(&data)?;
         clear_staging(&data)?;
         let root = data.join(LIBRARY_DIR);
-        let mut url =
-            migrate_library_url(&self.default_url).unwrap_or_else(|| self.default_url.clone());
+        let mut url = self.default_url.clone();
         match self.current() {
             Some(state) if state.adopted => return Ok(()),
             Some(state) if state.root.exists() => return self.settle_state(state).await,
@@ -66,6 +88,7 @@ impl Workspace {
 
     /// A crash can land between a replacement and saving it.
     async fn settle_state(&self, mut state: WorkspaceState) -> Result<()> {
+        let snapshot = state.clone();
         let mut changed = false;
         if let Some(url) = state.url.as_deref().and_then(migrate_library_url) {
             state.url = Some(url);
@@ -81,6 +104,18 @@ impl Workspace {
         if state.snapshot.is_some() && upstream_of(&state.root).await.is_some() {
             state.snapshot = None;
             changed = true;
+        }
+        let key = |s: &WorkspaceState| {
+            (
+                s.root.clone(),
+                s.adopted,
+                s.url.clone(),
+                s.snapshot.clone(),
+                s.rollback.as_ref().map(|r| (r.from.clone(), r.to.clone())),
+            )
+        };
+        if !self.current().is_some_and(|c| key(&c) == key(&snapshot)) {
+            return Ok(());
         }
         if changed {
             self.save(state.clone())?;
@@ -114,8 +149,7 @@ impl Workspace {
     async fn keep_found_library(&self, root: PathBuf) -> Result<()> {
         let tracked = upstream_of(&root).await.is_some();
         let origin = git(&root, &["remote", "get-url", "origin"]).await;
-        let fallback =
-            migrate_library_url(&self.default_url).unwrap_or_else(|| self.default_url.clone());
+        let fallback = self.default_url.clone();
         let url = match origin {
             Ok(bytes) => {
                 let current = text(&bytes);
@@ -137,7 +171,7 @@ impl Workspace {
             }
             Err(_) => fallback,
         };
-        self.clear_skill_library_overlay()?;
+        self.skill_library.clear_overlay()?;
         self.save(WorkspaceState {
             root,
             adopted: false,
@@ -177,7 +211,7 @@ impl Workspace {
         // State first: a crash here reads as a library that went missing, and a
         // finished folder never exists with nothing saying what it is.
         trace_phase("snapshot.state", "begin");
-        self.clear_skill_library_overlay()?;
+        self.skill_library.clear_overlay()?;
         self.save(WorkspaceState {
             root: root.to_path_buf(),
             adopted: false,
@@ -242,7 +276,7 @@ impl Workspace {
 
     async fn upgrade_snapshot_inner(&self, wait: bool) -> Result<bool> {
         let _one_at_a_time = self.upgrading.lock().await;
-        let Some(state) = self.current() else {
+        let Some(mut state) = self.current() else {
             return Ok(false);
         };
         if state.adopted || state.snapshot.is_none() {
@@ -254,9 +288,8 @@ impl Workspace {
             .unwrap_or_else(|| self.default_url.clone());
         let url = match migrate_library_url(&saved) {
             Some(migrated) => {
-                let mut next = state.clone();
-                next.url = Some(migrated.clone());
-                self.save(next)?;
+                state.url = Some(migrated.clone());
+                self.save(state.clone())?;
                 migrated
             }
             None => saved,
@@ -303,6 +336,12 @@ impl Workspace {
             #[cfg(test)]
             self.replacement_ready.notify_one();
             let writer = self.library_access.write().await;
+            if !self
+                .current()
+                .is_some_and(|c| !c.adopted && c.snapshot == state.snapshot && c.root == state.root)
+            {
+                return Ok(false);
+            }
             self.check_replaceable(&state).await?;
             let moving = match self.claim_moving() {
                 Ok(guard) => guard,
@@ -321,7 +360,7 @@ impl Workspace {
                 let err = match self.skill_library.restore_overlay(checkpoint) {
                     Ok(()) => error,
                     Err(re) => {
-                        let _ = self.clear_skill_library_overlay();
+                        let _ = self.skill_library.clear_overlay();
                         CoreError::Invalid(format!(
                             "The snapshot swap failed and the overlay was cleared: {error}; restore: {re}."
                         ))

@@ -1,3 +1,4 @@
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Thread } from "../../../../../api/types";
 import { useComposerChips } from "../../../../../product/state/composerChipStore";
@@ -13,6 +14,7 @@ import {
   requestDirectComposerFocus,
   setDirectDraft,
   setDirectQuote,
+  useDirectComposerFocus,
   type DirectQuote,
 } from "../directStore";
 import {
@@ -22,6 +24,7 @@ import {
   quoteChipHeader,
   quoteReplyToBot,
   quoteUnavailableMessage,
+  settleDirectSend,
 } from "../directQuote";
 
 const parent: Thread = {
@@ -205,7 +208,35 @@ describe("addressed quote into a chosen bot's direct draft", () => {
     expect(getDirectQuote("bad")).toBeNull();
     expect(getDirectQuote("p1|lead|quote|direct|U3")).toBeNull();
     expect(getDirectDraft(draftKey)).toBe("kept draft");
-    requestDirectComposerFocus("lead", "U2");
-    expect(directFocusKey("lead", "U2")).toBe("lead|focus|U2");
+  });
+
+  it("requestDirectComposerFocus notifies only the target bot's subscribers without persisting to storage", () => {
+    const u2 = renderHook(() => useDirectComposerFocus("lead", "U2"));
+    const u3 = renderHook(() => useDirectComposerFocus("lead", "U3"));
+    expect(u2.result.current).toBe(0);
+    expect(u3.result.current).toBe(0);
+
+    act(() => requestDirectComposerFocus("lead", "U2"));
+    expect(u2.result.current).toBe(1);
+    expect(u3.result.current).toBe(0);
+    expect(window.localStorage.getItem(DIRECT_DRAFT_STORE_KEY)).toBeNull();
+
+    act(() => requestDirectComposerFocus("lead", ""));
+    expect(u2.result.current).toBe(1);
+    expect(u3.result.current).toBe(0);
+    u2.unmount();
+    u3.unmount();
+  });
+
+  it("settleDirectSend clears an unquoted draft with leading or trailing whitespace while keeping newer edits", () => {
+    const draftKey = "p1|lead|direct|U2|w2|a2";
+    const quoteKey = directQuoteKey({ projectId: "p1", parentThreadId: "lead", recipient: "direct", botId: "U2" });
+    setDirectDraft(draftKey, "  Run the tests  \n");
+    settleDirectSend(draftKey, quoteKey, "Run the tests");
+    expect(getDirectDraft(draftKey)).toBe("");
+
+    setDirectDraft(draftKey, "  Run the tests and lint  ");
+    settleDirectSend(draftKey, quoteKey, "Run the tests");
+    expect(getDirectDraft(draftKey)).toBe("  Run the tests and lint  ");
   });
 });

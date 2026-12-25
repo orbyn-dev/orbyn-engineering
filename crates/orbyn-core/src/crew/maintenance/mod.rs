@@ -14,10 +14,9 @@ use orbyn_contracts::{
     CrewFeatureHealth, CrewMaintenanceState, FeatureHealthState, RegisterFeatureHealthRequest,
     RepairProposalDecision,
 };
-use serde_json::json;
 
 use crate::app::Core;
-use crate::crew::guard::find_secret;
+use crate::crew::decisions::validate_safe_text;
 use crate::error::{CoreError, Result};
 use crate::store::crew_maintenance::{
     FeatureRepairProposal, NewFeatureRepairProposal, RegisterFeatureParams, RevalidateFeatureParams,
@@ -38,36 +37,6 @@ const MAX_REVISION_CHARS: usize = 128;
 const MAX_URI_CHARS: usize = 512;
 const MAX_BOUND_ITEMS: usize = 64;
 
-fn validate_safe_text(text: &str, max_chars: usize, field: &str) -> Result<String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err(CoreError::Invalid(format!("{field} cannot be empty.")));
-    }
-    if trimmed.chars().count() > max_chars {
-        return Err(CoreError::Invalid(format!(
-            "{field} exceeds {max_chars} characters."
-        )));
-    }
-    if trimmed
-        .chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
-    {
-        return Err(CoreError::Invalid(format!(
-            "{field} contains unsupported control characters."
-        )));
-    }
-    if find_secret(&json!(trimmed)).is_some()
-        || !crate::redaction::Redactor::locked()
-            .spans(trimmed)
-            .is_empty()
-    {
-        return Err(CoreError::Invalid(format!(
-            "{field} cannot contain secrets or credentials."
-        )));
-    }
-    Ok(trimmed.to_owned())
-}
-
 fn validate_list(items: &[String], max_chars: usize, field: &str) -> Result<Vec<String>> {
     if items.len() > MAX_BOUND_ITEMS {
         return Err(CoreError::Invalid(format!(
@@ -77,7 +46,7 @@ fn validate_list(items: &[String], max_chars: usize, field: &str) -> Result<Vec<
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        let clean = validate_safe_text(item, max_chars, field)?;
+        let clean = validate_safe_text(item, max_chars, false, field)?;
         if seen.insert(clean.clone()) {
             out.push(clean);
         }
@@ -141,8 +110,9 @@ impl Core {
         req: RegisterFeatureHealthRequest,
     ) -> Result<CrewFeatureHealth> {
         self.maintenance_access(project_id)?;
-        let feature_key = validate_safe_text(&req.feature_key, MAX_KEY_CHARS, "feature_key")?;
-        let title = validate_safe_text(&req.title, MAX_TITLE_CHARS, "title")?;
+        let feature_key =
+            validate_safe_text(&req.feature_key, MAX_KEY_CHARS, false, "feature_key")?;
+        let title = validate_safe_text(&req.title, MAX_TITLE_CHARS, false, "title")?;
         let bound_decision_ids =
             validate_list(&req.bound_decision_ids, MAX_KEY_CHARS, "bound_decision_ids")?;
         let bound_check_ids =
@@ -157,14 +127,18 @@ impl Core {
             Some(rev) if !rev.trim().is_empty() => Some(validate_safe_text(
                 rev,
                 MAX_REVISION_CHARS,
+                false,
                 "verified_revision",
             )?),
             _ => None,
         };
         let evidence_uri = match req.evidence_uri.as_deref() {
-            Some(uri) if !uri.trim().is_empty() => {
-                Some(validate_safe_text(uri, MAX_URI_CHARS, "evidence_uri")?)
-            }
+            Some(uri) if !uri.trim().is_empty() => Some(validate_safe_text(
+                uri,
+                MAX_URI_CHARS,
+                false,
+                "evidence_uri",
+            )?),
             _ => None,
         };
 
@@ -242,13 +216,12 @@ impl Core {
                 .iter()
                 .any(|d| decision_set.contains(d.as_str()));
 
-            if path_hit || frame_hit || decision_hit {
-                let reason = match (path_hit, frame_hit, decision_hit) {
-                    (true, _, _) => "bound_path_changed",
-                    (_, true, _) => "bound_design_frame_changed",
-                    (_, _, true) => "bound_decision_changed",
-                    _ => "change_detected",
-                };
+            if let Some(reason) = match (path_hit, frame_hit, decision_hit) {
+                (true, _, _) => Some("bound_path_changed"),
+                (_, true, _) => Some("bound_design_frame_changed"),
+                (_, _, true) => Some("bound_decision_changed"),
+                (false, false, false) => None,
+            } {
                 let updated =
                     self.store
                         .mark_crew_feature_at_risk(project_id, &feature.id, reason, &ts)?;
@@ -271,11 +244,14 @@ impl Core {
         evidence_uri: Option<&str>,
     ) -> Result<CrewFeatureHealth> {
         self.maintenance_access(project_id)?;
-        let rev = validate_safe_text(revision, MAX_REVISION_CHARS, "revision")?;
+        let rev = validate_safe_text(revision, MAX_REVISION_CHARS, false, "revision")?;
         let clean_uri = match evidence_uri {
-            Some(uri) if !uri.trim().is_empty() => {
-                Some(validate_safe_text(uri, MAX_URI_CHARS, "evidence_uri")?)
-            }
+            Some(uri) if !uri.trim().is_empty() => Some(validate_safe_text(
+                uri,
+                MAX_URI_CHARS,
+                false,
+                "evidence_uri",
+            )?),
             _ => None,
         };
         if passed && clean_uri.is_none() {
@@ -307,7 +283,7 @@ impl Core {
         revision: &str,
     ) -> Result<RepairProposalDecision> {
         self.maintenance_access(project_id)?;
-        let rev = validate_safe_text(revision, MAX_REVISION_CHARS, "revision")?;
+        let rev = validate_safe_text(revision, MAX_REVISION_CHARS, false, "revision")?;
         let feature = self.store.get_crew_feature_health(project_id, feature_id)?;
 
         if !feature.watcher_enabled {
@@ -457,7 +433,7 @@ impl Core {
     ) -> Result<Vec<CrewFeatureHealth>> {
         self.maintenance_access(project_id)?;
         let frames = validate_list(frames, MAX_KEY_CHARS, "frames")?;
-        let revision = validate_safe_text(revision, MAX_REVISION_CHARS, "revision")?;
+        let revision = validate_safe_text(revision, MAX_REVISION_CHARS, false, "revision")?;
         if frames.is_empty() {
             return Ok(Vec::new());
         }
@@ -507,10 +483,10 @@ impl Core {
         ecosystem: Option<&str>,
         revision: &str,
     ) -> Result<Vec<CrewFeatureHealth>> {
-        let key = validate_safe_text(dependency_key, MAX_KEY_CHARS, "dependency_key")?;
-        let revision = validate_safe_text(revision, MAX_REVISION_CHARS, "revision")?;
+        self.maintenance_access(project_id)?;
+        let key = validate_safe_text(dependency_key, MAX_KEY_CHARS, false, "dependency_key")?;
+        let revision = validate_safe_text(revision, MAX_REVISION_CHARS, false, "revision")?;
         let paths = dependency_manifest_paths(ecosystem);
-        let affected = self.mark_features_at_risk_for_change(project_id, &paths, &[], &[])?;
         let req = orbyn_contracts::RecordObservationRequest {
             kind: orbyn_contracts::AlwaysOnObservationKind::DependencyCompat,
             source_key: key.clone(),
@@ -521,7 +497,22 @@ impl Core {
             evidence_uri: None,
             status: None,
         };
-        self.record_always_on_observation(project_id, req, None)?;
+        let (event, clean_paths, changed) =
+            self.ingest_always_on_observation(project_id, req, None)?;
+        if !changed || event.status != orbyn_contracts::AlwaysOnObservationStatus::Open {
+            return Ok(Vec::new());
+        }
+        let affected = self.mark_features_at_risk_for_change(
+            project_id,
+            &clean_paths,
+            &[],
+            &event.affected_decision_ids,
+        )?;
+        self.route_routines(
+            project_id,
+            orbyn_contracts::RoutineTriggerKind::DependencyUpdate,
+            &revision,
+        )?;
         Ok(affected)
     }
 }

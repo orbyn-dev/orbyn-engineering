@@ -6,6 +6,7 @@ import { NarrowBack } from "../../../product/ui/states";
 import { Button, LinkButton } from "../../../ui/controls";
 import { SearchPill, ToggleSwitch } from "../../../ui/native";
 import { tabKeys } from "../../../ui/tabKeys";
+import { useSnapshot } from "../../snapshot";
 import { usePluginsStore } from "../state/pluginsStore";
 import { AddPluginDialog } from "../ui/AddPluginDialog";
 import { PluginBadge, iconForPlugin } from "../ui/PluginBadge";
@@ -47,6 +48,11 @@ function PluginCard({
 }) {
   const togglePlugin = usePluginsStore((state) => state.togglePlugin);
   const saving = usePluginsStore((state) => state.savingIds[plugin.id] === true);
+  const snapshotStatus = useSnapshot((state) => state.status);
+  const snapshotState = useSnapshot((state) => state.state);
+  const snapshotUnavailable =
+    plugin.id === "snap_shot" &&
+    (snapshotStatus === "hidden" || (snapshotStatus === "ready" && !snapshotState?.supported));
   const Icon = iconForPlugin(plugin.id, plugin.source);
   const target = detailRouteFor(plugin);
   const href = routeHref(target);
@@ -76,9 +82,10 @@ function PluginCard({
         <div className="plugins-grant-actions">
           <ToggleSwitch
             className="plugin-card-toggle"
+            hideLabel
             label={`Enable ${plugin.name}`}
-            checked={plugin.enabled}
-            disabled={saving}
+            checked={snapshotUnavailable ? false : plugin.enabled}
+            disabled={saving || snapshotUnavailable}
             onChange={(next) => {
               void togglePlugin(plugin.id, next);
             }}
@@ -154,21 +161,44 @@ export function PluginsHubView() {
     { id: "installed", label: "Installed", count: counts.installed },
   ];
 
-  const installedCounts = useMemo(
-    () => ({
-      mcp: catalog.filter((p) => p.source === "mcp" || p.id.startsWith("mcp:")).length,
-      connectors: catalog.filter((p) => p.source === "connector" || p.id.startsWith("connector:"))
-        .length,
-      providers: catalog.filter(
-        (p) =>
-          p.source === "antigravity" ||
-          p.source === "claude" ||
-          p.id.startsWith("antigravity:") ||
-          p.id.startsWith("claude:"),
-      ).length,
-    }),
-    [catalog],
-  );
+  const installedGroups = useMemo(() => {
+    const mcp = installedItems.filter((p) => p.source === "mcp" || p.id.startsWith("mcp:"));
+    const connectors = installedItems.filter(
+      (p) => p.source === "connector" || p.id.startsWith("connector:"),
+    );
+    const providers = installedItems.filter(
+      (p) =>
+        p.source === "antigravity" ||
+        p.source === "claude" ||
+        p.id.startsWith("antigravity:") ||
+        p.id.startsWith("claude:"),
+    );
+    const knownIds = new Set([...mcp, ...connectors, ...providers].map((p) => p.id));
+    const other = installedItems.filter((p) => !knownIds.has(p.id));
+    return [
+      {
+        id: "mcp",
+        label: "MCP Servers",
+        emptyNote: "CLI tool servers",
+        route: { name: "plugins", plugin: "mcp" } as Route,
+        items: mcp,
+      },
+      {
+        id: "connectors",
+        label: "Connectors",
+        emptyNote: "Account integrations",
+        route: { name: "plugins", plugin: "connectors" } as Route,
+        items: connectors,
+      },
+      {
+        id: "provider_plugins",
+        label: "Provider Plugins",
+        emptyNote: "Skill bundles",
+        route: { name: "plugins", plugin: "provider_plugins" } as Route,
+        items: [...providers, ...other],
+      },
+    ];
+  }, [installedItems]);
 
   const showInstalledSection =
     installedItems.length > 0 || (Boolean(overview) && tab === "installed" && !normalizedQuery);
@@ -298,51 +328,53 @@ export function PluginsHubView() {
                 <span className="plugins-section-count">{installedItems.length}</span>
               </div>
 
-              <div className="plugins-quick-links">
-                <a
-                  className="plugin-quick-card"
-                  href={routeHref({ name: "plugins", plugin: "mcp" })}
-                  onClick={(event) => go(event, { name: "plugins", plugin: "mcp" })}
-                >
-                  <span className="plugin-quick-copy">
-                    <strong>MCP Servers</strong>
-                    <span>{installedCounts.mcp} configured · CLI tool servers</span>
-                  </span>
-                  <ArrowRight size={14} aria-hidden />
-                </a>
-                <a
-                  className="plugin-quick-card"
-                  href={routeHref({ name: "plugins", plugin: "connectors" })}
-                  onClick={(event) => go(event, { name: "plugins", plugin: "connectors" })}
-                >
-                  <span className="plugin-quick-copy">
-                    <strong>Connectors</strong>
-                    <span>{installedCounts.connectors} installed · Account integrations</span>
-                  </span>
-                  <ArrowRight size={14} aria-hidden />
-                </a>
-                <a
-                  className="plugin-quick-card"
-                  href={routeHref({ name: "plugins", plugin: "provider_plugins" })}
-                  onClick={(event) =>
-                    go(event, { name: "plugins", plugin: "provider_plugins" })
-                  }
-                >
-                  <span className="plugin-quick-copy">
-                    <strong>Provider Plugins</strong>
-                    <span>{installedCounts.providers} installed · Skill bundles</span>
-                  </span>
-                  <ArrowRight size={14} aria-hidden />
-                </a>
-              </div>
-
-              {installedItems.length > 0 ? (
-                <div className="plugins-grid">
-                  {installedItems.map((plugin) => (
-                    <PluginCard key={plugin.id} plugin={plugin} />
+              {installedItems.length === 0 ? (
+                <div className="plugins-quick-links">
+                  {installedGroups.map((group) => (
+                    <a
+                      key={group.id}
+                      className="plugin-quick-card"
+                      href={routeHref(group.route)}
+                      onClick={(event) => go(event, group.route)}
+                    >
+                      <span className="plugin-quick-copy">
+                        <strong>{group.label}</strong>
+                        <span>0 installed · {group.emptyNote}</span>
+                      </span>
+                      <ArrowRight size={14} aria-hidden />
+                    </a>
                   ))}
                 </div>
-              ) : null}
+              ) : (
+                <div className="plugins-subsections">
+                  {installedGroups
+                    .filter((group) => group.items.length > 0)
+                    .map((group) => (
+                      <div key={group.id} className="plugins-subsection">
+                        <div className="plugins-subsection-head">
+                          <div className="plugins-subsection-title">
+                            <h3>{group.label}</h3>
+                            <span className="plugins-section-count">{group.items.length}</span>
+                          </div>
+                          <a
+                            className="plugins-subsection-manage"
+                            href={routeHref(group.route)}
+                            aria-label={`Manage ${group.label}`}
+                            onClick={(event) => go(event, group.route)}
+                          >
+                            <span>Manage</span>
+                            <ArrowRight size={13} aria-hidden />
+                          </a>
+                        </div>
+                        <div className="plugins-grid">
+                          {group.items.map((plugin) => (
+                            <PluginCard key={plugin.id} plugin={plugin} />
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              )}
             </section>
           ) : null}
 

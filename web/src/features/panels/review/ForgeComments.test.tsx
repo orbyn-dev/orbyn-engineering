@@ -68,10 +68,16 @@ describe("Forge comments", () => {
     expect(screen.queryByText("Fixed the redirect.")).toBeNull();
   });
 
-  it("opens the resolved threads when the disclosure is pressed", () => {
+  it("opens the resolved threads when the disclosure is pressed and syncs the chevron", () => {
     show(ready([thread("done", { resolved: true, path: "auth/session.ts", line: 4, comments: [comment("Fixed the redirect.")] })]));
-    fireEvent.click(screen.getByRole("button", { name: "Resolved · 1" }));
-    expect(screen.getByRole("button", { name: "Resolved · 1" })).toHaveAttribute("aria-expanded", "true");
+    const disclosure = screen.getByRole("button", { name: "Resolved · 1" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(disclosure.querySelector("svg.lucide-chevron-right")).toBeInTheDocument();
+    expect(disclosure.querySelector("svg.lucide-chevron-down")).toBeNull();
+    fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    expect(disclosure.querySelector("svg.lucide-chevron-down")).toBeInTheDocument();
+    expect(disclosure.querySelector("svg.lucide-chevron-right")).toBeNull();
     expect(screen.getByText("Fixed the redirect.")).toBeInTheDocument();
   });
 

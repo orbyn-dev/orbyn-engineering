@@ -200,7 +200,8 @@ test("Quiet Chief transcript hides scratchpad/clutter, supports Inspector & Sess
   await expect(transcript).toContainText("Should we deploy to staging now?");
   await expect(transcript).toContainText("All migration checks passed.");
   await expect(transcript).toContainText("Recovered summary from work log.");
-  await expect(transcript).toContainText("Chief finished without posting an update. Open Activity to inspect.");
+  await expect(transcript).toContainText("Chief finished without posting an update.");
+  await expect(transcript).not.toContainText("Open Activity to inspect");
   await expect(transcript).toContainText("Auth lint failed on guard.rs");
 
   await expect(transcript.locator('[data-chief-message-kind="update"]')).toHaveCount(1);

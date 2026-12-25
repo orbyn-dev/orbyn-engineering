@@ -1,6 +1,8 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { FlowRunProof } from "../../../generated/FlowRunProof";
+import type { FlowRunPull } from "../../../generated/FlowRunPull";
 import { useConnection } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWrites } from "../writes/store";
@@ -14,7 +16,7 @@ const NOW = `e7d03bb${"1".repeat(33)}`;
 
 const answer = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status });
-const publishedPull = {
+const publishedPull: FlowRunPull = {
   number: 142,
   branch: "crew/task-redirect",
   commit: "a41c9e2",
@@ -23,7 +25,7 @@ const publishedPull = {
 };
 
 /** A proof as the run read carries it once a person ran the checks on `head`: two checks, the second failing when `passed` is false. */
-const proofOn = (head: string, passed = true) => ({
+const proofOn = (head: string, passed = true): FlowRunProof => ({
   head,
   outcome: passed ? "passed" : "failed",
   at: "2026-11-07T15:10:00Z",
@@ -50,13 +52,13 @@ const done = (gate: "pass" | "fail" | "none" = "pass", head = NOW) => ({
  */
 function serve(
   options: {
-    pull?: unknown;
-    stored?: ReturnType<typeof proofOn>;
+    pull?: FlowRunPull;
+    stored?: FlowRunProof;
     prove?: () => Response | Promise<Response>;
   } = {},
 ) {
-  const base = (options.pull ?? publishedPull) as Record<string, unknown>;
-  let proof: ReturnType<typeof proofOn> | null = null;
+  const base: FlowRunPull = options.pull ?? publishedPull;
+  let proof: FlowRunProof | null = null;
   const fetchStub = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
       if (String(url).endsWith("/prove-head")) {
@@ -66,7 +68,7 @@ function serve(
       }
       return answer({ ran: 2, total: 2, passed: 2, refused: 0, skipped: 0, gate: "pass" });
     }
-    return answer(runPage({ pull: (proof ? { ...base, proof } : base) as never }));
+    return answer(runPage({ pull: proof ? { ...base, proof } : base }));
   });
   vi.stubGlobal("fetch", fetchStub);
   return fetchStub;

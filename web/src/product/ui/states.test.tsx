@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, it, vi, expect } from "vitest";
 import { ApiFailure, NETWORK_ERROR } from "../../api/client";
 import { MOTION } from "../../lib/motion";
-import { ErrorState, Loading, Splash } from "./states";
+import { Empty, ErrorState, Loading, Splash } from "./states";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
@@ -61,4 +61,27 @@ it("omits ErrorState details for blank or generic failure codes and shows them f
   expect(details).not.toBeNull();
   expect(within(details!).getByText("Details")).toBeInTheDocument();
   expect(within(details!).getByText("rate_limited")).toBeInTheDocument();
+});
+
+it("renders semantic h1 data-page-title only when heading='h1' is passed to ErrorState or Empty", () => {
+  const { rerender } = render(
+    <>
+      <ErrorState title="Inline error" failure={new ApiFailure("network", "Offline", 0)} />
+      <Empty title="Inline empty" />
+    </>,
+  );
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+
+  rerender(
+    <>
+      <ErrorState heading="h1" title="Can't reach Orbyn" failure={new ApiFailure(NETWORK_ERROR, "Offline", 0)} />
+      <Empty heading="h1" title="Page not found" />
+    </>,
+  );
+  const headings = screen.getAllByRole("heading", { level: 1 });
+  expect(headings.map((h) => h.textContent)).toEqual(["Can't reach Orbyn", "Page not found"]);
+  for (const h of headings) {
+    expect(h).toHaveAttribute("data-page-title");
+    expect(h).toHaveAttribute("tabindex", "-1");
+  }
 });

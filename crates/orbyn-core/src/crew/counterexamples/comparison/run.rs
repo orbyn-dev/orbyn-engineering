@@ -100,8 +100,7 @@ async fn observe_variant(
     // A variant-aware runner that refuses before observing (no valid variant map, build mismatch,
     // dirty tree) reports its reason with no observed tree. Keep that reason instead of replacing
     // it with the generic missing-tree message.
-    if request.variant.is_some()
-        && !response.ok
+    if !response.ok
         && response.observed_tree.is_none()
         && let Some(error) = response.error.as_deref()
     {
@@ -116,13 +115,10 @@ async fn observe_variant(
             timed_out: false,
         });
     }
-    let tree = match &request.variant {
-        Some(variant) => Some(validate_observed_tree(
-            variant,
-            response.observed_tree.as_ref(),
-        )?),
-        None => None,
-    };
+    let tree = Some(validate_observed_tree(
+        variant,
+        response.observed_tree.as_ref(),
+    )?);
     let samples = response.samples.iter().map(engine_sample).collect();
     let terminal = if response.ok {
         Terminal::Completed

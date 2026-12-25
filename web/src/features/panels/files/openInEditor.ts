@@ -36,7 +36,7 @@ export function matchingThreadWorktreeId(
     const owned = rows.find(
       (row) =>
         row.threads.some((item) => item.id === threadId) &&
-        (target === cleanSlash(row.path) || target.startsWith(`${cleanSlash(row.path)}/`)),
+        target.startsWith(`${cleanSlash(row.path)}/`),
     );
     if (owned) return owned.id;
   }

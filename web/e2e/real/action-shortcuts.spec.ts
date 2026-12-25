@@ -1,12 +1,39 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { projectSettingsUrl, send, settled, startProject, toggleTerminal } from "./service";
 import { writeFileSync } from "node:fs";
+
+async function holdCatalogReads(page: Page, routePattern: string) {
+  const heldReads: (() => void)[] = [];
+  let holdCatalog = true;
+  let pendingReads = 0;
+  await page.route(routePattern, async (route) => {
+    pendingReads += 1;
+    try {
+      if (route.request().method() === "GET" && holdCatalog) {
+        await new Promise<void>((resolve) => heldReads.push(resolve));
+      }
+      if (!route.request().failure()) await route.continue();
+    } finally {
+      pendingReads -= 1;
+    }
+  });
+  return {
+    heldCount: () => heldReads.length,
+    stopHolding: () => { holdCatalog = false; },
+    releaseAll: () => { for (const release of heldReads.splice(0)) release(); },
+    drainAndUnroute: async () => {
+      for (const release of heldReads.splice(0)) release();
+      await expect.poll(() => pendingReads).toBe(0);
+      await page.unroute(routePattern);
+    },
+  };
+}
 
 test("an action shortcut survives rename and can be cleared", async ({ page }) => {
   // It starts a project, a thread, a terminal and held reads; alone it nears the default 30 s budget.
   test.setTimeout(90_000);
   const { service, projectId } = await startProject({ fakeEngines: true });
-  const heldReads: (() => void)[] = [];
+  let releaseCatalog = () => {};
   try {
     await page.goto(await projectSettingsUrl(service, projectId));
     const settings = page.locator(".settings-body");
@@ -25,29 +52,19 @@ test("an action shortcut survives rename and can be cleared", async ({ page }) =
     await expect.poll(bound).toHaveLength(1);
     const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Shortcut fixture" });
     const base = `/api/threads/${thread.id}`;
-    const catalogRoute = `**/api/threads/${thread.id}/scripts`;
-    let holdCatalog = true;
-    let pendingReads = 0;
-    await page.route(catalogRoute, async (route) => {
-      pendingReads += 1;
-      try {
-        if (route.request().method() === "GET" && holdCatalog) await new Promise<void>((resolve) => heldReads.push(resolve));
-        if (!route.request().failure()) await route.continue();
-      } finally { pendingReads -= 1; }
-    });
+    const catalog = await holdCatalogReads(page, `**/api/threads/${thread.id}/scripts`);
+    releaseCatalog = catalog.releaseAll;
     const output = async (name: string) => {
       const terminal = (await service.api<{ id: string; script: string | null }[]>("GET", `${base}/terminals`)).find((entry) => entry.script === name);
       return terminal ? (await service.api<{ text: string }>("GET", `${base}/terminals/${terminal.id}/scrollback`)).text : "";
     };
     await page.goto(`${service.page}#/threads/${thread.id}`);
     await expect(page.getByRole("heading", { name: "Shortcut fixture", exact: true })).toBeVisible();
-    await expect.poll(() => heldReads.length).toBeGreaterThan(0);
-    holdCatalog = false;
+    await expect.poll(catalog.heldCount).toBeGreaterThan(0);
+    catalog.stopHolding();
     await page.keyboard.press("Control+Alt+k");
     await expect.poll(() => output("Shortcut action")).toContain("shortcut-action-output");
-    for (const release of heldReads.splice(0)) release();
-    await expect.poll(() => pendingReads).toBe(0);
-    await page.unroute(catalogRoute);
+    await catalog.drainAndUnroute();
     await expect(page.getByRole("tab", { name: "Shortcut action", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".terminal-drawer-body .xterm-rows")).toContainText("shortcut-action-output");
     const createdAt = async () => (await service.api<{ script: string | null; created_at: string }[]>("GET", `${base}/terminals`))
@@ -85,7 +102,7 @@ test("an action shortcut survives rename and can be cleared", async ({ page }) =
     await expect(edit).toHaveCount(0);
     await expect.poll(bound).toEqual([]);
   } finally {
-    for (const release of heldReads.splice(0)) release();
+    releaseCatalog();
     await service.stop();
   }
 });
@@ -124,7 +141,7 @@ test("a shortcut-file failure retains the saved action and retries without creat
 
 test("terminal input and pending action shortcuts share keyboard ownership", async ({ page }) => {
   const { service, projectId } = await startProject();
-  const heldReads: (() => void)[] = [];
+  let releaseCatalog = () => {};
   try {
     await service.api("PUT", `/api/projects/${projectId}/preferences`, { values: { default_project_scripts: [
       { id: "bare-action", name: "Bare action", command: "echo bare-action-ran" },
@@ -134,19 +151,11 @@ test("terminal input and pending action shortcuts share keyboard ownership", asy
     await service.api("POST", "/api/keybindings", { key: "ctrl+alt+k", command: "script.pending-action.run", when: "terminalFocus && !turnRunning" });
     const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: "Terminal shortcut ownership" });
     const base = `/api/threads/${thread.id}`;
-    const catalogRoute = `**${base}/scripts`;
-    let holdCatalog = true;
-    let pendingReads = 0;
-    await page.route(catalogRoute, async (route) => {
-      pendingReads += 1;
-      try {
-        if (route.request().method() === "GET" && holdCatalog) await new Promise<void>((resolve) => heldReads.push(resolve));
-        if (!route.request().failure()) await route.continue();
-      } finally { pendingReads -= 1; }
-    });
+    const catalog = await holdCatalogReads(page, `**${base}/scripts`);
+    releaseCatalog = catalog.releaseAll;
     await page.goto(`${service.page}#/threads/${thread.id}`);
     await expect(page.getByRole("heading", { name: "Terminal shortcut ownership", exact: true })).toBeVisible();
-    await expect.poll(() => heldReads.length).toBeGreaterThan(0);
+    await expect.poll(catalog.heldCount).toBeGreaterThan(0);
     await toggleTerminal(page);
     const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
     const terminals = () => service.api<{ id: string; script: string | null }[]>("GET", `${base}/terminals`);
@@ -160,13 +169,11 @@ test("terminal input and pending action shortcuts share keyboard ownership", asy
       await page.keyboard.type("echo shell-ready\n");
       await expect.poll(mainOutput, { timeout: 2000 }).toContain("shell-ready");
     }).toPass();
-    holdCatalog = false;
+    catalog.stopHolding();
     await input.focus();
     await page.keyboard.press("Control+Alt+k");
     await expect.poll(async () => (await terminals()).some((terminal) => terminal.script === "Pending action")).toBe(true);
-    for (const release of heldReads.splice(0)) release();
-    await expect.poll(() => pendingReads).toBe(0);
-    await page.unroute(catalogRoute);
+    await catalog.drainAndUnroute();
     await expect(page.getByRole("tab", { name: "Pending action", exact: true })).toHaveAttribute("aria-selected", "true");
     await page.getByRole("tablist", { name: "Terminals" }).getByRole("tab", { name: "Terminal", exact: true }).click();
     await input.focus();
@@ -174,7 +181,7 @@ test("terminal input and pending action shortcuts share keyboard ownership", asy
     await expect.poll(mainOutput).toContain("shortcut-input-kept");
     expect((await terminals()).some((terminal) => terminal.script === "Bare action")).toBe(false);
   } finally {
-    for (const release of heldReads.splice(0)) release();
+    releaseCatalog();
     await service.stop();
   }
 });

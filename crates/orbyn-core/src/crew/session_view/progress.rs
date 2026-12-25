@@ -19,15 +19,14 @@ fn text(value: &serde_json::Value, key: &str) -> Option<String> {
 }
 
 fn checkpoint(value: Option<&serde_json::Value>) -> Option<SessionProgressCheckpoint> {
-    let value = value?.as_object()?;
-    let state = text(&serde_json::Value::Object(value.clone()), "state")?;
-    let requested_at = text(&serde_json::Value::Object(value.clone()), "requested_at")?;
-    let object = serde_json::Value::Object(value.clone());
+    let value = value.filter(|v| v.is_object())?;
+    let state = text(value, "state")?;
+    let requested_at = text(value, "requested_at")?;
     Some(SessionProgressCheckpoint {
         state,
         requested_at,
-        acknowledged_at: text(&object, "acknowledged_at"),
-        acknowledged_by: text(&object, "acknowledged_by"),
+        acknowledged_at: text(value, "acknowledged_at"),
+        acknowledged_by: text(value, "acknowledged_by"),
     })
 }
 

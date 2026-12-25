@@ -160,8 +160,8 @@ describe("Settings › Crew › Review coverage: the way back (entry-crew-covera
     mock.reset("crew-capacity");
     open("#/settings/crew/capacity/coverage?repo=p-app&from=capacity");
     const back = await screen.findByRole("link", { name: "Back to Review capacity" });
-    const title = screen.getByText("Review coverage");
-    expect(back.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const header = screen.getByText("This device only");
+    expect(back.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 

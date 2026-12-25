@@ -75,7 +75,7 @@ test("a snoozed row wakes from its own button", async ({ page }) => {
   await service.api("PATCH", `/api/threads/${made.id}`, { snoozed_until: later });
   await page.goto(service.page);
   await row(page, "Sleeper").hover();
-  await row(page, "Sleeper").getByRole("button", { name: "Wake thread now" }).click();
+  await row(page, "Sleeper").getByRole("button", { name: "Wake chat now" }).click();
   await expect.poll(async () => (await service.api<{ lifecycle: { snoozed_until: string | null } }>("GET", `/api/threads/${made.id}`)).lifecycle.snoozed_until).toBeNull();
 });
 

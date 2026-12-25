@@ -159,7 +159,7 @@ test("a person's lesson is added, listed, edited, turned off and on, promoted, m
   // The card reads its own list once its detail is ready; settling it here keeps it from being mistaken for a later
   // delete or Undo read.
   const cardListRead = read(page, "/api/crew/lessons");
-  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await page.getByRole("button", { name: /^Open lesson:/ }).click();
   const detailResponse = await answered(detailRead, `GET ${lessonPath(created.id)}`);
   const detail = (await detailResponse.json()) as LessonDetail;
   expect(detail.lesson.id).toBe(created.id);
@@ -179,9 +179,8 @@ test("a person's lesson is added, listed, edited, turned off and on, promoted, m
   await expect(page.getByText(EDITED_TEXT, { exact: true })).toBeVisible();
   await expect(page.getByText("Updated", { exact: true })).toBeVisible();
 
-  // 5. Off, then on. The service decides the on sentence from `in_next_brief`: one active repository lesson with the
-  // switch on is inside the brief's cap, so it should say "On: goes into briefs". If a real service start's own rule
-  // keeps it out, the card draws the exact not-in-the-next-brief sentence for this state instead, and that is asserted.
+  // 5. Off, then on. One active repository lesson with the switch on is inside the brief's 5-lesson cap, so enabling it
+  // must report `in_next_brief: true`, `hidden_by_cap: false`, and draw "On: goes into briefs".
   const disabling = write(page, "POST", `${lessonPath(created.id)}/disable`);
   await page.getByRole("button", { name: "Turn off", exact: true }).click();
   const disableResponse = await answered(disabling, `POST ${lessonPath(created.id)}/disable`);
@@ -194,12 +193,9 @@ test("a person's lesson is added, listed, edited, turned off and on, promoted, m
   const enableResponse = await answered(enabling, `POST ${lessonPath(created.id)}/enable`);
   const enabled = (await enableResponse.json()) as Lesson;
   expect(enabled.state).toBe("active");
-  const onSentence = enabled.in_next_brief
-    ? "On: goes into briefs"
-    : enabled.hidden_by_cap
-      ? "On, but over the cap: readable under Hidden, never in a brief"
-      : "On, not in the next brief: this repository is over the 5-lesson limit for a brief.";
-  await expect(page.getByText(onSentence, { exact: true })).toBeVisible();
+  expect(enabled.in_next_brief).toBe(true);
+  expect(enabled.hidden_by_cap).toBe(false);
+  await expect(page.getByText("On: goes into briefs", { exact: true })).toBeVisible();
 
   // 6. Promote through its confirm, then move back through its own. The lesson text names no path.
   await page.getByRole("button", { name: "Promote to all repositories", exact: true }).click();

@@ -2,23 +2,10 @@
 //! cancellable by its own nonce only, and gone with the session.
 
 use super::dev;
-use crate::CoreError;
+use super::flow::{code, pw, signed_in};
 use crate::account::ConfirmFor;
-use crate::account::Password;
 use crate::account::dev::PASSWORD;
 use crate::testing::TempDir;
-
-fn pw(text: &str) -> Password {
-    Password::new(text.to_owned())
-}
-
-fn code(error: CoreError) -> &'static str {
-    error.code()
-}
-
-async fn signed_in(core: &crate::Core, email: &str) {
-    core.account.sign_in(email, pw(PASSWORD)).await.unwrap();
-}
 
 /// Values that are not the nonce, made from it or from fresh randomness, never written out as
 /// literals: one character flipped, shorter, longer, empty, and another confirmation's.

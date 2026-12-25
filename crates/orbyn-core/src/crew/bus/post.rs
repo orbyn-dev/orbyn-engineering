@@ -216,9 +216,11 @@ impl Core {
         let object = CrewObject::Message(message.clone()).to_value();
         refuse_secret(&object)?;
         // H1: what reaches a worker holds nothing of any key in the crew. The lead's own stays
-        // with the lead.
+        // with the lead. Read needles before persisting or inserting into `waiting` so a store
+        // error never leaks an entry in `self.crew.bus.waiting`.
+        let needles = self.crew_key_needles(crew)?;
         if message.to.as_str() != "lead" {
-            refuse_leak(&object, &self.crew_key_needles(crew)?)?;
+            refuse_leak(&object, &needles)?;
         }
 
         let log = self.store.crew_messages_in_crew(crew).map_err(internal)?;
@@ -284,7 +286,6 @@ impl Core {
         {
             waiting.insert(message.id.as_str().to_owned());
         }
-        let needles = self.crew_key_needles(crew)?;
         // H4: a lead message to one member restarts the count of every pair that member is in. The
         // ledger records each pair with its count before, so real runs show whether a routine message
         // re-armed a looping pair.
@@ -305,13 +306,20 @@ impl Core {
         for target in &route.targets {
             if inline.as_deref() == Some(target.recipient.as_str()) {
                 let thread = target.thread.clone().unwrap_or_default();
-                let _ = self.store.record_crew_delivery(
+                if let Err(error) = self.store.record_crew_delivery(
                     message.id.as_str(),
                     &target.recipient,
                     &thread,
                     "live",
                     Some("returned to the crew_ask that is waiting for it"),
-                );
+                ) {
+                    tracing::warn!(
+                        %error,
+                        message = %message.id.as_str(),
+                        recipient = %target.recipient,
+                        "could not record live crew message delivery"
+                    );
+                }
                 delivered.push((target.recipient.clone(), "live".to_owned()));
                 continue;
             }
@@ -466,13 +474,20 @@ impl Core {
 
         let delivery = if waiting {
             let thread = record.worker_thread_id.clone().unwrap_or_default();
-            let _ = self.store.record_crew_delivery(
+            if let Err(error) = self.store.record_crew_delivery(
                 answer_msg.id.as_str(),
                 &asker_member,
                 &thread,
                 "live",
                 Some("returned to the crew_ask that is waiting for it"),
-            );
+            ) {
+                tracing::warn!(
+                    %error,
+                    message = %answer_msg.id.as_str(),
+                    recipient = %asker_member,
+                    "could not record live crew question answer delivery"
+                );
+            }
             "live".to_owned()
         } else {
             let target = Target {

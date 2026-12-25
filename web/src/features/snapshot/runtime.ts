@@ -10,8 +10,6 @@ import { useUi } from "../../product/state/ui";
 import { readSnapShotGate, type SnapShotClient } from "./shell";
 import {
   EXCLUDED_TEXT,
-  SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE,
-  SNAPSHOT_SETUP_AVAILABLE,
   withoutAccessibleText,
   FAILURE_COPY,
   SNAPSHOT_EVENTS,
@@ -49,8 +47,6 @@ interface SnapshotRuntimeState {
   testCaptureWorked: boolean;
   testDraft: SnapShotDraft | null;
   flashing: boolean;
-  /** What the shell last answered to `snapshot_configure`, so the same settings are not sent twice. */
-  lastSent: string | null;
   start(): Promise<void>;
   refreshState(): Promise<void>;
   configureNow(): Promise<void>;
@@ -62,7 +58,6 @@ interface SnapshotRuntimeState {
   closeSetup(): void;
   setupAction(action: SnapShotSetupAction): Promise<void>;
   testCapture(): Promise<void>;
-  clearTestDraft(): void;
   removeTestText(): void;
 }
 
@@ -125,17 +120,20 @@ export function setSnapshotPreviewQuiet(quiet: boolean): void {
   quietPreview = quiet;
 }
 
+const INTERNAL_DIAGNOSTIC_SUFFIX = /\s*\[[A-Za-z0-9_.:]+:[^\]]*\]\s*$/;
+
+const sanitizeFailureDetail = (detail?: string): string =>
+  typeof detail === "string" ? detail.trim().replace(INTERNAL_DIAGNOSTIC_SUFFIX, "").trim() : "";
+
 const failureToast = (reason: SnapShotFailureReason, detail?: string) => {
   const copy = FAILURE_COPY[reason] ?? FAILURE_COPY.capture_error;
-  const action = !SNAPSHOT_SETUP_AVAILABLE
-    ? undefined
-    : copy.action === "allow_screen_recording"
-      ? { label: "Allow Screen Recording", run: () => void useSnapshot.getState().setupAction("allow_screen_recording") }
-      : copy.action === "setup"
-        ? { label: "Set up Snap Shot…", run: () => useSnapshot.getState().openSetup("all") }
-        : undefined;
-  const trimmed = typeof detail === "string" ? detail.trim() : "";
-  const body = trimmed !== "" && (reason === "capture_error" || reason === "permission") ? trimmed : copy.body;
+  const action = copy.action === "allow_screen_recording"
+    ? { label: "Allow Screen Recording", run: () => void useSnapshot.getState().setupAction("allow_screen_recording") }
+    : copy.action === "setup"
+      ? { label: "Set up Snap Shot…", run: () => useSnapshot.getState().openSetup("all") }
+      : undefined;
+  const cleaned = sanitizeFailureDetail(detail);
+  const body = cleaned !== "" && (reason === "capture_error" || reason === "permission") ? cleaned : copy.body;
   toast(`${copy.title}. ${body}`, "failed", action);
 };
 
@@ -163,7 +161,6 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   testCaptureWorked: false,
   testDraft: null,
   flashing: false,
-  lastSent: null,
 
   async start() {
     if (started) return started;
@@ -328,7 +325,6 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   },
 
   openSetup(focus = "all") {
-    if (!SNAPSHOT_SETUP_AVAILABLE) return;
     set({ setupOpen: true, setupFocus: focus });
   },
 
@@ -342,9 +338,9 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   },
 
   async setupAction(action) {
-    if (action === "allow_accessibility" && !SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE) return;
-    if (action === "allow_screen_recording" && !SNAPSHOT_SETUP_AVAILABLE) return;
-    const { client, state } = get();
+    // The shell's `allow_accessibility` only reads the grant back; no Accessibility prompt is offered yet.
+    if (action === "allow_accessibility") return;
+    const { client } = get();
     if (!client) return;
     if (action === "test_capture") {
       await get().testCapture();
@@ -355,11 +351,8 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
       set({ state: answer });
       if (action === "allow_screen_recording") {
         set({ waitingFor: answer.permissions.screen_recording ? null : "screen_recording" });
-      } else if (action === "allow_accessibility") {
-        set({ waitingFor: answer.permissions.accessibility ? null : "accessibility" });
       }
       if (!answer.supported) set({ status: "hidden" });
-      if (state === null) set({ state: answer });
     } catch {
       // The dialog keeps showing the last state it read; nothing is claimed.
     }
@@ -384,10 +377,6 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
     }
   },
 
-  clearTestDraft() {
-    set({ testDraft: null });
-  },
-
   removeTestText() {
     const draft = get().testDraft;
     if (draft) set({ testDraft: { ...draft, source: withoutAccessibleText(draft.source) } });
@@ -401,12 +390,8 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
       const seq = ++stateSeq;
       try {
         const state = await client.configure(settings);
-        const lastSent = JSON.stringify(settings);
-        if (seq !== stateSeq) {
-          set({ lastSent });
-          return;
-        }
-        set({ state, status: state.supported ? "ready" : "hidden", lastSent });
+        if (seq !== stateSeq) return;
+        set({ state, status: state.supported ? "ready" : "hidden" });
       } catch {
         // The shell keeps what it had; the state still says what it last read.
       }
@@ -436,7 +421,15 @@ async function takeAndDeliver(id: string, target: SnapShotTarget | null, generat
     await useSnapshot.getState().discard(id);
     return;
   }
-  const file = fileOfTake(take);
+  let file: File;
+  try {
+    file = fileOfTake(take);
+  } catch {
+    if (!wasTest) useSnapshot.setState({ capture: null });
+    target?.phase(null);
+    failureToast("capture_error");
+    return;
+  }
   const preview = URL.createObjectURL(file);
   const draft: SnapShotDraft = {
     captureId: id,

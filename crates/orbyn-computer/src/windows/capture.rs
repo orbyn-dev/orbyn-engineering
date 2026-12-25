@@ -12,8 +12,7 @@ use windows::Storage::Streams::DataWriter;
 use windows_sys::Win32::Foundation::{INVALID_HANDLE_VALUE, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, CreateCompatibleDC,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HBITMAP, HDC, HGDIOBJ, ReleaseDC,
-    SelectObject,
+    DIB_RGB_COLORS, DeleteDC, GetDC, GetDIBits, HDC, HGDIOBJ, SelectObject,
 };
 use windows_sys::Win32::Storage::Xps::PrintWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, PW_RENDERFULLCONTENT};
@@ -21,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, PW_RENDERFULLCO
 use crate::normalize::normalize_rect;
 use crate::types::{ComputerError, OcrTextBox, Rect, WindowScreenshot};
 
-use super::apps::hwnd_from_u64;
+use super::apps::{BitmapGuard, ScreenDc, hwnd_from_u64};
 use super::uia::ComGuard;
 
 const MAX_CAPTURE_SIDE: i32 = 16384;
@@ -90,7 +89,7 @@ pub(crate) fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, Com
             "SelectObject failed".to_string(),
         ));
     }
-    let _selected_guard = SelectedObject {
+    let selected_guard = SelectedObject {
         dc: mem_dc,
         previous,
     };
@@ -102,6 +101,10 @@ pub(crate) fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, Com
             "PrintWindow(PW_RENDERFULLCONTENT) failed".to_string(),
         ));
     }
+
+    // Deselect `bitmap` from `mem_dc` before calling `GetDIBits`: the Win32 `GetDIBits`
+    // contract requires that `hbmp` must not be selected into a DC during the call.
+    drop(selected_guard);
 
     let u_width = width as u32;
     let u_height = height as u32;
@@ -119,8 +122,9 @@ pub(crate) fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, Com
     bmi.bmiHeader.biCompression = BI_RGB;
 
     let mut pixels = vec![0_u8; byte_len];
-    // SAFETY: `mem_dc` and `bitmap` are live, and `pixels` holds `width * height * 4` writable
-    // bytes matching the top-down 32-bpp `bmi` descriptor.
+    // SAFETY: `mem_dc` and `bitmap` are live, `bitmap` has been deselected from `mem_dc` by
+    // dropping `selected_guard`, and `pixels` holds `width * height * 4` writable bytes
+    // matching the top-down 32-bpp `bmi` descriptor.
     let scanlines = unsafe {
         GetDIBits(
             mem_dc,
@@ -236,17 +240,6 @@ pub(crate) fn recognize_text_from_png(png: &[u8]) -> Result<Vec<OcrTextBox>, Com
     Ok(boxes)
 }
 
-struct ScreenDc(HDC);
-
-impl Drop for ScreenDc {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` came from `GetDC(null)` and is released once on drop.
-        unsafe {
-            ReleaseDC(std::ptr::null_mut(), self.0);
-        }
-    }
-}
-
 struct MemoryDc(HDC);
 
 impl Drop for MemoryDc {
@@ -254,17 +247,6 @@ impl Drop for MemoryDc {
         // SAFETY: `self.0` came from `CreateCompatibleDC` and is deleted once on drop.
         unsafe {
             DeleteDC(self.0);
-        }
-    }
-}
-
-struct BitmapGuard(HBITMAP);
-
-impl Drop for BitmapGuard {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` came from `CreateCompatibleBitmap` and is deleted once on drop.
-        unsafe {
-            DeleteObject(self.0 as HGDIOBJ);
         }
     }
 }

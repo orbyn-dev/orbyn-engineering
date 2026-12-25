@@ -1,8 +1,9 @@
 //! Durable plugin configuration states and computer-use per-app consent grants.
 
 use orbyn_contracts::{
-    AppConsentGrant, ComputerMode, ComputerUseConfig, LiveTalkerProvider,
-    UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind, VoiceInputMode,
+    AppConsentGrant, ComputerMode, ComputerUseConfig, LiveTalkerProvider, LiveTurnDetectionMode,
+    LiveTurnEagerness, UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind, VoiceInputMode,
+    VoiceRoutingMode,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
@@ -13,6 +14,8 @@ use crate::{AuditRecord, Store, insert_audit, parse_json, parse_wire, wire_name}
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod voice_tests;
 
 const COMPUTER_USE_PLUGIN_ID: &str = "computer_use";
 const STREAMING_VOICE_PLUGIN_ID: &str = "streaming_voice";
@@ -174,6 +177,35 @@ fn voice_from_row(row: StoredPluginState) -> VoiceConfig {
             .map(|value| {
                 orbyn_contracts::clamp_voice_turn_end_silence_ms(value.min(u32::MAX as u64) as u32)
             }),
+        live_turn_detection: row
+            .config_json
+            .get("live_turn_detection")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<LiveTurnDetectionMode>(value).ok()),
+        live_turn_eagerness: row
+            .config_json
+            .get("live_turn_eagerness")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<LiveTurnEagerness>(value).ok()),
+        live_model: row
+            .config_json
+            .get("live_model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        routing_mode: row
+            .config_json
+            .get("routing_mode")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<VoiceRoutingMode>(value).ok()),
+        fast_talker_model: row
+            .config_json
+            .get("fast_talker_model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
     }
 }
 
@@ -449,5 +481,29 @@ impl Store {
             }
             Ok(count > 0)
         })
+    }
+}
+
+#[cfg(test)]
+mod voice_row_tests {
+    use super::*;
+
+    #[test]
+    fn voice_from_row_falls_back_on_invalid_enums_and_whitespace_live_model() {
+        let row = StoredPluginState {
+            plugin_id: STREAMING_VOICE_PLUGIN_ID.to_owned(),
+            enabled: true,
+            config_json: serde_json::json!({
+                "engine": "builtin_sherpa",
+                "live_turn_detection": "invalid_vad",
+                "live_turn_eagerness": "extreme",
+                "live_model": "   ",
+            }),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        };
+        let decoded = voice_from_row(row);
+        assert_eq!(decoded.live_turn_detection, None);
+        assert_eq!(decoded.live_turn_eagerness, None);
+        assert_eq!(decoded.live_model, None);
     }
 }

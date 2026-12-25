@@ -1,4 +1,8 @@
 // Front door: the only module other features and app import from plugins.
+import "../../styles/thread-panels.css";
+import "../../styles/panels/panel-surface.css";
+import "../../styles/panelStrip.css";
+import "../../styles/pages.css";
 export { PluginsPage } from "./PluginsPage";
 export {
   createCompiledPanelRegistry,
@@ -8,6 +12,7 @@ export {
 export { PluginAliasBanner, type PluginAliasBannerProps } from "./ui/PluginAliasBanner";
 export { BrowserProfilesPanel } from "./surfaces/BrowserProfilesPanel";
 export { SemStatusPanel, type SemStatusPanelProps } from "./surfaces/SemStatusPanel";
+export { listBrowserProfiles } from "../../api/endpoints/plugins";
 export {
   ApiFailure,
   api,
@@ -15,7 +20,6 @@ export {
   createBrowserProfile,
   deleteBrowserProfile,
   deviceTools,
-  listBrowserProfiles,
   renameBrowserProfile,
   semStatus,
 } from "./api";

@@ -487,7 +487,7 @@ describe("MissingWorktreeRestore", () => {
 
     expect(await screen.findByRole("region", { name: "Missing managed worktree" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Restore worktree" }));
-    expect(await screen.findByRole("textbox", { name: "Edit src/settings.ts" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Read src/settings.ts" })).toBeInTheDocument();
   });
 
   it("PanelHost keeps the active thread's missing managed worktree tab reachable while hiding unrelated missing worktrees", async () => {
@@ -589,7 +589,7 @@ describe("MissingWorktreeRestore", () => {
     expect(resolvePath).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "Restore worktree" }));
-    expect(await screen.findByRole("textbox", { name: "Edit src/settings.ts" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Read src/settings.ts" })).toBeInTheDocument();
     expect(resolvePath).toHaveBeenCalledTimes(1);
   });
 });

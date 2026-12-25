@@ -674,15 +674,14 @@ fn dispatch(
                         book.deferred
                             .get(&session_id)
                             .map(|deferred| deferred.thread.clone())
-                    })
-                    .unwrap_or_default();
+                    });
                 let id = event.get("id").and_then(Value::as_str).map(str::to_owned);
                 let event_type = event.get("type").and_then(Value::as_str);
                 let record = match (event_type, id.as_deref()) {
-                    (Some("started"), Some(id)) => {
+                    (Some("started"), Some(id)) => thread_id.map(|thread_id| {
                         let rec = BackgroundTaskRecord {
                             session_id: session_id.clone(),
-                            thread_id: thread_id.clone(),
+                            thread_id,
                             task_id: id.to_owned(),
                             tool_call_id: optional_str(&event, "toolCallId"),
                             kind: normalize_kind(event.get("kind").and_then(Value::as_str))
@@ -696,8 +695,8 @@ fn dispatch(
                             stoppable: shared.can_stop_task,
                         };
                         book.background.insert(id.to_owned(), rec.clone());
-                        Some(rec)
-                    }
+                        rec
+                    }),
                     (Some("progress"), Some(id)) => book.background.get(id).cloned(),
                     (Some("ended"), Some(id)) => book.background.remove(id),
                     _ => None,
@@ -995,15 +994,11 @@ mod tests {
         fn enabled(&self, _: &Metadata<'_>) -> bool {
             true
         }
-
         fn new_span(&self, _: &Attributes<'_>) -> Id {
             Id::from_u64(1)
         }
-
         fn record(&self, _: &Id, _: &Record<'_>) {}
-
         fn record_follows_from(&self, _: &Id, _: &Id) {}
-
         fn event(&self, event: &Event<'_>) {
             let mut fields = Fields::default();
             event.record(&mut fields);
@@ -1011,9 +1006,7 @@ mod tests {
             let line = format!("{} {}{}", meta.level(), meta.target(), fields.0);
             LINES.with(|lines| lines.borrow_mut().push(line));
         }
-
         fn enter(&self, _: &Id) {}
-
         fn exit(&self, _: &Id) {}
     }
 
@@ -1042,13 +1035,14 @@ mod tests {
         let logged = capture(
             r#"{"type":"log","level":"info","event":{"type":"envAdded","keys":["ENGINE_ADDED","OTHER_ADDED"]}}"#,
         );
-        assert!(logged.contains("INFO"), "{logged}");
         assert!(
-            logged.contains("engine host added environment keys"),
+            logged.contains("INFO") && logged.contains("engine host added environment keys"),
             "{logged}"
         );
-        assert!(logged.contains("ENGINE_ADDED"), "{logged}");
-        assert!(logged.contains("OTHER_ADDED"), "{logged}");
+        assert!(
+            logged.contains("ENGINE_ADDED") && logged.contains("OTHER_ADDED"),
+            "{logged}"
+        );
     }
 
     #[test]
@@ -1059,3 +1053,7 @@ mod tests {
         assert!(!logged.contains("added environment keys"), "{logged}");
     }
 }
+
+#[cfg(test)]
+#[path = "connection_bg_tests.rs"]
+mod bg_tests;

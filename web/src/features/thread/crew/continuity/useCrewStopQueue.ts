@@ -3,8 +3,7 @@ import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import { isDelegatedBotLive } from "../botMapping";
 import type { StopRequest } from "./StopTaskDialog";
-import { botAllStopKey, botStopKey, isPendingStop, runPendingStop, shouldConfirmStop } from "../../../crew";
-import { markAllLiveHumanStops, markLiveHumanStop } from "./liveStop";
+import { botAllStopKey, botStopKey, isPendingStop, markAllLiveHumanStops, markLiveHumanStop, runPendingStop, shouldConfirmStop } from "../../../crew";
 
 // Lock only actual writes. Opening or cancelling a confirmation never occupies a slot.
 export function useBotStopDelivery() {
@@ -67,7 +66,7 @@ export function useCrewStopQueue({
       const target = targetOf(bots, botId);
       if (!target) return;
       const request: Confirmation = {
-        threadId, botId, target, name: "delegated bot",
+        threadId, botId, target,
         run: () => current.current === request ? run() : undefined,
       };
       setPendingStop(request);
@@ -87,7 +86,7 @@ export function useCrewStopQueue({
       };
       if (!confirmRequired) return run();
       const request: Confirmation = {
-        threadId, name: "delegated bots",
+        threadId,
         run: () => current.current === request ? run() : undefined,
       };
       setPendingStop(request);

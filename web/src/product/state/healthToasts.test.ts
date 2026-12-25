@@ -1,13 +1,13 @@
 import { afterEach, expect, it } from "vitest";
-import type { WireThreadEvent } from "../../api/types";
+import type { JsonValue, WireThreadEvent } from "../../api/types";
 import { useThreadLogs } from "./threadLogs";
 import { useUi } from "./ui";
 import { permissionToasts, upgradeToast } from "./healthToasts";
 
 afterEach(() => window.localStorage.clear());
 
-const custom = (seq: number, name: string, value: unknown): WireThreadEvent =>
-  ({ thread_id: "t", seq, run_id: null, ts: "", event: { type: "CUSTOM", name, value } }) as unknown as WireThreadEvent;
+const custom = (seq: number, name: string, value: JsonValue): WireThreadEvent =>
+  ({ thread_id: "t", seq, run_id: null, ts: "", event: { type: "CUSTOM", name, value } });
 
 it("announces a database upgrade once per upgrade", () => {
   expect(upgradeToast({})).toBeNull();

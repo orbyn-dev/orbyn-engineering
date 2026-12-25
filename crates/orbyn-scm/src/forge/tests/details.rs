@@ -51,28 +51,25 @@ fn without_a_viewer_the_review_state_is_absent_not_none() {
 fn details_are_absent_when_the_batch_fails_or_the_limit_is_spent() {
     let ok = details_response().to_string();
     assert!(matches!(
-        classify_details(true, &ok, "", "p", &[3]),
+        classify_details(&ok, "", "p", &[3]),
         DetailsOutcome::Details(found) if found.len() == 1
     ));
-    for (success, stdout, stderr) in [
-        (false, "", "GraphQL: API rate limit already exceeded"),
-        (false, r#"{"errors":[{"type":"RATE_LIMITED"}]}"#, ""),
+    for (stdout, stderr) in [
+        ("", "GraphQL: API rate limit already exceeded"),
+        (r#"{"errors":[{"type":"RATE_LIMITED"}]}"#, ""),
     ] {
         assert_eq!(
-            classify_details(success, stdout, stderr, "p", &[3]),
+            classify_details(stdout, stderr, "p", &[3]),
             DetailsOutcome::RateLimited
         );
     }
-    for (success, stdout) in [
-        (false, ""),
-        (true, "not json"),
-        (
-            true,
-            r#"{"data":{},"errors":[{"message":"Could not resolve"}]}"#,
-        ),
+    for stdout in [
+        "",
+        "not json",
+        r#"{"data":{},"errors":[{"message":"Could not resolve"}]}"#,
     ] {
         assert_eq!(
-            classify_details(success, stdout, "", "p", &[3]),
+            classify_details(stdout, "", "p", &[3]),
             DetailsOutcome::Unavailable
         );
     }
@@ -86,7 +83,7 @@ fn errors_beside_data_keep_every_row_that_came_back() {
         { "type": "NOT_FOUND", "path": ["repository", "p5"] },
         { "type": "FORBIDDEN", "path": ["repository", "p4", "reviewRequests", "nodes", 0, "requestedReviewer"] },
     ]);
-    let outcome = classify_details(false, &response.to_string(), "", "p", &[3, 4, 5]);
+    let outcome = classify_details(&response.to_string(), "", "p", &[3, 4, 5]);
     let DetailsOutcome::Details(found) = outcome else {
         panic!("rows with data are kept: {outcome:?}");
     };
@@ -220,8 +217,6 @@ fn a_truncated_reviewer_connection_withholds_what_it_could_not_name() {
     }
 }
 
-/// A batched answer whose p3 review connections name a page after their first.
-
 #[test]
 fn a_paused_details_request_withholds_the_approval_count_too() {
     assert_eq!(
@@ -285,7 +280,7 @@ fn approvals_require_a_complete_latest_opinionated_connection() {
     response["data"]["repository"]["p3"]["latestOpinionatedReviews"] = connection;
     response["errors"] = json!([{"path":["repository","p3","latestOpinionatedReviews","nodes",0]}]);
     assert_eq!(
-        classify_details(false, &response.to_string(), "", "proj", &[3]),
+        classify_details(&response.to_string(), "", "proj", &[3]),
         DetailsOutcome::Unavailable
     );
 }

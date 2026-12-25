@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useId, useRef, useState } from "react";
 import "./todos.css";
 
 export interface TodoStep {
@@ -123,11 +123,13 @@ export function ToDoDock({
   title = "To-dos",
   expanded: controlledExpanded,
   onExpandedChange,
+  footer,
 }: {
   steps: readonly TodoStep[];
   title?: string;
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
+  footer?: ReactNode;
 }) {
   const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
   const listId = useId();
@@ -173,19 +175,22 @@ export function ToDoDock({
           </span>
         </button>
         {expanded ? (
-          <ul id={listId} className="crew-todo-list" aria-label={title + " in source order"}>
-            {steps.map((step, index) => {
-              const pill = PILL_STATE[todoStateOf(step)];
-              return (
-                <li key={step.id ?? String(index)} className="crew-todo-item" data-status={pill.dot}>
-                  <span className="crew-todo-glyph" role="img" aria-label={pill.label}>
-                    <i className={"crew-todo-dot " + pill.dot} />
-                  </span>
-                  <TodoTitle key={step.text} text={step.text} head={head} />
-                </li>
-              );
-            })}
-          </ul>
+          <>
+            <ul id={listId} className="crew-todo-list" aria-label={title + " in source order"}>
+              {steps.map((step, index) => {
+                const pill = PILL_STATE[todoStateOf(step)];
+                return (
+                  <li key={step.id ?? String(index)} className="crew-todo-item" data-status={pill.dot}>
+                    <span className="crew-todo-glyph" role="img" aria-label={pill.label}>
+                      <i className={"crew-todo-dot " + pill.dot} />
+                    </span>
+                    <TodoTitle key={step.text} text={step.text} head={head} />
+                  </li>
+                );
+              })}
+            </ul>
+            {footer ? <div className="crew-todo-footer">{footer}</div> : null}
+          </>
         ) : null}
       </div>
     </section>

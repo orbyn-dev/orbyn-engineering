@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../../api/client";
 import type { Run, Thread } from "../../../../api/types";
 import { runShellCommand } from "../../../../app/shell/commands";
 import { REMOTE_STOP_TTL_MS, resetStopRunRegistry, STOP_RUNS_CHANNEL } from "../../../../product/runs/stopRunRegistry";
@@ -9,9 +10,10 @@ import { useModelStore } from "../../../../product/state/modelStore";
 import { parseRoute } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { api } from "../../api";
 import { Composer } from "../Composer";
 import { installComposerTransport, type ComposerTransport } from "../support/composerTransport";
-import { FORCE_STOP_AFTER_MS } from "./ComposerExtras";
+import { FORCE_STOP_AFTER_MS, StopNotice } from "./ComposerExtras";
 
 const makeRun = (id: string, threadId = "t1"): Run => ({
   id,
@@ -377,6 +379,37 @@ describe("Composer stop run guard, keyboard routing and focus", () => {
       resetStopRunRegistry();
       if (origBC) globalThis.BroadcastChannel = origBC;
       else delete (globalThis as { BroadcastChannel?: unknown }).BroadcastChannel;
+    }
+  });
+
+  it("resets StopNotice late, forcing, and error state across runId/threadId changes and ignores stale forceStop settlements", async () => {
+    vi.useFakeTimers();
+    try {
+      let rejectForce!: (error: unknown) => void;
+      const pending = new Promise<unknown>((_resolve, reject) => {
+        rejectForce = reject;
+      });
+      vi.spyOn(api, "forceStop").mockReturnValueOnce(pending);
+      const view = render(<StopNotice threadId="t1" runId="r1" />);
+      act(() => vi.advanceTimersByTime(FORCE_STOP_AFTER_MS));
+      fireEvent.click(screen.getByRole("button", { name: "Force stop" }));
+      expect(screen.getByRole("button", { name: "Force stopping..." })).toBeDisabled();
+
+      view.rerender(<StopNotice threadId="t1" runId="r2" />);
+      expect(screen.queryByRole("status")).toBeNull();
+
+      await act(async () => {
+        rejectForce(new ApiFailure("unavailable", "Old run failed.", 503));
+        await Promise.resolve();
+      });
+      act(() => vi.advanceTimersByTime(FORCE_STOP_AFTER_MS));
+      expect(screen.getByRole("status")).toHaveTextContent("Not responding. Force stop kills processes.");
+      expect(screen.getByRole("button", { name: "Force stop" })).toBeEnabled();
+
+      view.rerender(<StopNotice threadId="t2" runId="r2" />);
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

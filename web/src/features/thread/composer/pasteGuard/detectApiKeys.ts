@@ -10,6 +10,8 @@
  * - Any remaining false positive can be explicitly dismissed per candidate with "Keep as text".
  */
 
+import { maskSecretToken, scanTokenPatterns, type TokenScanSpec } from "../secretGuard/secretScanCore";
+
 export type ProviderHint =
   | "anthropic"
   | "openai"
@@ -39,11 +41,10 @@ export interface DetectedApiKey {
 
 export type CandidateResolution = "pending" | "removed" | "stored" | "kept";
 
-interface PatternSpec {
+interface PatternSpec extends TokenScanSpec {
   providerHint: ProviderHint;
   label: string;
   maskPrefix: (raw: string) => string;
-  regex: RegExp;
 }
 
 /**
@@ -106,16 +107,9 @@ const PATTERNS: readonly PatternSpec[] = [
   },
 ];
 
-const IDENT_BEFORE = /[A-Za-z0-9_]/;
-const IDENT_AFTER = /[A-Za-z0-9_-]/;
-
 /** Masks a key candidate to `prefix + •••• + last4`, never exposing the secret body. */
 export function maskApiKey(raw: string, prefixHint = ""): string {
-  const trimmed = raw.trim();
-  if (trimmed.length <= 8) return "••••";
-  const suffix = trimmed.slice(-4);
-  const prefix = prefixHint && trimmed.startsWith(prefixHint) ? prefixHint : trimmed.slice(0, Math.min(4, trimmed.length - 4));
-  return `${prefix}••••${suffix}`;
+  return maskSecretToken(raw, prefixHint, "••••");
 }
 
 function lineAt(text: string, offset: number): number {
@@ -128,46 +122,16 @@ function lineAt(text: string, offset: number): number {
 
 /** Detects provider-shaped API key candidates in pasted text without mutating the input. */
 export function detectApiKeys(text: string): DetectedApiKey[] {
-  if (!text || text.length < 20) return [];
-
-  const found: DetectedApiKey[] = [];
-  const occupied: Array<{ start: number; end: number }> = [];
-
-  for (const spec of PATTERNS) {
-    spec.regex.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = spec.regex.exec(text)) !== null) {
-      const raw = match[0];
-      const start = match.index;
-      const end = start + raw.length;
-
-      // Require clean token boundaries so substrings inside longer identifiers are ignored.
-      const prevChar = start > 0 ? text[start - 1]! : "";
-      const nextChar = end < text.length ? text[end]! : "";
-      if ((prevChar && IDENT_BEFORE.test(prevChar)) || (nextChar && IDENT_AFTER.test(nextChar))) {
-        continue;
-      }
-
-      if (occupied.some((span) => start < span.end && end > span.start)) {
-        continue;
-      }
-
-      occupied.push({ start, end });
-      found.push({
-        id: `key-${start}-${end}`,
-        providerHint: spec.providerHint,
-        label: spec.label,
-        masked: maskApiKey(raw, spec.maskPrefix(raw)),
-        line: lineAt(text, start),
-        start,
-        end,
-        raw,
-      });
-    }
-  }
-
-  found.sort((a, b) => a.start - b.start);
-  return found;
+  return scanTokenPatterns(text, PATTERNS, 20).map(({ spec, start, end, raw }) => ({
+    id: `key-${start}-${end}`,
+    providerHint: spec.providerHint,
+    label: spec.label,
+    masked: maskApiKey(raw, spec.maskPrefix(raw)),
+    line: lineAt(text, start),
+    start,
+    end,
+    raw,
+  }));
 }
 
 /**

@@ -112,9 +112,6 @@ export function ProviderPage(props: ProviderPageProps) {
     onTab(next);
     tabRefs.current[next]?.focus();
   };
-  const selectTab = (next: ProviderTab) => {
-    onTab(next);
-  };
   const onTabKeys = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
     const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
     if (!keys.includes(event.key)) return;
@@ -183,7 +180,7 @@ export function ProviderPage(props: ProviderPageProps) {
               aria-selected={selected}
               aria-controls={`pw-panel-${slug}`}
               tabIndex={selected ? 0 : -1}
-              onClick={() => selectTab(name)}
+              onClick={() => onTab(name)}
               onKeyDown={(event) => onTabKeys(event, index)}
             >
               {name}
@@ -234,7 +231,6 @@ export function ProviderPage(props: ProviderPageProps) {
               onRefreshModels={() => void refreshModels()}
               onSignIn={signIn}
               onLocate={() => setDialog("locate")}
-              onAddProvider={onAddProvider}
             />
             <RuntimeExtras engine={engine} store={store} onRecheck={() => void recheck()} onRemoved={onGone} />
             {!limited ? (
@@ -251,7 +247,7 @@ export function ProviderPage(props: ProviderPageProps) {
                   />
                 </section>
                 <section className="pw-advanced-section" aria-label="Profile configuration">
-                  <ConfigArea engine={engine} engines={engines} matrix={entry} />
+                  <ConfigArea engine={engine} engines={engines} />
                 </section>
               </>
             ) : null}

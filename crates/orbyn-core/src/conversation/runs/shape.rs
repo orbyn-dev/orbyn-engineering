@@ -10,9 +10,13 @@ use orbyn_contracts::AgUiEvent;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-/// Merged text waits this long at most.
-pub const FLUSH_AFTER: Duration = Duration::from_millis(33);
+/// Merged text waits this long at most before flushing to the store and SSE stream,
+/// keeping live streaming smooth while avoiding per-token SQLite rewrites.
+pub const FLUSH_AFTER: Duration = Duration::from_millis(60);
+/// Maximum bytes buffered for one message delta before flushing early.
 const FLUSH_BYTES: usize = 8 * 1024;
+/// Maximum consecutive text/reasoning deltas coalesced before forcing a flush.
+pub(crate) const FLUSH_DELTAS: usize = 64;
 /// A tool's arguments in the log. Past this the JSON cannot be parsed, so this is set
 /// above the usual call and not at a tidy preview size.
 const MAX_ARGS_BYTES: usize = 16 * 1024;
@@ -49,6 +53,7 @@ enum Pending {
 pub struct EventShaper {
     pending: Option<Pending>,
     due: Option<Instant>,
+    deltas: usize,
     args: HashMap<String, usize>,
     output: HashMap<String, usize>,
     snapshots: HashSet<String>,
@@ -74,6 +79,7 @@ impl EventShaper {
     /// Everything waiting, in order. Called ahead of anything that isn't text.
     pub fn flush(&mut self) -> Vec<AgUiEvent> {
         self.due = None;
+        self.deltas = 0;
         match self.pending.take() {
             Some(Pending::Text { id, text }) => vec![AgUiEvent::TextMessageContent {
                 message_id: id,
@@ -95,9 +101,13 @@ impl EventShaper {
         };
         let mut ready = Vec::new();
         match same {
-            Some(text) => text.push_str(&delta),
+            Some(text) => {
+                text.push_str(&delta);
+                self.deltas += 1;
+            }
             None => {
                 ready = self.flush();
+                self.deltas = 1;
                 self.due =
                     (reasoning || !self.whole_messages).then(|| Instant::now() + FLUSH_AFTER);
                 self.pending = Some(if reasoning {
@@ -107,11 +117,10 @@ impl EventShaper {
                 });
             }
         }
-        let size = match &self.pending {
-            Some(Pending::Text { text, .. } | Pending::Reasoning { text, .. }) => text.len(),
-            None => 0,
-        };
-        if size >= FLUSH_BYTES && (reasoning || !self.whole_messages) {
+        if (reasoning || !self.whole_messages)
+            && (self.deltas >= FLUSH_DELTAS
+                || matches!(&self.pending, Some(Pending::Text { text, .. } | Pending::Reasoning { text, .. }) if text.len() >= FLUSH_BYTES))
+        {
             ready.extend(self.flush());
         }
         ready
@@ -396,30 +405,6 @@ fn compact_dropped_result(content: &str, failed: bool, exit_code: Option<i64>) -
 }
 
 #[cfg(test)]
-mod whole_message_tests {
-    use super::*;
-
-    #[test]
-    fn whole_messages_keep_text_until_the_message_ends() {
-        let mut shaper = EventShaper::new(true);
-        let text = |delta: &str| AgUiEvent::TextMessageContent {
-            message_id: "m".into(),
-            delta: delta.into(),
-        };
-        assert!(shaper.push(text("one ")).is_empty());
-        assert_eq!(shaper.due(), None);
-        assert!(shaper.push(text("two")).is_empty());
-        let out = shaper.push(AgUiEvent::TextMessageEnd {
-            message_id: "m".into(),
-        });
-        assert_eq!(out.len(), 2);
-        assert!(
-            matches!(&out[0], AgUiEvent::TextMessageContent { delta, .. } if delta == "one two")
-        );
-    }
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -428,6 +413,21 @@ mod tests {
             message_id: id.into(),
             delta: delta.into(),
         }
+    }
+
+    #[test]
+    fn whole_messages_keep_text_until_the_message_ends() {
+        let mut shaper = EventShaper::new(true);
+        assert!(shaper.push(text("m", "one ")).is_empty());
+        assert_eq!(shaper.due(), None);
+        assert!(shaper.push(text("m", "two")).is_empty());
+        let out = shaper.push(AgUiEvent::TextMessageEnd {
+            message_id: "m".into(),
+        });
+        assert_eq!(out.len(), 2);
+        assert!(
+            matches!(&out[0], AgUiEvent::TextMessageContent { delta, .. } if delta == "one two")
+        );
     }
 
     #[tokio::test]

@@ -1,5 +1,6 @@
 /* The window: one title bar over the sidebar, and the main sheet beside it. */
 .shell {
+  --tbi-size: 28px;
   position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
@@ -56,16 +57,16 @@
   pointer-events: none;
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) {
-  --bar-lead: calc(16px + 4 * 28px + 3 * 2px + 12px);
+  --bar-lead: calc(16px + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px);
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-lights]) {
-  --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px);
+  --bar-lead: calc(16px + var(--lights-w) + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px);
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-focus]) {
-  --bar-lead: calc(16px + 4 * 28px + 3 * 2px + 12px + 100px);
+  --bar-lead: calc(16px + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px + 100px);
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-focus][data-lights]) {
-  --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px + 100px);
+  --bar-lead: calc(16px + var(--lights-w) + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px + 100px);
 }
 .shell[data-nav="hidden"]:has(> .titlebar[data-bar="float"]) {
   grid-template-rows: minmax(0, 1fr);
@@ -117,6 +118,15 @@
   color: var(--color-muted);
   cursor: pointer;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .shell {
+    --tbi-size: 44px;
+  }
+  .tbi {
+    width: 44px;
+    height: 44px;
+  }
 }
 .tbi[aria-pressed="true"],
 .tbi:hover:not([data-dim]) {
@@ -209,7 +219,7 @@
 .main-view {
   display: contents;
 }
-.main:focus {
+.main:focus:not(:focus-visible) {
   outline: none;
 }
 
@@ -344,12 +354,16 @@ html.window-translucent .shell[data-ide-integrated="true"]:not([data-settings="t
 .archive-history {
   box-sizing: border-box;
   overflow: auto;
-  width: min(100%, 840px);
-  margin-inline: auto;
-  padding: calc(var(--titlebar-h) + 12px) clamp(16px, 4vw, 40px) 40px;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: 16px 32px 32px;
+}
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) .archive-history {
+  padding-top: calc(var(--titlebar-h) + 12px);
 }
 .shell[data-layout="phone"] .archive-history {
-  padding-top: 20px;
+  padding: 16px 16px 32px;
 }
 .archive-history-head {
   display: flex;
@@ -382,4 +396,96 @@ html.window-translucent .shell[data-ide-integrated="true"]:not([data-settings="t
   margin: 0;
   font-size: var(--text-small);
   color: var(--color-muted);
+}
+
+/* Connection states. Offline is neutral because nothing is broken; a service that does not answer is red. */
+.conn-status {
+  gap: 7px;
+  color: var(--color-muted);
+}
+.conn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-size: var(--text-label);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.conn-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.conn-pill[data-tone="err"] {
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+}
+.conn-pill[data-tone="info"] {
+  background: var(--color-blueSoft);
+  color: var(--color-blue);
+}
+.conn-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  width: min(var(--reading-w), calc(100% - 32px));
+  margin: 0 auto 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-14);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-size: var(--text-nav);
+}
+.conn-banner > svg {
+  flex: none;
+}
+.conn-banner[data-tone="err"] {
+  background: var(--color-dangerSoft);
+}
+.conn-banner[data-tone="err"] > svg {
+  color: var(--color-danger);
+}
+.conn-banner[data-tone="info"] {
+  background: var(--color-blueSoft);
+}
+.conn-banner[data-tone="info"] > svg {
+  color: var(--color-blue);
+}
+.conn-banner-end {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.conn-banner b {
+  font-weight: 500;
+}
+.conn-panel-banner {
+  margin: 12px 14px 0;
+  width: auto;
+  max-width: none;
+}
+.conn-wait {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 20px 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-sunken);
+}
+.conn-wait b {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.conn-wait span {
+  color: var(--color-muted);
+  font-size: var(--text-nav);
 }

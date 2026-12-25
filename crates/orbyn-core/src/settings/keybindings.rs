@@ -218,12 +218,18 @@ fn merged(own: &[KeybindingRule]) -> Vec<(KeybindingRule, bool)> {
     let mut rules: Vec<(KeybindingRule, bool)> =
         defaults().into_iter().map(|rule| (rule, false)).collect();
     for rule in own {
+        let rule_key = crate::account::settings_record::normalize_key(&rule.key);
+        let same_key = |known: &KeybindingRule| {
+            crate::account::settings_record::normalize_key(&known.key) == rule_key
+        };
         if rule.remove {
-            rules.retain(|(known, _)| !(known.key == rule.key && known.command == rule.command));
+            rules.retain(|(known, _)| {
+                !(same_key(known) && known.command == rule.command && known.when == rule.when)
+            });
             continue;
         }
         rules.retain(|(known, _)| !(known.command == rule.command && known.when == rule.when));
-        rules.retain(|(known, _)| !(known.key == rule.key && known.when == rule.when));
+        rules.retain(|(known, _)| !(same_key(known) && known.when == rule.when));
         rules.push((rule.clone(), true));
     }
     rules
@@ -483,7 +489,6 @@ pub(crate) fn write_synced_rules(
             "Fix the keybindings file before changing it here.".into(),
         ));
     }
-    let before = own.len();
     let mut changed = false;
     // The same chord however it is spelled: `Mod+Y` and `mod+y` are one rule.
     let same_chord = |a: &KeybindingRule, b: &KeybindingRule| {
@@ -501,7 +506,7 @@ pub(crate) fn write_synced_rules(
         own.push(rule.clone());
         changed = true;
     }
-    if changed || own.len() != before {
+    if changed {
         write_rules(path, &own)?;
     }
     Ok(changed)

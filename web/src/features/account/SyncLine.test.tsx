@@ -1,15 +1,20 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
 import { installMockFetch } from "../../test-support";
+import { accountApi } from "./api";
 import { clearConnectRequest, requestConnect, takeConnectRequest } from "./changes";
 import { AccountSection } from "./AccountSection";
+import { ConnectChoice } from "./ConnectDialogs";
 import { SyncTitleButton, useSignedInAccount } from "./SyncLine";
 
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 function Narrow() {
@@ -78,5 +83,48 @@ describe("the sync icon in the title bar", () => {
     render(<Narrow />);
     await user.click(await screen.findByRole("button", { name: "Sync: Synced" }));
     expect(await screen.findByRole("dialog", { name: "Sync" })).toHaveTextContent("Up to date");
+  });
+
+  it("surfaces an error and reloads when a sync action fails in the popover", async () => {
+    mock.reset("account");
+    await fetch("/api/account/sign-in", { method: "POST", body: JSON.stringify({ email: "dev@example.com", password: "correct horse battery" }) });
+    const pauseSync = vi.spyOn(accountApi, "pauseSync").mockRejectedValueOnce(new Error("boom"));
+    const user = userEvent.setup();
+    render(<Narrow />);
+    await user.click(await screen.findByRole("button", { name: "Sync: Synced" }));
+    const popover = await screen.findByRole("dialog", { name: "Sync" });
+    await user.click(within(popover).getByRole("button", { name: "Pause sync" }));
+    await waitFor(() => expect(pauseSync).toHaveBeenCalledTimes(1));
+    expect(await within(popover).findByText("Couldn’t change sync. Nothing was changed.")).toBeVisible();
+  });
+});
+
+describe("ConnectChoice", () => {
+  it("re-enables dialog controls and surfaces an error when Not now fails while mounted", async () => {
+    const connectLater = vi
+      .spyOn(accountApi, "connectLater")
+      .mockRejectedValueOnce(new Error("server unavailable"))
+      .mockResolvedValueOnce(undefined);
+    const onClose = vi.fn();
+    const onConnected = vi.fn();
+
+    const user = userEvent.setup();
+    render(<ConnectChoice onClose={onClose} onConnected={onConnected} />);
+
+    const notNow = screen.getByRole("button", { name: "Not now" });
+    const connect = screen.getByRole("button", { name: "Connect" });
+
+    await user.click(notNow);
+
+    await waitFor(() => expect(connectLater).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(notNow).toBeEnabled());
+    expect(connect).toBeEnabled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText(/Nothing was changed\./)).toBeVisible();
+
+    await user.click(notNow);
+    await waitFor(() => expect(connectLater).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(notNow).toBeEnabled();
   });
 });

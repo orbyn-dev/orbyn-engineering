@@ -41,66 +41,6 @@ fn list_apps() -> ComputerAction {
     }
 }
 
-struct PauseFixtureParts {
-    _dir: TempDir,
-    store: Arc<Store>,
-    gate: Arc<ApprovalGate>,
-    scope: RunScope,
-}
-
-fn pause_fixture_parts() -> PauseFixtureParts {
-    let dir = TempDir::new();
-    let store = Arc::new(Store::open(&dir.path().join("db"), "e").unwrap());
-    let project = store
-        .add_project(crate::store::NewProject {
-            path: "/r",
-            name: "r",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    store.trust_project(&project.id, "t").unwrap();
-    let thread = store
-        .create_thread(NewThread {
-            project_id: project.id,
-            title: "t".into(),
-            engine: "fake".into(),
-            model: None,
-            cwd: "/r".into(),
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
-    let run = store
-        .admit_run(Admission {
-            thread_id: &thread.id,
-            prompt: "p",
-            actor: "t",
-        })
-        .unwrap();
-    store.mark_starting(&run.id).unwrap();
-    store.mark_running(&run.id).unwrap();
-    let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(5)));
-    PauseFixtureParts {
-        _dir: dir,
-        store,
-        gate,
-        scope: RunScope {
-            run_id: run.id,
-            thread_id: thread.id,
-            project_id: thread.project_id,
-            engine: "fake".into(),
-            family: "fake".into(),
-            write_scope: None,
-            mode: orbyn_contracts::PermissionMode::Supervised,
-        },
-    }
-}
-
 #[tokio::test]
 async fn disabling_control_while_approval_is_pending_prevents_dispatch() {
     let f = fixture();
@@ -163,7 +103,7 @@ async fn disabling_control_while_approval_is_pending_prevents_dispatch() {
 
 #[tokio::test]
 async fn pause_barrier_waits_for_in_flight_dispatch_and_blocks_new_actions() {
-    let base = pause_fixture_parts();
+    let base = crate::governance::computer::test_support::fixture_parts("/r", "r", "t");
     let backend = Arc::new(BlockingBackend {
         started: Notify::new(),
         release: Notify::new(),

@@ -18,7 +18,31 @@ pub(crate) fn is_user_input_request(params: &Value) -> bool {
         .is_some_and(|id| id.starts_with("interaction_"))
 }
 
-fn disambiguate_labels(base_labels: &[String], limit: Option<usize>) -> Vec<String> {
+fn format_disambiguated_label(base: &str, n: usize, limit: Option<usize>) -> String {
+    let suffix = format!(" ({n})");
+    let Some(max) = limit else {
+        return format!("{base}{suffix}");
+    };
+    let suffix_len = suffix.chars().count();
+    if suffix_len < max {
+        let avail = max - suffix_len;
+        let prefix = if base.chars().count() <= avail {
+            base.to_owned()
+        } else if avail > 3 {
+            bound_text(base, avail)
+        } else {
+            base.chars().take(avail).collect()
+        };
+        return format!("{prefix}{suffix}");
+    }
+    let compact = format!("({n})");
+    if compact.chars().count() <= max {
+        return compact;
+    }
+    n.to_string()
+}
+
+pub(super) fn disambiguate_labels(base_labels: &[String], limit: Option<usize>) -> Vec<String> {
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for l in base_labels {
         *counts.entry(l.as_str()).or_default() += 1;
@@ -37,8 +61,7 @@ fn disambiguate_labels(base_labels: &[String], limit: Option<usize>) -> Vec<Stri
             }
             let mut n = idx + 1;
             loop {
-                let raw = format!("{base} ({n})");
-                let candidate = limit.map_or_else(|| raw.clone(), |max| bound_text(&raw, max));
+                let candidate = format_disambiguated_label(base, n, limit);
                 if used.insert(candidate.clone()) {
                     return candidate;
                 }

@@ -9,6 +9,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { TitleBar } from "../../../app/TitleBar";
 import { Shell } from "../../../app/shell/Shell";
+import { ideApi } from "../api";
 import { useIdeMode } from "../ideModeStore";
 import {
   formatCheckoutPill,
@@ -206,7 +207,7 @@ describe("IDE-P08 narrow 390px 4-tab layout, Windows breakpoints, vibrancy token
     const { container } = render(<Shell />);
 
     const tablist = screen.getByRole("tablist", { name: "Code workspace views" });
-    for (const label of ["Explorer", "Editor", "Terminal", "Thread"]) {
+    for (const label of ["Explorer", "Editor", "Terminal", "Chat"]) {
       expect(tablist).toContainElement(screen.getByRole("tab", { name: label }));
     }
 
@@ -227,9 +228,9 @@ describe("IDE-P08 narrow 390px 4-tab layout, Windows breakpoints, vibrancy token
     expect(await screen.findByRole("button", { name: "Close shell" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
 
-    // Switching to Thread shows live docked thread pane and hides workspace pane cleanly.
-    fireEvent.click(screen.getByRole("tab", { name: "Thread" }));
-    expect(screen.getByRole("tab", { name: "Thread" })).toHaveAttribute("aria-selected", "true");
+    // Switching to Chat shows live docked chat pane and hides workspace pane cleanly.
+    fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
+    expect(screen.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");
     expect(container.querySelector(".ide-workspace-pane")).toHaveAttribute("hidden");
     expect(container.querySelector(".ide-thread-pane")).not.toHaveAttribute("hidden");
     expect(screen.getByTestId("narrow-thread-surface")).toBeVisible();
@@ -239,12 +240,12 @@ describe("IDE-P08 narrow 390px 4-tab layout, Windows breakpoints, vibrancy token
     expect(container.querySelector(".ide-workspace-pane")).not.toHaveAttribute("hidden");
     expect(container.querySelector(".ide-thread-pane")).toHaveAttribute("hidden");
 
-    // Verify >=44px touch targets, 104px close-button clearance, and zero-overflow guards in stylesheets.
+    // Verify >=44px touch targets, full-bleed narrow sheet (zero clipped slivers), and zero-overflow guards in stylesheets.
     const dockCss = readFileSync(join(process.cwd(), "src/features/ide/chrome/ideDock.css"), "utf8");
     const ideCss = readFileSync(join(process.cwd(), "src/features/ide/ideWorkspace.css"), "utf8");
     expect(dockCss).toMatch(/\.ide-narrow-tab\s*\{[^}]*min-height:\s*44px;/s);
     expect(dockCss).toMatch(/\.ide-dock-fix\s*\{[^}]*min-height:\s*44px;/s);
-    expect(ideCss).toMatch(/calc\(100% - 104px\)/);
+    expect(ideCss).toMatch(/\.code-grid\[data-narrow\] \.code-tools\s*\{[^}]*width:\s*100% !important;/s);
     expect(ideCss).toMatch(/\.code-narrow-close\s*\{[^}]*min-height:\s*44px;/s);
     expect(ideCss).toMatch(/@media \(max-width: 720px\)\s*\{[^}]*overflow-x:\s*clip;/s);
   });
@@ -327,9 +328,14 @@ describe("IDE-P08 narrow 390px 4-tab layout, Windows breakpoints, vibrancy token
     expect(screen.getByRole("heading", { name: "Code is open in the desktop IDE" })).toBeVisible();
     expect(screen.getByText("src/main.rs:42")).toBeVisible();
 
+    useIdeMode.setState({ status });
+    vi.mocked(ideApi.setMode).mockResolvedValueOnce({ ...status, mode: "ade" });
+
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Return to Chat" }));
     });
+    expect(ideApi.setMode).toHaveBeenCalledWith({ mode: "ade", dock: null });
+    expect(useIdeMode.getState().status?.mode).toBe("ade");
   });
 
   it("formats checkout pills without repeating the project name and resolves active Chat context", () => {

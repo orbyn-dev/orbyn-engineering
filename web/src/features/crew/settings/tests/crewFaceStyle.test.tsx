@@ -2,13 +2,11 @@ import { render, renderHook, screen, waitFor, within } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
-import type { Project, Thread } from "../../../../api/types";
+import type { Thread } from "../../../../api/types";
 import type { DelegatedBotSummary as WireDelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import { useConnection } from "../../../../product/state/connection";
-import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { installMockFetch } from "../../../../test-support";
 import { BotSessionPanel } from "../../../thread/crew/BotSessionPanel";
 import { ThreadDelegationCard } from "../../../thread/crew/ThreadDelegationCard";
 import { useThreadBotPanelTabs } from "../../../thread/crew/useThreadBotPanelTabs";
@@ -16,7 +14,7 @@ import { useThreadBots } from "../../../workspace/sidebar/threadBots";
 import { useBotSessionFocus } from "../../bot-faces";
 import { CrewSetupRoleTable } from "../../home/CrewSetupRoleTable";
 import { CrewTeamTab } from "../../home/CrewTeamTab";
-import { fromWireProjectProfile, toWireProjectProfile } from "../../home/crewProfileCodec";
+import { fromWireGlobalSettings, fromWireProjectProfile, toWireGlobalSettings, toWireProjectProfile } from "../../home/crewProfileCodec";
 import { sanitizeGlobal } from "../../home/crewProfileSanitize";
 import {
   CREW_PROFILES_STORAGE_KEY,
@@ -25,21 +23,10 @@ import {
   buildDefaultProjectProfile,
   resolveConfiguredFaceStyle,
   useCrewProfiles,
-  useCrewProfileWrites,
 } from "../../home/crewProfileStore";
 import type { TeamSnapshot } from "../../home/useCrewTeamPresence";
 import { CrewSettingsPage } from "../CrewSettingsPage";
-
-const makeProject = (id: string, name: string): Project => ({
-  id,
-  name,
-  path: `/workspace/${name}`,
-  trusted: true,
-  is_git: true,
-  created_at: "2026-01-01T00:00:00Z",
-  managed: false,
-  scratch: false,
-});
+import { makeProject, resetCrewSettingsTest } from "../test-support";
 
 const emptyTeam: TeamSnapshot = {
   presence: {},
@@ -56,27 +43,9 @@ const emptyTeam: TeamSnapshot = {
 let mock: MockApi;
 
 beforeEach(() => {
-  mock = installMockFetch();
-  mock.reset("crew");
   window.localStorage.removeItem(CREW_PROFILES_STORAGE_KEY);
-  useCrewProfileWrites.setState(new Map(), true);
-  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
   useUi.setState({ botFaceStyle: "mochi", botAnimations: true, botAnimMode: "subtle" });
-  useCrewProfiles.setState({
-    global: {
-      ...DEFAULT_CREW_GLOBAL,
-      roles: DEFAULT_CREW_GLOBAL.roles.map((role) => ({ ...role })),
-    },
-    projects: {},
-  });
-  useWorkspace.setState({
-    projects: {
-      data: [makeProject("p-app", "orbyn-app")],
-      error: null,
-      loading: false,
-    },
-    engines: { data: [], error: null, loading: false },
-  });
+  mock = resetCrewSettingsTest([makeProject("p-app", "orbyn-app")]);
 });
 
 describe("Crew bot face style persistence & pickers", () => {
@@ -109,6 +78,7 @@ describe("Crew bot face style persistence & pickers", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "Add role" }));
     const added = useCrewProfiles.getState().global.roles.at(-1);
     expect(added?.faceStyle).toBe("ahoge");
   });
@@ -121,11 +91,13 @@ describe("Crew bot face style persistence & pickers", () => {
     const scopeBar = screen.getByRole("region", { name: "Settings scope" });
     await user.click(within(scopeBar).getByRole("button", { name: "Applying settings for" }));
     await user.click(screen.getByRole("option", { name: "orbyn-app" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
 
     const trigger = screen.getByRole("button", { name: /Change face style for Builder/ });
     await user.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "Face style for Builder" });
     await user.click(within(dialog).getByRole("radio", { name: "Cap Baby" }));
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
 
     await waitFor(() => {
       const proj = useCrewProfiles.getState().projects["p-app"];
@@ -244,17 +216,32 @@ describe("Crew bot face style persistence & pickers", () => {
       title: "Parent",
       engine: "claude",
       model: "default",
+      cwd: "/workspace/orbyn-app",
+      worktree: null,
+      skill_profile: null,
+      scratch: false,
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
       active_run: null,
       last_run_state: null,
-    } as unknown as Thread;
+    };
     const childThread: Thread = {
       ...parentThread,
       id: "child-build",
       title: "Crew @build",
-      lifecycle: { relation: "subagent", parent_thread_id: "parent-1" },
-    } as unknown as Thread;
+      lifecycle: {
+        pinned_at: null,
+        archived_at: null,
+        settled_at: null,
+        snoozed_until: null,
+        unread: false,
+        auto_settle: null,
+        position: 0,
+        relation: "subagent",
+        parent_thread_id: "parent-1",
+        permission_mode: "supervised",
+      },
+    };
     useWorkspace.setState({ threads: { "parent-1": parentThread, "child-build": childThread } });
 
     const { result: sidebarBots, rerender: rerenderSidebar } = renderHook(
@@ -327,5 +314,20 @@ describe("Crew bot face style persistence & pickers", () => {
     );
     expect(sanitized.defaultFaceStyle).toBe("cap_baby");
     expect(sanitized.roles[0]?.faceStyle).toBe("cap_baby");
+  });
+
+  it("preserves user-selected baby_boss across wire hydration and localStorage rehydration", () => {
+    useCrewProfiles.getState().setGlobal({ defaultFaceStyle: "baby_boss" });
+    const chosen = useCrewProfiles.getState().global;
+    expect(chosen.defaultFaceStyle).toBe("baby_boss");
+    expect(chosen.defaultFaceStyleExplicit).toBe(true);
+
+    const hydrated = fromWireGlobalSettings(toWireGlobalSettings(chosen), DEFAULT_CREW_GLOBAL);
+    expect(hydrated.defaultFaceStyle).toBe("baby_boss");
+    expect(hydrated.roles.every((r) => r.faceStyle === "baby_boss")).toBe(true);
+
+    const rehydrated = sanitizeGlobal(hydrated, DEFAULT_CREW_GLOBAL, () => DEFAULT_CREW_MODEL);
+    expect(rehydrated.defaultFaceStyle).toBe("baby_boss");
+    expect(rehydrated.roles.every((r) => r.faceStyle === "baby_boss")).toBe(true);
   });
 });

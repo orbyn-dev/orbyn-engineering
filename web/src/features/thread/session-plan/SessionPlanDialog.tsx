@@ -1,4 +1,5 @@
 import { Check, ChevronRight, Circle, GitBranch } from "lucide-react";
+import "../../../styles/thread-overlays.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { canSendPersonKey } from "../../../api/personKey";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";

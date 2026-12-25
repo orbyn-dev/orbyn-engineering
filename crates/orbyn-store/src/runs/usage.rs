@@ -7,6 +7,7 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 
 use super::lifecycle::guard_active;
+use super::usage_totals::{load_instance_drivers, resolve_usage_engine};
 use crate::Store;
 use crate::error::{CoreError, Result};
 
@@ -112,6 +113,7 @@ impl Store {
     /// Cumulative token counts across all runs on `thread_id` that recorded usage.
     pub fn thread_cumulative_tokens(&self, thread_id: &str) -> Result<CumulativeTokens> {
         let conn = self.reader();
+        let instance_drivers = load_instance_drivers(&conn)?;
         let mut statement = conn.prepare(
             "SELECT engine, engine_session, usage FROM runs
              WHERE thread_id = ?1 AND usage IS NOT NULL
@@ -120,7 +122,8 @@ impl Store {
         let mut rows = statement.query([thread_id])?;
         let mut acc = ThreadTokenAcc::default();
         while let Some(row) = rows.next()? {
-            let engine: String = row.get(0)?;
+            let raw_engine: String = row.get(0)?;
+            let engine = resolve_usage_engine(&raw_engine, &instance_drivers);
             let engine_session: Option<String> = row.get(1)?;
             let raw: String = row.get(2)?;
             if let Ok(usage) = serde_json::from_str::<ThreadUsage>(&raw) {
@@ -146,6 +149,7 @@ impl Store {
             }
         }
         let conn = self.reader();
+        let instance_drivers = load_instance_drivers(&conn)?;
         let mut accs: BTreeMap<String, ThreadTokenAcc> = BTreeMap::new();
         for chunk in unique.chunks(500) {
             let marks = vec!["?"; chunk.len()].join(",");
@@ -157,7 +161,8 @@ impl Store {
             let mut rows = statement.query(rusqlite::params_from_iter(chunk.iter().copied()))?;
             while let Some(row) = rows.next()? {
                 let thread_id: String = row.get(0)?;
-                let engine: String = row.get(1)?;
+                let raw_engine: String = row.get(1)?;
+                let engine = resolve_usage_engine(&raw_engine, &instance_drivers);
                 let engine_session: Option<String> = row.get(2)?;
                 let raw: String = row.get(3)?;
                 if let Ok(usage) = serde_json::from_str::<ThreadUsage>(&raw) {

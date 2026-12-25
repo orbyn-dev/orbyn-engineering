@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "../../../../../api/types";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import type { ThreadBotsResponse } from "../../../../../generated/ThreadBotsResponse";
-import type { ThreadSessionView } from "../../../../../generated/ThreadSessionView";
 import { useConnection } from "../../../../../product/state/connection";
 import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
@@ -29,9 +28,16 @@ const session = {
   thread_id: "t-live",
   policy: continuous,
   workers: [{ bot_id: "build", bot_name: "Builder", group: "settled", status_label: "Stopped", stop_code: "stopped", queue_depth: 0, source: "channel" }],
-} as unknown as ThreadSessionView;
+};
 
-const bots = { thread_id: "t-live", state: "idle", bots: [], goal: null, goal_status: null, policy: continuous } as unknown as ThreadBotsResponse;
+const bots: ThreadBotsResponse = {
+  thread_id: "t-live",
+  state: "idle",
+  bots: [],
+  goal: null,
+  goal_status: null,
+  policy: continuous,
+};
 
 const item = {
   id: "task-live", taskId: "task-live", threadId: "t-live", role: "build", botRole: "builder",

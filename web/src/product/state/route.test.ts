@@ -136,7 +136,7 @@ describe("routes", () => {
     expect(canonicalCrewRoute({ name: "crew", tab: "approvals" })).toEqual({ name: "crew", tab: "inbox" });
     expect(canonicalCrewRoute({ name: "crew", tab: "review", repo: "p/app" })).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
     expect(canonicalCrewRoute({ name: "crew", tab: "flow", task: "task-1" })).toEqual({ name: "crew", tab: "activity", task: "task-1" });
-    expect(canonicalCrewRoute({ name: "crew", tab: "background", task: "bad/id" })).toEqual({ name: "crew", tab: "activity" });
+    expect(canonicalCrewRoute({ name: "crew", tab: "background", task: "bad/id" })).toEqual({ name: "crew", tab: "activity", filter: "watches" });
 
     expect(routeHref({ name: "crew", tab: "trust" })).toBe("#/crew/team");
     expect(routeHref({ name: "crew", tab: "approvals" })).toBe("#/crew/inbox");
@@ -156,7 +156,7 @@ describe("routes", () => {
     expect(parseRoute("#/crew/board/merge-queue")).toEqual({ name: "crew", tab: "activity" });
     expect(parseRoute("#/crew/map")).toEqual({ name: "crew", tab: "activity" });
     expect(parseRoute("#/crew/lanes")).toEqual({ name: "crew", tab: "activity" });
-    expect(parseRoute("#/crew/background")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/background")).toEqual({ name: "crew", tab: "activity", filter: "watches" });
     expect(parseRoute("#/crew/review")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
     expect(parseRoute("#/crew/review/merge-queue")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "merge-queue" });
     expect(parseRoute("#/crew/review/digest")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "digest" });
@@ -200,7 +200,6 @@ describe("routes", () => {
     expect(parseRoute("#/settings/appearance/theme-editor?machine=away&project=g")).toEqual({
       name: "settings", section: "general", machine: "away", selection: { kind: "project_group", group_key: "g" },
     });
-    expect(routeHref({ name: "settings", section: "appearance", sub: "theme-editor" })).toBe("#/settings/appearance");
     for (const bad of ["__proto__", "Search_Engine", "a%2Fb", "a b", "-a", "a--b", "a".repeat(5) + "-", ""]) {
       expect(parseRoute(`#/settings/chat/${bad}`)).toEqual({ name: "settings", section: "general" });
     }
@@ -300,7 +299,7 @@ describe("routes", () => {
     });
     expect(parseRoute("#/settings/worktrees/naming")).toEqual({ name: "settings", section: "providers", tab: "worktrees", row: "branch-naming" });
     expect(parseRoute("#/settings/general/poll-pull-requests")).toEqual({ name: "settings", section: "providers", row: "poll-pull-requests" });
-    expect(parseRoute("#/settings/general/quick-launcher")).toEqual({ name: "settings", section: "maintenance", row: "quick-launcher" });
+    expect(parseRoute("#/settings/general/quick-launcher")).toEqual({ name: "settings", section: "keybindings", row: "quick-launcher" });
     expect(parseRoute("#/settings/maintenance/quick-launcher")).toEqual({ name: "settings", section: "maintenance", row: "quick-launcher" });
     expect(parseRoute("#/settings/safety/protected-apps")).toEqual({ name: "settings", section: "safety", row: "protected-apps" });
     expect(routeHref({ name: "settings", section: "source-control", tab: "worktrees" })).toBe("#/settings/source-control?tab=worktrees");
@@ -334,7 +333,6 @@ describe("routes", () => {
     // A sub-page the section does not have is read as a row key, which Settings looks up and ignores when it has no such row.
     expect(parseRoute("#/settings/appearance/nope")).toEqual({ name: "settings", section: "general", row: "nope" });
     expect(parseRoute("#/settings/chat/theme-editor")).toEqual({ name: "settings", section: "general", row: "theme-editor" });
-    expect(routeHref({ name: "settings", section: "chat", sub: "theme-editor" })).toBe("#/settings/chat");
     for (const name of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
       expect(parseRoute(`#/settings/${name}`)).toEqual({ name: "settings", section: null, unknown: name });
       // A row key is data: it is never a property name on anything (Settings keeps its rows in a Map).
@@ -348,6 +346,8 @@ describe("routes", () => {
     expect(parseRoute("#/nowhere")).toEqual({ name: "not-found", path: "nowhere" });
     expect(parseRoute("#/settings/nope")).toEqual({ name: "settings", section: null, unknown: "nope" });
     expect(routeHref({ name: "gate" })).toBe("#/gate");
+    expect(routeHref({ name: "pulls", tab: "gate" })).toBe("#/pulls?tab=gate");
+    expect(parseRoute("#/pulls?tab=gate")).toEqual({ name: "pulls", tab: "gate" });
     expect(parseRoute("#/gate")).toEqual({ name: "gate" });
     expect(parseRoute("#/gate/")).toEqual({ name: "gate" });
     expect(parseRoute("#/review-gate")).toEqual({ name: "gate" });

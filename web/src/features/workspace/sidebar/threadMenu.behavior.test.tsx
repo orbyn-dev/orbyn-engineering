@@ -114,25 +114,25 @@ describe("the thread menu", () => {
 
   it("offers the inverse of a thread's pin, settle and snooze state", () => {
     const { items: fresh } = menu();
-    expect(item(fresh, "Pin thread")).toBeDefined();
-    expect(item(fresh, "Settle thread")).toBeDefined();
+    expect(item(fresh, "Pin chat")).toBeDefined();
+    expect(item(fresh, "Settle chat")).toBeDefined();
     expect(item(fresh, "Snooze")).toBeDefined();
-    expect(item(fresh, "Wake thread")).toBeUndefined();
+    expect(item(fresh, "Wake chat")).toBeUndefined();
 
     const pinned = thread("t-1", {}, { pinned_at: "2026-01-01T00:00:00Z" });
     const settled = thread("t-1", {}, { settled_at: "2026-01-01T00:00:00Z" });
     const snoozed = thread("t-1", {}, { snoozed_until: "2026-01-02T00:00:00Z" });
-    expect(item(menu({}, pinned).items, "Unpin thread")).toBeDefined();
-    expect(item(menu({}, settled).items, "Un-settle thread")).toBeDefined();
-    expect(item(menu({}, snoozed).items, "Wake thread")).toBeDefined();
+    expect(item(menu({}, pinned).items, "Unpin chat")).toBeDefined();
+    expect(item(menu({}, settled).items, "Un-settle chat")).toBeDefined();
+    expect(item(menu({}, snoozed).items, "Wake chat")).toBeDefined();
   });
 
   it("pins and settles a fresh thread, and offers the custom snooze dialog", async () => {
     const fresh = thread("t-fresh");
     seed(fresh);
     const { items, onCustomSnooze } = menu({}, fresh);
-    item(items, "Pin thread")?.onSelect?.();
-    item(items, "Settle thread")?.onSelect?.();
+    item(items, "Pin chat")?.onSelect?.();
+    item(items, "Settle chat")?.onSelect?.();
     item(items, "Snooze")?.children?.at(-1)?.onSelect?.();
     expect(onCustomSnooze).toHaveBeenCalledWith([expect.objectContaining({ id: "t-fresh" })]);
     await waitFor(() => expect(patches().map((request) => request.body)).toEqual(expect.arrayContaining([
@@ -145,9 +145,9 @@ describe("the thread menu", () => {
     const target = thread("t-1", {}, { pinned_at: "2026-01-01T00:00:00Z", settled_at: "2026-01-01T00:00:00Z", snoozed_until: "2026-01-02T00:00:00Z" });
     seed(target);
     const { items } = menu({}, target);
-    item(items, "Unpin thread")?.onSelect?.();
-    item(items, "Un-settle thread")?.onSelect?.();
-    item(items, "Wake thread")?.onSelect?.();
+    item(items, "Unpin chat")?.onSelect?.();
+    item(items, "Un-settle chat")?.onSelect?.();
+    item(items, "Wake chat")?.onSelect?.();
     item(items, "Mark unread")?.onSelect?.();
     await waitFor(() => expect(patches()).toHaveLength(4));
     expect(patches().map((request) => request.body)).toEqual([
@@ -177,7 +177,7 @@ describe("the thread menu", () => {
   });
 
   it("opens the thread's find bar from the row menu", () => {
-    menu().items.find((entry) => entry.label === "Find in thread")?.onSelect?.();
+    menu().items.find((entry) => entry.label === "Find in chat")?.onSelect?.();
     expect(window.location.hash).toBe("#/threads/t-1");
   });
 
@@ -185,7 +185,7 @@ describe("the thread menu", () => {
     const run = vi.fn();
     vi.useFakeTimers();
     try {
-      menu().items.find((entry) => entry.label === "Find in thread")?.onSelect?.();
+      menu().items.find((entry) => entry.label === "Find in chat")?.onSelect?.();
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(run).not.toHaveBeenCalled();
       function LateThread() { useCommand("chat.find", run); return null; }
@@ -198,7 +198,7 @@ describe("the thread menu", () => {
 
   it("renames the thread and asks the service to regenerate its title", async () => {
     const { items, onRename } = menu();
-    item(items, "Rename thread")?.onSelect?.();
+    item(items, "Rename chat")?.onSelect?.();
     expect(onRename).toHaveBeenCalledTimes(1);
 
     seed(thread());
@@ -249,11 +249,11 @@ describe("the thread menu", () => {
     seed(thread("t-1"));
     const withBranch = menu();
     const copy = withBranch.items.find((entry) => entry.label === "Copy");
-    expect(copy?.children?.map((entry) => entry.label)).toEqual(["Reference", "Path", "Branch", "Thread ID"]);
+    expect(copy?.children?.map((entry) => entry.label)).toEqual(["Reference", "Path", "Branch", "Chat ID"]);
     item(withBranch.items, "Copy");
     copy?.children?.find((entry) => entry.label === "Path")?.onSelect?.();
     copy?.children?.find((entry) => entry.label === "Branch")?.onSelect?.();
-    copy?.children?.find((entry) => entry.label === "Thread ID")?.onSelect?.();
+    copy?.children?.find((entry) => entry.label === "Chat ID")?.onSelect?.();
     await waitFor(() => expect(vi.mocked(navigator.clipboard.writeText).mock.calls).toHaveLength(3));
     expect(vi.mocked(navigator.clipboard.writeText).mock.calls.map(([text]) => text)).toEqual([
       "/tmp/t-1",
@@ -267,17 +267,17 @@ describe("the thread menu", () => {
     );
 
     const withoutBranch = menu({ branch: null });
-    expect(children(withoutBranch.items, "Copy").map((entry) => entry.label)).toEqual(["Reference", "Path", "Thread ID"]);
+    expect(children(withoutBranch.items, "Copy").map((entry) => entry.label)).toEqual(["Reference", "Path", "Chat ID"]);
   });
 
   it("keeps archive and delete off while the thread runs, and asks the right callback otherwise", async () => {
     const running = menu({}, thread("t-1", { active_run: activeRun() }));
-    expect(item(running.items, "Archive thread")?.disabled).toBe(true);
+    expect(item(running.items, "Archive chat")?.disabled).toBe(true);
     expect(item(running.items, "Delete")?.disabled).toBe(true);
 
     seed(thread("t-1"));
     const ready = menu();
-    item(ready.items, "Archive thread")?.onSelect?.();
+    item(ready.items, "Archive chat")?.onSelect?.();
     item(ready.items, "Delete")?.onSelect?.();
     await waitFor(() => expect(patches()).toEqual([expect.objectContaining({ body: { archived: true } })]));
     expect(ready.onDelete).toHaveBeenCalledWith([expect.objectContaining({ id: "t-1" })]);
@@ -384,7 +384,7 @@ describe("RenameThreadDialog", () => {
     seed(thread("t-1", { title: "Old title" }));
     const onClose = vi.fn();
     render(<RenameThreadDialog thread={thread("t-1", { title: "Old title" })} onClose={onClose} />);
-    const field = screen.getByRole("textbox", { name: "Thread title" });
+    const field = screen.getByRole("textbox", { name: "Chat title" });
     expect(field).toHaveValue("Old title");
     expect(field).toHaveFocus();
     await user.clear(field);
@@ -404,7 +404,7 @@ describe("RenameThreadDialog", () => {
     seed(thread("t-1", { title: "Same" }));
     const onClose = vi.fn();
     render(<RenameThreadDialog thread={thread("t-1", { title: "Same" })} onClose={onClose} />);
-    const field = screen.getByRole("textbox", { name: "Thread title" });
+    const field = screen.getByRole("textbox", { name: "Chat title" });
     await user.clear(field);
     await user.type(field, "Renamed");
     fireEvent.submit(field.closest("form")!);
@@ -424,7 +424,7 @@ describe("RenameThreadDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
 
     render(<RenameThreadDialog thread={thread("t-2")} onClose={onClose} />);
-    const dialog = screen.getAllByRole("dialog", { name: "Rename thread" }).at(-1)!;
+    const dialog = screen.getAllByRole("dialog", { name: "Rename chat" }).at(-1)!;
     fireEvent(dialog, new Event("cancel", { cancelable: true }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });

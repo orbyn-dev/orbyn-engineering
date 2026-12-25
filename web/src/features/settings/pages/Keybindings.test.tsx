@@ -368,7 +368,7 @@ it("wraps keybinding action buttons in .kb-actions and defines narrow container 
   const css = readFileSync(join(process.cwd(), "src/features/settings/pages/keybindings.css"), "utf8");
   expect(css).toMatch(/\.kb-scroll\s*\{[^}]*container-type:\s*inline-size;/);
   expect(css).toMatch(/\.kb-actions\s*\{[^}]*white-space:\s*nowrap;/);
-  expect(css).toMatch(/@container\s*\(max-width:\s*615px\)\s*\{[^}]*\.kb-table \.set-tr\.h\s*\{\s*display:\s*none;/s);
+  expect(css).toMatch(/@container\s*\(max-width:\s*720px\)\s*\{[^}]*\.kb-table \.set-tr\.h\s*\{\s*display:\s*none;/s);
   expect(css).toMatch(/@container\s*\(max-width:\s*400px\)\s*\{[^}]*\.kb-table \.set-tr\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*auto\s*!important;/s);
 });
 

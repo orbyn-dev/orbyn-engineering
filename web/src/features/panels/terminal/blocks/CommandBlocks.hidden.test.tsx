@@ -5,38 +5,21 @@ import { chipLabel, promptWithChips, type TerminalChip } from "../../../../produ
 import { useComposerChips } from "../../../../product/state/composerChipStore";
 import { useUi } from "../../../../product/state/ui";
 import { ComposerChipShelf } from "../../../thread/composer/ComposerChips";
-import { setBlocksApi, type BlockList, type BlockOutputPage, type CommandBlock, type CommandBlocksApi } from "./blocksContract";
+import { setBlocksApi, type CommandBlock } from "./blocksContract";
 import { CommandBlocks } from "./CommandBlocks";
+import {
+  BLOCKS_PROPS as props,
+  BLOCKS_T0 as T0,
+  at,
+  installBlocksApi as install,
+  makeBlock,
+  makeBlockList as list,
+  makeBlockPage as page,
+} from "./tests/test-support";
 
-const T0 = Date.UTC(2026, 10, 22, 14, 0, 0);
-const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString();
+const block = (over: Partial<CommandBlock> = {}): CommandBlock =>
+  makeBlock({ command: "npm run deploy", ended_at: at(9.7), ...over });
 
-const block = (over: Partial<CommandBlock> = {}): CommandBlock => ({
-  id: "b1", command: "npm run deploy", started_at: at(0), ended_at: at(9.7), exit_code: 0, cwd: "/work", output_bytes: 40,
-  truncated: false, dropped_lines: 0, fullscreen: false, ...over,
-});
-const list = (blocks: CommandBlock[], over: Partial<BlockList> = {}): BlockList => ({
-  blocks, next_before: null, limits: { max_blocks: 500, max_block_bytes: 1_048_576, max_total_bytes: 8_388_608 }, ...over,
-});
-const page = (text: string, over: Partial<BlockOutputPage> = {}): BlockOutputPage => ({
-  text, next: null, total_lines: text === "" ? 0 : text.split("\n").length, dropped_lines: 0, ...over,
-});
-
-function install(blocks: CommandBlock[], outputs: Record<string, BlockOutputPage | BlockOutputPage[]> = {}) {
-  const api = {
-    list: vi.fn((_t, _p, _s) => Promise.resolve(list(blocks))),
-    output: vi.fn((_t, id: string, p: { after?: string }) => {
-      const found = Object.hasOwn(outputs, id) ? outputs[id] : undefined;
-      const pages = found === undefined ? [page("")] : Array.isArray(found) ? found : [found];
-      const index = p.after === undefined ? 0 : Number(p.after);
-      return Promise.resolve(pages[index] ?? page(""));
-    }),
-  } satisfies CommandBlocksApi;
-  setBlocksApi(api);
-  return api;
-}
-
-const props = { threadId: "th", terminalId: "main" };
 const mount = (extra: Partial<Parameters<typeof CommandBlocks>[0]> = {}) => render(<CommandBlocks {...props} {...extra} />);
 const group = (command: string) => screen.getByRole("group", { name: `Command ${command}` });
 
@@ -199,5 +182,17 @@ describe("the terminal chip's hidden mark", () => {
     await user.click(await screen.findByRole("button", { name: "Send to agent" }));
     await waitFor(() => expect(useComposerChips.getState().chips.th).toHaveLength(1));
     expect((useComposerChips.getState().chips.th?.[0] as TerminalChip).hidden).toBeUndefined();
+  });
+
+  it("shows an alert and preserves existing blocks when loading earlier commands fails", async () => {
+    const api = install([block()], {});
+    api.list.mockImplementation((_t, p: { before?: string }) =>
+      p?.before ? Promise.reject(new Error("boom")) : Promise.resolve(list([block()], { next_before: "c1" })),
+    );
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole("button", { name: "Show earlier commands" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load earlier commands.");
+    expect(screen.getByRole("group", { name: "Command npm run deploy" })).toBeInTheDocument();
   });
 });

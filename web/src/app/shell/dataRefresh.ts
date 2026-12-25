@@ -1,5 +1,4 @@
 import { startDataRefresh, registerRefresh, EVERYTHING } from "../../lib/dataRefresh";
-import { reloadHeldPulls } from "../../features/pulls";
 import { useModelStore } from "../../product/state/modelStore";
 import { useWorkspace } from "../../product/state/workspace";
 
@@ -30,7 +29,11 @@ export function startAppDataRefresh(): () => void {
     ),
     registerRefresh(
       (what) => what === "pulls" || what.startsWith("pull:"),
-      (heard) => reloadHeldPulls(heard.map((what) => (what === EVERYTHING ? "pulls" : what))),
+      async (heard) => {
+        // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling features/pulls into initial boot
+        const { reloadHeldPulls } = await import("../../features/pulls/model/pullStore");
+        reloadHeldPulls(heard.map((what) => (what === EVERYTHING ? "pulls" : what)));
+      },
     ),
   ];
   return () => stops.forEach((stop) => stop());

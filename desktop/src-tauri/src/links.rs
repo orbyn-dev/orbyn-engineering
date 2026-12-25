@@ -69,7 +69,6 @@ fn open_outside(app: &AppHandle, label: &str, url: &Url) {
         label,
         |url| app.opener().open_url(url.as_str(), None::<&str>).is_ok(),
         |label| {
-            let app = app.clone();
             let label = label.to_owned();
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || {
@@ -109,6 +108,21 @@ pub fn links_in(args: &[String]) -> Vec<String> {
         .filter(|arg| arg.starts_with("orbyn://"))
         .cloned()
         .collect()
+}
+
+/// Sends a deep link directly to a running core, waiting for the core lock rather than stranding
+/// it in `waiting` under brief contention; queues it only while no core is attached yet.
+pub(crate) fn deliver_or_queue_link<T>(
+    waiting: &std::sync::Mutex<Vec<String>>,
+    core_slot: &std::sync::Mutex<Option<T>>,
+    url: String,
+    send: impl FnOnce(&T, &str),
+) {
+    let mut waiting = waiting.lock().expect("link queue");
+    match core_slot.lock().expect("core slot").as_ref() {
+        Some(core) => send(core, &url),
+        None => waiting.push(url),
+    }
 }
 
 #[cfg(test)]
@@ -208,5 +222,41 @@ mod tests {
             "--flag".to_owned(),
         ];
         assert_eq!(links_in(&args), ["orbyn://usage"]);
+    }
+
+    #[test]
+    fn deliver_or_queue_link_waits_for_core_lock_instead_of_stranding_link() {
+        use std::sync::{Arc, Barrier, Mutex};
+
+        let waiting = Arc::new(Mutex::new(Vec::<String>::new()));
+        let core = Arc::new(Mutex::new(Some(Mutex::new(Vec::<String>::new()))));
+        let locked = Arc::new(Barrier::new(2));
+
+        let waiting_t = Arc::clone(&waiting);
+        let core_t = Arc::clone(&core);
+        let locked_t = Arc::clone(&locked);
+        let sender = std::thread::spawn(move || {
+            locked_t.wait();
+            super::deliver_or_queue_link(
+                &waiting_t,
+                &core_t,
+                "orbyn://usage".into(),
+                |sink, url| {
+                    sink.lock().unwrap().push(url.to_owned());
+                },
+            );
+        });
+
+        let guard = core.lock().unwrap();
+        locked.wait();
+        std::thread::yield_now();
+        drop(guard);
+
+        sender.join().unwrap();
+        assert!(waiting.lock().unwrap().is_empty());
+        assert_eq!(
+            *core.lock().unwrap().as_ref().unwrap().lock().unwrap(),
+            vec!["orbyn://usage".to_owned()]
+        );
     }
 }

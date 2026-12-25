@@ -96,7 +96,7 @@
   background: var(--color-dangerSoft);
 }
 .set-banner.info {
-  background: var(--color-blueSoft);
+  background: var(--color-sunken);
 }
 .set-banner > svg {
   flex: none;
@@ -297,8 +297,9 @@
   gap: 8px;
 }
 .set-pill.good {
-  background: var(--color-greenSoft);
-  color: var(--color-green);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
 }
 
 /* Update track: two option rows, the chosen one softly tinted, the other dimmed (update-tracks). */

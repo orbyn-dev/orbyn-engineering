@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { api } from "../../../api/client";
 import { canSendPersonKey } from "../../../api/personKey";
 import type { Approval, JsonValue } from "../../../api/types";
+import { isRecord } from "../../../lib/storage";
 import { toFailure } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useComputerControlStore } from "../../computer";
@@ -19,10 +20,6 @@ import { useVoiceStore } from "../state/voiceStore";
 
 export interface LivePillCoordinatorProps {
   threadId?: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function readString(value: unknown): string | null {

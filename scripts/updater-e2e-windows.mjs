@@ -2,10 +2,9 @@
 // and a loopback update server. It never reads or writes the release key, endpoint, environment
 // or code-signing identity; every secret is generated under a temporary work directory.
 // Usage: node scripts/updater-e2e-windows.mjs [--keep] [--reuse <workdir>]
-import { execFileSync, spawn } from "node:child_process";
-import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
 import {
-  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -13,7 +12,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { smokeAppEnvironment } from "./smoke-app-environment.mjs";
 import {
-  isSignatureRejection, isVersionBindingRejection, latestManifest, namesVersion, relaunchUserEnv, withRelaunchEnvironment, serviceVersion, windowsBundle,
+  START_LIMIT_MS, UPDATE_LIMIT_MS, checkNoUpdate, checkUntilAvailable, createRefusedCases, createRunner,
+  downloadUntilSettled, expect, launch, parseUpdaterE2eArgs, readService, request, serviceHandle, stage,
+  startUpdateServer, tracker, tryInfo, tryStatus, until,
+} from "./updater/e2e-common.mjs";
+import {
+  latestManifest, namesVersion, relaunchUserEnv, withRelaunchEnvironment, serviceVersion, windowsBundle,
 } from "./updater-e2e-lib.mjs";
 
 if (process.platform !== "win32" || process.arch !== "x64") {
@@ -33,50 +37,9 @@ const productName = "Orbyn Engineering Updater E2E";
 const target = "windows-x86_64-nsis";
 const profile = "updater-e2e";
 const uninstallKey = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall";
-const startLimitMs = 90_000;
-const updateLimitMs = 120_000;
 const installLimitMs = 180_000;
-const args = process.argv.slice(2);
-let keep = false;
-let reuse = null;
-for (let index = 0; index < args.length; index += 1) {
-  if (args[index] === "--keep") keep = true;
-  else if (args[index] === "--reuse") {
-    const value = args[index + 1];
-    if (!value || value.startsWith("--")) usage("--reuse needs a work directory.");
-    reuse = resolve(value);
-    index += 1;
-  } else usage(`unknown argument: ${args[index]}`);
-}
-if (reuse) {
-  if (!existsSync(reuse) || !statSync(reuse).isDirectory()) usage(`no work directory at ${reuse}`);
-  reuse = realpathSync(reuse);
-}
-function usage(message) {
-  console.error(message);
-  console.error("usage: node scripts/updater-e2e-windows.mjs [--keep] [--reuse <workdir>]");
-  process.exit(2);
-}
-function stage(title) {
-  console.log(`\n== ${title}`);
-}
-function expect(condition, message) {
-  if (!condition) throw new Error(message);
-}
-function run(command, commandArgs, options = {}) {
-  return execFileSync(command, commandArgs, { cwd: desktop, stdio: "inherit", ...options });
-}
-function until(limit, what, check) {
-  const end = Date.now() + limit;
-  return (async () => {
-    for (;;) {
-      const value = await check();
-      if (value) return value;
-      if (Date.now() > end) throw new Error(`timed out: ${what}`);
-      await delay(200);
-    }
-  })();
-}
+const { keep, reuse } = parseUpdaterE2eArgs(process.argv.slice(2), "scripts/updater-e2e-windows.mjs");
+const run = createRunner(desktop);
 /** One PowerShell answer, trimmed. Used for the process table and the version resources it reads. */
 function powershell(script) {
   return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
@@ -324,54 +287,6 @@ async function prepareArtifacts() {
   }
   ensureWrongSignature();
 }
-function startUpdateServer() {
-  // A fixed port: app A has the endpoint compiled in, so a reused build must find the server on the same one.
-  stage("(b) start the update server on a fixed loopback port");
-  const state = { manifest: null, archive: null };
-  const counts = { latest: 0 };
-  const server = createServer((request, response) => {
-    if (request.method !== "GET") return response.writeHead(405).end();
-    let pathname;
-    try {
-      pathname = decodeURIComponent(new URL(request.url, "http://127.0.0.1").pathname);
-    } catch {
-      return response.writeHead(400).end();
-    }
-    if (pathname === "/latest.json") {
-      if (!state.manifest) return response.writeHead(503).end("the manifest is not set yet");
-      counts.latest += 1;
-      const body = JSON.stringify(state.manifest);
-      response.writeHead(200, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) });
-      return response.end(body);
-    }
-    if (state.archive && pathname === `/${appB.name}`) {
-      response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": state.archive.length });
-      return response.end(state.archive);
-    }
-    response.writeHead(404).end("not found");
-  });
-  return new Promise((resolveServer, reject) => {
-    server.once("error", reject);
-    server.listen(Number(process.env.ORBYN_UPDATER_E2E_PORT) || 47155, "127.0.0.1", () => {
-      server.off("error", reject);
-      const port = server.address().port;
-      console.log(`Update server listening on http://127.0.0.1:${port}/latest.json (loopback only).`);
-      resolveServer({
-        server, port, counts,
-        setManifest(manifest) {
-          state.manifest = manifest;
-        },
-        setArchive(bytes) {
-          state.archive = bytes;
-        },
-        async close() {
-          server.closeAllConnections?.();
-          await new Promise((done) => server.close(done));
-        },
-      });
-    });
-  });
-}
 function manifestFor(version, signature) {
   return latestManifest({
     version,
@@ -381,78 +296,6 @@ function manifestFor(version, signature) {
     url: `http://127.0.0.1:${updateServer.port}/${encodeURIComponent(appB.name)}`,
     target,
   });
-}
-/** The file the app's service publishes its URL, token and pid in, inside this case's data folder. */
-function serviceHandle(environment) {
-  return join(environment.ORBYN_DATA_DIR, "service.json");
-}
-function readService(sandbox, environment) {
-  const handle = serviceHandle(environment);
-  if (!existsSync(handle)) return null;
-  try {
-    const service = JSON.parse(readFileSync(handle, "utf8"));
-    return service?.url && service?.token ? service : null;
-  } catch {
-    return null;
-  }
-}
-async function api(service, method, path, body) {
-  const response = await fetch(new URL(path, service.url), {
-    method,
-    headers: { Authorization: `Bearer ${service.token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(60_000),
-  });
-  const text = await response.text();
-  let parsed = text;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    // Kept as text for the failure message.
-  }
-  return { status: response.status, body: parsed };
-}
-async function request(run, method, path, body) {
-  const service = readService(run.sandbox, run.environment);
-  if (!service) throw new Error("the app has no service.json yet.");
-  return api(service, method, path, body);
-}
-async function getStatus(run) {
-  const response = await request(run, "GET", "/api/updates?refresh=1");
-  if (response.status !== 200) throw new Error(`GET /api/updates: ${response.status} ${JSON.stringify(response.body)}`);
-  return response.body;
-}
-async function tryStatus(run) {
-  try {
-    return await getStatus(run);
-  } catch {
-    return null;
-  }
-}
-async function tryInfo(run) {
-  try {
-    const response = await request(run, "GET", "/api/info");
-    return response.status === 200 ? response.body : null;
-  } catch {
-    return null;
-  }
-}
-function launch(run) {
-  const child = spawn(run.exe, [], { env: run.environment, stdio: ["ignore", "ignore", "pipe"] });
-  child.running = true;
-  child.exited = new Promise((done) => {
-    child.once("exit", (code, signal) => done({ code, signal }));
-    child.once("error", (error) => done({ error }));
-  });
-  child.exited.then(() => {
-    child.running = false;
-  });
-  let tail = "";
-  child.stderr.on("data", (chunk) => {
-    tail = (tail + chunk).slice(-4000);
-  });
-  child.tail = () => tail;
-  return child;
 }
 function sandboxEnvironment(sandbox) {
   const { environment, directories } = smokeAppEnvironment(process.env, sandbox, process.platform, {});
@@ -508,39 +351,6 @@ async function stopApp(run) {
   for (const pid of appPids(run.exe)) taskkill(pid, true);
   await killUnder(run.sandbox);
 }
-function tracker() {
-  const phases = [];
-  const failed = [];
-  let last = null;
-  let stopped = false;
-  let loop = Promise.resolve();
-  function observe(app) {
-    if (!app || typeof app.phase !== "string") return;
-    if (app.phase !== last) {
-      phases.push(app.phase);
-      last = app.phase;
-    }
-    if (typeof app.failed_phase === "string" && !failed.includes(app.failed_phase)) failed.push(app.failed_phase);
-  }
-  function start(run) {
-    loop = (async () => {
-      while (!stopped) {
-        const status = await tryStatus(run);
-        if (status) observe(status.app);
-        await delay(150);
-      }
-    })();
-  }
-  async function stop() {
-    stopped = true;
-    await Promise.race([loop, delay(2000)]);
-  }
-  function format() {
-    const phaseText = phases.join(" -> ") || "none observed";
-    return failed.length ? `${phaseText} (failed: ${failed.join(", ")})` : phaseText;
-  }
-  return { observe, start, stop, format };
-}
 /**
  * The handle of the service this case's child started, or null while there is none yet.
  *
@@ -551,7 +361,7 @@ function tracker() {
  * relaunch instead of answering from an instance an earlier case left running.
  */
 function serviceOfChild(run) {
-  const service = readService(run.sandbox, run.environment);
+  const service = readService(run.environment);
   const pid = Number(service?.pid);
   if (!Number.isInteger(pid)) return null;
   const table = processTable();
@@ -561,7 +371,7 @@ function serviceOfChild(run) {
 }
 async function waitForService(run) {
   try {
-    return await until(startLimitMs, "the app never started its service", () => {
+    return await until(START_LIMIT_MS, "the app never started its service", () => {
       if (!run.child.running) throw new Error(`the app exited during startup.\n${run.child.tail()}`);
       return serviceOfChild(run);
     });
@@ -569,71 +379,12 @@ async function waitForService(run) {
     // A rejection that timed out is reported with the handle that was there, so a stale one names
     // itself instead of only the elapsed limit.
     if (!error.message.startsWith("timed out:")) throw error;
-    const seen = readService(run.sandbox, run.environment);
+    const seen = readService(run.environment);
     const what = seen
       ? `service.json names pid ${seen.pid ?? "nothing"}, while the launched app is pid ${run.child.pid}`
       : `no service.json in ${serviceHandle(run.environment)}`;
     throw new Error(`${error.message}: ${what}.`);
   }
-}
-async function waitForStatus(run, what, accepts) {
-  let lastError = null;
-  try {
-    return await until(updateLimitMs, what, async () => {
-      let status;
-      try {
-        status = await getStatus(run);
-        lastError = null;
-      } catch (error) {
-        lastError = error;
-        return null;
-      }
-      run.tracker?.observe(status.app);
-      return accepts(status) ? status : null;
-    });
-  } catch (error) {
-    if (lastError && error.message.startsWith("timed out:")) throw lastError;
-    throw error;
-  }
-}
-async function checkUntilAvailable(run, version) {
-  const response = await request(run, "POST", "/api/updates/check");
-  if (response.status !== 200) throw new Error(`POST /api/updates/check: ${response.status} ${JSON.stringify(response.body)}`);
-  return waitForStatus(run, `the check to offer ${version}`, (status) => {
-    if (status.app.unconfigured) throw new Error("the build has no update channel.");
-    if (status.app.phase === "available" && status.app.latest === version && status.app.release_id) return status;
-    return null;
-  });
-}
-async function download(run, app) {
-  const response = await request(run, "POST", "/api/updates/app/download", { release_id: app.release_id, operation: app.operation });
-  if (response.status !== 202) throw new Error(`POST /api/updates/app/download: ${response.status} ${JSON.stringify(response.body)}`);
-}
-async function downloadUntilSettled(run, app) {
-  await download(run, app);
-  return waitForStatus(run, "the download to finish", (status) => {
-    if (status.app.phase === "ready" || status.app.failed_phase || status.app.update_error) return status;
-    return null;
-  });
-}
-async function checkNoUpdate(run) {
-  // The endpoint announces the version that is already installed; an earlier case may have left a newer one served.
-  updateServer.setManifest(manifestFor("0.1.0", readFileSync(appB.signature, "utf8")));
-  const before = updateServer.counts.latest;
-  const response = await request(run, "POST", "/api/updates/check");
-  if (response.status !== 200) throw new Error(`POST /api/updates/check: ${response.status} ${JSON.stringify(response.body)}`);
-  await until(30_000, "the check to reach the loopback server", () => updateServer.counts.latest > before);
-  await delay(750);
-  const status = await getStatus(run);
-  run.tracker?.observe(status.app);
-  // A failed check also leaves nothing to offer, so a clean outcome must be proved, not assumed.
-  expect(!status.error, `the no-update check failed: ${status.error}.`);
-  expect(status.checked_at, "the no-update check never recorded a successful check.");
-  expect(!status.app.update_error && !status.app.failed_phase, `the no-update check reports an app error: ${status.app.update_error ?? status.app.failed_phase}.`);
-  expect(status.app.phase === "idle", `the no-update check left phase ${status.app.phase}.`);
-  expect(status.app.latest === null, `the no-update check still reports latest ${status.app.latest}.`);
-  expect(status.app.release_id == null, `the no-update check still reports release_id ${status.app.release_id}.`);
-  return "phase idle, no latest release";
 }
 async function caseHappy(run) {
   updateServer.setManifest(manifestFor("0.1.1", readFileSync(appB.signature, "utf8")));
@@ -643,7 +394,7 @@ async function caseHappy(run) {
   const oldPid = run.child.pid;
   // The running instance's service pid, read before the handover: the restarted app writes its own, and
   // that difference is what says the app came back rather than an older service still answering.
-  const beforeApply = readService(run.sandbox, run.environment);
+  const beforeApply = readService(run.environment);
   const response = await request(run, "POST", "/api/updates/app/apply", {
     release_id: settled.app.release_id,
     operation: settled.app.operation,
@@ -669,8 +420,8 @@ async function caseHappy(run) {
   // tellingly move to `idle`, which only a fresh instance reports).
   let relaunched = null;
   try {
-    relaunched = await until(updateLimitMs, "a relaunched app whose service answers", async () => {
-      const service = readService(run.sandbox, run.environment);
+    relaunched = await until(UPDATE_LIMIT_MS, "a relaunched app whose service answers", async () => {
+      const service = readService(run.environment);
       if (!service || service.pid === beforeApply?.pid) return null;
       run.service = service;
       return tryInfo(run);
@@ -698,31 +449,10 @@ function relaunchReport(run, oldPid) {
   const listing = processes.length
     ? processes.map(({ pid, command }) => `${pid}: ${command.slice(0, 160)}`).join("; ")
     : "none";
-  const service = readService(run.sandbox, run.environment);
+  const service = readService(run.environment);
   return `installed program reports ${onDisk ?? "nothing"} (wanted 0.1.1), old pid ${oldPid}, `
     + `phases ${run.tracker?.format() ?? "none"}, `
     + `processes running from ${run.directory}: ${listing}, sandbox service.json: ${service ? `present at ${service.url}` : "absent"}.`;
-}
-async function refusedCase(run, version, signature, name, isExpectedReason, reasonName) {
-  updateServer.setManifest(manifestFor(version, signature));
-  const found = await checkUntilAvailable(run, version);
-  const settled = await downloadUntilSettled(run, found.app);
-  expect(settled.app.phase !== "ready", `the ${name} update reached ready.`);
-  expect(settled.app.failed_phase === "downloading", `the ${name} update failed in phase ${settled.app.failed_phase ?? "none"}.`);
-  expect(settled.app.update_error, `the ${name} update reported no error.`);
-  // Any failure would also stop before ready; only the expected rejection proves the check that case exists for.
-  expect(isExpectedReason(settled.app.update_error), `the ${name} update failed for another reason than ${reasonName}: ${settled.app.update_error}`);
-  await delay(500);
-  expect(namesVersion(fileVersion(run.exe), "0.1.0"), `the ${name} update changed the installed version to ${fileVersion(run.exe) ?? "nothing"}.`);
-  const info = await until(30_000, "/api/info after the refused update", () => tryInfo(run));
-  expect(serviceVersion(info) === "0.1.0", `the service reports ${serviceVersion(info)}, not 0.1.0.`);
-  return `refused before ready with "${settled.app.update_error}"; installed 0.1.0`;
-}
-function caseWrongKey(run) {
-  return refusedCase(run, "0.1.1", readFileSync(bWrongSignature, "utf8"), "wrong-key", isSignatureRejection, "a signature or key mismatch");
-}
-function caseVersionBinding(run) {
-  return refusedCase(run, "0.1.2", readFileSync(appB.signature, "utf8"), "mismatched version binding", (message) => isVersionBindingRejection(message, "0.1.1", "0.1.2"), "the signed 0.1.1 against the announced 0.1.2");
 }
 /** The version resource of a Windows executable, or undefined while it is being replaced. */
 function fileVersion(exe) {
@@ -772,7 +502,11 @@ async function forgetInstallation() {
       // Not there either.
     }
   }
-  await until(10_000, "the uninstall entry to disappear", () => (uninstallEntry() ? null : true)).catch(() => {});
+  try {
+    await until(10_000, "the uninstall entry to disappear", () => (uninstallEntry() ? null : true));
+  } catch (error) {
+    console.warn(`Waiting for uninstall entry removal: ${error.message}`);
+  }
 }
 /** The sidecar executables the bundle ships beside the app, so they are never mistaken for it. */
 function sidecarNames() {
@@ -910,16 +644,25 @@ try {
   } else if (existsSync(mainKey) || existsSync(wrongKey)) {
     console.log("Reusing the throwaway key files already in the work directory.");
   }
-  updateServer = await startUpdateServer();
+  updateServer = await startUpdateServer({ contentType: "application/octet-stream" });
   await prepareArtifacts();
   stage("(d) serve latest.json and app B from the loopback server");
-  updateServer.setArchive(readFileSync(appB.path));
+  updateServer.setArchive(readFileSync(appB.path), appB.name);
   updateServer.setManifest(manifestFor("0.1.0", readFileSync(appB.signature, "utf8")));
   console.log(`Serving latest.json for ${target}; updater artifact ${appB.name}.`);
+  const { caseWrongKey, caseVersionBinding } = createRefusedCases({
+    updateServer,
+    manifestFor,
+    getSignature: () => readFileSync(appB.signature, "utf8"),
+    getWrongSignature: () => readFileSync(bWrongSignature, "utf8"),
+    assertStillInstalled: (run, name) => {
+      expect(namesVersion(fileVersion(run.exe), "0.1.0"), `the ${name} update changed the installed version to ${fileVersion(run.exe) ?? "nothing"}.`);
+    },
+  });
   await runCase(1, "happy path", caseHappy);
   await runCase(2, "wrong key", caseWrongKey);
   await runCase(3, "version binding", caseVersionBinding);
-  await runCase(4, "no update", checkNoUpdate);
+  await runCase(4, "no update", (run) => checkNoUpdate(run, { updateServer, manifest: manifestFor("0.1.0", readFileSync(appB.signature, "utf8")) }));
 } catch (error) {
   failures += 1;
   console.error(`\nFAIL: ${error.message}`);

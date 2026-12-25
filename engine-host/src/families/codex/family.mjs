@@ -1,4 +1,4 @@
-import { resolveWindowsLaunch as codexLaunch } from "../shared.mjs";
+import { createTtlCache, digestValue, resolveWindowsLaunch as codexLaunch } from "../shared.mjs";
 import {
   APP_SERVER_ARGS, ASK_POLICY, CLIENT_NAME, HOLD_LIMIT_MS, READ_ONLY, REQUEST_TIMEOUT_MS,
   SDK_VERSION, START_TIMEOUT_MS, WAKE_GRACE_MS, WORKSPACE_WRITE, codexLimits, codexModels,
@@ -21,6 +21,8 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
       const live = new Set(); // every app-server this host started, including throwaways
       const turnHistory = new Map(); // engineSessionId -> turn ids this host has seen, across resumes
       const pending = new Map(); // requestId -> {session, method, params, resolve, responded}
+      const modelsCache = createTtlCache({ ttlMs: 45_000, maxEntries: 32 });
+      const limitsCache = createTtlCache({ ttlMs: 30_000, maxEntries: 16 });
 
       const {
         mapThread, rememberTurn, stopAgents, finish, cancelledFrame,
@@ -40,7 +42,7 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
 
       const confinementKey = (request, options) => {
         const confinement = request.confinement;
-        return JSON.stringify({
+        return digestValue({
           prefix: confinement?.argvPrefix ?? null,
           env: confinement?.env ?? null,
           cwd: confinement?.cwd ?? null,
@@ -101,7 +103,7 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
           onExit: (exit) => handleProcessExit(proc, exit),
           onProtocolError: (message) => ctx.log({ type: "protocolError", message }),
         });
-        proc = { key, child, client, sessions: new Set(), threadToSession: new Map(), exited: false, closing: false, throwaway: !reuse };
+        proc = { key, child, client, sessions: new Set(), threadToSession: new Map(), ready: false, busy: 0, exited: false, closing: false, throwaway: !reuse };
         live.add(proc);
         if (reuse) processes.set(key, proc);
         try {
@@ -111,6 +113,7 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
             startTimeoutMs,
           );
           client.notify("initialized");
+          proc.ready = true;
           return proc;
         } catch (cause) {
           proc.closing = true;
@@ -136,6 +139,22 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
         } finally {
           await closeProcess(proc);
         }
+      };
+
+      const withProcess = async (request, options, run) => {
+        const existing = processes.get(confinementKey(request, options));
+        if (existing && existing.ready && existing.sessions.size > 0 && !existing.exited && !existing.closing && !existing.client.closed) {
+          existing.busy += 1;
+          try {
+            return await run(existing);
+          } catch (cause) {
+            if (!existing.exited && !existing.closing && !existing.client.closed) throw cause;
+          } finally {
+            existing.busy -= 1;
+            if (existing.sessions.size === 0 && existing.busy === 0) await closeProcess(existing);
+          }
+        }
+        return await withThrowaway(request, options, run);
       };
 
       return {
@@ -170,6 +189,7 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
               };
               const proc = await startProcess(request, options);
               const client = proc.client;
+              proc.busy += 1;
               try {
                 let result;
                 if (operation === "create") {
@@ -192,8 +212,10 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
                 return { engineSessionId: threadId };
               } catch (cause) {
                 session.closing = true;
-                if (proc.sessions.size === 0) await closeProcess(proc);
                 throw mapCodexError(cause);
+              } finally {
+                proc.busy -= 1;
+                if (proc.sessions.size === 0 && proc.busy === 0) await closeProcess(proc);
               }
             }
             case "send": {
@@ -296,7 +318,10 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
               return null;
             }
             case "models": {
-              return await withThrowaway(request, { codexPath: request.codexPath, env: request.env }, async (proc) => {
+              const opts = { codexPath: request.codexPath, env: request.env };
+              const slot = modelsCache.begin(digestValue({ key: confinementKey(request, opts), cwd: request.cwd ?? null }), { bypass: request.refresh === true });
+              if (slot.hit) return await slot.promise;
+              return await slot.track(withThrowaway(request, opts, async (proc) => {
                 let account;
                 try {
                   const accountResult = await proc.client.request("account/read", {}, requestTimeoutMs);
@@ -318,21 +343,24 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
                   cursor = page?.nextCursor ?? null;
                 } while (cursor);
                 return { ...codexModels({ data }), ...(account ? { account } : {}) };
-              });
+              }));
             }
             case "usage": {
               const session = request.sessionId === undefined ? undefined : sessionOf(request.sessionId);
               const usage = session?.lastUsage ?? null;
+              const opts = { codexPath: request.codexPath, env: request.env };
+              const slot = limitsCache.begin(digestValue(session && usableProcess(session) ? { procKey: session.process.key } : { key: confinementKey(request, opts) }), { shouldCache: (v) => !v.unavailable, bypass: request.refresh === true });
+              if (slot.hit) return { usage, limits: await slot.promise };
               let limits;
               try {
                 const read = async (proc) => proc.client.request("account/rateLimits/read", null, requestTimeoutMs);
                 const result = session && usableProcess(session)
                   ? await read(session.process)
-                  : await withThrowaway(request, { codexPath: request.codexPath, env: request.env }, (proc) => read(proc));
-                limits = codexLimits({ checkedAt: new Date().toISOString(), ...result });
+                  : await withProcess(request, opts, (proc) => read(proc));
+                limits = slot.resolve(codexLimits({ checkedAt: new Date().toISOString(), ...result }));
               } catch (cause) {
                 ctx.log({ type: "usageReadFailed", kind: mapCodexError(cause).kind });
-                limits = { checkedAt: new Date().toISOString(), windows: [], unavailable: "probeFailed", message: "Codex did not answer the usage request." };
+                limits = slot.resolve({ checkedAt: new Date().toISOString(), windows: [], unavailable: "probeFailed", message: "Codex did not answer the usage request." });
               }
               return { usage, limits };
             }
@@ -446,7 +474,7 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
               }
               if (session.process) {
                 session.process.sessions.delete(session);
-                if (session.process.sessions.size === 0) await closeProcess(session.process);
+                if (session.process.sessions.size === 0 && session.process.busy === 0) await closeProcess(session.process);
               }
               return null;
             }
@@ -462,6 +490,8 @@ export function codexFamily({ spawn = defaultSpawn, startTimeoutMs = START_TIMEO
             if (session.run) finish(session, session.run, cancelledFrame(session.run));
           }
           sessions.clear();
+          modelsCache.clear();
+          limitsCache.clear();
           for (const proc of [...live]) await closeProcess(proc);
           processes.clear();
           live.clear();

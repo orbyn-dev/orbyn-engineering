@@ -79,7 +79,7 @@
 }
 .oh-models-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .oh-models-head-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 200px; }
-.oh-discover-note { margin: 0; font-size: var(--text-caption); color: var(--color-green); line-height: 1.4; }
+.oh-discover-note { margin: 0; font-size: var(--text-caption); color: var(--color-textSoft); line-height: 1.4; }
 
 .oh-checklist-box {
   display: flex;
@@ -127,8 +127,8 @@
 .oh-default-tag {
   font-size: var(--text-caption);
   font-weight: 500;
-  color: var(--color-green);
-  background: var(--color-greenSoft);
+  color: var(--color-text);
+  background: var(--color-selected);
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   flex: none;

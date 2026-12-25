@@ -3,7 +3,6 @@ import type { BotFaceStyle } from "../../../generated/BotFaceStyle";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 
 export type ThemeChoice = "system" | "light" | "dark";
-/** How the workspace is arranged: by project, by what needs you, or as one reading column. */
 /** What a toast leads with: a thread needs you, finished or failed, or a copy was made. Others are text only. */
 export type ToastKind = "needs" | "done" | "failed" | "copied";
 /** A button on a toast, such as View. Using it closes the toast. */
@@ -66,7 +65,6 @@ export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[];
   for (const id of RIGHT_TAB_IDS) if (!merged.includes(id)) merged.push(id);
   return { order: merged, closed: shut };
 }
-export type LeftBarView = "threads" | "files";
 /** The order with `tab` in it: a dynamic tab not yet open joins the end. */
 export const withTab = (order: readonly RightTab[], tab: RightTab): RightTab[] => (order.includes(tab) ? [...order] : [...order, tab]);
 
@@ -119,8 +117,6 @@ export interface Prefs {
   sidebarWidthCustom: boolean;
   /** Sidebar groups the viewer has opened or closed. */
   groups: Record<string, boolean>;
-  /** The left bar's view: the thread list or the file explorer. Remembered for each person. */
-  leftBarView: LeftBarView;
   /** Explorer rows the viewer opened (true) or folded (false); a row not here follows its default. */
   explorerOpen: Record<string, boolean>;
   /** Projects the thread list is limited to; empty is all. */
@@ -155,8 +151,6 @@ export interface Prefs {
   recentUrls: string[];
   /** Where a link in a thread opens. */
   linkTarget: "system" | "in-app";
-  /** Floats the page when an agent opens one and the Browser panel isn't showing. */
-  autoFloatPreview: boolean;
   diffFilesCollapsed: boolean;
   diffIgnoreWhitespace: boolean;
   diffHideTests: boolean;
@@ -209,7 +203,6 @@ export interface Prefs {
   detailsHidden: string[];
   /** Moves working threads, and ones waiting on delegated work, to their own shelf. */
   workingSection: boolean;
-  /** Provider updates already dismissed, as `engine:version`. */
   /** The environment theme's `set_at` this viewer last applied; 0 is never. */
   environmentThemeAppliedAt: number;
   /** How the sidebar marks this environment's build: channel artwork, a version pill or nothing. */
@@ -283,4 +276,4 @@ export interface ThreadLayout {
 export const DRAFT_LAYOUT = "draft";
 export type PaletteStart = "root" | "add-project" | "add-draft-project" | "add-project-url" | "add-project-new" | "files" | "search";
 
-export const DEFAULT_SIDEBAR_WIDTH = 260;
+export const DEFAULT_SIDEBAR_WIDTH = 224;

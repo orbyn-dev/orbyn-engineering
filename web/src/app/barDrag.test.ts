@@ -36,7 +36,7 @@ it("does not zoom when the pointer moves between the second press and its releas
   expect(zooms()).toBe(0);
   clock += 1000; click(layer()); clock += 100; down(layer());
   up(button(".toggle"), 100, 20);
-  expect(zooms()).toBe(1);
+  expect(zooms()).toBe(0);
 });
 
 it("never zooms for two quick clicks at different spots", () => {

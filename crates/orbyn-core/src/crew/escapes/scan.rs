@@ -662,6 +662,10 @@ impl Core {
             return Ok(());
         }
         let every = self.config.crew_merge_watch_interval;
+        let stagger = escape_scan_stagger(every);
+        if !stagger.is_zero() {
+            tokio::select! { biased; _ = stop.cancelled() => return Ok(()), () = tokio::time::sleep(stagger) => {} }
+        }
         let mut timer = every.map(|every| {
             let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -700,6 +704,15 @@ impl Core {
     }
 }
 
+fn escape_scan_stagger(every: Option<Duration>) -> Duration {
+    if cfg!(test) {
+        return Duration::ZERO;
+    }
+    every.map_or(Duration::from_secs(17), |d| {
+        (d / 2).min(Duration::from_secs(17))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -735,24 +748,11 @@ mod tests {
         let dir = TempDir::new();
         let path = dir.path().join("r");
         std::fs::create_dir_all(&path).unwrap();
-        for args in [
-            vec!["-c", "init.defaultBranch=main", "init", "-q"],
-            vec![
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@example.test",
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "base",
-            ],
-        ] {
-            crate::testing::run_git(&path, &args);
-        }
+        crate::testing::run_git(&path, &["-c", "init.defaultBranch=main", "init", "-q"]);
+        crate::testing::run_git(&path, &["config", "user.name", "t"]);
+        crate::testing::run_git(&path, &["config", "user.email", "t@example.test"]);
+        crate::testing::run_git(&path, &["config", "commit.gpgsign", "false"]);
+        crate::testing::run_git(&path, &["commit", "-q", "--allow-empty", "-m", "base"]);
         (dir, path)
     }
 

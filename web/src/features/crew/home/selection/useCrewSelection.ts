@@ -35,7 +35,6 @@ export function useCrewSelection(
   roleIdsKey: string,
   load: (id: string) => Promise<BotSelectionView>,
 ): CrewSelectionState {
-  const loadKey = `${scope}\u0000${roleIdsKey}`;
   const [views, setViews] = useState<Record<string, BotSelectionView>>({});
   const [efforts, setEfforts] = useState<Record<string, string | null>>({});
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -84,7 +83,7 @@ export function useCrewSelection(
     return () => {
       cancelled = true;
     };
-  }, [scope, roleIdsKey, loadKey]);
+  }, [scope, roleIdsKey]);
 
   const clearView = useCallback((id: string) => {
     invalidatedRef.current.add(id);

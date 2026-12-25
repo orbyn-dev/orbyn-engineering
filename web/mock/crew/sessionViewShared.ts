@@ -1,6 +1,7 @@
 // Shared helpers, constants and fixture builders for the QA mock session view (W5/W10 contract).
 import type { WireThreadEvent } from "../../src/api/types.ts";
 import type { SessionContext } from "../../src/generated/SessionContext.ts";
+import type { SessionDeliverable } from "../../src/generated/SessionDeliverable.ts";
 import type { ThreadSessionView } from "../../src/generated/ThreadSessionView.ts";
 import type { DelegatedBotSummary } from "../../src/generated/DelegatedBotSummary.ts";
 import type { Project } from "../../src/generated/Project.ts";
@@ -32,6 +33,13 @@ export const DIGEST_F = "f".repeat(64);
 export const TAIL_BYTES = 64 * 1024;
 export const MINUTE = 60_000;
 export const big = (value: number): bigint => value as unknown as bigint;
+export const deliverableRow = (
+  input: Omit<SessionDeliverable, "size" | "selected_at"> & { size: number; selected_at: string },
+): SessionDeliverable => ({
+  ...input,
+  size: big(input.size),
+  ...(input.current_size !== undefined && input.current_size !== null ? { current_size: big(Number(input.current_size)) } : {}),
+});
 export const iso = (now: string, minutesAgo: number): string => new Date(Date.parse(now) - minutesAgo * MINUTE).toISOString();
 export const engineName = (engine: string): string => {
   switch (engine) {
@@ -227,20 +235,20 @@ const PLAN_E_ATTEMPTS = [
   { attempt_id: "attempt-4", at: new Date(2026, 11, 16, 10, 31, 0).toISOString(), engine: "claude", context_sent: true, after_compaction: false, instructions_state: "partial", instructions_complete: false, omitted: ["docs/CLAUDE.md"], required_restored: [], source_count: 4, brief_digest: PLAN_E_BRIEF_DIGEST, inventory_digest: PLAN_E_INVENTORY_DIGEST, added_count: 0, changed_count: 0, removed_count: 1 },
   { attempt_id: "trace-replay-1", at: PLAN_E_AT, engine: "claude", context_sent: true, after_compaction: true, instructions_state: "complete", instructions_complete: true, omitted: [], required_restored: ["worker_plan"], source_count: 4, brief_digest: PLAN_E_BRIEF_DIGEST, inventory_digest: PLAN_E_INVENTORY_DIGEST, added_count: 1, changed_count: 2, removed_count: 0 },
 ];
-export const PLAN_E_CONTEXT = {
+export const PLAN_E_CONTEXT: SessionContext = {
   at: PLAN_E_AT, schema: 1, attempt_id: "trace-replay-1", engine: "claude", context_sent: true, after_compaction: true,
   instructions_state: "complete", instructions_complete: true, omitted: [], required_restored: ["worker_plan"],
   sources: [
-    { kind: "restored_plan", name: "worker_plan", origin: "orbyn", version: PLAN_E_INVENTORY_DIGEST, count: 8, evidence: "included_by_orbyn", included: true },
+    { kind: "restored_plan", name: "worker_plan", origin: "orbyn", version: PLAN_E_INVENTORY_DIGEST, count: big(8), evidence: "included_by_orbyn", included: true },
     { kind: "brief", name: "attempt_brief", origin: "crew", evidence: "included_by_orbyn", included: true },
     { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", included: true },
-    { kind: "skills", name: "selected_skills", origin: "orbyn", version: PLAN_E_INVENTORY_DIGEST, count: 4, evidence: "included_by_orbyn", included: true, inventory_complete: true },
+    { kind: "skills", name: "selected_skills", origin: "orbyn", version: PLAN_E_INVENTORY_DIGEST, count: big(4), evidence: "included_by_orbyn", included: true },
   ],
   attempts: PLAN_E_ATTEMPTS,
   history_complete: false,
   attempts_omitted: 2,
-} as unknown as SessionContext;
-export const PLAN_E_EMPTY_CONTEXT = {
+};
+export const PLAN_E_EMPTY_CONTEXT: SessionContext = {
   at: new Date(2026, 11, 16, 10, 12, 0).toISOString(), schema: 1, attempt_id: "approval-attempt", engine: "claude", context_sent: true, after_compaction: false,
   instructions_state: "complete", instructions_complete: true, omitted: [], required_restored: [],
   sources: [
@@ -248,7 +256,7 @@ export const PLAN_E_EMPTY_CONTEXT = {
     { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", included: true },
   ],
   attempts: [], history_complete: true, attempts_omitted: 0,
-} as unknown as SessionContext;
+};
 
 /** K3-a receipts + a latest context injection with selected skills + provider compaction rows (crew-plan-e only). */
 export function appendPlanEEvents(events: readonly WireThreadEvent[], threadId: string): WireThreadEvent[] {
@@ -306,7 +314,7 @@ export const RESTORE_NOTE = "Selected recorded context is restored once into the
 export const RESTORE_EPISODE = "compaction:42";
 export const RESTORE_SELECTION_IDS = ["message:m-restore-assistant-1", "decision:decision:d-restore-1", "approval:approval:appr-restore-1", "verification:evidence:ev-restore-1"] as const;
 const RESTORE_AT = (hour: number, minute: number): string => new Date(2026, 11, 16, hour, minute, 0).toISOString();
-const restoreDigest = (prefix: string): string => (prefix + prefix).slice(0, 64);
+const restoreDigest = (prefix: string): string => prefix.repeat(Math.ceil(64 / prefix.length)).slice(0, 64);
 
 export const RESTORE_CANDIDATES = [
   { id: "message:m-restore-user", kind: "user_text", source: "thread_message", ref: "message:m-restore-user", label: "Invoice export review", preview: "Check the export totals against the recorded dates and flag any row that lacks a receipt.", bytes: 512, source_digest: restoreDigest("a1"), at: RESTORE_AT(10, 2), role: "user", selectable: true, reason: null },
@@ -384,12 +392,14 @@ const restoredItemSource = (item: { kind: string; label: string | null; source_d
 const RESTORE_APPLIED_ITEMS = restoreItemsFor(RESTORE_SELECTION_IDS);
 
 /** Applied worker context: F5 plan restored once + selected recorded context rows (metadata only). */
-export const RESTORE_APPLIED_CONTEXT = (() => {
-  const base = structuredClone(PLAN_E_CONTEXT) as unknown as Record<string, unknown> & { sources?: unknown[]; required_restored?: string[] };
-  base.required_restored = ["worker_plan", "recorded_context"];
-  base.sources = [...(base.sources ?? []), ...RESTORE_APPLIED_ITEMS.map(restoredItemSource)];
-  return base as unknown as SessionContext;
-})();
+export const RESTORE_APPLIED_CONTEXT: SessionContext = {
+  ...PLAN_E_CONTEXT,
+  required_restored: ["worker_plan", "recorded_context"],
+  sources: [
+    ...(PLAN_E_CONTEXT.sources ?? []),
+    ...RESTORE_APPLIED_ITEMS.map((item) => ({ ...restoredItemSource(item), bytes: big(item.bytes) })),
+  ],
+};
 
 export function appendRestoreEvents(events: readonly WireThreadEvent[], threadId: string, scenario: string): WireThreadEvent[] {
   const kind = restoreScenarioKind(scenario);
@@ -445,7 +455,7 @@ export function g11ViewOf(scenario: string, view: ThreadSessionView, now: string
   if (!scenario.startsWith("crew-g11") || view.thread_id !== "t-done") return view;
   const kind = scenario.slice("crew-g11".length);
   const base = structuredClone(view);
-  const countsOf = (v: ThreadSessionView, queued: number, jobsOverride?: number) => ({
+  const countsOf = (v: ThreadSessionView, queued: number) => ({
     // W5 buckets are disjoint: open_tasks excludes blocked/ready/awaiting; total incomplete is their sum.
     running_workers: v.workers.filter((worker) => worker.group === "running").length,
     waiting_workers: v.workers.filter((worker) => worker.group === "waiting" || worker.group === "attention").length,
@@ -453,7 +463,7 @@ export function g11ViewOf(scenario: string, view: ThreadSessionView, now: string
     awaiting_verification: v.shared_tasks.filter((task) => task.state === "completed" && task.verification !== "verified" && task.verification !== "not_required").length,
     blocked_tasks: v.shared_tasks.filter((task) => task.state === "blocked").length,
     ready_tasks: v.shared_tasks.filter((task) => task.state === "pending").length,
-    running_jobs: jobsOverride ?? v.background_jobs.filter((job) => job.state === "running").length,
+    running_jobs: v.background_jobs.filter((job) => job.state === "running").length,
     queued_direct_messages: queued,
   });
   if (kind === "-none") {

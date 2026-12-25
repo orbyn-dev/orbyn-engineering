@@ -1,6 +1,8 @@
 import { ArrowLeft, BookOpen, Brain, FileSearch, Library, Plug, RefreshCw, Settings, ShieldCheck } from "lucide-react";
+import "../../styles/toolcalls.css";
+import "../../styles/tools.css";
 import { useState } from "react";
-import { api } from "./api";
+import { api } from "../../api/client";
 import { topics } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
 import { useWaited } from "../../lib/motion";
@@ -11,7 +13,7 @@ import { Empty } from "../../product/ui/states";
 import { LibraryPanel, useLibraryOffered, type TypeIntoTerminal } from "../library";
 import { CodeRunsList } from "../codemode";
 import { ToolsList } from "./ToolsList";
-import { NOT_REPORTED_CODE } from "./notReported";
+import { NOT_REPORTED_CODE } from "./toolsModel";
 import { GROUP_SHORT, groupOf, summarize } from "./toolsModel";
 import type { EngineTools } from "../../api/types";
 
@@ -174,7 +176,6 @@ function ThreadTools({ threadId, engine }: { threadId: string; engine: string })
         <div className="tg-empty">
           <Plug size={22} aria-hidden className="tg-empty-icon" />
           <h4>Not reported by {engineName}</h4>
-          <span>{engineName} doesn’t list its tools to Orbyn, so there is nothing to show here. Orbyn’s own skills are still available.</span>
           <OrbynSkills projectId={project?.id} />
         </div>
         <ProjectToolsSection project={project} />
@@ -207,9 +208,7 @@ function ThreadTools({ threadId, engine }: { threadId: string; engine: string })
     const skills = groupOf(data, "skills");
     return (
       <div className="tg-tools">
-        <Empty title="No tools reported for this run">
-          <p className="t3">{engineName} reports its tools when a run starts. They appear here after the next message.</p>
-        </Empty>
+        <Empty title="No tools reported yet" />
         {skills ? <ToolsList projectId={project?.id} tools={{ ...data, groups: [skills], not_reported: [] }} engineName={engineName} mode="thread" /> : null}
         <ProjectToolsSection project={project} />
       </div>
@@ -222,9 +221,6 @@ function ThreadTools({ threadId, engine }: { threadId: string; engine: string })
       <ToolsList projectId={project?.id} tools={data} engineName={engineName} mode="thread" />
       <CodeRunsList threadId={threadId} />
       <ProjectToolsSection project={project} />
-      <button type="button" className="tg-footlink" onClick={() => navigate({ name: "plugins", plugin: "mcp" })}>
-        Tools and connectors settings
-      </button>
     </div>
   );
 }

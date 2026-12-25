@@ -84,6 +84,20 @@ pub struct LiveTalkerInterruptResponse {
     pub ok: bool,
 }
 
+/// JSON response returned by `POST /api/voice/live/tts-pause`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerTtsPauseResponse {
+    pub ok: bool,
+    pub paused: bool,
+}
+
+/// JSON response returned by `POST /api/voice/live/tts-resume`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LiveTalkerTtsResumeResponse {
+    pub ok: bool,
+    pub resumed: bool,
+}
+
 /// Request payload for `POST /api/voice/live/transcript`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LiveTalkerTranscriptRequest {

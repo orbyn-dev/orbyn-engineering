@@ -8,6 +8,7 @@
 //! identity response the service has always sent.
 
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use axum::http::{HeaderMap, header};
 
@@ -33,10 +34,26 @@ const ENCODINGS: [Encoding; 2] = [
     },
 ];
 
-/// The bytes to serve and the coding they are already in.
-pub struct Served {
-    pub bytes: Vec<u8>,
+/// Located representation metadata; bytes are read only when serving a `200 GET`.
+pub struct Negotiated {
+    pub path: PathBuf,
     pub encoding: &'static str,
+    pub mtime_ns: Option<u128>,
+    pub len: u64,
+}
+
+fn mtime_ns(meta: &std::fs::Metadata) -> Option<u128> {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+}
+
+pub async fn file_meta(path: &Path) -> Option<(u128, u64)> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    meta.is_file()
+        .then(|| mtime_ns(&meta).map(|ns| (ns, meta.len())))
+        .flatten()
 }
 
 /// Types whose encoding is worth a sibling. Everything else is already compressed
@@ -72,13 +89,13 @@ pub fn is_sibling(path: &Path) -> bool {
         })
 }
 
-/// Picks the sibling a client accepts best, if any beats the identity response.
-pub async fn negotiate(target: &Path, headers: &HeaderMap) -> Option<Served> {
+/// Picks the sibling a client accepts best via metadata only, without reading file bytes.
+pub async fn negotiate(target: &Path, headers: &HeaderMap) -> Option<Negotiated> {
     if !compressible(target) {
         return None;
     }
     let identity = identity_quality(headers);
-    let mut best: Option<(u16, &'static Encoding, PathBuf)> = None;
+    let mut best: Option<(u16, &'static Encoding, PathBuf, Option<u128>, u64)> = None;
     for encoding in &ENCODINGS {
         // An encoding the client did not ask for is not acceptable, and one it ranks
         // below identity is not an improvement.
@@ -87,21 +104,25 @@ pub async fn negotiate(target: &Path, headers: &HeaderMap) -> Option<Served> {
             continue;
         }
         let sibling = sibling(target, encoding.suffix);
-        if !sibling.is_file() {
+        let Ok(meta) = tokio::fs::metadata(&sibling).await else {
+            continue;
+        };
+        if !meta.is_file() {
             continue;
         }
         if best
             .as_ref()
-            .is_none_or(|(current, _, _)| quality > *current)
+            .is_none_or(|(current, _, _, _, _)| quality > *current)
         {
-            best = Some((quality, encoding, sibling));
+            best = Some((quality, encoding, sibling, mtime_ns(&meta), meta.len()));
         }
     }
-    let (_, encoding, sibling) = best?;
-    let bytes = tokio::fs::read(&sibling).await.ok()?;
-    Some(Served {
-        bytes,
+    let (_, encoding, path, mtime_ns, len) = best?;
+    Some(Negotiated {
+        path,
         encoding: encoding.name,
+        mtime_ns,
+        len,
     })
 }
 

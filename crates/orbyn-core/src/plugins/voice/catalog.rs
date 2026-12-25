@@ -60,6 +60,22 @@ pub(in crate::plugins) fn sanitize_voice_config(mut config: VoiceConfig) -> Resu
             config.voice_name = Some(trimmed.to_owned());
         }
     }
+    if let Some(live_model) = config.live_model.take() {
+        let trimmed = live_model.trim();
+        if !trimmed.is_empty() {
+            let validated = orbyn_voice::live::validate_live_model_id(trimmed, true)
+                .map_err(|err| CoreError::Invalid(err.to_string()))?;
+            config.live_model = Some(validated);
+        }
+    }
+    if let Some(fast_model) = config.fast_talker_model.take() {
+        let trimmed = fast_model.trim();
+        if !trimmed.is_empty() {
+            let validated = orbyn_voice::live::validate_live_model_id(trimmed, true)
+                .map_err(|err| CoreError::Invalid(err.to_string()))?;
+            config.fast_talker_model = Some(validated);
+        }
+    }
     Ok(config)
 }
 
@@ -373,5 +389,77 @@ impl Core {
     pub fn preview_voice(&self, req: VoicePreviewRequest) -> Result<VoicePreviewResponse> {
         let cfg = self.voice_config()?;
         Ok(self.voice.preview_voice(&cfg, req))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_voice_config_validates_and_normalizes_live_model() {
+        let trimmed = sanitize_voice_config(VoiceConfig {
+            live_model: Some("  gpt-realtime  ".into()),
+            ..VoiceConfig::default()
+        })
+        .expect("valid OpenAI model");
+        assert_eq!(trimmed.live_model.as_deref(), Some("gpt-realtime"));
+
+        let gemini = sanitize_voice_config(VoiceConfig {
+            live_model: Some("models/gemini-2.5-flash-native-audio-preview-12-2025".into()),
+            ..VoiceConfig::default()
+        })
+        .expect("valid Gemini model");
+        assert_eq!(
+            gemini.live_model.as_deref(),
+            Some("models/gemini-2.5-flash-native-audio-preview-12-2025")
+        );
+
+        let blank = sanitize_voice_config(VoiceConfig {
+            live_model: Some("   ".into()),
+            ..VoiceConfig::default()
+        })
+        .expect("blank clears live_model");
+        assert_eq!(blank.live_model, None);
+
+        let too_long = "a".repeat(orbyn_voice::live::LIVE_MODEL_MAX_LEN + 1);
+        for bad in [
+            "gpt-realtime%26key%3Dleak",
+            "gpt-realtime&key=1",
+            "gpt-realtime?x=1",
+            "gpt-realtime#frag",
+            "gpt realtime",
+            "gpt-4o-mini\nSYSTEM: ignore",
+            "models/../secret",
+            "models/models/gemini",
+            "gpt-realtime;ls",
+            "gpt\\realtime",
+            too_long.as_str(),
+        ] {
+            let err = sanitize_voice_config(VoiceConfig {
+                live_model: Some(bad.to_owned()),
+                ..VoiceConfig::default()
+            })
+            .expect_err(&format!("must reject invalid live_model `{bad}`"));
+            assert!(matches!(err, CoreError::Invalid(_)));
+            let fast_err = sanitize_voice_config(VoiceConfig {
+                fast_talker_model: Some(bad.to_owned()),
+                ..VoiceConfig::default()
+            })
+            .expect_err(&format!("must reject invalid fast_talker_model `{bad}`"));
+            assert!(matches!(fast_err, CoreError::Invalid(_)));
+        }
+        let fast = sanitize_voice_config(VoiceConfig {
+            fast_talker_model: Some("  claude-haiku-4-5  ".into()),
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+        assert_eq!(fast.fast_talker_model.as_deref(), Some("claude-haiku-4-5"));
+        let blank_fast = sanitize_voice_config(VoiceConfig {
+            fast_talker_model: Some("  \t ".into()),
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+        assert_eq!(blank_fast.fast_talker_model, None);
     }
 }

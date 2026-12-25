@@ -1,11 +1,21 @@
 import { useEffect, useState } from "react";
+import "../../../../styles/thread-ask.css";
+import "../../../../styles/thread-panels.css";
+import "../../../../styles/panels/panel-surface.css";
+import "../../../../styles/model-picker.css";
+import "../../../../styles/diff.css";
+import "../../../../styles/toolcalls.css";
+import "../../../../styles/detailsCard.css";
+import "../../../../styles/panelTabs.css";
+import "../../../../styles/panelStrip.css";
+import "../../../../styles/review.css";
+import "../../../../styles/pages.css";
 import { canonicalCrewRoute, navigate, routeHref, useRoute, type CrewTab } from "../../../../product/state/route";
 import { LinkButton } from "../../../../ui/controls";
-import { useBoardFocus } from "../../board/focus";
 import { CrewHome } from "../../home/CrewHome";
 import { CrewProjectSetup } from "../../home/CrewProjectSetup";
 import { useRunFocus } from "./runFocus";
-import { useCrewFlag } from "../../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../../product/state/connection";
 
 export const CREW_TABS: { id: CrewTab; label: string }[] = [
   { id: "team", label: "Team" },
@@ -51,13 +61,6 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
     }
   }, [on, opened, canonicalHref, currentHash]);
 
-  const wantsBoard = useBoardFocus((state) => state.task !== null);
-  useEffect(() => {
-    if (wantsBoard) {
-      useBoardFocus.getState().clear();
-    }
-  }, [wantsBoard]);
-
   const wantsRun = useRunFocus((state) => state.id !== null);
   useEffect(() => {
     if (wantsRun) {
@@ -73,9 +76,6 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
           <h1 className="empty-title" data-page-title tabIndex={-1}>
             Crew is turned off
           </h1>
-          <p className="lede">
-            Turn on Crew in Settings › Crew &amp; Bots to coordinate specialist teammates here.
-          </p>
           <LinkButton
             tone="primary"
             href={routeHref({ name: "settings", section: "crew" })}
@@ -86,7 +86,7 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
               }
             }}
           >
-            Open Settings › Crew &amp; Bots
+            Enable in Settings
           </LinkButton>
         </div>
       </div>

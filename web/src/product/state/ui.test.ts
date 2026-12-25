@@ -177,8 +177,8 @@ describe("panel tab row", () => {
 
   it("remembers each thread's order and closed set", () => {
     ui().setLayoutKey("a");
-    ui().reopenPanelTab("activity");
-    ui().reopenPanelTab("tools");
+    ui().openPanelTab("activity");
+    ui().openPanelTab("tools");
     ui().movePanelTab("tools", 0);
     ui().closePanelTab("activity");
     ui().setLayoutKey("b");
@@ -209,7 +209,7 @@ describe("panel tab row", () => {
   it("starts every thread's side panel with no tab open, and the order and closed set are per thread", () => {
     ui().setLayoutKey("fresh");
     expect(ui().panelTabsClosed).toEqual([...RIGHT_TAB_IDS]);
-    ui().reopenPanelTab("browser");
+    ui().openPanelTab("browser");
     expect(ui().panelTabsClosed).not.toContain("browser");
     ui().closeAllPanelTabs();
     expect(ui().panelTab).toBeNull();
@@ -219,9 +219,9 @@ describe("panel tab row", () => {
 
   it("closes the other tabs and keeps the one chosen, and Reset tab order leaves the open tabs alone", () => {
     ui().setLayoutKey("c");
-    ui().reopenPanelTab("diff");
-    ui().reopenPanelTab("browser");
-    ui().reopenPanelTab("tools");
+    ui().openPanelTab("diff");
+    ui().openPanelTab("browser");
+    ui().openPanelTab("tools");
     ui().movePanelTab("tools", 0);
     ui().resetPanelTabs();
     expect(ui().panelTabOrder).toEqual([...RIGHT_TAB_IDS]);
@@ -253,7 +253,7 @@ describe("panel tab row", () => {
     const two = fileTabId({ kind: "thread", path: "b.ts" });
     ui().openFileTab({ kind: "thread", path: "a.ts" });
     ui().openFileTab({ kind: "thread", path: "b.ts" });
-    ui().reopenPanelTab("diff");
+    ui().openPanelTab("diff");
     ui().movePanelTab(two, 0);
     ui().setLayoutKey("b");
     expect(ui().panelTabOrder).toEqual([...RIGHT_TAB_IDS]);

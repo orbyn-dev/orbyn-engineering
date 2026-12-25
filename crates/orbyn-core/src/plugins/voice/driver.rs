@@ -63,6 +63,21 @@ impl TtsEngine for MuteAwareTts {
         self.inner.is_speaking()
     }
 
+    fn pause(&self) -> orbyn_voice::VoiceResult<bool> {
+        self.inner.pause()
+    }
+
+    fn resume(&self) -> orbyn_voice::VoiceResult<bool> {
+        if self.muted.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        self.inner.resume()
+    }
+
+    fn is_paused(&self) -> bool {
+        self.inner.is_paused()
+    }
+
     fn supports_completion_callbacks(&self) -> bool {
         self.inner.supports_completion_callbacks()
     }

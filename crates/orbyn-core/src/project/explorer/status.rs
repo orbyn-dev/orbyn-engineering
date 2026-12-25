@@ -94,11 +94,9 @@ async fn read_unbounded(root: &Path) -> Result<Snapshot> {
 /// The letter for an `XY` pair of porcelain v1.
 fn change_of(x: u8, y: u8) -> ExplorerChange {
     let conflicted = x == b'U' || y == b'U' || (x == b'A' && y == b'A') || (x == b'D' && y == b'D');
-    if y == b'D' {
-        ExplorerChange::Deleted
-    } else if conflicted {
+    if conflicted {
         ExplorerChange::Conflicted
-    } else if x == b'D' {
+    } else if x == b'D' || y == b'D' {
         ExplorerChange::Deleted
     } else if x == b'R' || y == b'R' {
         ExplorerChange::Renamed
@@ -298,5 +296,24 @@ mod tests {
     fn a_name_that_continues_another_is_not_below_it() {
         let snapshot = parse(b" M srcs/a.rs\0");
         assert!(!snapshot.has_changes_below("src"));
+    }
+
+    #[test]
+    fn dd_and_ud_conflict_pairs_are_classified_as_conflicted() {
+        let snapshot = parse(b"DD both-del.rs\0UD deleted-by-them.rs\0DU deleted-by-us.rs\0");
+        assert_eq!(
+            snapshot.changes.get("both-del.rs"),
+            Some(&ExplorerChange::Conflicted)
+        );
+        assert_eq!(
+            snapshot.changes.get("deleted-by-them.rs"),
+            Some(&ExplorerChange::Conflicted)
+        );
+        assert_eq!(
+            snapshot.changes.get("deleted-by-us.rs"),
+            Some(&ExplorerChange::Conflicted)
+        );
+        assert_eq!(snapshot.dirty.conflicted, 3);
+        assert_eq!(snapshot.dirty.changed, 0);
     }
 }

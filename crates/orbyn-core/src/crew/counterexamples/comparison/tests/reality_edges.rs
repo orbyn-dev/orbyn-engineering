@@ -60,8 +60,6 @@ async fn binding_refuses_mismatched_maps_and_workspace_claims() {
     // A Reality candidate that declares a different worktree path than the measured workspace.
     let other = build_fixture(RealityEvaluationCriteria::default(), 900, true);
     let other_view = run_comparison(&other, Mode::TwoValidFixes).await;
-    let other_a = reality_candidate(&other.run, "reality/candidate-a");
-    let other_b = reality_candidate(&other.run, "reality/candidate-b");
     let wrong_run = other
         .core
         .create_reality_run(
@@ -112,7 +110,6 @@ async fn binding_refuses_mismatched_maps_and_workspace_claims() {
         .await
         .unwrap_err();
     assert!(matches!(refused, CoreError::Stale(_)), "{refused:?}");
-    let _ = (other_a, other_b);
 }
 
 #[tokio::test]

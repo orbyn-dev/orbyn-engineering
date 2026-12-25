@@ -124,7 +124,7 @@ export function useDiffData({
     if (commitReveal && picked === commitReveal.sha) return;
     setPickedBase(null);
     setPicked(null);
-  }, [repoId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [repoId, commitReveal, picked]);
   const base = pickedBase ?? thread?.worktree?.base ?? "main";
   // The branch-ahead check compares the selected repository against the base that repository's worktree was cut from,
   // which the service serves per repository (`ThreadRepo.base_branch`, migration 90). A repository stored before that

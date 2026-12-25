@@ -134,15 +134,17 @@ fn launch_core(app: &AppHandle) {
     let Some(generation) = app_update::prepare_service(app) else {
         return;
     };
-    if let Err(error) = close_preview_windows(app)
-        .and_then(|()| quick_launcher::destroy_overlay_windows(app))
-        .and_then(|()| live_pill::destroy_window(app))
+    if let Some(previous) = app.state::<Core>().0.lock().expect("core slot").take() {
+        previous.stop();
+    }
+    let has_secondary = app.webview_windows().keys().any(|k| k != "main");
+    if has_secondary
+        && let Err(error) = close_preview_windows(app)
+            .and_then(|()| quick_launcher::destroy_overlay_windows(app))
+            .and_then(|()| live_pill::destroy_window(app))
     {
         show_failure(app, &error, false);
         return;
-    }
-    if let Some(previous) = app.state::<Core>().0.lock().expect("core slot").take() {
-        previous.stop();
     }
     let watcher = app.clone();
     let messages = app.clone();
@@ -162,9 +164,8 @@ fn launch_core(app: &AppHandle) {
             } => app_update::install(&messages, generation, release_id, operation),
             ServiceMessage::ShellAction { action } => menu::on_action(&messages, action),
             ServiceMessage::PreviewWindow { thread_id, tab_id } => {
-                let app = messages.clone();
-                let dispatch = app.clone();
-                if let Err(error) = app.run_on_main_thread(move || {
+                let dispatch = messages.clone();
+                if let Err(error) = messages.run_on_main_thread(move || {
                     if service_gen(&dispatch) != generation {
                         return;
                     }
@@ -176,7 +177,7 @@ fn launch_core(app: &AppHandle) {
                     }
                 }) {
                     tell_core(
-                        &app,
+                        &messages,
                         serde_json::json!({ "type": "shell_failed", "message": format!("Cannot open the preview window: {error}.") }),
                     );
                 }
@@ -292,6 +293,7 @@ fn launch_core(app: &AppHandle) {
             if let Some(core) = superseded {
                 return core.stop();
             }
+            power::notify_core_ready();
             if let Some(window) = main_window(app) {
                 window_actions::quit::replace_document(
                     app,
@@ -395,12 +397,10 @@ pub(crate) fn tell_core(app: &AppHandle, message: serde_json::Value) {
 fn open_link(app: &AppHandle, url: String) {
     reveal(app);
     let waiting = app.state::<WaitingLinks>();
-    let mut waiting = waiting.0.lock().expect("link queue");
     let state = app.state::<Core>();
-    match state.0.try_lock().as_deref() {
-        Ok(Some(core)) => core.send(&serde_json::json!({ "type": "open_link", "url": url })),
-        _ => waiting.push(url),
-    }
+    links::deliver_or_queue_link(&waiting.0, &state.0, url, |core, url| {
+        core.send(&serde_json::json!({ "type": "open_link", "url": url }));
+    });
 }
 
 fn open_window(app: &AppHandle) -> tauri::Result<()> {
@@ -628,10 +628,7 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             WindowEvent::ThemeChanged(theme) if window.label() == "main" => sync_tray(window.app_handle(), *theme),
             // A permission is granted in System Settings, away from this window.
-            WindowEvent::Focused(true) if window.label() == "main" => {
-                let app = window.app_handle().clone();
-                tauri::async_runtime::spawn_blocking(move || computer_safety::on_focus(&app));
-            }
+            WindowEvent::Focused(true) if window.label() == "main" => computer_safety::on_focus(window.app_handle()),
             WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) if window.label() == "main" => window_actions::drop::dispatch(window.app_handle(), paths),
             _ => {}
         })

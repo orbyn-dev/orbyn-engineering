@@ -36,7 +36,7 @@ function CycleTile({ model }: { model: DashModel }) {
   }
   const cycle = model.cycle;
   return (
-    <Tile label="Cycle time" value={<>{duration(median)}<small>median</small></>} sub="from brief to merged" sample={`${mergesOf(model.merges)} · ${model.merges < model.minRate ? `a median needs at least ${model.minMedian}` : windowOf(model)}`}>
+    <Tile label="Cycle time" value={<>{duration(median)}<small>median</small></>} sub="from brief to merged" sample={`${mergesOf(model.merges)} · ${windowOf(model)}`}>
       <div className="cx-t10e">
         {cycle?.p90 != null ? <span><i>90th percentile</i><b>{duration(cycle.p90)}</b></span> : null}
         {cycle?.fastest != null ? <span><i>Fastest</i><b>{duration(cycle.fastest)}</b></span> : null}

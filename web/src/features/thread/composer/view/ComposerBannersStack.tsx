@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import type { EngineStatus, QueuedMessage, Thread } from "../../../../api/types";
+import { useFocusView } from "../../../../product/shell/focusView";
 import { useConnection } from "../../../../product/state/connection";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
-import type { StashedPrompt } from "../../../../product/state/ui";
+import { SESSION_TAB, useUi, type StashedPrompt } from "../../../../product/state/ui";
 import { ComposerHostLine, type HostLine } from "../../../enginehost";
 import { QueuedMessages } from "../../messages/QueuedMessages";
-import { threadHeldByTask } from "../../crew/session/sessionNotices";
+import { heldTaskOf, threadHeldByTask, useSessionTaskFocus } from "../../crew/session/sessionNotices";
 import { useThreadSessionView } from "../../crew/session/useThreadSessionView";
 import { QuestionCard } from "../../prompts/QuestionCard";
 import { SubagentChips } from "../../prompts/SubagentBar";
@@ -28,7 +29,6 @@ export function ComposerBannersStack({
   gateCards,
   harnessBanner,
   crewSetupBanner,
-  crewReplyBanner,
   pasteReview,
   secretBanner,
   onReloadQueue,
@@ -61,7 +61,6 @@ export function ComposerBannersStack({
   gateCards: ReactNode;
   harnessBanner?: ReactNode;
   crewSetupBanner: ReactNode;
-  crewReplyBanner: ReactNode;
   pasteReview?: ReactNode;
   secretBanner?: ReactNode;
   onReloadQueue: () => void;
@@ -84,7 +83,13 @@ export function ComposerBannersStack({
   const crewPreview = useConnection((state) => state.crewPreview);
   const heldQueue = queued.some((item) => item.held);
   const session = useThreadSessionView(crewPreview && heldQueue ? thread.id : "", "held-queue");
+  const heldTask = heldQueue ? heldTaskOf(session.view) : null;
   const heldByTask = heldQueue && threadHeldByTask(session.view);
+  const inspectHeldTask = () => {
+    if (useFocusView.getState().threadId === thread.id) useFocusView.getState().leave();
+    if (heldTask) useSessionTaskFocus.getState().focus(thread.id, heldTask.id);
+    useUi.getState().openPanelTab(crewPreview ? SESSION_TAB : "activity");
+  };
 
   return (
     <>
@@ -100,6 +105,7 @@ export function ComposerBannersStack({
         running={busy}
         canSteer={canSteer}
         heldByTask={heldByTask}
+        onInspectHeldTask={inspectHeldTask}
         onChange={onReloadQueue}
         onSaved={onQueueSaved}
         onReordered={onQueueReordered}
@@ -124,7 +130,6 @@ export function ComposerBannersStack({
         <StashDrawer entries={stashes} onRestore={onRestoreStash} onDelete={onDeleteStash} onClose={onCloseStash} />
       ) : null}
       {crewSetupBanner}
-      {crewReplyBanner}
       {pasteReview}
       {secretBanner}
     </>

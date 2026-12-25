@@ -15,7 +15,12 @@ use crate::error::CoreError;
 use crate::governance::approvals::{ActionAsk, RunScope, WriteScope};
 use crate::store::{Admission, NewApproval, NewProject, NewThread};
 
-fn acct(host: &str, account: &str, active: bool, available: bool) -> ForgeHostAccount {
+pub(in crate::source_control::scm) fn acct(
+    host: &str,
+    account: &str,
+    active: bool,
+    available: bool,
+) -> ForgeHostAccount {
     ForgeHostAccount {
         host: host.into(),
         account: account.into(),
@@ -409,5 +414,79 @@ async fn scm_approval_populates_forge_identity_detail_and_rule_change_invalidate
     assert_eq!(
         core.store.approval(&non_scm_id).unwrap().state,
         ApprovalState::Pending
+    );
+}
+
+#[tokio::test]
+async fn merge_pull_applies_remove_agent_credits_setting_and_option() {
+    use std::collections::BTreeMap;
+
+    use orbyn_contracts::MergePull;
+
+    let dir = crate::testing::TempDir::new();
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = Core::open(config).unwrap();
+    let project_id = add_project(
+        &core,
+        dir.path(),
+        "forgejo-repo",
+        "https://codeberg.org/org/repo.git",
+    );
+    let cwd = dir
+        .path()
+        .join("forgejo-repo")
+        .to_string_lossy()
+        .into_owned();
+    let thread = core
+        .store
+        .create_thread(NewThread {
+            project_id: project_id.clone(),
+            title: "t".into(),
+            engine: "fake".into(),
+            model: None,
+            cwd,
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let opts = |own: Option<bool>| MergePull {
+        method: "squash".into(),
+        auto: false,
+        delete_branch: false,
+        subject: None,
+        body: None,
+        strip_credits: false,
+        remove_agent_credits: own,
+        expected_head: None,
+    };
+
+    let mut prefs = BTreeMap::from([("remove_agent_credits_on_merge".into(), json!(true))]);
+    core.set_preferences(Some(&project_id), &prefs).unwrap();
+    let err_from_pref = core
+        .merge_pull(&thread.id, 1, &opts(None), "tester")
+        .await
+        .unwrap_err();
+    assert!(
+        err_from_pref
+            .to_string()
+            .contains("merge with these options"),
+        "merge_pull must apply remove_agent_credits_on_merge preference, got: {err_from_pref}"
+    );
+
+    prefs.insert("remove_agent_credits_on_merge".into(), json!(false));
+    core.set_preferences(Some(&project_id), &prefs).unwrap();
+    let err_from_opt = core
+        .merge_pull(&thread.id, 1, &opts(Some(true)), "tester")
+        .await
+        .unwrap_err();
+    assert!(
+        err_from_opt
+            .to_string()
+            .contains("merge with these options"),
+        "merge_pull must apply options.remove_agent_credits, got: {err_from_opt}"
     );
 }

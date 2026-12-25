@@ -1,11 +1,8 @@
-//! Re-exports pure project display metadata validation owned by `crate::util::primitives`.
-
-#[allow(unused_imports)]
-pub(crate) use crate::util::primitives::project_icon::{js_trim, read_stored, revision, validate};
+//! Unit tests for pure project display metadata validation owned by `crate::util::primitives::project_icon`.
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::util::primitives::project_icon::{read_stored, revision, validate};
     use orbyn_contracts::{ProjectIconColor, ProjectIconOverride};
     #[test]
     fn typed_icons_preserve_server_text_and_exact_unicode_boundaries() {

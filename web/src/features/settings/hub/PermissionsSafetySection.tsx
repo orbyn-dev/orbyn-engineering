@@ -5,8 +5,8 @@ import { ACCESS } from "../../../product/composer/access";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { LinkButton } from "../../../ui/controls";
-import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
-import { computerSafetyConfigure, getComputerUseTccStatus, isComputerSafetyHelperOwned, openComputerUseGrantCompanion, useComputerControlStore } from "../../computer";
+import { NativeButton, StatusPill } from "../../../ui/native";
+import { getComputerUseTccStatus, openComputerUseGrantCompanion, useComputerControlStore } from "../../computer";
 import { DEFAULT_CHIEF_WAKE_CEILING, effectiveChiefWakeCeiling, useCrewProfiles } from "../../crew";
 import { isPermissionsBridgeAvailable, usePluginsStore } from "../../plugins";
 import { PreferenceGroups } from "../rows/PreferenceRows";
@@ -21,8 +21,8 @@ export function PermissionsSafetySection() {
   const route = useRoute(), projectId = route.name === "settings" && route.selection?.kind === "checkout" ? route.selection.project_id : null;
   const excludedApps = useUi((state) => state.snapshotExcludedApps), setPrefs = useUi((state) => state.setPrefs);
   const computerUse = usePluginsStore((state) => state.overview?.computer_use ?? null), permissions = usePluginsStore((state) => state.permissions);
-  const savingComputerUse = usePluginsStore((state) => state.savingIds.computer_use === true), pluginsError = usePluginsStore((state) => state.error);
-  const loadOverview = usePluginsStore((state) => state.loadOverview), saveComputerConfig = usePluginsStore((state) => state.saveComputerConfig), refreshPermissions = usePluginsStore((state) => state.refreshPermissions);
+  const pluginsError = usePluginsStore((state) => state.error);
+  const loadOverview = usePluginsStore((state) => state.loadOverview), refreshPermissions = usePluginsStore((state) => state.refreshPermissions);
   const tccStatus = useComputerControlStore((state) => state.tccStatus), applyTccStatus = useComputerControlStore((state) => state.applyTccStatus);
   const globalCrew = useCrewProfiles((state) => state.global), projectsCrew = useCrewProfiles((state) => state.projects);
   const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal), hydrateProject = useCrewProfiles((state) => state.hydrateProject), saveProjectProfile = useCrewProfiles((state) => state.saveProjectProfile);
@@ -61,21 +61,6 @@ export function PermissionsSafetySection() {
     } finally { setOpeningGrant(false); }
   };
   const go = (next: Parameters<typeof navigate>[0]) => (e: React.MouseEvent<HTMLAnchorElement>) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate(next); } };
-  const handleSafetyToggle = (patch: { pointer_pause?: boolean; double_esc_abort?: boolean }) => {
-    const latest = usePluginsStore.getState().overview?.computer_use ?? computerUse;
-    if (!latest || usePluginsStore.getState().savingIds.computer_use === true) return;
-    void saveComputerConfig({ ...latest, ...patch }).then((saved) => {
-      if (!saved) return;
-      const perms = usePluginsStore.getState().permissions;
-      if (isComputerSafetyHelperOwned()) return;
-      if (isPermissionsBridgeAvailable() && perms === null) return;
-      if (perms?.helper_installed === true) return;
-      void computerSafetyConfigure({
-        pointerPause: saved.pointer_pause,
-        doubleEscAbort: saved.double_esc_abort,
-      });
-    });
-  };
   const screenRecordingGranted = tccStatus?.screen_recording ?? permissions?.screen_recording ?? false;
   const addProtectedApp = () => {
     const trimmed = newApp.trim().slice(0, 255);
@@ -112,13 +97,9 @@ export function PermissionsSafetySection() {
           />
           <LinkButton small href={routeHref({ name: "plugins", plugin: "snap_shot" })} onClick={go({ name: "plugins", plugin: "snap_shot" })}>Snap Shot</LinkButton>
         </SettingRow>
-        {computerUse ? <>
-          <SettingRow title="Auto-pause on pointer movement" description="Pause active desktop automation immediately when you move the mouse or press a key."><ToggleSwitch className="setting-toggle-bare" label="Auto-pause on pointer movement" checked={computerUse.pointer_pause} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ pointer_pause: checked })} /></SettingRow>
-          <SettingRow title="Double-Esc panic abort" description="Press Escape twice to abort any active Computer Use sequence."><ToggleSwitch className="setting-toggle-bare" label="Double-Esc panic abort" checked={computerUse.double_esc_abort} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ double_esc_abort: checked })} /></SettingRow>
-        </> : null}
         {pluginsError ? <SettingsBanner tone="err">{pluginsError.message}</SettingsBanner> : null}
       </SettingGroup>
-      <SettingGroup title="Protected apps blocklist">
+      <SettingGroup ariaLabel="Protected apps blocklist">
         <SettingRow settingId="safety-protected-apps" title={settingsLabel("safety-protected-apps")} description="Excluded from Snap Shot screen capture (system keychains remain protected; up to 64 apps)." stacked>
           <form className="settings-inline-add" onSubmit={(e) => { e.preventDefault(); addProtectedApp(); }}>
             <input id={inputId} type="text" aria-label="Add protected app" placeholder="e.g. 1Password, com.agilebits.onepassword7" value={newApp} onChange={(e) => setNewApp(e.target.value)} />
@@ -131,7 +112,6 @@ export function PermissionsSafetySection() {
         <SettingRow settingId="safety-guardrails" title="Stall & crash-loop protection" description="Continuous watchdog pauses runaway worker loops automatically and preserves your worktree state."><StatusPill tone="done" label="Active" /></SettingRow>
         <SettingRow title="Chief wake ceiling" description={projectId ? (crewError ?? "Maximum consecutive automatic Chief of Staff wakes for this project before pausing for your check-in.") : `Configured per project under Crew & Bots (default ${DEFAULT_CHIEF_WAKE_CEILING} automatic wakes before pausing).`}>
           {projectId ? (crewError ? <><StatusPill tone="failed" label="Load failed" /><NativeButton size="sm" variant="secondary" onClick={() => setCrewAttempt((n) => n + 1)}>Retry</NativeButton></> : <span className="unit-field"><input type="number" min={1} max={200} disabled={!crewReady} aria-label="Chief wake ceiling" value={wakeDraft} onChange={(e) => { const raw = e.target.value; setWakeDraft(raw); const n = Number(raw); if (crewReady && raw.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 200) saveProjectProfile(projectId, { ...(scopedProfile ?? {}), status: scopedProfile?.status ?? "unconfigured", chiefWakeCeiling: n, useGlobalDefaults: false }); }} onBlur={() => setWakeDraft(String(wakeCeiling))} /><span className="t3">wakes</span></span>) : <StatusPill tone="idle" label={`Default ${DEFAULT_CHIEF_WAKE_CEILING} wakes / project`} />}
-          <LinkButton small href={routeHref({ name: "settings", section: "crew" })} onClick={go({ name: "settings", section: "crew" })}>Crew &amp; Bots</LinkButton>
         </SettingRow>
       </SettingGroup>
     </>

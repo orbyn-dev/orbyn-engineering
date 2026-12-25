@@ -1,165 +1,22 @@
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
-
 use orbyn_harness::{
-    AuthMode, CapabilitySupport, CustomEndpointError, CustomEndpointSpec, EndpointUrlMode,
-    ProviderProtocol, ProviderProtocol::*, ProviderValidationError, VerificationState,
+    AuthMode, CapabilitySupport, CustomEndpointError, CustomEndpointSpec, ProviderProtocol,
+    ProviderProtocol::*, ProviderValidationError, VerificationState,
 };
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
+use super::tests::{GatewayMock as MockSrv, MockResp as Reply, local_spec};
 use super::{ProbePolicy, ProbeStatus, discover_models_for_endpoint, probe_custom_endpoint};
 use crate::agents::driver::harness::credentials::{
     MemoryHarnessCredentialResolver, RedactedSecret,
 };
 
-#[derive(Clone, Debug)]
-struct Req {
-    method: String,
-    path: String,
-    headers: BTreeMap<String, String>,
-    body: String,
-}
-
-enum Reply {
-    Json(u16, Value),
-    Redirect(u16, &'static str),
-}
-
-struct MockSrv {
-    addr: std::net::SocketAddr,
-    reqs: Arc<Mutex<Vec<Req>>>,
-    stop: CancellationToken,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl MockSrv {
-    async fn start<F: Fn(&Req) -> Reply + Send + Sync + 'static>(handler: F) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        let reqs = Arc::new(Mutex::new(Vec::new()));
-        let (rc_outer, h, stop) = (
-            Arc::clone(&reqs),
-            Arc::new(handler),
-            CancellationToken::new(),
-        );
-        let stop_c = stop.clone();
-        let task = tokio::spawn(async move {
-            loop {
-                let acc = tokio::select! {
-                    biased;
-                    _ = stop_c.cancelled() => break,
-                    r = listener.accept() => r,
-                };
-                let Ok((mut s, _)) = acc else { break };
-                let (rc, hc) = (Arc::clone(&rc_outer), Arc::clone(&h));
-                tokio::spawn(async move {
-                    let Some(req) = read_req(&mut s).await else {
-                        return;
-                    };
-                    if let Ok(mut g) = rc.lock() {
-                        g.push(req.clone());
-                    }
-                    let (head, body) = match hc(&req) {
-                        Reply::Json(st, val) => {
-                            let b = val.to_string();
-                            let h = format!(
-                                "HTTP/1.1 {st} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                                b.len()
-                            );
-                            (h, b)
-                        }
-                        Reply::Redirect(st, loc) => (
-                            format!(
-                                "HTTP/1.1 {st} Found\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                            ),
-                            String::new(),
-                        ),
-                    };
-                    let _ = s.write_all(head.as_bytes()).await;
-                    let _ = s.write_all(body.as_bytes()).await;
-                });
-            }
-        });
-        Self {
-            addr,
-            reqs,
-            stop,
-            task,
-        }
-    }
-
-    fn url(&self, path: &str) -> String {
-        format!("http://127.0.0.1:{}{path}", self.addr.port())
-    }
-
-    fn recorded(&self) -> Vec<Req> {
-        self.reqs.lock().unwrap().clone()
-    }
-}
-
-impl Drop for MockSrv {
-    fn drop(&mut self) {
-        self.stop.cancel();
-        self.task.abort();
-    }
-}
-
-async fn read_req(stream: &mut tokio::net::TcpStream) -> Option<Req> {
-    let (mut buf, mut tmp) = (Vec::new(), [0u8; 2048]);
-    let head_end = loop {
-        let n = stream.read(&mut tmp).await.ok().filter(|&n| n > 0)?;
-        buf.extend_from_slice(&tmp[..n]);
-        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break pos + 4;
-        }
-    };
-    let head = String::from_utf8_lossy(&buf[..head_end]);
-    let mut lines = head.lines();
-    let mut parts = lines.next()?.split_whitespace();
-    let (method, path) = (parts.next()?.to_owned(), parts.next()?.to_owned());
-    let (mut headers, mut content_len) = (BTreeMap::new(), 0usize);
-    for (k, v) in lines.filter_map(|l| l.split_once(':')) {
-        let (kl, vt) = (k.trim().to_ascii_lowercase(), v.trim().to_owned());
-        if kl == "content-length" {
-            content_len = vt.parse().unwrap_or(0);
-        }
-        headers.insert(kl, vt);
-    }
-    let mut body = buf[head_end..].to_vec();
-    while body.len() < content_len {
-        let Ok(n) = stream.read(&mut tmp).await else {
-            break;
-        };
-        if n == 0 {
-            break;
-        }
-        body.extend_from_slice(&tmp[..n]);
-    }
-    body.truncate(content_len);
-    Some(Req {
-        method,
-        path,
-        headers,
-        body: String::from_utf8_lossy(&body).into_owned(),
-    })
-}
-
 fn spec_for(protocol: ProviderProtocol, url: String) -> CustomEndpointSpec {
-    CustomEndpointSpec {
-        profile_id: "probe-test".into(),
-        name: "Probe Test".into(),
-        protocol,
-        url_mode: EndpointUrlMode::BaseUrl,
-        endpoint_url: url,
-        auth_mode: AuthMode::NoneLocalTrusted,
-        credential_ref: None,
-        model_id: "test-model".into(),
-        explicit_local_trust: true,
-        extra_headers: BTreeMap::new(),
-    }
+    let mut spec = local_spec(protocol, url, "test-model");
+    spec.profile_id = "probe-test".into();
+    spec.name = "Probe Test".into();
+    spec.extra_headers.clear();
+    spec
 }
 
 #[tokio::test]

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
+import "../../../styles/pages.css";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import type { Project, Thread } from "../../../api/types";
 import { relativeTime } from "../../../lib/format";
@@ -70,7 +71,7 @@ function SelectedProject({ id, PlanDialog }: { id: string; PlanDialog: PlanReade
 
 const openThread = (thread: Thread) => () => go({ name: "thread", id: thread.id });
 const threadRow = (thread: Thread, note: string): OverviewRow => ({
-  key: thread.id, title: thread.title || "Untitled thread", note, open: openThread(thread),
+  key: thread.id, title: thread.title || "Untitled chat", note, open: openThread(thread),
 });
 
 /** One selected project. Never request a plan, run, issue or check for every row. */
@@ -139,10 +140,10 @@ function Overview({ project, PlanDialog }: { project: Project; PlanDialog: PlanR
     open: () => go({ name: "issues", tracker: issue.tracker, scope: issue.scope, key: issue.key }),
   }));
   const failures: { label: string; retry(): void }[] = [];
-  if (catalog?.error) failures.push({ label: "sessions", retry: refreshThreads });
+  if (catalog?.error) failures.push({ label: "chats", retry: refreshThreads });
   if (approvals.error) failures.push({ label: "approvals", retry: useWorkspace.getState().refreshApprovals });
   if (needs?.status === "error" || (needs?.status === "ready" && needs.partial.length > 0)) failures.push({ label: "Crew requests", retry: needs.retry });
-  if (plans.status === "error") failures.push({ label: "session plans", retry: plans.reload });
+  if (plans.status === "error") failures.push({ label: "chat plans", retry: plans.reload });
   if (pulls.status === "error") failures.push({ label: "pull requests", retry: pulls.reloadNow });
   if (issues.failed) failures.push({ label: "linked issues", retry: issues.retry });
   if (tasks.status === "error") failures.push({ label: "scheduled jobs", retry: tasks.reload });
@@ -150,11 +151,11 @@ function Overview({ project, PlanDialog }: { project: Project; PlanDialog: PlanR
   const retryAll = () => { for (const item of failures) item.retry(); };
   return <Dialog title={`Project overview · ${project.name}`} onClose={closeProjectOverview} className="project-overview">
     <div className="po-line">
-      {latest && <NativeButton size="sm" onClick={openThread(latest)}>Resume last session</NativeButton>}
-      <NativeButton size="sm" variant="primary" icon={<ArrowUpRight size={14} aria-hidden />} onClick={() => go({ name: "new", projectId: id })}>New session</NativeButton>
+      {latest && <NativeButton size="sm" onClick={openThread(latest)}>Resume last chat</NativeButton>}
+      <NativeButton size="sm" variant="primary" icon={<ArrowUpRight size={14} aria-hidden />} onClick={() => go({ name: "new", projectId: id })}>New chat</NativeButton>
     </div>
     {connection && <p role="status">{connection === "offline" ? "Offline" : "Disconnected"} · Showing last known activity</p>}
-    {!catalog?.error && !catalog?.data && <p role="status">Reading sessions…</p>}
+    {!catalog?.error && !catalog?.data && <p role="status">Reading chats…</p>}
     {failureLabel && <Unavailable label={failureLabel} retry={retryAll} />}
     <Group title={stale ? "Last reported requests" : "Needs you"} rows={decisions} />
     <Group title="Review required" rows={review} />

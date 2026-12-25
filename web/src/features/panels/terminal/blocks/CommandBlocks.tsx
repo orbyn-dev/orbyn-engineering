@@ -3,7 +3,7 @@ import { useCrewBrief } from "../../../crew";
 import { Button } from "../../../../ui/controls";
 import { useNow } from "../../../../lib/useNow";
 import { useDocumentVisible } from "../perf/visibility";
-import { blocksApi, type BlockTerminal, type CommandBlock, type CommandBlocksApi } from "./blocksContract";
+import { blocksApi, type BlockTerminal, type CommandBlock } from "./blocksContract";
 import { BlockCard, isRunning } from "./BlockCard";
 import { FullscreenStrip } from "./FullscreenStrip";
 
@@ -25,23 +25,21 @@ export interface CommandBlocksProps {
   cleared?: number;
 }
 
+type Load = { status: "loading" } | { status: "error" } | { status: "ready" };
+
 /**
  * The drawer's blocks, one per command. The production client draws nothing until it has blocks, so a shell that emits no marks leaves
  * the terminal exactly as it was. Every key that comes from the service is kept in a Map or Set, never as an object key.
  */
-export function CommandBlocks(props: CommandBlocksProps) {
-  return <Live api={blocksApi()} {...props} />;
-}
-
-type Load = { status: "loading" } | { status: "error" } | { status: "ready" };
-
-function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt, cleared }: CommandBlocksProps & { api: CommandBlocksApi }) {
+export function CommandBlocks({ threadId, terminalId, write, onRunAgainInNewTab, interrupt, cleared }: CommandBlocksProps) {
+  const api = blocksApi();
   const terminal: BlockTerminal = useRefStable(threadId, terminalId);
   // One crews read for this terminal's block list, however many blocks it draws.
   const crew = useCrewBrief(threadId);
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [newest, setNewest] = useState<CommandBlock[]>([]);
   const [earlier, setEarlier] = useState<CommandBlock[]>([]);
+  const [earlierError, setEarlierError] = useState(false);
   const [before, setBefore] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const [attempt, setAttempt] = useState(0);
@@ -58,6 +56,7 @@ function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt,
     if (lastCleared.current === cleared) return;
     lastCleared.current = cleared;
     setEarlier([]);
+    setEarlierError(false);
     setBefore(null);
     setTopRead((value) => value + 1);
   }, [cleared]);
@@ -112,12 +111,13 @@ function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt,
   const showEarlier = useCallback(async () => {
     if (paging.current || before === null) return;
     paging.current = true;
+    setEarlierError(false);
     try {
       const answer = await api.list(terminal, { before }, new AbortController().signal);
       setEarlier((old) => [...answer.blocks, ...old]);
       setBefore(answer.next_before);
     } catch {
-      setLoad({ status: "error" });
+      setEarlierError(true);
     } finally {
       paging.current = false;
     }
@@ -160,9 +160,12 @@ function Live({ api, threadId, terminalId, write, onRunAgainInNewTab, interrupt,
   return (
     <div className="cb-list" role="group" aria-label="Command blocks">
       {before === null ? null : (
-        <Button small tone="quiet" onClick={() => void showEarlier()}>
-          Show earlier commands
-        </Button>
+        <>
+          <Button small tone="quiet" onClick={() => void showEarlier()}>
+            Show earlier commands
+          </Button>
+          {earlierError ? <span className="field-error" role="alert">Couldn’t load earlier commands.</span> : null}
+        </>
       )}
       {blocks.map((block) =>
         isRunning(block) && block.fullscreen ? (

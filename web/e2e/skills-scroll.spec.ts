@@ -1,7 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-test("Back restores the skills list position and focus after opening a card", async ({ page }) => {
-  await page.setViewportSize({ width: 1024, height: 768 });
+async function mockSkillsCatalog(page: Page, delayMs = 0) {
   await page.route("**/api/skills", async (route) => {
     const response = await route.fetch();
     const catalog = await response.json();
@@ -10,10 +9,15 @@ test("Back restores the skills list position and focus after opening a card", as
       ...examples[index % examples.length],
       name: `skill-${String(index).padStart(2, "0")}`,
     }));
-    // The list can arrive after the route has already been displayed.
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
     await route.fulfill({ response, json: catalog });
   });
+}
+
+test("Back restores the skills list position and focus after opening a card", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  // The list can arrive after the route has already been displayed.
+  await mockSkillsCatalog(page, 300);
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/skills");
   const content = page.locator(".skills-content");
@@ -35,16 +39,7 @@ test("Back restores the skills list position and focus after opening a card", as
 
 test("Back keeps the focused skill visible after the layout changes", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
-  await page.route("**/api/skills", async (route) => {
-    const response = await route.fetch();
-    const catalog = await response.json();
-    const examples = catalog.skills;
-    catalog.skills = Array.from({ length: 45 }, (_, index) => ({
-      ...examples[index % examples.length],
-      name: `skill-${String(index).padStart(2, "0")}`,
-    }));
-    await route.fulfill({ response, json: catalog });
-  });
+  await mockSkillsCatalog(page);
   await page.goto("/__mock/scenario/default");
   await page.goto("/#/skills");
   const content = page.locator(".skills-content");

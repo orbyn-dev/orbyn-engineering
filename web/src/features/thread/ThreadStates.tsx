@@ -14,8 +14,6 @@ import { useCompacting } from "./useCompacting";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { waitLeft } from "../../lib/format";
 
-export { useCompacting };
-
 const tokens = (count: number) => (count >= 1000 ? `${Math.round(count / 1000)}k` : String(count));
 
 /** The compact step: a spinner and how large the thread is now. */

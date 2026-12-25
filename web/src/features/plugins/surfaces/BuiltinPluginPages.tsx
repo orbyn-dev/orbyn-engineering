@@ -2,7 +2,7 @@ import { RefreshCw } from "lucide-react";
 import { useEffect } from "react";
 import type { PluginDescriptor } from "../../../api/types";
 import { useAsync } from "../../../lib/useAsync";
-import { navigate, routeHref } from "../../../product/state/route";
+import { navigate, redirect, routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
 import { ErrorState, Loading } from "../../../product/ui/states";
 import { Button, LinkButton } from "../../../ui/controls";
@@ -11,7 +11,7 @@ import { CodeModeSetting } from "../../codemode";
 import { SnapshotSettingsSection, useSnapshot } from "../../snapshot";
 import { api, deviceTools } from "../api";
 import { usePluginsStore } from "../state/pluginsStore";
-import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { PluginDetailChrome, PluginErrorBanner as StoreErrorBanner } from "../ui/PluginDetailChrome";
 import { BrowserProfilesPanel } from "./BrowserProfilesPanel";
 import { BrowserSettingsGroup } from "./BrowserSettingsGroup";
 import { SemStatusPanel } from "./SemStatusPanel";
@@ -42,24 +42,6 @@ function usePluginToggle(
   };
 }
 
-function StoreErrorBanner({
-  message,
-  onRetry,
-}: {
-  message?: string | null;
-  onRetry: () => void;
-}) {
-  if (!message) return null;
-  return (
-    <div className="plugins-banner plugins-banner-err" role="alert" data-plugins-error="detail">
-      <span>{message}</span>
-      <Button small onClick={onRetry}>
-        Retry
-      </Button>
-    </div>
-  );
-}
-
 export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
   const { enabled, saving, storeError, retryOverview, onToggle } = usePluginToggle(
     "snap_shot",
@@ -68,6 +50,8 @@ export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
   );
   const snapshotStatus = useSnapshot((state) => state.status);
   const snapshotState = useSnapshot((state) => state.state);
+  const desktopUnavailable =
+    snapshotStatus === "hidden" || (snapshotStatus === "ready" && !snapshotState?.supported);
 
   return (
     <PluginDetailChrome
@@ -78,18 +62,22 @@ export function SnapShotPluginPage({ descriptor }: SurfaceProps) {
       }
       badge="Built-in"
       descriptor={descriptor}
-      enabled={enabled}
-      saving={saving}
+      enabled={desktopUnavailable ? false : enabled}
+      saving={saving || desktopUnavailable}
       onToggle={onToggle}
+      headerExtra={
+        desktopUnavailable ? <StatusPill tone="idle" label="Desktop app required" /> : undefined
+      }
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
-      {snapshotStatus === "hidden" || (snapshotStatus === "ready" && !snapshotState?.supported) ? (
-        <div className="plugins-banner" role="status">
-          <span>
+      {desktopUnavailable ? (
+        <section className="plugins-detail-card" aria-label="Desktop app required">
+          <h2>Available in the Orbyn desktop app</h2>
+          <p className="plugins-subtitle">
             Snap Shot desktop capture requires the Orbyn desktop app. Open this page in the desktop
-            app to configure global shortcuts and OS permissions.
-          </span>
-        </div>
+            app to configure global shortcuts, region capture, and OS screen-recording permissions.
+          </p>
+        </section>
       ) : null}
       <SnapshotSettingsSection />
     </PluginDetailChrome>
@@ -200,7 +188,7 @@ export function SemPluginPage({ descriptor }: SurfaceProps) {
       headerExtra={<StatusPill tone="done" label="Local helper" />}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
-      <SemStatusPanel descriptor={descriptor} />
+      <SemStatusPanel />
     </PluginDetailChrome>
   );
 }
@@ -236,12 +224,8 @@ export function CodeModePluginPage({ descriptor }: SurfaceProps) {
       enabled={enabled}
       saving={saving}
       onToggle={onToggle}
-      headerExtra={<StatusPill tone="idle" label="Per-engine setting" />}
     >
       <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
-      <div className="plugins-banner">
-        <span>Run short sandboxed scripts across Orbyn tools in supported engines.</span>
-      </div>
 
       {enginesState.loading && !enginesState.data ? (
         <Loading label="Loading installed engines" rows={2} />
@@ -258,16 +242,21 @@ export function CodeModePluginPage({ descriptor }: SurfaceProps) {
           <span>Install a supported engine under Settings → Providers to configure Code Mode.</span>
         </div>
       ) : (
-        capableEngines.map((engine) => (
-          <section
-            key={engine.id}
-            className="plugins-detail-card"
-            aria-label={`${engine.name} Code Mode`}
-          >
-            <h2>{engine.name}</h2>
-            <CodeModeSetting engine={engine} />
-          </section>
-        ))
+        <section className="plugins-detail-card" aria-label="Engines">
+          <div>
+            <h2>Engines</h2>
+            <p className="plugins-subtitle">
+              {enabled
+                ? "Let selected engines run short sandboxed multi-tool scripts. Approvals still apply."
+                : "Enable Code Mode above to configure per-engine overrides."}
+            </p>
+          </div>
+          <div className="setting-list">
+            {capableEngines.map((engine) => (
+              <CodeModeSetting key={engine.id} engine={engine} variant="row" disabled={!enabled} />
+            ))}
+          </div>
+        </section>
       )}
     </PluginDetailChrome>
   );
@@ -371,37 +360,30 @@ export function DevicesPluginPage({ descriptor }: SurfaceProps) {
 }
 
 export function LabsPluginPage({ descriptor }: SurfaceProps) {
-  const { storeError, retryOverview } = usePluginToggle(
-    "labs",
-    descriptor,
-    false,
-  );
-  const generalHref = routeHref({ name: "settings", section: "general", row: "context-window-indicator" });
+  useEffect(() => {
+    redirect({ name: "settings", section: "general" });
+  }, []);
+
+  const generalHref = routeHref({ name: "settings", section: "general" });
 
   return (
     <PluginDetailChrome
       pluginId="labs"
       title={descriptor?.name ?? "Labs"}
-      description="Retired preview workspace for past experimental options."
+      description="Graduated options now live in Settings → General."
       badge="Retired"
       descriptor={descriptor}
-      headerExtra={<StatusPill tone="idle" label="No active experiments" />}
     >
-      <StoreErrorBanner message={storeError?.message} onRetry={retryOverview} />
-      <section className="plugins-detail-card" aria-label="Retired experiments">
-        <h2>No active experiments</h2>
+      <section className="plugins-detail-card" aria-label="Redirecting to General settings">
         <div className="plugins-empty">
-          <strong>Labs has no active preview plugins</strong>
-          <span>
-            Graduated options such as Context window indicator now live in Settings → General.
-          </span>
+          <strong>Redirecting to Settings → General…</strong>
           <LinkButton
             small
             href={generalHref}
             onClick={(event) => {
               if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
-              navigate({ name: "settings", section: "general", row: "context-window-indicator" });
+              navigate({ name: "settings", section: "general" });
             }}
           >
             Open General settings

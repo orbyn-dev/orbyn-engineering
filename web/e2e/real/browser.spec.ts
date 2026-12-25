@@ -76,11 +76,11 @@ test("a page opens, streams, takes input under control, and tabs close", async (
   await address.fill(`localhost:${SITE_PORT}/two`);
   await address.press("Enter");
   await expect(address).toHaveValue(new RegExp(`/two$`));
-  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Page back", exact: true }).click();
   await expect(address).toHaveValue(new RegExp(`/one$`));
-  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Forward", exact: true }).click();
+  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Page forward", exact: true }).click();
   await expect(address).toHaveValue(new RegExp(`/two$`));
-  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Page back", exact: true }).click();
   await expect(address).toHaveValue(new RegExp(`/one$`));
 
   const threadUrl = decodeURIComponent(page.url().split("/threads/")[1] ?? "");
@@ -163,7 +163,6 @@ test("the device toolbar resizes the page from its edges", async ({ page }) => {
   await page.mouse.up();
   expect((await resized).ok()).toBe(true);
   page.off("request", watched);
-  // The comment below promises one resize for the whole drag; now it is asserted.
   expect(resizes).toHaveLength(1);
 
   // One resize for the whole drag, and the page is no preset any more.

@@ -6,7 +6,8 @@ import { NativeButton } from "../../ui/native";
 import { accountApi } from "./api";
 import { Card } from "./Card";
 import { DigitBoxes } from "./DigitBoxes";
-import { useAccountTopic, useAfter, useDocumentVisible, useVisibilityPoll } from "./useCountdown";
+import { useWaited } from "../../lib/motion";
+import { useAccountTopic, useDocumentVisible, useVisibilityPoll } from "./useCountdown";
 
 const POLL_MS = 2000;
 /** The window stream topic of this computer's own sign-in request, pushed on each change. */
@@ -33,7 +34,7 @@ export function ApprovalCard({ approval, onChanged, onBack }: { approval: Accoun
   // Bumped when wrong digits cleared the boxes, so the first box is ready for typing again.
   const [attempt, setAttempt] = useState(0);
   const open = shown.state === "waiting" || shown.state === "enter_digits";
-  const spinning = useAfter(shown.state === "waiting" || shown.state === "approved");
+  const spinning = useWaited(shown.state === "waiting" || shown.state === "approved");
   // The waiting card takes the focus once; when looks fail and then succeed it must not take it back.
   const focused = useRef(false);
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
@@ -123,6 +123,26 @@ it("s-x-source-states: scanning, no hosts, a failed check and offline each say s
   expect(screen.getByRole("button", { name: "Rescan" })).toBeDisabled();
 });
 
+it("ForgesTab records last scan time only when a scan completes, not on unrelated online re-renders", async () => {
+  const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T10:15:00Z"));
+  try {
+    serveForges([forge("github", "GitHub", { signed_in: true, accounts: ["you"] })]);
+    useConnection.setState({ offline: false });
+    const view = render(<SettingsScopeProvider section="source-control"><SourceControlSection initialTab="forges" /></SettingsScopeProvider>);
+    expect(await screen.findByText("GitHub")).toBeVisible();
+    const expectedTime = new Date(Date.parse("2026-12-01T10:15:00Z")).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+
+    // Advance clock and trigger an unrelated online re-render (no rescan).
+    nowSpy.mockReturnValue(Date.parse("2026-12-01T14:45:00Z"));
+    view.rerender(<SettingsScopeProvider section="source-control"><SourceControlSection initialTab="forges" /></SettingsScopeProvider>);
+
+    act(() => { useConnection.setState({ offline: true }); });
+    expect(await screen.findByText(`You’re offline. Showing the last scan from ${expectedTime}. Rescan and sign-in are unavailable.`)).toBeVisible();
+  } finally {
+    nowSpy.mockRestore();
+  }
+});
+
 it("s-worktrees: Worktrees tab folds folder into subtitle and draws Start from origin, Submodules, Branch naming, prefix, and cleanup", async () => {
   window.location.hash = "#/settings/source-control?tab=worktrees&project=mock%3Ap-app&checkout=p-app";
   mock.handle("PUT", "/api/preferences", { values: { branch_naming_mode: "semantic", branch_name_prefix: "orbyn" } });
@@ -225,19 +245,19 @@ it("s-x-projects-general: a project's Default model, Effort and options and Fall
   expect(screen.queryByText("Workspace")).toBeNull();
 });
 
-it("s-projects-all: All projects renders a clickable list of workspace projects, Base directory, and one inheritance icon per model row", async () => {
+it("s-projects-all: All projects renders a clickable list of workspace projects, Base directory, and no stray inheritance icons when nothing is overridden", async () => {
   const user = userEvent.setup();
   render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
-  const projectsGroup = await screen.findByRole("heading", { level: 2, name: "Projects" });
+  const projectsGroup = await screen.findByRole("region", { name: "Projects" });
   expect(projectsGroup).toBeVisible();
   expect(await screen.findByRole("textbox", { name: "Base directory" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Choose…" })).toBeVisible();
   const manageButtons = await screen.findAllByRole("button", { name: /^Manage / });
   // Project management and model defaults load independently.
   const defaultModelRow = (await screen.findByText("Default model")).closest(".setting-line") as HTMLElement;
-  expect(defaultModelRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(1);
+  expect(defaultModelRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(0);
   const effortRow = (await screen.findByText("Effort and options")).closest(".setting-line") as HTMLElement;
-  expect(effortRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(1);
+  expect(effortRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(0);
   await user.click(manageButtons[0]!);
   expect(await screen.findByText("Project icon")).toBeVisible();
 });

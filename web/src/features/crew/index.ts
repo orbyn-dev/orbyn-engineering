@@ -1,4 +1,15 @@
 // Front door of the Crew feature: the only module outside crew imports from it.
+import "../../styles/thread-ask.css";
+import "../../styles/thread-panels.css";
+import "../../styles/panels/panel-surface.css";
+import "../../styles/model-picker.css";
+import "../../styles/diff.css";
+import "../../styles/toolcalls.css";
+import "../../styles/detailsCard.css";
+import "../../styles/panelTabs.css";
+import "../../styles/panelStrip.css";
+import "../../styles/review.css";
+import "../../styles/pages.css";
 export { CrewPreview, crewPreviewRoute } from "./previews";
 export { askCloseLead, type CloseOutcome } from "./lead/closeLead";
 export { CloseLeadDialog } from "./lead/CloseLeadDialog";
@@ -38,7 +49,7 @@ export {
 } from "./home/crewChannelApi";
 export { CrewNavRow } from "./flow/live/CrewNavRow";
 export { chiefUnavailable, readChief, readDraftCrewState, type DraftChief, type DraftCrewState } from "./flow/live/chief";
-export { useCrewFlag } from "./flow/live/useCrewFlag";
+export { useCrewFlag } from "../../product/state/connection";
 export { FuturesAction } from "./futures/Futures";
 export { CounterexamplesAction } from "./counterexamples/CounterexamplesAction";
 export { ComparisonCard } from "./counterexamples/ComparisonCard";
@@ -72,9 +83,9 @@ export {
   AVAILABLE,
   PROPOSED_GROUP_NOTE,
   lessonsWord,
-  moment,
   skillText,
 } from "./lessons/proposals/model";
+export { moment } from "./lessons/model";
 export { EvidenceIds } from "./lessons/LessonParts";
 export { useAllProposals, type AllProposalsRead } from "./lessons/proposals/useAllProposals";
 export { addedProposals, openProposals } from "./lessons/proposals/useProposals";
@@ -130,7 +141,6 @@ export {
   type BotRole,
   type BotRoleMeta,
   type BotSessionFocusStore,
-  type BotShape,
   type BotSilhouetteId,
   type BotSilhouetteMeta,
   type BotSize,
@@ -152,7 +162,7 @@ export { StepWatchSetup } from "./stepWatch/StepWatchSetup";
 export { useStepWatches } from "./stepWatch/useStepWatches";
 export { WorkflowPlanActions } from "./workflows/WorkflowPlanActions";
 
-export { markLiveHumanStop, markAllLiveHumanStops, clearLiveHumanStop, clearLiveHumanStopsForThread, liveHumanStopOf, subscribeLiveHumanStops, clearLiveHumanStopsForTest, useLiveHumanStop } from "./shared/liveStop";
+export { markLiveHumanStop, markAllLiveHumanStops, clearLiveHumanStop, clearLiveHumanStopsForThread, liveHumanStopOf, subscribeLiveHumanStops, clearLiveHumanStopsForTest, useLiveHumanStop, useLiveHumanStopsRevision } from "./shared/liveStop";
 
 export * from "./shared/continuityCopy";
 

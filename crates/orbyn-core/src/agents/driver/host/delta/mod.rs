@@ -1,8 +1,10 @@
 //! `delta` frames to timeline events. The host passes the engine's own event through
 //! untouched, so each family brings its own mapping, kept apart from the transport.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
+use orbyn_contracts::AgUiEvent;
 use serde_json::Value;
 
 use crate::agents::driver::EngineEvent;
@@ -10,6 +12,8 @@ use crate::agents::driver::acp::UpdateMapper;
 
 pub(in crate::agents::driver::host) mod cursor_delta;
 pub(in crate::agents::driver::host) mod muse_delta;
+#[cfg(test)]
+mod muse_delta_tests;
 pub(in crate::agents::driver::host) mod opencode_delta;
 pub(in crate::agents::driver::host) mod pi_delta;
 
@@ -17,6 +21,83 @@ use cursor_delta::CursorMapper;
 use muse_delta::MuseMapper;
 use opencode_delta::OpenCodeMapper;
 use pi_delta::PiMapper;
+
+/// Shared open text, reasoning, and tool-call tracking for Muse and OpenCode delta mappers.
+#[derive(Default)]
+pub(super) struct TurnState {
+    pub(super) text: Option<String>,
+    pub(super) reasoning: Option<String>,
+    /// Open tool calls in start order, for a run that ends mid-tool.
+    pub(super) tools: Vec<String>,
+    pub(super) completed: BTreeSet<String>,
+}
+
+impl TurnState {
+    pub(super) fn open_text(&mut self, message_id: String, events: &mut Vec<EngineEvent>) {
+        if self.text.as_deref() == Some(message_id.as_str()) {
+            return;
+        }
+        self.close_text(events);
+        self.text = Some(message_id.clone());
+        events.push(
+            AgUiEvent::TextMessageStart {
+                message_id,
+                role: "assistant".into(),
+            }
+            .into(),
+        );
+    }
+
+    pub(super) fn close_text(&mut self, events: &mut Vec<EngineEvent>) {
+        if let Some(message_id) = self.text.take() {
+            events.push(AgUiEvent::TextMessageEnd { message_id }.into());
+        }
+    }
+
+    pub(super) fn open_reasoning(&mut self, message_id: String, events: &mut Vec<EngineEvent>) {
+        if self.reasoning.as_deref() == Some(message_id.as_str()) {
+            return;
+        }
+        self.close_reasoning(events);
+        self.reasoning = Some(message_id.clone());
+        events.push(
+            AgUiEvent::ReasoningMessageStart {
+                message_id,
+                role: "reasoning".into(),
+            }
+            .into(),
+        );
+    }
+
+    pub(super) fn close_reasoning(&mut self, events: &mut Vec<EngineEvent>) {
+        if let Some(message_id) = self.reasoning.take() {
+            events.push(AgUiEvent::ReasoningMessageEnd { message_id }.into());
+        }
+    }
+
+    pub(super) fn close_turn(&mut self, events: &mut Vec<EngineEvent>) {
+        self.close_text(events);
+        self.close_reasoning(events);
+    }
+
+    pub(super) fn finish_open(&mut self, usage: Option<EngineEvent>) -> Vec<EngineEvent> {
+        let mut events = Vec::new();
+        self.close_turn(&mut events);
+        for call_id in std::mem::take(&mut self.tools) {
+            self.completed.insert(call_id.clone());
+            events.push(
+                AgUiEvent::ToolCallEnd {
+                    tool_call_id: call_id,
+                }
+                .into(),
+            );
+        }
+        if let Some(event) = usage {
+            events.push(event);
+        }
+        events
+    }
+}
 
 pub enum DeltaMapper {
     /// ACP's `session/update` object, mapped by the Rust ACP driver's own mapper.

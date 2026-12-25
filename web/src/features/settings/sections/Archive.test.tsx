@@ -45,7 +45,8 @@ it("retains an archived chat when restore fails and lets the person try again", 
   expect(screen.getByText(thread.title)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Unarchive" }));
   expect(await screen.findByText("No archived chats")).toBeVisible();
-  expect(screen.getByText("Chats you archive from the sidebar appear here.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Back to chats" })).toBeVisible();
+  expect(screen.queryByText("Chats you archive from the sidebar appear here.")).toBeNull();
   expect(restore).toHaveBeenCalledTimes(2);
 });
 
@@ -75,7 +76,7 @@ it("restores only the selected chat to its project and makes it searchable at th
   view.unmount();
   render(<CommandPalette start="root" onClose={() => undefined} />);
   await user.type(screen.getByRole("combobox"), "invoice dates");
-  await user.click(screen.getByRole("button", { name: /Inspect invoice dates marketing-site/ }));
+  await user.click(screen.getByRole("option", { name: /Inspect invoice dates marketing-site/ }));
   expect(window.location.hash).toBe("#/threads/restore-site");
 });
 

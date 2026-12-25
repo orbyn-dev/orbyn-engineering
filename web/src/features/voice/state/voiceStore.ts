@@ -19,22 +19,17 @@ import {
   isServerRoutedStop,
   maybeAutoDeliverNativeFinal,
   maybeStopTtsOnSpeechOnset,
-  sessionMatchesEvent,
 } from "./voiceDelivery";
 import {
   DISABLED_VOICE_RESET,
   INITIAL_VOICE_DATA,
   reduceStatusEvent,
   reduceTranscriptEvent,
+  sessionMatchesEvent,
   type VoiceState,
 } from "./voiceReducers";
 
-export {
-  botStateForVoicePhase,
-  type TranscriptFinalCallback,
-  type VoicePhase,
-  type VoiceState,
-} from "./voiceReducers";
+export { botStateForVoicePhase, type TranscriptFinalCallback, type VoicePhase, type VoiceState } from "./voiceReducers";
 
 const STREAM_RECONNECT_BASE_MS = 1000;
 const STREAM_RECONNECT_MAX_MS = 15000;
@@ -77,6 +72,10 @@ function teardownStream(): void {
   streamSubscribers = 0;
   closeActiveStream();
 }
+
+let nativeHotkeyRegistered = false;
+export const isNativeVoiceHotkeyRegistered = (): boolean => nativeHotkeyRegistered;
+export const setNativeVoiceHotkeyRegistered = (next: boolean): void => { nativeHotkeyRegistered = next; };
 
 export const useVoiceStore = create<VoiceState>((set, get) => {
   const scheduleReconnect = (rSeq: number) => {
@@ -500,22 +499,24 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     async closePill() {
       const rSeq = resetSeq;
       startSeq += 1;
-      const state = get();
-      if (inFlightStartPromise || inFlightStopPromise || state.phase === "listening" || state.activeSessionId !== null) {
-        await get().stopListening({ send: false, cancel: true });
-      }
-      if (rSeq !== resetSeq) return;
+      const s = get();
+      const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
+        ? s.stopListening({ send: false, cancel: true }) : null;
+      const myStartSeq = startSeq;
+      if (stop) await stop;
+      if (rSeq !== resetSeq || myStartSeq !== startSeq) return;
       set({ pillOpen: false, phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
     },
 
     async dismissTray() {
       const rSeq = resetSeq;
       startSeq += 1;
-      const state = get();
-      if (inFlightStartPromise || inFlightStopPromise || state.phase === "listening" || state.activeSessionId !== null) {
-        await get().stopListening({ send: false, cancel: true });
-      }
-      if (rSeq !== resetSeq) return;
+      const s = get();
+      const stop = inFlightStartPromise || inFlightStopPromise || s.phase === "listening" || s.activeSessionId !== null
+        ? s.stopListening({ send: false, cancel: true }) : null;
+      const myStartSeq = startSeq;
+      if (stop) await stop;
+      if (rSeq !== resetSeq || myStartSeq !== startSeq) return;
       set({ phase: "idle", paused: false, vadActive: false, partialText: "", finalText: "", activeSessionId: null, sessionContinuous: false, error: null });
     },
 

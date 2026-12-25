@@ -1,8 +1,8 @@
-//! OpenAI Realtime API protocol framing and WebSocket backend.
+//! OpenAI Realtime GA API protocol framing and WebSocket backend.
 //!
 //! API keys are held inside [`SecretApiKey`], supplied exclusively via the
-//! `Authorization: Bearer <key>` WebSocket upgrade header alongside `OpenAI-Beta: realtime=v1`
-//! (never logged or echoed in `Debug`), and scrubbed from any transport error before surfacing.
+//! `Authorization: Bearer <key>` WebSocket upgrade header (never logged or echoed in `Debug`),
+//! and scrubbed from any transport error before surfacing.
 
 use std::fmt;
 use std::sync::Arc;
@@ -19,49 +19,73 @@ use crate::error::{VoiceError, VoiceResult};
 
 use super::{
     LIVE_EVENT_CHANNEL_CAPACITY, LiveFrameSession, LiveFrameTransport, LiveTalkerBackend,
-    LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, SecretApiKey, TungsteniteWsTransport,
-    is_stop_phrase, redact_secret, validate_live_ws_url,
+    LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, LiveTurnDetectionMode, SecretApiKey,
+    TungsteniteWsTransport, is_stop_phrase, redact_secret, validate_live_model_id,
+    validate_live_ws_url,
 };
 
 /// Default OpenAI Realtime WebSocket endpoint base URL.
 pub const OPENAI_REALTIME_WS_URL: &str = "wss://api.openai.com/v1/realtime";
 
-/// Default OpenAI Realtime model query parameter.
-pub const OPENAI_REALTIME_DEFAULT_MODEL: &str = "gpt-4o-realtime-preview";
+/// Default OpenAI Realtime GA model query parameter.
+pub const OPENAI_REALTIME_DEFAULT_MODEL: &str = "gpt-realtime";
+
+fn has_model_query_param(url_without_fragment: &str) -> bool {
+    let Some((_, query)) = url_without_fragment.split_once('?') else {
+        return false;
+    };
+    query
+        .split('&')
+        .any(|pair| pair.split('=').next().is_some_and(|key| key == "model"))
+}
+
+fn format_endpoint_url(base: &str, model: &str) -> String {
+    let (without_frag, frag) = match base.split_once('#') {
+        Some((before, after)) => (before, Some(after)),
+        None => (base, None),
+    };
+    let with_model = if has_model_query_param(without_frag) {
+        without_frag.to_owned()
+    } else if without_frag.contains('?') {
+        if without_frag.ends_with('?') || without_frag.ends_with('&') {
+            format!("{without_frag}model={model}")
+        } else {
+            format!("{without_frag}&model={model}")
+        }
+    } else {
+        format!("{without_frag}?model={model}")
+    };
+    match frag {
+        Some(fragment) => format!("{with_model}#{fragment}"),
+        None => with_model,
+    }
+}
 
 /// Builds and validates the OpenAI Realtime WebSocket URL (`?model=<model>`, rejects
-/// non-loopback `ws://` and `?key=` query strings).
+/// non-loopback `ws://`, `?key=` query strings, and invalid model identifiers).
 pub fn build_endpoint_url(base_url: Option<&str>, model: Option<&str>) -> VoiceResult<String> {
     let base = base_url
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or(OPENAI_REALTIME_WS_URL);
-    let model = model
+    let raw_model = model
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or(OPENAI_REALTIME_DEFAULT_MODEL);
-    let candidate = if base.contains("model=") {
-        base.to_owned()
-    } else if base.contains('?') {
-        format!("{base}&model={model}")
-    } else {
-        format!("{base}?model={model}")
-    };
+    let safe_model = validate_live_model_id(raw_model, false)?;
+    let candidate = format_endpoint_url(base, &safe_model);
     validate_live_ws_url(&candidate)
 }
 
-/// Builds OpenAI Realtime WebSocket upgrade headers (`Authorization` + `OpenAI-Beta`).
+/// Builds OpenAI Realtime GA WebSocket upgrade auth headers (`Authorization: Bearer <key>`).
 pub fn build_auth_headers(api_key: &SecretApiKey) -> Vec<(String, String)> {
-    vec![
-        (
-            "Authorization".to_owned(),
-            format!("Bearer {}", api_key.expose()),
-        ),
-        ("OpenAI-Beta".to_owned(), "realtime=v1".to_owned()),
-    ]
+    vec![(
+        "Authorization".to_owned(),
+        format!("Bearer {}", api_key.expose()),
+    )]
 }
 
-/// Encodes the `session.update` client event configuring modalities, instructions, voice, and tools.
+/// Encodes the OpenAI Realtime GA `session.update` client event.
 pub fn encode_session_update(config: &LiveTalkerConfig) -> Value {
     let voice = config
         .voice_name
@@ -83,7 +107,7 @@ pub fn encode_session_update(config: &LiveTalkerConfig) -> Value {
         })
         .collect();
 
-    let mut transcription = json!({ "model": "whisper-1" });
+    let mut transcription = json!({ "model": "gpt-4o-mini-transcribe" });
     if let Some(locale) = crate::tts::normalize_locale_hint(Some(&config.locale))
         && let Some(primary_lang) = locale
             .split(['-', '_'])
@@ -93,25 +117,49 @@ pub fn encode_session_update(config: &LiveTalkerConfig) -> Value {
         transcription["language"] = json!(primary_lang.to_ascii_lowercase());
     }
 
-    let mut turn_detection = json!({ "type": "server_vad" });
-    if let Some(silence_ms) = config.turn_end_silence_ms {
-        turn_detection["silence_duration_ms"] =
-            json!(crate::vad::clamp_turn_end_silence_ms(silence_ms));
-    }
+    let turn_detection = match config.turn_detection {
+        LiveTurnDetectionMode::SemanticVad => json!({
+            "type": "semantic_vad",
+            "eagerness": config.turn_eagerness.as_str(),
+            "create_response": true,
+            "interrupt_response": true,
+        }),
+        LiveTurnDetectionMode::ServerVad => {
+            let mut vad = json!({
+                "type": "server_vad",
+                "create_response": true,
+                "interrupt_response": true,
+            });
+            if let Some(silence_ms) = config.turn_end_silence_ms {
+                vad["silence_duration_ms"] =
+                    json!(crate::vad::clamp_turn_end_silence_ms(silence_ms));
+            }
+            vad
+        }
+    };
 
-    let mut session = json!({
-        "modalities": ["audio", "text"],
-        "instructions": config.system_prompt,
+    let mut audio_output = json!({
+        "format": { "type": "audio/pcm", "rate": 24_000 },
         "voice": voice,
-        "input_audio_format": "pcm16",
-        "output_audio_format": "pcm16",
-        "input_audio_transcription": transcription,
-        "turn_detection": turn_detection,
-        "tools": tools,
     });
     if let Some(rate) = config.tts_rate {
-        session["speed"] = json!(crate::tts::clamp_tts_rate(rate));
+        audio_output["speed"] = json!(crate::tts::clamp_tts_rate(rate));
     }
+
+    let session = json!({
+        "type": "realtime",
+        "output_modalities": ["audio"],
+        "instructions": config.system_prompt,
+        "tools": tools,
+        "audio": {
+            "input": {
+                "format": { "type": "audio/pcm", "rate": 24_000 },
+                "transcription": transcription,
+                "turn_detection": turn_detection,
+            },
+            "output": audio_output,
+        },
+    });
 
     json!({
         "type": "session.update",
@@ -213,7 +261,10 @@ pub fn parse_server_event(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
                 }
             }
         }
-        "response.audio_transcript.delta" | "response.text.delta" => {
+        "response.audio_transcript.delta"
+        | "response.output_audio_transcript.delta"
+        | "response.text.delta"
+        | "response.output_text.delta" => {
             if let Some(delta) = value
                 .get("delta")
                 .and_then(Value::as_str)
@@ -225,7 +276,7 @@ pub fn parse_server_event(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
                 });
             }
         }
-        "response.audio_transcript.done" => {
+        "response.audio_transcript.done" | "response.output_audio_transcript.done" => {
             if let Some(text) = value
                 .get("transcript")
                 .and_then(Value::as_str)
@@ -237,7 +288,7 @@ pub fn parse_server_event(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
                 });
             }
         }
-        "response.text.done" => {
+        "response.text.done" | "response.output_text.done" => {
             if let Some(text) = value
                 .get("text")
                 .and_then(Value::as_str)
@@ -249,7 +300,7 @@ pub fn parse_server_event(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
                 });
             }
         }
-        "response.audio.delta" => {
+        "response.audio.delta" | "response.output_audio.delta" => {
             if let Some(b64) = value.get("delta").and_then(Value::as_str)
                 && let Ok(bytes) = BASE64_STANDARD.decode(b64)
             {
@@ -307,6 +358,8 @@ struct OpenAiSessionHandle {
 /// OpenAI Realtime full-duplex talker backend.
 pub struct OpenAiRealtimeBackend {
     api_key: SecretApiKey,
+    base_url: String,
+    model_override: Option<String>,
     endpoint_url: String,
     transport: Arc<dyn LiveFrameTransport>,
     events_tx: broadcast::Sender<LiveTalkerEvent>,
@@ -336,23 +389,21 @@ impl OpenAiRealtimeBackend {
         transport: Arc<dyn LiveFrameTransport>,
     ) -> Self {
         let (events_tx, _) = broadcast::channel(LIVE_EVENT_CHANNEL_CAPACITY);
-        let base = endpoint_url
+        let base_url = endpoint_url
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .unwrap_or(OPENAI_REALTIME_WS_URL);
-        let model = model
+            .unwrap_or(OPENAI_REALTIME_WS_URL)
+            .to_owned();
+        let model_override = model
             .map(str::trim)
             .filter(|value| !value.is_empty())
-            .unwrap_or(OPENAI_REALTIME_DEFAULT_MODEL);
-        let endpoint_url = if base.contains("model=") {
-            base.to_owned()
-        } else if base.contains('?') {
-            format!("{base}&model={model}")
-        } else {
-            format!("{base}?model={model}")
-        };
+            .map(str::to_owned);
+        let endpoint_url = build_endpoint_url(Some(&base_url), model_override.as_deref())
+            .unwrap_or_else(|_| base_url.clone());
         Self {
             api_key,
+            base_url,
+            model_override,
             endpoint_url,
             transport,
             events_tx,
@@ -366,9 +417,18 @@ impl OpenAiRealtimeBackend {
     }
 
     async fn send_json(&self, payload: Value) -> VoiceResult<()> {
-        let serialized = serde_json::to_string(&payload).map_err(|err| {
-            VoiceError::Audio(format!("failed to encode OpenAI Realtime frame: {err}"))
-        })?;
+        self.send_json_sequence(&[payload]).await
+    }
+
+    async fn send_json_sequence(&self, payloads: &[Value]) -> VoiceResult<()> {
+        let serialized: Vec<String> = payloads
+            .iter()
+            .map(|payload| {
+                serde_json::to_string(payload).map_err(|err| {
+                    VoiceError::Audio(format!("failed to encode OpenAI Realtime frame: {err}"))
+                })
+            })
+            .collect::<VoiceResult<_>>()?;
         let guard = self.active.lock().await;
         let handle = guard
             .as_ref()
@@ -376,11 +436,14 @@ impl OpenAiRealtimeBackend {
                 engine: "openai_realtime".to_owned(),
                 detail: "OpenAI Realtime session is not connected".to_owned(),
             })?;
-        handle
-            .session
-            .send_text_frame(serialized)
-            .await
-            .map_err(|err| self.scrub_error(err))
+        for frame in serialized {
+            handle
+                .session
+                .send_text_frame(frame)
+                .await
+                .map_err(|err| self.scrub_error(err))?;
+        }
+        Ok(())
     }
 
     fn scrub_error(&self, err: VoiceError) -> VoiceError {
@@ -402,8 +465,15 @@ impl LiveTalkerBackend for OpenAiRealtimeBackend {
         &mut self,
         config: LiveTalkerConfig,
     ) -> VoiceResult<broadcast::Receiver<LiveTalkerEvent>> {
-        let validated_url =
-            validate_live_ws_url(&self.endpoint_url).map_err(|err| self.scrub_error(err))?;
+        let effective_model = config
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .or(self.model_override.as_deref());
+        let validated_url = build_endpoint_url(Some(&self.base_url), effective_model)
+            .map_err(|err| self.scrub_error(err))?;
+        self.endpoint_url = validated_url.clone();
         let headers = build_auth_headers(&self.api_key);
         let (session, mut inbound_rx) = self
             .transport
@@ -451,12 +521,17 @@ impl LiveTalkerBackend for OpenAiRealtimeBackend {
             }
         });
 
-        *self.active.lock().await = Some(OpenAiSessionHandle {
+        let previous = self.active.lock().await.replace(OpenAiSessionHandle {
             session,
             screen_frames_enabled: config.enable_screen_frames,
             reader_task,
             closed_emitted,
         });
+        if let Some(old) = previous {
+            old.closed_emitted.store(true, Ordering::SeqCst);
+            old.reader_task.abort();
+            let _ = old.session.close().await;
+        }
 
         Ok(rx)
     }
@@ -481,14 +556,16 @@ impl LiveTalkerBackend for OpenAiRealtimeBackend {
     }
 
     async fn send_text(&self, text: &str) -> VoiceResult<()> {
-        self.send_json(encode_user_text_item(text)).await?;
-        self.send_json(encode_response_create()).await
+        self.send_json_sequence(&[encode_user_text_item(text), encode_response_create()])
+            .await
     }
 
     async fn send_tool_result(&self, call_id: &str, _name: &str, result: Value) -> VoiceResult<()> {
-        self.send_json(encode_tool_result_item(call_id, &result))
-            .await?;
-        self.send_json(encode_response_create()).await
+        self.send_json_sequence(&[
+            encode_tool_result_item(call_id, &result),
+            encode_response_create(),
+        ])
+        .await
     }
 
     async fn interrupt_playback(&self) -> VoiceResult<()> {

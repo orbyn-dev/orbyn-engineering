@@ -171,6 +171,7 @@ export function CrewSetupRoleTable({
                 {canIsolate ? (
                   <ToggleSwitch
                     className="crew-table-toggle"
+                    hideLabel
                     label={`Isolated worktree for ${roleLabel}`}
                     checked={role.isolatedWorktree}
                     onChange={(checked) =>
@@ -185,6 +186,7 @@ export function CrewSetupRoleTable({
                 <div className="ch-role-end-controls">
                   <ToggleSwitch
                     className="crew-table-toggle"
+                    hideLabel
                     label={`Enable ${roleLabel}`}
                     checked={role.enabled}
                     onChange={(checked) =>

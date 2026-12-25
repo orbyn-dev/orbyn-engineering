@@ -293,14 +293,10 @@ fn sanitize_engine_for_emit(engine: &SyncedEngineUsage) -> SyncedEngineUsage {
             day: strip_control(&entry.day),
             model: sanitize_text(&entry.model, MAX_MODEL_LEN, "unknown"),
             tier: sanitize_text(&entry.tier, MAX_TIER_LEN, "other"),
-            account: entry.account.as_deref().map(|account| {
-                let trimmed = account.trim();
-                if trimmed.is_empty() || trimmed.chars().count() > MAX_MODEL_LEN {
-                    "unknown".to_owned()
-                } else {
-                    strip_control(trimmed)
-                }
-            }),
+            account: entry
+                .account
+                .as_deref()
+                .map(|account| sanitize_text(account, MAX_ENGINE_NAME_LEN, "unknown")),
             input: entry.input,
             output: entry.output,
             cache_read: entry.cache_read,
@@ -841,11 +837,14 @@ mod tests {
     #[test]
     fn to_record_filters_non_finite_and_negative_costs() {
         let mut snap = sample_snapshot();
-        snap.engines[0].entries[0].estimated_cost = Some(f64::NAN);
-        snap.engines[0].entries[1].estimated_cost = Some(-1.0);
-        let record = to_record(&snap, stamp());
-        let parsed = from_record(&record).expect("sanitized record is valid");
-        assert_eq!(parsed.engines[0].entries[0].estimated_cost, None);
-        assert_eq!(parsed.engines[0].entries[1].estimated_cost, None);
+        let e0 = &mut snap.engines[0].entries;
+        (e0[0].estimated_cost, e0[1].estimated_cost) = (Some(f64::NAN), Some(-1.0));
+        e0[0].account = Some("a".repeat(MAX_ENGINE_NAME_LEN + 20));
+        e0[1].account = Some("\x07\x08".to_owned());
+        let parsed = from_record(&to_record(&snap, stamp())).expect("sanitized record is valid");
+        let e = &parsed.engines[0].entries;
+        assert_eq!((e[0].estimated_cost, e[1].estimated_cost), (None, None));
+        assert_eq!(e[0].account, Some("a".repeat(MAX_ENGINE_NAME_LEN)));
+        assert_eq!(e[1].account.as_deref(), Some("unknown"));
     }
 }

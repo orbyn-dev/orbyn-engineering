@@ -81,7 +81,6 @@ pub struct Core {
     /// Pull request and forge reads answered from the last known value, refreshed in the
     /// background: asking a forge costs a process and a round trip.
     pub(crate) scm_reads: Arc<crate::source_control::scm::read_cache::ScmReads>,
-    /// The last lists of tools and connectors each engine reported.
     /// What each engine's tools check last said, served at once while it is asked again.
     pub(crate) health_reads: crate::util::swr::Swr<orbyn_contracts::DependencyHealth>,
     /// The project scope catalog's observations, shared by the settings reads that
@@ -169,8 +168,6 @@ impl Core {
         restrict_data_dir(&config.data_dir);
         let lock = take_owner_lock(&config.data_dir)?;
         let timings = crate::operations::local_trace::LocalTrace::open(&config.data_dir)?;
-        // A preview outlives no process, so any profile here is a leftover.
-        let _ = std::fs::remove_dir_all(config.data_dir.join("preview-profiles"));
         // A new epoch per process start fences anything the last process left.
         let epoch = new_id();
         let store = Arc::new(Store::open(&config.data_dir.join("orbyn.sqlite3"), epoch)?);
@@ -270,7 +267,34 @@ impl Core {
             terminals: terminals.clone(),
             previews: previews.clone(),
         }));
-        clean_stale_run_dirs(&config.data_dir.join("runs"));
+        // Sweep pre-existing `.trash-*` dirs and rename non-empty leftover dirs in O(1) for one background delete.
+        let mut trash_dirs: Vec<std::path::PathBuf> = std::fs::read_dir(&config.data_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|s| s.starts_with(".trash-"))
+            })
+            .collect();
+        for dir in ["preview-profiles", "runs"] {
+            let path = config.data_dir.join(dir);
+            if std::fs::remove_dir(&path).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+                let trash = config.data_dir.join(format!(".trash-{}", new_id()));
+                if std::fs::rename(&path, &trash).is_ok() {
+                    trash_dirs.push(trash);
+                } else if dir == "runs" {
+                    clean_stale_run_dirs(&path);
+                } else {
+                    remove_stale_dir(&path);
+                }
+            }
+        }
+        if !trash_dirs.is_empty() {
+            std::thread::spawn(move || trash_dirs.iter().for_each(|p| remove_stale_dir(p)));
+        }
         let usage = Arc::new(UsageCenter::new(&config.data_dir)?);
         let updates = Arc::new(UpdateCenter::new(
             store.clone(),
@@ -477,85 +501,59 @@ impl Core {
         let _ = self.engines.statuses(true).await;
     }
 
-    pub async fn codex_auth_status(
-        &self,
-        engine_id: &str,
-    ) -> Result<orbyn_contracts::CodexAuthStatus> {
-        let program = self.engines.codex_program(engine_id)?;
-        let shadow = self.codex_shadow_home(engine_id);
-        let env = self.engines.codex_auxiliary_env(engine_id);
+    pub async fn codex_auth_status(&self, id: &str) -> Result<orbyn_contracts::CodexAuthStatus> {
+        let (p, s, e) = (
+            self.engines.codex_program(id)?,
+            self.codex_shadow_home(id),
+            self.engines.codex_auxiliary_env(id),
+        );
         Ok(self
             .codex_auth
-            .status(
-                engine_id,
-                &program,
-                shadow.as_deref(),
-                Some(&self.config.data_dir),
-                &env,
-            )
+            .status(id, &p, s.as_deref(), Some(&self.config.data_dir), &e)
             .await)
     }
 
     pub async fn codex_auth_start(
         &self,
-        engine_id: &str,
+        id: &str,
         req: orbyn_contracts::CodexAuthStartRequest,
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
-        let program = self.engines.codex_program(engine_id)?;
-        let shadow = self.codex_shadow_home(engine_id);
-        let env = self.engines.codex_auxiliary_env(engine_id);
+        let (p, s, e) = (
+            self.engines.codex_program(id)?,
+            self.codex_shadow_home(id),
+            self.engines.codex_auxiliary_env(id),
+        );
         let status = self
             .codex_auth
-            .start(
-                engine_id,
-                &program,
-                shadow.as_deref(),
-                Some(&self.config.data_dir),
-                &env,
-                req,
-            )
+            .start(id, &p, s.as_deref(), Some(&self.config.data_dir), &e, req)
             .await?;
         self.refresh_codex_statuses().await;
         Ok(status)
     }
 
-    pub async fn codex_auth_cancel(
-        &self,
-        engine_id: &str,
-    ) -> Result<orbyn_contracts::CodexAuthStatus> {
-        let program = self.engines.codex_program(engine_id)?;
-        let shadow = self.codex_shadow_home(engine_id);
-        let env = self.engines.codex_auxiliary_env(engine_id);
+    pub async fn codex_auth_cancel(&self, id: &str) -> Result<orbyn_contracts::CodexAuthStatus> {
+        let (p, s, e) = (
+            self.engines.codex_program(id)?,
+            self.codex_shadow_home(id),
+            self.engines.codex_auxiliary_env(id),
+        );
         let status = self
             .codex_auth
-            .cancel(
-                engine_id,
-                &program,
-                shadow.as_deref(),
-                Some(&self.config.data_dir),
-                &env,
-            )
+            .cancel(id, &p, s.as_deref(), Some(&self.config.data_dir), &e)
             .await?;
         self.refresh_codex_statuses().await;
         Ok(status)
     }
 
-    pub async fn codex_auth_logout(
-        &self,
-        engine_id: &str,
-    ) -> Result<orbyn_contracts::CodexAuthStatus> {
-        let program = self.engines.codex_program(engine_id)?;
-        let shadow = self.codex_shadow_home(engine_id);
-        let env = self.engines.codex_auxiliary_env(engine_id);
+    pub async fn codex_auth_logout(&self, id: &str) -> Result<orbyn_contracts::CodexAuthStatus> {
+        let (p, s, e) = (
+            self.engines.codex_program(id)?,
+            self.codex_shadow_home(id),
+            self.engines.codex_auxiliary_env(id),
+        );
         let status = self
             .codex_auth
-            .logout(
-                engine_id,
-                &program,
-                shadow.as_deref(),
-                Some(&self.config.data_dir),
-                &env,
-            )
+            .logout(id, &p, s.as_deref(), Some(&self.config.data_dir), &e)
             .await?;
         self.refresh_codex_statuses().await;
         Ok(status)
@@ -563,20 +561,16 @@ impl Core {
 
     pub async fn codex_mcp_oauth(
         &self,
-        engine_id: &str,
+        id: &str,
         req: orbyn_contracts::CodexMcpOauthRequest,
     ) -> Result<orbyn_contracts::CodexMcpOauthResponse> {
-        let program = self.engines.codex_program(engine_id)?;
-        let shadow = self.codex_shadow_home(engine_id);
-        let env = self.engines.codex_auxiliary_env(engine_id);
+        let (p, s, e) = (
+            self.engines.codex_program(id)?,
+            self.codex_shadow_home(id),
+            self.engines.codex_auxiliary_env(id),
+        );
         self.codex_auth
-            .start_mcp_oauth(
-                &program,
-                shadow.as_deref(),
-                Some(&self.config.data_dir),
-                &env,
-                req,
-            )
+            .start_mcp_oauth(&p, s.as_deref(), Some(&self.config.data_dir), &e, req)
             .await
     }
 
@@ -591,5 +585,13 @@ impl Core {
             .await?;
         self.refresh_codex_statuses().await;
         Ok(status)
+    }
+}
+
+fn remove_stale_dir(path: &std::path::Path) {
+    if let Err(error) = std::fs::remove_dir_all(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(path = %path.display(), %error, "could not remove stale directory");
     }
 }

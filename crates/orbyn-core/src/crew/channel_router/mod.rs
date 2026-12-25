@@ -11,6 +11,7 @@
 //! - `NoSidebarSpam`: delegated bot sessions belong strictly to `parent_thread_id` and are
 //!   surfaced only via per-thread `DelegatedBotSummary` records + SSE broadcasts.
 
+mod bus;
 mod checkpoint;
 mod delegation;
 mod dispatch;
@@ -43,10 +44,9 @@ use crate::crew::bot_drain::BotDrainScheduler;
 use crate::error::{CoreError, Result};
 use crate::store::Store;
 
-use state::{
-    CHANNEL_BROADCAST_CAPACITY, ThreadChannelRecord, TrackedTask, is_builder_writer,
-    status_label_for, summary_from_config,
-};
+use super::channel_runner::is_writer_bot_config;
+use bus::ThreadEventBus;
+use state::{ThreadChannelRecord, TrackedTask, status_label_for, summary_from_config};
 
 type StopAllHook = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -65,7 +65,7 @@ pub struct ThreadChannelService {
     /// that build the service without a store.
     store: Option<Arc<Store>>,
     scheduler: Arc<BotDrainScheduler>,
-    events: broadcast::Sender<ThreadChannelEvent>,
+    events: ThreadEventBus,
     on_stop_all: OnceLock<StopAllHook>,
 }
 
@@ -82,14 +82,13 @@ impl ThreadChannelService {
     }
 
     fn build(scheduler: Arc<BotDrainScheduler>, store: Option<Arc<Store>>) -> Self {
-        let (events, _) = broadcast::channel(CHANNEL_BROADCAST_CAPACITY);
         Self {
             threads: Mutex::new(HashMap::new()),
             retired_seqs: Mutex::new(HashMap::new()),
             task_turns: Mutex::new(HashMap::new()),
             store,
             scheduler,
-            events,
+            events: ThreadEventBus::new(),
             on_stop_all: OnceLock::new(),
         }
     }
@@ -175,8 +174,20 @@ impl ThreadChannelService {
         let _ = self.on_stop_all.set(hook);
     }
 
+    /// Subscribes to every thread's channel events (wildcard stream).
     pub fn subscribe(&self) -> broadcast::Receiver<ThreadChannelEvent> {
-        self.events.subscribe()
+        self.events.subscribe_all()
+    }
+
+    /// Subscribes to channel events for one `thread_id` on its isolated shard so bursts on
+    /// other threads never cause `RecvError::Lagged` for this subscriber.
+    pub fn subscribe_thread(&self, thread_id: &str) -> broadcast::Receiver<ThreadChannelEvent> {
+        self.events.subscribe_thread(thread_id)
+    }
+
+    #[cfg(test)]
+    pub(super) fn bus_shard_count(&self) -> usize {
+        self.events.shard_count()
     }
 
     fn emit(&self, thread_id: &str, state: ThreadChannelState, bots: Vec<DelegatedBotSummary>) {
@@ -209,7 +220,7 @@ impl ThreadChannelService {
             seq: Some(next_seq),
         };
         // Broadcast send is non-blocking; sending under the lock preserves strict FIFO seq order.
-        let _ = self.events.send(event);
+        self.events.send(event);
     }
 
     /// Current monotonic channel sequence for `thread_id` (`0` before any update is emitted).
@@ -379,22 +390,22 @@ impl ThreadChannelService {
         if queued_items.is_empty() {
             return;
         }
-        let global_roster = store
-            .crew_global_settings()
-            .map(|settings| settings.default_roster)
-            .unwrap_or_default();
-        let default_face_style = store
-            .crew_global_settings()
-            .map(|g| g.default_face_style)
-            .unwrap_or_default();
+        let global = store.crew_global_settings().unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not load crew global settings during queue rehydration");
+            Default::default()
+        });
+        let (global_roster, default_face_style) =
+            (global.default_roster, global.default_face_style);
         let mut profiles: HashMap<String, ProjectCrewProfile> = HashMap::new();
         let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
         for item in queued_items {
             let profile = profiles.entry(item.project_id.clone()).or_insert_with(|| {
                 store
                     .project_crew_profile(&item.project_id)
-                    .ok()
-                    .flatten()
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, project_id = %item.project_id, "could not load project crew profile during queue rehydration");
+                        None
+                    })
                     .unwrap_or_else(|| ProjectCrewProfile::unconfigured(&item.project_id))
             });
             let rec = threads.entry(item.thread_id.clone()).or_default();
@@ -418,7 +429,7 @@ impl ThreadChannelService {
                 enabled: true,
                 skill_profile: None,
             });
-            let builder_root = is_builder_writer(&cfg);
+            let builder_root = is_writer_bot_config(&cfg);
             if !rec.tasks.iter().any(|t| t.task_id == item.task_id) {
                 rec.tasks.push(TrackedTask {
                     task_id: item.task_id.clone(),
@@ -560,6 +571,7 @@ impl ThreadChannelService {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
             threads.remove(thread_id);
         }
+        self.events.cleanup_thread(thread_id);
         retired
     }
 }

@@ -19,17 +19,6 @@ pub(super) fn codex_model_family(slug: &str) -> &str {
         .unwrap_or(slug)
 }
 
-/// Minimum Codex CLI version required to discover a known model.
-#[cfg(test)]
-pub(super) fn min_cli_version(slug: &str) -> Option<&'static str> {
-    match codex_model_family(slug) {
-        "gpt-6.3-astra" => Some("0.177.3"),
-        "gpt-6.1-sol" | "gpt-6-astra" => Some("0.153.0"),
-        "gpt-6-luna" => Some("0.155.0"),
-        _ => None,
-    }
-}
-
 fn known_label(slug: &str) -> Option<&'static str> {
     match codex_model_family(slug) {
         "gpt-6.3-astra" => Some("GPT-6.3 Astra"),
@@ -53,14 +42,23 @@ pub(super) fn parse_model(value: &Value) -> Option<ModelInfo> {
     let reported = value
         .get("supportedReasoningEfforts")
         .and_then(Value::as_array);
+    let valid_reported: Vec<&Value> = reported
+        .into_iter()
+        .flatten()
+        .filter(|option| {
+            option
+                .get("reasoningEffort")
+                .and_then(Value::as_str)
+                .is_some()
+        })
+        .collect();
     let mut effort = effort_option(
-        reported
-            .into_iter()
-            .flatten()
+        valid_reported
+            .iter()
             .filter_map(|option| option.get("reasoningEffort")?.as_str()),
         default_effort.as_deref(),
     );
-    for (choice, option) in effort.values.iter_mut().zip(reported.into_iter().flatten()) {
+    for (choice, option) in effort.values.iter_mut().zip(valid_reported) {
         choice.description = text(option, "description").filter(|text| !text.is_empty());
     }
     let mut options = Vec::new();
@@ -197,7 +195,7 @@ fn cyber_access_option(value: &Value) -> Option<ModelOption> {
         }
         extras.push(raw.to_owned());
     }
-    if programs.is_empty() {
+    if extras.is_empty() {
         return None;
     }
     let mut values = vec![ModelOptionValue {
@@ -328,14 +326,9 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn model_family_min_version_and_labels_work() {
+    fn model_family_and_labels_work() {
         assert_eq!(codex_model_family("openai.gpt-6.3-astra"), "gpt-6.3-astra");
         assert_eq!(codex_model_family("gpt-6-luna"), "gpt-6-luna");
-        assert_eq!(min_cli_version("openai.gpt-6.3-astra"), Some("0.177.3"));
-        assert_eq!(min_cli_version("gpt-6.1-sol"), Some("0.153.0"));
-        assert_eq!(min_cli_version("gpt-6-astra"), Some("0.153.0"));
-        assert_eq!(min_cli_version("gpt-6-luna"), Some("0.155.0"));
-        assert_eq!(min_cli_version("gpt-daybreak-blue-latest"), None);
 
         let astra = parse_model(&json!({
             "model": "gpt-6-astra",
@@ -467,5 +460,38 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_daybreak_config_toml(Some(dir.path())), Some(true));
+    }
+
+    #[test]
+    fn parse_model_aligns_effort_descriptions_and_omits_single_standard_cyber_picker() {
+        let model = parse_model(&json!({
+            "model": "gpt-test",
+            "supportedReasoningEfforts": [
+                { "description": "malformed entry missing reasoningEffort" },
+                { "reasoningEffort": "low", "description": "Fast responses" },
+                { "reasoningEffort": 42, "description": "non-string effort" },
+                { "reasoningEffort": "high", "description": "Deep reasoning" }
+            ],
+            "availableAccessPrograms": { "cyber": ["standard", "", null] }
+        }))
+        .unwrap();
+
+        let effort = model.options.iter().find(|o| o.id == "effort").unwrap();
+        let pairs: Vec<(&str, Option<&str>)> = effort
+            .values
+            .iter()
+            .map(|v| (v.id.as_str(), v.description.as_deref()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("low", Some("Fast responses")),
+                ("high", Some("Deep reasoning")),
+            ]
+        );
+        assert!(
+            model.options.iter().all(|o| o.id != CYBER_ACCESS),
+            "cyber_access_option must not emit a 1-option Standard-only picker"
+        );
     }
 }

@@ -1,4 +1,7 @@
 import { Code2, Monitor } from "lucide-react";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
+import "../../../styles/rich-content.css";
 import type { IdeStatus } from "../../../api/types";
 import { NativeButton } from "../../../ui/native";
 import { useIdeMode } from "../ideModeStore";

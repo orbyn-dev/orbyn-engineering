@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::time::Instant;
 
 use futures_util::StreamExt;
 use orbyn_contracts::{
@@ -23,22 +22,7 @@ impl Core {
                 "The ACP registry URL is not usable.".into(),
             ));
         }
-        let now = Instant::now();
-        if let Some(fresh) = REGISTRY_CACHE.get_fresh(url, now) {
-            return Ok(fresh);
-        }
-        match fetch_registry_agents(&self.http, url).await {
-            Ok(agents) => {
-                REGISTRY_CACHE.put(url, agents.clone(), Instant::now());
-                Ok(agents)
-            }
-            Err(error) => {
-                if let Some(stale) = REGISTRY_CACHE.get_stale(url, Instant::now()) {
-                    return Ok(stale);
-                }
-                Err(error)
-            }
-        }
+        cached_registry_agents(&self.http, url).await
     }
 
     /// Agents matching every word of `query`, by name, id or description.

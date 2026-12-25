@@ -24,6 +24,9 @@ mod policy_tests;
 #[cfg(test)]
 #[path = "tests/stream_overlay_tests.rs"]
 mod stream_overlay_tests;
+#[cfg(test)]
+#[path = "tests/support.rs"]
+mod test_support;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -382,14 +385,7 @@ impl ComputerGateway {
         check_cancel()?;
         // Gate capability/mode BEFORE resolve/resolve_target so Computer Use never wakes or
         // launches the helper app when Computer Use is Off or a mutating action is blocked.
-        let kind_hint = match action.action.split('.').next() {
-            Some("desktop" | "overlay") => Some(ActionKind::Computer),
-            Some("browser") => Some(ActionKind::Browser),
-            _ => None,
-        };
-        if let Some(kind) = kind_hint {
-            policy::check_action_gate_enabled(&self.store, kind, &action.action)?;
-        }
+        let kind_hint = self.check_action_kind_gate(&action.action)?;
         let mut resolved = self.backend.resolve(&action).await?;
         if kind_hint != Some(resolved.kind) {
             policy::check_action_gate_enabled(&self.store, resolved.kind, &action.action)?;
@@ -516,6 +512,17 @@ impl ComputerGateway {
             data: outcome?,
         })
     }
+    pub(super) fn check_action_kind_gate(&self, action: &str) -> Result<Option<ActionKind>> {
+        let kind_hint = match action.split('.').next() {
+            Some("desktop" | "overlay") => Some(ActionKind::Computer),
+            Some("browser") => Some(ActionKind::Browser),
+            _ => None,
+        };
+        if let Some(kind) = kind_hint {
+            policy::check_action_gate_enabled(&self.store, kind, action)?;
+        }
+        Ok(kind_hint)
+    }
 }
 
 /// Ensures remembered coarse `=pointer` / `=pointer <wid>` Allow rules (or a caller passing
@@ -546,3 +553,7 @@ fn harden_risky_pointer_ask(
     ask.target = format!("{}#raw-{nonce}", ask.target);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests/instant_gate_tests.rs"]
+mod instant_gate_tests;

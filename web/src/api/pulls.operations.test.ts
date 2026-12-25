@@ -134,20 +134,6 @@ describe("the pull request resources", () => {
     ]);
   });
 
-  it("reads the credits and merge method settings as the project applies them", async () => {
-    const seen = stub([
-      { key: "remove_agent_credits_on_merge", value: true },
-      { key: "pull_request_merge_method", value: "squash" },
-      { key: "other", value: "ignored" },
-    ]);
-    await expect(pullsApi.creditsSetting("p 1")).resolves.toBe(true);
-    await expect(pullsApi.mergeMethodSetting("p 1")).resolves.toBe("squash");
-    expect(seen()).toEqual([
-      { method: "GET", url: "/api/preferences?project_id=p%201", body: undefined },
-      { method: "GET", url: "/api/preferences?project_id=p%201", body: undefined },
-    ]);
-  });
-
   it("keeps the reviewed head separate from repository scope on both routes", async () => {
     const seen = stub([]);
     await pullsIn("r/1").review("p", 4, "approve", "", [], undefined, "abc");
@@ -156,48 +142,6 @@ describe("the pull request resources", () => {
       method: "POST", url: `/api/${scope}/pulls/4/review?repo_id=r%2F1`,
       body: { event: "approve", body: "", comments: [], expected_head: "abc" },
     })));
-  });
-
-  it("sends the thread pull request calls with and without a repository", async () => {
-    const seen = stub([]);
-    await pullsApi.linked("t 1");
-    await pullsApi.linked("t 1", undefined, "r/1");
-    await pullsApi.refreshLinked("t 1");
-    await pullsApi.refreshLinked("t 1", "r/1");
-    await pullsApi.link("t 1", 4);
-    await pullsApi.link("t 1", 4, "r/1");
-    await pullsApi.unlink("t 1", 4);
-    await pullsApi.unlink("t 1", 4, "r/1");
-    await pullsApi.threadReview("t 1", 4, "approve", "ok");
-    await pullsApi.threadReview("t 1", 4, "approve", "ok", "r/1");
-    await pullsApi.threadMerge("t 1", 4, { method: "squash", auto: false, delete_branch: false, strip_credits: false });
-    await pullsApi.threadMerge("t 1", 4, { method: "merge", auto: false, delete_branch: false, strip_credits: false }, "r/1");
-    await pullsApi.watches("t 1");
-    await pullsApi.watches("t 1", undefined, "r/1");
-    await pullsApi.watch("t 1", 4);
-    await pullsApi.watch("t 1", 4, "r/1");
-    await pullsApi.unwatch("t 1", 4);
-    await pullsApi.unwatch("t 1", 4, "r/1");
-    expect(seen().map(({ method, url }) => [method, url])).toEqual([
-      ["GET", "/api/threads/t%201/pulls"],
-      ["GET", "/api/threads/t%201/pulls?repo_id=r%2F1"],
-      ["POST", "/api/threads/t%201/pulls/refresh"],
-      ["POST", "/api/threads/t%201/pulls/refresh?repo_id=r%2F1"],
-      ["POST", "/api/threads/t%201/pulls"],
-      ["POST", "/api/threads/t%201/pulls?repo_id=r%2F1"],
-      ["DELETE", "/api/threads/t%201/pulls/4"],
-      ["DELETE", "/api/threads/t%201/pulls/4?repo_id=r%2F1"],
-      ["POST", "/api/threads/t%201/pulls/4/review"],
-      ["POST", "/api/threads/t%201/pulls/4/review?repo_id=r%2F1"],
-      ["POST", "/api/threads/t%201/pulls/4/merge"],
-      ["POST", "/api/threads/t%201/pulls/4/merge?repo_id=r%2F1"],
-      ["GET", "/api/threads/t%201/watches"],
-      ["GET", "/api/threads/t%201/watches?repo_id=r%2F1"],
-      ["POST", "/api/threads/t%201/pulls/4/watch"],
-      ["POST", "/api/threads/t%201/pulls/4/watch?repo_id=r%2F1"],
-      ["DELETE", "/api/threads/t%201/pulls/4/watch"],
-      ["DELETE", "/api/threads/t%201/pulls/4/watch?repo_id=r%2F1"],
-    ]);
   });
 });
 

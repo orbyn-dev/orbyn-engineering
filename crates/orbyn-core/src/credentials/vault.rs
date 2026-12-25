@@ -438,8 +438,8 @@ impl VaultService {
         let ok = self
             .store
             .delete_vault_item(id, &audit(actor, "vault.delete", id, json!({})))?;
-        if ok {
-            let _ = self.sync_redaction_needles();
+        if ok && let Err(error) = self.sync_redaction_needles() {
+            tracing::warn!(%error, "could not refresh redaction needles after vault delete");
         }
         Ok(ok)
     }
@@ -526,11 +526,15 @@ impl VaultService {
     }
 
     pub fn sync_redaction_needles(&self) -> Result<usize> {
-        let rows = self.store.list_vault_items(None, None)?;
-        if rows.is_empty() {
+        let has_items: bool =
+            self.store
+                .reader()
+                .query_row("SELECT EXISTS(SELECT 1 FROM vault_items)", [], |r| r.get(0))?;
+        if !has_items {
             self.store.set_vault_redaction_needles(Vec::new());
             return Ok(0);
         }
+        let rows = self.store.list_vault_items(None, None)?;
         let (k, _) = self.keys.load_or_create_master_key()?;
         let needles: Vec<_> = rows.into_iter().filter_map(|r| {
             self.open(&k, &r).map(|value| VaultRedactionNeedle { label: r.env_var_name.unwrap_or(r.name), value })
@@ -546,13 +550,7 @@ impl VaultService {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct TempDir(PathBuf);
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::testing::TempDir;
 
     #[test]
     fn env_name_distinguishes_malformed_and_reserved_errors() {
@@ -571,9 +569,8 @@ mod tests {
             Some("MY_API_KEY")
         );
 
-        let dir = TempDir(std::env::temp_dir().join(format!("orbyn-vault-env-{}", new_id())));
-        std::fs::create_dir_all(&dir.0).unwrap();
-        let store = Arc::new(Store::open(&dir.0.join("orbyn.sqlite3"), "e").unwrap());
+        let dir = TempDir::new();
+        let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "e").unwrap());
         let vault = VaultService::new(store, Arc::new(MemoryVaultKeyProvider::new()));
         let mk = |env: &str| VaultCreateItemInput {
             name: "Test Key".into(),

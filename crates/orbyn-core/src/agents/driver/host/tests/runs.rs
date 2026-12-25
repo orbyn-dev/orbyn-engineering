@@ -12,16 +12,7 @@ fn failure(outcome: EngineOutcome) -> Failure {
     }
 }
 
-fn texts(events: &[EngineEvent]) -> String {
-    use orbyn_contracts::AgUiEvent;
-    events
-        .iter()
-        .filter_map(|event| match event {
-            EngineEvent::Agui(AgUiEvent::TextMessageContent { delta, .. }) => Some(delta.as_str()),
-            _ => None,
-        })
-        .collect()
-}
+use super::text_deltas as texts;
 
 #[tokio::test]
 async fn a_turn_streams_deltas_names_its_session_and_finishes_once() {
@@ -260,22 +251,17 @@ async fn a_rate_limit_reports_its_reset_and_a_turn_limit_says_so_plainly() {
             resets_at: Some(1_900_000_000)
         }
     )));
-    let failure = failure(outcome);
-    assert_eq!(failure.disposition, ThreadDisposition::Reusable);
+    assert_eq!(failure(outcome).disposition, ThreadDisposition::Reusable);
     let (_, outcome) = start(&driver, spec("[maxturns]"))
         .await
         .unwrap()
         .outcome()
         .await;
     assert_eq!(
-        failure_message(outcome),
+        failure(outcome).message,
         "The engine stopped because it reached its turn limit."
     );
     rig.pool.shutdown().await;
-}
-
-fn failure_message(outcome: EngineOutcome) -> String {
-    failure(outcome).message
 }
 
 #[tokio::test]

@@ -388,6 +388,27 @@ pub(super) async fn fetch_registry_agents(http: &reqwest::Client, url: &str) -> 
     Ok(parse_agents(registry))
 }
 
+pub(super) async fn cached_registry_agents(
+    http: &reqwest::Client,
+    url: &str,
+) -> Result<Vec<Agent>> {
+    if let Some(fresh) = REGISTRY_CACHE.get_fresh(url, Instant::now()) {
+        return Ok(fresh);
+    }
+    match fetch_registry_agents(http, url).await {
+        Ok(agents) => {
+            REGISTRY_CACHE.put(url, agents.clone(), Instant::now());
+            Ok(agents)
+        }
+        Err(error) => {
+            if let Some(stale) = REGISTRY_CACHE.get_stale(url, Instant::now()) {
+                return Ok(stale);
+            }
+            Err(error)
+        }
+    }
+}
+
 #[cfg(test)]
 mod auth_tests;
 #[cfg(test)]

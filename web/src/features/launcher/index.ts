@@ -1,4 +1,6 @@
 // Front door: the only module app and other features import from launcher.
+import "../../styles/thread-ask.css";
+import "../../styles/pages.css";
 export { MenubarPopover } from "./MenubarPopover";
 export { QuickLauncher } from "./QuickLauncher";
 export { QuickLauncherSettingsSection } from "./QuickLauncherSettingsSection";
@@ -9,7 +11,6 @@ export { installLauncherTransport, resetLauncherShellForTests, type LauncherTran
 export {
   buildPopoverGroups,
   buildQuickLauncherModel,
-  formatPlanUsage,
   orderProjectsForLauncher,
   popoverAge,
 } from "./model";

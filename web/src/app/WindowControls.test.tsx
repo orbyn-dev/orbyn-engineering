@@ -2,8 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../mock/api";
+import type { Project } from "../api/types";
 import { runHandlers } from "../product/shell/shortcuts";
-import { installMockFetch } from "../test-support";
+import { useWorkspace } from "../product/state/workspace";
+import { installMockFetch, withTauriBridge } from "../test-support";
 import { TitleBar } from "./TitleBar";
 import { WindowControls } from "./WindowControls";
 
@@ -19,14 +21,6 @@ vi.mock("../api/shell", async (importOriginal) => {
   };
 });
 
-type Invoke = (command: string, args?: Record<string, unknown>) => unknown;
-
-const withBridge = (invoke?: Invoke) => {
-  (window as unknown as { __TAURI_INTERNALS__?: { invoke: Invoke } }).__TAURI_INTERNALS__ = invoke
-    ? { invoke }
-    : undefined;
-};
-
 let mock: MockApi;
 
 beforeEach(() => {
@@ -35,7 +29,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  withBridge();
+  withTauriBridge();
   shell.attached = true;
   vi.restoreAllMocks();
 });
@@ -46,7 +40,8 @@ it("shows window controls only for the Windows desktop frame", async () => {
   expect(await screen.findByRole("button", { name: "Minimize" })).toBeInTheDocument();
   expect(windows.container.querySelector(".titlebar")).toHaveAttribute("data-frame", "windows");
   expect(windows.container.querySelector(".titlebar")).not.toHaveAttribute("data-lights");
-  expect(windows.container.querySelector(".titlebar-brand")).toHaveTextContent("Orbyn Engineering");
+  expect(windows.container.querySelector(".titlebar-brand")).toBeNull();
+  expect(windows.container.textContent).not.toContain("Orbyn Engineering");
   windows.unmount();
 
   shell.attached = false;
@@ -119,7 +114,7 @@ it("says no key for a command whose key the person removed, and follows a remap 
 
 it("sends each window control's command to the shell", async () => {
   const invoke = vi.fn(async () => undefined);
-  withBridge(invoke);
+  withTauriBridge(invoke);
   const user = userEvent.setup();
   render(<WindowControls />);
 
@@ -133,7 +128,7 @@ it("sends each window control's command to the shell", async () => {
 });
 
 it("shows Restore when the shell says the window is already maximized", async () => {
-  withBridge(async (command: string) => (command === "plugin:window|is_maximized" ? true : undefined));
+  withTauriBridge(async (command: string) => (command === "plugin:window|is_maximized" ? true : undefined));
   render(<WindowControls />);
   expect(await screen.findByRole("button", { name: "Restore" })).toBeInTheDocument();
 });
@@ -141,7 +136,7 @@ it("shows Restore when the shell says the window is already maximized", async ()
 it("shows Restore while maximized and reads the state again on resize", async () => {
   let maximized = false;
   const invoke = vi.fn(async (command: string) => (command === "plugin:window|is_maximized" ? maximized : undefined));
-  withBridge(invoke);
+  withTauriBridge(invoke);
   render(<WindowControls />);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("plugin:window|is_maximized"));
   expect(screen.getByRole("button", { name: "Maximize" })).toBeInTheDocument();
@@ -160,7 +155,7 @@ it("sends the Maximize rect in device pixels (CSS pixels times the zoomed ratio)
   const box = { x: 12, y: 0, width: 46, height: 32, top: 0, right: 58, bottom: 32, left: 12, toJSON: () => ({}) } as DOMRect;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(box);
   const invoke = vi.fn(async () => false);
-  withBridge(invoke);
+  withTauriBridge(invoke);
   const controls = render(<WindowControls />);
 
   await waitFor(() =>
@@ -174,7 +169,7 @@ it("sends the Maximize rect in device pixels (CSS pixels times the zoomed ratio)
 });
 
 it("marks the controls inactive while the window has no focus", () => {
-  withBridge(async () => false);
+  withTauriBridge(async () => false);
   render(<WindowControls />);
   const controls = screen.getByRole("group", { name: "Window controls" });
   expect(controls).not.toHaveAttribute("data-inactive");
@@ -189,27 +184,27 @@ it("re-measures the Maximize rect when the display scale changes without a resiz
   const box = { x: 12, y: 0, width: 46, height: 32, top: 0, right: 58, bottom: 32, left: 12, toJSON: () => ({}) } as DOMRect;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(box);
   // Each query the effect watches, with the listeners it registered on it.
-  const queries: Array<{ query: string; listeners: Array<() => void> }> = [];
-  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => {
-    const watched = { query, listeners: [] as Array<() => void> };
+  const queries: Array<{ query: string; listeners: Array<EventListenerOrEventListenerObject> }> = [];
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string): MediaQueryList => {
+    const watched = { query, listeners: [] as Array<EventListenerOrEventListenerObject> };
     queries.push(watched);
     return {
       matches: false,
       media: query,
       onchange: null,
-      addEventListener: (_type: string, listener: () => void) => {
-        watched.listeners.push(listener);
+      addEventListener: (_type: string, listener: EventListenerOrEventListenerObject | null) => {
+        if (listener) watched.listeners.push(listener);
       },
-      removeEventListener: (_type: string, listener: () => void) => {
-        watched.listeners = watched.listeners.filter((each) => each !== listener);
+      removeEventListener: (_type: string, listener: EventListenerOrEventListenerObject | null) => {
+        if (listener) watched.listeners = watched.listeners.filter((each) => each !== listener);
       },
       addListener: () => undefined,
       removeListener: () => undefined,
       dispatchEvent: () => false,
-    } as unknown as MediaQueryList;
+    };
   });
   const invoke = vi.fn(async () => false);
-  withBridge(invoke);
+  withTauriBridge(invoke);
   const controls = render(<WindowControls />);
 
   await waitFor(() =>
@@ -223,7 +218,11 @@ it("re-measures the Maximize rect when the display scale changes without a resiz
   // The scale changes and nothing else does: no resize event and no change to the button's CSS box,
   // so only the ratio query can say that the device-pixel rectangle the shell reads has moved.
   vi.stubGlobal("devicePixelRatio", 3);
-  act(() => atTwo!.listeners.forEach((listener) => listener()));
+  act(() => atTwo!.listeners.forEach((listener) => {
+    const event = new Event("change");
+    if (typeof listener === "function") listener(event);
+    else listener.handleEvent(event);
+  }));
 
   await waitFor(() =>
     expect(invoke).toHaveBeenCalledWith("window_set_maximize_rect", {
@@ -239,10 +238,26 @@ it("re-measures the Maximize rect when the display scale changes without a resiz
 });
 
 it("gives the Maximize button the class that carries the shell's own pointer states", () => {
-  withBridge(async () => false);
+  withTauriBridge(async () => false);
   render(<WindowControls />);
   // The shell covers this button with its snap-layout window, so the page cannot see :hover or
   // :active there: windowFrame.css draws those two states from this class.
   expect(screen.getByRole("button", { name: "Maximize" })).toHaveClass("window-control-maximize");
   expect(screen.getByRole("button", { name: "Close" })).not.toHaveClass("window-control-maximize");
+});
+
+it("hides Chat | Code mode switcher when 0 projects exist and shows it once a project is present", () => {
+  useWorkspace.setState({ projects: { data: [], error: null, loading: false } });
+  const view = render(<TitleBar layout="wide" navShown />);
+  expect(screen.queryByRole("group", { name: "Workspace mode" })).toBeNull();
+
+  useWorkspace.setState({
+    projects: {
+      data: [{ id: "p1", name: "app", path: "/work/app", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-01-01T00:00:00Z" } as Project],
+      error: null,
+      loading: false,
+    },
+  });
+  view.rerender(<TitleBar layout="wide" navShown />);
+  expect(screen.getByRole("group", { name: "Workspace mode" })).toBeVisible();
 });

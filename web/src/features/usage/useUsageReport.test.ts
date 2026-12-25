@@ -5,6 +5,7 @@ import type { UsageReport } from "../../api/types";
 import { forgetKept } from "../../lib/keptData";
 import type { UsageDays } from "./usageModel";
 import { useUsageReport } from "./useUsageReport";
+import { useUsageRequests } from "./useUsageRequests";
 
 it("refuses callbacks retained by an old period or a closed page", async () => {
   const report: UsageReport = { host_id: "local", scanned_at: "now", engines: [] };
@@ -64,6 +65,25 @@ it("scopes usage reads, refreshes, and kept reports by device", async () => {
     expect(get).toHaveBeenCalledTimes(2);
     expect(post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledWith(30, "linux-ws");
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+it("useUsageRequests does not leak previous days error or loadingMore while the new period loads", async () => {
+  const req = vi.spyOn(api, "usageRequests").mockRejectedValueOnce(new Error("7d failed"));
+  try {
+    const hook = renderHook(
+      ({ active, days, usagePending }: { active: boolean; days: UsageDays; usagePending: boolean }) =>
+        useUsageRequests(active, days, usagePending),
+      { initialProps: { active: true, days: 7 as UsageDays, usagePending: false } },
+    );
+    await waitFor(() => expect(hook.result.current.error).not.toBeNull());
+    // Period changes while usage report is still pending -> requests effect returns early.
+    hook.rerender({ active: true, days: 30, usagePending: true });
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.loadingMore).toBe(false);
+    expect(req).toHaveBeenCalledTimes(1);
   } finally {
     vi.restoreAllMocks();
   }

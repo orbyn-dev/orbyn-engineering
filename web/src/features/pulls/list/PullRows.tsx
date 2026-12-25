@@ -1,9 +1,15 @@
 import { useRef, type KeyboardEvent } from "react";
+import "../../../styles/thread-ask.css";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
+import "../../../styles/toolcalls.css";
+import "../../../styles/panelStrip.css";
+import "../../../styles/pages.css";
 import { CircleCheck, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, MessageSquare, SquareCheck } from "lucide-react";
 import { compactAge } from "../../../lib/format";
 import { Button, IconButton } from "../../../ui/controls";
 import { ChecksCell, ChecksResult, CommentsCell, ReviewersCell, YourReviewCell, type CellEnv } from "./PullCells";
-import { changesNeedYou, checksView, yourReview, type PullDetails, type PullRowEntry } from "../model/pullModel";
+import { checksView, ownPull, yourReview, type PullDetails, type PullRowEntry } from "../model/pullModel";
 import { useLayoutWidth } from "../../../lib/useLayout";
 import { detailsKey, type DetailsByKey } from "../model/pullModel";
 import { FailedChecks } from "./FailedChecks";
@@ -81,7 +87,7 @@ function PhoneLine({ entry, details, env }: { entry: PullRowEntry; details: Pull
     <span className="pull-phone-line">
       {view ? <ChecksResult view={view} /> : null}
       {changes ? (
-        <span className="pull-phone-changes" data-tone={changesNeedYou(entry.pull, env.viewers) ? "act" : undefined}>
+        <span className="pull-phone-changes" data-tone={ownPull(entry.pull, env.viewers) ? "act" : undefined}>
           Changes requested
         </span>
       ) : null}

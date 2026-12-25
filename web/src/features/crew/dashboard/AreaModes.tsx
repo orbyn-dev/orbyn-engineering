@@ -1,12 +1,14 @@
+import { plural as pluralOf } from "../../../lib/format";
 import { routeHref } from "../../../product/state/route";
 import { Loading } from "../../../product/ui/states";
 import type { AutopilotAreaEvent } from "../../../generated/AutopilotAreaEvent";
-import { modeName, plural as pluralOf, rowView, stamp } from "../autopilot/approvals/areas";
+import { modeName, rowView, stamp } from "../autopilot/approvals/areas";
 import type { DashboardClient } from "./contract";
 import { text } from "./model";
 import { useAreaTrail, type AreaTrail } from "./useDashboard";
 
 const GRID = "minmax(0,1.2fr) minmax(0,1.8fr) minmax(0,1.3fr) minmax(0,.9fr)";
+const GRID_NO_ESCAPES = "minmax(0,1.2fr) minmax(0,1.8fr) minmax(0,1.3fr)";
 const MAX_CHANGES = 12;
 
 const modeOf = (mode: string | null | undefined) => (mode === "off" || mode === "on" || mode === "full" ? modeName(mode) : "unknown");
@@ -65,6 +67,8 @@ function changeOf(event: AutopilotAreaEvent): { change: string; why: string } {
 function View({ trail, days, id }: { trail: AreaTrail; days: number; id: string }) {
   const { areas, limits } = trail;
   const rows = Array.isArray(areas.rows) ? areas.rows.slice(0, 50) : [];
+  const showEscapes = rows.some((row) => row.record.escapes !== null && row.record.escapes !== undefined);
+  const columns = showEscapes ? ["Area", "Now", "Reverted", "Escaped"] : ["Area", "Now", "Reverted"];
   const since = areas.as_of - days * 86_400;
   const changes = trail.events
     .filter((one) => one.event.at >= since)
@@ -81,8 +85,8 @@ function View({ trail, days, id }: { trail: AreaTrail; days: number; id: string 
       {rows.length === 0 ? (
         <small className="cx-t10f">No area has a merge in the window yet, so there is no mode to show.</small>
       ) : (
-        <div className="cx-aptb" style={{ gridTemplateColumns: GRID }}>
-          {["Area", "Now", "Reverted", "Escaped"].map((name) => <div key={name} className="cx-h">{name}</div>)}
+        <div className="cx-aptb" style={{ gridTemplateColumns: showEscapes ? GRID : GRID_NO_ESCAPES }}>
+          {columns.map((name) => <div key={name} className="cx-h">{name}</div>)}
           {rows.map((row) => {
             const view = rowView(row, null, limits, areas.ceiling);
             const escapes = row.record.escapes;
@@ -94,13 +98,15 @@ function View({ trail, days, id }: { trail: AreaTrail; days: number; id: string 
                   <b>{view.measured ? view.reverted : "Not measured"}</b>
                   <small>{view.measured ? `reverted · ${view.days} · ${view.merges}` : `${view.merges}, below the ${limits.min_merges} needed`}</small>
                 </div>
-                <div>
-                  {escapes !== null && escapes !== undefined ? (
-                    <><b>{escapes}</b><small>confirmed · {view.days}</small></>
-                  ) : (
-                    <b>Not measured</b>
-                  )}
-                </div>
+                {showEscapes ? (
+                  <div>
+                    {escapes !== null && escapes !== undefined ? (
+                      <><b>{escapes}</b><small>confirmed · {view.days}</small></>
+                    ) : (
+                      <b>—</b>
+                    )}
+                  </div>
+                ) : null}
               </div>
             );
           })}
@@ -126,7 +132,7 @@ function View({ trail, days, id }: { trail: AreaTrail; days: number; id: string 
         </div>
       )}
       <p className="cx-t10f" style={{ margin: 0 }}>
-        Thresholds are {limits.proposed ? "Proposed defaults that Engineering sets" : "Engineering’s"}.
+        Thresholds are set by Engineering.
       </p>
     </>
   );

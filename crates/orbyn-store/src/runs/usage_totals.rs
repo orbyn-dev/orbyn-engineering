@@ -45,7 +45,34 @@ struct RunUsageRow {
     unknown: u64,
 }
 
-fn resolve_usage_engine(raw_engine: &str, instance_drivers: &BTreeMap<String, String>) -> String {
+pub(super) fn load_instance_drivers(
+    conn: &rusqlite::Connection,
+) -> Result<BTreeMap<String, String>> {
+    Ok(conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'pref:provider_instances'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|text| serde_json::from_str::<Vec<orbyn_contracts::ProviderInstance>>(&text).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|inst| {
+            let driver = if inst.driver == "_local_acp" {
+                "acp".to_owned()
+            } else {
+                inst.driver
+            };
+            (inst.id, driver)
+        })
+        .collect())
+}
+
+pub(super) fn resolve_usage_engine(
+    raw_engine: &str,
+    instance_drivers: &BTreeMap<String, String>,
+) -> String {
     if raw_engine == "_local_acp" {
         "acp".to_owned()
     } else if let Some(driver) = instance_drivers.get(raw_engine) {
@@ -184,55 +211,54 @@ impl Store {
     /// base driver.
     pub fn run_usage_totals(&self, since: Option<&str>) -> Result<Vec<RunUsageTotal>> {
         let conn = self.reader();
-        let instance_drivers: BTreeMap<String, String> = conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'pref:provider_instances'",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?
-            .and_then(|text| {
-                serde_json::from_str::<Vec<orbyn_contracts::ProviderInstance>>(&text).ok()
-            })
-            .unwrap_or_default()
-            .into_iter()
-            .map(|inst| {
-                let driver = if inst.driver == "_local_acp" {
-                    "acp".to_owned()
-                } else {
-                    inst.driver
-                };
-                (inst.id, driver)
-            })
-            .collect();
+        let instance_drivers = load_instance_drivers(&conn)?;
 
-        let mut statement = conn.prepare(
-            "SELECT r.thread_id, r.engine, r.engine_session, COALESCE(r.ended_at, r.started_at) AS at,
-                    r.usage
-             FROM runs r
-             WHERE r.usage IS NOT NULL
-               AND NOT EXISTS (
-                   SELECT 1 FROM usage_requests u
-                   WHERE u.run = r.id AND u.operation = 'billable'
-               )
-             ORDER BY r.rowid ASC",
-        )?;
-        let raw_rows = statement.query_map([], |row| {
+        let row_mapper = |row: &rusqlite::Row<'_>| {
             Ok((
-                row.get::<_, String>(0)?,
+                row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Option<String>>(3)?,
                 row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
             ))
-        })?;
+        };
+        let mut statement = if since.is_some() {
+            conn.prepare(
+                "SELECT r.rowid, r.thread_id, r.engine, r.engine_session,
+                        COALESCE(r.ended_at, r.started_at) AS at, r.usage
+                 FROM runs r
+                 WHERE r.usage IS NOT NULL
+                   AND COALESCE(r.ended_at, r.started_at) >= ?1
+                   AND NOT EXISTS (
+                       SELECT 1 FROM usage_requests u
+                       WHERE u.run = r.id AND u.operation = 'billable'
+                   )",
+            )?
+        } else {
+            conn.prepare(
+                "SELECT r.rowid, r.thread_id, r.engine, r.engine_session,
+                        COALESCE(r.ended_at, r.started_at) AS at, r.usage
+                 FROM runs r
+                 WHERE r.usage IS NOT NULL
+                   AND NOT EXISTS (
+                       SELECT 1 FROM usage_requests u
+                       WHERE u.run = r.id AND u.operation = 'billable'
+                   )",
+            )?
+        };
+        let raw_rows = if let Some(start) = since {
+            statement.query_map([start], row_mapper)?
+        } else {
+            statement.query_map([], row_mapper)?
+        };
 
         let mut direct_rows: Vec<RunUsageRow> = Vec::new();
-        let mut codex_by_session: BTreeMap<(String, String), RunUsageRow> = BTreeMap::new();
-        let mut codex_sessionless_latest: BTreeMap<String, RunUsageRow> = BTreeMap::new();
+        let mut codex_by_session: BTreeMap<(String, String), (i64, RunUsageRow)> = BTreeMap::new();
+        let mut codex_sessionless_latest: BTreeMap<String, (i64, RunUsageRow)> = BTreeMap::new();
 
         for row in raw_rows {
-            let (thread_id, raw_engine, engine_session, at, usage_text) = row?;
+            let (rowid, thread_id, raw_engine, engine_session, at, usage_text) = row?;
             let Ok(usage) = serde_json::from_str::<ThreadUsage>(&usage_text) else {
                 continue;
             };
@@ -288,11 +314,22 @@ impl Store {
             match dedup_mode {
                 Some(true) => {
                     if let Some(session) = engine_session {
-                        codex_by_session.insert((thread_id, session), parsed);
+                        let key = (thread_id, session);
+                        if codex_by_session
+                            .get(&key)
+                            .is_none_or(|(prev, _)| rowid > *prev)
+                        {
+                            codex_by_session.insert(key, (rowid, parsed));
+                        }
                     }
                 }
                 Some(false) => {
-                    codex_sessionless_latest.insert(thread_id, parsed);
+                    if codex_sessionless_latest
+                        .get(&thread_id)
+                        .is_none_or(|(prev, _)| rowid > *prev)
+                    {
+                        codex_sessionless_latest.insert(thread_id, (rowid, parsed));
+                    }
                 }
                 None => {
                     direct_rows.push(parsed);
@@ -303,12 +340,13 @@ impl Store {
         type RunUsageKey = (String, String, String, String, String);
         type TokenTuple = (u64, u64, u64, u64, u64);
         let mut aggregated: BTreeMap<RunUsageKey, TokenTuple> = BTreeMap::new();
+        let since_day = since.map(|start| start.get(..10).unwrap_or(start));
         for row in direct_rows
             .into_iter()
-            .chain(codex_by_session.into_values())
-            .chain(codex_sessionless_latest.into_values())
+            .chain(codex_by_session.into_values().map(|(_, row)| row))
+            .chain(codex_sessionless_latest.into_values().map(|(_, row)| row))
         {
-            if since.is_some_and(|start| row.day.as_str() < start) {
+            if since_day.is_some_and(|start| row.day.as_str() < start) {
                 continue;
             }
             let entry = aggregated

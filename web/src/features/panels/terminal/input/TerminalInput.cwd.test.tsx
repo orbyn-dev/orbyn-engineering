@@ -10,7 +10,7 @@ import { TerminalInput } from "./TerminalInput";
 
 const ROOT = "/w/tree";
 const level = (...names: [string, "file" | "directory"][]) => ({ data: { entries: names.map(([name, kind]) => ({ name, kind })) }, loading: false, error: null });
-const loadLevel = vi.fn(() => Promise.resolve());
+const loadLevel = vi.fn((_projectId: string, _worktreeId: string, _dir: string) => Promise.resolve());
 
 const setup = (key: string) => {
   useWorkspace.setState({
@@ -72,7 +72,7 @@ describe("path completion follows the shell's folder", () => {
     act(() => setShellFolder("th:main", "/etc"));
     await user.type(field, "cat s");
     expect(shown()).toEqual(["src/"]);
-    for (const call of loadLevel.mock.calls as unknown as unknown[][]) expect(String(call[2])).not.toContain("etc");
+    for (const call of loadLevel.mock.calls) expect(String(call[2])).not.toContain("etc");
   });
 
   it("keeps each terminal's folder to itself", async () => {

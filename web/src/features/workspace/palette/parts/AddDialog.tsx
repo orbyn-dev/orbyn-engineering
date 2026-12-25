@@ -42,7 +42,6 @@ export function AddDialog({
   }, []);
   const send = async () => {
     const text = value.trim();
-    // The confirm is disabled while the field is empty, so an empty value never reaches this guard.
     if (!text || busy) return;
     const problem = check?.(text) ?? null;
     if (problem !== null) {

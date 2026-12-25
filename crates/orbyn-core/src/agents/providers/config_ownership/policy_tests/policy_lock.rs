@@ -1,90 +1,9 @@
 //! Round-27 Codex permission locks and structured values: admin/MDM/legacy locks, unreadable
 //! admin, and structured/granular permission values preserved but never edited.
 
-use std::collections::BTreeMap;
-
-use orbyn_contracts::{ConfigEdit, ProviderConfigPreviewRequest, ProviderConfigView};
-
 use super::super::*;
+use super::policy_edit::{CODEX_CONFIG, codex_plan, edit, key, preview, value, view};
 use crate::testing::TempDir;
-
-fn edit(key: &str, value: Option<&str>) -> ConfigEdit {
-    ConfigEdit {
-        key: key.to_owned(),
-        value: value.map(str::to_owned),
-    }
-}
-
-fn codex_plan(dir: &TempDir, admin: bool) -> ProfilePlan {
-    ProfilePlan {
-        engine: "codex".into(),
-        connection: None,
-        kind: AdapterKind::CodexToml,
-        path: dir.path().join("config.toml"),
-        orbyn_defaults: BTreeMap::new(),
-        managed_policy: None,
-        admin: admin.then(|| {
-            ConfigPaths {
-                provider_home: Some(dir.path().to_owned()),
-            }
-            .codex_admin_paths()
-        }),
-        shared: false,
-        shared_warning: None,
-        forced_read_only: None,
-        scope_note: None,
-        data_dir: dir.path().join("data"),
-    }
-}
-
-fn view(plan: &ProfilePlan) -> ProviderConfigView {
-    plan.preview(&ProviderConfigPreviewRequest {
-        edits: Vec::new(),
-        reset: false,
-        mcp_edits: Vec::new(),
-    })
-    .unwrap()
-    .config
-}
-
-fn value<'a>(view: &'a ProviderConfigView, key: &str) -> &'a ConfigValue {
-    view.values
-        .iter()
-        .find(|value| value.key == key)
-        .unwrap_or_else(|| panic!("no value for {key}"))
-}
-
-fn key<'a>(view: &'a ProviderConfigView, name: &str) -> &'a ConfigManagedKey {
-    view.managed_keys
-        .iter()
-        .find(|key| key.key == name)
-        .unwrap_or_else(|| panic!("no managed key for {name}"))
-}
-
-fn preview(plan: &ProfilePlan, edits: Vec<ConfigEdit>) -> Result<ProviderConfigPreview> {
-    plan.preview(&ProviderConfigPreviewRequest {
-        edits,
-        reset: false,
-        mcp_edits: Vec::new(),
-    })
-}
-
-const CODEX_CONFIG: &str = r#"# Codex profile, kept by hand.
-model = "gpt-6-astra" # base model
-model_reasoning_effort = "medium"
-approval_policy = "on-request"
-sandbox_mode = "workspace-write"
-custom_setting = true
-
-[mcp_servers.filesystem]
-command = "npx"
-args = ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
-env = { API_KEY = "secret-mcp-env" }
-
-# work profile
-[profiles.work]
-approval_policy = "never"
-"#;
 
 #[test]
 fn codex_admin_policy_locks_permissions_and_unreadable_admin_refuses_edits() {

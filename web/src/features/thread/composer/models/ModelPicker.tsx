@@ -13,7 +13,7 @@ import { isOrbynHarnessEngine, parseHarnessModel } from "../../../../product/eng
 import { NotVerifiedLabel, notVerifiedId, useNotVerified } from "../../../../product/engines/notVerified";
 import { acpStartGap, engineSignedOut } from "./acpPickerStates";
 import { HarnessEmptySetupRow, HarnessModelOptionContent } from "./HarnessPickerRows";
-import { matchSelectedModelId } from "./modelMatching";
+import { formatCapabilityLabel } from "./modelMatching";
 import { ModelReadinessSection } from "./ModelReadiness";
 import { UnmanagedLabel } from "../../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
@@ -21,6 +21,7 @@ import { closingProps, Presence } from "../../../../ui/Presence";
 import { tabbables } from "../../../../ui/focusReturn";
 import { usePopover } from "../../../../ui/usePopover";
 import {
+  matchSelectedModelId,
   modelKey,
   resolveModel,
   shortModelName,
@@ -120,7 +121,7 @@ interface Selection {
 
 const ALL = "all";
 
-export { matchSelectedModelId };
+export { formatCapabilityLabel, matchSelectedModelId };
 
 interface PickerSection {
   key: string;
@@ -209,7 +210,6 @@ export function ModelPopover({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(-1);
   const [more, setMore] = useState({ above: false, below: false });
-  const [chipsMore, setChipsMore] = useState(false);
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
   const chips = useRef<HTMLDivElement>(null);
@@ -324,7 +324,7 @@ export function ModelPopover({
     }
   };
 
-  // The fades say there is more: below at the top, above at the end, both between. Chips fade at the right.
+  // The fades say there is more: below at the top, above at the end, both between.
   const measure = useCallback(() => {
     const element = list.current;
     if (element) {
@@ -332,14 +332,11 @@ export function ModelPopover({
       const below = element.scrollTop + element.clientHeight < element.scrollHeight - 1;
       setMore((current) => (current.above === above && current.below === below ? current : { above, below }));
     }
-    const row = chips.current;
-    if (row) setChipsMore(row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
   }, []);
   useLayoutEffect(measure, [measure, rows.length, engines.length, byEngine]);
   useEffect(() => {
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
-    if (chips.current) observer.observe(chips.current);
     if (list.current) observer.observe(list.current);
     return () => observer.disconnect();
   }, [measure]);
@@ -392,13 +389,12 @@ export function ModelPopover({
           }}
         />
       </div>
-      <div className="model-chips-row" data-more={chipsMore || undefined}>
+      <div className="model-chips-row">
         <div
           ref={chips}
           className="model-chips"
           role="toolbar"
           aria-label="Provider"
-          onScroll={measure}
           onKeyDown={(event) => {
             const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>("button")];
             const at = buttons.indexOf(document.activeElement as HTMLElement);
@@ -412,6 +408,7 @@ export function ModelPopover({
             if (next < 0) return;
             event.preventDefault();
             buttons[next]?.focus();
+            buttons[next]?.scrollIntoView?.({ block: "nearest" });
             const id = ids[next];
             if (id) chooseChip(id);
           }}
@@ -471,9 +468,12 @@ export function ModelPopover({
                 const on = isSelected(entry);
                 const isHarness = isOrbynHarnessEngine(section.engine.id);
                 const viaOllama = !isHarness && resolveProviderBrand(section.engine) !== "ollama" && isOllamaProxyModel(entry.row.model);
-                const hasReasoningEffort =
-                  entry.row.model.options.some((option) => option.id === "config:reasoning_effort")
-                  || (byEngine[section.engine.id]?.options?.some((option) => option.id === "config:reasoning_effort") ?? false);
+                const reasoningOption =
+                  entry.row.model.options.find((option) => option.id === "config:reasoning_effort")
+                  ?? byEngine[section.engine.id]?.options?.find((option) => option.id === "config:reasoning_effort");
+                const reasoningEffortLabel = reasoningOption
+                  ? formatCapabilityLabel(reasoningOption.label?.trim() || reasoningOption.id)
+                  : null;
                 return (
                   <div
                     key={`${section.key}:${modelKey(entry.row.engine, entry.row.model.id)}`}
@@ -486,12 +486,12 @@ export function ModelPopover({
                     onClick={() => pick(entry)}
                   >
                     {isHarness ? (
-                      <HarnessModelOptionContent model={entry.row.model} hasReasoningEffort={hasReasoningEffort} />
+                      <HarnessModelOptionContent model={entry.row.model} reasoningEffortLabel={reasoningEffortLabel} />
                     ) : (
                       <span className="model-row-text">
                         <span className="model-option-top">
                           <b>{entry.row.model.label}</b>
-                          {hasReasoningEffort ? <span className="model-option-tag">reasoning_effort</span> : null}
+                          {reasoningEffortLabel ? <span className="model-option-tag">{reasoningEffortLabel}</span> : null}
                           {viaOllama ? (
                             <span className="model-via-pill">
                               <ProviderLogo provider="ollama" size={12} decorative />

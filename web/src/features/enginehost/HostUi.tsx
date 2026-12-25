@@ -1,4 +1,5 @@
 import { CircleAlert } from "lucide-react";
+import "../../styles/model-picker.css";
 import { useRef, useState } from "react";
 import { api } from "../../api/client";
 import { toFailure } from "../../lib/useAsync";

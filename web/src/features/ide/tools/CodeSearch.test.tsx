@@ -18,7 +18,7 @@ it("cancels superseded searches and labels a partial search even with zero hits"
   const first = search.mock.calls[0]![2] as AbortSignal;
   fireEvent.change(find, { target: { value: "second" } });
   expect(first.aborted).toBe(true);
-  expect(await screen.findByText(/Partial results · 0 matching lines/)).toBeVisible();
+  expect(await screen.findByText("0+ matches (limit reached)")).toBeVisible();
 });
 
 it("shows usable partial file results without claiming the list is complete", async () => {

@@ -3,13 +3,14 @@ use orbyn_contracts::{
     ThreadChannelState, ThreadPostDecision, ThreadPostRequest, ThreadRouteTarget,
 };
 
+use crate::crew::channel_runner::is_writer_bot_config;
 use crate::error::{CoreError, Result};
 
 use super::ThreadChannelService;
 use super::mentions::{
     bot_matches_identifier, has_everyone_mention, is_continue_command, resolve_mentioned_bots,
 };
-use super::state::{is_builder_writer, summary_from_config};
+use super::state::summary_from_config;
 
 impl ThreadChannelService {
     /// The person always speaks to the parent. Mentions and old drawer hints
@@ -52,20 +53,20 @@ impl ThreadChannelService {
             .mode
             .or(profile.default_thread_mode)
             .unwrap_or(global.default_thread_mode);
-        // An explicit Solo turn may carry no text: the post records the mode (or an
-        // attachment-only send), and Team mode still requires a message to route.
-        if request.text.trim().is_empty() && effective_mode != CrewThreadMode::Solo {
-            return Err(CoreError::Invalid("message text must not be empty".into()));
-        }
         let recorded_mode = if request.run_solo_once {
             CrewThreadMode::Solo
         } else {
             effective_mode
         };
+        // An explicit Solo turn may carry no text: the post records the mode (or an
+        // attachment-only send), and Team mode still requires a message to route.
+        if request.text.trim().is_empty() && recorded_mode != CrewThreadMode::Solo {
+            return Err(CoreError::Invalid("message text must not be empty".into()));
+        }
 
-        // Solo mode bypasses Crew setup gate and routes directly to CoSDirect.
-        // Never overwrite an active Dispatched/Reviewing/Verifying flow.
-        if effective_mode == CrewThreadMode::Solo
+        // Solo mode (including `run_solo_once`) bypasses Crew setup gate and bot dispatch,
+        // routing directly to CoSDirect. Never overwrite an active Dispatched/Reviewing/Verifying flow.
+        if recorded_mode == CrewThreadMode::Solo
             || (!allow_dispatch && profile.state == ProjectCrewProfileState::Ready)
         {
             let (state, bots) = {
@@ -84,18 +85,21 @@ impl ThreadChannelService {
                 state,
                 target: ThreadRouteTarget::CoSDirect,
                 llm_routing_calls: 0,
-                stale_reasons: Vec::new(),
+                stale_reasons: if request.run_solo_once
+                    && profile.state != ProjectCrewProfileState::Ready
+                {
+                    profile.stale_reasons.clone()
+                } else {
+                    Vec::new()
+                },
                 delegated_bots: bots,
             });
         }
 
         // Team mode: enforce SetupGate & NoSilentModelSwap when profile != Ready.
         if profile.state != ProjectCrewProfileState::Ready {
-            let (target, desired_state) = if request.run_solo_once {
-                (ThreadRouteTarget::CoSDirect, ThreadChannelState::CoSDirect)
-            } else {
-                (ThreadRouteTarget::SetupGate, ThreadChannelState::SetupGate)
-            };
+            let (target, desired_state) =
+                (ThreadRouteTarget::SetupGate, ThreadChannelState::SetupGate);
             let (state, bots) = {
                 let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
                 let rec = threads.entry(thread_id.to_owned()).or_default();
@@ -210,7 +214,7 @@ impl ThreadChannelService {
                     );
                     rec.bots.insert(cfg.id.clone(), summary);
                     rec.last_mode = Some(recorded_mode);
-                    if is_builder_writer(cfg) {
+                    if is_writer_bot_config(cfg) {
                         rec.begin_builder_work();
                         if let Some(task) =
                             rec.tasks.iter_mut().find(|t| t.task_id == reply_task_id)

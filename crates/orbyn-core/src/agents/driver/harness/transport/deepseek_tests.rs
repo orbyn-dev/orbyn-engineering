@@ -5,15 +5,15 @@ use orbyn_harness::{
     AdmittedProviderPlan, AnthropicRequestOptions, AuthMode, CapabilitySnapshot,
     DeepSeekChatOptions, DeepSeekError, DeepSeekMessagesOptions, DeepSeekReasoningContinuation,
     DeepSeekRouteKind, DeepSeekToolChoice, HarnessEvent, HostPort, ModelTransport, ProviderProfile,
-    ProviderProtocol, ToolDefinition, ToolOutcome, ToolProposal, ToolResult, TurnInput, TurnLimits,
-    TurnOutcome, UsageDelta, VerificationState, compare_deepseek_routes,
-    reconcile_deepseek_cache_usage, run_turn_with_host,
+    ProviderProtocol, ToolOutcome, ToolProposal, ToolResult, TurnInput, TurnLimits, TurnOutcome,
+    UsageDelta, VerificationState, compare_deepseek_routes, reconcile_deepseek_cache_usage,
+    run_turn_with_host,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::openai_chat_tests::{MockServer, Resp};
+use super::openai_chat_tests::MockServer;
 use super::{AnthropicMessagesTransport, OpenAiChatTransport, TransportError};
 use crate::agents::driver::harness::credentials::MemoryHarnessCredentialResolver;
 
@@ -67,22 +67,7 @@ fn fixture_input() -> TurnInput {
     }
 }
 
-fn read_file_tool() -> ToolDefinition {
-    ToolDefinition {
-        name: "read_file".into(),
-        description: "Read a file".into(),
-        parameters: json!({"type": "object", "properties": {"path": {"type": "string"}}}),
-    }
-}
-
-fn sse(frames: &[&str]) -> Resp {
-    Resp::Sse(
-        frames
-            .iter()
-            .map(|f| format!("data: {f}\n\n").into_bytes())
-            .collect(),
-    )
-}
+use super::anthropic_messages_tests::{read_file_tool, sse};
 
 struct FixtureHost;
 

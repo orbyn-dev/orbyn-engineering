@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { LinkedThreadsChip } from "../linking/LinkedThreadsChip";
 import { useIssueLinkIndex } from "../model/links";
-import type { IssueSummary } from "../contract";
+import { TRACKER_NAMES, type IssueSummary } from "../contract";
 import { safeHref } from "../../../lib/links";
 import { useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
@@ -10,7 +10,7 @@ import { issuesApi, useApiVersion } from "../api";
 import { StartThreadDialog } from "../linking/StartThreadDialog";
 import { compactAge } from "../../../lib/format";
 import { IssueGlyph } from "./IssueGlyph";
-import { closedWords, ownStateName, refKey, stateWord, trackerName } from "../model/model";
+import { closedWords, ownStateName, refKey, stateWord } from "../model/model";
 
 export function IssuesHead() {
   return (
@@ -107,7 +107,7 @@ export function IssueRows({ issues, onOpen, active }: { active?: string; issues:
         }}>
           <span className="iss-cell-title">
             <button type="button" className="iss-open" aria-current={active === JSON.stringify([issue.tracker, issue.scope, issue.key]) || undefined} data-queue-key={refKey(issue)} onClick={() => onOpen(issue)}>{issue.title}</button>
-            <span className="iss-sub">{issue.display_key} · {trackerName(issue.tracker)}{issue.author ? ` · opened by ${issue.author.login}` : ""}{closedWords(issue) ? ` · ${closedWords(issue)}` : ""}</span>
+            <span className="iss-sub">{issue.display_key} · {TRACKER_NAMES[issue.tracker]}{issue.author ? ` · opened by ${issue.author.login}` : ""}{closedWords(issue) ? ` · ${closedWords(issue)}` : ""}</span>
             {links && (!active || links.get(refKey(issue))?.length) ? <IssueWork issue={issue} ids={links.get(refKey(issue))} /> : null}
           </span>
           <span className="iss-labels">

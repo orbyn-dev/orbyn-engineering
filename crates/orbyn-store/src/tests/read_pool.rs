@@ -4,7 +4,7 @@ use std::sync::{Barrier, mpsc};
 use std::time::Duration;
 
 use super::fixture;
-use crate::db::read_pool::READ_POOL_SIZE;
+use crate::db::read_pool::{INITIAL_READ_POOL_SIZE, READ_POOL_SIZE};
 
 #[test]
 fn concurrent_readers_hold_distinct_connections() {
@@ -106,4 +106,49 @@ fn reset_in_place_swaps_the_pool_and_reopens_empty() {
         .query_row("SELECT COUNT(*) FROM projects", [], |row| row.get(0))
         .unwrap();
     assert_eq!(projects, 0);
+}
+
+#[test]
+fn snapshot_connection_enforces_query_only() {
+    let f = fixture();
+    let snap = f.store.read.snapshot_connection().unwrap();
+    let q_only: i64 = snap
+        .query_row("PRAGMA query_only", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(q_only, 1);
+    assert!(
+        snap.execute("CREATE TABLE blocked_write (id INTEGER)", [])
+            .is_err()
+    );
+    assert!(
+        snap.execute("INSERT INTO settings (key, value) VALUES ('k', 'v')", [])
+            .is_err()
+    );
+    drop(snap);
+    f.store.read.release_snapshot();
+}
+
+#[test]
+fn lazy_pool_scales_from_initial_to_max_and_resets_cleanly() {
+    let f = fixture();
+    assert_eq!((INITIAL_READ_POOL_SIZE, READ_POOL_SIZE), (2, 8));
+    assert_eq!(f.store.read.live_count(), INITIAL_READ_POOL_SIZE);
+
+    let guards: Vec<_> = (0..READ_POOL_SIZE).map(|_| f.store.reader()).collect();
+    assert_eq!(f.store.read.live_count(), READ_POOL_SIZE);
+    for guard in &guards {
+        assert_eq!(
+            guard
+                .query_row("SELECT 1", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+    drop(guards);
+
+    f.store.reset_in_place(&f.path).unwrap();
+    assert_eq!(f.store.read.live_count(), INITIAL_READ_POOL_SIZE);
+    let post_reset: Vec<_> = (0..READ_POOL_SIZE).map(|_| f.store.reader()).collect();
+    assert_eq!(post_reset.len(), READ_POOL_SIZE);
+    assert_eq!(f.store.read.live_count(), READ_POOL_SIZE);
 }

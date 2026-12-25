@@ -10,7 +10,7 @@ use super::*;
 use crate::agents::engines::{EngineConfig, EngineManager};
 use crate::agents::providers::{capabilities, readiness};
 
-fn mk(id: &str, tier: &str, instance_of: Option<&str>) -> EngineStatus {
+pub(super) fn mk(id: &str, tier: &str, instance_of: Option<&str>) -> EngineStatus {
     serde_json::from_value(json!({
         "id": id, "name": id, "tier": tier, "capabilities": EngineCapabilities::default(),
         "installed": true, "path": "/bin/x", "version": "1.0", "auth": AuthState::LoggedIn,
@@ -69,9 +69,21 @@ fn force_legacy_rollback() {
         ..EngineConfig::default()
     };
     let mgr = EngineManager::new(store, terms, reqwest::Client::new(), cfg);
-    assert!(mgr.provider_registry().is_active_for("codex"));
+    for f in ["codex", "opencode", "deepseek", "terminal"] {
+        assert!(mgr.provider_registry().is_active_for(f));
+    }
     mgr.force_legacy_providers();
     let reg = mgr.provider_registry();
-    assert!(reg.is_legacy_forced() && !reg.is_active_for("codex"));
-    assert!(reg.resolve("claude").is_none());
+    assert!(reg.is_legacy_forced());
+    for f in [
+        "codex",
+        "claude",
+        "opencode",
+        "deepseek",
+        "antigravity",
+        "kiro",
+        "terminal",
+    ] {
+        assert!(!reg.is_active_for(f) && reg.resolve(f).is_none());
+    }
 }

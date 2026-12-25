@@ -2,12 +2,6 @@
    Tokens come from the app's themes; the layout is rebuilt inside the existing Settings shell so Light, Dark and Dim all follow the
    shared colour roles. */
 
-/* The provider workspace and its in-place subviews (+ Add provider, ACP registry) share one stable width so opening them never jumps column width. */
-.settings-main:has(.providers-view),
-.settings-main:has(.provider-workspace) {
-  --settings-column: 1120px;
-}
-
 .provider-workspace {
   container-type: inline-size;
   min-width: 0;
@@ -90,6 +84,11 @@
 }
 .pw-title:focus {
   outline: none;
+}
+.pw-title:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .pw-subtitle {
@@ -317,7 +316,7 @@
   background: var(--color-dangerSoft);
 }
 .pw-callout-ok {
-  border-color: var(--color-green);
+  border-color: var(--color-borderStrong);
 }
 
 .pw-box {
@@ -387,8 +386,8 @@
   color: var(--color-muted);
 }
 .pw-step-ico-ready {
-  border-color: var(--color-green);
-  color: var(--color-green);
+  border-color: var(--color-borderStrong);
+  color: var(--color-text);
 }
 .pw-step-ico-failed {
   border-color: var(--color-danger);

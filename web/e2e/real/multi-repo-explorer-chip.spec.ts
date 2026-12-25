@@ -1,8 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openPanelTab, startProject, type Service } from "./service";
+import { makeRepo, trustRepository, type TaskFolder } from "./service/multiRepo";
 
 /** Changes and the thread header share one repository choice. Open files through Changes
  * to check that the editor reads the correct checkout after the sidebar explorer was removed. */
@@ -11,17 +11,6 @@ test.setTimeout(120_000);
 
 const WINDOW = { width: 1500, height: 900 };
 
-interface RepoRow {
-  id: string;
-  name: string;
-  path: string;
-  trusted: boolean;
-}
-interface TaskFolder {
-  root: string;
-  repos: { repo_id: string; name: string }[];
-}
-
 let service: Service;
 let projectId = "";
 let threadId = "";
@@ -29,30 +18,10 @@ let primaryName = "";
 let secondName = "";
 let secondRepoId = "";
 
-const git = (folder: string, ...args: string[]) => execFileSync("git", args, { cwd: folder, stdio: "ignore" });
-
-/** A real Git repository with one commit on main. */
-function makeRepo(parent: string, name: string): string {
-  const path = join(parent, name);
-  mkdirSync(path);
-  writeFileSync(join(path, "README.md"), `# ${name}\n`);
-  for (const args of [["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "First"]]) git(path, ...args);
-  return path;
-}
-
-/** Registers and trusts one repository of the project through the real routes. */
-async function trustRepository(path: string): Promise<RepoRow> {
-  const view = await service.api<{ repositories: RepoRow[] }>("GET", `/api/projects/${projectId}/repos`);
-  const found = view.repositories.find((entry) => entry.path === path);
-  const repository = found ?? (await service.api<RepoRow>("POST", `/api/projects/${projectId}/repos/add-folder`, { path }));
-  if (!repository.trusted) await service.api("POST", `/api/projects/${projectId}/repos/${repository.id}/trust`);
-  return repository;
-}
-
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true }));
   const secondRepo = makeRepo(dirname(service.dataDir), "second-repo");
-  secondRepoId = (await trustRepository(secondRepo)).id;
+  secondRepoId = (await trustRepository(service, projectId, secondRepo)).id;
   const thread = await service.api<{ id: string }>("POST", `/api/projects/${projectId}/repo-threads`, {
     repos: [{ repo_id: projectId, base_branch: "main" }, { repo_id: secondRepoId, base_branch: "main" }],
     engine: "codex",

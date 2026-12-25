@@ -7,7 +7,7 @@ use orbyn_contracts::IssueTemplate;
 use orbyn_util::error::{CoreError, Result};
 use serde_json::Value;
 
-/// one read: the list and the per-id read both resolve the folder here, so they answer the same folder.
+/// Candidate folders checked in order when resolving a repository's issue templates.
 pub(super) const TEMPLATE_FOLDERS: [&str; 8] = [
     ".forgejo/ISSUE_TEMPLATE",
     ".forgejo/issue_template",
@@ -19,7 +19,7 @@ pub(super) const TEMPLATE_FOLDERS: [&str; 8] = [
     "docs/issue_template",
 ];
 
-/// this reader can carry, so the list keeps the templates it can read rather than failing on the one it cannot.
+/// Parses a base64-encoded template file, returning `None` if it cannot be decoded.
 pub(super) fn read_template(name: &str, file: &Value) -> Option<IssueTemplate> {
     if file.get("encoding").and_then(Value::as_str) != Some("base64") {
         return None;

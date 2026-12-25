@@ -384,10 +384,7 @@ impl GitLab {
     }
 }
 
-pub(super) struct Fetched {
-    pub(super) headers: HeaderMap,
-    pub(super) body: Vec<u8>,
-}
+pub(super) use crate::shared::{Fetched, wait_words};
 
 /// A failed status in the service's own words. The tracker's body is never passed on.
 pub(super) fn failure(status: StatusCode, headers: &HeaderMap, what: &str) -> CoreError {
@@ -413,15 +410,6 @@ pub(super) fn retry_after(headers: &HeaderMap) -> Option<u64> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
         Some(reset.saturating_sub(now))
     })
-}
-
-pub(super) fn wait_words(seconds: Option<u64>) -> String {
-    match seconds.map(|s| s.min(24 * 60 * 60)) {
-        None => "in a minute".to_owned(),
-        Some(0 | 1) => "in a second".to_owned(),
-        Some(s) if s < 120 => format!("in {s} seconds"),
-        Some(s) => format!("in {} minutes", s.div_ceil(60)),
-    }
 }
 
 impl GitLab {

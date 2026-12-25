@@ -4,12 +4,11 @@ import { acpAgentArgs } from "../../src/families/acp.mjs";
 import {
   acpAgentHooks,
   isFxToolCallCancelled,
-  KIRO_ACP_ARGS,
   KIRO_COMPACT_METHOD,
 } from "../../src/families/acpAgents.mjs";
 import { boot } from "./replayAcp.mjs";
 import { kiroAgent, openKiro } from "./replayKiro.mjs";
-import { handshake, settle } from "../support/harness.mjs";
+import { handshake } from "../support/harness.mjs";
 
 const WORKSPACE = "/work";
 
@@ -342,7 +341,7 @@ test("kiro: /compact without advertised extension is UnsupportedCompact; with ex
   const olderKiro = kiroAgent({ extensions: [] });
   const hOld = boot({ spawn: olderKiro.spawn });
   await handshake(hOld);
-  await openKiro(hOld, olderKiro);
+  await openKiro(hOld);
   hOld.send({ id: 3, type: "send", sessionId: "s", message: "/compact" });
   const refused = await hOld.next((f) => f.id === 3);
   assert.equal(refused.ok, false);

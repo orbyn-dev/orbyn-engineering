@@ -19,8 +19,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use orbyn_contracts::{
-    BranchInfo, CreateBranch, GitAction, GitActionResult, GitPhase, PullRequest, PullRequestDraft,
-    Thread, VcsBranch, VcsStatus,
+    BranchInfo, CreateBranch, ExplorerDirty, GitAction, GitActionResult, GitPhase, PullRequest,
+    PullRequestDraft, Thread, VcsBranch, VcsStatus,
 };
 use serde_json::{Value, json};
 
@@ -28,7 +28,7 @@ use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::forge::auth_context::with_optional_forge_auth;
 use crate::source_control::forge::{create_pull, fetch_pull, forge_of, number_from_url};
-use crate::source_control::git::{git, text};
+use crate::source_control::git::{git, git_hardened, text};
 use crate::store::AuditRecord;
 
 const FORGE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -62,6 +62,7 @@ async fn valid_branch(cwd: &Path, name: &str) -> Result<()> {
 
 /// Where a checkout stands against its upstream: the branch or detached HEAD, the tracking ref and the distance. Shared by the
 /// VCS `refreshStatus` read and the `vcs-branch` stream, so both say the same thing.
+#[derive(Default)]
 pub(crate) struct Position {
     pub branch: Option<String>,
     pub detached: bool,
@@ -72,50 +73,65 @@ pub(crate) struct Position {
     pub behind: u32,
 }
 
+const STATUS_DEADLINE: Duration = Duration::from_secs(if cfg!(test) { 600 } else { 20 });
+
 pub(crate) async fn checkout_position(cwd: &Path) -> Result<Position> {
-    let branch = text(&git(cwd, &["branch", "--show-current"]).await?);
-    let detached = branch.is_empty();
-    // A repository with no commit yet (just initialized) has a branch name and no HEAD commit: its `head` is empty. A detached HEAD
-    // that cannot be read is still an error.
-    let head = match git(cwd, &["rev-parse", "--short", "HEAD"]).await {
-        Ok(bytes) => text(&bytes),
-        Err(_) if !detached => String::new(),
-        Err(error) => return Err(error),
-    };
-    let upstream = git(
-        cwd,
-        &[
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "@{upstream}",
-        ],
-    )
-    .await
-    .ok()
-    .map(|bytes| text(&bytes))
-    .filter(|name| !name.is_empty());
-    let (mut ahead, mut behind) = (0, 0);
-    if upstream.is_some()
-        && let Ok(output) = git(
-            cwd,
-            &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
-        )
+    Ok(checkout_status_inner(cwd, false).await?.0)
+}
+
+pub(crate) async fn checkout_status(cwd: &Path) -> Result<(Position, ExplorerDirty)> {
+    tokio::time::timeout(STATUS_DEADLINE, checkout_status_inner(cwd, true))
         .await
-    {
-        let text = String::from_utf8_lossy(&output);
-        let mut counts = text.split_whitespace().map(str::parse::<u32>);
-        ahead = counts.next().and_then(Result::ok).unwrap_or(0);
-        behind = counts.next().and_then(Result::ok).unwrap_or(0);
+        .map_err(|_| CoreError::Git(format!("Git took too long: {STATUS_DEADLINE:?}")))?
+}
+
+async fn checkout_status_inner(cwd: &Path, untracked: bool) -> Result<(Position, ExplorerDirty)> {
+    let mut args = vec!["status", "--porcelain=v2", "--branch", "-z"];
+    if untracked {
+        args.push("--untracked-files=normal");
+    } else {
+        args.extend([
+            "--untracked-files=no",
+            "--no-renames",
+            "--ignore-submodules=all",
+        ]);
     }
-    Ok(Position {
-        branch: (!detached).then_some(branch),
-        detached,
-        head,
-        upstream,
-        ahead,
-        behind,
-    })
+    Ok(parse_porcelain_v2(&git_hardened(cwd, &args).await?))
+}
+
+pub(crate) fn parse_porcelain_v2(output: &[u8]) -> (Position, ExplorerDirty) {
+    let (mut pos, mut dirty) = (Position::default(), ExplorerDirty::default());
+    let mut fields = output.split(|byte| *byte == 0);
+    let num = |s: Option<&str>, p| s.and_then(|v| v.strip_prefix(p)?.parse().ok()).unwrap_or(0);
+    while let Some(field) = fields.next() {
+        if let Some(rest) = field.strip_prefix(b"# ") {
+            match String::from_utf8_lossy(rest).split_once(' ') {
+                Some(("branch.oid", o)) if o != "(initial)" => {
+                    pos.head = o.chars().take(7).collect()
+                }
+                Some(("branch.head", "(detached)")) => pos.detached = true,
+                Some(("branch.head", h)) => pos.branch = Some(h.to_owned()),
+                Some(("branch.upstream", u)) if !u.is_empty() => pos.upstream = Some(u.to_owned()),
+                Some(("branch.ab", ab)) => {
+                    let mut it = ab.split_whitespace();
+                    (pos.ahead, pos.behind) = (num(it.next(), '+'), num(it.next(), '-'));
+                }
+                _ => {}
+            }
+            continue;
+        }
+        match field.first().copied() {
+            Some(b'1') => dirty.changed += 1,
+            Some(b'2') => {
+                dirty.changed += 1;
+                fields.next();
+            }
+            Some(b'u') => dirty.conflicted += 1,
+            Some(b'?') => dirty.untracked += 1,
+            _ => {}
+        }
+    }
+    (pos, dirty)
 }
 
 impl Core {
@@ -378,8 +394,7 @@ impl Core {
         let project = self.store.project(&thread.project_id)?;
         self.explorer.forget(&project.id);
         let cwd = Path::new(&thread.cwd);
-        let position = checkout_position(cwd).await?;
-        let dirty = crate::project::explorer::dirty_summary(cwd).await?;
+        let (position, dirty) = checkout_status(cwd).await?;
         Ok(VcsStatus {
             branch: position.branch,
             detached: position.detached,
@@ -482,3 +497,18 @@ fn check_opaque(id: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod v2_tests {
+    #[test]
+    fn parse_porcelain_v2_covers_headers_and_entries() {
+        let raw = b"# branch.oid (initial)\0# branch.head main\0# branch.upstream origin/main\0# branch.ab +2 -1\01 .M N... 0 0 0 a a f.rs\02 R. N... 0 0 0 a a R100 new\0# branch.head fake\0u UU N... 0 0 0 0 a a a c.rs\0? u.txt\0";
+        let (p, d) = super::parse_porcelain_v2(raw);
+        assert!(p.branch.as_deref() == Some("main") && !p.detached && p.head.is_empty());
+        assert!(p.upstream.as_deref() == Some("origin/main") && (p.ahead, p.behind) == (2, 1));
+        assert_eq!((d.changed, d.conflicted, d.untracked), (2, 1, 1));
+        let (q, _) =
+            super::parse_porcelain_v2(b"# branch.oid 0123456789abcdef\0# branch.head (detached)\0");
+        assert!(q.branch.is_none() && q.detached && q.head == "0123456");
+    }
+}

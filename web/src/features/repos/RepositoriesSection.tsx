@@ -84,12 +84,12 @@ function OwnFolderRow({ project, disabled, onSetup }: { project: Project; disabl
  * an untrusted repository is only ever trusted by its own dialog.
  */
 export function RepositoriesSection({ projectId, projectName, disabled = false }: { projectId: string; projectName: string; disabled?: boolean }) {
-  const { view, reload, settled } = useRepos(projectId);
+  const { view, reload, settled, scopeKey } = useRepos(projectId);
   const project = useWorkspace((state) => state.projects.data?.find((entry) => entry.id === projectId) ?? null);
   const putProject = useWorkspace((state) => state.putProject);
-  const kept = useRef<ReposView | null>(null);
-  if (view) kept.current = view;
-  const shown = view ?? kept.current;
+  const kept = useRef<{ scopeKey: string; view: ReposView } | null>(null);
+  if (view) kept.current = { scopeKey, view };
+  const shown = view ?? (kept.current?.scopeKey === scopeKey ? kept.current.view : null);
   const [open, setOpen] = useState<Open | null>(null);
   const [menu, setMenu] = useState<{ key: string; x: number; y: number; sections: ContextMenuSection[] } | null>(null);
   const menuAnchorRef = useRef<HTMLElement | null>(null);

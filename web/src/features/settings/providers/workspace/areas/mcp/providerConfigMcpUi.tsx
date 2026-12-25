@@ -18,7 +18,6 @@ export function configMcpOf(view: unknown): ConfigMcpView | null {
 
 export const MCP_STRUCTURED_COPY = "The Codex profile's `mcp_servers` has a shape Orbyn cannot edit. Edit MCP servers in the provider's own configuration.";
 const printable = (value: string) => [...value].every((char) => { const code = char.charCodeAt(0); return code >= 32 && code !== 127; });
-const trimName = (value: string) => value.trim();
 const nameError = () => "An MCP server name must be 1 to 120 printable characters.";
 const transportError = (name: string) => `Choose a transport for MCP server \`${name}\`: stdio or http.`;
 const stdioNeedsCommand = (name: string) => `The stdio MCP server \`${name}\` needs a command.`;
@@ -31,7 +30,7 @@ const maxServers = () => "The Codex profile can have at most 64 MCP servers.";
 const alreadyExists = (name: string) => `MCP server \`${name}\` already exists.`;
 const renameBad = (name: string) => `Use a 1 to 120 character printable name when renaming MCP server \`${name}\`.`;
 const updateNoop = () => "An MCP server update must change the name, transport, command, arguments or URL.";
-const validName = (value: string) => { const text = trimName(value); return text.length >= 1 && text.length <= 120 && printable(text); };
+const validName = (value: string) => { const text = value.trim(); return text.length >= 1 && text.length <= 120 && printable(text); };
 const validUrl = (value: string) => { const text = value.trim(); return text.length >= 1 && text.length <= 2048 && /^https?:\/\/\S+$/.test(text) && printable(text); };
 
 /** Effective servers after applying queued edits (names/transports only); used for collision and count checks. */
@@ -55,11 +54,11 @@ function parseArgs(text: string): string[] { return text.split(/\r?\n/).map((lin
 function validateForm(mcp: ConfigMcpView, edits: readonly ConfigMcpEdit[], form: McpForm): { edit?: ConfigMcpEdit; error?: string } {
   const isAdd = form.mode === "add";
   const existing = effectiveMcpServers(mcp.servers, edits);
-  const name = isAdd ? trimName(form.name) : form.name;
+  const name = isAdd ? form.name.trim() : form.name;
   if (isAdd && !validName(form.name)) return { error: nameError() };
   if (isAdd && existing.has(name)) return { error: alreadyExists(name) };
   if (isAdd && existing.size >= 64) return { error: maxServers() };
-  const rename = trimName(form.renameTo);
+  const rename = form.renameTo.trim();
   const renamed = !isAdd && rename !== "" && rename !== name;
   if (renamed) {
     if (!validName(rename)) return { error: renameBad(name) };
@@ -80,7 +79,7 @@ function validateForm(mcp: ConfigMcpView, edits: readonly ConfigMcpEdit[], form:
   const urlEntered = url !== "";
   if (transport === "stdio") {
     if (urlEntered) return { error: `The stdio MCP server \`${name}\` cannot set a URL.` };
-    if (transportChanged || isAdd) {
+    if (transportChanged) {
       if (command === "") return { error: stdioNeedsCommand(name) };
     }
     if (commandEntered && !(command.length <= 1024 && printable(command))) return { error: commandBad(name) };
@@ -94,7 +93,7 @@ function validateForm(mcp: ConfigMcpView, edits: readonly ConfigMcpEdit[], form:
     return { edit };
   }
   if (commandEntered || parsedArgs.length > 0) return { error: `The http MCP server \`${name}\` cannot set a command or arguments.` };
-  if (transportChanged || isAdd) {
+  if (transportChanged) {
     if (url === "") return { error: httpNeedsUrl(name) };
   }
   if (urlEntered && !validUrl(url)) return { error: urlBad(name) };
@@ -224,7 +223,6 @@ export function ConfigMcpSection({ mcp, editing, readOnly, edits, onEdits, onErr
           <div className="pw-field">
             <label htmlFor="pw-mcp-transport">Transport</label>
             <select id="pw-mcp-transport" data-mcp-field="transport" aria-label="Transport" value={form.transport} onChange={(event) => { setForm({ ...form, transport: event.target.value as McpForm["transport"], command: "", argsText: "", url: "" }); setFormError(null); }}>
-              {form.mode === "add" && form.transport === "" ? <option value="">Choose transport</option> : null}
               <option value="stdio">stdio</option>
               <option value="http">http</option>
             </select>

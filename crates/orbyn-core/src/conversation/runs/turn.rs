@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod coalesce_tests;
 mod context;
 mod helpers;
 mod pump;

@@ -7,7 +7,7 @@ import { TitleBar } from "../../../app/TitleBar";
 import type { ExplorerWorktree } from "../../../generated/ExplorerWorktree";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
+import { installMockFetch, withTauriBridge } from "../../../test-support";
 import { useExplorer } from "../../workspace";
 import type { EditorCommand, EditorTarget } from "../CodeEditor";
 import { IdeWorkspace } from "../IdeWorkspace";
@@ -179,7 +179,7 @@ describe("IDE native menus (IDE-029) & Finder drop (IDE-044)", () => {
 
   afterEach(() => {
     cleanup();
-    delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+    withTauriBridge();
     evictSession({ projectId: "p-atlas", worktreeId: "wt-atlas", revision: "rev-atlas" });
     useIdeMode.setState({ status: null, localMode: "ade", localDock: "docked", location: null });
   });
@@ -212,7 +212,7 @@ describe("IDE native menus (IDE-029) & Finder drop (IDE-044)", () => {
 
   it("syncs set_code_menu_state via TitleBar when entering and leaving Code mode", () => {
     const invoke = vi.fn();
-    (window as unknown as { __TAURI_INTERNALS__?: { invoke: typeof invoke } }).__TAURI_INTERNALS__ = { invoke };
+    withTauriBridge(invoke);
 
     const view = render(<TitleBar layout="wide" navShown code={false} />);
     expect(invoke).toHaveBeenCalledWith("set_code_menu_state", { active: false });
@@ -221,7 +221,8 @@ describe("IDE native menus (IDE-029) & Finder drop (IDE-044)", () => {
     expect(invoke).toHaveBeenCalledWith("set_code_menu_state", { active: true });
 
     view.unmount();
-    expect(invoke).toHaveBeenLastCalledWith("set_code_menu_state", { active: false });
+    const menuCalls = invoke.mock.calls.filter(([cmd]) => cmd === "set_code_menu_state");
+    expect(menuCalls.at(-1)).toEqual(["set_code_menu_state", { active: false }]);
   });
 
   it("executes every File, Edit, View, and Go ide.* menu command on live Workbench and IdeWorkspace", async () => {

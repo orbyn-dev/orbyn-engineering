@@ -172,7 +172,7 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
           onChange={(checked) => void inUse.set(engine.id, checked)}
           label={switchLabel}
           disabled={inUse.blocked}
-          className="setting-toggle-bare"
+          hideLabel
         />
       )
     ) : null;

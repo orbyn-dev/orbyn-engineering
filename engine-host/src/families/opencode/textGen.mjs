@@ -34,6 +34,7 @@ export async function runOneShot({ client, subscribe, cwd, prompt, model, title,
       }
     };
   });
+  outcome.catch(() => {});
 
   const handleEvent = (event) => {
     if (!event || sessionID === undefined) return;

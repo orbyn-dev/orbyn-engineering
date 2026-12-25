@@ -90,7 +90,7 @@ describe("Settings search ranking, anchor integrity, and Providers copy", () => 
   });
 
   it.each([
-    ["Actions", "Actions · System & Shortcuts", "projects-actions", false],
+    ["Actions", "Actions · Projects", "projects-actions", false],
     ["Chief wake ceiling", "Chief wake ceiling · Crew & Bots", "crew-chief-wake-ceiling", false],
     ["Issue trackers", "Issue trackers · Providers & Models", "source-control-issue-trackers", false],
     ["Issue trackers", "Issue trackers · Providers & Models", "source-control-issue-trackers", true],
@@ -128,9 +128,8 @@ describe("Settings search ranking, anchor integrity, and Providers copy", () => 
       const { unmount } = render(<SettingsPage section={section} onClose={() => undefined} />);
       await waitFor(() => { expect(ids.filter((id) => document.getElementById(id) === null), `Missing in "${section}"`).toEqual([]); }, { timeout: 5000 });
       if (section === "providers") {
-        const mcpRow = document.getElementById("providers-mcp-servers")!;
-        expect(mcpRow.textContent).not.toMatch(/Config tab/i);
-        expect(mcpRow.textContent).toMatch(/Advanced tab/i);
+        expect(document.getElementById("providers-mcp-servers")).toBeNull();
+        expect(document.getElementById("providers-connect-apps")).toBeNull();
       }
       unmount();
     }

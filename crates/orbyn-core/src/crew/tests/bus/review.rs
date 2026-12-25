@@ -354,3 +354,100 @@ async fn text_stored_before_a_key_is_checked_again_when_it_leaves() {
         "the lead's own is not checked"
     );
 }
+
+/// Regression: `answered_view` must fail closed when `crew_key_needles` cannot be read
+/// while `guard` is true, withholding the answer rather than leaking raw text.
+#[tokio::test]
+async fn answered_view_fails_closed_when_crew_key_needles_store_errors() {
+    let d = duo().await;
+    let crew = d.w.task(&d.a).crew_id;
+    let secret_body = "guarded-answer-body-must-not-leak";
+    let (asked, _) = d
+        .call(
+            &d.ta,
+            "crew_ask",
+            json!({ "to": "lead", "body": "status?", "wait_seconds": 0 }),
+        )
+        .await;
+    let (answered, error) = d
+        .call(
+            &d.w.lead_token,
+            "crew_post",
+            json!({
+                "to": d.ma,
+                "kind": "answer",
+                "body": secret_body,
+                "in_reply_to": asked["question"],
+            }),
+        )
+        .await;
+    assert!(!error, "{answered}");
+    let answer =
+        d.w.core
+            .store
+            .crew_messages_in_crew(&crew)
+            .unwrap()
+            .into_iter()
+            .find(|(_, m)| json!(m.id) == answered["id"])
+            .unwrap()
+            .1;
+
+    let db_path = d.w.core.config.data_dir.join("orbyn.sqlite3");
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP TABLE crew_answer_keys")
+        .unwrap();
+    assert!(
+        d.w.core.crew_key_needles(&crew).is_err(),
+        "expected store error reading crew_key_needles"
+    );
+
+    let guarded =
+        d.w.core
+            .answered_view(asked["question"].as_str().unwrap(), &answer, true);
+    assert_eq!(guarded["state"], "answered");
+    assert_eq!(guarded["withheld"], true);
+    assert!(guarded.get("answer").is_none());
+    assert!(
+        !guarded.to_string().contains(secret_body),
+        "guarded answer leaked when crew_key_needles failed: {guarded}"
+    );
+    assert!(
+        guarded["delivered_as"]
+            .as_str()
+            .is_some_and(|text| text.contains("withheld")),
+        "{guarded}"
+    );
+
+    // Lead (`guard = false`) does not need answer-key needles.
+    let lead_view = d.w.core.answered_view("q", &answer, false);
+    assert!(lead_view["answer"].is_object(), "{lead_view}");
+}
+
+/// Regression: `crew_ask` to `"lead"` must read `crew_key_needles` before inserting into
+/// `self.crew.bus.waiting`, so a store error does not leak `message.id` in `waiting`.
+#[tokio::test]
+async fn crew_ask_to_lead_does_not_leak_waiting_when_key_needles_fail() {
+    let d = duo().await;
+    let db_path = d.w.core.config.data_dir.join("orbyn.sqlite3");
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP TABLE crew_answer_keys")
+        .unwrap();
+
+    let (_, error) = d
+        .call(
+            &d.ta,
+            "crew_ask",
+            json!({ "to": "lead", "body": "status?", "wait_seconds": 0 }),
+        )
+        .await;
+    assert!(
+        error,
+        "expected error when crew_answer_keys table is missing"
+    );
+    assert!(
+        d.w.core.crew.bus.waiting.lock().unwrap().is_empty(),
+        "message id must not leak into crew.bus.waiting on crew_key_needles error"
+    );
+}

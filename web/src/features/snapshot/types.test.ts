@@ -38,4 +38,8 @@ describe("the attachment source extension", () => {
     expect(file.type).toBe("image/png");
     expect(await file.text()).toBe("hello");
   });
+
+  it("throws when take base64 payload is invalid instead of returning a 0-byte File", () => {
+    expect(() => fileOfTake(takeOf({ png_base64: "%%%not-base64%%%" }))).toThrow();
+  });
 });

@@ -1,12 +1,47 @@
-import { hasControl, modeLabel, NotVerified, onOff, Switch, ValueText, type PaneProps } from "./ToolsShared";
+import { ToggleSwitch } from "../../../ui/native";
+import { modeLabel, NotVerified, onOff, ValueText, type PaneProps } from "./ToolsShared";
 import { textStepDefault, textStepLabel, textStepName, TEXT_STEP_COUNT } from "./textSteps";
+
+function BooleanToolRow({
+  label,
+  value,
+  canWrite,
+  busy,
+  onChange,
+}: {
+  label: string;
+  value: boolean | null;
+  canWrite: boolean;
+  busy: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <div className="dt-row">
+      {canWrite ? (
+        <ToggleSwitch
+          className="dt-toggle"
+          label={label}
+          description={onOff(value) ?? "Unknown"}
+          checked={value ?? false}
+          disabled={busy}
+          onChange={onChange}
+        />
+      ) : (
+        <div className="dt-row-label">
+          <b>{label}</b>
+          <ValueText value={onOff(value)} />
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function AppearancePane({ state, busy, canWrite, onChange }: PaneProps) {
   const appearance = state.appearance;
   return (
     <>
       <NotVerified />
-      {hasControl(state, "appearance") ? (
+      {state.controls.includes("appearance") ? (
         <div className="dt-row">
           <div className="dt-row-label">
             <b>Appearance</b>
@@ -29,43 +64,23 @@ export function AppearancePane({ state, busy, canWrite, onChange }: PaneProps) {
           ) : null}
         </div>
       ) : null}
-      {hasControl(state, "increase_contrast") ? (
-        <div className="dt-row">
-          {canWrite ? (
-            <Switch
-              className="dt-toggle"
-              label="Increase contrast"
-              description={onOff(appearance.increase_contrast) ?? "Unknown"}
-              on={appearance.increase_contrast ?? false}
-              disabled={busy}
-              onChange={(on) => onChange({ type: "increase_contrast", on })}
-            />
-          ) : (
-            <div className="dt-row-label">
-              <b>Increase contrast</b>
-              <ValueText value={onOff(appearance.increase_contrast)} />
-            </div>
-          )}
-        </div>
+      {state.controls.includes("increase_contrast") ? (
+        <BooleanToolRow
+          label="Increase contrast"
+          value={appearance.increase_contrast}
+          canWrite={canWrite}
+          busy={busy}
+          onChange={(on) => onChange({ type: "increase_contrast", on })}
+        />
       ) : null}
-      {hasControl(state, "reduce_motion") ? (
-        <div className="dt-row">
-          {canWrite ? (
-            <Switch
-              className="dt-toggle"
-              label="Reduce motion"
-              description={onOff(appearance.reduce_motion) ?? "Unknown"}
-              on={appearance.reduce_motion ?? false}
-              disabled={busy}
-              onChange={(on) => onChange({ type: "reduce_motion", on })}
-            />
-          ) : (
-            <div className="dt-row-label">
-              <b>Reduce motion</b>
-              <ValueText value={onOff(appearance.reduce_motion)} />
-            </div>
-          )}
-        </div>
+      {state.controls.includes("reduce_motion") ? (
+        <BooleanToolRow
+          label="Reduce motion"
+          value={appearance.reduce_motion}
+          canWrite={canWrite}
+          busy={busy}
+          onChange={(on) => onChange({ type: "reduce_motion", on })}
+        />
       ) : null}
     </>
   );
@@ -77,8 +92,8 @@ export function TextPane({ state, platform, busy, canWrite, onChange }: PaneProp
   // An unreadable step still leaves the buttons usable: the person is choosing an absolute step, not incrementing a read value.
   const defaultStep = textStepDefault(platform);
   const current = step ?? defaultStep;
-  const showText = hasControl(state, "text_size");
-  const showBold = hasControl(state, "bold");
+  const showText = state.controls.includes("text_size");
+  const showBold = state.controls.includes("bold");
   return (
     <>
       <NotVerified />
@@ -120,23 +135,13 @@ export function TextPane({ state, platform, busy, canWrite, onChange }: PaneProp
         </div>
       ) : null}
       {showBold ? (
-        <div className="dt-row">
-          {canWrite ? (
-            <Switch
-              className="dt-toggle"
-              label="Bold text"
-              description={onOff(text.bold) ?? "Unknown"}
-              on={text.bold ?? false}
-              disabled={busy}
-              onChange={(on) => onChange({ type: "bold", on })}
-            />
-          ) : (
-            <div className="dt-row-label">
-              <b>Bold text</b>
-              <ValueText value={onOff(text.bold)} />
-            </div>
-          )}
-        </div>
+        <BooleanToolRow
+          label="Bold text"
+          value={text.bold}
+          canWrite={canWrite}
+          busy={busy}
+          onChange={(on) => onChange({ type: "bold", on })}
+        />
       ) : null}
     </>
   );

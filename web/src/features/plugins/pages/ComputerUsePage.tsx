@@ -7,20 +7,17 @@ import type {
   PluginDescriptor,
   RunningDesktopApp,
 } from "../../../api/types";
-import { navigate, routeHref } from "../../../product/state/route";
-import { Button, LinkButton } from "../../../ui/controls";
-import { NativeSelect, StatusPill } from "../../../ui/native";
+import { Button } from "../../../ui/controls";
+import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
-import { BotsComputerCard } from "../../computer";
+import { BotsComputerCard, computerSafetyConfigure, isComputerSafetyHelperOwned } from "../../computer";
 import { invokeLivePillShow } from "../../live-pill";
 import { isPermissionsBridgeAvailable, subscribePermissionsUpdates } from "../state/permissionsBridge";
 import { hasActivePermissionPollListener, usePluginsStore } from "../state/pluginsStore";
 import { ComputerHelperRow } from "../ui/ComputerHelperRow";
 import { ComputerHistorySection } from "../ui/ComputerHistorySection";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
-import { PERMISSION_PANES, formatAppDisplayName, resolveGrantDisplay } from "./computerUseAppFormat";
-
-export { formatAppDisplayName };
+import { PERMISSION_PANES, resolveGrantDisplay, safeImageDataUrl } from "./computerUseAppFormat";
 
 const DEFAULT_COMPUTER_USE: ComputerUseConfig = {
   enabled: false,
@@ -50,11 +47,11 @@ function AppIcon({
   name: string;
   monogram?: string;
 }) {
-  const safeSrc = iconDataUrl && iconDataUrl.startsWith("data:image/") ? iconDataUrl : null;
+  const safeSrc = safeImageDataUrl(iconDataUrl);
   const fallback = monogram ?? (name.trim().slice(0, 1) || "?").toUpperCase();
   return (
     <span className="plugins-grant-icon" aria-hidden>
-      {safeSrc ? <img src={safeSrc} alt="" /> : fallback}
+      {safeSrc ? <img src={safeSrc} alt="" width={36} height={36} /> : fallback}
     </span>
   );
 }
@@ -74,7 +71,6 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const storeError = usePluginsStore((state) => state.error);
 
   const loadOverview = usePluginsStore((state) => state.loadOverview);
-  const togglePlugin = usePluginsStore((state) => state.togglePlugin);
   const saveComputerConfig = usePluginsStore((state) => state.saveComputerConfig);
   const loadComputerDetails = usePluginsStore((state) => state.loadComputerDetails);
   const loadRunningApps = usePluginsStore((state) => state.loadRunningApps);
@@ -130,6 +126,22 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
     void saveComputerConfig({ ...config, enabled: true, mode: nextMode });
   };
 
+  const handleSafetyToggle = (patch: { pointer_pause?: boolean; double_esc_abort?: boolean }) => {
+    const latest = usePluginsStore.getState().overview?.computer_use ?? config;
+    if (!overviewLoaded || usePluginsStore.getState().savingIds.computer_use === true) return;
+    void saveComputerConfig({ ...latest, ...patch }).then((saved) => {
+      if (!saved) return;
+      const perms = usePluginsStore.getState().permissions;
+      if (isComputerSafetyHelperOwned()) return;
+      if (isPermissionsBridgeAvailable() && perms === null) return;
+      if (perms?.helper_installed === true) return;
+      void computerSafetyConfigure({
+        pointerPause: saved.pointer_pause,
+        doubleEscAbort: saved.double_esc_abort,
+      });
+    });
+  };
+
   const handleAddRule = async (event: React.FormEvent) => {
     event.preventDefault();
     const trimmedAppId = appId.trim();
@@ -162,10 +174,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const handleGrantRunningApp = async (app: RunningDesktopApp) => {
     setFormError(null);
     setGrantServerError(null);
-    const safeIcon =
-      app.icon_data_url && app.icon_data_url.startsWith("data:image/")
-        ? app.icon_data_url
-        : undefined;
+    const safeIcon = safeImageDataUrl(app.icon_data_url) ?? undefined;
     const saved = await upsertGrant({
       app_id: app.id,
       bundle_or_aumid: app.bundle_id ?? app.id,
@@ -213,12 +222,6 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       badge="Beta"
       beta
       descriptor={descriptor}
-      enabled={config.enabled}
-      saving={controlsDisabled}
-      toggleLabel="Enable Computer Use"
-      onToggle={(next) => {
-        void togglePlugin("computer_use", next);
-      }}
       headerExtra={
         isDesktop ? (
           <Button
@@ -232,13 +235,6 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
         ) : undefined
       }
     >
-      <div className="plugins-banner" role="status">
-        <span>
-          Computer Use is Off by default and strictly decoupled from Streaming Voice — turning
-          Computer Use off never disables voice capture.
-        </span>
-      </div>
-
       <BotsComputerCard
         desktopSupported={isDesktop}
         enabled={config.enabled && config.mode !== "off"}
@@ -284,23 +280,25 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       <section className="plugins-detail-card" aria-label="System permissions">
         <div className="plugins-card-head">
           <h2>System permissions</h2>
-          <Button
-            small
-            icon={<RefreshCw size={13} aria-hidden />}
-            onClick={() => void startPermissionPoll()}
-          >
-            Check permissions
-          </Button>
+          {!showRequiresDesktop ? (
+            <Button
+              small
+              icon={<RefreshCw size={13} aria-hidden />}
+              onClick={() => void startPermissionPoll()}
+            >
+              Check permissions
+            </Button>
+          ) : null}
         </div>
         {showRequiresDesktop ? (
           <div className="plugins-banner" role="status">
             <span>
-              Requires desktop app — OS permission panes can only be inspected and opened from the
-              Orbyn desktop shell.
+              Desktop app required — Accessibility, Screen Recording, and Microphone permissions can
+              only be inspected and opened from the Orbyn desktop app.
             </span>
           </div>
         ) : null}
-        {showAdHocWarning ? (
+        {!showRequiresDesktop && showAdHocWarning ? (
           <div
             className="plugins-banner plugins-banner-warn"
             role="status"
@@ -319,7 +317,7 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
           </div>
         ) : null}
 
-        {showHelperRow ? (
+        {!showRequiresDesktop && showHelperRow ? (
           <ComputerHelperRow
             running={permissions?.helper_running === true}
             bundlePath={permissions?.helper_bundle_path}
@@ -329,7 +327,8 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
           />
         ) : null}
 
-        {PERMISSION_PANES.map(({ pane, label, detail }) => {
+        {!showRequiresDesktop
+          ? PERMISSION_PANES.map(({ pane, label, detail }) => {
           const granted = permissions ? permissions[pane] : false;
           const helperMicNote = helperInstalled && pane === "microphone";
           const showScreenRecordingRelaunchHint =
@@ -372,25 +371,36 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
               </div>
             </div>
           );
-        })}
+        })
+          : null}
       </section>
 
       <section className="plugins-detail-card" aria-label="Safety and interrupts">
         <div className="plugins-card-head">
           <h2>Safety &amp; interrupts</h2>
-          <LinkButton small href={routeHref({ name: "settings", section: "safety" })} onClick={(event) => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) { event.preventDefault(); navigate({ name: "settings", section: "safety" }); } }}>
-            Manage safety &amp; panic abort in Settings › Permissions &amp; Safety
-          </LinkButton>
         </div>
-        {([
-          ["Auto-pause on pointer movement", "Pause active desktop automation automatically when you move the pointer or press a key.", config.pointer_pause],
-          ["Double-Esc panic abort", "Press Escape twice to abort any active Computer Use sequence.", config.double_esc_abort],
-        ] as const).map(([label, detail, on]) => (
-          <div key={label} className="plugins-perm-row">
-            <div className="plugins-grant-meta"><strong>{label}</strong><span>{detail}</span></div>
-            <div className="plugins-grant-actions"><StatusPill tone={on ? "done" : "idle"} label={on ? "On" : "Off"} /></div>
-          </div>
-        ))}
+        <div className="plugins-perm-row">
+          <ToggleSwitch
+            label="Auto-pause on pointer movement"
+            description="Pause active desktop automation automatically when you move the pointer or press a key."
+            checked={config.pointer_pause}
+            disabled={controlsDisabled}
+            onChange={(next) => {
+              handleSafetyToggle({ pointer_pause: next });
+            }}
+          />
+        </div>
+        <div className="plugins-perm-row">
+          <ToggleSwitch
+            label="Double-Esc panic abort"
+            description="Press Escape twice to abort any active Computer Use sequence."
+            checked={config.double_esc_abort}
+            disabled={controlsDisabled}
+            onChange={(next) => {
+              handleSafetyToggle({ double_esc_abort: next });
+            }}
+          />
+        </div>
       </section>
 
       <section className="plugins-detail-card" aria-label="Per-app consent">

@@ -184,16 +184,10 @@ pub(super) fn resolve_npm_bin(root: &Path, package_name: &str) -> Option<PathBuf
     };
     if let Ok(bytes) = std::fs::read(pkg_json_path)
         && let Ok(val) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && let Some(bin_map) = val.get("bin").and_then(serde_json::Value::as_object)
     {
-        if let Some(bin_map) = val.get("bin").and_then(serde_json::Value::as_object) {
-            for name in bin_map.keys() {
-                if let Some(found) = find_executable_in_dir(&bin_dir, name) {
-                    return Some(found);
-                }
-            }
-        } else if val.get("bin").and_then(serde_json::Value::as_str).is_some() {
-            let short = package_name.rsplit('/').next().unwrap_or(package_name);
-            if let Some(found) = find_executable_in_dir(&bin_dir, short) {
+        for name in bin_map.keys() {
+            if let Some(found) = find_executable_in_dir(&bin_dir, name) {
                 return Some(found);
             }
         }

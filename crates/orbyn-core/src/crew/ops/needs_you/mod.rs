@@ -25,9 +25,7 @@
 //! open, so those reads pass a crew or repository scope the store narrows in SQL and never load every crew's records; the
 //! Inbox, the Review queue and the digest read the whole device.
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use orbyn_contracts as wire;
 use orbyn_contracts::ResultState;
@@ -42,7 +40,6 @@ mod reader;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::redaction::Redactor;
 use crate::util::parse_time;
 
 /// The most items one request may ask to announce.
@@ -249,26 +246,6 @@ impl Core {
 }
 
 impl reader::NeedsYouReader<'_> {
-    /// The title of an item whose task is known: the brief's outcome line, scrubbed with the crew's scrub like every other text
-    /// here, on one line. Never the task's id: a task with no brief, or an outcome the scan emptied, has no title and the item
-    /// sends none, so a window words it itself instead of drawing an id.
-    pub(super) fn needs_you_title(
-        &self,
-        _person: &Arc<Redactor>,
-        scrubs: &mut BTreeMap<String, Scrub>,
-        task_id: &str,
-        crew_id: &str,
-    ) -> Result<Option<String>> {
-        let Some(brief) = self.store.crew_brief(task_id)? else {
-            return Ok(None);
-        };
-        let scrub = match scrubs.entry(crew_id.to_owned()) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(self.scrub(crew_id)?),
-        };
-        Ok(line(scrub.text(&brief.outcome, REASON_MAX)))
-    }
-
     /// Every item in `scope`, dismissed or not, before the cap and the order. The first rule for an id wins. The scope narrows
     /// each store read to its crew or repository, and is asked again per item before any facts, results or scrubs are loaded,
     /// so a read for one crew never pays for another's.
@@ -283,7 +260,6 @@ impl reader::NeedsYouReader<'_> {
         let mut stopped = Vec::new();
         self.collect_task_needs_you(
             (scope, cancel),
-            &self.person,
             &mut scrubs,
             &mut seen,
             &mut items,

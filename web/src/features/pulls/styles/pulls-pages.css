@@ -10,6 +10,13 @@
   border-radius: var(--radius-md);
   color: var(--color-muted);
 }
+.pulls-search:focus-within {
+  border-color: var(--color-borderStrong);
+}
+.pulls-search:has(input:focus-visible) {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
 .pulls-search input {
   flex: 1;
   min-width: 0;
@@ -200,9 +207,6 @@
   gap: 4px;
 }
 
-.custom-models {
-}
-
 .pull-comment-actions {
   display: flex;
   gap: 2px;
@@ -282,14 +286,6 @@
 .task-filter select {
   flex: 1;
   min-width: 0;
-}
-.cleanup-report {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .cleanup-report {
   display: flex;

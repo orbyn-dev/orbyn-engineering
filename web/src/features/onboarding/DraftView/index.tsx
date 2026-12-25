@@ -1,31 +1,28 @@
 import { recordUserPrompt } from "../../workspace";
-import { resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
 import { ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftPreviewScope } from "../../../product/state/navigation/filePreview";
 import { useDraftCheckout } from "../useDraftCheckout";
 import { Bot, Paperclip, ShieldOff, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useCommand } from "../../../product/shell/shortcuts";
 import type { Project } from "../../../api/types";
-import { slugify } from "../../../lib/format";
 import { toFailure } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { useLayoutWidth } from "../../../lib/useLayout";
 import "../onboarding.css";
 import "../styles/draftView.css";
 import { NoProjects } from "../NoProjects";
 import { IconButton } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
-import { ErrorState, Loading, NarrowBack } from "../../../product/ui/states";
+import { ErrorState, Loading } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
 import { pasteFiles, UNREADABLE_IMAGE } from "../../../product/composer/clipboard/pasteFiles";
-import { canDrawImageThumbnail } from "../../../product/composer/attachments/imagePreview";
+import { canDrawImageThumbnail } from "../../../product/projects/projectImagePreview";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { ModelPickerTrigger, PasteKeyReview, sizeComposerField, usePasteKeyGuard } from "../../thread";
@@ -43,13 +40,12 @@ import { SnapshotCapturingChip, SnapshotDraftChip, isSnapShotSource, useSnapshot
 import { RepoStart } from "./RepoStart";
 import { NamingBranch, useNamingWait } from "./NamingBranch";
 import { useDraftCrewControls } from "./DraftCrewControls";
-import { branchNameSeed, checkoutMenuItems, insertTranscriptAt, keyedFiles, recentWorktreePurposes, spliceTextAt, uniquePurpose, uploadDraftAttachments, useDefaultAccessMode, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
+import { buildDraftCreateThreadPayload, checkoutMenuItems, insertTranscriptAt, keyedFiles, recentWorktreePurposes, resolveDraftWorktreePurpose, spliceTextAt, uploadDraftAttachments, useDefaultAccessMode, useThreadList, type ModelChoice, type OpenMenu } from "./draftHelpers";
 
 export { SCRATCH } from "../../../product/state/draftStore";
 
 /** The default screen: a composer for a thread that doesn't exist until you send. */
 export function DraftView({ projectId }: { projectId: string | null }) {
-  const layout = useLayoutWidth();
   const projects = useVisibleProjects();
   const engines = useWorkspace((state) => state.engines.data);
   const putThread = useWorkspace((state) => state.putThread);
@@ -99,7 +95,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const [openTraits, setOpenTraits] = useState<((element: HTMLElement) => void) | null>(null);
   const scratch = chosenProject === SCRATCH;
   const project: Project | null = scratch ? null : (chosenProject === null ? projects?.[0] : projects?.find((p) => p.id === chosenProject)) ?? null;
-  const chiefAvatar = resolveConfiguredBotAvatar(useCrewProfiles((s) => s.global), useCrewProfiles((s) => (project?.id ? s.projects[project.id] : undefined)), "chief_of_staff");
   const [busy, setBusy] = useState(false);
   const draftCrew = useDraftCrewControls(project?.id ?? null, busy);
   const modelDefaults = useDraftModelDefaults(project?.id ?? null, engines, lastModel, draftCrew.chief);
@@ -234,22 +229,24 @@ export function DraftView({ projectId }: { projectId: string | null }) {
 
   /** Creates and starts one thread, cleaning up if Crew routing blocks before any uploads or runs. */
   const launch = async (choice: ModelChoice, purpose: string | null, text: string) => {
-    const newWorktree = purpose !== null && purpose !== reused;
     const hasAttachments = files.length > 0 || snapShots.length > 0;
     useDraftStore.setState({ launch: { phase: "sending", threadId: null } });
-    const sameChiefEngine = choice.engine === draftCrew.chief?.engine;
-    const thread = await api.createThread({
-      ...(project ? { project_id: project.id } : {}),
-      engine: choice.engine,
-      model: choice.model ?? (modelDefaults.overridden && draftCrew.chief?.model && sameChiefEngine ? "default" : null),
-      ...(pickedEffort !== null ? { effort: pickedEffort } : modelDefaults.overridden && draftCrew.chief?.effort && sameChiefEngine ? { effort: "" } : {}),
-      ...(Object.keys(extras).length ? { options: extras } : {}),
-      title: null,
-      worktree: purpose,
-      ...(newWorktree ? { branch_name_seed: branchNameSeed(text) } : {}),
-      ...(newWorktree && baseBranch.trim() ? { base_branch: baseBranch.trim() } : {}),
-      skill_profile: null,
-    });
+    const thread = await api.createThread(
+      buildDraftCreateThreadPayload({
+        projectId: project?.id ?? null,
+        engine: choice.engine,
+        model: choice.model,
+        effort: pickedEffort,
+        options: extras,
+        modelDefaultsOverridden: modelDefaults.overridden,
+        chief: draftCrew.chief,
+        title: null,
+        purpose,
+        reused,
+        branchSeed: text,
+        baseBranch,
+      }),
+    );
     useDraftStore.setState({ launch: { phase: "sending", threadId: thread.id } });
     const routeOutcome = await draftCrew.routeChannelPost(thread.id, text, hasAttachments, setError);
     if (routeOutcome === "blocked") {
@@ -290,7 +287,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
     const text = prompt.trim();
     if (pasteGuard.hasPending || pending || accessPending || missingAttachments || useDraftStore.getState().launch || !text || busy || checkoutLoading || checkoutError || modelDefaults.loading || modelDefaults.error || !engine || untrusted()) return;
     const hasAttachments = files.length > 0 || snapShots.length > 0;
-    const preBlock = draftCrew.preLaunchBlockReason(text, hasAttachments);
+    const preBlock = draftCrew.setupBlocked ? draftCrew.blockedMessage : null;
     if (preBlock) {
       setError(preBlock);
       return;
@@ -304,13 +301,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         setBusy(false);
         return;
       }
-      const purpose = worktree === null
-        ? null
-        : worktree === reused
-          ? worktree
-          : background
-            ? uniquePurpose(worktree)
-            : slugify(worktree) || uniquePurpose(text);
+      const purpose = resolveDraftWorktreePurpose(worktree, reused, text, background);
       const launched = await launch({ engine: engine.id, model: pickedModel }, purpose, text);
       if (!launched) {
         setBusy(false);
@@ -363,15 +354,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         </div>
       ) : null}
       <section className="draft-main thread-main" aria-label="New chat">
-        {layout === "phone" ? (
-          <header className="topbar draft-topbar">
-            <NarrowBack />
-            <div className="crumbs">
-              <span className="draft-topbar-title">New chat</span>
-              <span className="page-sub"><span className="page-sub-item">{project?.name ?? "No project"}</span></span>
-            </div>
-          </header>
-        ) : null}
     <div className="thread-stage draft-stage" data-hero>
       <div className="composer-lane">
         <div className="composer-group">
@@ -475,7 +457,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       if (!pasteGuard.hasPending) void submitDraft(false);
                     }}
                   />
-                  <div className="composer-bar" style={{ "--composer-bot-accent": chiefAvatar.colorHex } as CSSProperties}>
+                  <div className="composer-bar">
                     <span className="composer-left">
                       <input
                         ref={fileInput}

@@ -7,42 +7,11 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use crate::agents::driver::host::connection::{Connection, RequestError};
-use crate::agents::driver::host::frames::ErrorKind;
+use super::one_shot::map_error;
+use crate::agents::driver::host::connection::Connection;
 use crate::agents::driver::host::options;
-use crate::agents::driver::host::outcome::HOST_STOPPED;
 use crate::agents::driver::host::pool::Pool;
 use crate::error::{CoreError, Result};
-
-fn map_error(error: RequestError) -> CoreError {
-    match error {
-        RequestError::Closed => CoreError::EngineUnavailable(HOST_STOPPED.to_owned()),
-        RequestError::Unsupported(kind) => {
-            CoreError::Unsupported(format!("The engine host does not offer {kind}."))
-        }
-        RequestError::Failed(error) => match error.effective_kind() {
-            ErrorKind::SessionLost => CoreError::SessionLost,
-            ErrorKind::Unsupported => CoreError::Unsupported(
-                error
-                    .message_text()
-                    .unwrap_or("The engine host does not support this request.")
-                    .to_owned(),
-            ),
-            ErrorKind::InvalidRequest => CoreError::Invalid(
-                error
-                    .message_text()
-                    .unwrap_or("The engine host refused the request.")
-                    .to_owned(),
-            ),
-            _ => CoreError::EngineUnavailable(
-                error
-                    .message_text()
-                    .unwrap_or("The engine host refused the request.")
-                    .to_owned(),
-            ),
-        },
-    }
-}
 
 async fn open_resumed(
     pool: &Arc<Pool>,

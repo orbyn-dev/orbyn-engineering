@@ -1,4 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
+import "../../styles/composer.css";
+import "../../styles/composer/composer-git.css";
+import "../../styles/model-picker.css";
+import "../../styles/rich-content.css";
+import "../../styles/pages.css";
 import { Paperclip, Scan, Send } from "lucide-react";
 import { NativeButton, StatusPill } from "../../ui/native";
 import { Toasts } from "../../product/ui/Toasts";

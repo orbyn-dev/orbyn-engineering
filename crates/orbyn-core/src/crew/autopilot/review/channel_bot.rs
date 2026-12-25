@@ -117,12 +117,12 @@ impl Core {
                 .map(|b| b.role)
         });
         // Only enforce strict read-only Tester mode on active goal `"check"` steps so non-goal
-        // Tester delegations can still write/run tests. Reviewers are always read-only.
+        // Tester delegations can still write/run tests. Reviewers and Researchers are always read-only.
         let read_only_step_kind = match active_goal_step_kind.as_deref() {
             Some("check") => Some("check"),
             Some("review") => Some("review"),
             _ => match resolved_role {
-                Some(CrewBotRole::Reviewer) => Some("review"),
+                Some(CrewBotRole::Reviewer | CrewBotRole::Researcher) => Some("review"),
                 _ => None,
             },
         };
@@ -183,13 +183,11 @@ impl Core {
             ));
         }
 
-        let Some(worktree) = scope.write_scope.as_ref().map(|w| w.checkout.clone()) else {
+        let Some(write_scope) = scope.write_scope.as_ref() else {
             return Review::Pass;
         };
-        let lease_base = scope
-            .write_scope
-            .as_ref()
-            .map_or_else(|| worktree.clone(), |w| w.engine_cwd.clone());
+        let worktree = write_scope.checkout.clone();
+        let lease_base = write_scope.engine_cwd.clone();
         let write_lease = parse_channel_write_lease(&active_owned_paths);
 
         let ground = Ground::read(self, &worktree, None).await;

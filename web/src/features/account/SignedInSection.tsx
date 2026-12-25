@@ -7,7 +7,7 @@ import { ConnectChoice, ConnectDone, ConnectProgress } from "./ConnectDialogs";
 import { DevicesPage } from "./DevicesPage";
 import { SignedInPage } from "./SignedInPage";
 import { SignOutDialog, SignOutEverywhere } from "./SignOutDialogs";
-import { useDevices } from "./useDevices";
+import { useDevices } from "./useAccount";
 import { useVisibilityPoll } from "./useCountdown";
 import { useShellLive } from "../../lib/dataRefresh";
 

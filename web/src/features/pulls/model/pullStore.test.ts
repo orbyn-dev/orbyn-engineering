@@ -4,8 +4,21 @@ import { pullsApi } from "../api";
 import type { PullRequest } from "../../../api/types";
 import { reloadHeldPulls, useThreadPulls } from "./pullStore";
 
-const pull = (number: number, over: Partial<PullRequest> = {}) =>
-  ({ number, state: "open", draft: false, checks_state: "pass", title: `Pull ${number}`, ...over }) as unknown as PullRequest;
+const pull = (number: number, over: Partial<PullRequest> = {}): PullRequest => ({
+  number,
+  title: `Pull ${number}`,
+  url: `https://github.com/o/r/pull/${number}`,
+  state: "open",
+  head: `feat/${number}`,
+  base: "main",
+  author: "riley",
+  draft: false,
+  updated_at: null,
+  labels: [],
+  review_state: null,
+  checks_state: "pass",
+  ...over,
+});
 
 const thread = { id: "t1", project_id: "p" };
 
@@ -79,5 +92,32 @@ describe("pull requests linked to a thread", () => {
     await settle();
     expect(linked).not.toHaveBeenCalled();
     release();
+  });
+
+  it("does not let a pre-forget in-flight read clear busy for a replacement load", async () => {
+    let finishFirst!: (list: PullRequest[]) => void;
+    let finishSecond!: (list: PullRequest[]) => void;
+    let calls = 0;
+    vi.spyOn(pullsApi, "linked").mockImplementation(() => {
+      calls += 1;
+      return new Promise<PullRequest[]>((resolve) => {
+        if (calls === 1) finishFirst = resolve;
+        else finishSecond = resolve;
+      });
+    });
+    const first = useThreadPulls.getState().load(thread);
+    useThreadPulls.getState().forget(thread.id);
+    const second = useThreadPulls.getState().load(thread);
+    expect(useThreadPulls.getState().byThread.t1?.busy).toBe(true);
+
+    finishFirst([pull(1)]);
+    await first;
+    // Second load is still pending, so busy must remain true.
+    expect(useThreadPulls.getState().byThread.t1?.busy).toBe(true);
+
+    finishSecond([pull(2)]);
+    await second;
+    expect(useThreadPulls.getState().byThread.t1?.busy).toBe(false);
+    expect(useThreadPulls.getState().byThread.t1?.pulls?.[0]?.number).toBe(2);
   });
 });

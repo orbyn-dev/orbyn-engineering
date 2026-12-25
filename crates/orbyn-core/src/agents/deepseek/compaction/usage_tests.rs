@@ -2,51 +2,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use orbyn_contracts::ThreadUsage;
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::mpsc;
 
+use super::tests::{event, forward, header, write_log};
 use super::*;
 use crate::agents::driver::{EngineEvent, EngineOutcome};
 use crate::testing::TempDir;
 
 const SESSION: &str = "b2c31325-f830-4e5f-a421-85847d366f2f";
 const CWD: &str = "/Users/me/project";
-
-fn header(id: &str) -> String {
-    serde_json::to_string(&json!({
-        "type": "session", "version": 4, "id": id, "createdAt": 1u64,
-        "cwd": CWD, "isSeeded": false, "delegationDepth": 0
-    }))
-    .unwrap()
-}
-
-fn event(kind: &str, seq: u64, data: Value) -> String {
-    serde_json::to_string(&json!({"type": kind, "seq": seq, "time": 1000 + seq, "data": data}))
-        .unwrap()
-}
-
-fn write_log(dsh_home: &Path, cwd: &Path, session_id: &str, rows: &[String], compressed: bool) {
-    let dir = dsh_home
-        .join("sessions")
-        .join(project_key(cwd))
-        .join(encode_segment(session_id));
-    fs::create_dir_all(&dir).unwrap();
-    let body = format!("{}\n", rows.join("\n"));
-    if compressed {
-        let bytes = zstd::stream::encode_all(body.as_bytes(), 0).unwrap();
-        fs::write(dir.join("session.v4.jsonl.zstd"), bytes).unwrap();
-    } else {
-        fs::write(dir.join("session.v4.jsonl"), body).unwrap();
-    }
-}
-
-async fn forward(rx: &mut mpsc::Receiver<EngineEvent>) -> Vec<EngineEvent> {
-    let mut out = Vec::new();
-    while let Some(event) = rx.recv().await {
-        out.push(event);
-    }
-    out
-}
 
 #[test]
 fn reads_per_turn_billable_usage_from_dsh_session_logs() {

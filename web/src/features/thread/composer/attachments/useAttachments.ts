@@ -4,7 +4,7 @@ import { api } from "../../api";
 import type { Thread } from "../../../../api/types";
 import { formatBytes } from "../../../../lib/format";
 import { toFailure } from "../../../../lib/useAsync";
-import { canDrawImageThumbnail } from "../../../../product/composer/attachments/imagePreview";
+import { canDrawImageThumbnail } from "../../../../product/projects/projectImagePreview";
 import type { ShownAttachment } from "./AttachmentStrip";
 import { conversionKindOf, photoConversionApi, type ConversionKind, type ConvertedPhoto } from "./photoConversion";
 
@@ -47,8 +47,8 @@ export function useAttachments(thread: Thread, setError: (message: string | null
   const startUpload = (entry: ShownAttachment) => {
     const settle = (patch: Partial<ShownAttachment>) =>
       setAttachments((current) => current.map((file) => (file.key === entry.key ? { ...file, ...patch } : file)));
-    const client = photoConversionApi();
-    if (entry.conversion && client) {
+    if (entry.conversion) {
+      const client = photoConversionApi();
       const { kind } = entry.conversion;
       const control = new AbortController();
       running.current.set(entry.key, control);
@@ -92,9 +92,8 @@ export function useAttachments(thread: Thread, setError: (message: string | null
   const upload = (files: FileList | File[] | null) => {
     if (!files || files.length === 0) return;
     setError(null);
-    const converts = photoConversionApi() !== null;
     const added: ShownAttachment[] = [...files].map((file) => {
-      const kind = converts ? conversionKindOf(file) : null;
+      const kind = conversionKindOf(file);
       return {
         key: crypto.randomUUID(),
         file,

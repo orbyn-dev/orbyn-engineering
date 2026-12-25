@@ -150,20 +150,20 @@ describe("App against the mock API", () => {
     const row = (await within(nav).findByText(title)).closest("a")!;
     row.focus();
     await user.keyboard("{F2}");
-    const dialog = await screen.findByRole("dialog", { name: "Rename thread" });
-    expect(within(dialog).getByRole("textbox", { name: "Thread title" })).toHaveValue(title);
+    const dialog = await screen.findByRole("dialog", { name: "Rename chat" });
+    expect(within(dialog).getByRole("textbox", { name: "Chat title" })).toHaveValue(title);
     // The browser turns Escape into the dialog's cancel event; jsdom does not.
     fireEvent(dialog, new Event("cancel", { cancelable: true }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Rename thread" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Rename chat" })).toBeNull());
     expect(within(nav).getByText(title)).toBeInTheDocument();
 
     row.focus();
     await user.keyboard("{F2}");
-    const again = await screen.findByRole("dialog", { name: "Rename thread" });
-    await user.clear(within(again).getByRole("textbox", { name: "Thread title" }));
-    await user.type(within(again).getByRole("textbox", { name: "Thread title" }), "Tokio upgrade{Enter}");
+    const again = await screen.findByRole("dialog", { name: "Rename chat" });
+    await user.clear(within(again).getByRole("textbox", { name: "Chat title" }));
+    await user.type(within(again).getByRole("textbox", { name: "Chat title" }), "Tokio upgrade{Enter}");
     expect(await within(nav).findByText("Tokio upgrade")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog", { name: "Rename thread" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Rename chat" })).toBeNull();
   });
 
   describe("updates", () => {
@@ -523,7 +523,7 @@ describe("App against the mock API", () => {
     expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Search chats" });
-    await user.click(within(palette).getByRole("button", { name: "Welcome" }));
+    await user.click(within(palette).getByRole("option", { name: "Welcome" }));
     expect(await screen.findByRole("region", { name: "Projects" })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/welcome");
   });
@@ -631,7 +631,7 @@ describe("App against the mock API", () => {
     mock.reset("offline");
     const user = userEvent.setup();
     render(<App />);
-    expect(await screen.findByText("Can't reach Orbyn")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Can't reach Orbyn" })).toBeInTheDocument();
     mock.reset("default");
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("navigation", { name: "Workspace" })).toBeInTheDocument();
@@ -684,8 +684,6 @@ describe("App against the mock API", () => {
 
   it("sends a refused run to trust and comes back to the thread", async () => {
     const user = userEvent.setup();
-    const { threads } = mock;
-    expect(threads.length).toBeGreaterThan(0);
     const created = mock.handle("POST", "/api/threads", {
       project_id: "p-new",
       engine: "claude",
@@ -928,7 +926,7 @@ describe("App against the mock API", () => {
     const nav = await screen.findByRole("navigation", { name: "Workspace" });
     const row = (await within(nav).findByText("Explain how the event log resumes")).closest("a");
     fireEvent.contextMenu(row as HTMLElement);
-    await user.click(await screen.findByRole("menuitem", { name: "Settle thread" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Settle chat" }));
     await waitFor(() => expect(mock.threads.find((t) => t.id === "t-done")?.lifecycle?.settled_at).not.toBeNull());
   });
 
@@ -949,7 +947,7 @@ describe("App against the mock API", () => {
     touch("pointerdown");
     await act(async () => { await vi.advanceTimersByTimeAsync(650); });
     expect(screen.getByRole("menu")).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "Settle thread" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Settle chat" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Snooze" })).toBeInTheDocument();
     touch("pointerup");
   });

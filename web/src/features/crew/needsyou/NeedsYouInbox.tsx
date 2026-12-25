@@ -10,7 +10,6 @@ import { useWatchFocus } from "../autopilot/approvals/watchFocus";
 import { useRepo } from "../autopilot/approvals/AutonomyAreas";
 import { useCrewPreview } from "../autopilot/approvals/useCrew";
 import { HELD } from "../autopilot/approvals/copy";
-import { UNAVAILABLE_REASON } from "../autopilot/review/Parts";
 import { runWrite, useWrites } from "../writes/store";
 import { ConfirmWrite, WriteStatus } from "../writes/TaskWrite";
 import { useTerminalWaits } from "../../../product/state/terminalWaits";
@@ -240,13 +239,18 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
         if (event) state.hold(item.ref)?.approve(event);
       }
       else if (item.kind === "background") {
-        if (item.id.startsWith("watch:")) useWatchFocus.getState().ask(item.ref, item.project);
         if (lead) navigate({ name: "thread", id: lead });
-        else navigate(destination);
+        else if (item.id.startsWith("watch:")) {
+          useWatchFocus.getState().ask(item.ref, item.project);
+          navigate({ name: "crew", tab: "background", ...(item.project ? { repo: item.project } : {}) });
+        } else navigate(destination);
       }
       else if (item.kind === "stopped") {
         if (lead) navigate({ name: "thread", id: lead });
         else navigate({ ...destination, ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
+      }
+      else if (item.kind === "main") {
+        navigate({ ...destination, filter: "reviewer", ...(isCrewTaskId(item.ref) ? { task: item.ref } : {}) });
       }
       else if (action.key === "open") {
         navigate(destination);
@@ -263,17 +267,16 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
       }
       if (item.kind === "approval" && action.key === "approve") {
         const control = state.hold(item.ref);
-        if (!control) return UNAVAILABLE_REASON;
+        if (!control) return HELD.decided;
         if (control.remote) return HELD.remote;
         if (!control.desktop) return HELD.desktopOnly;
         if (control.busy || control.asking) return "Waiting for the answer";
         if (control.closed) return control.closed === "expired" ? HELD.expired : HELD.decided;
         return null;
       }
-      // A break on main has no screen in this app yet to open.
-      if (action.key !== "deny") return item.kind === "main" ? UNAVAILABLE_REASON : null;
+      if (action.key !== "deny") return null;
       const control = state.hold(item.ref);
-      if (!control) return UNAVAILABLE_REASON;
+      if (!control) return HELD.decided;
       if (control.busy) return "Waiting for the answer";
       if (control.closed) return control.closed === "expired" ? HELD.expired : HELD.decided;
       return control.remote ? HELD.remote : null;

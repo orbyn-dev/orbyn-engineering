@@ -3,7 +3,6 @@ import { readdirSync, readFileSync } from "node:fs";
 
 /** Timing, memory and page-side journey helpers for the Kernel perf matrix. Linux-only memory probes return null elsewhere. */
 
-export const now = () => performance.now();
 export const round = (value: number) => +value.toFixed(2);
 export type Stats = { n: number; p50: number; p95: number; mean: number; min: number; max: number };
 export const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b);
@@ -30,6 +29,8 @@ export type Target = {
 };
 
 export type Journey = { page_ms: number; wall_ms: number };
+export const mean = (journeys: Journey[], key: keyof Journey): Stats => stats(journeys.map((j) => j[key]));
+export const raw = (journeys: Journey[]) => ({ page_ms: journeys.map((j) => j.page_ms), wall_ms: journeys.map((j) => j.wall_ms) });
 
 /**
  * Measures a user gesture to a visible (or hidden) sentinel on the page itself, with Node wall time only
@@ -38,7 +39,7 @@ export type Journey = { page_ms: number; wall_ms: number };
  */
 export async function journey(page: Page, action: () => Promise<void>, target: Target, timeout = 30_000): Promise<Journey> {
   const pointer = target.pointer ?? true;
-  await page.evaluate(({ target, pointer }) => {
+  await page.evaluate(({ target, pointer, timeout }) => {
     const w = window as unknown as { __journey?: { start: number; end: number; done: boolean } };
     w.__journey = { start: 0, end: 0, done: false };
     const markStart = () => { if (!w.__journey!.start) w.__journey!.start = performance.now(); };
@@ -60,15 +61,15 @@ export async function journey(page: Page, action: () => Promise<void>, target: T
         requestAnimationFrame(() => { w.__journey!.end = performance.now(); w.__journey!.done = true; });
         return;
       }
-      if (performance.now() - started > 30_000) return;
+      if (performance.now() - started > timeout) return;
       requestAnimationFrame(check);
     };
     requestAnimationFrame(check);
-  }, { target, pointer });
-  const wallStart = now();
+  }, { target, pointer, timeout });
+  const wallStart = performance.now();
   await action();
   await page.waitForFunction(() => (window as unknown as { __journey?: { done: boolean } }).__journey?.done === true, null, { timeout });
-  const wall_ms = now() - wallStart;
+  const wall_ms = performance.now() - wallStart;
   const page_ms = await page.evaluate(() => {
     const j = (window as unknown as { __journey: { start: number; end: number } }).__journey;
     return Math.max(0, j.end - j.start);

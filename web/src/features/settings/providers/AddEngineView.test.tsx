@@ -2,13 +2,14 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from "../../../api/types";
+import type { AcpRegistryEntry, ProviderEntry, ProviderList } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { holdFetch, wireWrites } from "../../../wire.test-support";
 import { AddProviderView } from "./AddEngineView";
 import { ProvidersSection } from "./Providers";
+import { makeEngine } from "./workspace/tests/test-support";
 
 let mock: MockApi;
 
@@ -21,25 +22,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
 });
-
-const makeEngine = (patch: Partial<EngineStatus>): EngineStatus =>
-  ({
-    id: "claude",
-    name: "Claude Code",
-    tier: "native",
-    installed: true,
-    path: "/opt/homebrew/bin/claude",
-    version: "2.1.318",
-    auth: "logged_in",
-    latest: null,
-    support: "tested",
-    update_command: null,
-    sign_in_command: null,
-    updating: false,
-    problem: null,
-    capabilities: { managed: true, approvals: true },
-    ...patch,
-  }) as unknown as EngineStatus;
 
 const makeEntry = (patch: Partial<ProviderEntry>): ProviderEntry => ({
   id: "claude",
@@ -138,6 +120,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Add provider" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Recheck" })).toBeVisible();
     const table = await screen.findByRole("table", { name: "Add provider" });
     const providersGroup = within(table).getByRole("rowgroup", { name: "Providers" });
     const rowOf = (name: string) => within(providersGroup).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
@@ -166,10 +149,12 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     expect(geminiRow.querySelector("svg.provider-logo")).toHaveAttribute("data-provider", "gemini");
     expect(within(geminiRow).getByText("brew install gemini-cli")).toBeVisible();
     expect(within(geminiRow).getByText(/Run gemini to sign in with Google; Orbyn never stores Google credentials\./)).toBeVisible();
-    expect(within(rowOf("DeepSeek")).getByText("Preview", { selector: ".native-status-pill-label" })).toBeVisible();
+    expect(within(rowOf("DeepSeek")).queryByText("Preview", { selector: ".native-status-pill-label" })).toBeNull();
+    expect(within(rowOf("DeepSeek")).getByText("DeepSeek Harness (dsh) over ACP")).toBeVisible();
     expect(within(rowOf("Pi")).getByText("Not installed", { selector: ".native-status-pill-label" })).toBeVisible();
     expect(within(rowOf("Pi")).queryByText(/brew install gemini-cli/)).toBeNull();
     expect(within(rowOf("Muse")).getByText("Not installed", { selector: ".native-status-pill-label" })).toBeVisible();
+    expect(within(rowOf("Muse")).getByRole("button", { name: "Recheck Muse" })).toBeVisible();
     expect(within(rowOf("Custom local ACP command")).getByText("Custom", { selector: ".native-status-pill-label" })).toBeVisible();
 
     expect(within(table).queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
@@ -424,7 +409,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     expect(screen.queryByRole("button", { name: "Add connection" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add instance for Orbyn Harness" })).toBeNull();
     const harnessLink = screen.getByRole("link", { name: "Configure Orbyn Harness" });
-    expect(harnessLink).toHaveAttribute("href", "#/settings/harness");
+    expect(harnessLink).toHaveAttribute("href", "#/settings/providers/harness-providers");
     expect(screen.getByText(/Looking for direct API keys or local model servers\?/i)).toBeVisible();
 
     const search = screen.getByRole("textbox", { name: "Search providers" });
@@ -463,5 +448,24 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
 
     expect(await screen.findByRole("button", { name: "All providers" })).toBeVisible();
     expect(screen.getByRole("heading", { level: 2, name: "Claude Code" })).toBeVisible();
+  });
+
+  it("renders a detected DeepSeek Harness row without a Preview pill", async () => {
+    const deepseek = makeEngine({ id: "deepseek", name: "DeepSeek Harness", tier: "acp", version: "0.4.0", path: "/usr/local/bin/dsh" });
+    useWorkspace.setState({ engines: { data: [deepseek], error: null, loading: false } });
+    stubRegistry([]);
+
+    render(
+      <AddProviderView
+        onBack={() => undefined}
+        onOpen={() => undefined}
+        catalogOverride={{ providers: [makeEntry({ id: "deepseek", name: "DeepSeek Harness", group: "in_use", labels: [], openable: true })] }}
+      />,
+    );
+
+    const table = await screen.findByRole("table", { name: "Add provider" });
+    const row = within(table).getByText("DeepSeek Harness", { selector: ".name" }).closest("[role=row]") as HTMLElement;
+    expect(within(row).getByText("Found", { selector: ".native-status-pill-label" })).toBeVisible();
+    expect(within(row).queryByText("Preview", { selector: ".native-status-pill-label" })).toBeNull();
   });
 });

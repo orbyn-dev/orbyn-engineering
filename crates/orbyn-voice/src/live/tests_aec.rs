@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use crate::audio::FakeAudioSource;
 use crate::live::{
-    LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, gemini,
-    local_hybrid::LocalHybridBackend, openai,
+    LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider,
+    LiveTurnDetectionMode, gemini, local_hybrid::LocalHybridBackend, openai,
 };
 use crate::playback::f32_to_pcm16_le;
 use crate::tts::FakeTtsEngine;
@@ -54,15 +54,27 @@ fn gemini_and_openai_setup_encode_locale_clamped_rate_and_turn_end_silence() {
         locale: "fr-FR".to_owned(),
         voice_name: Some("coral".to_owned()),
         tts_rate: Some(0.4),
-        turn_end_silence_ms: Some(1_200),
+        turn_end_silence_ms: Some(3_000),
+        turn_detection: LiveTurnDetectionMode::ServerVad,
         ..LiveTalkerConfig::default()
     };
     let oa = openai::encode_session_update(&cfg);
-    assert_eq!(oa["session"]["speed"], 0.75);
-    assert_eq!(oa["session"]["input_audio_transcription"]["language"], "fr");
-    assert_eq!(oa["session"]["turn_detection"]["silence_duration_ms"], 900);
+    assert_eq!(oa["session"]["type"], "realtime");
+    assert_eq!(
+        oa["session"]["output_modalities"],
+        serde_json::json!(["audio"])
+    );
+    assert_eq!(oa["session"]["audio"]["output"]["speed"], 0.75);
+    assert_eq!(
+        oa["session"]["audio"]["input"]["transcription"]["language"],
+        "fr"
+    );
+    assert_eq!(
+        oa["session"]["audio"]["input"]["turn_detection"]["silence_duration_ms"],
+        2_500
+    );
 
-    let gm = gemini::encode_setup_message("gemini-2.0-flash-live-001", &cfg);
+    let gm = gemini::encode_setup_message("gemini-2.5-flash-native-audio-preview-12-2025", &cfg);
     assert_eq!(
         gm["setup"]["generationConfig"]["speechConfig"]["languageCode"],
         "fr-FR"
@@ -73,9 +85,43 @@ fn gemini_and_openai_setup_encode_locale_clamped_rate_and_turn_end_silence() {
         ..LiveTalkerConfig::default()
     };
     assert!(
-        openai::encode_session_update(&auto_cfg)["session"]["input_audio_transcription"]
+        openai::encode_session_update(&auto_cfg)["session"]["audio"]["input"]["transcription"]
             .get("language")
             .is_none()
     );
-    assert!(gemini::encode_setup_message("gemini-2.0-flash-live-001", &auto_cfg)["setup"]["generationConfig"].get("speechConfig").is_none());
+    assert!(
+        gemini::encode_setup_message("gemini-2.5-flash-native-audio-preview-12-2025", &auto_cfg)
+            ["setup"]["generationConfig"]
+            .get("speechConfig")
+            .is_none()
+    );
+}
+
+#[test]
+fn turn_notice_event_serializes_tagged_snake_case_and_round_trips() {
+    use super::VoiceTurnNoticeKind;
+
+    for (kind, wire) in [
+        (VoiceTurnNoticeKind::Merged, "merged"),
+        (VoiceTurnNoticeKind::Steered, "steered"),
+        (VoiceTurnNoticeKind::Queued, "queued"),
+        (VoiceTurnNoticeKind::Thinking, "thinking"),
+        (
+            VoiceTurnNoticeKind::WorkingInBackground,
+            "working_in_background",
+        ),
+        (VoiceTurnNoticeKind::WaitingForMore, "waiting_for_more"),
+    ] {
+        let ev = LiveTalkerEvent::TurnNotice {
+            kind,
+            message: "status".to_owned(),
+        };
+        let encoded = serde_json::to_value(&ev).expect("serialize turn_notice");
+        assert_eq!(
+            encoded,
+            serde_json::json!({ "type": "turn_notice", "kind": wire, "message": "status" })
+        );
+        let decoded: LiveTalkerEvent = serde_json::from_value(encoded).expect("deserialize");
+        assert_eq!(decoded, ev);
+    }
 }

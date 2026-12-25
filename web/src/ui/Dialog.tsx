@@ -17,6 +17,8 @@ type DialogProps = Omit<DialogHTMLAttributes<HTMLDialogElement>, "title" | "onCl
   showClose?: boolean;
   /** Extra classes on the dialog element, for a surface wider than a form. */
   className?: string;
+  /** Allows backdrop click-to-close even when the dialog holds a search input or footer. */
+  dismissOnBackdrop?: boolean;
   children: ReactNode;
   footer?: ReactNode;
 };
@@ -37,7 +39,7 @@ const usable = (element: HTMLElement | null): element is HTMLElement => {
  * there is nothing to dismiss it, so the header carries Close and a tap on the
  * backdrop closes it, unless it holds a text field. A dialog with footer actions has neither.
  */
-export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, children, footer, ...rest }: DialogProps) {
+export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, dismissOnBackdrop, children, footer, ...rest }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const mounted = useRef(false);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -118,8 +120,9 @@ export function Dialog({ title, id, describedBy, onClose, busy, showClose, class
       }}
       onClick={(event) => {
         // Only the backdrop reports the dialog itself as the target.
-        // A footerless dialog holding a text field keeps what was typed: only Escape or Close ends it.
-        if (!footer && !busy && event.target === event.currentTarget && !holdsTextField(event.currentTarget)) onClose();
+        // A footerless dialog holding a text field keeps what was typed: only Escape or Close ends it, unless dismissOnBackdrop opts in.
+        const allowBackdrop = dismissOnBackdrop ?? (!footer && !holdsTextField(event.currentTarget));
+        if (allowBackdrop && !busy && event.target === event.currentTarget) onClose();
       }}
     >
       <header className="dialog-head">

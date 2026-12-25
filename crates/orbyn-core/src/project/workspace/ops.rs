@@ -30,51 +30,54 @@ impl Workspace {
         if let Some(path) = adopt_path {
             return self.adopt(Path::new(&path)).await;
         }
-        let url = url.map(|url| migrate_library_url(&url).unwrap_or(url));
-        let state = match self.current() {
-            Some(mut state) if state.snapshot.is_some() => {
-                state.url = url.or_else(|| {
-                    state
-                        .url
-                        .map(|saved| migrate_library_url(&saved).unwrap_or(saved))
-                });
-                self.save(state)?;
-                self.upgrade_snapshot(false).await?;
-                return self.compute_status(&[]).await;
-            }
-            Some(_) if url.is_none() => return self.compute_status(&[]).await,
-            Some(_) => {
-                return Err(CoreError::Invalid(
-                    "The library is already a clone. Adopt a folder to use another.".into(),
-                ));
-            }
-            None => {
-                let url = url.unwrap_or_else(|| {
-                    migrate_library_url(&self.default_url)
-                        .unwrap_or_else(|| self.default_url.clone())
-                });
-                self.clone_library(&url).await?
+        let migrate = |u: String| migrate_library_url(&u).unwrap_or(u);
+        let url = url.map(migrate);
+        let upgraded = {
+            let _upgrading = self.upgrading.lock().await;
+            match self.current() {
+                Some(mut s) if s.snapshot.is_some() => {
+                    s.url = url.or_else(|| s.url.map(migrate));
+                    self.save(s)?;
+                    true
+                }
+                Some(_) if url.is_none() => false,
+                Some(_) => {
+                    let msg = "The library is already a clone. Adopt a folder to use another.";
+                    return Err(CoreError::Invalid(msg.into()));
+                }
+                None => {
+                    let u = url.unwrap_or_else(|| self.default_url.clone());
+                    let state = self.clone_library(&u).await?;
+                    self.install_state_locked(state).await?;
+                    false
+                }
             }
         };
-        self.install_state(state).await
+        if upgraded {
+            self.upgrade_snapshot(false).await?;
+        }
+        self.compute_status(&[]).await
     }
 
     async fn adopt(&self, path: &Path) -> Result<WorkspaceStatus> {
-        let root = validate_library(path).await?;
-        if !self.store.active_runs()?.is_empty() {
-            return Err(CoreError::RunsActive);
-        }
-        self.install_state(WorkspaceState {
-            root,
+        let state = WorkspaceState {
+            root: validate_library(path).await?,
             adopted: true,
             url: None,
             rollback: None,
             snapshot: None,
-        })
-        .await
+        };
+        let _upgrading = self.upgrading.lock().await;
+        self.install_state_locked(state).await?;
+        drop(_upgrading);
+        self.compute_status(&[]).await
     }
 
-    async fn install_state(&self, state: WorkspaceState) -> Result<WorkspaceStatus> {
+    async fn install_state_locked(&self, state: WorkspaceState) -> Result<()> {
+        let _library = self.library_access.write().await;
+        if state.adopted && !self.store.active_runs()?.is_empty() {
+            return Err(CoreError::RunsActive);
+        }
         std::fs::create_dir_all(state.root.join("repo"))?;
         // Recheck: a concurrent writer could have changed the boundary.
         validate_library(&state.root).await?;
@@ -84,9 +87,8 @@ impl Workspace {
             json!({ "adopted": state.adopted, "url": state.url }),
         )?;
         // Another library replaces the one any overlay revision was validated from.
-        self.clear_skill_library_overlay()?;
-        self.save(state)?;
-        self.compute_status(&[]).await
+        self.skill_library.clear_overlay()?;
+        self.save(state)
     }
 
     async fn clone_library(&self, url: &str) -> Result<WorkspaceState> {
@@ -117,7 +119,7 @@ impl Workspace {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(error);
         }
-        self.clear_skill_library_overlay()?;
+        self.skill_library.clear_overlay()?;
         std::fs::rename(&staging, &root)?;
         Ok(WorkspaceState {
             root,
@@ -556,7 +558,7 @@ impl Workspace {
                 match self.skill_library.restore_overlay(checkpoint) {
                     Ok(()) => return Err(error),
                     Err(restore_error) => {
-                        let _ = self.clear_skill_library_overlay();
+                        let _ = self.skill_library.clear_overlay();
                         return Err(CoreError::Invalid(format!(
                             "The rollback reset failed and the previous overlay could not be restored; the overlay was cleared so the workspace root is read. Root: {actual}. Reset error: {error}. Restore error: {restore_error}."
                         )));
@@ -566,7 +568,7 @@ impl Workspace {
             // The root is not where the prior overlay points, or the prior overlay did
             // not match it. Fall back to the root so both agree and report honestly. Keep
             // rollback state only when the root is still at the pre-rollback commit.
-            let _ = self.clear_skill_library_overlay();
+            let _ = self.skill_library.clear_overlay();
             if actual != rollback.to {
                 state.rollback = None;
                 self.save(state)?;

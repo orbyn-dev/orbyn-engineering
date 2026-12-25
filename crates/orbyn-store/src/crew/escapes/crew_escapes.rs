@@ -304,7 +304,10 @@ impl Store {
             .prepare(
                 "SELECT e.engine, e.state, COUNT(*) FROM crew_escapes e
                  JOIN crew_merges m ON m.task_id = e.merge_task_id
-                 WHERE e.project_id = ?1 AND m.merged_unix >= ?2 GROUP BY e.engine, e.state",
+                 JOIN crew_runs r ON r.task_id = m.task_id
+                 JOIN threads t ON t.id = r.lead_thread_id
+                 WHERE e.project_id = ?1 AND t.project_id = ?1 AND m.merged_unix >= ?2
+                 GROUP BY e.engine, e.state",
             )
             .map_err(unreadable)?
             .query_map(params![project_id, merged_since], |row| {
@@ -427,7 +430,9 @@ impl Store {
             .prepare(
                 "SELECT e.engine, e.state, COUNT(*) FROM crew_escapes e
                  JOIN crew_merges m ON m.task_id = e.merge_task_id
-                 WHERE e.project_id = ?1 AND m.merged_unix >= ?2
+                 JOIN crew_runs r ON r.task_id = m.task_id
+                 JOIN threads t ON t.id = r.lead_thread_id
+                 WHERE e.project_id = ?1 AND t.project_id = ?1 AND m.merged_unix >= ?2
                    AND EXISTS (SELECT 1 FROM json_each(e.areas) j WHERE j.value = ?3)
                  GROUP BY e.engine, e.state",
             )

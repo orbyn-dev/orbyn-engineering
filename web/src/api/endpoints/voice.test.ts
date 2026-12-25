@@ -487,4 +487,61 @@ describe("mock plugins voice & computer-consent scenario", () => {
     );
     stop();
   });
+
+  it("drops malformed Live Talker status frames missing required fields", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      sseResponse([
+        'event: status\ndata: {"active":true,"provider":"unknown_provider"}\n\n',
+        'event: status\ndata: {"active":true,"provider":"openai_realtime","locale":"en-US","tools":["x"],"screen_frames_enabled":false,"key_configured":true}\n\n',
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const statuses: unknown[] = [];
+    const stop = api.subscribeVoiceLiveStream({ onStatus: (status) => statuses.push(status) });
+
+    await waitFor(() => expect(statuses).toHaveLength(1));
+    expect(statuses[0]).toMatchObject({ active: true, provider: "openai_realtime", tools: ["x"] });
+    stop();
+  });
+
+  it("parses all 6 turn_notice SSE kinds across split chunks, ignores invalid kinds, and exposes steer_task in mock tools", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      sseResponse([
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"merged","message":"Merged ',
+        'into previous turn."}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"steered","message":"Added to the active turn."}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"queued","message":"Queued for Chief of Staff."}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"thinking","message":"Thinking…"}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"working_in_background","message":"Running in background."}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"waiting_for_more","message":"Listening…"}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"bogus_kind","message":"ignored"}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"queued"}\n\n',
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const notices: Array<{ kind: string; message: string }> = [];
+    const stop = api.subscribeVoiceLiveStream({
+      onEvent: (ev) => {
+        if (ev.type === "turn_notice") notices.push({ kind: ev.kind, message: ev.message });
+      },
+    });
+
+    await waitFor(() => expect(notices).toHaveLength(6));
+    expect(notices).toEqual([
+      { kind: "merged", message: "Merged into previous turn." },
+      { kind: "steered", message: "Added to the active turn." },
+      { kind: "queued", message: "Queued for Chief of Staff." },
+      { kind: "thinking", message: "Thinking…" },
+      { kind: "working_in_background", message: "Running in background." },
+      { kind: "waiting_for_more", message: "Listening…" },
+    ]);
+    stop();
+
+    const mock = createMockApi({ stepMs: 0 });
+    expect(mock.plugins.liveSnapshot().tools).toContain("steer_task");
+    mock.reset("computer-consent");
+    expect(mock.plugins.liveSnapshot().tools).toContain("steer_task");
+  });
 });

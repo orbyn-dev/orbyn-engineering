@@ -10,7 +10,7 @@ import { SignedOutHome } from "./SignedOutPage";
 import { SignInCard } from "./SignInCard";
 import { SignUpCard } from "./SignUpCard";
 import { TwoFactorCard } from "./TwoFactorCard";
-import { useAfter } from "./useCountdown";
+import { useWaited } from "../../lib/motion";
 import { useAccount } from "./useAccount";
 import "./account.css";
 
@@ -30,7 +30,7 @@ export function AccountSection() {
   const signedOut = view !== null && view !== undefined && !view.session;
   useEffect(() => { if (signedOut) clearConnectRequest(); }, [signedOut]);
   const waiting = account.status === "loading";
-  const skeleton = useAfter(waiting);
+  const skeleton = useWaited(waiting);
   // The last status is kept while a re-read fails: shown dimmed, with the sync row saying it could not check.
   const stale = account.status === "error";
 

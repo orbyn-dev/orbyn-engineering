@@ -68,9 +68,7 @@ interface ForgeState {
   creates?: unknown[];
 }
 const forge = () =>
-  readForgeState(
-    join(dirname(service.dataDir), "gh-state.json"),
-  ) as unknown as ForgeState;
+  readForgeState<ForgeState>(join(dirname(service.dataDir), "gh-state.json"));
 const writes = () =>
   service
     .ghCalls()

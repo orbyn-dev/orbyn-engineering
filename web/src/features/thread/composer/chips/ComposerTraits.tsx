@@ -9,8 +9,6 @@ import { usePopover } from "../../../../ui/usePopover";
 import { EffortGlyph } from "./EffortGlyph";
 import { FloatingPicker } from "../models/ModelPicker";
 
-export { ACCESS, neverAsks, offeredModes, oneModeReason, refusalSentence, refusedModes, shownAccess } from "../../../../product/composer/access";
-
 /** What the composer's access control shows: its label, and for an engine with one mode the reason it cannot be opened (dimmed while a refusal is open). */
 export interface AccessView {
   label: string;

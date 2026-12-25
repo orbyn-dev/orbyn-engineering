@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
-import { useCrewFlag } from "../../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../../product/state/connection";
 import { Frame } from "../../shared/Frame";
 import type { CrewOrigin } from "../../../../product/state/route";
 import { WindowCapacityDrawer } from "../window/WindowCapacityDrawer";
@@ -34,7 +34,15 @@ export function LiveCapacity({
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);
-  const [chosen, setChosen] = useState<string | null>(initial ?? null);
+  const [pick, setPick] = useState<{ initial: string | undefined; id: string | null }>({
+    initial,
+    id: initial ?? null,
+  });
+  useEffect(() => {
+    setPick({ initial, id: initial ?? null });
+  }, [initial]);
+  const chosen = pick.initial === initial ? pick.id : (initial ?? null);
+  const setChosen = (id: string) => setPick({ initial, id });
   useEffect(() => {
     if (on) void refresh();
   }, [on, refresh]);

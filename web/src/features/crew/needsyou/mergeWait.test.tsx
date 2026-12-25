@@ -1,42 +1,13 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MockApi } from "../../../../mock/api";
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import { useConnection } from "../../../product/state/connection";
-import { installMockFetch } from "../../../test-support";
-import { useWrites } from "../writes/store";
 import { CrewNavRow } from "../flow/live/CrewNavRow";
 import { NeedsYouInbox } from "./NeedsYouInbox";
 import { NeedsYouShared } from "./NeedsYouShared";
+import { openInboxRow, posts, setupNeedsYouTest } from "./tests/test-support";
 
-let mock: MockApi;
-beforeAll(async () => {
-  installMockFetch();
-  await import("../../../app/App");
-  // App's first import is the cold module graph of the whole app; under a full-suite run it passes the 10 s default hook timeout.
-}, 60_000);
-beforeEach(() => {
-  mock = installMockFetch();
-  useConnection.setState({ remote: false });
-  useWrites.setState({ ops: {} });
-  window.location.hash = "";
-  window.localStorage.clear();
-});
-
-const posts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
-
-async function open() {
-  mock.reset("crew-merge-waiting");
-  const user = userEvent.setup();
-  render(<NeedsYouInbox />);
-  const list = await screen.findByRole("list", { name: "Needs you" });
-  const row = await waitFor(() => {
-    const found = within(list).queryAllByRole("listitem").find((one) => one.getAttribute("data-kind") === "merge");
-    expect(found).toBeDefined();
-    return found!;
-  });
-  return { user, list, row };
-}
+const ctx = setupNeedsYouTest();
+const open = () => openInboxRow(ctx.mock, "crew-merge-waiting", "merge");
 
 // needs-one-source-inbox, row 3: a merge that landed and waits for the person's review is a Merges row of the one field.
 describe("a merge that landed and waits for the person's review (merge_waiting)", () => {
@@ -68,7 +39,7 @@ describe("a merge that landed and waits for the person's review (merge_waiting)"
 // watch found broken with the cause not certain, does not draw a second row for it.
 describe("a merge that waits and whose break the crew was not certain of", () => {
   async function openBroken() {
-    mock.reset("crew-merge-waiting-broken");
+    ctx.mock.reset("crew-merge-waiting-broken");
     useConnection.setState({ crewPreview: true });
     render(<NeedsYouShared><CrewNavRow route={{ name: "home" }} /><NeedsYouInbox /></NeedsYouShared>);
     const list = await screen.findByRole("list", { name: "Needs you" });

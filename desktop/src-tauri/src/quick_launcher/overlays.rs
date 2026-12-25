@@ -89,11 +89,11 @@ struct Shared {
     app: Option<AppHandle>,
     queued: bool,
     stop: bool,
+    worker: Option<JoinHandle<()>>,
 }
 
 pub(super) struct OverlayIdle {
     sync: Arc<(Mutex<Shared>, Condvar)>,
-    worker: Option<JoinHandle<()>>,
 }
 
 fn locked(lock: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -116,17 +116,24 @@ fn wait_timeout<'a>(
 
 impl Default for OverlayIdle {
     fn default() -> Self {
-        let sync = Arc::new((
-            Mutex::new(Shared {
-                hidden: HiddenOverlays::default(),
-                app: None,
-                queued: false,
-                stop: false,
-            }),
-            Condvar::new(),
-        ));
-        let worker_sync = Arc::clone(&sync);
-        let worker = thread::spawn(move || {
+        Self {
+            sync: Arc::new((
+                Mutex::new(Shared {
+                    hidden: HiddenOverlays::default(),
+                    app: None,
+                    queued: false,
+                    stop: false,
+                    worker: None,
+                }),
+                Condvar::new(),
+            )),
+        }
+    }
+}
+
+impl OverlayIdle {
+    fn spawn_worker(worker_sync: Arc<(Mutex<Shared>, Condvar)>) -> JoinHandle<()> {
+        thread::spawn(move || {
             let (lock, cv) = &*worker_sync;
             let mut state = locked(lock);
             loop {
@@ -162,22 +169,19 @@ impl Default for OverlayIdle {
                     break;
                 }
             }
-        });
-        Self {
-            sync,
-            worker: Some(worker),
-        }
+        })
     }
 }
 
 impl Drop for OverlayIdle {
     fn drop(&mut self) {
         let (lock, cv) = &*self.sync;
-        if let Ok(mut state) = lock.lock() {
-            state.stop = true;
-            cv.notify_all();
-        }
-        if let Some(worker) = self.worker.take() {
+        let mut state = locked(lock);
+        state.stop = true;
+        cv.notify_all();
+        let worker = state.worker.take();
+        drop(state);
+        if let Some(worker) = worker {
             let _ = worker.join();
         }
     }
@@ -203,8 +207,13 @@ impl OverlayIdle {
 
     fn mark_hidden(&self, app: &AppHandle, overlay: Overlay, now: Instant) {
         self.update(|state| {
-            state.app = Some(app.clone());
-            state.hidden.hidden(overlay, now);
+            if !state.stop {
+                state.app = Some(app.clone());
+                state.hidden.hidden(overlay, now);
+                if state.worker.is_none() {
+                    state.worker = Some(Self::spawn_worker(Arc::clone(&self.sync)));
+                }
+            }
         });
     }
 

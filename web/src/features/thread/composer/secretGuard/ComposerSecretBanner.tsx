@@ -1,5 +1,6 @@
 import { ShieldAlert } from "lucide-react";
 import type { DetectedSecret } from "./composerSecretScan";
+import "./guardCard.css";
 import "./composerSecretBanner.css";
 
 const MAX_VISIBLE_ITEMS = 4;

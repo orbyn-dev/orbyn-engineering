@@ -231,7 +231,7 @@ export function useComposerCrew(
   ) : null;
 
   // The channel checks admission only. The parent composer starts exactly one run with the original prompt and attachments.
-  const routeChannelPost = async (text: string, _hasAttachments = false): Promise<ChannelRouteOutcome> => {
+  const routeChannelPost = async (text: string): Promise<ChannelRouteOutcome> => {
     if (side || isHistoricalRecord(thread)) return "blocked";
     if (!crewEnabled || !thread.project_id || thread.scratch) return "admit";
     try {
@@ -252,5 +252,5 @@ export function useComposerCrew(
   };
 
   return { crewEnabled, mode, mentionBots, modeToggle, crewActions, teamReady,
-    setupBanner, replyBanner: null, routeChannelPost };
+    setupBanner, routeChannelPost };
 }

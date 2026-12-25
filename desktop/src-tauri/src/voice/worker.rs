@@ -13,12 +13,13 @@ use orbyn_voice::{
     TURN_END_SILENCE_DEFAULT_MS, VadState, VoiceConfig, VoiceEngine, VoiceEngineKind, VoiceEvent,
     VoiceSession, VoiceSessionState, VoiceTranscriptRouter, clamp_turn_end_silence_ms,
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use super::active_window::{capture_frontmost_window, sanitize_window_context};
+use super::types::{emit_transcript, should_emit_vad};
 use super::{
-    DesktopVoiceStartOptions, DesktopVoiceState, DesktopVoiceTranscriptEvent,
-    EVENT_VOICE_TRANSCRIPT, VoiceRuntimeState, build_resolver,
+    DesktopVoiceStartOptions, DesktopVoiceState, DesktopVoiceTranscriptEvent, VoiceRuntimeState,
+    build_resolver,
 };
 use crate::desktop_coord::AudioArbiter;
 
@@ -47,10 +48,6 @@ pub(super) fn build_engine(
         VoiceEngineKind::OsNative => Ok(Box::new(OsNativeBackend::new())),
         VoiceEngineKind::Fake => Ok(Box::new(FakeAsrBackend::with_transcript(""))),
     }
-}
-
-fn emit_transcript(app: &AppHandle, event: DesktopVoiceTranscriptEvent) {
-    let _ = app.emit(EVENT_VOICE_TRANSCRIPT, event);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,8 +160,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
         resource_dir,
         options,
     } = params;
-    let guard_app = app.clone();
-    let guard_inner = Arc::clone(&inner);
+    let (guard_app, guard_inner) = (app.clone(), Arc::clone(&inner));
     let guard_session_id = session_id.clone();
     let mut finish_guard = SessionFinishGuard::new(move || {
         let arb = guard_app.try_state::<AudioArbiter>();
@@ -252,6 +248,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
     let router = VoiceTranscriptRouter::new();
     let mut vad_active = false;
     let mut audio_level = 0.0_f32;
+    let mut last_vad: Option<bool> = None;
     let mut utterance_seq: u64 = 0;
     let mut final_transcript: Option<String> = None;
     let mut final_error: Option<String> = None;
@@ -267,6 +264,9 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                 } => {
                     *vad_active = state == VadState::Speech;
                     *audio_level = energy_rms;
+                    if !should_emit_vad(&mut last_vad, *vad_active) {
+                        continue;
+                    }
                     emit_transcript(
                         &app,
                         DesktopVoiceTranscriptEvent {
@@ -274,7 +274,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                             text: String::new(),
                             is_final: false,
                             vad_active: *vad_active,
-                            audio_level: *audio_level,
+                            audio_level: if *vad_active { *audio_level } else { 0.0 },
                             active_app_id: initial_app_id.clone(),
                             active_window_id: initial_window_id.clone(),
                             routed_prompt: None,
@@ -338,6 +338,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                         );
                     }
 
+                    last_vad = Some(false);
                     emit_transcript(
                         &app,
                         DesktopVoiceTranscriptEvent {
@@ -355,6 +356,7 @@ pub(super) fn run_voice_worker(params: WorkerParams) {
                     );
                 }
                 VoiceEvent::Error { message } => {
+                    last_vad = Some(false);
                     emit_transcript(
                         &app,
                         DesktopVoiceTranscriptEvent {
@@ -536,7 +538,7 @@ mod tests {
             "vi-VN".into(),
             false,
             true,
-            Some(1_500),
+            Some(3_000),
             None,
         );
         assert!(
@@ -547,7 +549,7 @@ mod tests {
         );
         assert_eq!(
             (cfg.locale.as_str(), cfg.silence_hangover_ms),
-            ("vi-VN", 900)
+            ("vi-VN", 2_500)
         );
         let def = build_worker_voice_config(
             VoiceEngineKind::BuiltinSherpa,
@@ -570,11 +572,7 @@ mod tests {
         let arbiter = Arc::new(AudioArbiter::new());
         let state = DesktopVoiceState::default();
         let (sid, _, _) = state
-            .begin_session(
-                VoiceEngineKind::OsNative,
-                VoiceEngineKind::OsNative,
-                Some(&arbiter),
-            )
+            .begin_session(VoiceEngineKind::OsNative, Some(&arbiter))
             .unwrap();
         let inner = Arc::clone(&state.inner);
         let arb_clone = Arc::clone(&arbiter);

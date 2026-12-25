@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { useSnapshot } from "./runtime";
 import { SnapshotSetupDialog } from "./SnapshotSetupDialog";
-import { SNAPSHOT_SETUP_AVAILABLE } from "./types";
 import "./snapshot.css";
 
 /**
@@ -15,7 +14,7 @@ export function SnapshotRuntime() {
   }, [start]);
   return (
     <>
-      {SNAPSHOT_SETUP_AVAILABLE ? <SnapshotSetupDialog /> : null}
+      <SnapshotSetupDialog />
       {flashing ? <div className="snapshot-flash" aria-hidden /> : null}
     </>
   );

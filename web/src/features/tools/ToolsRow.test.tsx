@@ -1,18 +1,22 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { engineTools } from "../../../mock/fixtures";
+import { engines, engineTools } from "../../../mock/fixtures";
 import { api, ApiFailure } from "../../api/client";
-import type { Thread } from "../../api/types";
+import type { EngineStatus, Thread } from "../../api/types";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { ToolsRow } from "./ToolsRow";
 
 const thread = (engine: string) => ({ id: `t-${engine}`, engine }) as Thread;
+const testEngines: EngineStatus[] = [
+  ...engines.filter((engine) => engine.id === "claude" || engine.id === "codex"),
+  { ...engines[0]!, id: "opencode", name: "OpenCode" },
+];
 
 beforeEach(() => {
   useWorkspace.setState({
-    engines: { data: [{ id: "claude", name: "Claude Code" }, { id: "codex", name: "Codex" }, { id: "opencode", name: "OpenCode" }] as never, error: null, loading: false },
+    engines: { data: testEngines, error: null, loading: false },
   });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -22,7 +26,7 @@ const row = () => screen.findByRole("button", { name: "Tools" });
 it("counts what is ready, with the engine's name beneath and a chevron: it opens the Tools tab", async () => {
   vi.spyOn(api, "threadTools").mockResolvedValue({ ...engineTools("claude"), groups: engineTools("claude").groups.map((group) => ({ ...group, items: group.items.map((item) => ({ ...item, state: "ready" as const })) })) });
   const opened = vi.fn();
-  const reopen = vi.spyOn(useUi.getState(), "reopenPanelTab");
+  const openTab = vi.spyOn(useUi.getState(), "openPanelTab");
   const user = userEvent.setup();
   const { container } = render(<ToolsRow thread={thread("claude")} onOpen={opened} />);
   const button = await row();
@@ -30,7 +34,7 @@ it("counts what is ready, with the engine's name beneath and a chevron: it opens
   expect(button).toHaveTextContent("Claude Code");
   expect(container.querySelector(".dmain > svg:last-child")).not.toBeNull();
   await user.click(button);
-  expect(reopen).toHaveBeenCalledWith("tools");
+  expect(openTab).toHaveBeenCalledWith("tools");
   expect(opened).toHaveBeenCalled();
 });
 

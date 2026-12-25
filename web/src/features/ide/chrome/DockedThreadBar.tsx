@@ -1,4 +1,8 @@
 import { FileCode, Sparkles, X } from "lucide-react";
+import "../../../styles/composer.css";
+import "../../../styles/composer/composer-git.css";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useIdeMode } from "../ideModeStore";
 import { useChatDropOffer } from "../tools/chatDrop";
@@ -25,16 +29,16 @@ export function DockedThreadBar({ threadId, narrow = false, onClose }: DockedThr
   const canFix = Boolean(threadId && activeFile && threadUsable && projectMatches);
 
   const fixTitle = !threadId || !thread
-    ? "Open a thread in this pane to attach code"
+    ? "Open a chat in this pane to attach code"
     : threadArchived
-      ? "Archived threads can’t receive code"
+      ? "Archived chats can’t receive code"
       : !threadUsable
-        ? "This thread can’t receive code"
+        ? "This chat can’t receive code"
         : !projectMatches
-          ? "Open a thread in this project to attach code"
+          ? "Open a chat in this project to attach code"
           : !activeFile
             ? "Open a file in Code first"
-            : "Send active file or selection to this thread";
+            : "Send active file or selection to this chat";
 
   const handleFixWithOrbyn = () => {
     if (!canFix || !threadId || !activeFile) return;
@@ -52,8 +56,10 @@ export function DockedThreadBar({ threadId, narrow = false, onClose }: DockedThr
     });
   };
 
+  if (narrow && !activeFile) return null;
+
   return (
-    <div className="ide-dock-bar" aria-label="Docked thread context">
+    <div className="ide-dock-bar" aria-label="Docked chat context">
       {dropHint.active ? (
         <div className="ide-dock-drop-hint" role="status">
           {dropHint.label}
@@ -87,8 +93,8 @@ export function DockedThreadBar({ threadId, narrow = false, onClose }: DockedThr
           <button
             type="button"
             className="ide-dock-close"
-            aria-label="Hide Thread pane"
-            title="Hide Thread pane"
+            aria-label="Hide Chat pane"
+            title="Hide Chat pane"
             onClick={onClose}
           >
             <X size={14} aria-hidden />

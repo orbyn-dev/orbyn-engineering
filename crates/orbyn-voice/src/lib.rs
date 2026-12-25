@@ -9,6 +9,7 @@ pub mod playback;
 pub mod router;
 pub mod session;
 pub mod tts;
+pub mod turn_detector;
 pub mod types;
 pub mod vad;
 
@@ -24,9 +25,10 @@ pub use audio::{
 };
 pub use error::{VoiceError, VoiceResult};
 pub use live::{
-    FakeLiveTalkerBackend, FakeLiveTalkerHandle, GeminiLiveBackend, LiveTalkerBackend,
-    LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, LiveToolSpec, LocalHybridBackend,
-    OpenAiRealtimeBackend, SecretApiKey, is_stop_phrase, redact_secret,
+    FakeLiveTalkerBackend, FakeLiveTalkerHandle, GeminiLiveBackend, LIVE_MODEL_MAX_LEN,
+    LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, LiveToolSpec,
+    LiveTurnDetectionMode, LiveTurnEagerness, LocalHybridBackend, OpenAiRealtimeBackend,
+    SecretApiKey, VoiceTurnNoticeKind, is_stop_phrase, redact_secret, validate_live_model_id,
 };
 pub use models::{ModelDirResolver, VoiceModelManifest};
 #[cfg(feature = "live-audio")]
@@ -39,6 +41,10 @@ pub use router::{VoiceTranscriptRouter, is_protected_active_window, is_protected
 pub use session::{StepOutcome, VoiceSession};
 pub use tts::{
     TTS_RATE_DEFAULT, TTS_RATE_MAX, TTS_RATE_MIN, TtsEngine, clamp_tts_rate, normalize_locale_hint,
+};
+pub use turn_detector::{
+    AdaptiveBargeInConfig, AdaptiveBargeInGate, BargeInAction, HeuristicTurnDetector, TurnContext,
+    TurnDecision, TurnDetector, is_passive_backchannel, should_interrupt_on_partial,
 };
 pub use types::{
     ActiveWindowContext, AsrCapabilities, AudioFrame, CHUNK_DURATION_MS, CHUNK_SAMPLES,

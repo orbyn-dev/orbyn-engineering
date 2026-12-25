@@ -1,6 +1,19 @@
 /** Round-21 S10/S4: defensive readers and honest display copy for durable progress and session stats. */
+import type { SessionDurableProgress } from "../../../../../generated/SessionDurableProgress";
+import type { SessionProgressCheckpoint } from "../../../../../generated/SessionProgressCheckpoint";
+import type { SessionStats } from "../../../../../generated/SessionStats";
 import { shortClock } from "../sessionFormat";
-import type { SessionDurableProgress, SessionProgressCheckpoint, SessionStatsView } from "./sessionProgressTypes";
+
+export type { SessionDurableProgress, SessionProgressCheckpoint, SessionStats };
+
+/**
+ * The subset of `SessionStats` the S10/S4 bars read; cache token sums are not shown here and stay
+ * on the wire type. Absent/malformed values normalize to null, never 0.
+ */
+export type SessionStatsView = Pick<
+  SessionStats,
+  "turns" | "steps_completed" | "cache_hit_percent" | "tokens_per_second" | "effective_model" | "effective_effort" | "measured_zero" | "unknown"
+>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const textOf = (value: unknown): string | null => (typeof value === "string" && value.trim() ? value.trim() : null);

@@ -5,6 +5,7 @@ use crate::error::{CoreError, Result};
 use crate::source_control::forge::{self, Forge, forge_of};
 use crate::store::WatchUpdate;
 use orbyn_contracts::{PullCheck, PullWatch};
+use std::collections::HashSet;
 use std::path::Path;
 
 impl Core {
@@ -180,12 +181,16 @@ pub(super) async fn read_watch(
     cwd: &Path,
     number: u64,
 ) -> Result<(WatchState, Option<String>)> {
-    let detail = forge::pull_detail(forge, cwd, number).await?;
+    let (detail, checks, conversation, viewer) = tokio::join!(
+        forge::pull_detail(forge, cwd, number),
+        forge::pull_checks(forge, cwd, number),
+        forge::conversation(forge, cwd, number),
+        forge::viewer(forge, cwd),
+    );
+    let detail = detail?;
     let finished = detail.pull.state != "open";
-    let checks = forge::pull_checks(forge, cwd, number)
-        .await
-        .unwrap_or_default();
-    let conversation = forge::conversation(forge, cwd, number).await?;
+    let checks = checks.unwrap_or_default();
+    let conversation = conversation?;
     let mut comments: Vec<(String, Option<String>)> = conversation
         .comments
         .iter()
@@ -205,7 +210,7 @@ pub(super) async fn read_watch(
             comments,
             finished,
         },
-        forge::viewer(forge, cwd).await,
+        viewer,
     ))
 }
 
@@ -241,14 +246,53 @@ pub(super) fn watch_news(
         news.push("- The branch now conflicts with its base.".to_owned());
     }
     let structural = !news.is_empty();
+    let seen: HashSet<&(String, Option<String>)> = last.comments.iter().collect();
     let fresh = now
         .comments
         .iter()
-        .filter(|comment| !last.comments.contains(comment))
+        .filter(|comment| !seen.contains(comment))
         .filter(|(_, author)| author.as_deref() != viewer || viewer.is_none())
         .count();
     if fresh > 0 {
         news.push(format!("- {fresh} new comment(s) or review(s)."));
     }
     (news, !structural)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watch_news_hashset_preserves_dedup_and_viewer_filter() {
+        let last = WatchState {
+            checks: "pending".into(),
+            conflicting: false,
+            comments: vec![("c1".into(), Some("a".into())), ("c2".into(), None)],
+            finished: false,
+        };
+        let now = WatchState {
+            checks: "pass".into(),
+            conflicting: true,
+            comments: vec![
+                ("c1".into(), Some("a".into())),
+                ("c2".into(), None),
+                ("c3".into(), Some("me".into())),
+                ("c4".into(), Some("b".into())),
+                ("c4".into(), Some("b".into())),
+                ("c5".into(), None),
+            ],
+            finished: false,
+        };
+        let (news, comments_only) = watch_news(&last, &now, Some("me"));
+        assert!(!comments_only);
+        assert_eq!(
+            news,
+            vec![
+                "- All checks passed.",
+                "- The branch now conflicts with its base.",
+                "- 3 new comment(s) or review(s).",
+            ]
+        );
+    }
 }

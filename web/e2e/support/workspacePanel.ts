@@ -32,10 +32,10 @@ export const resize = async (page: Page, width: number) => {
     return first === JSON.stringify(await slots(page));
   }).toBe(true);
 };
-/** The left edge and width of each visible tab slot, plus the "..." and "+" buttons, by name. */
+/** The left edge and width of each tab slot, plus the "+" button, by name. */
 export const slots = (page: Page) =>
   page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>(".ctx-strip [data-tab] .ctx-tab-btn, .ctx-strip .ctx-more, .ctx-strip .ctx-add")].map((slot) => {
+    [...document.querySelectorAll<HTMLElement>(".ctx-strip [data-tab] .ctx-tab-btn, .ctx-strip .ctx-add")].map((slot) => {
       const box = (slot.closest<HTMLElement>(".ctx-tab") ?? slot).getBoundingClientRect();
       // From the strip's own left edge, so the panel sliding in or being resized doesn't count as a move.
       const left = slot.closest(".ctx-strip")!.getBoundingClientRect().x;

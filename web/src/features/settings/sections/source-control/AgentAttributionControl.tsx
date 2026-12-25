@@ -1,19 +1,18 @@
-import { useEffect, useRef, useState } from "react";
 import type { PreferenceView } from "../../../../api/types";
 import type { PreferenceEdit } from "../../../../generated/PreferenceEdit";
 import type { ProjectScopesQuery } from "../../../../generated/ProjectScopesQuery";
 import type { ScopedPreferenceMember } from "../../../../generated/ScopedPreferenceMember";
 import type { ScopedPreferenceOverride } from "../../../../generated/ScopedPreferenceOverride";
 import type { ScopedPreferenceRow } from "../../../../generated/ScopedPreferenceRow";
-import { toFailure, useAsync } from "../../../../lib/useAsync";
-import { useUi } from "../../../../product/state/ui";
+import { useAsync } from "../../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../../product/ui/states";
 import { NativeButton, NativeSelect } from "../../../../ui/native";
-import { queryPreferences, updatePreferences } from "../../api";
+import { queryPreferences } from "../../api";
 import { hasActiveInheritance, PreferenceInheritance, preferenceSource } from "../../rows/PreferenceInheritance";
 import { SettingGroup, SettingRow } from "../../rows/SettingRow";
 import { useSettingsScope } from "../../rows/SettingsScopeContext";
 import { settingsLabel } from "../../settingsSearch";
+import { useScopedPreferenceSave } from "../SourceControlWriting";
 
 const COAUTHOR_KEY = "orbyn_coauthor_attribution";
 const STRIP_KEY = "remove_agent_credits_on_merge";
@@ -102,14 +101,6 @@ function editsForMode(mode: AttributionMode): Record<string, PreferenceEdit> {
   return { [COAUTHOR_KEY]: { op: "set", value: false }, [STRIP_KEY]: { op: "set", value: true } };
 }
 
-type FailedEdit = {
-  message: string;
-  edits: Record<string, PreferenceEdit>;
-  canRetry: boolean;
-  revisions: Record<string, string>;
-  membership: string;
-};
-
 /**
  * Unified Agent attribution reconciling `orbyn_coauthor_attribution` and `remove_agent_credits_on_merge`
  * with standard scoped inheritance. Kept in its own read so older services rejecting attribution
@@ -126,16 +117,10 @@ function ScopedAttribution({ query }: { query: ProjectScopesQuery }) {
   const showInheritance = scope?.inheritance ?? false;
   const list = useAsync(JSON.stringify([query, KEYS]), (signal) =>
     queryPreferences({ scope: query, keys: [...KEYS] }, signal), { keep: true });
-  const [feedback, setFeedback] = useState<"saving" | "saved" | null>(null);
-  const [failure, setFailure] = useState<FailedEdit | null>(null);
-  const pending = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => {
-    if (feedback !== "saved") return;
-    const timer = window.setTimeout(() => setFeedback(null), 2500);
-    return () => window.clearTimeout(timer);
-  }, [feedback]);
+  const { feedback, failure, clearFailure, submit } = useScopedPreferenceSave<{
+    edits: Record<string, PreferenceEdit>;
+    revisions: Record<string, string>;
+  }>(query, list.reload);
 
   if (list.status === "loading") return <Loading label="Loading settings" rows={1} />;
   if (list.status === "error") return <ErrorState title="Couldn't load settings" failure={list.error} onRetry={list.reload} />;
@@ -153,36 +138,8 @@ function ScopedAttribution({ query }: { query: ProjectScopesQuery }) {
   const revisions: Record<string, string> = Object.fromEntries(activeRows.map((entry) => [entry.key, entry.revision]));
   const save = (edits: Record<string, PreferenceEdit>) => {
     const filteredEdits = Object.fromEntries(Object.entries(edits).filter(([key]) => key in revisions));
-    if (pending.current || disabled || Object.keys(filteredEdits).length === 0) return;
-    pending.current = true;
-    setFeedback("saving");
-    void updatePreferences({
-      scope: query,
-      membership_version: result.catalog.version,
-      if_match: Object.fromEntries(Object.keys(filteredEdits).map((key) => [key, revisions[key]!])),
-      edits: filteredEdits,
-    }).then(() => {
-      useUi.getState().bumpPreferencesRevision();
-      if (mounted.current) {
-        setFailure(null);
-        setFeedback("saved");
-        list.reload();
-      }
-    }).catch((cause) => {
-      const { message, status } = toFailure(cause);
-      if (mounted.current) {
-        setFeedback(null);
-        setFailure({
-          message,
-          edits: filteredEdits,
-          revisions,
-          membership: result.catalog.version,
-          canRetry: status !== 409,
-        });
-      }
-    }).finally(() => {
-      pending.current = false;
-    });
+    const ifMatch = Object.fromEntries(Object.keys(filteredEdits).map((key) => [key, revisions[key]!]));
+    submit(disabled, result.catalog.version, ifMatch, filteredEdits, { edits: filteredEdits, revisions });
   };
 
   const title = settingsLabel("source-control-coauthor-attribution");
@@ -267,7 +224,7 @@ function ScopedAttribution({ query }: { query: ProjectScopesQuery }) {
             {shownFailure.message}{" "}
             {retry
               ? <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={() => save(retry)}>Retry</NativeButton>
-              : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={() => { setFailure(null); list.reload(); }}>Reload</NativeButton>}
+              : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={() => { clearFailure(); list.reload(); }}>Reload</NativeButton>}
           </>
         )}
         actions={actions}

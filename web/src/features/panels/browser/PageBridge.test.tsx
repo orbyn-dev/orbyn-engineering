@@ -1,26 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { PreviewTab } from "../../../api/types";
 import { PageView } from "./PageView";
 import { PageBridge } from "./PageBridge";
+import { FakePreviewSocket as FakeSocket, makePreviewTab } from "./tests/test-support";
 
-class FakeSocket {
-  static last: FakeSocket | null = null;
-  onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
-  constructor() {
-    FakeSocket.last = this;
-  }
-  close() {}
-}
-
-const base = {
-  id: "p", thread_id: "t", url: "https://example.com/", title: "Example",
-  control: "human", recording: false, viewers: 1, width: 1280, height: 800,
-  can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
-  mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle",
-} satisfies PreviewTab;
+const base = makePreviewTab();
 
 let calls: { method: string; path: string; body: unknown }[] = [];
 

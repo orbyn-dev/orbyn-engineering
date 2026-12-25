@@ -48,8 +48,8 @@ export function UsageView({
   onSelectProvider?(engine: string | null): void;
 }) {
   const totals = useMemo(
-    () => usageTotals(report.engines.filter((engine) => !only || engine.engine === only), days, new Date()),
-    [report, days, only],
+    () => usageTotals(report.engines.filter((engine) => !only || engine.engine === only), days, now === undefined ? new Date() : new Date(now)),
+    [report, days, only, now],
   );
   const [breakdown, setBreakdown] = useState<"model" | "time">("model");
   const [pricing, setPricing] = useState<string | null>(null);
@@ -367,35 +367,32 @@ function accountLabel(account: string): string {
   return account.trim() === "" ? "Default account" : account;
 }
 
-function AccountRow({ engine, engineName, account }: { engine: Engine; engineName: string; account: AccountUsage }) {
-  const hit = cacheHitOf(account.input_tokens, account.cache_read_tokens, account.cache_write_tokens);
-  const lines = costLines(account);
-  const unpriced = account.unpriced_tokens ?? 0;
-  const models = account.models ?? [];
-  const shownModels = models.slice(0, MODEL_LIMIT);
-  const accountNotes = account.coverage ?? [];
-  const engineNotes = engine.coverage ?? [];
+type UsageRowCellsSource = CostSource & Pick<
+  AccountUsage,
+  "tokens" | "input_tokens" | "output_tokens" | "reasoning_tokens" | "unknown_tokens" | "cache_read_tokens" | "cache_write_tokens" | "unpriced_tokens"
+>;
+
+export function UsageTokenCacheCostCells({ row }: { row: UsageRowCellsSource }) {
+  const hit = cacheHitOf(row.input_tokens, row.cache_read_tokens, row.cache_write_tokens);
+  const lines = costLines(row);
+  const unpriced = row.unpriced_tokens ?? 0;
   return (
-    <tr data-engine={engine.engine} data-account={account.account}>
+    <>
       <td>
-        <b>{accountLabel(account.account)}</b>
-        <small>{engineName} account</small>
-      </td>
-      <td>
-        <b>{formatCount(account.tokens)}</b>
-        <small>Input {formatCount(account.input_tokens)} · Output {formatCount(account.output_tokens)}</small>
-        {account.reasoning_tokens > 0 ? (
-          <small>{formatCount(account.reasoning_tokens)} reasoning · included in output, not added again</small>
+        <b>{formatCount(row.tokens)}</b>
+        <small>Input {formatCount(row.input_tokens)} · Output {formatCount(row.output_tokens)}</small>
+        {row.reasoning_tokens > 0 ? (
+          <small>{formatCount(row.reasoning_tokens)} reasoning · included in output, not added again</small>
         ) : null}
-        {account.unknown_tokens > 0 ? (
-          <small>{formatCount(account.unknown_tokens)} tokens with an unknown split · counted in total, not in input</small>
+        {row.unknown_tokens > 0 ? (
+          <small>{formatCount(row.unknown_tokens)} tokens with an unknown split · counted in total, not in input</small>
         ) : null}
       </td>
       <td>
-        <b>{formatCount(account.cache_read_tokens)} read</b>
+        <b>{formatCount(row.cache_read_tokens)} read</b>
         <small>
           {hit === null ? "Cache hit Unknown" : `${formatHit(hit)} hit`}
-          {account.cache_write_tokens > 0 ? ` · ${formatCount(account.cache_write_tokens)} write` : ""}
+          {row.cache_write_tokens > 0 ? ` · ${formatCount(row.cache_write_tokens)} write` : ""}
         </small>
       </td>
       <td>
@@ -416,18 +413,39 @@ function AccountRow({ engine, engineName, account }: { engine: Engine; engineNam
           <><ReadingTag tone="unavailable">Unavailable</ReadingTag><small>No rate card or reported charge in this window</small></>
         ) : null}
       </td>
+    </>
+  );
+}
+
+export function UsageModelsCell({ models }: { models: readonly string[] }) {
+  const shownModels = models.slice(0, MODEL_LIMIT);
+  return (
+    <td>
+      {models.length === 0 ? (
+        <><b>Unavailable</b><small>no model attribution</small></>
+      ) : (
+        <>
+          <b>{models.length} model{models.length === 1 ? "" : "s"}</b>
+          <small title={models.join(", ")} aria-label={`Models: ${models.join(", ")}`}>
+            {shownModels.join(", ")}{models.length > MODEL_LIMIT ? ` +${models.length - MODEL_LIMIT} more` : ""}
+          </small>
+        </>
+      )}
+    </td>
+  );
+}
+
+function AccountRow({ engine, engineName, account }: { engine: Engine; engineName: string; account: AccountUsage }) {
+  const accountNotes = account.coverage ?? [];
+  const engineNotes = engine.coverage ?? [];
+  return (
+    <tr data-engine={engine.engine} data-account={account.account}>
       <td>
-        {models.length === 0 ? (
-          <><b>Unavailable</b><small>no model attribution</small></>
-        ) : (
-          <>
-            <b>{models.length} model{models.length === 1 ? "" : "s"}</b>
-            <small title={models.join(", ")} aria-label={`Models: ${models.join(", ")}`}>
-              {shownModels.join(", ")}{models.length > MODEL_LIMIT ? ` +${models.length - MODEL_LIMIT} more` : ""}
-            </small>
-          </>
-        )}
+        <b>{accountLabel(account.account)}</b>
+        <small>{engineName} account</small>
       </td>
+      <UsageTokenCacheCostCells row={account} />
+      <UsageModelsCell models={account.models ?? []} />
       <td>
         {accountNotes.length > 0 ? (
           <>

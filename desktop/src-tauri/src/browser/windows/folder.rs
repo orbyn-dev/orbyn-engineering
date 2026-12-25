@@ -61,7 +61,7 @@ pub(super) fn sweep_pending() {
 /// the browser process that owned it before it is tried again.
 pub(super) struct Folder {
     path: PathBuf,
-    browser_gone: Option<mpsc::Receiver<()>>,
+    browser_gone: mpsc::Receiver<()>,
     deadline: Instant,
 }
 
@@ -69,7 +69,7 @@ impl Folder {
     pub(super) fn new(path: PathBuf, browser_gone: mpsc::Receiver<()>, deadline: Instant) -> Self {
         Self {
             path,
-            browser_gone: Some(browser_gone),
+            browser_gone,
             deadline,
         }
     }
@@ -83,13 +83,10 @@ impl Drop for Folder {
         // Still held: keep it on the list, and give the browser process the rest of the job's limit
         // to exit before the job answers.
         remember(&self.path);
-        let Some(gone_signal) = self.browser_gone.take() else {
-            return;
-        };
         let Some(left) = time_left(self.deadline) else {
             return;
         };
-        if gone_signal.recv_timeout(left).is_ok() {
+        if self.browser_gone.recv_timeout(left).is_ok() {
             sweep_pending();
         }
     }

@@ -8,7 +8,7 @@ use orbyn_contracts::{
 
 use crate::agents::context_recovery::{
     CompactionRoute, RESTART_INTERRUPTED_REASON, RecoveryCode, RecoveryExtras, latest_episode,
-    latest_injection_task, record_worker_checkpoint_saved, route_for, write_recovery,
+    latest_injection_task, record_worker_checkpoint_saved, write_recovery,
 };
 use crate::app::Core;
 use crate::conversation::threads::{LIMIT_CONTINUATION, MAX_RESUME_TRIES};
@@ -17,13 +17,6 @@ use crate::crew::ops::channel_api::parse_crew_subagent_bot_id;
 use crate::error::CoreError;
 
 impl Core {
-    fn route_for_thread(&self, thread: &Thread) -> CompactionRoute {
-        match self.engines.driver(&thread.engine) {
-            Ok(driver) => route_for(&self.store, &thread.engine, driver.as_ref()),
-            Err(_) => CompactionRoute::unsupported(),
-        }
-    }
-
     fn note_recovery(
         &self,
         thread: &Thread,
@@ -51,14 +44,14 @@ impl Core {
     }
 
     /// Returns true when `id` is a persisted channel-bot child thread (handled here).
-    fn reconcile_channel_restart(&self, id: &str) -> bool {
+    pub(super) fn reconcile_channel_restart(&self, id: &str) -> bool {
         let Ok(thread) = self.store.thread(id) else {
             return false;
         };
         if !self.is_channel_bot_thread(id) {
             return false;
         }
-        let route = self.route_for_thread(&thread);
+        let route = self.recovery_route_for(&thread.engine);
         let run_id = self
             .store
             .latest_run(id)
@@ -116,11 +109,8 @@ impl Core {
             Some(task) => format!("Reconcile interrupted Crew task {task}"),
             None => format!("Reconcile interrupted Crew bot @{bot_id} after restart"),
         };
-        let progress = self.checkpoint_progress(
-            Some(&thread.id),
-            run_id.as_deref().or(Some(&checkpoint_run)),
-            task.as_deref(),
-        );
+        let progress =
+            self.checkpoint_progress(Some(&thread.id), run_id.as_deref(), task.as_deref());
         let request = SaveCheckpointRequest {
             run_id: checkpoint_run,
             bot_id: bot_id.clone(),
@@ -210,7 +200,7 @@ impl Core {
         let Ok(thread) = self.store.thread(id) else {
             return;
         };
-        let route = self.route_for_thread(&thread);
+        let route = self.recovery_route_for(&thread.engine);
         let generation = crate::agents::context_recovery::current_generation(&self.store, id, None);
         let episode = latest_episode(&self.store, id);
         let extras = || RecoveryExtras {

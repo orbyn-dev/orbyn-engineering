@@ -87,17 +87,15 @@ impl Core {
         self.store.attachment(id)
     }
 
-    fn check_linked_pull_repo(&self, id: &str, repo: &str) -> Result<Option<String>> {
-        let Ok(t) = self.store.thread(id) else {
-            return Ok(None);
-        };
+    fn check_linked_pull_repo(&self, id: &str, repo: &str) -> Result<()> {
+        let t = self.store.thread(id)?;
         let row = self.store.repo(&t.project_id, repo)?;
         if repo != t.project_id && row.is_some_and(|r| !r.trusted) {
             return Err(crate::error::CoreError::RepoUntrusted(
                 "Trust this repository before using it.".into(),
             ));
         }
-        Ok(Some(t.project_id))
+        Ok(())
     }
 
     pub fn linked_pulls(&self, thread_id: &str, repo_id: &str) -> Result<Vec<PullRequest>> {
@@ -112,6 +110,15 @@ impl Core {
         limit: u32,
     ) -> Result<Vec<ThreadEvent>> {
         self.store.events_after(thread_id, after, limit)
+    }
+
+    pub fn thread_events_after_raw(
+        &self,
+        thread_id: &str,
+        after: i64,
+        limit: u32,
+    ) -> Result<Vec<crate::RawThreadEvent>> {
+        self.store.events_after_raw(thread_id, after, limit)
     }
 
     pub fn thread_latest_seq(&self, thread_id: &str) -> Result<i64> {

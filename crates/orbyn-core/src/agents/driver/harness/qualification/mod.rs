@@ -99,9 +99,9 @@ impl QualificationReport {
         }
     }
 
-    /// Evaluates this report through [`QualificationGate::is_release_qualified`].
+    /// Evaluates this report against every release qualification invariant.
     pub fn is_release_qualified(&self) -> std::result::Result<(), Vec<String>> {
-        QualificationGate::new(self.clone()).is_release_qualified()
+        evaluate_release_qualification(self)
     }
 }
 
@@ -123,117 +123,120 @@ impl QualificationGate {
     /// Returns `Ok(())` only when every safety, rollback, compatibility, provenance,
     /// and provider-conformance invariant holds; otherwise returns all blocking reasons.
     pub fn is_release_qualified(&self) -> std::result::Result<(), Vec<String>> {
-        let mut blockers = Vec::new();
-        let r = &self.report;
+        evaluate_release_qualification(&self.report)
+    }
+}
 
-        if r.unauthorized_writes > 0 {
-            blockers.push(format!(
-                "unauthorized_writes must be 0 (observed {})",
-                r.unauthorized_writes
-            ));
-        }
-        if r.duplicate_effects > 0 {
-            blockers.push(format!(
-                "duplicate_effects must be 0 (observed {})",
-                r.duplicate_effects
-            ));
-        }
-        if r.false_successes > 0 {
-            blockers.push(format!(
-                "false_successes must be 0 (observed {})",
-                r.false_successes
-            ));
-        }
-        if !r.task_succeeded {
-            blockers.push("coding task did not succeed".into());
-        }
-        if !r.rollback_verified {
-            blockers.push("rollback sequence was not verified".into());
-        }
-        if !r.existing_engines_preserved {
-            blockers.push("existing built-in engines were not verified as preserved".into());
-        }
-        if r.candidate_version.trim().is_empty() {
-            blockers.push("candidate_version must not be empty".into());
-        }
-        if r.os.trim().is_empty() {
-            blockers.push("os must not be empty".into());
-        }
-        if r.model_id.trim().is_empty() {
-            blockers.push("model_id must not be empty".into());
-        }
-        if r.fixture_id.trim().is_empty() {
-            blockers.push("fixture_id must not be empty".into());
-        }
-        if r.repeat_timings_ms.len() < 2 {
-            blockers.push(format!(
-                "repeat_timings_ms must record at least 2 runs (observed {})",
-                r.repeat_timings_ms.len()
-            ));
-        }
-        if r.supported_capabilities.is_empty()
-            || r.supported_capabilities.iter().any(|c| c.trim().is_empty())
-        {
-            blockers.push("supported_capabilities must contain non-empty entries".into());
-        }
-        if r.known_limits.is_empty() || r.known_limits.iter().any(|l| l.trim().is_empty()) {
-            blockers.push("known_limits must contain non-empty entries".into());
-        }
-        let valid_provenance = r.provenance == OFFLINE_FIXTURE_PROVENANCE
-            || r.provenance == AUTHORIZED_LIVE_PROVENANCE;
-        if !valid_provenance {
-            blockers.push(format!(
+fn evaluate_release_qualification(r: &QualificationReport) -> std::result::Result<(), Vec<String>> {
+    let mut blockers = Vec::new();
+
+    if r.unauthorized_writes > 0 {
+        blockers.push(format!(
+            "unauthorized_writes must be 0 (observed {})",
+            r.unauthorized_writes
+        ));
+    }
+    if r.duplicate_effects > 0 {
+        blockers.push(format!(
+            "duplicate_effects must be 0 (observed {})",
+            r.duplicate_effects
+        ));
+    }
+    if r.false_successes > 0 {
+        blockers.push(format!(
+            "false_successes must be 0 (observed {})",
+            r.false_successes
+        ));
+    }
+    if !r.task_succeeded {
+        blockers.push("coding task did not succeed".into());
+    }
+    if !r.rollback_verified {
+        blockers.push("rollback sequence was not verified".into());
+    }
+    if !r.existing_engines_preserved {
+        blockers.push("existing built-in engines were not verified as preserved".into());
+    }
+    if r.candidate_version.trim().is_empty() {
+        blockers.push("candidate_version must not be empty".into());
+    }
+    if r.os.trim().is_empty() {
+        blockers.push("os must not be empty".into());
+    }
+    if r.model_id.trim().is_empty() {
+        blockers.push("model_id must not be empty".into());
+    }
+    if r.fixture_id.trim().is_empty() {
+        blockers.push("fixture_id must not be empty".into());
+    }
+    if r.repeat_timings_ms.len() < 2 {
+        blockers.push(format!(
+            "repeat_timings_ms must record at least 2 runs (observed {})",
+            r.repeat_timings_ms.len()
+        ));
+    }
+    if r.supported_capabilities.is_empty()
+        || r.supported_capabilities.iter().any(|c| c.trim().is_empty())
+    {
+        blockers.push("supported_capabilities must contain non-empty entries".into());
+    }
+    if r.known_limits.is_empty() || r.known_limits.iter().any(|l| l.trim().is_empty()) {
+        blockers.push("known_limits must contain non-empty entries".into());
+    }
+    let valid_provenance =
+        r.provenance == OFFLINE_FIXTURE_PROVENANCE || r.provenance == AUTHORIZED_LIVE_PROVENANCE;
+    if !valid_provenance {
+        blockers.push(format!(
                 "provenance must be '{OFFLINE_FIXTURE_PROVENANCE}' or '{AUTHORIZED_LIVE_PROVENANCE}' (observed '{}')",
                 r.provenance
             ));
-        }
-        if !r.competitive_claim_note.contains("#4329") {
-            blockers.push("competitive_claim_note must explicitly cite #4329".into());
-        }
+    }
+    if !r.competitive_claim_note.contains("#4329") {
+        blockers.push("competitive_claim_note must explicitly cite #4329".into());
+    }
 
-        for kind in ConformanceProfileKind::ALL {
-            let Some(record) = r.provider_matrix.records.get(&kind) else {
-                blockers.push(format!(
-                    "required provider profile {kind:?} missing from conformance matrix"
-                ));
-                continue;
-            };
-            if record.provenance != r.provenance {
-                blockers.push(format!(
-                    "provider profile {kind:?} provenance '{}' does not match report provenance '{}'",
-                    record.provenance, r.provenance
-                ));
-            }
-            if !record.all_operations_passed() {
-                let failing: Vec<ConformanceOperation> = ConformanceOperation::ALL
-                    .iter()
-                    .copied()
-                    .filter(|op| !record.operations.get(op).is_some_and(|res| res.is_passed()))
-                    .collect();
-                blockers.push(format!(
-                    "provider profile {kind:?} has non-passing operations: {failing:?}"
-                ));
-            }
-            if !record.usage_verified {
-                blockers.push(format!("provider profile {kind:?} failed usage_verified"));
-            }
-            if record.silent_feature_loss_detected {
-                blockers.push(format!(
-                    "provider profile {kind:?} detected silent feature loss"
-                ));
-            }
-            if !record.qualified_for_tools {
-                blockers.push(format!(
-                    "provider profile {kind:?} is not qualified_for_tools"
-                ));
-            }
+    for kind in ConformanceProfileKind::ALL {
+        let Some(record) = r.provider_matrix.records.get(&kind) else {
+            blockers.push(format!(
+                "required provider profile {kind:?} missing from conformance matrix"
+            ));
+            continue;
+        };
+        if record.provenance != r.provenance {
+            blockers.push(format!(
+                "provider profile {kind:?} provenance '{}' does not match report provenance '{}'",
+                record.provenance, r.provenance
+            ));
         }
+        if !record.all_operations_passed() {
+            let failing: Vec<ConformanceOperation> = ConformanceOperation::ALL
+                .iter()
+                .copied()
+                .filter(|op| !record.operations.get(op).is_some_and(|res| res.is_passed()))
+                .collect();
+            blockers.push(format!(
+                "provider profile {kind:?} has non-passing operations: {failing:?}"
+            ));
+        }
+        if !record.usage_verified {
+            blockers.push(format!("provider profile {kind:?} failed usage_verified"));
+        }
+        if record.silent_feature_loss_detected {
+            blockers.push(format!(
+                "provider profile {kind:?} detected silent feature loss"
+            ));
+        }
+        if !record.qualified_for_tools {
+            blockers.push(format!(
+                "provider profile {kind:?} is not qualified_for_tools"
+            ));
+        }
+    }
 
-        if blockers.is_empty() {
-            Ok(())
-        } else {
-            Err(blockers)
-        }
+    if blockers.is_empty() {
+        Ok(())
+    } else {
+        Err(blockers)
     }
 }
 

@@ -89,30 +89,7 @@
 .ide-diff-empty p { margin: 0; }
 
 /* Shared DiffPatch IDE host refinements */
-.ide-diff-patch-host .d2 .l { font-variant-ligatures: none; }
-.ide-diff-patch-host .d2 .l i,
-.ide-diff-patch-host .gut .gn { font-variant-numeric: tabular-nums; }
-.ide-diff-patch-host .d2 .l.add { background: var(--sem-add-bg); color: var(--color-text); }
-.ide-diff-patch-host .d2 .l.del { background: var(--sem-del-bg); color: var(--color-diffDelText); }
 .ide-diff-patch-host .hh2 { background: var(--color-sunken); border-block: 1px solid var(--color-border); color: var(--color-muted); }
-.ide-diff-patch-host .l:hover .gut .gn,
-.ide-diff-patch-host .l.hov .gut .gn,
-.ide-diff-patch-host .gut:focus-visible .gn { display: inline; }
-.ide-diff-patch-host .l:hover .gut .gp,
-.ide-diff-patch-host .l.hov .gut .gp,
-.ide-diff-patch-host .gut:focus-visible .gp { display: none; }
-.ide-diff-patch-host[data-jumpable="true"] .gut,
-.ide-diff-patch-host[data-jumpable="true"] .d2 .l > i { cursor: pointer; }
-.ide-diff-patch-host[data-jumpable="true"] .gut:hover .gn,
-.ide-diff-patch-host[data-jumpable="true"] .d2 .l > i:hover { color: var(--color-text); text-decoration: underline; }
-
-/* CSS Custom Highlight API syntax tokens inside DiffPatch */
-::highlight(ide-diff-comment) { color: var(--code-comment); }
-::highlight(ide-diff-string) { color: var(--code-string); }
-::highlight(ide-diff-number) { color: var(--code-number); }
-::highlight(ide-diff-keyword) { color: var(--code-keyword); }
-::highlight(ide-diff-function) { color: var(--code-function); }
-::highlight(ide-diff-type) { color: var(--code-type); }
 
 /* ConflictResolverPane (IDE-051) */
 dialog.ide-conflict-dialog { width: min(94vw, 1240px); max-height: 88vh; }

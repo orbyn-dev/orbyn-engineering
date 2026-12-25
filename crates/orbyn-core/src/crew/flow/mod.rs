@@ -20,6 +20,8 @@
 //! absolute path are not stripped from it (neither are they from a claim or a gate's reason).
 
 mod artifacts;
+#[cfg(test)]
+mod batch_budget_tests;
 mod board;
 mod cells;
 pub(super) mod facts;
@@ -30,13 +32,6 @@ mod messages;
 mod review_controls;
 mod run_page;
 mod run_verify;
-pub(in crate::crew) use orbyn_crew::flow::scrub;
-
-use std::collections::BTreeMap;
-
-use orbyn_contracts as wire;
-use serde_json::Value;
-
 use self::cells::{active_latest_rounds, cells, in_filter, is_security, round};
 use self::facts::Facts;
 use self::scrub::{Scrub, TEXT_MAX};
@@ -45,6 +40,10 @@ use super::needs_you::Scope;
 use super::{Page, WORKER_STOPPED_TWICE, valid_id, wire_name};
 use crate::app::Core;
 use crate::error::{CoreError, Result};
+use orbyn_contracts as wire;
+pub(in crate::crew) use orbyn_crew::flow::scrub;
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// The most work tasks one list call reads; the newest are kept.
 pub const SCAN_MAX: u32 = 500;
@@ -193,9 +192,8 @@ impl Core {
             passed: 0,
         };
         let mut matched: Vec<(bool, wire::FlowTaskRow)> = Vec::new();
-        for task in tasks {
-            let state = task.state.clone();
-            let facts = self.flow_facts(task)?;
+        for facts in self.flow_facts_batch(tasks)? {
+            let state = facts.task.state.clone();
             let line = cells(&facts, waits.get(&facts.task.id).copied());
             counts.all += 1;
             let needs = in_filter(&line, &state, wire::FlowFilter::NeedsYou);
@@ -280,8 +278,7 @@ impl Core {
 
         let findings_all = facts.review["findings"]
             .as_array()
-            .cloned()
-            .unwrap_or_default();
+            .map_or(&[][..], Vec::as_slice);
         let added_lanes = self.store.crew_added_lanes(&facts.task.id)?;
         let mut lanes = Vec::new();
         let mut commits = BTreeMap::new();

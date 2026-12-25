@@ -215,7 +215,7 @@ export function visiblePulls<T extends PullRowEntry>(
   const anyCreated = kept.some((entry) => detailsOf(entry)?.created_at);
   const key = (entry: PullListEntry): string | null =>
     sort.by === "updated"
-      ? (entry.pull.updated_at ?? "")
+      ? (entry.pull.updated_at || null)
       : sort.by === "comments"
         ? ((count) => (count === undefined ? null : String(count).padStart(12, "0")))(detailsOf(entry)?.comment_count)
         : anyCreated
@@ -281,12 +281,6 @@ export function pageState(pull: PullRequest, mergeable: string | null, reviewAsk
 export const ownPull = (pull: Pick<PullRequest, "author">, viewers: readonly string[]) =>
   Boolean(pull.author && viewers.some((login) => sameLogin(login, pull.author ?? "")));
 
-/**
- * Amber means something is waiting on the person: a review asked of them, or changes requested on their own pull request.
- * Changes they requested themselves, or on someone else's pull request, wait on somebody else, so they stay ink.
- */
-export const changesNeedYou = (pull: Pick<PullRequest, "author">, viewers: readonly string[]) => ownPull(pull, viewers);
-
 /** Whether Merge can be pressed, and the line under it that says why not, or what is true. */
 export function mergeGate(
   pull: PullRequest,
@@ -339,7 +333,7 @@ export const requestedByMeHint = (gateHint: string, askedByMe: boolean): string 
 export function reviewersWord(pull: Pick<PullRequest, "author" | "review_state" | "draft">, viewers: readonly string[]): { label: string; tone: "act" | "quiet" } | null {
   if (pull.draft) return null;
   if (pull.review_state === "approved") return { label: "Approved", tone: "quiet" };
-  if (pull.review_state === "changes_requested") return { label: "Changes", tone: changesNeedYou(pull, viewers) ? "act" : "quiet" };
+  if (pull.review_state === "changes_requested") return { label: "Changes", tone: ownPull(pull, viewers) ? "act" : "quiet" };
   return null;
 }
 
@@ -370,8 +364,6 @@ export function emptyColumns(
   };
 }
 
-/** Legacy services expose a flag, newer connections list the supported actions. */
-export const baseChangeAllowed = (detail: object): boolean => {
-  const host = detail as { capabilities?: string[]; can_change_base?: unknown };
-  return host.capabilities?.includes("base") ?? host.can_change_base === true;
-};
+/** Whether the host reports permission to change this pull request's base branch. */
+export const baseChangeAllowed = (detail: { capabilities?: readonly string[] }): boolean =>
+  detail.capabilities?.includes("base") ?? false;
