@@ -536,13 +536,18 @@ describe("selecting and acting on threads", () => {
     await waitFor(() => expect(calls("PATCH", "/api/threads/")).toHaveLength(2));
   });
 
-  it("asks before deleting and sends the delete after confirming", async () => {
+  async function openDeleteDialog() {
     load([thread("t1", "Fix login")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
     fireEvent.contextMenu(link(/Fix login/), { clientX: 4, clientY: 4 });
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("dialog");
+    await act(() => vi.dynamicImportSettled());
+    return { user, dialog: await screen.findByRole("dialog") };
+  }
+
+  it("asks before deleting and sends the delete after confirming", async () => {
+    const { user, dialog } = await openDeleteDialog();
     expect(dialog).toHaveTextContent("Fix login");
     expect(calls("DELETE", "/api/threads/t1")).toHaveLength(0);
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -550,12 +555,7 @@ describe("selecting and acting on threads", () => {
   });
 
   it("closes the delete dialog on cancel without deleting", async () => {
-    load([thread("t1", "Fix login")]);
-    const user = userEvent.setup();
-    render(<Sidebar route={home} />);
-    fireEvent.contextMenu(link(/Fix login/), { clientX: 4, clientY: 4 });
-    await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
-    const dialog = await screen.findByRole("dialog");
+    const { user, dialog } = await openDeleteDialog();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(calls("DELETE", "/api/threads/t1")).toHaveLength(0);
