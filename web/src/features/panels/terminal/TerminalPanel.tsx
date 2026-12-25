@@ -140,7 +140,7 @@ const isDarkTheme = () =>
 export const terminalTheme = (): ITheme => {
   const dark = isDarkTheme();
   const baseBg = dark ? "#0a0a0a" : "#ffffff";
-  const bg = solid("--color-raised", baseBg, baseBg);
+  const bg = solid("--color-background", baseBg, baseBg);
   const fg = solid("--color-text", bg, dark ? "#f0f0f0" : "#111111");
   const ansi = dark ? ANSI_FALLBACK.dark : ANSI_FALLBACK.light;
   return {
@@ -171,7 +171,7 @@ export const terminalTheme = (): ITheme => {
 export function terminalSearchMarks() {
   const dark = isDarkTheme();
   const baseBg = dark ? "#0a0a0a" : "#ffffff";
-  const back = solid("--color-raised", baseBg, baseBg);
+  const back = solid("--color-background", baseBg, baseBg);
   const match = solid("--color-selected", back);
   const text = solid("--color-textSoft", back, dark ? "#cccccc" : "#444444");
   return {

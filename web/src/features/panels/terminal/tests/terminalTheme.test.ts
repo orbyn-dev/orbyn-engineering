@@ -112,7 +112,7 @@ describe("terminalTheme", () => {
     ({ dark, preset, raised, text, selected, expectedBg, expectedFg }) => {
       if (dark) document.documentElement.setAttribute("data-theme", "dark");
       if (preset) document.documentElement.setAttribute("data-preset", preset);
-      document.documentElement.style.setProperty("--color-raised", raised);
+      document.documentElement.style.setProperty("--color-background", raised);
       document.documentElement.style.setProperty("--color-text", text);
       document.documentElement.style.setProperty("--color-selected", selected);
       const ansi = readAnsiFromTokens(dark);
