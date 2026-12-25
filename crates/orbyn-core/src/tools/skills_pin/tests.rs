@@ -1,155 +1,18 @@
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::Path;
 
-use orbyn_contracts::{
-    AgUiEvent, PermissionMode, Run, SkillDelivery, SkillProfile, SkillReadState, Thread,
-    WorkspaceSetup,
-};
+use orbyn_contracts::{SkillDelivery, SkillProfile, SkillReadState};
 use serde_json::{Value, json};
 
+use super::test_support::{
+    Fixture, add_device_skill, allowed_for, custom_events, fixture_with, load, register, search,
+    thread_and_run,
+};
 use super::*;
-use crate::app::{Core, CoreConfig};
-use crate::crew::fixtures;
-use crate::governance::approvals::RunScope;
-use crate::store::NewThread;
-use crate::testing::{TempDir, library};
-use crate::tools::mcp::{MAX_RESULT_BYTES, McpBinding};
+use crate::tools::mcp::MAX_RESULT_BYTES;
 use crate::util::sha256_hex;
 
-struct Fixture {
-    core: Arc<Core>,
-    project_id: String,
-    project_path: PathBuf,
-    lib_root: PathBuf,
-    // Owns the temp folder until the core above has closed.
-    #[allow(dead_code)]
-    dir: TempDir,
-}
-
 async fn fixture() -> Fixture {
-    let dir = TempDir::new();
-    let lib_root = library(&dir.path().join("library"));
-    let mut config = CoreConfig::new(dir.path().to_owned(), "http://127.0.0.1:1".into());
-    config.crew_preview = true;
-    config.crew_confine_workers = false;
-    let core = Arc::new(Core::open(config).unwrap());
-    core.mcp.bind_host(&core);
-    core.workspace
-        .setup(WorkspaceSetup {
-            url: None,
-            adopt_path: Some(lib_root.to_string_lossy().into_owned()),
-        })
-        .await
-        .unwrap();
-    let project_path = dir.path().join("project");
-    std::fs::create_dir_all(&project_path).unwrap();
-    let project = fixtures::project(
-        &core,
-        project_path.to_str().unwrap(),
-        "Skills Project",
-        false,
-    );
-    core.store.trust_project(&project.id, "test").unwrap();
-    Fixture {
-        core,
-        project_id: project.id,
-        project_path,
-        lib_root,
-        dir,
-    }
-}
-
-async fn thread_and_run(f: &Fixture, profile: Option<&str>) -> (Thread, Run) {
-    let thread = f
-        .core
-        .store
-        .create_thread(NewThread {
-            project_id: f.project_id.clone(),
-            title: "Skills".into(),
-            engine: "codex".into(),
-            model: None,
-            cwd: f.project_path.to_string_lossy().into_owned(),
-            worktree: None,
-            skill_profile: profile.map(str::to_owned),
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
-    let run = fixtures::admit_run(&f.core, &thread.id, "Check skills", "person");
-    (thread, run)
-}
-
-fn allowed_for(f: &Fixture, profile: Option<&str>) -> Vec<String> {
-    let route = f
-        .core
-        .skills
-        .route(&[SkillDelivery::McpSkillServer], profile)
-        .unwrap();
-    f.core.skills.tool_selection(&route).unwrap()
-}
-
-fn register(f: &Fixture, run: &Run, thread: &Thread, allowed: Vec<String>) -> String {
-    f.core
-        .mcp
-        .register(McpBinding {
-            scope: RunScope {
-                run_id: run.id.clone(),
-                thread_id: thread.id.clone(),
-                project_id: f.project_id.clone(),
-                engine: "codex".into(),
-                family: "codex".into(),
-                write_scope: None,
-                mode: PermissionMode::Supervised,
-            },
-            permission_prompt: false,
-            skills: allowed,
-        })
-        .unwrap()
-}
-
-async fn load(core: &Core, token: &str, name: &str, file: Option<&str>) -> (String, bool) {
-    let mut arguments = json!({ "name": name });
-    if let Some(file) = file {
-        arguments["file"] = json!(file);
-    }
-    let call = json!({
-        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": { "name": "skill_load", "arguments": arguments }
-    });
-    let reply = core.mcp.handle(token, &call).await.unwrap().unwrap();
-    let text = reply["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    (text, reply["result"]["isError"].as_bool().unwrap_or(false))
-}
-
-async fn search(core: &Core, token: &str, arguments: Value) -> Value {
-    let call = json!({
-        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": { "name": "skill_search", "arguments": arguments }
-    });
-    let reply = core.mcp.handle(token, &call).await.unwrap().unwrap();
-    let text = reply["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default();
-    serde_json::from_str(text).unwrap_or_else(|_| json!({ "error": text }))
-}
-
-fn custom_events(core: &Core, thread_id: &str, name: &str) -> Vec<Value> {
-    core.store
-        .events_after(thread_id, 0, 500)
-        .unwrap()
-        .into_iter()
-        .filter_map(|record| match record.event {
-            AgUiEvent::Custom {
-                name: event_name,
-                value,
-            } if event_name == name => Some(value),
-            _ => None,
-        })
-        .collect()
+    fixture_with("Skills Project", false).await
 }
 
 fn add_library_skill(root: &Path, name: &str, category: &str, body: &str) {
@@ -176,12 +39,6 @@ fn remove_library_skill(root: &Path, name: &str) {
         .unwrap()
         .retain(|entry| entry["name"] != name);
     std::fs::write(&catalog_path, serde_json::to_string(&catalog).unwrap()).unwrap();
-}
-
-fn add_device_skill(core: &Core, name: &str, body: &str) {
-    let folder = core.config.data_dir.join("skills-local").join(name);
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("SKILL.md"), body).unwrap();
 }
 
 fn assert_digest(value: &Value, expected: &str) {
