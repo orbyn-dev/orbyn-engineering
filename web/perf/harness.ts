@@ -38,7 +38,7 @@ export type Journey = { page_ms: number; wall_ms: number };
  */
 export async function journey(page: Page, action: () => Promise<void>, target: Target, timeout = 30_000): Promise<Journey> {
   const pointer = target.pointer ?? true;
-  await page.evaluate(({ target, pointer }) => {
+  await page.evaluate(({ target, pointer, timeout }) => {
     const w = window as unknown as { __journey?: { start: number; end: number; done: boolean } };
     w.__journey = { start: 0, end: 0, done: false };
     const markStart = () => { if (!w.__journey!.start) w.__journey!.start = performance.now(); };
@@ -60,11 +60,11 @@ export async function journey(page: Page, action: () => Promise<void>, target: T
         requestAnimationFrame(() => { w.__journey!.end = performance.now(); w.__journey!.done = true; });
         return;
       }
-      if (performance.now() - started > 30_000) return;
+      if (performance.now() - started > timeout) return;
       requestAnimationFrame(check);
     };
     requestAnimationFrame(check);
-  }, { target, pointer });
+  }, { target, pointer, timeout });
   const wallStart = now();
   await action();
   await page.waitForFunction(() => (window as unknown as { __journey?: { done: boolean } }).__journey?.done === true, null, { timeout });

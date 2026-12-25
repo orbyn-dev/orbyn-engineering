@@ -151,7 +151,6 @@ async function seedCrewInbox() {
     const list = await api<{ items: { kind: string; thread_id?: string | null; name?: string }[] }>("GET", "/api/crew/needs-you");
     items = list.items;
     if (items.some((item) => item.kind === "could_not_start")) break;
-    await api("GET", "/api/crew/needs-you");
   }
   return { count: items.length, kinds: [...new Set(items.map((item) => item.kind))], thread_rows: items.filter((item) => item.thread_id).length };
 }
