@@ -29,17 +29,15 @@ export {
   parsePatch,
   renameOf,
   splitRows,
-  type DiffLine,
-  type Row,
-} from "./diff/diffModel";
-export {
   canRevert,
   hunkPatch,
   hunksOf,
   revertedContent,
   singleHunkPatch,
+  type DiffLine,
+  type Row,
   type Hunk,
-} from "./diff/hunkModel";
+} from "../../product/diff";
 export { RestoreFilesDialog } from "./diff/RestoreFilesDialog";
 export { useWorktreeEdits } from "./editor/worktreeEdits";
 export { PanelHost } from "./PanelHost";

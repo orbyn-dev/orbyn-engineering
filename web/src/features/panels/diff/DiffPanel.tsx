@@ -14,7 +14,7 @@ import { FindBar } from "./FindBar";
 import { commitItems, turnItems } from "./pickers";
 import { SemDiffModeToggle, SemDiffView, type DiffViewMode } from "./SemDiffView";
 import { plain, RepoChooser, repoLabel, usePickedRepo, useThreadRepos } from "../../repos";
-import { findHits, shownLimit } from "./diffModel";
+import { findHits, shownLimit } from "../../../product/diff";
 import { FILE_CAP, JjChange, linesOf, pickerWidth, Placeholders, TEST_FILE } from "./sections/DiffHelpers";
 import { useDiffData } from "./sections/useDiffData";
 import { useDiffBookmark } from "./sections/useDiffBookmark";

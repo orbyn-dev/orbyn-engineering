@@ -1,4 +1,4 @@
-import type { HunkStaging } from "../../../generated/HunkStaging";
+import type { HunkStaging } from "../../generated/HunkStaging";
 import type { Row } from "./diffModel";
 
 /** One hunk of a patch as drawn: its header row and the rows under it, up to the next header. */

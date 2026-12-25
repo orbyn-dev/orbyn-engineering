@@ -1,9 +1,9 @@
-import type { ExplorerChange } from "../../../generated/ExplorerChange";
-import type { FileDiff } from "../../../api/types";
-import { CHIP_EXCERPT_LIMIT } from "../../../product/composer/composerContext";
-import { gutterNumber, numberRows, parsePatch, type DiffLine, type Row } from "../../../lib/diffPatch";
+import type { ExplorerChange } from "../../generated/ExplorerChange";
+import type { FileDiff } from "../../api/types";
+import { CHIP_EXCERPT_LIMIT } from "../composer/composerContext";
+import { gutterNumber, numberRows, parsePatch, splitRows, type DiffLine, type Row, type SplitPair } from "../../lib/diffPatch";
 
-export { gutterNumber, numberRows, parsePatch, type DiffLine, type Row };
+export { gutterNumber, numberRows, parsePatch, splitRows, type DiffLine, type Row, type SplitPair };
 
 /** A diff over this many lines is cut after its first screen; Show anyway draws the rest. */
 export const LINE_LIMIT = 2000;
@@ -38,33 +38,6 @@ export function withoutWhitespaceChanges(lines: DiffLine[]): DiffLine[] {
       out.push(line);
     }
   }
-  return out;
-}
-
-/** Pairs each run of removals with the additions after it, so a split view has an old and a new side. */
-export function splitRows(rows: readonly Row[]): { left: Row | null; right: Row | null }[] {
-  const out: { left: Row | null; right: Row | null }[] = [];
-  let removed: Row[] = [];
-  let added: Row[] = [];
-  const flush = () => {
-    for (let at = 0; at < Math.max(removed.length, added.length); at += 1) {
-      out.push({ left: removed[at] ?? null, right: added[at] ?? null });
-    }
-    removed = [];
-    added = [];
-  };
-  for (const row of rows) {
-    if (row.line.kind === "del") {
-      if (added.length > 0) flush();
-      removed.push(row);
-    } else if (row.line.kind === "add") {
-      added.push(row);
-    } else {
-      flush();
-      out.push({ left: row, right: row });
-    }
-  }
-  flush();
   return out;
 }
 

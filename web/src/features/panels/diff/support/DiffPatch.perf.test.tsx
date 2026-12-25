@@ -7,9 +7,16 @@ import { useComposerChips } from "../../../../product/state/composerChipStore";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { Patch } from "../DiffPatch";
-import { numberRows, parsePatch, splitRows, type DiffLine } from "../diffModel";
-import { hunksOf } from "../hunkModel";
-import { buildHunkLookup, buildSplitIndex, ROW_HEIGHT_ESTIMATE } from "./patchWindow";
+import {
+  buildHunkLookup,
+  buildSplitIndex,
+  hunksOf,
+  numberRows,
+  parsePatch,
+  ROW_HEIGHT_ESTIMATE,
+  splitRows,
+  type DiffLine,
+} from "../../../../product/diff";
 
 function makeLargeDiff(lineCount: number): DiffLine[] {
   const body = Array.from({ length: lineCount }, (_, i) => `+const line_${i} = ${i};`).join("\n");
