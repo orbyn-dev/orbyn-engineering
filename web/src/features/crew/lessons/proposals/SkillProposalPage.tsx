@@ -7,7 +7,7 @@ import { navigate, routeHref } from "../../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { useUi } from "../../../../product/state/ui";
-import { useCrewFlag } from "../../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../../product/state/connection";
 import { Frame } from "../../shared/Frame";
 import { Ic } from "../../shared/parts";
 import { EvidenceId } from "../LessonParts";

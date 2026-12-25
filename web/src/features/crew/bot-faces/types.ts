@@ -19,8 +19,6 @@ export type BotState =
   | "waiting"
   | "failed";
 
-export type BotShape = BotFaceShape;
-
 export type BotSize = 16 | 24 | 28 | 32 | 40 | 48 | 56 | 64;
 
 export type BotAnimMode = "subtle" | "expressive" | "off";
@@ -36,7 +34,7 @@ export const DEFAULT_BOT_STATUS_LABEL: Record<BotState, string> = {
 
 export interface BotRoleMeta {
   label: string;
-  shape: BotShape;
+  shape: BotFaceShape;
   colorVar: string;
   haloVar: string;
   eyeVar: string;
@@ -131,7 +129,7 @@ export interface BotFaceProps {
   sunglasses?: boolean;
   state?: BotState;
   size?: BotSize;
-  shape?: BotShape;
+  shape?: BotFaceShape;
   color?: string;
   halo?: boolean;
   animated?: boolean;
@@ -159,7 +157,7 @@ export interface FocusedBotSession {
   id: string;
   role: BotRole;
   faceStyle?: BotFaceStyle;
-  shape?: BotShape;
+  shape?: BotFaceShape;
   color?: string;
   parentThreadId?: string;
   threadId?: string | null;

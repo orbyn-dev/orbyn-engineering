@@ -49,7 +49,7 @@ export {
 } from "./home/crewChannelApi";
 export { CrewNavRow } from "./flow/live/CrewNavRow";
 export { chiefUnavailable, readChief, readDraftCrewState, type DraftChief, type DraftCrewState } from "./flow/live/chief";
-export { useCrewFlag } from "./flow/live/useCrewFlag";
+export { useCrewFlag } from "../../product/state/connection";
 export { FuturesAction } from "./futures/Futures";
 export { CounterexamplesAction } from "./counterexamples/CounterexamplesAction";
 export { ComparisonCard } from "./counterexamples/ComparisonCard";
@@ -141,7 +141,6 @@ export {
   type BotRole,
   type BotRoleMeta,
   type BotSessionFocusStore,
-  type BotShape,
   type BotSilhouetteId,
   type BotSilhouetteMeta,
   type BotSize,
