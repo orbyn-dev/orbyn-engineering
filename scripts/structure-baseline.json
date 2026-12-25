@@ -258,7 +258,7 @@
     "web/mock/crew.ts": 743,
     "web/mock/flow.ts": 801,
     "web/mock/needsyou.ts": 642,
-    "web/src/app/App.test.tsx": 1127,
+    "web/src/app/App.test.tsx": 1125,
     "web/src/features/account/account.test.tsx": 658,
     "web/src/features/crew/autopilot/approvals/CrewPanelTab.test.tsx": 766,
     "web/src/features/crew/autopilot/approvals/background.test.tsx": 723,
