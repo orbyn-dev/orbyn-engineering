@@ -160,6 +160,102 @@ describe("x-browser-console", () => {
     expect(await within(drawer).findByText("Late error")).toBeVisible();
   });
 
+  it("reverts the optimistic clear and shows a failed toast when DELETE .../console fails", async () => {
+    const user = userEvent.setup();
+    serve();
+    const originalFetch = globalThis.fetch;
+    let resolveDelete!: (response: Response) => void;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "DELETE" && path.endsWith("/console")) {
+        return new Promise<Response>((resolve) => {
+          resolveDelete = resolve;
+        });
+      }
+      return originalFetch(path, init);
+    });
+    render(<BrowserPanel threadId="t1" />);
+
+    await user.click(await screen.findByRole("button", { name: "Browser console (1 error)" }));
+    const drawer = screen.getByRole("region", { name: "Browser console" });
+    await user.click(within(drawer).getByRole("button", { name: "Clear console" }));
+
+    // Optimistically hidden while DELETE is still in flight.
+    expect(within(drawer).getByText("No console messages.")).toBeVisible();
+    expect(within(drawer).queryByText("TypeError: next is undefined")).toBeNull();
+
+    resolveDelete(
+      new Response(JSON.stringify({ code: "internal", message: "Console clear failed." }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    await waitFor(() =>
+      expect(useUi.getState().toasts).toContainEqual(
+        expect.objectContaining({
+          text: "Couldn't clear console. Console clear failed.",
+          kind: "failed",
+        }),
+      ),
+    );
+    expect(within(drawer).getByText("TypeError: next is undefined")).toBeVisible();
+    expect(within(drawer).getAllByRole("listitem")).toHaveLength(4);
+  });
+
+  it("restores all entries when overlapping DELETE .../console calls fail (#1 before #2)", async () => {
+    const user = userEvent.setup();
+    const { pushEntry } = serve();
+    const originalFetch = globalThis.fetch;
+    const pendingDeletes: Array<(response: Response) => void> = [];
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if ((init?.method ?? "GET") === "DELETE" && path.endsWith("/console")) {
+        return new Promise<Response>((resolve) => {
+          pendingDeletes.push(resolve);
+        });
+      }
+      return originalFetch(path, init);
+    });
+    render(<BrowserPanel threadId="t1" />);
+
+    await user.click(await screen.findByRole("button", { name: "Browser console (1 error)" }));
+    const drawer = screen.getByRole("region", { name: "Browser console" });
+
+    // Start first clear (entries 1..4) and leave it pending.
+    await user.click(within(drawer).getByRole("button", { name: "Clear console" }));
+    await waitFor(() => expect(pendingDeletes).toHaveLength(1));
+    expect(within(drawer).getByText("No console messages.")).toBeVisible();
+
+    // A new entry arrives while clear #1 is in flight; trigger clear #2 (entry 5).
+    pushEntry({ id: 5, level: "error", text: "Late overlapping error", ts_ms: new Date(2026, 0, 1, 14, 2, 15).getTime() });
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    expect(await within(drawer).findByText("Late overlapping error")).toBeVisible();
+
+    await user.click(within(drawer).getByRole("button", { name: "Clear console" }));
+    await waitFor(() => expect(pendingDeletes).toHaveLength(2));
+    expect(within(drawer).getByText("No console messages.")).toBeVisible();
+
+    const failResponse = () =>
+      new Response(JSON.stringify({ code: "internal", message: "Server error." }), {
+        status: 500,
+        headers: { "Content-Type": "application/json" },
+      });
+
+    // Fail #1 first: entries stay hidden while #2 is still in flight.
+    pendingDeletes[0]!(failResponse());
+    await waitFor(() =>
+      expect(useUi.getState().toasts).toContainEqual(
+        expect.objectContaining({ text: "Couldn't clear console. Server error.", kind: "failed" }),
+      ),
+    );
+    expect(within(drawer).getByText("No console messages.")).toBeVisible();
+
+    // Fail #2 second: all 5 entries must return (none stuck hidden behind clear #1's watermark).
+    pendingDeletes[1]!(failResponse());
+    expect(await within(drawer).findByText("TypeError: next is undefined")).toBeVisible();
+    expect(within(drawer).getByText("Late overlapping error")).toBeVisible();
+    expect(within(drawer).getAllByRole("listitem")).toHaveLength(5);
+  });
+
   it("copies filtered logs and sends the latest error to the thread composer without auto-sending", async () => {
     const user = userEvent.setup();
     const writeText = vi.fn(async (_text: string) => undefined);

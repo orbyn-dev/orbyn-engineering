@@ -28,7 +28,8 @@ export function useWorktreeEdits(_roots: readonly string[]) {
 export { PanelHost } from "./PanelHost";
 export { FileTab } from "./files/FileTab";
 export { WithFilePanel } from "./FilePanel";
-export { TerminalBar, TerminalDrawerBody } from "./terminal/TerminalDrawerBody";
+export { TerminalBar } from "./terminal/TerminalBar";
+export { TerminalDrawerBody } from "./terminal/TerminalDrawerBody";
 export { TerminalSearch, type TerminalSearchControls } from "./terminal/TerminalSearch";
 export { linkProvider, type TerminalLink } from "./terminal/terminalLinks";
 export { readingKey } from "./terminal/terminalKeys";
