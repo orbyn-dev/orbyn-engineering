@@ -476,11 +476,11 @@ it("uses thread-title-first sidebar rows, narrow drawer values, zero horizontal 
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
   const layoutCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-layout.css"), "utf8");
   const groupsCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-groups.css"), "utf8");
-  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*8px;[^}]*min-height:\s*34px;[^}]*padding:\s*6px 8px;[^}]*border-radius:\s*8px;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*flex-direction:\s*column;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*order:\s*1;[^}]*color:\s*var\(--color-text\);[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-name\s*\{[^}]*order:\s*2;[^}]*color:\s*var\(--color-muted\);[^}]*font-size:\s*11\.5px;/s);
-  expect(css).toMatch(/@container teammate-row \(max-width: 200px\)\s*\{\s*\.sidebar \.teammate-row\s*\{\s*min-height:\s*28px;\s*padding-block:\s*4px;\s*\}\s*\.sidebar \.teammate-row \.thread-row-name\s*\{\s*display:\s*none;\s*\}/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*8px;[^}]*min-height:\s*28px;[^}]*padding:\s*4px 8px;[^}]*border-radius:\s*var\(--radius-sm\);/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*align-items:\s*baseline;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*color:\s*var\(--color-text\);[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row\[data-multiline\] \.thread-row-title\s*\{\s*white-space:\s*normal;\s*\}/s);
+  expect(css).toMatch(/\.thread-row-disambig\s*\{[^}]*max-width:\s*45%;[^}]*text-overflow:\s*ellipsis;/s);
   expect(css).not.toMatch(/\.sidebar\s+\.thread-row\s*\{/);
   expect(css).not.toMatch(/\.sidebar \.thread-row-title\s*\{/);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-new-chat\s*\{\s*order:\s*1;\s*\}/s);
