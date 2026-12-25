@@ -1,6 +1,6 @@
 import { Plug } from "lucide-react";
 import type { Thread } from "../../api/types";
-import { api } from "./api";
+import { api } from "../../api/client";
 import { topics } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
 import { engineById, useWorkspace } from "../../product/state/workspace";
