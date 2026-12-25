@@ -123,29 +123,6 @@ async fn map_route_reports_worker_cumulative_tokens_and_null_for_lead() {
     );
 }
 
-async fn post_json(
-    port: u16,
-    path: &str,
-    body: serde_json::Value,
-    person_key: Option<&str>,
-) -> (u16, serde_json::Value) {
-    let url = format!("http://127.0.0.1:{port}{path}");
-    let mut request = reqwest::Client::new()
-        .post(url)
-        .bearer_auth("token")
-        .json(&body);
-    if let Some(key) = person_key {
-        request = request.header("x-orbyn-person", key);
-    }
-    let response = request.send().await.unwrap();
-    let status = response.status().as_u16();
-    let text = response.text().await.unwrap();
-    (
-        status,
-        serde_json::from_str(&text).unwrap_or(serde_json::Value::Null),
-    )
-}
-
 #[tokio::test]
 async fn lane_message_send_route_enforces_person_key_local_only_preview_and_validation() {
     use super::crew_tasks_tests::{seed_task, serve_with};
@@ -154,25 +131,25 @@ async fn lane_message_send_route_enforces_person_key_local_only_preview_and_vali
     // Flag off -> answers identically to an absent route.
     let off = serve("send-off", false, false).await;
     let (_, unknown) = off.get("/api/crew-nothing").await;
-    let (status, body) = post_json(
-        off.port,
-        "/api/crew/flow/messages/send",
-        json!({ "crew": "crew-1", "to": "worker-01", "body": "hi" }),
-        None,
-    )
-    .await;
+    let (status, body) = off
+        .post_json_person(
+            "/api/crew/flow/messages/send",
+            json!({ "crew": "crew-1", "to": "worker-01", "body": "hi" }),
+            None,
+        )
+        .await;
     assert_eq!(status, 404);
     assert_eq!(body, unknown);
 
     // Remote viewer -> 403 local_only.
     let remote = serve("send-remote", true, true).await;
-    let (status, body) = post_json(
-        remote.port,
-        "/api/crew/flow/messages/send",
-        json!({ "crew": "crew-1", "to": "worker-01", "body": "hi" }),
-        None,
-    )
-    .await;
+    let (status, body) = remote
+        .post_json_person(
+            "/api/crew/flow/messages/send",
+            json!({ "crew": "crew-1", "to": "worker-01", "body": "hi" }),
+            None,
+        )
+        .await;
     assert_eq!(status, 403);
     assert_eq!(body["code"], "local_only");
 
@@ -191,30 +168,30 @@ async fn lane_message_send_route_enforces_person_key_local_only_preview_and_vali
         .unwrap();
 
     for bad_key in [None, Some("wrong-key")] {
-        let (status, body) = post_json(
-            app.port,
-            "/api/crew/flow/messages/send",
-            json!({ "crew": "crew-1", "to": "worker-01", "body": "hi" }),
-            bad_key,
-        )
-        .await;
+        let (status, body) = app
+            .post_json_person(
+                "/api/crew/flow/messages/send",
+                json!({ "crew": "crew-1", "to": "worker-01", "body": "hi" }),
+                bad_key,
+            )
+            .await;
         assert_eq!(status, 403, "{bad_key:?}");
         assert_eq!(body["code"], "person_required");
     }
 
     // Valid send -> 200 with id, to, delivery, expected_delivery, label.
-    let (status, body) = post_json(
-        app.port,
-        "/api/crew/flow/messages/send",
-        json!({
-            "crew": "crew-1",
-            "to": "worker-01",
-            "body": "Please double-check edge cases.",
-            "kind": "handoff"
-        }),
-        Some("right-key"),
-    )
-    .await;
+    let (status, body) = app
+        .post_json_person(
+            "/api/crew/flow/messages/send",
+            json!({
+                "crew": "crew-1",
+                "to": "worker-01",
+                "body": "Please double-check edge cases.",
+                "kind": "handoff"
+            }),
+            Some("right-key"),
+        )
+        .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["to"], "worker-01");
     assert_eq!(body["delivery"], "held");
@@ -241,25 +218,25 @@ async fn lane_message_send_route_enforces_person_key_local_only_preview_and_vali
         json!({ "crew": "crew-1", "to": "worker-01", "body": "sk-abcdefghijklmnopqrstuvwxyz0123" }),
         json!({ "crew": "crew-1", "to": "worker-01", "body": format!("run {key_marker}") }),
     ] {
-        let (status, body) = post_json(
-            app.port,
-            "/api/crew/flow/messages/send",
-            bad_payload.clone(),
-            Some("right-key"),
-        )
-        .await;
+        let (status, body) = app
+            .post_json_person(
+                "/api/crew/flow/messages/send",
+                bad_payload.clone(),
+                Some("right-key"),
+            )
+            .await;
         assert_eq!(status, 400, "{bad_payload}");
         assert_eq!(body["code"], "invalid_input", "{bad_payload}");
     }
 
     // Unknown member -> 404 not_found.
-    let (status, body) = post_json(
-        app.port,
-        "/api/crew/flow/messages/send",
-        json!({ "crew": "crew-1", "to": "worker-missing", "body": "hi" }),
-        Some("right-key"),
-    )
-    .await;
+    let (status, body) = app
+        .post_json_person(
+            "/api/crew/flow/messages/send",
+            json!({ "crew": "crew-1", "to": "worker-missing", "body": "hi" }),
+            Some("right-key"),
+        )
+        .await;
     assert_eq!(status, 404);
     assert_eq!(body["code"], "not_found");
 
@@ -268,12 +245,12 @@ async fn lane_message_send_route_enforces_person_key_local_only_preview_and_vali
         .store
         .move_crew_task(&task, "cancelled", None)
         .unwrap();
-    let (status, _) = post_json(
-        app.port,
-        "/api/crew/flow/messages/send",
-        json!({ "crew": "crew-1", "to": "worker-01", "body": "after end" }),
-        Some("right-key"),
-    )
-    .await;
+    let (status, _) = app
+        .post_json_person(
+            "/api/crew/flow/messages/send",
+            json!({ "crew": "crew-1", "to": "worker-01", "body": "after end" }),
+            Some("right-key"),
+        )
+        .await;
     assert_eq!(status, 409);
 }
