@@ -8,7 +8,7 @@ import { CommandPalette } from "../CommandPalette";
 
 const DESTINATIONS = [
   { label: "Usage", query: "usage", hash: "#/usage" },
-  { label: "Scheduled tasks", query: "scheduled tasks", hash: "#/tasks" },
+  { label: "Scheduled", query: "scheduled tasks", hash: "#/tasks" },
   { label: "Skills", query: "skills", hash: "#/skills" },
   { label: "Memory", query: "memory", hash: "#/memory" },
   { label: "Reviews", query: "reviews", hash: "#/pulls" },
