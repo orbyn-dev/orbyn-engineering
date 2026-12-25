@@ -1,11 +1,10 @@
 import { recordUserPrompt } from "../../workspace";
-import { resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
 import { ComposerDictationBar, ComposerVoiceTray, LiveVoiceCallOverlay, LiveVoiceHeader } from "../../voice";
 import { useDraftModelDefaults } from "../useDraftModelDefaults";
 import { useDraftPreviewScope } from "../../../product/state/navigation/filePreview";
 import { useDraftCheckout } from "../useDraftCheckout";
 import { Bot, Paperclip, ShieldOff, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useCommand } from "../../../product/shell/shortcuts";
 import type { Project } from "../../../api/types";
@@ -97,7 +96,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
   const [openTraits, setOpenTraits] = useState<((element: HTMLElement) => void) | null>(null);
   const scratch = chosenProject === SCRATCH;
   const project: Project | null = scratch ? null : (chosenProject === null ? projects?.[0] : projects?.find((p) => p.id === chosenProject)) ?? null;
-  const chiefAvatar = resolveConfiguredBotAvatar(useCrewProfiles((s) => s.global), useCrewProfiles((s) => (project?.id ? s.projects[project.id] : undefined)), "chief_of_staff");
   const [busy, setBusy] = useState(false);
   const draftCrew = useDraftCrewControls(project?.id ?? null, busy);
   const modelDefaults = useDraftModelDefaults(project?.id ?? null, engines, lastModel, draftCrew.chief);
@@ -464,7 +462,7 @@ export function DraftView({ projectId }: { projectId: string | null }) {
                       if (!pasteGuard.hasPending) void submitDraft(false);
                     }}
                   />
-                  <div className="composer-bar" style={{ "--composer-bot-accent": chiefAvatar.colorHex } as CSSProperties}>
+                  <div className="composer-bar">
                     <span className="composer-left">
                       <input
                         ref={fileInput}

@@ -121,6 +121,7 @@ export function WorkerSection({
           const restore = restoreSummaryOf(row.worker);
           const restoreDetail = restore;
           const unitState = workerParallelState(row);
+          const rowTone = unitState === "failed" ? "bad" : (GROUP_TONE[row.group] ?? "muted");
           return (
             <div key={rowKey} role="listitem" className={expanded ? "crew-sp-worker is-expanded" : "crew-sp-worker"} data-worker-state={unitState}>
               <button
@@ -150,7 +151,7 @@ export function WorkerSection({
                   buttons[next]?.focus();
                 }}
               >
-                <span className={"crew-sp-dot " + (GROUP_TONE[row.group] ?? "muted")} aria-hidden="true" />
+                <span className={"crew-sp-dot " + rowTone} aria-hidden="true" />
                 <span className="crew-sp-main">
                   <b>{row.name}</b>
                   <small>{rowDetail(row)}</small>
@@ -166,7 +167,7 @@ export function WorkerSection({
                   ) : null}
                 </span>
                 <span className="crew-sp-meta">
-                  <span className={"crew-sp-pill " + (GROUP_TONE[row.group] ?? "muted")}>{workerGroupLabel(row.group)}</span>
+                  <span className={"crew-sp-pill " + rowTone}>{workerGroupLabel(row.group)}</span>
                   <span className="crew-sp-row-chev" aria-hidden="true">{expanded ? "⌄" : "›"}</span>
                 </span>
               </button>
