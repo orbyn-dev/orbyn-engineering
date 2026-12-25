@@ -231,7 +231,6 @@ export function ProviderPage(props: ProviderPageProps) {
               onRefreshModels={() => void refreshModels()}
               onSignIn={signIn}
               onLocate={() => setDialog("locate")}
-              onAddProvider={onAddProvider}
             />
             <RuntimeExtras engine={engine} store={store} onRecheck={() => void recheck()} onRemoved={onGone} />
             {!limited ? (

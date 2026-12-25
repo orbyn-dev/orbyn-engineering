@@ -1,26 +1,28 @@
 /** Settings → Providers → Advanced (behavior): live requested/sent/confirmed readback, account-default writes and provider-specific controls. */
 import { useEffect, useRef, useState } from "react";
 import type { EngineStatus } from "../../../../../api/types";
+import type { EngineControlMatrixEntry } from "../../../../../generated/EngineControlMatrixEntry";
 import type { ProviderBehaviorView } from "../../../../../generated/ProviderBehaviorView";
+import type { ProviderReadiness } from "../../../../../generated/ProviderReadiness";
 import type { SetProviderBehavior } from "../../../../../generated/SetProviderBehavior";
-import { useAsync } from "../../../../../lib/useAsync";
+import { toFailure, useAsync } from "../../../../../lib/useAsync";
 import { effortOption, useEngineModels } from "../../../../../product/state/modelStore";
 import { useEngineCapabilities } from "../../../../../product/engines/readiness";
 import { NativeButton } from "../../../../../ui/native";
 import { ApiFailure, api } from "../../../api";
 import { Callout, Facts, SummaryStrip, TonePill } from "../providerReadinessUi";
-import { authText, familyOf, formatProbeTime, relativeFrom, useInstanceSecretKeys, type MatrixEntry, type ReadinessRecord } from "../providerWorkspaceData";
+import { authText, familyOf, formatProbeTime, relativeFrom, useInstanceSecretKeys } from "../providerWorkspaceData";
 import { useDraftValue } from "../state/providerDrafts";
 import {
-  buildRows, labelOf, offeredLabels, optionsForModel, otherRowsOf, reasoningRowOf,
+  buildRows, labelOf, offeredLabels, otherRowsOf, reasoningRowOf,
 } from "./providerBehaviorModel";
 
 export interface BehaviorAreaProps {
   engine: EngineStatus;
   engines: readonly EngineStatus[];
   instances: readonly ProviderInstanceRecord[];
-  matrix: MatrixEntry | null;
-  record: ReadinessRecord | null;
+  matrix: EngineControlMatrixEntry | null;
+  record: ProviderReadiness | null;
   onOpenModels(): void;
   onRefreshModels(accountId: string): void;
 }
@@ -56,6 +58,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
   const list = models?.models ?? [];
   const editorRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<"save" | "clear" | null>(null);
   const [modelChoice, setModelChoice] = useState("");
@@ -118,12 +121,12 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     const initialModel = requestedModel && offeredModels.includes(requestedModel) ? requestedModel : (view.model && offeredModels.includes(view.model) ? view.model : offeredModels[0] ?? "");
     setModelChoice(initialModel);
     const reasoning = reasoningRowOf(rows);
-    const offeredEffort = reasoning ? optionsForModel(reasoning, models, initialModel, effectiveMatrix).ids : [];
+    const offeredEffort = reasoning ? offeredLabels(reasoning.raw, models, initialModel, effectiveMatrix).ids : [];
     const requestedEffort = reasoning?.requestedRaw ?? null;
     setEffortChoice(reasoning && requestedEffort && offeredEffort.includes(requestedEffort) && !reasoning.invalidSaved ? requestedEffort : "default");
     const next: Record<string, string> = {};
     for (const row of otherRowsOf(rows)) {
-      const offered = optionsForModel(row, models, initialModel, effectiveMatrix).ids;
+      const offered = offeredLabels(row.raw, models, initialModel, effectiveMatrix).ids;
       const requested = row.requestedRaw;
       next[row.key] = requested && offered.includes(requested) && !row.invalidSaved ? requested : "default";
     }
@@ -132,22 +135,66 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view?.generation, view?.selection.model, view?.selection.effort?.id, selectedId, storedDraft]);
 
-  useEffect(() => { setError(null); setNotice(null); }, [selectedId]);
+  const reloadControllerRef = useRef<AbortController | null>(null);
+  const activeAccountRef = useRef(account.id);
+  const mountedRef = useRef(true);
+  const staleRefreshFailedRef = useRef(false);
 
-  const reloadView = async (): Promise<void> => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      reloadControllerRef.current?.abort();
+      reloadControllerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    activeAccountRef.current = account.id;
+    setError(null);
+    setRefreshError(null);
+    setNotice(null);
+    setBusy(null);
+    staleRefreshFailedRef.current = false;
+    return () => {
+      reloadControllerRef.current?.abort();
+      reloadControllerRef.current = null;
+    };
+  }, [engine.id, account.id]);
+
+  const reloadView = async (): Promise<"ok" | "aborted" | string> => {
+    reloadControllerRef.current?.abort();
+    const controller = new AbortController();
+    reloadControllerRef.current = controller;
+    const targetAccount = account.id;
     try {
-      const fresh = await api.providerBehavior(engine.id, query);
+      const fresh = await api.providerBehavior(engine.id, query, controller.signal);
+      if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== targetAccount) return "aborted";
+      if (reloadControllerRef.current === controller) reloadControllerRef.current = null;
       behavior.setData(fresh);
-    } catch {
-      // Keep the last good view; the error message explains the failed write.
+      setRefreshError(null);
+      if (staleRefreshFailedRef.current) {
+        staleRefreshFailedRef.current = false;
+        setError(null);
+      }
+      return "ok";
+    } catch (failure) {
+      if (controller.signal.aborted || !mountedRef.current || activeAccountRef.current !== targetAccount) return "aborted";
+      if (reloadControllerRef.current === controller) reloadControllerRef.current = null;
+      const message = toFailure(failure).message;
+      setRefreshError(message);
+      return message;
     }
   };
 
   const saveDefault = async () => {
     if (!view) return;
+    const targetAccount = account.id;
     setBusy("save");
     setError(null);
+    setRefreshError(null);
     setNotice(null);
+    staleRefreshFailedRef.current = false;
     const options: Record<string, string> = {};
     for (const row of otherRows) {
       const value = optionChoices[row.key];
@@ -157,34 +204,50 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
     if (account.id !== engine.id) body.account = account.id;
     try {
       await api.setProviderBehavior(engine.id, body);
-      await reloadView();
+      if (!mountedRef.current || activeAccountRef.current !== targetAccount) return;
+      const reloadStatus = await reloadView();
+      if (reloadStatus === "aborted" || !mountedRef.current || activeAccountRef.current !== targetAccount) return;
       setStoredDraft(null);
       const modelText = list.find((model) => model.id === modelChoice)?.label ?? modelChoice;
       setNotice(`Account default saved for ${accountName}: ${modelText}${effortChoice !== "default" ? ` · ${labelOf(effortChoice, offers.effortLabels)}` : " · effort Default"}.`);
     } catch (failure) {
+      if (!mountedRef.current || activeAccountRef.current !== targetAccount) return;
       const apiFailure = failure instanceof ApiFailure ? failure : null;
       if (apiFailure?.code === "model_generation_stale") {
-        await reloadView();
-        setError("The saved model choice changed since it was read. The new view is shown; review it and save again.");
+        const reloadStatus = await reloadView();
+        if (reloadStatus === "aborted" || !mountedRef.current || activeAccountRef.current !== targetAccount) return;
+        const reloadFailed = reloadStatus !== "ok";
+        staleRefreshFailedRef.current = reloadFailed;
+        setError(
+          reloadFailed
+            ? "The saved model choice changed since it was read, and refreshing the latest view failed. Retry before saving again."
+            : "The saved model choice changed since it was read. The new view is shown; review it and save again.",
+        );
       } else setError(apiFailure?.message ?? "The account default could not be saved.");
     } finally {
-      setBusy(null);
+      if (mountedRef.current && activeAccountRef.current === targetAccount) setBusy(null);
     }
   };
 
   const clearDefault = async () => {
+    const targetAccount = account.id;
     setBusy("clear");
     setError(null);
+    setRefreshError(null);
     setNotice(null);
+    staleRefreshFailedRef.current = false;
     try {
       await api.clearProviderBehavior(engine.id, account.id !== engine.id ? account.id : undefined);
-      await reloadView();
+      if (!mountedRef.current || activeAccountRef.current !== targetAccount) return;
+      const reloadStatus = await reloadView();
+      if (reloadStatus === "aborted" || !mountedRef.current || activeAccountRef.current !== targetAccount) return;
       setStoredDraft(null);
       setNotice("Account default cleared; the harness default applies again.");
     } catch (failure) {
+      if (!mountedRef.current || activeAccountRef.current !== targetAccount) return;
       setError(failure instanceof ApiFailure ? failure.message : "The account default could not be cleared.");
     } finally {
-      setBusy(null);
+      if (mountedRef.current && activeAccountRef.current === targetAccount) setBusy(null);
     }
   };
 
@@ -263,7 +326,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
                 </label>
               ) : null}
               {otherRows.map((row) => {
-                const offered = optionsForModel(row, models, modelChoice, effectiveMatrix);
+                const offered = offeredLabels(row.raw, models, modelChoice, effectiveMatrix);
                 return (
                   <label className="pw-field" key={row.key} htmlFor={`pw-behavior-${row.key.replace(/[^a-z0-9]/gi, "-")}`}>
                     Account default {row.label.toLowerCase()}
@@ -286,6 +349,11 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
           </div>
           {error ? <Callout title="Account default wasn’t saved" tone="alert" role="alert"><p>{error}</p></Callout> : null}
           {notice ? <Callout title="Account default updated" tone="ok"><p>{notice}</p></Callout> : null}
+          {refreshError ? (
+            <Callout title="Couldn’t refresh behavior view" tone="warn" role="alert" actions={<NativeButton size="sm" onClick={() => void reloadView()}>Retry</NativeButton>}>
+              <p>{refreshError}</p>
+            </Callout>
+          ) : null}
 
           <details className="pw-disclosure">
             <summary>Resolution details</summary>

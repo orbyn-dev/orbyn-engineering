@@ -13,7 +13,7 @@ import { wire, wireWrites } from "../../../../wire.test-support";
 import { ProvidersSection } from "../Providers";
 import { makeEngine } from "./tests/test-support";
 import { RuntimeArea } from "./providerRuntimeArea";
-import type { ReadinessRecord } from "./providerWorkspaceData";
+import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
 
 /** Settings → Providers against the Phase 3A single-column master list + 3-tab detail design. */
 let mock: MockApi;
@@ -511,7 +511,7 @@ describe("models, behavior and connections", () => {
       version: "2.1.0",
       path: "/usr/local/bin/claude",
     });
-    const record: ReadinessRecord = {
+    const record: ProviderReadiness = {
       key: "claude:local", engine: "claude", host: "local", account: "sam@example.com",
       evidence: "live", probed_at: "2026-04-01T12:00:00Z", last_good_at: "2026-04-01T12:00:00Z", generation: 1n,
       runtime: { source: "external", version: "2.1.0", path: "/usr/local/bin/claude" },
@@ -529,7 +529,6 @@ describe("models, behavior and connections", () => {
     const noop = () => {};
     const callbacks = {
       onRecheck: noop, onRefreshModels: noop, onSignIn: noop, onLocate: noop,
-      onAddProvider: noop,
     };
 
     const { rerender } = render(

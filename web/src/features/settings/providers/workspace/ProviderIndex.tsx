@@ -74,7 +74,7 @@ function defaultModelCell({ engine, models, limited, status, canModels }: {
     small: status.failing === "Authenticated" ? "" : "Not ready",
   });
   if (status.failing && !canModels) return failingCell();
-  if (models && models.models.length > 0) return defaultModelSummary(engine, models);
+  if (models && models.models.length > 0) return defaultModelSummary(models);
   if (models && models.models.length === 0) {
     return status.failing ? failingCell() : { main: "—", small: "No models" };
   }
