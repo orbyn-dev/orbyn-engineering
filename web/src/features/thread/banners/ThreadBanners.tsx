@@ -1,11 +1,10 @@
 import "./ThreadBanners.css";
-import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { useNow } from "../../../lib/useNow";
 import { CircleAlert, Clock, Gauge, Loader2, Minimize2, RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EngineStatus, Thread, UpdateThread } from "../../../api/types";
-import { waitLeft } from "../../../lib/format";
+import { usageLimitCopy, waitLeft } from "../../../lib/format";
 import { topics } from "../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";

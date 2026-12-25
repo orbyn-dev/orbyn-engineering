@@ -183,7 +183,6 @@ export const ThreadRow = memo(function ThreadRow({
   thread,
   section,
   selected,
-  compact: _compact,
   multiline,
   multiSelected,
   focusable,
@@ -211,7 +210,6 @@ export const ThreadRow = memo(function ThreadRow({
   thread: Thread;
   section: SidebarSection;
   selected: boolean;
-  compact: boolean;
   multiline: boolean;
   multiSelected: boolean;
   focusable: boolean;

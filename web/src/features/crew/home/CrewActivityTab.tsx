@@ -1,5 +1,5 @@
 import "./styles/activityReports.css";
-import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
+import { usageLimitCopy } from "../../../lib/format";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";

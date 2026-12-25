@@ -21,7 +21,6 @@ import {
   PLAN_E_CONTEXT, PLAN_E_EMPTY_CONTEXT, RESTORE_APPLIED_CONTEXT, SKILL_INVENTORY_SAMPLE, baseEnvironment, big, deliverableRow, deliveryJob, iso, restoreInitialState, restoreScenarioKind, threadContext,
   type CrewSessionMockContext,
 } from "./sessionViewShared.ts";
-export { PLAN_RESTORE_DIGEST, PLAN_RESTORE_NOTE, planRestoreWorkerLog } from "./sessionViewShared.ts";
 
 
 // ---------------------------------------------------------------------------------------------

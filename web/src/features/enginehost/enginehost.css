@@ -59,22 +59,6 @@
   flex: none;
   white-space: nowrap;
 }
-.eh-line-actions {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  max-width: 45%;
-}
-.eh-line-actions:empty {
-  display: none;
-}
-.eh-line-actions > button {
-  flex: none;
-  white-space: nowrap;
-}
 @container (max-width: 359px) {
   .eh-line > svg {
     align-self: flex-start;

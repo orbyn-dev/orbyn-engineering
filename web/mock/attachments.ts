@@ -6,8 +6,8 @@
  * Titles and counts are made up from the name.
  */
 import { ApiFailure } from "../src/api/client.ts";
-import type { ConvertedPhoto, PhotoConversionApi } from "../src/features/thread/composer/photoConversion.ts";
-import type { ImportedTranscript, TranscriptsApi } from "../src/features/thread/composer/transcriptDrop.ts";
+import type { ConvertedPhoto, PhotoConversionApi } from "../src/features/thread/composer/attachments/photoConversion.ts";
+import type { ImportedTranscript, TranscriptsApi } from "../src/features/thread/composer/transcripts/transcriptDrop.ts";
 
 const later = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
