@@ -11,17 +11,35 @@ use std::path::Path;
 impl Core {
     /// One pass of the pull request watch. A failure waits for the next pass.
     pub async fn watch_pulls(&self) {
-        let threads = self.store.threads_with_open_pulls().unwrap_or_default();
+        let threads = match self.store.threads_with_open_pulls() {
+            Ok(threads) => threads,
+            Err(error) => {
+                tracing::warn!(%error, "could not list threads with open pull requests");
+                Vec::new()
+            }
+        };
         for (id, repo) in threads {
             // A repository other than the primary is refreshed as its own scope.
-            let primary = self.store.thread(&id).map(|t| t.project_id).ok();
-            let scope = (primary.as_deref() != Some(repo.as_str())).then_some(repo);
+            let primary = match self.store.thread(&id) {
+                Ok(thread) => thread.project_id,
+                Err(error) => {
+                    tracing::warn!(%error, thread = %id, "could not read thread for pull refresh");
+                    continue;
+                }
+            };
+            let scope = (primary != repo).then_some(repo);
             if let Err(error) = crate::in_repo(scope, self.refresh_pulls(&id)).await {
                 tracing::debug!(%error, "could not refresh a pull request");
             }
         }
         self.observe_steps().await;
-        let watches = self.store.pull_watches(None).unwrap_or_default();
+        let watches = match self.store.pull_watches(None) {
+            Ok(watches) => watches,
+            Err(error) => {
+                tracing::warn!(%error, "could not list pull watches");
+                return;
+            }
+        };
         for watch in watches {
             if let Err(error) = self.check_watch(&watch).await {
                 tracing::debug!(%error, "could not check a watched pull request");
@@ -38,7 +56,12 @@ impl Core {
         let cwd = Path::new(&thread.cwd);
         let forge = forge_of(cwd).await?;
         self.ensure_host_enabled(forge)?;
-        let read = read_watch(forge, cwd, number).await;
+        let last: WatchState = watch
+            .snapshot
+            .as_deref()
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_default();
+        let read = read_watch(forge, cwd, number, &last.checks).await;
         let (state, viewer) = match read {
             Ok(read) => read,
             Err(error) => {
@@ -63,11 +86,6 @@ impl Core {
             self.scm_reads.pull_dropped(&thread.project_id, number);
             return Ok(());
         }
-        let last = watch
-            .snapshot
-            .as_deref()
-            .and_then(|text| serde_json::from_str(text).ok())
-            .unwrap_or_default();
         let (news, comments_only) = watch_news(&last, &state, viewer.as_deref());
         if !news.is_empty() {
             self.scm_reads.pull_dropped(&thread.project_id, number);
@@ -176,10 +194,43 @@ pub(super) struct WatchState {
     pub(super) finished: bool,
 }
 
+fn is_nonfatal_checks_error(error: &CoreError) -> bool {
+    match error {
+        CoreError::Unsupported(_) | CoreError::PolicyDenied(_) => true,
+        CoreError::Git(msg) => {
+            let lower = msg.to_ascii_lowercase();
+            lower.contains("403")
+                || lower.contains("forbidden")
+                || lower.contains("denied this request")
+                || lower.contains("pipelines are disabled")
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn resolve_watch_checks(
+    checks: Result<Vec<PullCheck>>,
+    prior_checks: &str,
+) -> Result<String> {
+    match checks {
+        Ok(list) => Ok(checks_word(&list)),
+        Err(error) if is_nonfatal_checks_error(&error) => {
+            tracing::debug!(%error, "pull request checks unavailable; keeping watch active");
+            Ok(if prior_checks.is_empty() {
+                "unknown".to_owned()
+            } else {
+                prior_checks.to_owned()
+            })
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) async fn read_watch(
     forge: Forge,
     cwd: &Path,
     number: u64,
+    prior_checks: &str,
 ) -> Result<(WatchState, Option<String>)> {
     let (detail, checks, conversation, viewer) = tokio::join!(
         forge::pull_detail(forge, cwd, number),
@@ -189,7 +240,7 @@ pub(super) async fn read_watch(
     );
     let detail = detail?;
     let finished = detail.pull.state != "open";
-    let checks = checks.unwrap_or_default();
+    let checks = resolve_watch_checks(checks, prior_checks)?;
     let conversation = conversation?;
     let mut comments: Vec<(String, Option<String>)> = conversation
         .comments
@@ -205,7 +256,7 @@ pub(super) async fn read_watch(
     comments.sort();
     Ok((
         WatchState {
-            checks: checks_word(&checks),
+            checks,
             conflicting: detail.mergeable.as_deref() == Some("conflicting"),
             comments,
             finished,
@@ -294,5 +345,60 @@ mod tests {
                 "- 3 new comment(s) or review(s).",
             ]
         );
+    }
+
+    #[test]
+    fn resolve_watch_checks_handles_denied_and_transport_errors() {
+        // Unsupported (e.g. Forgejo without gt) or 403/denied checks must not fail the watch
+        // or report fake "none"; first poll yields "unknown", subsequent polls preserve prior state.
+        assert_eq!(
+            resolve_watch_checks(Err(CoreError::Unsupported("no checks".into())), "").unwrap(),
+            "unknown"
+        );
+        assert_eq!(
+            resolve_watch_checks(
+                Err(CoreError::Git(
+                    "Forgejo denied this request. Check permissions.".into()
+                )),
+                "pass"
+            )
+            .unwrap(),
+            "pass"
+        );
+        assert_eq!(
+            resolve_watch_checks(
+                Err(CoreError::Git("GET pipelines: 403 Forbidden".into())),
+                "pass"
+            )
+            .unwrap(),
+            "pass"
+        );
+
+        // Preserving prior "pass" prevents a duplicate "All checks passed." wake on recovery.
+        let prev = WatchState {
+            checks: "pass".into(),
+            ..Default::default()
+        };
+        let during_403 = WatchState {
+            checks: resolve_watch_checks(Err(CoreError::Git("403 Forbidden".into())), &prev.checks)
+                .unwrap(),
+            ..Default::default()
+        };
+        let recovered = WatchState {
+            checks: "pass".into(),
+            ..Default::default()
+        };
+        assert!(watch_news(&prev, &during_403, None).0.is_empty());
+        assert!(watch_news(&during_403, &recovered, None).0.is_empty());
+
+        // Genuine transport/server errors must still propagate so failures increment.
+        assert!(
+            resolve_watch_checks(
+                Err(CoreError::Git("glab did not finish in time.".into())),
+                "pass"
+            )
+            .is_err()
+        );
+        assert!(resolve_watch_checks(Err(CoreError::Git("502 Bad Gateway".into())), "").is_err());
     }
 }

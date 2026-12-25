@@ -150,11 +150,10 @@ impl Core {
             .map(str::to_owned);
         let resolved_model = match explicit_model {
             Some(m) => Some(m),
-            None => self
-                .resolve_writing_text_model(engine, project_id, thread_model)
-                .await
-                .ok()
-                .flatten(),
+            None => {
+                self.resolve_writing_text_model(engine, project_id, thread_model)
+                    .await?
+            }
         };
         self.store.append_audit(&AuditRecord {
             actor: actor.into(),
@@ -347,5 +346,25 @@ pub(super) mod tests {
                 && row.detail["purpose"] == "branch_name"
                 && row.detail["model"] == "mini"
         }));
+
+        // Model preference lookup errors must propagate instead of silently falling back.
+        core.store
+            .writer_for_test()
+            .execute_batch("DROP TABLE settings")
+            .unwrap();
+        assert!(
+            core.request_custom_branch_name(
+                &project_id,
+                "writer",
+                None,
+                None,
+                "Prefix with release/",
+                "Add OAuth",
+                "alice",
+                "user",
+            )
+            .await
+            .is_err()
+        );
     }
 }
