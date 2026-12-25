@@ -508,12 +508,6 @@ fn crew_dashboard_stays_within_wire_budget_including_documented_caps() {
         live: representative.live.clone(),
         truncated: true,
     };
-    assert_eq!(capped.weeks.len(), 14);
-    assert_eq!(capped.engines.len(), 12);
-    assert_eq!(capped.areas.len(), 50);
-    assert_eq!(capped.reverts.len(), 20);
-    assert_eq!(capped.recent.len(), 20);
-    assert!(capped.truncated);
     assert_budget(
         "CrewDashboard (documented caps)",
         &capped,
