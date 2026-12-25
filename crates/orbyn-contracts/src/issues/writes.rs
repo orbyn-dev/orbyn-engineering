@@ -1,9 +1,10 @@
 //! Issue write requests, links, reactions, work items, and tracker scopes.
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{IssueCloseReason, IssueReaction, TrackerKind};
+use crate::serde_helpers::required;
 
 wire! {
 /// The first message of a thread started from an issue, framed so the issue's text is data (docs/issues.md).
@@ -168,16 +169,6 @@ pub struct IssueTemplate {
     pub body: String,
     pub labels: Vec<String>,
 }
-}
-
-/// A required field that may be `null`: a present `null` is `None`, a missing field is refused (serde would
-/// otherwise read a missing `Option` as `None`).
-fn required<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer)
 }
 
 wire! {

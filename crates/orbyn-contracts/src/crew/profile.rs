@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use ts_rs::TS;
 
 use super::chief_comms::ChiefCommsMode;
+use crate::serde_helpers::default_true;
 
 /// Default maximum spawn depth for Crew Task Leads (`StrictDepthOne`).
 pub const CREW_MAX_DEPTH: u8 = 1;
@@ -263,10 +264,6 @@ pub struct CrewGlobalSettings {
     #[ts(optional = nullable)]
     pub chief_comms_mode: Option<ChiefCommsMode>,
 }
-}
-
-fn default_true() -> bool {
-    true
 }
 
 fn default_max_parallel_bots() -> u32 {
