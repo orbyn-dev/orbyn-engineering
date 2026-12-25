@@ -133,7 +133,7 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
   const runningReason = running ? `A thread is running on ${account.name}: “${running.title}”. Stop it, then remove it.` : null;
   const canModels = account.installed && account.auth !== "logged_out" && account.start_issue?.kind !== "signed_out";
   const models = useEngineModels(canModels ? account.id : null);
-  const summary = canModels && models ? defaultModelSummary(account, models) : null;
+  const summary = canModels && models ? defaultModelSummary(models) : null;
   const family = familyOf(account);
   const title = instance
     ? `${instance.name ?? instance.id} · ${instance.server_url ? "compatible endpoint" : instance.base_url ? "router endpoint" : family === "opencode" ? "native login" : "account"}`

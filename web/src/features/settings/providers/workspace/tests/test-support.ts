@@ -1,9 +1,11 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 import type { EngineStatus } from "../../../../../api/types";
 import type { EngineCapabilities } from "../../../../../generated/EngineCapabilities";
+import { useConnection } from "../../../../../product/state/connection";
 import { useWorkspace } from "../../../../../product/state/workspace";
+import { installMockFetch } from "../../../../../test-support";
 import { wireWrites } from "../../../../../wire.test-support";
 import type { InstanceStore } from "../../ProviderInstances";
 
@@ -85,3 +87,41 @@ export async function openProviderTab(name: string, tab: "Account & Connection" 
 }
 
 export const engineWrites = () => wireWrites().filter((call) => call.path.startsWith("/api/engines"));
+
+/** Installs the providers mock fetch lifecycle (`beforeEach`/`afterEach`) and returns a live handle to the active mock API. */
+export function installProvidersMockLifecycle(options?: { onBeforeRefresh?: () => void }): ReturnType<typeof installMockFetch> {
+  type ActiveMock = ReturnType<typeof installMockFetch>;
+  let current: ActiveMock | null = null;
+  beforeEach(async () => {
+    current = installMockFetch();
+    current.reset("providers");
+    useConnection.setState({ offline: false });
+    options?.onBeforeRefresh?.();
+    await useWorkspace.getState().refreshEngines();
+  });
+  afterEach(() => {
+    useConnection.setState({ offline: false });
+  });
+  return new Proxy({} as ActiveMock, {
+    get(_target, prop) {
+      if (!current) throw new Error("installProvidersMockLifecycle accessed outside a test");
+      const value = Reflect.get(current, prop, current);
+      return typeof value === "function" ? value.bind(current) : value;
+    },
+  });
+}
+
+export const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
+};
+
+export const openWorkspaceTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  const target = name === "Config" || name === "Behavior" ? "Advanced" : name;
+  await user.click(await screen.findByRole("tab", { name: target }));
+  return screen.findByRole("tabpanel");
+};
+
+/** Writes only: preference queries are POST reads and are not mutations. */
+export const mutationWrites = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query"));

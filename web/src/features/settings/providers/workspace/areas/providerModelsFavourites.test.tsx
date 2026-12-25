@@ -1,7 +1,9 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../../mock/api";
+import { ApiFailure } from "../../../../../api/client";
+import * as settingsApi from "../../../api";
 import { useConnection } from "../../../../../product/state/connection";
 import { favouritesLimitError, favouritesOf, nextModelFavourites, readFavouritesReadback, staleFavourites, useModelStore } from "../../../../../product/state/modelStore";
 import { useWorkspace } from "../../../../../product/state/workspace";
@@ -136,6 +138,25 @@ describe("model favourites", () => {
     const hidden = await screen.findByRole("table", { name: "Hidden models for Claude Code" });
     const row = await within(hidden).findByText("Sonnet 4.6", { selector: "b" });
     expect(within(row.closest("tr") as HTMLElement).getByText("sonnet-4.6")).toBeVisible();
+  });
+
+  it("reports an alert when reading hidden model names fails instead of swallowing the error", async () => {
+    mock.reset("providers");
+    mock.handle("PUT", "/api/preferences", { values: { hidden_models: ["claude:sonnet-4.6"] } });
+    await useWorkspace.getState().refreshEngines();
+    await useModelStore.getState().reload("claude");
+    const spy = vi.spyOn(settingsApi, "listEngineModelsIncludingHidden")
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Hidden model listing failed.", 503));
+    try {
+      const user = userEvent.setup();
+      render(<ProvidersSection />);
+      await openProvider(user, "Claude Code");
+      await user.click(await screen.findByRole("tab", { name: "Models" }));
+      const hidden = await screen.findByRole("region", { name: "Hidden models" });
+      expect(await within(hidden).findByRole("alert")).toHaveTextContent("Couldn’t read hidden model names: Hidden model listing failed.");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("empty state reads None yet and removing the last favourite leaves None yet without inventing a default", async () => {
