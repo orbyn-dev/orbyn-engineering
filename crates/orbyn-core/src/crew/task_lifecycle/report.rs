@@ -125,15 +125,34 @@ impl Core {
     /// Runs the key for a task that is `verifying` and applies the result. Any failure to
     /// verify at all hands the task to a person rather than guessing.
     pub(in crate::crew) async fn verify_crew_task(self: &Arc<Self>, task_id: &str) {
-        let (Ok(Some(task)), Ok(Some(run))) =
-            (self.store.crew_task(task_id), self.store.crew_run(task_id))
-        else {
-            return;
+        let task = match self.store.crew_task(task_id) {
+            Ok(Some(task)) => task,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(%error, task = task_id, "could not read crew task for verification");
+                self.crew_needs_person(task_id, "The checks could not be run.", true);
+                return;
+            }
+        };
+        let run = match self.store.crew_run(task_id) {
+            Ok(Some(run)) => run,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(%error, task = task_id, "could not read crew run for verification");
+                self.crew_needs_person(task_id, "The checks could not be run.", true);
+                return;
+            }
         };
         // One verification at a time: a second caller, such as a restart racing a run's end,
         // finds the claim taken and does nothing.
-        if !self.store.claim_crew_verification(task_id).unwrap_or(false) {
-            return;
+        match self.store.claim_crew_verification(task_id) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::warn!(%error, task = task_id, "could not claim crew task verification");
+                self.crew_needs_person(task_id, "The checks could not be run.", true);
+                return;
+            }
         }
         match self.crew_verify_live(&task, &run).await {
             Ok(judged) => self.settle_crew_task(task_id, &judged),
@@ -144,5 +163,39 @@ impl Core {
                 self.crew_needs_person(task_id, "The checks could not be run.", true);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use crate::crew::tests::support::harness::{Turn, brief, key, world};
+
+    #[tokio::test]
+    async fn verify_crew_task_hands_to_person_on_crew_run_store_error() {
+        let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+        let (started, is_err) = w.start(brief(json!({})), key()).await;
+        assert!(!is_err, "{started}");
+        let task_id = started["task"].as_str().unwrap().to_owned();
+        w.core
+            .store
+            .begin_crew_verification(&task_id, "run-test", None)
+            .unwrap();
+
+        let db_path = w.core.config.data_dir.join("orbyn.sqlite3");
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute(
+                "UPDATE crew_runs SET attempts = 'corrupt' WHERE task_id = ?1",
+                rusqlite::params![task_id],
+            )
+            .unwrap();
+
+        w.core.verify_crew_task(&task_id).await;
+        let after = w.core.store.crew_task(&task_id).unwrap().unwrap();
+        assert_eq!(after.state, "needs_person");
     }
 }
