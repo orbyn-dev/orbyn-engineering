@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import type { TaskRun } from "../api/types";
 import * as fixtures from "../../mock/fixtures";
+import { startDataRefresh } from "../lib/dataRefresh";
 import { useUi } from "../product/state/ui";
 import { useTaskRunNotifications } from "./taskNotifications";
 
@@ -119,4 +120,49 @@ it("s-x-task-notify: offers View, which opens the task, and sends a system notic
   await poll(30_000);
   expect(sent).toEqual([{ title: "Orbyn", body: "Task “Daily review” failed." }]);
   vi.unstubAllGlobals();
+});
+
+it("pauses polling while document.hidden and resumes once on visibilitychange / AWAKE without duplicate timers", async () => {
+  let hidden = true;
+  const hiddenSpy = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+  const list = vi.spyOn(api, "tasks").mockResolvedValue([]);
+  const stopRefresh = startDataRefresh();
+  const view = render(<Probe />);
+  try {
+    await poll(60_000);
+    expect(list).not.toHaveBeenCalled();
+
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await Promise.resolve();
+    });
+    expect(list).toHaveBeenCalledTimes(1);
+
+    // Coalesced AWAKE from dataRefresh shortly after must not trigger a duplicate poll.
+    await poll(300);
+    expect(list).toHaveBeenCalledTimes(1);
+
+    // Normal 30s cadence resumes while visible.
+    await poll(30_000);
+    expect(list).toHaveBeenCalledTimes(2);
+
+    // Hiding cancels the pending timer and skips ticks again.
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await poll(60_000);
+    expect(list).toHaveBeenCalledTimes(2);
+
+    // Becoming visible + AWAKE fires a single catch-up poll.
+    hidden = false;
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(list).toHaveBeenCalledTimes(3);
+  } finally {
+    view.unmount();
+    stopRefresh();
+    hiddenSpy.mockRestore();
+  }
 });
