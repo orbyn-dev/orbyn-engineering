@@ -1,5 +1,5 @@
 import { CloudOff, RefreshCw } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useAsync } from "../../../../lib/useAsync";
 import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -66,11 +66,14 @@ export function ForgesTab() {
   const bumpRules = () => setRulesVersion((v) => v + 1);
   const { scopedProject, repoProject, repoPickerProjects } = useForgeProjects(pickedRepoProjectId);
   const trackers = useTrackers();
-  const forges = useAsync("forges", (signal) => listForges(signal));
+  const [scannedAt, setScannedAt] = useState<number | null>(null);
+  const forges = useAsync("forges", async (signal) => {
+    const result = await listForges(signal);
+    if (!signal.aborted) setScannedAt(Date.now());
+    return result;
+  });
   const offline = useConnection((state) => state.offline);
   const hosts = useHostSwitch(forges.reload);
-  const scannedAt = useRef<number | null>(null);
-  if (forges.status === "ready" && !offline) scannedAt.current = Date.now();
 
   return (
     <>
@@ -87,7 +90,7 @@ export function ForgesTab() {
       {offline ? (
         <p className="banner" role="status">
           <CloudOff size={14} aria-hidden />
-          You’re offline. Showing the last scan{scannedAt.current ? ` from ${new Date(scannedAt.current).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}. Rescan and sign-in are unavailable.
+          You’re offline. Showing the last scan{scannedAt ? ` from ${new Date(scannedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}` : ""}. Rescan and sign-in are unavailable.
         </p>
       ) : null}
       {forges.status === "loading" ? (
