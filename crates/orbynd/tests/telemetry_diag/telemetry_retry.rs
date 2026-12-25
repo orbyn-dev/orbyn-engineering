@@ -1,6 +1,8 @@
 //! `POST /api/diagnostics/telemetry/retry` through the real service: it sends what is waiting to the saved collector now, and
 //! with no collector saved it sends nothing and says the exporter is not running.
 
+use super::diagnostics_reads::start_collector;
+use super::telemetry_export::save;
 use crate::support;
 
 use std::sync::{Arc, Mutex};
@@ -8,97 +10,25 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 /// A collector that answers 200 to everything and keeps each request's path.
 async fn collector() -> (String, Arc<Mutex<Vec<String>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let log = seen.clone();
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let log = log.clone();
-            tokio::spawn(async move {
-                let mut raw = Vec::new();
-                let mut chunk = [0u8; 8192];
-                loop {
-                    let read = stream.read(&mut chunk).await.unwrap_or(0);
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some((head, rest)) = text.split_once("\r\n\r\n") {
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .and_then(|n| n.trim().parse::<usize>().ok())
-                            })
-                            .unwrap_or(0);
-                        if rest.len() >= length {
-                            let path = head.split_whitespace().nth(1).unwrap_or("").to_owned();
-                            log.lock().unwrap().push(path);
-                            break;
-                        }
-                    }
-                    if read == 0 {
-                        break;
-                    }
-                }
-                let _ = stream
-                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
-                    .await;
-            });
-        }
-    });
-    (base, seen)
+    start_collector(|_, path, _| path.to_owned(), |_| 200).await
 }
 
 /// A collector that answers `status` to everything and keeps each request's path and JSON body.
 async fn recording_collector(status: u16) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let log = seen.clone();
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let log = log.clone();
-            tokio::spawn(async move {
-                let mut raw = Vec::new();
-                let mut chunk = [0u8; 8192];
-                loop {
-                    let read = stream.read(&mut chunk).await.unwrap_or(0);
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some((head, rest)) = text.split_once("\r\n\r\n") {
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .and_then(|n| n.trim().parse::<usize>().ok())
-                            })
-                            .unwrap_or(0);
-                        if rest.len() >= length {
-                            let path = head.split_whitespace().nth(1).unwrap_or("").to_owned();
-                            let body = serde_json::from_str(rest).unwrap_or(Value::Null);
-                            log.lock().unwrap().push((path, body));
-                            break;
-                        }
-                    }
-                    if read == 0 {
-                        break;
-                    }
-                }
-                let reply = format!(
-                    "HTTP/1.1 {status} X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-                );
-                let _ = stream.write_all(reply.as_bytes()).await;
-            });
-        }
-    });
-    (base, seen)
+    start_collector(
+        |_, path, body| {
+            (
+                path.to_owned(),
+                serde_json::from_str(body).unwrap_or(Value::Null),
+            )
+        },
+        move |_| status,
+    )
+    .await
 }
 
 /// Ask for a retry until it records an attempt, or ten seconds pass (the first resource sample is taken as the service starts).
@@ -129,18 +59,6 @@ fn slow() -> Options {
         )],
         ..Options::default()
     }
-}
-
-async fn save(service: &Service, value: Value) {
-    let response = service
-        .client
-        .put(format!("{}/api/preferences", service.url))
-        .bearer_auth(&service.token)
-        .json(&json!({ "values": { "observability": value } }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(response.status(), 200);
 }
 
 #[tokio::test]
