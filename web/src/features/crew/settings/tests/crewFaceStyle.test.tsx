@@ -16,7 +16,7 @@ import { useThreadBots } from "../../../workspace/sidebar/threadBots";
 import { useBotSessionFocus } from "../../bot-faces";
 import { CrewSetupRoleTable } from "../../home/CrewSetupRoleTable";
 import { CrewTeamTab } from "../../home/CrewTeamTab";
-import { fromWireProjectProfile, toWireProjectProfile } from "../../home/crewProfileCodec";
+import { fromWireGlobalSettings, fromWireProjectProfile, toWireGlobalSettings, toWireProjectProfile } from "../../home/crewProfileCodec";
 import { sanitizeGlobal } from "../../home/crewProfileSanitize";
 import {
   CREW_PROFILES_STORAGE_KEY,
@@ -328,5 +328,20 @@ describe("Crew bot face style persistence & pickers", () => {
     );
     expect(sanitized.defaultFaceStyle).toBe("cap_baby");
     expect(sanitized.roles[0]?.faceStyle).toBe("cap_baby");
+  });
+
+  it("preserves user-selected baby_boss across wire hydration and localStorage rehydration", () => {
+    useCrewProfiles.getState().setGlobal({ defaultFaceStyle: "baby_boss" });
+    const chosen = useCrewProfiles.getState().global;
+    expect(chosen.defaultFaceStyle).toBe("baby_boss");
+    expect(chosen.defaultFaceStyleExplicit).toBe(true);
+
+    const hydrated = fromWireGlobalSettings(toWireGlobalSettings(chosen), DEFAULT_CREW_GLOBAL);
+    expect(hydrated.defaultFaceStyle).toBe("baby_boss");
+    expect(hydrated.roles.every((r) => r.faceStyle === "baby_boss")).toBe(true);
+
+    const rehydrated = sanitizeGlobal(hydrated, DEFAULT_CREW_GLOBAL, () => DEFAULT_CREW_MODEL);
+    expect(rehydrated.defaultFaceStyle).toBe("baby_boss");
+    expect(rehydrated.roles.every((r) => r.faceStyle === "baby_boss")).toBe(true);
   });
 });

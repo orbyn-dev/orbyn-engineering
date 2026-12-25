@@ -233,8 +233,21 @@ export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false)
         setBusy(id);
         try {
           if (verifyOnApprove) {
+            let fresh: AutopilotHeldList;
+            try {
+              fresh = await fetchHeld(undefined, { force: true });
+            } catch (caught) {
+              const failure = toFailure(caught);
+              setError({
+                id,
+                message:
+                  failure.code === NETWORK_ERROR
+                    ? "Can’t reach the Orbyn service. Nothing was changed. The request is still held."
+                    : failure.message,
+              });
+              return;
+            }
             const seen = list?.items.find((item) => item.id === id);
-            const fresh = await fetchHeld(undefined, { force: true });
             const current = fresh.items.find((item) => item.id === id);
             if (!seen || !current || current.state !== "held" || current.expires_in_secs <= 0 ||
                 current.command !== seen.command || current.task_id !== seen.task_id ||
