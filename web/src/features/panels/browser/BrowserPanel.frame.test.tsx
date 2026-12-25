@@ -36,8 +36,8 @@ it("panel-browser: shows the page chips with a + inside the one Browser tab, the
   expect(within(chips).getByRole("button", { name: "New tab" })).toBeVisible();
   // The address bar, with back and forward off on a page that has no history and reload on.
   expect(screen.getByRole("combobox", { name: "Search or enter URL" })).toHaveValue("http://localhost:5173/");
-  expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Forward" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Page back" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Page forward" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Reload" })).toBeEnabled();
   // The device sizes and the page's own menu sit behind More page actions.
   expect(screen.getByRole("button", { name: "More page actions" })).toBeVisible();

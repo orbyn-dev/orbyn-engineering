@@ -263,7 +263,7 @@ export function SessionPanel({
   const showSessionStats = sessionStatsState === "recorded" || sessionStatsState === "measured_zero";
   const questionRows = questionOutline.rows.length;
   return (
-    <aside className="crew-session-panel" role="complementary" aria-label="Session panel">
+    <section className="crew-session-panel">
       <div className="crew-sp-bar">
         {!solo || planSteps.length === 0 ? (
           <button
@@ -577,6 +577,6 @@ export function SessionPanel({
         ) : null}
       </div>
       {planOpen ? <SessionPlanDialog key={thread.id} threadId={thread.id} bots={bots} onClose={() => setPlanOpen(false)} /> : null}
-    </aside>
+    </section>
   );
 }

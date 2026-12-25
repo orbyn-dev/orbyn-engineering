@@ -15,7 +15,7 @@ describe("Unified Browser settings in #/plugins/browser", () => {
   beforeEach(() => {
     mock = installMockFetch();
     useUi.setState(useUi.getInitialState(), true);
-    useUi.getState().setPrefs({ linkTarget: "system", autoFloatPreview: false });
+    useUi.getState().setPrefs({ linkTarget: "system" });
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -37,8 +37,6 @@ describe("Unified Browser settings in #/plugins/browser", () => {
     expect(useUi.getState().linkTarget).toBe("in-app");
     await user.click(screen.getByRole("switch", { name: "Open links from other apps here" }));
     await waitFor(() => expect(preferenceWrites().some((write) => "open_web_links_in_app" in write.edits)).toBe(true));
-    await user.click(screen.getByRole("switch", { name: "Float pages agents open" }));
-    expect(useUi.getState().autoFloatPreview).toBe(true);
     await user.click(screen.getByRole("switch", { name: "Let agents use the browser" }));
     await waitFor(() => expect(preferenceWrites().some((write) => "enable_agent_browser_access" in write.edits)).toBe(true));
     expect(screen.getByRole("heading", { name: "Browser profiles" })).toBeVisible();
@@ -56,7 +54,6 @@ describe("Unified Browser settings in #/plugins/browser", () => {
     render(<BrowserSettingsGroup />);
     expect(screen.getByRole("button", { name: "Search engine" })).toBeVisible();
     expect(screen.getByRole("radiogroup", { name: "Open links in" })).toBeVisible();
-    expect(screen.getByRole("switch", { name: "Float pages agents open" })).toBeVisible();
     expect(await screen.findByText("Couldn’t load browser preferences")).toBeVisible();
   });
 

@@ -152,8 +152,6 @@ export interface Prefs {
   recentUrls: string[];
   /** Where a link in a thread opens. */
   linkTarget: "system" | "in-app";
-  /** Floats the page when an agent opens one and the Browser panel isn't showing. */
-  autoFloatPreview: boolean;
   diffFilesCollapsed: boolean;
   diffIgnoreWhitespace: boolean;
   diffHideTests: boolean;

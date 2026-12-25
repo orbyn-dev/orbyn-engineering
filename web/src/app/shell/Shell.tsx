@@ -95,10 +95,6 @@ const CommandPalette = lazy(() =>
   // eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static workspace barrel from pulling CommandPalette into initial boot
   import("../../features/workspace/palette/CommandPalette").then((module) => ({ default: module.CommandPalette })),
 );
-const LazyPreviewFloat = lazy(() =>
-  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling the full panels barrel
-  import("../../features/panels/preview/PreviewFloat").then((module) => ({ default: module.PreviewFloat })),
-);
 const LazySessionPlanDialog = lazy(() =>
   // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling the full thread barrel
   import("../../features/thread/session-plan/SessionPlanDialog").then((module) => ({ default: module.SessionPlanDialog })),
@@ -237,9 +233,6 @@ export function Shell() {
   const setPalette = useUi((state) => state.setPalette);
   const activeThreadId = !nativeCode && route.name === "thread" ? route.id : null;
   const threadId = !integratedIde ? activeThreadId : null;
-  const showPreviewFloat = useUi((state) =>
-    Boolean(threadId && (state.autoFloatPreview || state.previewFloat?.threadId === threadId)),
-  );
   const showDevicesFloat = useUi((state) => Boolean(threadId && state.devices.float));
   const crewPreview = useConnection((state) => state.crewPreview);
   const crewNotifications = useUi((state) => state.crewNotifications);
@@ -445,11 +438,6 @@ export function Shell() {
           <Suspense fallback={null}><LazyTranscriptImportHost /></Suspense>
           {overviewProject !== null ? (
             <Suspense fallback={null}><LazyProjectOverviewHost PlanDialog={SessionPlanDialog} /></Suspense>
-          ) : null}
-          {showPreviewFloat ? (
-            <Suspense fallback={null}>
-              <LazyPreviewFloat threadId={threadId} />
-            </Suspense>
           ) : null}
           {showDevicesFloat ? (
             <Suspense fallback={null}><LazyDevicesFloat threadId={threadId} /></Suspense>
