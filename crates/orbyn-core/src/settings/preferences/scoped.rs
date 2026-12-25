@@ -508,31 +508,14 @@ impl Core {
         } else {
             ids.iter().map(|id| Some(id.as_str())).collect()
         };
-        // Provider configuration validation is outside SQLite and precedes all writes.
         for (key, edit) in &change.edits {
-            let definition = writable(key)?;
-            if !ids.is_empty() && !definition.project {
-                return Err(CoreError::Invalid(format!("{key} is not set per project.")));
-            }
-            if let PreferenceEdit::Set { value } = edit {
-                if value.to_string().len() > MAX_VALUE_BYTES {
-                    return Err(CoreError::Invalid("Setting value is too large.".into()));
-                }
-                if key == "worktree_cleanup" {
-                    super::worktree_cleanup::validate_patch(value)?;
-                } else {
-                    check(definition, value)?;
-                }
-                refuse_agent_device_access(key, value)?;
-                if key == crate::agents::text_models::SETTING {
-                    for &scope in &targets {
-                        let merged = set_value(&before, &files, key, scope, value)?;
-                        crate::agents::text_models::check_offered(&self.engines, &merged)?;
-                    }
-                }
-                if key == crate::agents::engines::instances::PREFERENCE {
-                    self.engines
-                        .check_instances(&crate::agents::engines::instances::parse(value)?)?;
+            self.validate_scoped_edit(key, edit, !ids.is_empty())?;
+            if let PreferenceEdit::Set { value } = edit
+                && key == crate::agents::text_models::SETTING
+            {
+                for &scope in &targets {
+                    let merged = set_value(&before, &files, key, scope, value)?;
+                    crate::agents::text_models::check_offered(&self.engines, &merged)?;
                 }
             }
         }
@@ -645,6 +628,9 @@ impl Core {
             Ok(((), writes))
         })?;
         drop(gate);
+        if let Some(PreferenceEdit::Set { value }) = change.edits.get(CREW_MIN_FREE_GB) {
+            self.audit_disk_floor(value)?;
+        }
         if ids.is_empty() && change.edits.contains_key("default_theme") {
             self.notify_environment_theme();
         }
