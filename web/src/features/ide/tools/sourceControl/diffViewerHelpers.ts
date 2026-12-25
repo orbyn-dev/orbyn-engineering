@@ -50,9 +50,24 @@ export function extractHeaderMeta(patch: string): PatchHeaderMeta {
   return meta;
 }
 
+const utf8 = new TextEncoder();
+
+/** Count UTF-8 bytes with bounded scratch storage. */
+function patchBytes(patch: string): number {
+  const buffer = new Uint8Array(Math.min(patch.length * 3, LARGE_DIFF_PREVIEW_BYTES));
+  let bytes = 0;
+  let offset = 0;
+  while (offset < patch.length) {
+    const { read, written } = utf8.encodeInto(patch.slice(offset), buffer);
+    bytes += written;
+    offset += read;
+  }
+  return bytes;
+}
+
 /** Count lines up to a cap without splitting a multi-megabyte string into an array. */
 export function measurePatch(patch: string): { bytes: number; lines: number; exceedsLines: boolean } {
-  const bytes = patch.length;
+  const bytes = patchBytes(patch);
   let lines = bytes > 0 ? 1 : 0;
   let pos = -1;
   while ((pos = patch.indexOf("\n", pos + 1)) !== -1) {
@@ -65,7 +80,9 @@ export function measurePatch(patch: string): { bytes: number; lines: number; exc
 }
 
 export function previewSlice(patch: string): string {
-  const capped = patch.length > LARGE_DIFF_PREVIEW_BYTES ? patch.slice(0, LARGE_DIFF_PREVIEW_BYTES) : patch;
+  // encodeInto stops at the last complete code point that fits the byte budget.
+  const { read } = utf8.encodeInto(patch, new Uint8Array(LARGE_DIFF_PREVIEW_BYTES));
+  const capped = patch.slice(0, read);
   let count = 0;
   let idx = -1;
   while (count < LARGE_DIFF_PREVIEW_LINES) {
