@@ -31,6 +31,7 @@ function InstalledPluginRow({ plugin }: { plugin: PluginDescriptor }) {
       <div className="plugins-grant-actions">
         <ToggleSwitch
           className="plugin-card-toggle"
+          hideLabel
           label={`Enable ${plugin.name}`}
           checked={plugin.enabled}
           disabled={saving}

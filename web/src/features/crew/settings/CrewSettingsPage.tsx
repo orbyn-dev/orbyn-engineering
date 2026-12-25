@@ -552,6 +552,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
                   <span className="crew-switch-label">{global.autoSetupProjects ? "On" : "Off"}</span>
                   <ToggleSwitch
                     className="crew-table-toggle"
+                    hideLabel
                     label="Auto-setup new projects"
                     checked={global.autoSetupProjects}
                     onChange={(checked) => setGlobal({ autoSetupProjects: checked })}

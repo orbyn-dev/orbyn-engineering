@@ -121,7 +121,7 @@ export function DeviceNotifications() {
       </div>
       <div className="crew-switch-wrap">
         <span className="crew-switch-label">{enabled ? "On" : "Off"}</span>
-        <ToggleSwitch className="crew-table-toggle" label="Device notifications" checked={enabled}
+        <ToggleSwitch className="crew-table-toggle" hideLabel label="Device notifications" checked={enabled}
           onChange={(crewNotifications) => setPrefs({ crewNotifications })} />
       </div>
       <p className="dn-status" role="status">
@@ -144,7 +144,7 @@ export function DeviceNotifications() {
                   onBlur={commitDigestTime}
                   onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }} />
               ) : null}
-              <ToggleSwitch className="crew-table-toggle" label={label} checked={selected[key]} disabled={!enabled}
+              <ToggleSwitch className="crew-table-toggle" hideLabel label={label} checked={selected[key]} disabled={!enabled}
                 onChange={(checked) => setPrefs({ crewNotificationTriggers: { ...selected, [key]: checked } })} />
             </div>
           </li>
