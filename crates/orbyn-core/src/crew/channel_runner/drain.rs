@@ -61,7 +61,17 @@ impl Core {
         if candidates.is_empty() {
             return;
         }
-        let statuses = self.engines.statuses(false).await.unwrap_or_default();
+        let statuses = match self.engines.statuses(false).await {
+            Ok(statuses) => statuses,
+            Err(err) => {
+                tracing::warn!(
+                    project_id,
+                    %err,
+                    "skipping channel drain pass because engine statuses could not be read"
+                );
+                return;
+            }
+        };
         let crew_store = ProjectCrewStore::new(self.store.clone());
         let Ok(stored) = crew_store.profile(project_id) else {
             return;
@@ -72,10 +82,17 @@ impl Core {
         else {
             return;
         };
-        let global_roster = crew_store
-            .global_settings()
-            .map(|settings| settings.default_roster)
-            .unwrap_or_default();
+        let global_roster = match crew_store.global_settings() {
+            Ok(settings) => settings.default_roster,
+            Err(err) => {
+                tracing::warn!(
+                    project_id,
+                    %err,
+                    "skipping channel drain pass because global crew settings could not be read"
+                );
+                return;
+            }
+        };
 
         // Region A / NoSilentModelSwap gate: never execute queued bots on a non-Ready (Stale,
         // Unconfigured, Probing, or Proposed) profile. Fail queued items cleanly with explicit
