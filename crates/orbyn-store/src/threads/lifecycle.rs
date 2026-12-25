@@ -650,9 +650,8 @@ impl Store {
 
     pub fn settings(&self) -> Result<ServerSettings> {
         let stored = self.setting(SETTINGS_KEY)?;
-        Ok(stored
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_else(default_settings))
+        let parsed = stored.as_deref().map(serde_json::from_str).transpose()?;
+        Ok(parsed.unwrap_or_else(default_settings))
     }
 
     pub fn save_settings(&self, settings: &ServerSettings, actor: &str) -> Result<()> {

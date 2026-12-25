@@ -375,7 +375,7 @@ impl Store {
                         ended_at: row.get(8)?,
                         error: row.get(9)?,
                         result: row.get(10)?,
-                        logs: serde_json::from_str(&logs).unwrap_or_default(),
+                        logs: crate::db::parse_json(11, &logs)?,
                         logs_total: row
                             .get::<_, Option<i64>>(12)?
                             .and_then(|n| u64::try_from(n).ok()),

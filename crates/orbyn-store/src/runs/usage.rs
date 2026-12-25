@@ -188,7 +188,7 @@ impl Store {
             )
             .optional()?
             .ok_or_else(|| CoreError::NotFound("thread".into()))?;
-        Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
+        Ok(text.map(|text| serde_json::from_str(&text)).transpose()?)
     }
 
     /// Run count and latest run start per thread since a UTC day, for the session breakdown.

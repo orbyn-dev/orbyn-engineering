@@ -41,7 +41,14 @@ impl Store {
                     row.get::<_, String>(0)
                 })
                 .optional()?
-                .and_then(|raw| serde_json::from_str(&raw).ok());
+                .map(|raw| {
+                    serde_json::from_str(&raw).map_err(|err| {
+                        CoreError::StoredDataDamaged(format!(
+                            "corrupted crew chief comms mode JSON for '{thread_id}': {err}"
+                        ))
+                    })
+                })
+                .transpose()?;
             insert_audit(
                 tx,
                 &AuditRecord {

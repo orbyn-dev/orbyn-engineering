@@ -37,7 +37,7 @@ fn field_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, Field)> {
     Ok((
         row.get(0)?,
         Field {
-            value: serde_json::from_str(&value).unwrap_or(Value::Null),
+            value: crate::db::parse_json(1, &value)?,
             stamp: Stamp {
                 wall_ms: row.get::<_, i64>(2)?,
                 counter: u32::try_from(row.get::<_, i64>(3)?).unwrap_or(0),
@@ -573,7 +573,7 @@ impl Store {
             .prepare("SELECT field, kept, lost, at_ms FROM account_conflicts WHERE zone = ?1 ORDER BY id")?
             .query_map([zone], |row| {
                 let value = |index: usize| -> rusqlite::Result<Value> {
-                    Ok(serde_json::from_str(&row.get::<_, String>(index)?).unwrap_or(Value::Null))
+                    crate::db::parse_json(index, &row.get::<_, String>(index)?)
                 };
                 Ok(SyncConflict { field: row.get(0)?, kept: value(1)?, lost: value(2)?, at_ms: row.get(3)? })
             })?
@@ -606,7 +606,7 @@ fn pending_edits(
                 _ => None,
             };
             let value: String = row.get(1)?;
-            Ok((row.get::<_, String>(0)?, (serde_json::from_str(&value).unwrap_or(Value::Null), base)))
+            Ok((row.get::<_, String>(0)?, (crate::db::parse_json(1, &value)?, base)))
         })?
         .collect::<std::result::Result<_, _>>()?;
     Ok(rows)
