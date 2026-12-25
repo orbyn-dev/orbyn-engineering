@@ -242,15 +242,17 @@ impl<T: FollowState> Follow<T> {
                 }
             }
             let core = &self.core;
-            let due = self
+            let due: Vec<_> = self
                 .pairs
                 .iter()
                 .enumerate()
-                .filter(|(i, p)| cued.contains(&p.0) || touched.contains(i));
+                .filter(|(i, p)| cued.contains(&p.0) || touched.contains(i))
+                .map(|(i, p)| (i, p.clone()))
+                .collect();
             let reads: Vec<_> = stream::iter(due)
                 .map(|(i, pair)| async move {
                     let now = T::read(core, &pair.0, &pair.1).await.ok()?;
-                    Some((i, pair.clone(), now))
+                    Some((i, pair, now))
                 })
                 .buffer_unordered(4)
                 .filter_map(std::future::ready)
@@ -294,5 +296,23 @@ impl<T: FollowState> Follow<T> {
             }
             Err(RecvError::Closed) => Err(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod send_bounds {
+    use orbyn_contracts::{VcsBranch, VcsStatusUpdate};
+
+    use super::{Follow, FollowState};
+
+    fn check_send<T: FollowState>(f: &mut Follow<T>) {
+        fn assert_send<F: std::future::Future + Send>(_: &F) {}
+        assert_send(&f.next());
+    }
+
+    #[test]
+    fn follow_next_is_send() {
+        let _: fn(&mut Follow<VcsBranch>) = check_send::<VcsBranch>;
+        let _: fn(&mut Follow<VcsStatusUpdate>) = check_send::<VcsStatusUpdate>;
     }
 }
