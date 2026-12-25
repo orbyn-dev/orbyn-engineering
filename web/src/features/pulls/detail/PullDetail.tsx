@@ -55,13 +55,15 @@ interface PullDetailProps {
   layout?: "page" | "panel";
   /** The tab to open on, when the way in named one: the list's Crew run marker asks for the Run page. */
   initialTab?: Tab;
+  /** Optional workspace notice rendered right below the page header. */
+  topNotice?: ReactNode;
   /** In the panel: back to the thread's linked pull requests. */
   onClose?(): void;
   /** Moves to another pull request in the same stack. */
   onOpen?(number: number): void;
 }
 
-function PullDetailView({ projectId, number, layout = "panel", initialTab, onClose, onOpen }: PullDetailProps) {
+function PullDetailView({ projectId, number, layout = "panel", initialTab, topNotice, onClose, onOpen }: PullDetailProps) {
   const changed = pullChanged(projectId, number);
   const repoId = usePullRepo(), api = pullsIn(repoId);
   // Quiet refreshes normally preserve the previous result, even on error. Keep the page
@@ -194,8 +196,8 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
       }
     />
   );
-  if (detail.status === "loading") return pullDetailLoading({ page, number, pageHead });
-  if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, signedOut, forgeLabel, failure: detail.error, onRetry: () => {
+  if (detail.status === "loading") return pullDetailLoading({ page, number, pageHead, topNotice });
+  if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, topNotice, signedOut, forgeLabel, failure: detail.error, onRetry: () => {
     void detail.reloadNow();
     void extras.reloadNow();
   } });
@@ -263,6 +265,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     return (
       <article className="pull-page" aria-label={pull.title}>
         {pageHead(<h1 tabIndex={-1} data-page-title>{pull.title}</h1>)}
+        {topNotice}
         {banner && <PullsBanner icon={null} actions={actionHeight && actionSpace}>{notice}</PullsBanner>}
         <PullPageTabs tab="summary" tabsId={tabsId} pageOrder={pageOrder} counts={counts} additions={additions} deletions={deletions} />
         <div className="pull-page-body" data-tab="summary" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-summary`}>
@@ -441,6 +444,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           </>
         }
       />
+      {topNotice}
       <PullHost.Provider value={current}>
         {offline ? (
           <OfflineLine

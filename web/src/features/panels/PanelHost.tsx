@@ -496,9 +496,21 @@ export function PanelHost({
         plusOpen={plusMenu !== null}
         onTogglePlus={(rect) => setPlusMenu(plusMenu ? null : { x: rect.right - 200, y: rect.bottom + 4 })}
         endControls={
-          <IconButton label="Close side panel" onClick={onReturn}>
-            <X size={14} aria-hidden />
-          </IconButton>
+          <>
+            {mode !== "sheet" ? (
+              <IconButton
+                label="Maximise panel"
+                title={maximized ? "Restore panel" : "Maximise panel"}
+                pressed={maximized}
+                onClick={onToggleMaximize}
+              >
+                {maximized ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
+              </IconButton>
+            ) : null}
+            <IconButton label="Close side panel" onClick={onReturn}>
+              <X size={14} aria-hidden />
+            </IconButton>
+          </>
         }
       />
       {tab !== null && isFileTab(tab) ? (
