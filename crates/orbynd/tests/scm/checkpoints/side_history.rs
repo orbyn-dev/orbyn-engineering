@@ -143,15 +143,20 @@ async fn check_side_snapshot(cancel_first_turn: bool) {
         .await;
     assert_eq!(code, 200, "{switched}");
     run(&service, id, "independent question").await;
-    let log = std::fs::read_to_string(dir.path().join("launches")).unwrap();
-    let prompt = log
-        .lines()
-        .rfind(|line| line.contains("claude-prompt"))
-        .unwrap();
-    assert!(prompt.contains("snapshot marker"));
-    assert!(prompt.contains("independent question"));
-    assert!(!prompt.contains("oldest marker"));
-    assert!(!prompt.contains("later parent message"));
+    // Claude receives the handoff as system context, separate from the user's message.
+    let launches = service.launches();
+    let last_input = |mode: &str| {
+        launches
+            .iter()
+            .rfind(|entry| entry["mode"] == mode)
+            .and_then(|entry| entry["args"][0].as_str())
+            .expect("Claude launch input")
+    };
+    assert_eq!(last_input("claude-prompt"), "independent question");
+    let context = last_input("claude-context");
+    assert!(context.contains("snapshot marker"));
+    assert!(!context.contains("oldest marker"));
+    assert!(!context.contains("later parent message"));
     assert_eq!(
         service.json(&format!("/api/threads/{thread}")).await["engine"],
         "codex"
