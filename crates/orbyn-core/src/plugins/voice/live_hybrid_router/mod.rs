@@ -9,19 +9,19 @@ mod tests;
 mod tts_drain;
 
 use self::chunker::SentenceChunker;
-pub(super) use self::tts_drain::TtsSpeakOptions;
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
-use orbyn_contracts::{AgUiEvent, RunState};
-use orbyn_voice::live::LiveTalkerEvent;
-use orbyn_voice::tts::TtsEngine;
+use orbyn_contracts::{AgUiEvent, LiveTalkerProvider, RunState, VoiceConfig};
+use orbyn_voice::live::{LiveTalkerConfig, LiveTalkerEvent};
+use orbyn_voice::tts::{TtsEngine, clamp_tts_rate, normalize_locale_hint};
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
+use super::catalog::{normalize_language_to_locale, resolve_provider_voice};
 use super::live::LiveTalkerController;
 use super::turn_arbitration::PriorVoiceTurn;
 use crate::app::Core;
@@ -29,6 +29,43 @@ use crate::app::Core;
 const EVENT_BATCH_LIMIT: u32 = 500;
 const TTS_QUEUE_CAPACITY: usize = 64;
 const ROUTED_RUN_HISTORY_CAP: usize = 32;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct TtsSpeakOptions {
+    locale: Option<String>,
+    rate: Option<f32>,
+    voice_name: Option<String>,
+}
+
+impl TtsSpeakOptions {
+    fn build(locale: &str, rate: Option<f32>, voice: Option<&str>) -> Self {
+        let loc = normalize_language_to_locale(locale);
+        let voice_name =
+            voice.and_then(|v| resolve_provider_voice(v, LiveTalkerProvider::LocalHybrid));
+        Self {
+            locale: normalize_locale_hint(Some(&loc)).map(str::to_owned),
+            rate: rate.map(clamp_tts_rate),
+            voice_name,
+        }
+    }
+
+    pub(super) fn from_live_config(cfg: &LiveTalkerConfig) -> Self {
+        Self::build(&cfg.locale, cfg.tts_rate, cfg.voice_name.as_deref())
+    }
+
+    fn or_config(&self, cfg: &VoiceConfig) -> Self {
+        let fb = Self::build(
+            cfg.effective_locale(),
+            cfg.tts_rate,
+            cfg.voice_name.as_deref(),
+        );
+        Self {
+            locale: self.locale.clone().or(fb.locale),
+            rate: self.rate.or(fb.rate),
+            voice_name: self.voice_name.clone().or(fb.voice_name),
+        }
+    }
+}
 
 #[derive(Default)]
 struct CancelState {

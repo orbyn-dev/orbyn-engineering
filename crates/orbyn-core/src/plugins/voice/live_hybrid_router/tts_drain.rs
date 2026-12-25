@@ -1,17 +1,15 @@
-//! TTS speaking options, async sentence drain loop, turn arbitration resolution, and queued wait.
+//! Async TTS sentence drain loop, turn arbitration resolution, and queued-run waiting.
 
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{AgUiEvent, LiveTalkerProvider, RunState, VoiceConfig};
-use orbyn_voice::live::{LiveTalkerConfig, LiveTalkerEvent, VoiceTurnNoticeKind};
-use orbyn_voice::tts::{clamp_tts_rate, normalize_locale_hint};
+use orbyn_contracts::{AgUiEvent, RunState};
+use orbyn_voice::live::{LiveTalkerEvent, VoiceTurnNoticeKind};
 use orbyn_voice::{FinalTranscript, VoiceEngineKind as PipelineEngineKind};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::super::catalog::{normalize_language_to_locale, resolve_provider_voice};
 use super::super::turn_arbitration::{PriorVoiceTurn, VoiceTurnOutcome};
-use super::{LocalHybridRouter, RoutingThreadGuard};
+use super::{LocalHybridRouter, RoutingThreadGuard, TtsSpeakOptions};
 use crate::app::Core;
 use crate::error::CoreError;
 
@@ -22,55 +20,19 @@ pub(super) struct ResolvedVoiceRun {
     pub(super) is_steered: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(in crate::plugins::voice) struct TtsSpeakOptions {
-    pub(super) locale: Option<String>,
-    rate: Option<f32>,
-    voice_name: Option<String>,
-}
-
-impl TtsSpeakOptions {
-    fn build(locale: &str, rate: Option<f32>, voice: Option<&str>) -> Self {
-        let loc = normalize_language_to_locale(locale);
-        let voice_name =
-            voice.and_then(|v| resolve_provider_voice(v, LiveTalkerProvider::LocalHybrid));
-        Self {
-            locale: normalize_locale_hint(Some(&loc)).map(str::to_owned),
-            rate: rate.map(clamp_tts_rate),
-            voice_name,
-        }
-    }
-
-    pub(in crate::plugins::voice) fn from_live_config(cfg: &LiveTalkerConfig) -> Self {
-        Self::build(&cfg.locale, cfg.tts_rate, cfg.voice_name.as_deref())
-    }
-
-    pub(super) fn or_config(&self, cfg: &VoiceConfig) -> Self {
-        let fb = Self::build(
-            cfg.effective_locale(),
-            cfg.tts_rate,
-            cfg.voice_name.as_deref(),
-        );
-        Self {
-            locale: self.locale.clone().or(fb.locale),
-            rate: self.rate.or(fb.rate),
-            voice_name: self.voice_name.clone().or(fb.voice_name),
-        }
-    }
-}
-
 impl LocalHybridRouter {
     pub(super) fn emit_notice(
         &self,
         gen_id: u64,
         tok: &CancellationToken,
         kind: VoiceTurnNoticeKind,
-        message: String,
+        message: &str,
     ) {
         if !self.cancel.is_stale(gen_id, tok) {
-            let _ = self
-                .events_tx
-                .send(LiveTalkerEvent::TurnNotice { kind, message });
+            let _ = self.events_tx.send(LiveTalkerEvent::TurnNotice {
+                kind,
+                message: message.to_owned(),
+            });
         }
     }
 
@@ -91,12 +53,8 @@ impl LocalHybridRouter {
         tok: &CancellationToken,
     ) -> Option<ResolvedVoiceRun> {
         let prior = self.cancel.last_voice_turn();
-        self.emit_notice(
-            gen_id,
-            tok,
-            VoiceTurnNoticeKind::Thinking,
-            "Thinking…".into(),
-        );
+        let notice = |kind, msg| self.emit_notice(gen_id, tok, kind, msg);
+        notice(VoiceTurnNoticeKind::Thinking, "Thinking…");
         let spoken_prompt = text.clone();
         let tx = FinalTranscript {
             session_id: session_id.to_owned(),
@@ -129,34 +87,22 @@ impl LocalHybridRouter {
                 run, merged_prompt, ..
             }) => {
                 set_prior(&run.id, merged_prompt);
-                self.emit_notice(
-                    gen_id,
-                    tok,
+                notice(
                     VoiceTurnNoticeKind::Merged,
-                    "Merged with your previous thought.".into(),
+                    "Merged with your previous thought.",
                 );
                 finish(run.id, false)
             }
             Ok(VoiceTurnOutcome::Steered { run_id, .. }) => {
                 self.cancel.clear_last_voice_turn_if(&run_id);
-                self.emit_notice(
-                    gen_id,
-                    tok,
-                    VoiceTurnNoticeKind::Steered,
-                    "Added to the active turn.".into(),
-                );
+                notice(VoiceTurnNoticeKind::Steered, "Added to the active turn.");
                 finish(run_id, true)
             }
             Ok(VoiceTurnOutcome::Queued {
                 queued_message_id, ..
             }) => {
                 self.cancel.clear_last_voice_turn();
-                self.emit_notice(
-                    gen_id,
-                    tok,
-                    VoiceTurnNoticeKind::Queued,
-                    "Queued for Chief of Staff.".into(),
-                );
+                notice(VoiceTurnNoticeKind::Queued, "Queued for Chief of Staff.");
                 let (next_run_id, start_seq, promoted_prompt) = self
                     .wait_for_queued_run(core, tid, &queued_message_id, *cursor, wake, gen_id, tok)
                     .await?;
@@ -180,26 +126,26 @@ impl LocalHybridRouter {
         }
     }
 
-    fn promoted_run_info(
+    fn find_promoted(
         core: &Core,
         tid: &str,
-        run_id: &str,
+        queued_id: &str,
         fallback_cursor: i64,
-    ) -> (i64, Option<String>) {
-        let Ok(events) = core.store.run_events_after(tid, run_id, 0, 4) else {
-            return (fallback_cursor, None);
-        };
-        let start_seq = events
-            .first()
-            .map_or(fallback_cursor, |ev| ev.seq.saturating_sub(1));
-        let prompt_msg_id = format!("{run_id}:prompt");
-        let prompt = events.into_iter().find_map(|ev| match ev.event {
-            AgUiEvent::TextMessageContent { message_id, delta } if message_id == prompt_msg_id => {
+    ) -> Option<(String, i64, Option<String>)> {
+        let run = core.store.run_for_queued_message(queued_id).ok()??;
+        let events = core.store.run_events_after(tid, &run.id, 0, 4).ok();
+        let seq = events
+            .as_ref()
+            .and_then(|e| e.first().map(|ev| ev.seq.saturating_sub(1)))
+            .unwrap_or(fallback_cursor);
+        let prompt_id = format!("{}:prompt", run.id);
+        let prompt = events.into_iter().flatten().find_map(|ev| match ev.event {
+            AgUiEvent::TextMessageContent { message_id, delta } if message_id == prompt_id => {
                 Some(delta)
             }
             _ => None,
         });
-        (start_seq, prompt)
+        Some((run.id, seq, prompt))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -214,30 +160,18 @@ impl LocalHybridRouter {
         tok: &CancellationToken,
     ) -> Option<(String, i64, Option<String>)> {
         while !self.cancel.is_stale(gen_id, tok) {
-            if let Ok(Some(run)) = core.store.run_for_queued_message(queued_message_id) {
-                let (seq, prompt) = Self::promoted_run_info(core, tid, &run.id, fallback_cursor);
-                return Some((run.id, seq, prompt));
+            if let Some(hit) = Self::find_promoted(core, tid, queued_message_id, fallback_cursor) {
+                return Some(hit);
             }
             match core.store.queued(queued_message_id) {
                 Ok(msg) if msg.held => {
-                    self.emit_notice(
-                        gen_id,
-                        tok,
-                        VoiceTurnNoticeKind::Queued,
-                        "Voice follow-up is held in queue — resume when ready.".into(),
-                    );
+                    const HELD_MSG: &str = "Voice follow-up is held in queue — resume when ready.";
+                    self.emit_notice(gen_id, tok, VoiceTurnNoticeKind::Queued, HELD_MSG);
                     return None;
                 }
                 Ok(_) => {}
                 Err(CoreError::NotFound(_)) => {
-                    // Re-check once after observing deletion: `admit_next` commits deletion and
-                    // `runs.queued_message_id` inside the same SQLite transaction.
-                    if let Ok(Some(run)) = core.store.run_for_queued_message(queued_message_id) {
-                        let (seq, prompt) =
-                            Self::promoted_run_info(core, tid, &run.id, fallback_cursor);
-                        return Some((run.id, seq, prompt));
-                    }
-                    return None;
+                    return Self::find_promoted(core, tid, queued_message_id, fallback_cursor);
                 }
                 Err(_) => return None,
             }
@@ -245,8 +179,6 @@ impl LocalHybridRouter {
                 biased;
                 () = tok.cancelled() => return None,
                 res = wake.changed() => if res.is_err() { return None; },
-                // `remove_queued` does not emit a thread event; periodic re-check ensures a
-                // deleted or held queued row never strands `routing_guard`.
                 () = tokio::time::sleep(QUEUED_RECHECK_INTERVAL) => {}
             }
         }
