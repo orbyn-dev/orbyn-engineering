@@ -270,16 +270,6 @@ impl ComputerGateway {
         self.backend.sync_safety_monitor(&cfg).await;
     }
 
-    pub async fn sync_safety_monitor(&self, config: &ComputerUseConfig) {
-        self.ensure_helper_listener();
-        let _guard = self.safety_sync_lock.lock().await;
-        let cfg = self
-            .store
-            .computer_use_config()
-            .unwrap_or_else(|_| config.clone());
-        self.backend.sync_safety_monitor(&cfg).await;
-    }
-
     pub fn status(&self) -> ComputerStatus {
         self.backend.status()
     }
@@ -327,19 +317,6 @@ impl ComputerGateway {
         since_seq: Option<u64>,
     ) -> Result<Option<CapturedFrame>> {
         self.backend.latest_stream_frame(since_seq).await
-    }
-
-    /// Pauses Computer Use by immediately halting any active capture stream and waiting for
-    /// in-flight actions to finish.
-    pub async fn pause(&self) {
-        self.backend.stop_stream().await;
-        self.wait_for_idle().await;
-    }
-
-    /// Aborts active Computer Use work by immediately halting capture and waiting for idle.
-    pub async fn abort(&self) {
-        self.backend.stop_stream().await;
-        self.wait_for_idle().await;
     }
 
     /// Counts an action before its final gate check so a disabling config write can wait for

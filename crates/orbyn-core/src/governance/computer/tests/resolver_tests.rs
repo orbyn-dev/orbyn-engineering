@@ -446,3 +446,96 @@ async fn cheapest_first_uses_ax_without_vision_and_falls_back_to_vision_on_miss(
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn resolve_window_target_propagates_list_apps_errors() {
+    use orbyn_computer::{
+        AxAction, ComputerError, DesktopDriver, KeyAction, NativeDisplay, ObserveOptions,
+        PasteOptions, PasteResult, PermissionDiagnostics, PointerAction, WindowObservation,
+    };
+
+    struct ListAppsFailingDriver(FakeDesktopDriver);
+
+    #[async_trait::async_trait]
+    impl DesktopDriver for ListAppsFailingDriver {
+        async fn permissions(&self) -> Result<PermissionDiagnostics, ComputerError> {
+            self.0.permissions().await
+        }
+        async fn list_apps(&self) -> Result<Vec<NativeApp>, ComputerError> {
+            Err(ComputerError::PlatformError("list_apps ipc failed".into()))
+        }
+        async fn list_windows(&self, app_id: &str) -> Result<Vec<NativeWindow>, ComputerError> {
+            self.0.list_windows(app_id).await
+        }
+        async fn resolve_window(&self, window_id: u64) -> Result<NativeWindow, ComputerError> {
+            self.0.resolve_window(window_id).await
+        }
+        async fn observe_window(
+            &self,
+            window_id: u64,
+            options: ObserveOptions,
+        ) -> Result<WindowObservation, ComputerError> {
+            self.0.observe_window(window_id, options).await
+        }
+        async fn ax_action(
+            &self,
+            window_id: u64,
+            snapshot_id: &str,
+            element_id: &str,
+            action: AxAction,
+        ) -> Result<(), ComputerError> {
+            self.0
+                .ax_action(window_id, snapshot_id, element_id, action)
+                .await
+        }
+        async fn pointer(
+            &self,
+            window_id: u64,
+            action: PointerAction,
+        ) -> Result<(), ComputerError> {
+            self.0.pointer(window_id, action).await
+        }
+        async fn key(&self, window_id: u64, action: KeyAction) -> Result<(), ComputerError> {
+            self.0.key(window_id, action).await
+        }
+        async fn paste(
+            &self,
+            window_id: u64,
+            text: &str,
+            options: PasteOptions,
+        ) -> Result<PasteResult, ComputerError> {
+            self.0.paste(window_id, text, options).await
+        }
+        async fn activate_window(&self, window_id: u64) -> Result<(), ComputerError> {
+            self.0.activate_window(window_id).await
+        }
+        async fn launch_app(&self, app_ref: &str) -> Result<NativeApp, ComputerError> {
+            self.0.launch_app(app_ref).await
+        }
+        async fn list_displays(&self) -> Result<Vec<NativeDisplay>, ComputerError> {
+            self.0.list_displays().await
+        }
+        async fn capture_display(
+            &self,
+            display_id: Option<u32>,
+        ) -> Result<WindowScreenshot, ComputerError> {
+            self.0.capture_display(display_id).await
+        }
+    }
+
+    let fake = FakeDesktopDriver::new();
+    fake.add_window(NativeWindow {
+        id: 77,
+        app_id: "com.apple.Safari".into(),
+        pid: 100,
+        title: "Test".into(),
+        bounds: Rect::new(0.0, 0.0, 800.0, 600.0),
+        is_focused: true,
+        is_minimized: false,
+    });
+    let driver = ListAppsFailingDriver(fake);
+    let err = super::super::native::resolve_window_target(&driver, 77)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("list_apps ipc failed"), "{err:?}");
+}
