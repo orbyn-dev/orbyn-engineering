@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useStore } from "zustand";
+import { useWorkbenchState } from "./workbench/useWorkbenchState";
 import { Command as CommandIcon, Files, GitBranch, Search, SquareTerminal } from "lucide-react";
 import { canSendPersonKey } from "../../api/personKey";
 import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
@@ -44,7 +44,6 @@ const isAgentLockReason = (reason: ExplorerWorktree["read_only_reason"]) => reas
 type Props = { session: CodeSession; row: ExplorerWorktree; git: boolean; refreshed: number; refreshCheckout(): void };
 
 export function Workbench({ session, row, git, refreshed, refreshCheckout }: Props) {
-  const state = useStore(session.store);
   const { request, openFile, openFromPicker } = useExplorerOpen(session);
   useEffect(() => {
     const storedWidth = readStoredSidebarWidth();
@@ -59,7 +58,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     };
   }, [session]);
 
-  const { docs, closedTabs, active, second, tool, diff, terminal, width, loading, error, version } = state;
+  const { docs, closedTabs, active, second, tool, diff, terminal, width, loading, error, version, recoveryLimited } = useWorkbenchState(session.store);
   const set = session.store.setState;
   const layout = useLayoutWidth();
   const narrow = layout === "phone" || layout === "small";
@@ -421,7 +420,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
           blockerThreadId={blockerThreadId}
           blockerThreadTitle={blockerThreadTitle}
           error={error}
-          recoveryLimited={state.recoveryLimited}
+          recoveryLimited={recoveryLimited}
           loading={loading}
           current={current}
           diffActive={Boolean(diff)}

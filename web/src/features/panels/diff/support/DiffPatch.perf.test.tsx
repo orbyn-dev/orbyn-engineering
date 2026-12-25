@@ -99,6 +99,27 @@ describe("DiffPatch performance & virtualization (#3443)", () => {
     expect(onRender.mock.calls.length).toBe(rendersAfterMount);
   });
 
+  it("bounds the first IDE patch commit and tracks the inner IDE scroller", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+    const mounts: number[] = [];
+    const { container } = render(
+      <div className="x2main">
+        <div className="ide-diff-scroll">
+          <Profiler id="ide" onRender={() => mounts.push(document.querySelectorAll(".ide-diff-scroll .l").length)}>
+            <Patch lines={makeLargeDiff(5000)} path="src/huge.ts" threadId="t1" origin="ide:repo:worktree"
+              needle="" current={null} full split={false} onShowAll={vi.fn()} />
+          </Profiler>
+        </div>
+      </div>,
+    );
+    const scroller = container.querySelector<HTMLElement>(".ide-diff-scroll")!;
+    expect(mounts[0]).toBeGreaterThan(0);
+    scroller.scrollTop = 3000 * ROW_HEIGHT_ESTIMATE;
+    fireEvent.scroll(scroller);
+    expect(scroller.querySelector('[data-row="3000"]')).not.toBeNull();
+    expect(Math.max(...mounts)).toBeLessThan(150);
+  });
+
   it("virtualizes large diffs in Unified mode with spacers and updates the window on scroll", async () => {
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
     const lines = makeLargeDiff(1500);
