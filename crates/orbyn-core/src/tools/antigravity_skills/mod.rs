@@ -198,14 +198,14 @@ pub fn discover_checked(
         )?;
     }
     scanner.scan_plugins(profile_dir)?;
-    let _ = scanner.scan_dir(
+    scanner.scan_dir(
         &profile_dir.join("antigravity-acp/builtin/skills"),
         ANTIGRAVITY_BUILTIN_SKILL_SCOPE,
         ScanMode::Directory,
         &Filter::default(),
         None,
         None,
-    );
+    )?;
     Ok(scanner.skills.into_values().collect())
 }
 

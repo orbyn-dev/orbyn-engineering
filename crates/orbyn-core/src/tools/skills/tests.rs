@@ -581,4 +581,13 @@ async fn library_assets_over_64kib_load_via_load_and_load_for_run_while_device_k
     let big_dev = format!("---\nname: big-device\ndescription: \"Big\"\n---\n{pad}");
     seed_local(&dir, "big-device", &big_dev);
     assert!(core.skills.load("big-device", None, &allowed).is_err());
+
+    let unconfigured_dir = TempDir::new();
+    let mut cfg = CoreConfig::new(
+        unconfigured_dir.path().join("data"),
+        "http://127.0.0.1:1".into(),
+    );
+    cfg.engines.lookup_latest = false;
+    let empty_status = Core::open(cfg).unwrap().skills.status().await.unwrap();
+    assert!(empty_status.source.is_none() && empty_status.skills.is_empty());
 }
