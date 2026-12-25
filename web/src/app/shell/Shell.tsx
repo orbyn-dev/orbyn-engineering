@@ -581,7 +581,7 @@ export function Shell({ preloaded = false }: { preloaded?: boolean } = {}) {
       {crewPreview ? (
         <NeedsRuntimeBoundary>
           <Suspense fallback={null}>
-            <LazyNeedsYouRuntime onChange={setSharedNeeds} />
+            <LazyNeedsYouRuntime onChange={setSharedNeeds} details={route.name === "crew" || !!overviewProject} />
           </Suspense>
         </NeedsRuntimeBoundary>
       ) : null}

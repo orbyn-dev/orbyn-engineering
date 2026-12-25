@@ -17,7 +17,7 @@ import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, 
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
-import { invalidateHeldCache, invalidateNeedsYouSnapshot, registerNeedsYouSubscriber, startVisibilityPoll } from "./poll/coordinator";
+import { fetchNeedsYouList, invalidateHeldCache, invalidateNeedsYouSnapshot, registerNeedsYouSubscriber, startVisibilityPoll } from "./poll/coordinator";
 
 /** How often the inbox reads its routes again while the window is shown. Held commands refresh on their own timer. */
 export const NEEDS_REFRESH_MS = 30_000;
@@ -85,9 +85,38 @@ function writeDismissed(key: string, ids: ReadonlySet<string>): void {
 }
 
 export type NeedsState =
-  | { status: "loading" }
+  | { status: "loading"; globalCount?: number }
   | { status: "error"; failure: ApiFailure; checkedAt?: number; retry(): void }
   | { status: "ready"; globalCount?: number; checkedAt?: number; checking?: boolean; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; answering: Record<string, { busy: boolean; error: string | null }>; answer(questionId: string, reply: string): Promise<boolean>; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
+
+/** Reuse the notification feed. No review, held-command or per-crew detail reads at shell boot. */
+export function useNeedsYouCount(): NeedsState {
+  const { data, error, reload, refreshQuietly } = useAsync("needs-count", (signal) => fetchNeedsYouList(signal), { equal: sameJson });
+  const threads = useWorkspace((state) => state.threads);
+  const approvals = useWorkspace((state) => state.approvals.data);
+  const waits = useTerminalWaits((state) => state.waits.length);
+  useEffect(() => {
+    const unregister = registerNeedsYouSubscriber();
+    const stopPoll = startVisibilityPoll(NEEDS_REFRESH_MS, refreshQuietly);
+    refreshListeners.add(refreshQuietly);
+    return () => {
+      stopPoll();
+      unregister();
+      refreshListeners.delete(refreshQuietly);
+    };
+  }, [refreshQuietly]);
+  useRefreshOn((what) => what === AWAKE || what === "crew" || what.startsWith("crew:") || what === "approvals", refreshQuietly);
+  const covered = useMemo(() => new Set(data?.items.flatMap((item) =>
+    item.kind === "task_needs_person" && item.thread_id ? [item.thread_id] : [],
+  )), [data]);
+  const decisions = useMemo(() => threadDecisions(threads, approvals ?? [], covered).length, [threads, approvals, covered]);
+  const globalCount = (data?.count ?? 0) + waits + decisions;
+  return useMemo<NeedsState>(() => {
+    if (error && !globalCount) return { status: "error", failure: error, retry: reload };
+    // Keep the detail state loading until its real rows are available on navigation.
+    return { status: "loading", globalCount };
+  }, [globalCount, error, reload]);
+}
 
 /**
  * The inbox from the routes that exist. Mount it only while Crew Preview is on (`NeedsYouInbox` does): it reads at once. One source failing does not hide the others: the ones that read are listed, and the ones
