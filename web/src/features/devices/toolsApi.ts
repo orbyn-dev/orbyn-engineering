@@ -76,9 +76,3 @@ export function useDeviceToolsApiVersion(): number {
   }, []);
   return seen;
 }
-
-// The short names beside the file's own name, so a caller reads `toolsApi` exactly as `api.ts`'s callers read `devicesApi`.
-export const toolsApi = deviceToolsApi;
-export const setToolsApi = setDeviceToolsApi;
-export const useToolsApiVersion = useDeviceToolsApiVersion;
-export type ToolsApi = DeviceToolsApi;

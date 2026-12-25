@@ -9,6 +9,7 @@
 import { ApiFailure } from "../../api/client";
 import type { ActionType, DeviceAction } from "./contract";
 import { liveDevicesApi, whenLiveIdle } from "./liveStream";
+import { fraction } from "./model";
 
 /** A point as fractions of the device screen (0 to 1), never a device pixel or a device-chosen selector. */
 export interface DevicePoint {
@@ -33,26 +34,25 @@ const BUSY_WAIT_MS = 250;
 const SCROLL_REACH = 0.3;
 const SCROLL_MS = 300;
 
-const unit = (value: number): number => (Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.5);
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 /** True when every character of `text` can be typed on a device. */
 export const canTypeText = (text: string): boolean => TYPING.test(text);
 
 const toActions = (input: DevicePointerInput): DeviceAction[] => {
-  if (input.type === "tap") return [{ type: "tap", x: unit(input.x), y: unit(input.y) }];
+  if (input.type === "tap") return [{ type: "tap", x: fraction(input.x), y: fraction(input.y) }];
   const swipe = (from: DevicePoint, to: DevicePoint, durationMs: number): DeviceAction => ({
     type: "swipe",
-    x1: unit(from.x),
-    y1: unit(from.y),
-    x2: unit(to.x),
-    y2: unit(to.y),
+    x1: fraction(from.x),
+    y1: fraction(from.y),
+    x2: fraction(to.x),
+    y2: fraction(to.y),
     duration_ms: Math.min(MAX_SWIPE_MS, Math.max(MIN_SWIPE_MS, Math.round(Number.isFinite(durationMs) ? durationMs : SCROLL_MS))),
   });
   if (input.type === "swipe") return [swipe(input.from, input.to, input.durationMs)];
   // Scrolling down moves the finger up.
-  const y = unit(input.y);
-  return [swipe({ x: input.x, y }, { x: input.x, y: unit(y - input.deltaY * SCROLL_REACH) }, SCROLL_MS)];
+  const y = fraction(input.y);
+  return [swipe({ x: input.x, y }, { x: input.x, y: fraction(y - input.deltaY * SCROLL_REACH) }, SCROLL_MS)];
 };
 
 async function send(id: string, actions: DeviceAction[], needs: ActionType): Promise<boolean | null> {

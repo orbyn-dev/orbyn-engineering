@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
-import { screenshotSrc } from "./model";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { fraction, screenshotSrc } from "./model";
 import { devicesLivePlannedApi, usePlannedApiVersion, type DevicePoint } from "./planned";
 import { useApiVersion } from "./api";
 
-export interface LiveShot { src: string; cursor?: DevicePoint }
+export { fraction };
 
-/** One fraction of the screen: clamped to 0..1, a non-number is the middle. */
-export const fraction = (value: number): number => Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0.5));
+export interface LiveShot { src: string; cursor?: DevicePoint }
 
 export interface LiveScreen {
   /** The latest frame that was a real PNG; nothing else is ever drawn. */
@@ -42,6 +41,9 @@ export function useLiveScreen(id: string, active: boolean, options: Options = {}
   const [listed, setListed] = useState<boolean | null>(null);
   const [attempt, setAttempt] = useState(0);
   const { paused, restartKey } = options;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const hasPaused = paused !== undefined;
 
   useEffect(() => {
     setLive(null);
@@ -59,7 +61,7 @@ export function useLiveScreen(id: string, active: boolean, options: Options = {}
         : null;
       if (src) setLive({ src, ...(cursor ? { cursor } : {}) });
     }, controller.signal, {
-      ...(paused ? { paused } : {}),
+      ...(hasPaused ? { paused: () => pausedRef.current?.() ?? false } : {}),
       onStopped: () => { if (alive) setStopped(true); },
     }).then(
       (started) => {
@@ -74,9 +76,7 @@ export function useLiveScreen(id: string, active: boolean, options: Options = {}
       alive = false;
       controller.abort();
     };
-    // `paused` is read through the caller's ref, so its identity never restarts the stream.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, active, seen, plannedSeen, restartKey, attempt]);
+  }, [id, active, seen, plannedSeen, restartKey, attempt, hasPaused]);
 
   const retry = useCallback(() => {
     setLive(null);

@@ -7,7 +7,7 @@ const ALL = ["screenshot", "rotate", "button", "power_off", "fold", "unfold", "h
 describe("text the service chose", () => {
   it("is cut, and never markup", () => {
     expect(plain("a".repeat(200), 10)).toBe(`${"a".repeat(10)}…`);
-    expect(plain(7 as unknown as string)).toBe("");
+    expect(plain(7)).toBe("");
     expect(plain("<img src=x onerror=alert(1)>")).toBe("<img src=x onerror=alert(1)>");
   });
 
