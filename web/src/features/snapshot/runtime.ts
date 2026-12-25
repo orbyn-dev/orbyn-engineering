@@ -10,8 +10,6 @@ import { useUi } from "../../product/state/ui";
 import { readSnapShotGate, type SnapShotClient } from "./shell";
 import {
   EXCLUDED_TEXT,
-  SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE,
-  SNAPSHOT_SETUP_AVAILABLE,
   withoutAccessibleText,
   FAILURE_COPY,
   SNAPSHOT_EVENTS,
@@ -60,7 +58,6 @@ interface SnapshotRuntimeState {
   closeSetup(): void;
   setupAction(action: SnapShotSetupAction): Promise<void>;
   testCapture(): Promise<void>;
-  clearTestDraft(): void;
   removeTestText(): void;
 }
 
@@ -130,13 +127,11 @@ const sanitizeFailureDetail = (detail?: string): string =>
 
 const failureToast = (reason: SnapShotFailureReason, detail?: string) => {
   const copy = FAILURE_COPY[reason] ?? FAILURE_COPY.capture_error;
-  const action = !SNAPSHOT_SETUP_AVAILABLE
-    ? undefined
-    : copy.action === "allow_screen_recording"
-      ? { label: "Allow Screen Recording", run: () => void useSnapshot.getState().setupAction("allow_screen_recording") }
-      : copy.action === "setup"
-        ? { label: "Set up Snap Shot…", run: () => useSnapshot.getState().openSetup("all") }
-        : undefined;
+  const action = copy.action === "allow_screen_recording"
+    ? { label: "Allow Screen Recording", run: () => void useSnapshot.getState().setupAction("allow_screen_recording") }
+    : copy.action === "setup"
+      ? { label: "Set up Snap Shot…", run: () => useSnapshot.getState().openSetup("all") }
+      : undefined;
   const cleaned = sanitizeFailureDetail(detail);
   const body = cleaned !== "" && (reason === "capture_error" || reason === "permission") ? cleaned : copy.body;
   toast(`${copy.title}. ${body}`, "failed", action);
@@ -330,7 +325,6 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   },
 
   openSetup(focus = "all") {
-    if (!SNAPSHOT_SETUP_AVAILABLE) return;
     set({ setupOpen: true, setupFocus: focus });
   },
 
@@ -344,8 +338,8 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
   },
 
   async setupAction(action) {
-    if (action === "allow_accessibility" && !SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE) return;
-    if (action === "allow_screen_recording" && !SNAPSHOT_SETUP_AVAILABLE) return;
+    // The shell's `allow_accessibility` only reads the grant back; no Accessibility prompt is offered yet.
+    if (action === "allow_accessibility") return;
     const { client } = get();
     if (!client) return;
     if (action === "test_capture") {
@@ -381,10 +375,6 @@ export const useSnapshot = create<SnapshotRuntimeState>((set, get) => ({
       acceptForeignCapture = false;
       failureToast("capture_error");
     }
-  },
-
-  clearTestDraft() {
-    set({ testDraft: null });
   },
 
   removeTestText() {
@@ -431,7 +421,15 @@ async function takeAndDeliver(id: string, target: SnapShotTarget | null, generat
     await useSnapshot.getState().discard(id);
     return;
   }
-  const file = fileOfTake(take);
+  let file: File;
+  try {
+    file = fileOfTake(take);
+  } catch {
+    if (!wasTest) useSnapshot.setState({ capture: null });
+    target?.phase(null);
+    failureToast("capture_error");
+    return;
+  }
   const preview = URL.createObjectURL(file);
   const draft: SnapShotDraft = {
     captureId: id,
