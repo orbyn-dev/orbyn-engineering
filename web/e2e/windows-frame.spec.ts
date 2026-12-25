@@ -40,9 +40,7 @@ for (const hash of ["#/issues", "#/pulls", "#/usage", "#/tasks", "#/skills", "#/
     }
     const content = hash === "#/issues" ? ".main .iss-toolbar" : ".main h1";
     expect((await boxOf(page, content)).y).toBeGreaterThanOrEqual(44);
-    const brand = await boxOf(page, ".titlebar-brand");
-    expect(brand.x + brand.width / 2).toBeCloseTo(640, 0);
-    await expect(page.locator(".titlebar-brand")).toHaveText("Orbyn Engineering");
+    await expect(page.locator(".titlebar-brand")).toHaveCount(0);
     // The bar takes the sidebar's color over the sidebar and the page's color over the page.
     const color = (selector: string) => page.locator(selector).evaluate((node) => getComputedStyle(node).backgroundColor);
     const image = await page.locator(".titlebar").evaluate((node) => getComputedStyle(node).backgroundImage);
@@ -90,7 +88,7 @@ for (const [name, width] of [["small window", 800], ["medium window", 1000]] as 
     const header = await boxOf(page, ".thread-main > .topbar");
     expect(header.y).toBe(0);
     expect(header.height).toBe(56);
-    await expect(page.locator(".titlebar-brand")).toBeHidden();
+    await expect(page.locator(".titlebar-brand")).toHaveCount(0);
     const end = await boxOf(page, ".titlebar-end");
     const actions = await boxOf(page, ".thread-main > .topbar .layout-toggles");
     expect(actions.x + actions.width).toBeLessThanOrEqual(end.x);

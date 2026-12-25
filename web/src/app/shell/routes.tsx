@@ -326,7 +326,7 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
       // one action). No not-found frame exists in the designs, so nothing new is drawn here.
       return (
         <div className="page page-centered">
-          <Empty title="Page not found">
+          <Empty heading="h1" title="Page not found">
             <LinkButton href={routeHref({ name: "home" })}>Back to workspace</LinkButton>
           </Empty>
         </div>

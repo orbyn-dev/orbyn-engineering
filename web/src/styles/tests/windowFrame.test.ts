@@ -19,12 +19,11 @@ describe("the thread header on the Windows frame (issue 3263)", () => {
     }
   });
 
-  it("gives the bar its own row only on wide windows, and hides the centred name where the bar shares the page header's row", () => {
+  it("gives the bar its own row only on wide windows, and omits the decorative titlebar brand", () => {
     const ownRow = rules.filter(({ selector, body }) => selector.startsWith(WINDOWS) && /padding-top:\s*var\(--titlebar-h\)/.test(body));
     expect(ownRow.length).toBeGreaterThan(0);
     for (const rule of ownRow) expect(rule.selector).toContain(':is([data-layout="wide"], [data-layout="xwide"])');
-    const brand = rules.find(({ selector }) => selector.startsWith(WINDOWS) && selector.endsWith(".titlebar-brand") && selector.includes(":not("));
-    expect(brand?.body).toMatch(/display:\s*none/);
+    expect(rules.some(({ selector }) => selector.includes(".titlebar-brand"))).toBe(false);
   });
 
   it("draws a project with no threads larger on Windows", () => {
@@ -39,5 +38,13 @@ describe("the thread header on the Windows frame (issue 3263)", () => {
     expect(bar("[data-nav]")).toMatch(/background:\s*var\(--color-background\)/);
     expect(bar('[data-nav="shown"]')).toMatch(/var\(--color-sidebar\) 0 var\(--sidebar-w\)/);
     expect(bar('[data-nav="shown"]')).toMatch(/var\(--color-background\) calc\(var\(--sidebar-w\) \+ 1px\)/);
+  });
+
+  it("keeps narrow <=599px Windows titlebar and boot-titlebar controls right-aligned", () => {
+    const narrow = rules.filter(({ selector }) => selector.includes(".titlebar[data-frame=\"windows\"]"));
+    expect(narrow.some(({ selector, body }) => selector.endsWith("> .titlebar-end") && /margin-left:\s*auto/.test(body))).toBe(true);
+    expect(narrow.some(({ selector, body }) => selector.endsWith(".window-controls") && /margin-left:\s*auto/.test(body))).toBe(true);
+    const boot = rules.find(({ selector }) => selector === ".titlebar.boot-titlebar");
+    expect(boot?.body).toMatch(/--titlebar-h:\s*44px/);
   });
 });

@@ -1,12 +1,14 @@
 import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
 import { bridge } from "../api/bridge";
-import { ApiFailure, api, setUnauthorizedHandler } from "../api/client";
+import { ApiFailure, NETWORK_ERROR, api, setUnauthorizedHandler } from "../api/client";
 import { followEnvironmentTheme } from "../api/environmentEvents";
 import { followShell, readShellStatus } from "../api/shell";
 import { adoptEnvironmentTheme } from "./environmentTheme";
 import { toFailure } from "../lib/useAsync";
 import { useUi, applyTheme } from "../product/state/ui";
+import { Logo } from "../product/ui/Logo";
 import { ErrorState, Splash } from "../product/ui/states";
+import { BootWindowChrome } from "./TitleBar";
 import { onShellEvent, ScreenBoundary, Shell } from "./shell";
 import { useConnection, watchConnection } from "../product/state/connection";
 import { migrateLegacyModelPrefsOnce } from "../product/state/modelStore";
@@ -250,23 +252,48 @@ function BootedApp() {
   switch (boot.state) {
     case "loading":
       return (
-        <Splash label="Connecting to Orbyn" />
+        <>
+          <BootWindowChrome />
+          <Splash label="Connecting to Orbyn" />
+        </>
       );
     case "sign-in":
       // Sign-in is its own chunk, so the boot screen keeps the splash until its code arrives, and a chunk
       // that does not arrive is answered by the boundary rather than by a blank window.
       return (
-        <ScreenBoundary>
-          <Suspense fallback={<Splash label="Connecting to Orbyn" />}>
-            <SignIn onSignedIn={start} />
-          </Suspense>
-        </ScreenBoundary>
+        <>
+          <BootWindowChrome />
+          <ScreenBoundary>
+            <Suspense fallback={<Splash label="Connecting to Orbyn" />}>
+              <SignIn onSignedIn={start} />
+            </Suspense>
+          </ScreenBoundary>
+        </>
       );
     case "failed":
       return (
-        <main className="boot">
-          <ErrorState title="Can't reach Orbyn" failure={boot.failure} onRetry={start} />
-        </main>
+        <>
+          <BootWindowChrome />
+          <main className="standalone service-boot-failed">
+            <div className="standalone-card">
+              <span className="standalone-brand">
+                <Logo size={28} />
+                Orbyn Engineering
+              </span>
+              <ErrorState
+                heading="h1"
+                title="Can't reach Orbyn"
+                failure={boot.failure}
+                hint={
+                  boot.failure.code === "unavailable" || boot.failure.code === NETWORK_ERROR
+                    ? "Check that the Orbyn service is running and try again."
+                    : undefined
+                }
+                onRetry={start}
+              />
+            </div>
+          </main>
+        </>
       );
     case "ready": {
       if (isComputerOverlayRoute(window.location.hash)) {
