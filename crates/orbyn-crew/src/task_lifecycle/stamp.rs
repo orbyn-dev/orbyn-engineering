@@ -8,15 +8,7 @@ use orbyn_contracts::{
 };
 use serde_json::{Value, json};
 
-const STAMPED: [&str; 7] = [
-    "type",
-    "v",
-    "id",
-    "crew_id",
-    "author",
-    "created_at",
-    "run_id",
-];
+use super::draft::STAMPED;
 
 /// Who is calling: the caller's engine, its member id and the crew its object joins.
 pub struct Stamper {

@@ -52,9 +52,8 @@ pub fn prune_crew_task_artifacts_in(
     let fixes = store.crew_fixes_of(task_id)?;
     let mut target_ids = Vec::with_capacity(1 + fixes.len());
     let mut seen = HashSet::new();
-    if seen.insert(task_id.to_owned()) {
-        target_ids.push(task_id.to_owned());
-    }
+    seen.insert(task_id.to_owned());
+    target_ids.push(task_id.to_owned());
     for fix in fixes {
         let fix_task = store.crew_task(&fix.fix_task_id)?.ok_or_else(|| {
             CoreError::Invalid(format!(

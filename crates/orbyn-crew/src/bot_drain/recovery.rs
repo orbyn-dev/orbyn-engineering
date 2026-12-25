@@ -187,8 +187,14 @@ impl BotDrainScheduler {
                 }
             }
         }
-        if let Some(store) = &self.store {
-            let _ = store.clear_crew_bot_queue_for_thread(thread_id);
+        if let Some(store) = &self.store
+            && let Err(err) = store.clear_crew_bot_queue_for_thread(thread_id)
+        {
+            tracing::warn!(
+                thread_id,
+                error = %err,
+                "failed to clear persisted crew bot queue on stop_thread"
+            );
         }
     }
 
@@ -384,8 +390,14 @@ impl BotDrainScheduler {
             sessions.retain(|_, session| session.thread_id != thread_id);
             before - sessions.len()
         };
-        if let Some(store) = &self.store {
-            let _ = store.clear_crew_bot_queue_for_thread(thread_id);
+        if let Some(store) = &self.store
+            && let Err(err) = store.clear_crew_bot_queue_for_thread(thread_id)
+        {
+            tracing::warn!(
+                thread_id,
+                error = %err,
+                "failed to clear persisted crew bot queue on remove_thread"
+            );
         }
         removed
     }

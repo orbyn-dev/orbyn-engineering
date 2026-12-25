@@ -444,7 +444,6 @@ pub struct ActiveCrewHelper<'a> {
     pub caller_run_id: Option<&'a str>,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn project_crew_outcomes(
     outcome_events: &[String],
     active_helpers: &[ActiveCrewHelper<'_>],

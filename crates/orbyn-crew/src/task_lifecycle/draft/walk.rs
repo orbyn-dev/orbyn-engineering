@@ -162,9 +162,8 @@ fn walk_brief(w: &mut Walk, draft: &Value) {
     let Some(map) = w.object("", draft, &KNOWN, shape) else {
         return;
     };
-    let at = |key: &str| key.to_owned();
     if let Some(v) = w.field("", map, "kind", &format!("one of {}", KINDS.join(", "))) {
-        w.one_of(&at("kind"), v, &KINDS);
+        w.one_of("kind", v, &KINDS);
     }
     if let Some(v) = w.field("", map, "outcome", "a string 1 to 4000 characters") {
         match v.as_str() {
