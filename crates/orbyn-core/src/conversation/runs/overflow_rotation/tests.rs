@@ -176,3 +176,15 @@ async fn evaluate_overflow_and_runtime_rotation_guards_and_prompt_rejection() {
     assert_eq!(until_terminal(&r.core, &r4).await, RunState::Failed);
     assert!(err(&r4).contains("exceed this model's context window (50000 tokens)."));
 }
+
+#[tokio::test]
+async fn has_active_background_work_propagates_store_error_instead_of_false() {
+    let cb: ScriptCb = Arc::new(|_, _| tokio::spawn(async {}));
+    let r = make_rig("script", cb).await;
+    r.core
+        .store
+        .writer_for_test()
+        .execute_batch("DROP TABLE thread_events")
+        .unwrap();
+    assert!(has_active_background_work(&r.core.store, &r.thread).is_err());
+}

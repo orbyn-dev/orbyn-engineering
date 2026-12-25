@@ -148,20 +148,21 @@ pub fn evaluate_overflow(input: &OverflowCheckInput<'_>) -> OverflowDecision {
 }
 
 /// True when the current session still has active background tasks or workflows.
-pub(crate) fn has_active_background_work(store: &Store, tid: &str) -> bool {
-    let b = [
+pub(crate) fn has_active_background_work(store: &Store, tid: &str) -> Result<bool> {
+    let mut b = 0;
+    for n in [
         "thread.cleared",
         "engine.session_rotated",
         "engine.session_lost",
         "engine.session_restarted",
         "engine.switched",
-    ]
-    .into_iter()
-    .filter_map(|n| store.latest_custom_event_seq(tid, n).ok().flatten())
-    .max()
-    .unwrap_or(0);
+    ] {
+        if let Some(seq) = store.latest_custom_event_seq(tid, n)? {
+            b = b.max(seq);
+        }
+    }
     let mut active = HashSet::new();
-    for r in store.events_after(tid, b, u32::MAX).unwrap_or_default() {
+    for r in store.events_after(tid, b, u32::MAX)? {
         let AgUiEvent::Custom { name, value: v } = r.event else {
             continue;
         };
@@ -190,7 +191,7 @@ pub(crate) fn has_active_background_work(store: &Store, tid: &str) -> bool {
             active.remove(&k);
         }
     }
-    !active.is_empty()
+    Ok(!active.is_empty())
 }
 
 pub(crate) fn count_attachment_kinds(
@@ -348,7 +349,11 @@ impl RunManager {
             .await;
         let (imgs, other) = count_attachment_kinds(&self.store, &thread.id, files);
         let active = resume.is_some() && owns()?;
-        let has_bg = active && has_active_background_work(&self.store, &thread.id);
+        let has_bg = if active {
+            has_active_background_work(&self.store, &thread.id)?
+        } else {
+            false
+        };
         let input = OverflowCheckInput {
             model_window_tokens: win,
             native_used_tokens: active.then_some(used).flatten(),
@@ -410,7 +415,9 @@ impl RunManager {
             |_| CompactionRoute::unsupported(),
             |d| route_for(s, &thread.engine, d.as_ref()),
         );
-        let _ = record_handoff_saved(s, thread, run_id, &route, &h.summary_text, None);
+        if let Err(error) = record_handoff_saved(s, thread, run_id, &route, &h.summary_text, None) {
+            tracing::warn!(%error, thread = %tid, "could not record overflow rotation handoff");
+        }
         Ok(h)
     }
 }
