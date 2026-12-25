@@ -2,7 +2,6 @@
 // hooks live here; no file in the feature calls the transport directly.
 import { request } from "../../api/client";
 import type {
-  BrowserProfile,
   ForgeStatus,
   FileContent,
   LocalServer,
@@ -93,10 +92,6 @@ export function previewRecordingEndpoint(threadId: string, tabId: string) {
 
 export function choosePreviewFiles(threadId: string, tabId: string, files: string[]) {
   return request("POST", `${preview(threadId, tabId)}/chooser`, { files });
-}
-
-export function listBrowserProfiles(signal?: AbortSignal) {
-  return request<BrowserProfile[]>("GET", "/api/browser-profiles", undefined, signal);
 }
 
 export function listThreadServers(threadId: string, signal?: AbortSignal) {
