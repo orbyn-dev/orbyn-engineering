@@ -127,13 +127,13 @@ pub(super) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// What a job says when the page's console could not be read.
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(super) const CONSOLE_FAILED: &str = "The page's console could not be read.";
 /// What a job says when the page could not be measured.
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(super) const MEASURES_FAILED: &str = "The page could not be measured.";
 /// What a job says when the probe could not run, or was refused for its size.
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(super) const PROBE_FAILED: &str = "The page probe could not run.";
 
 /// The time the job keeps back from its limit for reading the page after the console window, so a

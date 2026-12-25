@@ -164,9 +164,8 @@ fn launch_core(app: &AppHandle) {
             } => app_update::install(&messages, generation, release_id, operation),
             ServiceMessage::ShellAction { action } => menu::on_action(&messages, action),
             ServiceMessage::PreviewWindow { thread_id, tab_id } => {
-                let app = messages.clone();
-                let dispatch = app.clone();
-                if let Err(error) = app.run_on_main_thread(move || {
+                let dispatch = messages.clone();
+                if let Err(error) = messages.run_on_main_thread(move || {
                     if service_gen(&dispatch) != generation {
                         return;
                     }
@@ -178,7 +177,7 @@ fn launch_core(app: &AppHandle) {
                     }
                 }) {
                     tell_core(
-                        &app,
+                        &messages,
                         serde_json::json!({ "type": "shell_failed", "message": format!("Cannot open the preview window: {error}.") }),
                     );
                 }

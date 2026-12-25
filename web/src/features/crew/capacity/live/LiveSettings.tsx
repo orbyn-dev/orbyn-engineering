@@ -262,17 +262,6 @@ function Body({ state, project, apply }: { state: CapacityState; project: string
           </div>
         )
       ) : null}
-      {state.settings_saved ? (
-        <div className="cx-fbx">
-          <h6 aria-level={4}>What the limit does and doesn’t do</h6>
-          <div className="cx-fkv">
-            <span>Does</span>
-            <b>Pauses new Low-priority starts while the queue is over the limit, and says so on the Crew page</b>
-            <span>Doesn’t</span>
-            <b>Stop running work, stop a merge, or pause a task you started or any High-priority task</b>
-          </div>
-        </div>
-      ) : null}
       <p style={{ margin: "2px 0 0", display: "flex", gap: "6px", alignItems: "flex-start", color: "var(--color-muted)", fontSize: "12px", lineHeight: 1.45 }}>
         <Ic n="info" sm />
         <span>Workers run as you, with your machine’s permissions.</span>
@@ -294,9 +283,6 @@ export function LiveSettings({ project }: { project: string }) {
   return (
     <Frame sheet live>
       <div ref={ref} className={`cx-cwsheet${narrow ? " cx-narrow" : ""}`}>
-        <h3 style={{ margin: "0", fontSize: "16px", fontWeight: 500, color: "var(--color-text)" }}>
-          Crew › Review capacity
-        </h3>
         <p style={{ margin: 0, color: "var(--color-muted)", fontSize: "13px", lineHeight: 1.5 }}>
           Set how many unreviewed changes may wait before Crew slows new background starts. Never stops merges or limits what you review.
         </p>

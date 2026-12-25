@@ -5,10 +5,15 @@
 //! resolves cumulative snapshots (latest wins per session/attempt), replacement corrections
 //! and context readings (never billable) without rewriting stored history.
 
+use std::sync::atomic::Ordering;
+
+use orbyn_contracts::ThreadEvent;
 use rusqlite::{OptionalExtension, params};
 
 use crate::Store;
+use crate::db::events_batch::{UsageLedgerWrite, UsageSnapshotWrite, apply_usage, exec_if_valid};
 use crate::error::{CoreError, Result};
+use crate::runs::lifecycle::guard_active;
 use crate::util::now;
 
 /// A request-level usage event to record. Missing splits stay `None` (unknown), never zero.
@@ -200,33 +205,81 @@ fn opt_u64_to_i64(value: Option<u64>) -> Option<i64> {
     value.and_then(|count| i64::try_from(count).ok())
 }
 
+fn validate_req(r: &NewUsageRequest) -> Result<()> {
+    if r.request_key.trim().is_empty() {
+        return Err(CoreError::Invalid(
+            "a usage request needs a request key".into(),
+        ));
+    }
+    if r.account.trim().is_empty() || r.harness.trim().is_empty() {
+        return Err(CoreError::Invalid(
+            "a usage request needs an account and a harness".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl Store {
-    /// Records one request-level usage event. Returns `false` when the same request key was
-    /// already stored (a repeated terminal frame, a reconnect retry of the same snapshot or
-    /// the same request seen again in imported history).
+    /// Records one request-level usage event, returning `false` when deduplicated.
     pub fn record_usage_request(&self, request: &NewUsageRequest) -> Result<bool> {
-        self.commit(|tx, _| self.insert_usage_request(tx, request))
+        let empty = UsageSnapshotWrite::default();
+        let (w, _) = self.usage_commit(None, Some(request), &empty, None, None)?;
+        Ok(w == UsageLedgerWrite::Inserted)
     }
 
-    pub(super) fn insert_usage_request(
+    /// Atomically checks `run_id`, records an optional savepoint-isolated usage row,
+    /// applies matching snapshot updates, and emits an optional `usage` event.
+    pub fn record_usage_and_emit(
         &self,
-        tx: &rusqlite::Transaction<'_>,
-        request: &NewUsageRequest,
-    ) -> Result<bool> {
-        if request.request_key.trim().is_empty() {
-            return Err(CoreError::Invalid(
-                "a usage request needs a request key".into(),
-            ));
-        }
-        if request.account.trim().is_empty() || request.harness.trim().is_empty() {
-            return Err(CoreError::Invalid(
-                "a usage request needs an account and a harness".into(),
-            ));
-        }
-        let created_at = now();
+        run_id: &str,
+        request: Option<&NewUsageRequest>,
+        on_ins: &UsageSnapshotWrite<'_>,
+        on_dup: Option<&UsageSnapshotWrite<'_>>,
+        on_err: Option<&UsageSnapshotWrite<'_>>,
+    ) -> Result<(UsageLedgerWrite, Option<ThreadEvent>)> {
+        self.usage_commit(Some(run_id), request, on_ins, on_dup, on_err)
+    }
 
-        let changed = tx.execute(
-            "INSERT OR IGNORE INTO usage_requests (
+    fn usage_commit(
+        &self,
+        run_id: Option<&str>,
+        request: Option<&NewUsageRequest>,
+        on_ins: &UsageSnapshotWrite<'_>,
+        on_dup: Option<&UsageSnapshotWrite<'_>>,
+        on_err: Option<&UsageSnapshotWrite<'_>>,
+    ) -> Result<(UsageLedgerWrite, Option<ThreadEvent>)> {
+        if request.is_none() && on_ins.is_noop() {
+            return Ok((UsageLedgerWrite::Skipped, None));
+        }
+        if run_id.is_none()
+            && let Some(r) = request
+        {
+            validate_req(r)?;
+        }
+        let out = self.commit(|tx, app| {
+            let g = run_id
+                .map(|id| guard_active(tx, &self.epoch, id))
+                .transpose()?;
+            let tid = g.as_ref().map(|g| g.thread_id.as_str());
+            let Some(request) = request else {
+                let ev = match tid.zip(run_id) {
+                    Some((t, r)) if !on_ins.is_noop() => apply_usage(tx, app, t, r, on_ins)?,
+                    _ => None,
+                };
+                return Ok((UsageLedgerWrite::Skipped, ev));
+            };
+            let created_at = now();
+            let prune = self
+                .usage_prune_count
+                .load(Ordering::Relaxed)
+                .is_multiple_of(64);
+            if run_id.is_some() {
+                tx.execute_batch("SAVEPOINT usage_ledger")?;
+            }
+            let changed = exec_if_valid(
+                tx,
+                validate_req(request),
+                "INSERT OR IGNORE INTO usage_requests (
                     request_key, workspace, account, harness, backend, endpoint, runtime_version,
                     session, run, bot, attempt, request_id, sequence, at, day, evidence, activity,
                     model, tier, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
@@ -238,59 +291,89 @@ impl Store {
                     ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31,
                     ?32, ?33, ?34, ?35, ?36
                  )",
-            params![
-                request.request_key,
-                request.workspace,
-                request.account,
-                request.harness,
-                request.backend,
-                request.endpoint,
-                request.runtime_version,
-                request.session,
-                request.run,
-                request.bot,
-                i64::from(request.attempt),
-                request.request_id,
-                i64::from(request.sequence),
-                request.at,
-                request.day,
-                request.evidence,
-                request.activity,
-                request.model,
-                request.tier,
-                opt_u64_to_i64(request.input_tokens),
-                opt_u64_to_i64(request.output_tokens),
-                opt_u64_to_i64(request.cache_read_tokens),
-                opt_u64_to_i64(request.cache_write_tokens),
-                opt_u64_to_i64(request.prompt_tokens),
-                opt_u64_to_i64(request.reasoning_tokens),
-                i64::from(request.reasoning_in_output),
-                opt_u64_to_i64(request.total_tokens),
-                request.semantics,
-                request.operation,
-                request.replaces_key,
-                request.reported_cost,
-                request.reported_currency,
-                request.parent_key,
-                request.overlap,
-                request.raw_usage,
-                created_at,
-            ],
-        )?;
-        if changed == 1 {
-            link_request_parents(tx, request)?;
-            // On the first insert and then every 64 requests. Each pass
-            // can retire up to 128 expired rows, outpacing ingestion.
-            if self
-                .usage_inserts
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                .is_multiple_of(64)
-            {
-                let cutoff = super::usage_retention::retention_cutoff(&created_at)?;
-                super::usage_retention::prune_expired_on_record(tx, &cutoff)?;
-            }
+                params![
+                    request.request_key,
+                    request.workspace,
+                    request.account,
+                    request.harness,
+                    request.backend,
+                    request.endpoint,
+                    request.runtime_version,
+                    request.session,
+                    request.run,
+                    request.bot,
+                    i64::from(request.attempt),
+                    request.request_id,
+                    i64::from(request.sequence),
+                    request.at,
+                    request.day,
+                    request.evidence,
+                    request.activity,
+                    request.model,
+                    request.tier,
+                    opt_u64_to_i64(request.input_tokens),
+                    opt_u64_to_i64(request.output_tokens),
+                    opt_u64_to_i64(request.cache_read_tokens),
+                    opt_u64_to_i64(request.cache_write_tokens),
+                    opt_u64_to_i64(request.prompt_tokens),
+                    opt_u64_to_i64(request.reasoning_tokens),
+                    i64::from(request.reasoning_in_output),
+                    opt_u64_to_i64(request.total_tokens),
+                    request.semantics,
+                    request.operation,
+                    request.replaces_key,
+                    request.reported_cost,
+                    request.reported_currency,
+                    request.parent_key,
+                    request.overlap,
+                    request.raw_usage,
+                    created_at,
+                ],
+            );
+            let res = changed.and_then(|c| {
+                if c == 1 {
+                    link_request_parents(tx, request)?;
+                    if prune {
+                        super::usage_retention::prune_expired_on_record(
+                            tx,
+                            &super::usage_retention::retention_cutoff(&created_at)?,
+                        )?;
+                    }
+                }
+                Ok(c == 1)
+            });
+            let (ledger, snap) = match res {
+                Ok(ins) => {
+                    if run_id.is_some() {
+                        tx.execute_batch("RELEASE SAVEPOINT usage_ledger")?;
+                    }
+                    if ins {
+                        (UsageLedgerWrite::Inserted, Some(on_ins))
+                    } else {
+                        (UsageLedgerWrite::Duplicate, on_dup)
+                    }
+                }
+                Err(e) => {
+                    let Some(rid) = run_id else {
+                        return Err(e);
+                    };
+                    let _ = tx.execute_batch(
+                        "ROLLBACK TO SAVEPOINT usage_ledger; RELEASE SAVEPOINT usage_ledger",
+                    );
+                    tracing::warn!(run_id = rid, error = %e, "usage ledger write failed");
+                    (UsageLedgerWrite::Failed, on_err)
+                }
+            };
+            let ev = match (tid.zip(run_id), snap) {
+                (Some((t, r)), Some(s)) if !s.is_noop() => apply_usage(tx, app, t, r, s)?,
+                _ => None,
+            };
+            Ok((ledger, ev))
+        })?;
+        if out.0 == UsageLedgerWrite::Inserted {
+            self.usage_prune_count.fetch_add(1, Ordering::Relaxed);
         }
-        Ok(changed == 1)
+        Ok(out)
     }
 
     /// One request row by its key.

@@ -92,10 +92,12 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
   settled.catch(() => {});
   let turnError;
   let rawTurnError;
+  let lostError;
   let lastAssistantText = "";
   let accumulatedUsage;
 
   const failAll = (error) => {
+    lostError ??= error;
     for (const [, p] of pending) {
       clearTimeout(p.timer);
       p.reject(error);
@@ -113,6 +115,7 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
   };
 
   const call = (record, ms = requestTimeoutMs) => {
+    if (lostError !== undefined) return Promise.reject(lostError);
     const id = `orbyn-oneshot-${++nextId}`;
     return new Promise((resolveCall, rejectCall) => {
       const timer = setTimeout(() => {
@@ -232,7 +235,10 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
 
   const execute = async () => {
     if (typeof request.model === "string" && request.model.trim() !== "" && request.model !== "default") {
-      const inventory = await call({ type: "get_available_models" }).catch(() => undefined);
+      const inventory = await call({ type: "get_available_models" }).catch(() => {
+        if (lostError !== undefined) throw lostError;
+        return undefined;
+      });
       const parsed = resolveModelSlug(request.model, inventory?.models);
       if (parsed === null) {
         throw hostError("InvalidModel", `Pi model '${request.model}' must use provider/model format.`, "invalid_request");
@@ -240,7 +246,9 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
       await call({ type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
     }
     if (effort !== undefined) {
-      await call({ type: "set_thinking_level", level: effort }).catch(() => undefined);
+      await call({ type: "set_thinking_level", level: effort }).catch(() => {
+        if (lostError !== undefined) throw lostError;
+      });
     }
     await call({ type: "prompt", message: prompt });
     await settled;

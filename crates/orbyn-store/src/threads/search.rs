@@ -288,7 +288,7 @@ impl Store {
         values.push(SqlValue::from(i64::try_from(rows).unwrap_or(i64::MAX)));
 
         let conn = self.reader();
-        let mut statement = conn.prepare_cached(&sql)?;
+        let mut statement = conn.prepare(&sql)?;
         let mut read_rows = statement.query(params_from_iter(values))?;
         let mut page = SearchPage {
             hits: Vec::new(),

@@ -92,6 +92,39 @@ describe("where a dragged tab lands", () => {
     }
   });
 
+  it("accounts for horizontal scrollLeft when computing drag insertion offset", () => {
+    const widths = [100, 140, 90];
+    const lefts = [0, 102, 244];
+    const listLeft = 40;
+    const scrollOffset = 80;
+    const scrollSpy = vi.spyOn(HTMLElement.prototype, "scrollLeft", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("ctx-tabs") ? scrollOffset : 0;
+    });
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("ctx-tabs")) {
+        return { left: listLeft, right: listLeft + 200, width: 200, top: 0, bottom: 30, height: 30, x: listLeft, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      const at = this.dataset.tab ? [...(this.parentElement?.querySelectorAll(".ctx-tab") ?? [])].indexOf(this) : 0;
+      const left = listLeft + (lefts[at] ?? 0) - scrollOffset;
+      const width = widths[at] ?? 80;
+      return { left, right: left + width, width, top: 0, bottom: 30, height: 30, x: left, y: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    const onMove = vi.fn();
+    try {
+      render(createElement(VariableTabStrip, { shown: ["diff", "activity", "terminal"], onMove }));
+      fireEvent.pointerDown(screen.getByRole("tab", { name: "activity" }), { button: 0, pointerId: 3, clientX: listLeft + 90, clientY: 15 });
+      fireEvent.pointerMove(window, { pointerId: 3, clientX: listLeft - 60, clientY: 15 });
+      expect(screen.getByTestId("drag-state")).toHaveTextContent("activity:1->0:w=140:ins=0");
+      fireEvent.pointerMove(window, { pointerId: 3, clientX: listLeft + 220, clientY: 15 });
+      expect(screen.getByTestId("drag-state")).toHaveTextContent("activity:1->2:w=140:ins=334");
+      fireEvent.pointerUp(window, { pointerId: 3, clientX: listLeft + 220, clientY: 15 });
+      expect(onMove).toHaveBeenCalledWith("activity", 2);
+    } finally {
+      scrollSpy.mockRestore();
+      rectSpy.mockRestore();
+    }
+  });
+
   it("gives the store the index in the whole row, past tabs that are closed or folded away", () => {
     const order: RightTab[] = ["diff", "browser", "activity", "review", "tools", "file:%5B%22t%22%2C%22a.ts%22%5D"];
     // Tools is closed and the file is folded: only diff, browser, activity and review are shown.

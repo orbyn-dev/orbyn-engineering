@@ -72,16 +72,18 @@ pub fn routes() -> Router<AppState> {
 }
 
 async fn list_projects(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
-    let ws = state
-        .core
-        .workspace
-        .root()
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    crate::http::etag::store_json(&state.core, &headers, &format!("p:{ws}"), || {
-        Ok(state.core.projects()?)
+    let core = state.core.clone();
+    tokio::task::spawn_blocking(move || {
+        let ws = core
+            .workspace
+            .root()
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        crate::http::etag::store_json(&core, &headers, &format!("p:{ws}"), || Ok(core.projects()?))
     })
+    .await
+    .map_err(|err| CoreError::Internal(format!("projects read task failed: {err}")))?
 }
 
 async fn project_session_plans(

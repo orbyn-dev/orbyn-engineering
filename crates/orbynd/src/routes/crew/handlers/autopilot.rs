@@ -9,6 +9,15 @@ use crate::http::{ApiJson, ApiResult, AppState, QueryMap};
 
 use super::{number, offset_minutes, page, required};
 
+async fn run_blocking<T: Send + 'static>(
+    f: impl FnOnce() -> ApiResult<T> + Send + 'static,
+) -> ApiResult<Json<T>> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| orbyn_core::CoreError::Internal(format!("blocking task failed: {e}")))?
+        .map(Json)
+}
+
 pub(in crate::routes::crew) async fn preview(
     State(state): State<AppState>,
 ) -> ApiResult<impl IntoResponse> {
@@ -55,10 +64,8 @@ pub(in crate::routes::crew) async fn trust(
     State(state): State<AppState>,
     query: QueryMap,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.autopilot_trust(
-        unix_now(),
-        query.0.get("project").map(String::as_str),
-    )?))
+    let project = query.0.get("project").cloned();
+    run_blocking(move || Ok(state.core.autopilot_trust(unix_now(), project.as_deref())?)).await
 }
 
 /// One repository's dashboard figures over a window: `project`, `days` (30, 60 or 90, 60 by default) and the person's
@@ -67,17 +74,17 @@ pub(in crate::routes::crew) async fn dashboard(
     State(state): State<AppState>,
     query: QueryMap,
 ) -> ApiResult<impl IntoResponse> {
-    let project = required(&query, "project")?;
-    let days = number(&query, "days")?;
-    let offset = offset_minutes(&query)?;
-    Ok(Json(
-        crate::http::blocking_read(move || {
-            state
-                .core
-                .crew_dashboard(&project, days, offset, unix_now())
-        })
-        .await??,
-    ))
+    let (project, days, offset) = (
+        required(&query, "project")?.to_owned(),
+        number(&query, "days")?,
+        offset_minutes(&query)?,
+    );
+    run_blocking(move || {
+        Ok(state
+            .core
+            .crew_dashboard(&project, days, offset, unix_now())?)
+    })
+    .await
 }
 
 /// Every repository's merges in a window, one row each: the count the dashboard's project menu draws beside a name
@@ -87,10 +94,8 @@ pub(in crate::routes::crew) async fn dashboard_projects(
     State(state): State<AppState>,
     query: QueryMap,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.crew_dashboard_projects(
-        number(&query, "days")?,
-        unix_now(),
-    )?))
+    let days = number(&query, "days")?;
+    run_blocking(move || Ok(state.core.crew_dashboard_projects(days, unix_now())?)).await
 }
 
 /// The areas of a project under the circuit breaker (shadow): `project`, `limit`, `offset`. Read-only.
@@ -98,11 +103,8 @@ pub(in crate::routes::crew) async fn areas(
     State(state): State<AppState>,
     query: QueryMap,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.autopilot_areas(
-        &required(&query, "project")?,
-        page(&query)?,
-        unix_now(),
-    )?))
+    let (project, p) = (required(&query, "project")?.to_owned(), page(&query)?);
+    run_blocking(move || Ok(state.core.autopilot_areas(&project, p, unix_now())?)).await
 }
 
 /// The trail of one area: `project` and `area` (in the query, as it contains `/`). Read-only.
@@ -134,11 +136,8 @@ pub(in crate::routes::crew) async fn review_queue(
     State(state): State<AppState>,
     query: QueryMap,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        state
-            .core
-            .autopilot_review_queue(unix_now(), page(&query)?)?,
-    ))
+    let p = page(&query)?;
+    run_blocking(move || Ok(state.core.autopilot_review_queue(unix_now(), p)?)).await
 }
 
 pub(in crate::routes::crew) async fn revert_check(

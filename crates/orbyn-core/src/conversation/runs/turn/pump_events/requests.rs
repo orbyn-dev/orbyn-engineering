@@ -121,11 +121,15 @@ fn prior_live_request(
             == Some(session)
 }
 
-struct PendingRequest {
-    row: crate::store::NewUsageRequest,
-    fingerprint: String,
-    tokens: CanonicalTokens,
-    prior: bool,
+pub(super) enum PreparedUsage {
+    Ready(Option<ThreadUsage>),
+    Insert(
+        Box<crate::store::NewUsageRequest>,
+        CanonicalTokens,
+        Option<String>,
+        String,
+        u32,
+    ),
 }
 
 impl RequestUsage {
@@ -161,91 +165,29 @@ impl RequestUsage {
         self.acp.as_ref().map(AcpTotals::summary)
     }
 
-    fn finish_request(
-        &mut self,
-        pending: Option<&PendingRequest>,
-        inserted: Option<bool>,
-    ) -> Option<ThreadUsage> {
-        let Some(pending) = pending else {
-            return self.acp.as_ref().map(AcpTotals::summary);
-        };
-        if inserted.is_some() {
-            self.usage_sequence = self.usage_sequence.saturating_add(1);
-            self.last_usage_fingerprint = Some(pending.fingerprint.clone());
-        }
-        if inserted == Some(false) && pending.prior {
-            self.replay_session = pending.row.session.clone();
-            return None;
-        }
-        self.aggregate(inserted, pending.row.session.clone(), &pending.tokens)
-    }
-
-    /// Stage the running total until SQLite confirms that every part of the reading committed.
-    pub(super) fn record_stream(
+    /// Prepares one provider usage reading for single-transaction persistence.
+    pub(super) fn prepare(
         &mut self,
         runs: &RunManager,
         thread: &Thread,
         scope: &RunScope,
         usage: &ThreadUsage,
         activity: &str,
-        gauge: Option<&ThreadUsage>,
-    ) -> Result<()> {
-        use crate::store::RunUsageUpdate;
-        use std::borrow::Cow;
-
-        let was_replay = self.replay_only();
-        let mut next = self.clone();
-        let pending = next.prepare(runs, thread, scope, usage, activity);
-        runs.store.record_stream_usage(
-            &scope.run_id,
-            pending.as_ref().map(|p| &p.row),
-            gauge,
-            |inserted| {
-                let summary = next.finish_request(pending.as_ref(), inserted);
-                if next.replay_only() {
-                    // Context can arrive before a replay is identified. Only clear that
-                    // provisional reading, never a billable total already on the run.
-                    if !was_replay && gauge.is_none() {
-                        return RunUsageUpdate::ClearIf(|stored| {
-                            crate::agents::usage::provider_usage::is_context_reading(&stored.raw)
-                        });
-                    }
-                    return RunUsageUpdate::Keep;
-                }
-                RunUsageUpdate::Set(summary.map_or(Cow::Borrowed(usage), Cow::Owned))
-            },
-        )?;
-        *self = next;
-        Ok(())
-    }
-
-    /// Records the provider's own usage for this call in the request-level ledger, so a live
-    /// run has the same identity, canonical counters, dedupe and cost evidence as imported rows.
-    /// Context-occupancy readings and compaction snapshots never add billable evidence; a repeat
-    /// of the same terminal reading inside one run is skipped.
-    fn prepare(
-        &mut self,
-        runs: &RunManager,
-        thread: &Thread,
-        scope: &RunScope,
-        usage: &ThreadUsage,
-        activity: &str,
-    ) -> Option<PendingRequest> {
+    ) -> PreparedUsage {
         if usage.raw.get("runSummaryOnly").and_then(Value::as_bool) == Some(true) {
-            let _ = self.fallback();
-            return None;
+            return PreparedUsage::Ready(self.fallback());
         }
         let provider = Provider::from_harness(&scope.family);
         let Some(parsed) = parse_usage(provider, &usage.raw) else {
-            if usage.total_tokens.is_some() {
-                let _ = self.fallback();
-                return None;
-            }
-            return None;
+            return PreparedUsage::Ready(if usage.total_tokens.is_some() {
+                self.fallback()
+            } else {
+                self.acp.as_ref().map(AcpTotals::summary)
+            });
         };
         if parsed.operation != "billable" {
             // A later occupancy reading belongs to the composer, not the run total.
-            return None;
+            return PreparedUsage::Ready(self.acp.as_ref().map(AcpTotals::summary));
         }
         let request_id = raw_request_id(&usage.raw);
         let session = runs.store.run_usage_session(&scope.run_id);
@@ -277,7 +219,7 @@ impl RequestUsage {
             None => format!("{}:{:?}", parsed.semantics, parsed.tokens),
         };
         if self.last_usage_fingerprint.as_deref() == Some(fingerprint.as_str()) {
-            return None;
+            return PreparedUsage::Ready(self.acp.as_ref().map(AcpTotals::summary));
         }
         let sequence = self.usage_sequence;
         let context = runs
@@ -310,7 +252,7 @@ impl RequestUsage {
             backend: context.backend.clone(),
             endpoint: context.endpoint.clone(),
             runtime_version: context.runtime_version.clone(),
-            session,
+            session: session.clone(),
             run: Some(scope.run_id.clone()),
             bot,
             attempt: 0,
@@ -329,15 +271,91 @@ impl RequestUsage {
             parent_key: None,
             overlap,
         };
-        let row = ledger_request_from_parsed(&identity, provider, &parsed);
-        // Resolve replay metadata before entering the serialized writer.
-        let prior = !self.raw_only && self.acp.is_none() && prior_live_request(runs, thread, &row);
-        Some(PendingRequest {
-            row,
+        PreparedUsage::Insert(
+            Box::new(ledger_request_from_parsed(&identity, provider, &parsed)),
+            parsed.tokens,
+            session,
             fingerprint,
-            tokens: parsed.tokens,
-            prior,
-        })
+            sequence,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn persist_usage(
+        &mut self,
+        runs: &RunManager,
+        thread: &Thread,
+        scope: &RunScope,
+        usage: &ThreadUsage,
+        activity: &str,
+        thread_usage: Option<&ThreadUsage>,
+        event: Option<&AgUiEvent>,
+        gate: bool,
+    ) -> crate::Result<crate::store::UsageLedgerWrite> {
+        use crate::store::{UsageLedgerWrite, UsageSnapshotWrite};
+        let was_replay = self.replay_only();
+        let mut base = self.clone();
+        let prep = base.prepare(runs, thread, scope, usage, activity);
+        let is_ctx: fn(&ThreadUsage) -> bool =
+            |s| crate::agents::usage::provider_usage::is_context_reading(&s.raw);
+        fn mk_sn<'a>(
+            thread_usage: Option<&'a ThreadUsage>,
+            run_usage: Option<&'a ThreadUsage>,
+            event: Option<&'a AgUiEvent>,
+            clear_if: Option<fn(&ThreadUsage) -> bool>,
+        ) -> UsageSnapshotWrite<'a> {
+            UsageSnapshotWrite {
+                thread_usage,
+                run_usage,
+                event,
+                clear_run_usage_if: clear_if,
+            }
+        }
+        let clear = |st: &Self| (gate && st.replay_only() && !was_replay).then_some(is_ctx);
+        if let PreparedUsage::Ready(sum) = prep {
+            let ru = (!base.replay_only()).then(|| sum.unwrap_or_else(|| usage.clone()));
+            let sn = mk_sn(thread_usage, ru.as_ref(), event, clear(&base));
+            let (l, _) = runs
+                .store
+                .record_usage_and_emit(&scope.run_id, None, &sn, None, None)?;
+            *self = base;
+            return Ok(l);
+        }
+        let PreparedUsage::Insert(row, tokens, session, fp, seq) = &prep else {
+            unreachable!()
+        };
+        let prior = !base.raw_only && base.acp.is_none() && prior_live_request(runs, thread, row);
+        let out = [(Some(true), false), (Some(false), prior), (None, false)].map(|(ins, pr)| {
+            let mut st = base.clone();
+            if ins.is_some() {
+                st.usage_sequence = seq.saturating_add(1);
+                st.last_usage_fingerprint = Some(fp.clone());
+            }
+            let sum = if ins == Some(false) && !st.raw_only && st.acp.is_none() && pr {
+                st.replay_session = session.clone();
+                None
+            } else {
+                st.aggregate(ins, session.clone(), tokens)
+            };
+            let ru = (!st.replay_only()).then(|| sum.unwrap_or_else(|| usage.clone()));
+            (st, ru)
+        });
+        let snaps =
+            [0, 1, 2].map(|i| mk_sn(thread_usage, out[i].1.as_ref(), event, clear(&out[i].0)));
+        let (l, _) = runs.store.record_usage_and_emit(
+            &scope.run_id,
+            Some(row),
+            &snaps[0],
+            Some(&snaps[1]),
+            Some(&snaps[2]),
+        )?;
+        let [ins, dup, err] = out.map(|(st, _)| st);
+        *self = match l {
+            UsageLedgerWrite::Inserted | UsageLedgerWrite::Skipped => ins,
+            UsageLedgerWrite::Duplicate => dup,
+            UsageLedgerWrite::Failed => err,
+        };
+        Ok(l)
     }
 }
 

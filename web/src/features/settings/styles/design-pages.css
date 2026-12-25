@@ -164,7 +164,7 @@
     padding-right: max(32px, calc(var(--bar-end-w, 0px) + 26px));
   }
 }
-@media (min-width: 641px) and (max-width: 899px) {
+@media (min-width: 768px) and (max-width: 899px) {
   .settings-crumbs,
   .settings-crumbs-back {
     padding-inline: 20px;

@@ -223,7 +223,7 @@ it("restores an unsent draft and its file in the selected project after returnin
   }
 });
 
-it("omits the redundant topbar on desktop and shows a compact phone topbar with NarrowBack under 600px", () => {
+it("omits the redundant draft topbar on both desktop and phone so the shell owns the single 44px top bar (UX-007)", () => {
   useWorkspace.setState({
     projects: { data: [{ id: "a", name: "Fixture", trusted: true, is_git: true, path: "/fixture/a" } as Project], loading: false, error: null },
     engines: { data: [{ id: "codex", name: "Codex", installed: true } as EngineStatus], loading: false, error: null },
@@ -238,11 +238,8 @@ it("omits the redundant topbar on desktop and shows a compact phone topbar with 
 
   setViewportWidth(390);
   const phone = render(<DraftView projectId="a" />);
-  const topbar = phone.container.querySelector(".topbar.draft-topbar");
-  expect(topbar).not.toBeNull();
-  expect(within(topbar as HTMLElement).getByRole("link", { name: "Back to threads" })).toBeVisible();
-  expect(topbar?.querySelector(".draft-topbar-title")).toHaveTextContent("New chat");
-  expect(topbar?.querySelector(".crumb-title")).toBeNull();
+  expect(phone.container.querySelector(".topbar.draft-topbar")).toBeNull();
+  expect(within(phone.container).queryByRole("link", { name: "Back to threads" })).toBeNull();
   setViewportWidth(1200);
 });
 

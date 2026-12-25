@@ -46,7 +46,7 @@ describe("the Settings breadcrumb (K55)", () => {
     expect(window.location.hash).toBe("#/settings/general");
   });
 
-  it("swaps the breadcrumb for a back link on a sub-page at <= 640 px, and keeps the full breadcrumb at >= 641 px", async () => {
+  it("swaps the breadcrumb for a back link on a sub-page at <= 767 px, and keeps the full breadcrumb at >= 768 px", async () => {
     const original = globalThis.ResizeObserver;
     const observeWidth = (width: number) => {
       class Measured {
@@ -58,7 +58,7 @@ describe("the Settings breadcrumb (K55)", () => {
       vi.stubGlobal("ResizeObserver", Measured);
     };
     try {
-      for (const width of [375, 599, 640]) {
+      for (const width of [375, 599, 640, 767]) {
         observeWidth(width);
         const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
         const back = await screen.findByRole("link", { name: "Back to General" });
@@ -66,7 +66,7 @@ describe("the Settings breadcrumb (K55)", () => {
         expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
         unmount();
       }
-      for (const width of [641, 768]) {
+      for (const width of [768, 900]) {
         observeWidth(width);
         const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
         const nav = await screen.findByRole("navigation", { name: "Breadcrumb" });
@@ -116,14 +116,14 @@ describe("an address Settings does not have (K55)", () => {
 });
 
 describe("consolidated Crew & System pages render directly without legacy gate notes", () => {
-  it("opens Crew & Bots directly and maps legacy account links to System & Shortcuts", async () => {
+  it("opens Crew & Bots directly and maps legacy account links to System", async () => {
     const { unmount } = render(<SettingsPage section="crew" onClose={() => undefined} />);
     expect(await screen.findByRole("link", { name: "Crew & Bots" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByText(/off on this device/)).toBeNull();
     unmount();
 
     render(<SettingsPage section="account" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "System & Shortcuts" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("link", { name: "System" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByText(/off on this device/)).toBeNull();
   });
 

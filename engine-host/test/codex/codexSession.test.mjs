@@ -47,16 +47,18 @@ test("confinement: argvPrefix prefixes the app-server command and env is the who
   const h = boot({ spawn: replay.spawn });
   await handshake(h);
   const confinement = { argvPrefix: ["/usr/bin/sandbox-exec", "-f", "/p.sb", "--"], env: { PATH: "/bin", HOME: "/h", ORBYN_WORKER_ID: "w-1" }, cwd: "/work", writeRoots: ["/work"] };
-  const opened = await open(h, { options: { model: replay.model(), codexPath: "/opt/codex", env: { ORBYN_TEST_ADDED: "1" } }, confinement });
+  const opened = await open(h, { options: { model: replay.model(), codexPath: "/opt/codex", env: { ORBYN_TEST_ADDED: "orbyn-added-secret" } }, confinement });
   assert.equal(opened.ok, true);
   const [spawn] = replay.spawns;
   assert.equal(spawn.command, "/usr/bin/sandbox-exec");
   assert.deepEqual(spawn.args, ["-f", "/p.sb", "--", "/opt/codex", "app-server", "-c", "thread_unload_delay_secs=0"]);
-  assert.deepEqual(spawn.env, { PATH: "/bin", HOME: "/h", ORBYN_WORKER_ID: "w-1", ORBYN_TEST_ADDED: "1" });
+  assert.deepEqual(spawn.env, { PATH: "/bin", HOME: "/h", ORBYN_WORKER_ID: "w-1", ORBYN_TEST_ADDED: "orbyn-added-secret" });
   assert.equal(spawn.cwd, "/work");
   const added = h.all.find((frame) => frame.type === "log" && frame.event.type === "envAdded");
   assert.deepEqual(added.event.keys, ["ORBYN_TEST_ADDED"]);
-  assert.ok(!JSON.stringify(h.all).includes("ORBYN_WORKER_ID_VALUE"), "no environment values are logged");
+  const logged = JSON.stringify(h.all);
+  assert.ok(!logged.includes("w-1"), "no confinement environment values are logged");
+  assert.ok(!logged.includes("orbyn-added-secret"), "no options.env values are logged");
 });
 
 test("without confinement the host environment is used; options.env additions are logged", async () => {
@@ -505,4 +507,28 @@ test("workspace-write mode and the stricter asking policy reach turn/start", asy
   const turn = fake.state.frames.find((frame) => frame.method === "turn/start");
   assert.equal(turn.params.approvalPolicy, "untrusted");
   assert.deepEqual(turn.params.sandboxPolicy, { type: "workspaceWrite" });
+});
+
+test("held run handles a malformed turn/completed notification without params.turn", async () => {
+  const fake = fakeServer(engine({
+    "turn/start": (message, reply) => {
+      const threadId = message.params.threadId;
+      reply({ id: message.id, result: { turn: { id: "turn-1" } } });
+      queueMicrotask(() => {
+        reply({ method: "turn/started", params: { threadId, turn: { id: "turn-1" } } });
+        reply({ method: "thread/started", params: { thread: { id: "sub-1", parentThreadId: threadId } } });
+        reply({ method: "turn/completed", params: { threadId, turn: { id: "turn-1", status: "completed", error: null } } });
+        reply({ method: "thread/status/changed", params: { threadId: "sub-1", status: { type: "idle" } } });
+        reply({ method: "turn/completed", params: { threadId } });
+      });
+    },
+  }));
+  const h = boot({ spawn: fake.spawn, wakeGraceMs: 5_000 });
+  await handshake(h);
+  await open(h, { options: { model: "gpt-6-luna" } });
+  h.send({ id: 3, type: "send", sessionId: "s", message: "hi" });
+  assert.equal((await h.next((frame) => frame.id === 3)).ok, true);
+  const done = await h.next((frame) => frame.type === "runDone" && frame.sendId === 3);
+  assert.equal(done.ok, false);
+  assert.equal(done.result.reason, "failed");
 });

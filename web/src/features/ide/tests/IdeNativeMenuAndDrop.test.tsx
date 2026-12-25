@@ -221,7 +221,8 @@ describe("IDE native menus (IDE-029) & Finder drop (IDE-044)", () => {
     expect(invoke).toHaveBeenCalledWith("set_code_menu_state", { active: true });
 
     view.unmount();
-    expect(invoke).toHaveBeenLastCalledWith("set_code_menu_state", { active: false });
+    const menuCalls = invoke.mock.calls.filter(([cmd]) => cmd === "set_code_menu_state");
+    expect(menuCalls.at(-1)).toEqual(["set_code_menu_state", { active: false }]);
   });
 
   it("executes every File, Edit, View, and Go ide.* menu command on live Workbench and IdeWorkspace", async () => {

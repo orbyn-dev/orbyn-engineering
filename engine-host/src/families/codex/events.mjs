@@ -118,7 +118,7 @@ export function createCodexEvents({ ctx, sessions, processes, live, turnHistory,
   };
 
   const settleTurn = (session, run, turn) => {
-    let usage = completeTurnUsage(run.usageState, turn.id);
+    let usage = turn?.id === undefined ? undefined : completeTurnUsage(run.usageState, turn.id);
     if (run.heldUsage) {
       usage = mergeUsage(run.heldUsage, usage);
       run.heldUsage = undefined;
@@ -239,17 +239,19 @@ export function createCodexEvents({ ctx, sessions, processes, live, turnHistory,
     const run = session.run;
     if (!run || run.done) return;
     if (run.held) {
-      if (turn.id === run.turnId) return; // a duplicate of the turn that put the run on hold
+      if (turn?.id !== undefined && turn.id === run.turnId) return; // a duplicate of the turn that put the run on hold
       // The follow-up turn the agents' result starts is the prompt's answer; adopt it even when
       // its turn/started was missed.
       run.held = false;
       run.heldFrame = undefined;
       clearTimeout(run.grace);
       clearTimeout(run.quiet);
-      run.turnId = turn.id;
-      beginTurnUsage(run.usageState, turn.id);
-      rememberTurn(session, turn.id);
-      emit(run, { type: "session", sendId: run.sendId, engineSessionId: session.engineSessionId, turnId: turn.id });
+      if (turn?.id !== undefined) {
+        run.turnId = turn.id;
+        beginTurnUsage(run.usageState, turn.id);
+        rememberTurn(session, turn.id);
+        emit(run, { type: "session", sendId: run.sendId, engineSessionId: session.engineSessionId, turnId: turn.id });
+      }
       settleTurn(session, run, turn);
       return;
     }

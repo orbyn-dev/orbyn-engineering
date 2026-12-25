@@ -188,7 +188,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
         run.settleAgain = false;
         const state = await probeState(session, run);
         if (state === undefined || session.run !== run) return;
-        const busy = state.isStreaming === true || state.isCompacting === true || (num(state, "pendingMessageCount") ?? 0) > 0;
+        const busy = state?.isStreaming === true || state?.isCompacting === true || (num(state, "pendingMessageCount") ?? 0) > 0;
         const file = str(state, "sessionFile");
         // An extension may move the thread to another session file (ctx.newSession); the core is told.
         if (file !== undefined && file !== session.engineSessionId) {
@@ -461,7 +461,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
       let resetThinking = false;
       let selectedModel = state?.model;
       if (model !== undefined) {
-        const live = `${str(state.model, "provider")}/${str(state.model, "id")}`;
+        const live = `${str(state?.model, "provider")}/${str(state?.model, "id")}`;
         if (live !== model) {
           let parsed = resolveModelSlug(model, session.models);
           if (parsed === null || !session.models?.some((m) => `${str(m, "provider")}/${str(m, "id")}` === model)) {

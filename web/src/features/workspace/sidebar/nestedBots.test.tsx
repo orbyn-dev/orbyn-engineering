@@ -106,7 +106,6 @@ beforeEach(() => {
     projectFilter: [],
     projectFolders: false,
     workspaceLayout: "console",
-    leftBarView: "threads",
     groups: {},
     confirmDelete: true,
     workingSection: true,

@@ -360,6 +360,7 @@ describe("Workbench platform-aware shortcuts and capture hygiene", () => {
     // SearchTool refuses to overwrite an unresolved conflict tab.
     mocks.search.mockResolvedValueOnce({ hits: [{ path: "a.ts", line: 1, text: "edited content" }], truncated: false });
     act(() => session.store.setState({ tool: "Search", query: "edited" }));
+    fireEvent.change(await screen.findByLabelText("Replace with"), { target: { value: "updated" } });
     fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
     fireEvent.click(screen.getByRole("button", { name: "Apply to editor" }));
     expect(await screen.findByText(/Resolve the file conflict/)).toBeVisible();

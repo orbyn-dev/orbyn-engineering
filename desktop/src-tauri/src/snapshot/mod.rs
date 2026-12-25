@@ -11,9 +11,6 @@ mod exclusion;
 mod flow;
 #[cfg(target_os = "macos")]
 mod macos;
-// The both-Shift and modifier-pair rules; the native key tap that feeds them is not built, so only tests use them.
-#[cfg_attr(not(test), allow(dead_code))]
-mod modifier_gesture;
 mod overlay;
 mod pending;
 pub(crate) mod settings;

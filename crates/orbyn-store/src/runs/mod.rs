@@ -10,7 +10,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 mod usage;
-mod usage_ledger;
+pub(crate) mod usage_ledger;
 #[cfg(test)]
 mod usage_ledger_tests;
 pub(crate) mod usage_query;
@@ -20,6 +20,7 @@ mod usage_totals;
 mod usage_totals_tests;
 mod writer_recovery;
 
+pub use crate::db::events_batch::{UsageLedgerWrite, UsageSnapshotWrite};
 pub use harness_receipts::{
     HarnessReceiptKey, HarnessReceiptState, MAX_HARNESS_RECEIPT_RESULT_BYTES, NewHarnessStepIntent,
     StoredHarnessStepReceipt,
@@ -27,7 +28,7 @@ pub use harness_receipts::{
 pub use lifecycle::Admission;
 pub(super) use lifecycle::{admit_in, admit_in_for_engine, guard_active, set_state};
 pub use recovery::Recovery;
-pub use usage::{CumulativeTokens, RunUsageUpdate};
+pub use usage::CumulativeTokens;
 pub use usage_ledger::{NewUsageRequest, RunUsageContext, StoredUsageRequest};
 pub use usage_query::UsageRequestsIter;
 pub use usage_retention::{MAX_USAGE_REQUEST_ROWS, USAGE_REQUEST_RETENTION_DAYS};

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus, Undo2, WrapText, X } from "lucide-react";
 import { canSendPersonKey } from "../../../../api/personKey";
 import type { FileDiff } from "../../../../generated/FileDiff";
@@ -8,24 +8,21 @@ import { Segmented } from "../../../../ui/Segmented";
 import { FileTypeIcon } from "../../../content";
 import {
   DiffPatch,
+  LARGE_DIFF_BYTES,
+  LARGE_DIFF_LINES,
+  extractHeaderMeta,
   isBinaryPatch,
+  measurePatch,
   numberRows,
+  parseDiffLinesSafe,
+  previewSlice,
   singleHunkPatch,
   type Hunk,
   type PatchActions,
-} from "../../../panels";
+} from "../../../../product/diff";
 import { errorText, type CodeSession } from "../../session/codeSession";
 import { formatByteSize } from "./conflictDiff";
-import {
-  extractHeaderMeta,
-  LARGE_DIFF_BYTES,
-  LARGE_DIFF_LINES,
-  measurePatch,
-  parseDiffLinesSafe,
-  previewSlice,
-  targetEditorLine,
-  useDiffSyntaxHighlights,
-} from "./diffViewerHelpers";
+import { useDiffSyntaxHighlights } from "./diffViewerHelpers";
 import {
   revertWorktreeHunk,
   sourceControlApi,
@@ -256,54 +253,12 @@ export function DiffViewerPane({
     stageDisabledReason,
   ]);
 
-  const findGutterRow = (target: EventTarget | null): number | null => {
-    if (diff.status === "deleted" || !(target instanceof Element)) return null;
-    const gutter = target.closest(".gut, .l > i");
-    if (!gutter) return null;
-    const rowEl = gutter.closest<HTMLElement>(".l[data-row]");
-    if (!rowEl || rowEl.dataset.row === undefined) return null;
-    const index = Number(rowEl.dataset.row);
-    return Number.isFinite(index) ? index : null;
-  };
-
-  const onHostPointerDownCapture = (event: PointerEvent<HTMLDivElement>) => {
-    if (findGutterRow(event.target) !== null) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-  };
-
-  const onHostClickCapture = (event: MouseEvent<HTMLDivElement>) => {
-    const rowIndex = findGutterRow(event.target);
-    if (rowIndex === null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    onJumpToLine(diff.path, targetEditorLine(rows, rowIndex));
-  };
-
-  const onHostKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest("input, textarea")) return;
-
-    // Suppress DiffPatch's Chat review-comment hotkeys (C / Shift+Arrow) in IDE mode.
-    if (
-      !event.metaKey
-      && !event.ctrlKey
-      && !event.altKey
-      && (event.key === "c" || event.key === "C" || (event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown")))
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
-
-    if (event.key !== "Enter" && event.key !== " ") return;
-    const rowIndex = findGutterRow(event.target);
-    if (rowIndex === null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    onJumpToLine(diff.path, targetEditorLine(rows, rowIndex));
-  };
+  const handleGutterLineActivate = useCallback(
+    (_rowIndex: number, line: number) => {
+      onJumpToLine(diff.path, line);
+    },
+    [diff.path, onJumpToLine],
+  );
 
   const splitAllowed = paneWidth === 0 || paneWidth >= 560;
   const showHeaderStrip = Boolean(
@@ -470,14 +425,7 @@ export function DiffViewerPane({
             <p>{headerMeta.renameFrom ? "Renamed with no line changes." : "No text changes to display."}</p>
           </div>
         ) : (
-          <div
-            ref={patchHostRef}
-            className="ide-diff-patch-host"
-            data-jumpable={diff.status !== "deleted" ? "true" : undefined}
-            onPointerDownCapture={onHostPointerDownCapture}
-            onClickCapture={onHostClickCapture}
-            onKeyDownCapture={onHostKeyDownCapture}
-          >
+          <div ref={patchHostRef} className="ide-diff-patch-host">
             <DiffPatch
               lines={lines}
               path={diff.path}
@@ -492,6 +440,8 @@ export function DiffViewerPane({
               staging={diffScope === "worktree" ? diff.hunk_staging : undefined}
               narrow={paneWidth > 0 && paneWidth < 460}
               repoId={session.root.repoId}
+              reviewComments={false}
+              onGutterLineActivate={diff.status !== "deleted" ? handleGutterLineActivate : undefined}
             />
           </div>
         )}

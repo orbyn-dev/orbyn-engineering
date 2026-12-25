@@ -1,4 +1,4 @@
-import { routeHref } from "../../../../product/state/route";
+import { routeHref, useRoute } from "../../../../product/state/route";
 import type { Project } from "../../../../api/types";
 import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
 import { Loading } from "../../../../product/ui/states";
@@ -252,6 +252,8 @@ export function LiveEscapeLog({
   panel?: boolean;
 }) {
   const [measure, narrow] = useNarrow();
+  const route = useRoute();
+  const inSettings = route.name === "settings";
   const variant: LogVariant = panel ? "panel" : narrow ? "window" : "full";
   const read = useEscapeLog(project);
   const log = read.status === "ready" ? read.data : null;
@@ -263,7 +265,7 @@ export function LiveEscapeLog({
     <Frame live panel={panel}>
       {panel ? <PanelHead onOpen={() => { window.location.hash = href({ page: "escapes", project }); }} /> : null}
       <div className="cx-cwpg" ref={measure}>
-        {variant === "full" ? (
+        {variant === "full" && !inSettings ? (
           <div className="cx-flcr">
             <span>Dashboard</span>
             <Ic n="right" sm />

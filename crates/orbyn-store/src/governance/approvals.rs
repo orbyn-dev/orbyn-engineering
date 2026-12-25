@@ -544,13 +544,13 @@ impl Store {
         rows.map(|row| Ok(row?.0)).collect()
     }
 
-    /// Turning off agent access expires all pending device requests.
+    /// Expires every waiting device request. Turning the agent-access switch
+    /// off drops the requests it made, as it drops its grants.
     pub fn expire_pending_device_requests(&self, actor: &str) -> Result<usize> {
         let ids: Vec<String> = {
             let conn = self.reader();
-            let mut statement = conn.prepare_cached(
-                "SELECT id FROM approvals WHERE kind = 'device' AND state = 'pending'",
-            )?;
+            let sql = "SELECT id FROM approvals WHERE kind = 'device' AND state = 'pending'";
+            let mut statement = conn.prepare_cached(sql)?;
             let rows = statement.query_map([], |row| row.get(0))?;
             rows.collect::<Result<Vec<_>, _>>()?
         };

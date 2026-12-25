@@ -55,9 +55,9 @@ test("panel-workflow: review, edit, check Terminal and Browser, then recover the
     return match && header ? match.top - header.bottom : -1;
   })).toBeGreaterThanOrEqual(0);
   await find.press("Escape");
-  const more = panel(page).getByRole("button", { name: "More tabs" });
-  await expect(more).toHaveAccessibleDescription(/attention needed/);
-  await more.press("Enter");
+  const plus = panel(page).getByRole("button", { name: "Open a tab" });
+  await expect(plus).toHaveAccessibleDescription(/Attention needed/);
+  await plus.press("Enter");
   const file = page.getByRole("menuitem", { name: "second.ts, unsaved changes" });
   await expect(file).toContainText("Unsaved");
   await file.press("Enter");
@@ -109,21 +109,18 @@ for (const [name, theme] of themes) {
       await page.mouse.up();
       await expect.poll(() => context.evaluate((node) => Math.round(node.getBoundingClientRect().width))).toBe(width);
       await expect(context.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
-      await expect.poll(() => context.locator(".ctx-tabs").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
       if (width === 380) {
         const label = context.getByRole("tab", { name: "Changes" }).locator(".ctx-tab-label");
         await expect.poll(() => label.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
       }
       await capture(String(width));
       if (width === 380) {
-        for (const label of ["More tabs", "Open a tab"]) {
-          const button = context.getByRole("button", { name: label });
-          await button.click();
-          await expect(page.getByRole("menu", { name: label })).toBeVisible();
-          await capture(label === "More tabs" ? "more" : "add");
-          await page.keyboard.press("Escape");
-          await expect(button).toBeFocused();
-        }
+        const button = context.getByRole("button", { name: "Open a tab" });
+        await button.click();
+        await expect(page.getByRole("menu", { name: "Open a tab" })).toBeVisible();
+        await capture("add");
+        await page.keyboard.press("Escape");
+        await expect(button).toBeFocused();
       }
     }
     await openTool(page, "Browser");

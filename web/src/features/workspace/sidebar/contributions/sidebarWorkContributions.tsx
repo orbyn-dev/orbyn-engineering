@@ -38,7 +38,7 @@ export const SIDEBAR_WORK_CONTRIBUTIONS: readonly ContributionEntry<SidebarWorkC
           label="Reviews"
           icon={<GitPullRequest size={16} aria-hidden />}
           route={{ name: "pulls" }}
-          current={route.name === "pulls"}
+          current={route.name === "pulls" || route.name === "gate"}
           badge={<Suspense fallback={null}><LazyPullsCount /></Suspense>}
         />
       ),
@@ -57,12 +57,13 @@ export const SIDEBAR_WORK_CONTRIBUTIONS: readonly ContributionEntry<SidebarWorkC
     { id: "work.usage", order: 60, render: ({ route }) => <WorkNavRow label="Usage" icon={<BarChart3 size={16} aria-hidden />} route={{ name: "usage" }} current={route.name === "usage"} /> },
     { id: "work.skills", order: 70, render: ({ route }) => <WorkNavRow label="Skills" icon={<BookOpen size={16} aria-hidden />} route={{ name: "skills" }} current={route.name === "skills"} /> },
     { id: "work.memory", order: 80, render: ({ route }) => <WorkNavRow label="Memory" icon={<Brain size={16} aria-hidden />} route={{ name: "memory" }} current={route.name === "memory"} /> },
-    { id: "work.security-review", order: 90, render: ({ route }) => <WorkNavRow label="Security review" icon={<ShieldAlert size={16} aria-hidden />} route={{ name: "security-review" }} current={route.name === "security-review"} /> },
+    { id: "work.security-review", order: 90, render: ({ route }) => <WorkNavRow label="Security review" icon={<ShieldAlert size={16} aria-hidden />} route={{ name: "security-review" }} current={route.name === "security-review" || route.name === "inspect"} /> },
   ]),
 );
 
 export const SIDEBAR_TOOL_ROUTE_NAMES = [
   "pulls",
+  "gate",
   "issues",
   "tasks",
   "plugins",
@@ -70,6 +71,7 @@ export const SIDEBAR_TOOL_ROUTE_NAMES = [
   "skills",
   "memory",
   "security-review",
+  "inspect",
 ] as const;
 
 export function SidebarCrewLink({ route }: { route: Route }) {

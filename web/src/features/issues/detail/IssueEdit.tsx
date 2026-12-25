@@ -113,7 +113,9 @@ export function useDescriptionEditor(props: TextEdit) {
         onKeyDown={(event) => { if (event.key === "Escape" && !writing) { event.stopPropagation(); cancel(); } }}
       />
       <div className="iss-edit-foot">
-        <span className={problem ? "iss-edit-count iss-edit-over" : "iss-edit-count iss-quiet"}>{Math.ceil(bytes / 1024)} of {BODY_MAX / 1024} KiB</span>
+        {problem !== null || bytes >= BODY_MAX * 0.8 ? (
+          <span className={problem ? "iss-edit-count iss-edit-over" : "iss-edit-count iss-quiet"}>{Math.ceil(bytes / 1024)} of {BODY_MAX / 1024} KiB</span>
+        ) : null}
         <Button small onClick={cancel} disabled={writing}>Cancel</Button>
         <Button small tone="primary" type="submit" busy={writing} disabled={blocked}>Save</Button>
       </div>

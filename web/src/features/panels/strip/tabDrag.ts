@@ -181,10 +181,11 @@ export function useTabDrag({
     const from = latest.current.shown.indexOf(id);
     if (from < 0) return;
     const listLeft = list.current?.getBoundingClientRect().left ?? 0;
+    const scrollLeft = list.current?.scrollLeft ?? 0;
     const metrics: SlotMetric[] = slots.map((slot) => {
       const rect = slot.getBoundingClientRect();
       return {
-        left: rect.left - listLeft,
+        left: rect.left - listLeft + scrollLeft,
         width: rect.width,
         center: rect.left + rect.width / 2,
       };

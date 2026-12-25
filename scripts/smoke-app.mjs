@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { startupDiagnostics } from "./smoke-app-diagnostics.mjs";
+import { assertHandoffOutcome, startupDiagnostics } from "./smoke-app-diagnostics.mjs";
 import { smokeAppEnvironment } from "./smoke-app-environment.mjs";
 import { resolveMacosAppExecutable, resolveWindowsAppExecutable } from "./smoke-app-install.mjs";
 import { checkProviders } from "./smoke-app-providers.mjs";
@@ -171,10 +171,8 @@ async function main() {
 
     const second = launch(exe, ["orbyn://usage"]);
     const outcome = await Promise.race([second.exited, delay(HANDOFF_LIMIT_MS)]);
-    if (!outcome) {
-      stop(second, true);
-      throw new Error("A second launch did not hand over and exit.");
-    }
+    if (!outcome) stop(second, true);
+    assertHandoffOutcome(outcome);
     if (!app.running) throw new Error("The first app died when the second launched.");
     console.log("A second launch handed over:", outcome);
 

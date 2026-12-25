@@ -68,7 +68,6 @@ export function BrowserSettingsGroup() {
     : ["preview_appearance", "preview_zoom", "enable_agent_browser_access"];
   const prefs = useAsync(`plugins-browser-prefs:${keys.join(",")}`, (signal) => queryPreferences({ scope: {}, keys }, signal), { keep: true });
   const linkTarget = useUi((state) => state.linkTarget);
-  const autoFloat = useUi((state) => state.autoFloatPreview);
   const setPrefs = useUi((state) => state.setPrefs);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [failedSave, setFailedSave] = useState<FailedSave | null>(null);
@@ -138,9 +137,6 @@ export function BrowserSettingsGroup() {
             <ToggleSwitch checked={macLinksRow.value === true} disabled={busy} label="Open links from other apps here" hideLabel onChange={(checked) => saveValue(macLinksRow, checked)} />
           </Row>
         ) : null}
-        <Row title="Float pages agents open" description="Float a page over the chat instead of replacing the panel">
-          <ToggleSwitch checked={autoFloat} label="Float pages agents open" hideLabel onChange={(checked) => setPrefs({ autoFloatPreview: checked })} />
-        </Row>
         {prefs.status === "ready" && agentBrowserRow ? (
           <Row
             title="Let agents use the browser"

@@ -11,7 +11,8 @@ use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use futures_util::{Stream, StreamExt, stream};
-use orbyn_contracts::{AgUiEvent, ApprovalState, ThreadEvent};
+use orbyn_contracts::{AgUiEvent, ApprovalState, MessageSearchEvent, ThreadEvent};
+use orbyn_core::conversation::search::{SearchCursor, SearchScope};
 use orbyn_core::{Core, CoreError};
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -34,6 +35,8 @@ pub fn routes() -> Router<AppState> {
 
 const BATCH: u32 = 500;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
+/// How many messages one page of a streamed search reads.
+pub(super) const SEARCH_PAGE: usize = 200;
 /// The actor recorded for decisions arriving through the AG-UI endpoint.
 const AGUI_ACTOR: &str = "agui-client";
 
@@ -49,17 +52,18 @@ impl Follower {
     /// read and the wait still ends the wait.
     pub(super) async fn next_batch(&mut self) -> Option<Vec<ThreadEvent>> {
         loop {
-            let core = self.core.clone();
-            let thread_id = self.thread_id.clone();
-            let cursor = self.cursor;
-            let read = crate::http::blocking_read(move || {
-                core.thread_events_after(&thread_id, cursor, BATCH)
-            })
-            .await;
-            let batch = match read.and_then(|batch| batch) {
-                Ok(batch) => batch,
-                Err(error) => {
+            let (core, id, cursor) = (self.core.clone(), self.thread_id.clone(), self.cursor);
+            let res =
+                tokio::task::spawn_blocking(move || core.thread_events_after(&id, cursor, BATCH))
+                    .await;
+            let batch = match res {
+                Ok(Ok(batch)) => batch,
+                Ok(Err(error)) => {
                     tracing::warn!(%error, "could not read the event log");
+                    return None;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "event log blocking task failed");
                     return None;
                 }
             };
@@ -69,6 +73,68 @@ impl Follower {
             }
             // A closed channel means the thread was deleted.
             self.wake.changed().await.ok()?;
+        }
+    }
+}
+
+pub(super) struct SearchFrames {
+    pub(super) core: Arc<Core>,
+    pub(super) query: String,
+    pub(super) scope: SearchScope,
+    pub(super) cursor: SearchCursor,
+    pub(super) pending: VecDeque<MessageSearchEvent>,
+    pub(super) words: Vec<String>,
+    pub(super) too_short: bool,
+    pub(super) finished: bool,
+}
+
+impl SearchFrames {
+    pub(super) async fn next_sse_frame(mut self) -> Option<(Result<Event, Infallible>, Self)> {
+        loop {
+            if let Some(event) = self.pending.pop_front() {
+                return Some((Ok(Event::default().json_data(&event).ok()?), self));
+            }
+            if self.finished {
+                return None;
+            }
+            if self.cursor.done() {
+                self.finished = true;
+                let event = MessageSearchEvent::Done {
+                    words: std::mem::take(&mut self.words),
+                    too_short: self.too_short,
+                    truncated: self.cursor.truncated(),
+                };
+                return Some((Ok(Event::default().json_data(&event).ok()?), self));
+            }
+            let (page_res, mut this) = tokio::task::spawn_blocking(move || {
+                let res = self.core.search_messages_page(
+                    &self.query,
+                    &self.scope,
+                    &mut self.cursor,
+                    SEARCH_PAGE,
+                );
+                (res, self)
+            })
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "search stream blocking task failed"))
+            .ok()?;
+            match page_res {
+                Ok(page) => {
+                    (this.words, this.too_short) = (page.words, page.too_short);
+                    for hit in page.hits {
+                        this.pending.push_back(MessageSearchEvent::Hit { hit });
+                    }
+                }
+                Err(error) => {
+                    this.finished = true;
+                    let event = MessageSearchEvent::Failed {
+                        code: error.code().to_owned(),
+                        message: error.public_message(),
+                    };
+                    return Some((Ok(Event::default().json_data(&event).ok()?), this));
+                }
+            }
+            self = this;
         }
     }
 }
@@ -99,14 +165,21 @@ pub async fn thread_events(
     headers: HeaderMap,
     query: QueryMap,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
-    state.core.thread(&id)?;
     let cursor = headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
         .or_else(|| query.get("after").map(String::as_str))
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
-    let newest = state.core.thread_latest_seq(&id)?;
+    let newest = {
+        let (core, id) = (state.core.clone(), id.clone());
+        tokio::task::spawn_blocking(move || {
+            core.thread(&id)?;
+            core.thread_latest_seq(&id)
+        })
+        .await
+        .map_err(|e| CoreError::Internal(format!("thread stream init failed: {e}")))??
+    };
     let stale_cursor = cursor > newest;
     let resync = if stale_cursor {
         Some(Ok(Event::default()

@@ -2,6 +2,7 @@
 //! commit with post-commit follower wakeups, and shared row/wire helpers.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use orbyn_contracts::{AgUiEvent, Run, RunState, ThreadEvent};
@@ -15,6 +16,7 @@ use crate::hub::EventHub;
 use crate::util::now;
 use crate::{Store, crew_escape_retention, migrations, plan_preview_upgrade};
 
+pub(crate) mod events_batch;
 pub(crate) mod integrity;
 pub(crate) mod migration_checksum;
 pub(crate) mod pragmas;
@@ -24,7 +26,8 @@ mod security_review;
 pub(crate) mod tool_call_hygiene;
 #[cfg(test)]
 mod tool_call_hygiene_tests;
-
+#[cfg(test)]
+mod write_batch_tests;
 pub use read_pool::ReadGuard;
 pub use tool_call_hygiene::{
     MAX_TOOL_CALL_RETENTION_DAYS, MIN_TOOL_CALL_RETENTION_DAYS, ToolCallHygieneReport,
@@ -54,8 +57,8 @@ impl Store {
             quarantined,
             cancels: Mutex::default(),
             vault_needles: crate::governance::vault::VaultRedactionCache::default(),
-            usage_inserts: std::sync::atomic::AtomicU64::new(0),
             revisions: revisions::WriteRevisions::default(),
+            usage_prune_count: AtomicU64::new(0),
         })
     }
 
@@ -119,6 +122,7 @@ impl Store {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
         self.vault_needles.replace(Vec::new());
+        self.usage_prune_count.store(0, Ordering::Relaxed);
         self.revisions.bump();
         self.project_changes.send_modify(|n| *n += 1);
         self.run_changes.send_modify(|n| *n += 1);
@@ -471,8 +475,71 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
     )
 }
 
-mod events;
-pub(crate) use events::{insert_event, insert_events};
+pub(crate) fn insert_event(
+    tx: &Transaction<'_>,
+    appended: &mut Appended,
+    thread_id: &str,
+    run_id: Option<&str>,
+    event: &AgUiEvent,
+) -> Result<ThreadEvent> {
+    let ts = now();
+    let seq: i64 = tx
+        .prepare_cached("UPDATE threads SET next_seq = next_seq + 1, updated_at = ?2 WHERE id = ?1 RETURNING next_seq - 1")?
+        .query_row(params![thread_id, ts], |row| row.get(0))?;
+    let record = ThreadEvent {
+        seq,
+        thread_id: thread_id.to_owned(),
+        run_id: run_id.map(str::to_owned),
+        ts,
+        event: event.clone(),
+    };
+    tx.prepare_cached(events_batch::INSERT_EVENT_SQL)?
+        .execute(params![
+            record.thread_id,
+            record.seq,
+            record.run_id,
+            record.ts,
+            serde_json::to_string(event)?
+        ])?;
+    match event {
+        AgUiEvent::TextMessageStart { message_id, role } => {
+            index_message(tx, &record, message_id, role, "")?;
+        }
+        AgUiEvent::TextMessageContent { message_id, delta } => {
+            index_message(tx, &record, message_id, "assistant", delta)?;
+        }
+        _ => {}
+    }
+    appended.0.push((thread_id.to_owned(), seq));
+    Ok(record)
+}
+
+/// Keeps the whole text of a message beside the log, for search.
+pub(crate) fn index_message(
+    tx: &Transaction<'_>,
+    record: &ThreadEvent,
+    message_id: &str,
+    role: &str,
+    text: &str,
+) -> Result<()> {
+    events_batch::exec_cached(
+        tx,
+        "INSERT INTO thread_messages (thread_id, run_key, message_id, seq, role, ts, text)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT (thread_id, run_key, message_id)
+         DO UPDATE SET text = text || excluded.text",
+        params![
+            record.thread_id,
+            record.run_id.as_deref().unwrap_or(""),
+            message_id,
+            record.seq,
+            role,
+            record.ts,
+            text
+        ],
+    )?;
+    Ok(())
+}
 
 /// The serde name of a unit enum, which is also its stored form.
 pub(crate) fn wire_name<T: Serialize>(value: T) -> Result<String> {

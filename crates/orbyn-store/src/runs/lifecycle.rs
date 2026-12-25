@@ -5,6 +5,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::json;
 
 use super::RUN_COLUMNS;
+use crate::db::events_batch::insert_events_batch;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
 use crate::{
@@ -128,14 +129,13 @@ impl Store {
 
     /// Appends an engine event for a live run owned by this process.
     pub fn append_run_event(&self, run_id: &str, event: &AgUiEvent) -> Result<ThreadEvent> {
-        self.commit(|tx, appended| {
-            let guard = guard_active(tx, &self.epoch, run_id)?;
-            insert_event(tx, appended, &guard.thread_id, Some(run_id), event)
-        })
+        self.append_run_events(run_id, std::slice::from_ref(event))?
+            .pop()
+            .ok_or_else(|| CoreError::Internal("missing appended event".into()))
     }
 
-    /// Append a shaped batch under one ownership check. A failed insert rolls
-    /// back both the reserved sequence range and the message search index.
+    /// Atomically verifies the run is active and appends `events` in a single transaction;
+    /// an empty slice returns `Ok(Vec::new())` without running `guard_active`.
     pub fn append_run_events(
         &self,
         run_id: &str,
@@ -146,7 +146,7 @@ impl Store {
         }
         self.commit(|tx, appended| {
             let guard = guard_active(tx, &self.epoch, run_id)?;
-            crate::db::insert_events(tx, appended, &guard.thread_id, run_id, events)
+            insert_events_batch(tx, appended, &guard.thread_id, Some(run_id), events)
         })
     }
 
@@ -165,7 +165,7 @@ impl Store {
         self.commit(|tx, appended| {
             let guard = guard_active(tx, &self.epoch, run_id)?;
             insert_audit(tx, audit)?;
-            crate::db::insert_events(tx, appended, &guard.thread_id, run_id, events)
+            insert_events_batch(tx, appended, &guard.thread_id, Some(run_id), events)
         })
     }
 

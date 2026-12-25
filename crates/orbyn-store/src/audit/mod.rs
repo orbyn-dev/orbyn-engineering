@@ -57,22 +57,23 @@ impl Store {
 }
 
 pub(crate) fn insert_audit(tx: &Transaction<'_>, record: &AuditRecord) -> Result<i64> {
-    tx.prepare_cached(
+    crate::db::events_batch::exec_cached(
+        tx,
         "INSERT INTO audit_events
             (ts, actor, action, target, decision, source, thread_id, run_id, detail)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-    )?
-    .execute(params![
-        now(),
-        record.actor,
-        record.action,
-        record.target,
-        record.decision.map(wire_name).transpose()?,
-        record.source,
-        record.thread_id,
-        record.run_id,
-        serde_json::to_string(&record.detail)?,
-    ])?;
+        params![
+            now(),
+            record.actor,
+            record.action,
+            record.target,
+            record.decision.map(wire_name).transpose()?,
+            record.source,
+            record.thread_id,
+            record.run_id,
+            serde_json::to_string(&record.detail)?,
+        ],
+    )?;
     Ok(tx.last_insert_rowid())
 }
 

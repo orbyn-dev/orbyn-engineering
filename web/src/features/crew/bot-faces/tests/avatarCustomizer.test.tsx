@@ -244,11 +244,12 @@ describe("BotAvatarPicker persistence and cross-surface propagation", () => {
     );
     expect(sanitized.roles[0]?.savedFace).toEqual({ face_shape: "sprout", face_color: "terracotta" });
 
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
     await user.click(screen.getByRole("button", { name: "Customize avatar for new role" }));
     const newDialog = screen.getByRole("dialog", { name: "Face style for New role" });
     await user.click(within(newDialog).getByRole("radio", { name: "Star" }));
     await user.click(within(newDialog).getByRole("radio", { name: "Indigo" }));
-    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "Add role" }));
     expect(useCrewProfiles.getState().global.roles.at(-1)?.savedFace).toEqual({ face_shape: "star", face_color: "indigo" });
   });
 

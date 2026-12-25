@@ -138,6 +138,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     );
 
     expect(screen.getByRole("heading", { name: "Add provider" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Recheck" })).toBeVisible();
     const table = await screen.findByRole("table", { name: "Add provider" });
     const providersGroup = within(table).getByRole("rowgroup", { name: "Providers" });
     const rowOf = (name: string) => within(providersGroup).getByText(name, { selector: ".name" }).closest("[role=row]") as HTMLElement;
@@ -171,6 +172,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     expect(within(rowOf("Pi")).getByText("Not installed", { selector: ".native-status-pill-label" })).toBeVisible();
     expect(within(rowOf("Pi")).queryByText(/brew install gemini-cli/)).toBeNull();
     expect(within(rowOf("Muse")).getByText("Not installed", { selector: ".native-status-pill-label" })).toBeVisible();
+    expect(within(rowOf("Muse")).getByRole("button", { name: "Recheck Muse" })).toBeVisible();
     expect(within(rowOf("Custom local ACP command")).getByText("Custom", { selector: ".native-status-pill-label" })).toBeVisible();
 
     expect(within(table).queryByRole("rowgroup", { name: "Not built yet" })).toBeNull();
@@ -425,7 +427,7 @@ describe("engine-new-list: Settings › Providers › Add provider", () => {
     expect(screen.queryByRole("button", { name: "Add connection" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add instance for Orbyn Harness" })).toBeNull();
     const harnessLink = screen.getByRole("link", { name: "Configure Orbyn Harness" });
-    expect(harnessLink).toHaveAttribute("href", "#/settings/harness");
+    expect(harnessLink).toHaveAttribute("href", "#/settings/providers/harness-providers");
     expect(screen.getByText(/Looking for direct API keys or local model servers\?/i)).toBeVisible();
 
     const search = screen.getByRole("textbox", { name: "Search providers" });

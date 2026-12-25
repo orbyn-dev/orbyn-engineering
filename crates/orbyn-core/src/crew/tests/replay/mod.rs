@@ -136,22 +136,20 @@ pub(super) fn replace_plan(w: &World, plan: SessionPlan) -> SessionPlanState {
         .unwrap()
 }
 
-/// Claim a board step for the invented U2 builder.
+/// Keep reviews independent of the U2 builder, including prerequisite checks.
 pub(super) fn claim_step(
     w: &World,
     goal_id: &str,
     step: &str,
     task: &str,
 ) -> crate::error::Result<orbyn_contracts::CrewGoal> {
-    w.core.store.claim_crew_goal_step(
-        &w.lead,
-        goal_id,
-        step,
-        task,
-        "U2",
-        "U2",
-        "Owns the shared controls.",
-    )
+    let (bot, reason) = match step {
+        "T-review" | "T-final" | "u1-review" => ("U4", "Reviews the work independently."),
+        _ => ("U2", "Owns the shared controls."),
+    };
+    w.core
+        .store
+        .claim_crew_goal_step(&w.lead, goal_id, step, task, bot, bot, reason)
 }
 
 /// Record an attempt as started on the fake engine.

@@ -134,14 +134,14 @@ export function IssuesToolbar(props: ToolbarProps) {
       <div className="iss-tabs" role="group" aria-label="State">
         {STATES.map(([id, word]) => (
           <button key={id} type="button" aria-pressed={query.state === id} onClick={() => onQuery({ ...query, state: id })}>
-            {id === "all" ? word : `${word} · ${countText(counts?.[id])}`}
+            {id === "all" ? word : <>{word} <span className="iss-tab-count">{countText(counts?.[id])}</span></>}
           </button>
         ))}
       </div>
       <form className="iss-search" role="search" onSubmit={submit}>
         <Search size={14} aria-hidden />
-        <input ref={input} type="search" aria-label="Search issues" placeholder={props.compact ? "Filter issues" : "Search, or label:bug"} value={text} onChange={(event) => setText(event.target.value)} />
-        {phone ? null : <kbd aria-hidden>/</kbd>}
+        <input ref={input} type="search" aria-label="Search issues" placeholder={props.compact ? "Filter…" : "Search, or label:bug"} value={text} onChange={(event) => setText(event.target.value)} />
+        {phone || props.compact ? null : <kbd aria-hidden>/</kbd>}
       </form>
       <div className="iss-ctls">
         {phone ? <span className="iss-quiet">{trackerLabel}</span> : (
