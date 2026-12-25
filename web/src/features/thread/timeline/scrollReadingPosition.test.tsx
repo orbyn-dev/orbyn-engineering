@@ -20,16 +20,13 @@ const original = {
   scrollIntoView: Element.prototype.scrollIntoView,
 };
 let frameTimers = new Set<ReturnType<typeof setTimeout>>();
-const heights = new Map<string, number>();
-let width = 800;
-let deferScroll = false;
 let callbacks: ResizeObserverCallback[] = [];
 
 const stackHeight = (children: Element[]): number =>
   children.reduce((sum, child) => sum + blockHeight(child) + 16, 0);
 function blockHeight(child: Element): number {
   const key = (child as HTMLElement).dataset?.entry;
-  if (key) return heights.get(key) ?? HEIGHT;
+  if (key) return HEIGHT;
   return Number.parseFloat((child as HTMLElement).style?.height || "0") || 0;
 }
 
@@ -44,11 +41,11 @@ function layout() {
     set(this: HTMLElement, value: number) {
       const max = Math.max(0, (this as HTMLElement).scrollHeight - VIEW);
       scrollTops.set(this, Math.min(max, Math.max(0, value)));
-      if (!deferScroll) this.dispatchEvent(new Event("scroll"));
+      this.dispatchEvent(new Event("scroll"));
     },
   });
   Object.defineProperty(proto, "clientHeight", { configurable: true, get: () => VIEW });
-  Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => width });
+  Object.defineProperty(proto, "clientWidth", { configurable: true, get: () => 800 });
   Object.defineProperty(proto, "scrollHeight", {
     configurable: true,
     get(this: HTMLElement) {
@@ -121,9 +118,6 @@ const resize = () =>
   });
 
 beforeEach(() => {
-  heights.clear();
-  deferScroll = false;
-  width = 800;
   callbacks = [];
   layout();
   // The windowed rows need an animation frame for find; schedule it on a tracked timer so a test
@@ -144,9 +138,6 @@ afterEach(() => {
   for (const timer of frameTimers) clearTimeout(timer);
   frameTimers.clear();
   callbacks = [];
-  heights.clear();
-  deferScroll = false;
-  width = 800;
   // Restore the real DOM measurement prototypes before any other file in this worker runs.
   for (const key of ["scrollTop", "clientHeight", "clientWidth", "scrollHeight"] as const) {
     if (original[key]) Object.defineProperty(proto, key, original[key]!);
