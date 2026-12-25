@@ -348,6 +348,8 @@ describe("routes", () => {
     expect(parseRoute("#/nowhere")).toEqual({ name: "not-found", path: "nowhere" });
     expect(parseRoute("#/settings/nope")).toEqual({ name: "settings", section: null, unknown: "nope" });
     expect(routeHref({ name: "gate" })).toBe("#/gate");
+    expect(routeHref({ name: "pulls", tab: "gate" })).toBe("#/pulls?tab=gate");
+    expect(parseRoute("#/pulls?tab=gate")).toEqual({ name: "pulls", tab: "gate" });
     expect(parseRoute("#/gate")).toEqual({ name: "gate" });
     expect(parseRoute("#/gate/")).toEqual({ name: "gate" });
     expect(parseRoute("#/review-gate")).toEqual({ name: "gate" });

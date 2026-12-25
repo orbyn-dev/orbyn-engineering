@@ -118,7 +118,7 @@ export type Route =
   | { name: "crew"; tab: CrewTab; goal?: string; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" | "watches" }
   /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
   /** A pull request is a project's and a number's; `repo` names which of the project's repositories it is in, absent for the project's own. */
-  | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean; repo?: string }
+  | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean; repo?: string; tab?: "gate" }
   /** The issues of the connected trackers, or one issue by its tracker, scope and key (a key is unique only within a scope). Drawn only while the service reports issues. */
   | { name: "issues"; tracker?: string; scope?: string; key?: string };
 
@@ -252,6 +252,7 @@ export function routeHref(route: Route): string {
       }
     }
     case "pulls":
+      if (route.tab === "gate") return "#/pulls?tab=gate";
       if (route.project !== undefined && route.number !== undefined) {
         const query = [...(route.run ? ["run=1"] : []), ...(route.repo ? [`repo=${enc(route.repo)}`] : [])].join("&");
         return `#/pulls/${enc(route.project)}/${route.number}${query ? `?${query}` : ""}`;
@@ -418,6 +419,7 @@ export function parseRoute(hash: string): Route {
       });
     }
     case "pulls": {
+      if (params.get("tab") === "gate") return { name: "pulls", tab: "gate" };
       const number = Number(second);
       if (first && Number.isInteger(number) && number > 0) return { name: "pulls", project: first, number, ...(params.get("run") === "1" ? { run: true } : {}), ...(params.get("repo") ? { repo: params.get("repo")! } : {}) };
       // `pulls/<project>/branch/<name>`: the branch that has no pull request yet.
