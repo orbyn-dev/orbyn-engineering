@@ -56,6 +56,8 @@ export function DockedThreadBar({ threadId, narrow = false, onClose }: DockedThr
     });
   };
 
+  if (narrow && !activeFile) return null;
+
   return (
     <div className="ide-dock-bar" aria-label="Docked thread context">
       {dropHint.active ? (
