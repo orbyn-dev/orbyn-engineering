@@ -465,7 +465,6 @@
 .pulls-workspace .pulls-rail { background: transparent; }
 .pulls-workspace .pulls-rail-list { padding-inline: 8px; }
 .pulls-workspace .pulls-rail-item { padding: 12px 10px; border-radius: 8px; }
-.pulls-workspace .pulls-rail-item[aria-selected="true"] { background: var(--color-selected); }
 .pulls-workspace .pulls-rail-head { padding: 14px 12px 10px; }
 
 .pulls-rail-tools { display: flex; align-items: center; gap: 2px; }

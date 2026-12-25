@@ -310,7 +310,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   };
   const refreshButton = (
     <IconButton label="Refresh" aria-busy={loading || refreshing || undefined} onClick={refreshByPerson}>
-      {loading || refreshing ? <i className="pulls-refresh-spin spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}
+      {loading || refreshing ? <i className="pull-spin spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}
     </IconButton>
   );
   const emptyCols = emptyColumns(rows, details.byKey, viewers);

@@ -10,7 +10,7 @@ import { useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as codeNavigation from "../../../product/state/navigation/codeNavigation";
-import { numberedPatch, PullCode } from "./PullCode";
+import { PullCode } from "./PullCode";
 import { useReviewRevision } from "./reviewRevision";
 import { PullRepoScope } from "./pullRepo";
 
@@ -64,25 +64,6 @@ beforeEach(() => {
   vi.spyOn(pullsApi, "projectWorktrees").mockResolvedValue({ project_id: "p", git: true, worktrees: [{ id: "wt-main", name: "p", path: "/p", branch: "main", detached: false, head: "abc", is_main: true, is_subfolder: false, read_only: false, read_only_reason: null, threads: [], dirty: null }] });
 });
 afterEach(() => vi.restoreAllMocks());
-
-describe("numbering a patch", () => {
-  it("numbers the new file's lines and leaves the hunk headers and removed lines unnumbered", () => {
-    expect(numberedPatch("@@ -1,3 +10,3 @@\n context\n-old\n+new\n tail")).toEqual([
-      { text: "@@ -1,3 +10,3 @@", line: null },
-      { text: " context", line: 10 },
-      { text: "-old", line: null },
-      { text: "+new", line: 11 },
-      { text: " tail", line: 12 },
-    ]);
-  });
-
-  it("starts at zero when a patch opens without a hunk header", () => {
-    expect(numberedPatch("+first\n+second")).toEqual([
-      { text: "+first", line: 0 },
-      { text: "+second", line: 1 },
-    ]);
-  });
-});
 
 describe("the changed files", () => {
   it("pr-detail-files: shows each file's diff and counts, the viewed marks and the files with no diff", async () => {

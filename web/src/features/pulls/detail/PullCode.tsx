@@ -18,28 +18,6 @@ import { openCodeLocation } from "../../../product/state/navigation/codeNavigati
 import { pullsApi, pullsIn } from "../api";
 import { repoPart, useFileList, useFileReader, usePullRepo } from "./pullRepo";
 
-interface PatchLine {
-  text: string;
-  /** The line in the new file, for lines that have one. */
-  line: number | null;
-}
-
-/** Numbers a unified patch by the new file, which is where a review comment lands. */
-export function numberedPatch(patch: string): PatchLine[] {
-  let next = 0;
-  return patch.split("\n").map((text) => {
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(text);
-    if (hunk) {
-      next = Number(hunk[1]);
-      return { text, line: null };
-    }
-    if (text.startsWith("-")) return { text, line: null };
-    const line = next;
-    next += 1;
-    return { text, line };
-  });
-}
-
 /** Numbers old and new lines of a unified patch, preserving hunk headers. */
 export function unifiedPatch(patch: string): Row[] {
   const parsed = parsePatch(patch);

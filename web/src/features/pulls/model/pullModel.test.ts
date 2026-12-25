@@ -4,7 +4,6 @@ import type { PullListEntry } from "../../../api/types";
 import {
   activeChips,
   bodyOpensWith,
-  changesNeedYou,
   checksOf,
   checksView,
   conflictWords,
@@ -275,10 +274,6 @@ describe("who a review waits on", () => {
     expect(ownPull(pull({ author: "riley" }), ["me"])).toBe(false);
     expect(ownPull(pull({ author: null }), ["me"])).toBe(false);
     expect(ownPull(pull({ author: "me" }), [])).toBe(false);
-  });
-  it("is amber for changes only on the person's own pull request", () => {
-    expect(changesNeedYou(pull({ author: "me" }), ["me"])).toBe(true);
-    expect(changesNeedYou(pull({ author: "riley" }), ["me"])).toBe(false);
   });
   it("leaves a word in Reviewers for Approved and Changes, amber only on the person's own pull request", () => {
     expect(reviewersWord(pull({ review_state: "approved" }), ["me"])).toEqual({ label: "Approved", tone: "quiet" });
