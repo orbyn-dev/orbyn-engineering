@@ -29,10 +29,17 @@ impl Core {
         &self,
         project_id: &str,
         task_key: &str,
-    ) -> HashSet<String> {
+    ) -> crate::error::Result<HashSet<String>> {
         self.store
             .decision_task_seen(project_id, task_key)
-            .unwrap_or_default()
+            .inspect_err(|error| {
+                tracing::warn!(
+                    project_id,
+                    task_key,
+                    %error,
+                    "could not read seen decision versions for task"
+                );
+            })
     }
 
     pub(super) fn record_decisions(
@@ -120,4 +127,43 @@ pub(super) fn chief_task_key(thread: &Thread, prompt: &str) -> String {
 
 pub(super) fn channel_task_key(thread: &Thread, task_id: &str) -> String {
     format!("channel:{}:{}", thread.id, task_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::store::NewProject;
+    use crate::testing::TempDir;
+    use crate::{Core, CoreConfig};
+
+    #[test]
+    fn planning_seen_versions_propagates_store_error_instead_of_returning_empty() {
+        let dir = TempDir::new();
+        let config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        let core = Core::open(config).unwrap();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: "/project",
+                name: "project",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        core.store.trust_project(&project.id, "test").unwrap();
+
+        // Normal absent rows return Ok(empty).
+        assert!(
+            core.planning_seen_versions(&project.id, "task-1")
+                .unwrap()
+                .is_empty()
+        );
+
+        // Genuine SQLite failure propagates Err instead of silently returning empty.
+        core.store
+            .reader()
+            .execute_batch("DROP TABLE crew_decision_task_seen;")
+            .unwrap();
+        assert!(core.planning_seen_versions(&project.id, "task-1").is_err());
+    }
 }

@@ -122,7 +122,6 @@ impl Core {
                 }
             }
 
-            let mut seen_versions = self.planning_seen_versions(&thread.project_id, &task_key);
             let input = DecisionResolutionInput {
                 project_id: &thread.project_id,
                 task_text: task,
@@ -130,7 +129,11 @@ impl Core {
                 impacted_symbols,
                 current_revision,
             };
-            match self.resolve_decisions_for_task(&input, &mut seen_versions) {
+            match self
+                .planning_seen_versions(&thread.project_id, &task_key)
+                .and_then(|mut seen_versions| {
+                    self.resolve_decisions_for_task(&input, &mut seen_versions)
+                }) {
                 Ok(resolution) => {
                     self.record_decisions(thread, &task_key, &resolution, current_revision);
                     if let Some(section) = format_decision_context(&resolution, current_revision) {

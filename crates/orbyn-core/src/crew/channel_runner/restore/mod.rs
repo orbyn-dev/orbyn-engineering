@@ -162,10 +162,19 @@ pub(crate) fn extract_thread_items(
         Vec::new(),
         HashMap::<String, (i64, String, String)>::new(),
     );
-    for ev in store
-        .effective_handoff_events(tid, through, &[])
-        .unwrap_or_default()
-    {
+    let events = match store.effective_handoff_events(tid, through, &[]) {
+        Ok(events) => events,
+        Err(err) => {
+            tracing::warn!(
+                thread_id = tid,
+                through,
+                %err,
+                "failed to read effective handoff events for thread context restore"
+            );
+            Vec::new()
+        }
+    };
+    for ev in events {
         match ev.event {
             AgUiEvent::TextMessageStart { message_id, role } => {
                 roles.insert(message_id, role);
