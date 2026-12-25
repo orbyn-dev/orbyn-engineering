@@ -14,15 +14,24 @@ use crate::crew::start::{Launch, Links};
 use crate::crew::tests::support::harness::{Turn, World, brief, key, world};
 use crate::crew::tool::stamp_now;
 
-fn project(w: &World) -> String {
+/// The one row a read returned, unpacked by pattern so a test never reads a place in the list.
+pub(super) fn one<'a, T: std::fmt::Debug>(rows: &'a [T], what: &str) -> &'a T {
+    match rows {
+        [row] => row,
+        [] => panic!("no {what}: {rows:?}"),
+        _ => panic!("{} {what}s where one is expected: {rows:?}", rows.len()),
+    }
+}
+
+pub(super) fn project(w: &World) -> String {
     w.core.store.thread(&w.lead).unwrap().project_id
 }
 
-async fn quiet() -> World {
+pub(super) async fn quiet() -> World {
     world(true, Arc::new(|_, _| Turn::Hang)).await
 }
 
-async fn waiting(w: &World, n: usize) {
+pub(super) async fn waiting(w: &World, n: usize) {
     for i in 0..n {
         let (answer, error) = w
             .start(
@@ -39,7 +48,7 @@ async fn waiting(w: &World, n: usize) {
     }
 }
 
-fn save(w: &World, limit: u32, pause: bool) {
+pub(super) fn save(w: &World, limit: u32, pause: bool) {
     w.core
         .store
         .set_crew_capacity_settings(
@@ -53,18 +62,29 @@ fn save(w: &World, limit: u32, pause: bool) {
         .unwrap();
 }
 
-/// A launch the way a review fix or a merge-comment fix makes it: written by the core, Crew-started.
-async fn crew_launch(
+pub(super) fn capacity_frees(w: &World) {
+    w.core
+        .store
+        .reader()
+        .execute_batch(
+            "UPDATE crew_merges SET review_state = 'looks_good' WHERE review_state = 'waiting'",
+        )
+        .unwrap();
+}
+
+pub(super) async fn launch_with(
     w: &World,
     path: &str,
     crew_started: bool,
+    trigger: Option<crate::crew::capacity::PausedTrigger>,
+    now: orbyn_contracts::CrewTimestamp,
 ) -> Result<serde_json::Value, wire::CrewError> {
     let lead = w.core.store.thread(&w.lead).unwrap();
     let stamper = Stamper {
         crew_id: CrewId::new(lead.id.clone()).unwrap(),
         engine: CrewToken::new("alpha").unwrap(),
         member: CrewMember::new("lead-01").unwrap(),
-        now: stamp_now().unwrap(),
+        now,
     };
     let brief = stamper
         .brief(&brief(
@@ -86,14 +106,24 @@ async fn crew_launch(
             prompt: None,
             links: Links {
                 crew_started,
-                trigger: crew_started.then(|| crate::crew::capacity::PausedTrigger {
-                    kind: crate::crew::capacity::PausedKind::CommentFix,
-                    key: path.to_owned(),
-                }),
+                trigger,
                 ..Links::default()
             },
         })
         .await
+}
+
+/// A launch the way a review fix or a merge-comment fix makes it: written by the core, Crew-started.
+async fn crew_launch(
+    w: &World,
+    path: &str,
+    crew_started: bool,
+) -> Result<serde_json::Value, wire::CrewError> {
+    let trigger = crew_started.then(|| crate::crew::capacity::PausedTrigger {
+        kind: crate::crew::capacity::PausedKind::CommentFix,
+        key: path.to_owned(),
+    });
+    launch_with(w, path, crew_started, trigger, stamp_now().unwrap()).await
 }
 
 #[tokio::test]
