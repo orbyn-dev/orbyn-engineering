@@ -264,7 +264,6 @@ async fn unsupported_confinement_withholds_capability_and_denies_execution_acros
     )
     .with_profile(profile.clone());
     assert!(!disabled_host.is_capability_advertised());
-    assert!(!disabled_host.advertise_command_execution());
     assert!(matches!(
         f.run(&disabled_host, 0, "call-disabled", "ok").await,
         VerificationOutcome::Denied { .. }
@@ -278,7 +277,6 @@ async fn unsupported_confinement_withholds_capability_and_denies_execution_acros
     .with_commands_enabled(true)
     .with_profile(profile.clone());
     assert!(!unsupported_host.is_capability_advertised());
-    assert!(!unsupported_host.advertise_command_execution());
     let denied = f.run(&unsupported_host, 1, "call-unsup", "ok").await;
     assert!(
         matches!(denied, VerificationOutcome::Denied { ref reason } if reason.contains("confinement"))

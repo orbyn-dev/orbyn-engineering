@@ -122,9 +122,16 @@ pub async fn discover_models_for_endpoint(
         }
     };
     drop(secret);
-    Ok(DiscoverModelsResult {
-        discovered_models: parse_discovered_models(&body),
-        models_probe_url: Some(models_url),
-        error: None,
-    })
+    match parse_discovered_models(&body) {
+        Ok(discovered_models) => Ok(DiscoverModelsResult {
+            discovered_models,
+            models_probe_url: Some(models_url),
+            error: None,
+        }),
+        Err(err) => Ok(DiscoverModelsResult {
+            discovered_models: Vec::new(),
+            models_probe_url: Some(models_url),
+            error: Some(err),
+        }),
+    }
 }

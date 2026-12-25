@@ -29,6 +29,7 @@ pub(super) struct RecordedReq {
 
 pub(super) enum MockResp {
     Json(u16, Value),
+    Text(u16, &'static str, &'static str),
     Redirect(u16, &'static str),
     Sse(&'static [&'static str]),
 }
@@ -143,6 +144,14 @@ async fn write_http_resp(stream: &mut tokio::net::TcpStream, resp: MockResp) {
             let b = val.to_string().into_bytes();
             let h = format!(
                 "HTTP/1.1 {st} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                b.len()
+            );
+            (h, b)
+        }
+        MockResp::Text(st, ct, text) => {
+            let b = text.as_bytes().to_vec();
+            let h = format!(
+                "HTTP/1.1 {st} Mock\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                 b.len()
             );
             (h, b)
@@ -477,7 +486,7 @@ async fn text_only_endpoint_succeeds_on_chat_without_enabling_tools() {
     assert_eq!(probe.capabilities.tools, CapabilitySupport::Unverified);
 
     profile.verification = probe.verification_state;
-    profile.capabilities = probe.to_capability_snapshot(None);
+    profile.capabilities = probe.capabilities.to_snapshot(None);
     assert_eq!(
         AdmittedProviderPlan::from_profile(&profile, &profile.model_id, 1),
         Err(ProviderValidationError::ToolsNotVerified {

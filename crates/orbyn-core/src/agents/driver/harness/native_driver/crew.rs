@@ -14,8 +14,9 @@ use tokio_util::sync::CancellationToken;
 use super::coding::{CodingModePolicy, PriorReconciliation};
 use super::crew_worker::{NativeCrewWorkerExecutor, NativeWorkerEnv};
 use crate::agents::driver::harness::crew_delegation::{
-    CrewDelegationCoordinator, CrewDelegationPolicy, CrewJobProposal, CrewJobStatus,
-    CrewWorkerExecutor, DelegationPlan, HARD_MAX_DELEGATION_DEPTH, normalize_repo_path,
+    CrewDelegationCoordinator, CrewDelegationError, CrewDelegationPolicy, CrewJobProposal,
+    CrewJobStatus, CrewWorkerExecutor, DelegationPlan, HARD_MAX_DELEGATION_DEPTH,
+    normalize_repo_path,
 };
 use crate::agents::driver::harness::receipts::{StepReceiptCoordinator, canonical_request_digest};
 use crate::agents::driver::harness::verify_cmd::ApprovedVerificationProfile;
@@ -427,13 +428,21 @@ impl CrewDelegationHost {
         let ids: Vec<String> = proposals.iter().map(|p| p.task_id.clone()).collect();
         let coord = CrewDelegationCoordinator::new(policy)
             .with_receipts(StepReceiptCoordinator::new(Arc::clone(&self.store)));
-        let Ok(plan) = coord
+        let plan = match coord
             .execute(&self.run_id, proposals, executor, cancel.clone())
             .await
-        else {
-            return ToolOutcome::Denied {
-                reason: "crew delegation rejected by policy".into(),
-            };
+        {
+            Ok(plan) => plan,
+            Err(CrewDelegationError::ReceiptError(msg)) => {
+                return ToolOutcome::Failed {
+                    reason: format!("crew delegation receipt error: {msg}"),
+                };
+            }
+            Err(err) => {
+                return ToolOutcome::Denied {
+                    reason: err.to_string(),
+                };
+            }
         };
         if let Ok(mut seen) = self.seen_task_ids.lock() {
             seen.extend(ids);
