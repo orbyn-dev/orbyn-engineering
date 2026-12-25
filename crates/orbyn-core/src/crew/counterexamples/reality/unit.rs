@@ -190,3 +190,72 @@ fn canonical_workspace_requires_a_real_canonical_directory() {
     std::fs::write(&file, "x").unwrap();
     assert!(canonical_workspace(&file.to_string_lossy()).is_err());
 }
+
+#[test]
+fn receipt_is_consistent_requires_passed_metrics_command_for_any_metrics() {
+    use std::collections::BTreeMap;
+
+    use crate::crew::counterexamples::reality::gates::{GATE_VERIFIER, receipt_is_consistent};
+    use crate::store::{GateCommandReceipt, GateReceipt};
+
+    let cmd = |gate: &str, exit_code: Option<i32>| GateCommandReceipt {
+        gate: gate.into(),
+        program: "echo".into(),
+        args: vec![],
+        cwd: ".".into(),
+        exit_code,
+        timed_out: false,
+        duration_ms: 1,
+        output_sha256: "0".repeat(64),
+        output_bytes: 0,
+    };
+    let base = GateReceipt {
+        project_id: "p".into(),
+        comparison_id: "c".into(),
+        reality_run_id: "r".into(),
+        candidate_id: "cand".into(),
+        comparison_candidate_id: "cc".into(),
+        commit: "1".repeat(40),
+        tree: "2".repeat(40),
+        workspace: "/tmp/w".into(),
+        verifier: GATE_VERIFIER.into(),
+        profile_digest: "3".repeat(64),
+        tests: true,
+        migration: true,
+        security: true,
+        offline: None,
+        accessibility: None,
+        latency_p95_ms: None,
+        memory_peak_mb: None,
+        metrics: BTreeMap::new(),
+        commands: vec![
+            cmd("tests", Some(0)),
+            cmd("migration", Some(0)),
+            cmd("security", Some(0)),
+        ],
+        digest: String::new(),
+        created_at: "2026-12-16T00:00:00Z".into(),
+    };
+    assert!(receipt_is_consistent(&base));
+
+    // Populated `metrics` map without a metrics command must be rejected.
+    let mut stray_metrics = base.clone();
+    stray_metrics.metrics.insert("bundle_kb".into(), 12.0);
+    assert!(!receipt_is_consistent(&stray_metrics));
+
+    // Populated metrics with a FAILED metrics command must be rejected.
+    let mut failed_metrics = stray_metrics.clone();
+    failed_metrics.commands.push(cmd("metrics", Some(1)));
+    assert!(!receipt_is_consistent(&failed_metrics));
+
+    let mut failed_latency = base.clone();
+    failed_latency.latency_p95_ms = Some(42);
+    failed_latency.commands.push(cmd("metrics", Some(1)));
+    assert!(!receipt_is_consistent(&failed_latency));
+
+    // Populated metrics with a PASSED metrics command is accepted.
+    let mut passed_metrics = stray_metrics;
+    passed_metrics.latency_p95_ms = Some(42);
+    passed_metrics.commands.push(cmd("metrics", Some(0)));
+    assert!(receipt_is_consistent(&passed_metrics));
+}
