@@ -48,7 +48,7 @@ function isCanonicalKind(kind: string): kind is BotReactionKind {
 
 /** Maps a legacy or canonical reaction onto its canonical kind, side and dedupe key. */
 export function resolveBotReaction(reaction?: BotReaction): ResolvedBotReaction | undefined {
-  if (!reaction || typeof reaction.id !== "string" || reaction.id.length === 0 || typeof reaction.kind !== "string") {
+  if (!reaction || !reaction.id || !reaction.kind) {
     return undefined;
   }
   const legacy = LEGACY_KINDS[reaction.kind as BotLegacyReactionKind];

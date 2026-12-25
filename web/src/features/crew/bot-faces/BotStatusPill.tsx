@@ -1,8 +1,7 @@
 import type { CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
-import { useFaceMotion } from "./useFaceMotion";
-import { motionPhase } from "./phase";
+import { motionPhase, useFaceMotion } from "./useFaceMotion";
 import {
   DEFAULT_BOT_STATUS_LABEL,
   type BotAnimMode,
