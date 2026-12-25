@@ -14,14 +14,17 @@ import "../../styles/terminalAttention.css";
 import "../../styles/panelStrip.css";
 import "../../styles/review.css";
 import "../../styles/explorer.css";
-import "../../styles/editor.css";
+import "./files/viewer/readOnlyCodeView.css";
 import "../../styles/pages.css";
 import "./inspection.css";
 import "./diff/styles/changes-diff.css";
 import "./diff/styles/changes-actions.css";
 export { GitActionDialog, PublishDialog, useGitAvailable } from "./diff/GitActionDialog";
 export { RestoreFilesDialog } from "./diff/RestoreFilesDialog";
-export { useWorktreeEdits } from "./editor/worktreeEdits";
+/** Panel file tabs are strictly read-only; no unsaved worktree edits exist in panels. */
+export function useWorktreeEdits(_roots: readonly string[]) {
+  return { files: [] as string[], blockedNow: () => false };
+}
 export { PanelHost } from "./PanelHost";
 export { FileTab } from "./files/FileTab";
 export { WithFilePanel } from "./FilePanel";
