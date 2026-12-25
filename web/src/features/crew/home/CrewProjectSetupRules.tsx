@@ -1,33 +1,75 @@
 import { X } from "lucide-react";
 import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from "react";
-import { NativeButton } from "../../../ui/native";
-import type { CrewWorkMode, ProjectCrewProfile } from "./crewProfileStore";
+import type { ChiefCommsMode } from "../../../generated/ChiefCommsMode";
+import { NativeButton, NativeSelect, type NativeSelectOption } from "../../../ui/native";
+import { projectPolicyView } from "./execution/crewExecutionPolicy";
+import type {
+  CrewGlobalDefaults,
+  CrewThreadMode,
+  CrewWorkMode,
+  ProjectCrewProfile,
+  WorktreeCleanup,
+} from "./crewProfileStore";
+
+const SETUP_WORKTREE_CLEANUP_OPTIONS: readonly NativeSelectOption[] = [
+  { value: "on_archive", label: "When thread is archived" },
+  { value: "on_complete", label: "When task finishes" },
+  { value: "manual", label: "Manually" },
+];
 
 export interface SetupRulesCardProps {
   draft: ProjectCrewProfile;
+  global: CrewGlobalDefaults;
   onWorkMode(workMode: CrewWorkMode): void;
   onStepParallelBots(delta: number): void;
   onAddCheck(command: string): void;
   onRemoveCheck(command: string): void;
+  onDefaultThreadMode(mode: CrewThreadMode | null): void;
+  onChiefCommsMode(mode: ChiefCommsMode | null): void;
+  onChiefWakeCeiling(next: number): void;
+  onWorktreeCleanup(cleanup: WorktreeCleanup): void;
 }
 
 export function SetupRulesCard({
   draft,
+  global,
   onWorkMode,
   onStepParallelBots,
   onAddCheck,
   onRemoveCheck,
+  onDefaultThreadMode,
+  onChiefCommsMode,
+  onChiefWakeCeiling,
+  onWorktreeCleanup,
 }: SetupRulesCardProps): JSX.Element {
   const [addingCheck, setAddingCheck] = useState(false);
   const [checkDraft, setCheckDraft] = useState("");
   const workModeRef = useRef<HTMLDivElement>(null);
+  const threadModeRef = useRef<HTMLDivElement>(null);
+  const commsModeRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
+
+  const activeThreadMode: CrewThreadMode = draft.defaultThreadMode ?? global.defaultThreadMode;
+  const threadModeOverridden = draft.defaultThreadMode != null;
+  const activeCommsMode: ChiefCommsMode = draft.chiefCommsMode ?? global.chiefCommsMode;
+  const commsOverridden = draft.chiefCommsMode != null;
+  const globalCommsLabel = global.chiefCommsMode === "tool_only" ? "Comms only" : "Standard";
+  const activeTurnLimit = draft.turnLimit ?? global.turnLimit;
+  const { legacyCeiling, wakeCeiling } = projectPolicyView(draft, activeTurnLimit);
+  const activeWorktreeCleanup: WorktreeCleanup = draft.worktreeCleanup ?? global.worktreeCleanup;
 
   useEffect(() => () => {
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
   }, []);
 
-  const onWorkModeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const toggleRadioKeyDown = <T extends string>(
+    event: KeyboardEvent<HTMLDivElement>,
+    container: React.RefObject<HTMLDivElement | null>,
+    current: T,
+    first: T,
+    second: T,
+    onSelect: (next: T) => void,
+  ) => {
     if (
       event.key !== "ArrowLeft"
       && event.key !== "ArrowRight"
@@ -37,17 +79,17 @@ export function SetupRulesCard({
       return;
     }
     event.preventDefault();
-    const next: CrewWorkMode =
-      draft.workMode === "isolated" ? "parallel" : "isolated";
-    onWorkMode(next);
+    const next: T = current === first ? second : first;
+    onSelect(next);
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(() => {
       rafRef.current = null;
-      workModeRef.current
-        ?.querySelector<HTMLElement>(`[data-mode="${next}"]`)
-        ?.focus();
+      container.current?.querySelector<HTMLElement>(`[data-mode="${next}"]`)?.focus();
     });
   };
+
+  const onWorkModeKeyDown = (event: KeyboardEvent<HTMLDivElement>) =>
+    toggleRadioKeyDown(event, workModeRef, draft.workMode, "isolated", "parallel", onWorkMode);
 
   const submitCheck = () => {
     const trimmed = checkDraft.trim();
@@ -185,6 +227,147 @@ export function SetupRulesCard({
               </NativeButton>
             )}
           </div>
+        </div>
+
+        <div className="ch-rule-row">
+          <div className="ch-rule-copy">
+            <b>Default mode for new threads</b>
+            <small>
+              New threads start with Crew or a single model.{" "}
+              {threadModeOverridden ? "Project override" : "Inherited from global defaults"}.
+            </small>
+          </div>
+          <div className="ch-rule-controls">
+            {threadModeOverridden ? (
+              <NativeButton variant="ghost" size="sm" onClick={() => onDefaultThreadMode(null)}>
+                Use inherited value
+              </NativeButton>
+            ) : null}
+            <div
+              ref={threadModeRef}
+              className="segmented"
+              role="radiogroup"
+              aria-label="Default mode for new threads"
+              onKeyDown={(event) =>
+                toggleRadioKeyDown(event, threadModeRef, activeThreadMode, "team", "solo", onDefaultThreadMode)
+              }
+            >
+              <button
+                type="button"
+                role="radio"
+                data-mode="team"
+                aria-checked={activeThreadMode === "team"}
+                tabIndex={activeThreadMode === "team" ? 0 : -1}
+                onClick={() => onDefaultThreadMode("team")}
+              >
+                Chief of Staff (Team)
+              </button>
+              <button
+                type="button"
+                role="radio"
+                data-mode="solo"
+                aria-checked={activeThreadMode === "solo"}
+                tabIndex={activeThreadMode === "solo" ? 0 : -1}
+                onClick={() => onDefaultThreadMode("solo")}
+              >
+                Solo
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="ch-rule-row">
+          <div className="ch-rule-copy">
+            <b>Chief communication</b>
+            <small>
+              Keep Chief&apos;s steps in Activity and show only clear updates in chat.{" "}
+              {commsOverridden ? "Project override" : `Inherited (${globalCommsLabel})`}.
+            </small>
+          </div>
+          <div className="ch-rule-controls">
+            {commsOverridden ? (
+              <NativeButton variant="ghost" size="sm" onClick={() => onChiefCommsMode(null)}>
+                Inherit ({globalCommsLabel})
+              </NativeButton>
+            ) : null}
+            <div
+              ref={commsModeRef}
+              className="segmented"
+              role="radiogroup"
+              aria-label="Chief communication"
+              onKeyDown={(event) =>
+                toggleRadioKeyDown(event, commsModeRef, activeCommsMode, "standard", "tool_only", onChiefCommsMode)
+              }
+            >
+              <button
+                type="button"
+                role="radio"
+                data-mode="standard"
+                aria-checked={activeCommsMode === "standard"}
+                tabIndex={activeCommsMode === "standard" ? 0 : -1}
+                onClick={() => onChiefCommsMode("standard")}
+              >
+                Standard
+              </button>
+              <button
+                type="button"
+                role="radio"
+                data-mode="tool_only"
+                aria-checked={activeCommsMode === "tool_only"}
+                tabIndex={activeCommsMode === "tool_only" ? 0 : -1}
+                onClick={() => onChiefCommsMode("tool_only")}
+              >
+                Comms only
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="ch-rule-row">
+          <div className="ch-rule-copy">
+            <b>Chief wake ceiling</b>
+            <small>
+              {legacyCeiling
+                ? `Automatic Chief-of-Staff wakes in a row before pausing (kept at ${wakeCeiling} until you save).`
+                : "Automatic Chief-of-Staff wakes in a row before pausing."}
+            </small>
+          </div>
+          <div className="ch-rule-controls">
+            <div className="ch-stepper" role="group" aria-label="Chief wake ceiling">
+              <button
+                type="button"
+                className="ch-stepper-btn"
+                aria-label="Decrease Chief wake ceiling"
+                disabled={wakeCeiling <= 1}
+                onClick={() => onChiefWakeCeiling(Math.max(1, wakeCeiling - 1))}
+              >
+                −
+              </button>
+              <span className="ch-stepper-val" aria-live="polite">{wakeCeiling}</span>
+              <button
+                type="button"
+                className="ch-stepper-btn"
+                aria-label="Increase Chief wake ceiling"
+                onClick={() => onChiefWakeCeiling(wakeCeiling + 1)}
+              >
+                +
+              </button>
+            </div>
+            <span className="ch-rule-unit">wakes</span>
+          </div>
+        </div>
+
+        <div className="ch-rule-row">
+          <div className="ch-rule-copy">
+            <b>Clean up bot worktrees</b>
+            <small>Remove temporary worktree folders automatically after work finishes.</small>
+          </div>
+          <NativeSelect
+            ariaLabel="Clean up bot worktrees"
+            options={SETUP_WORKTREE_CLEANUP_OPTIONS}
+            value={activeWorktreeCleanup}
+            onChange={(value) => onWorktreeCleanup(value as WorktreeCleanup)}
+          />
         </div>
       </div>
     </section>
