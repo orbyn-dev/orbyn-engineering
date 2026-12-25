@@ -13,7 +13,6 @@ use super::pending::{Capture, Pending};
 use super::settings::Settings;
 use super::state::SnapShotState;
 
-const FORBIDDEN: &str = "forbidden";
 const NOT_FOUND: &str = "not_found";
 const UNAVAILABLE: &str = "unavailable";
 const INVALID_SETTINGS: &str = "invalid_settings";
@@ -27,9 +26,7 @@ pub enum SetupAction {
     RetryShortcut,
 }
 
-fn require_caller(window: &WebviewWindow) -> Result<(), &'static str> {
-    crate::presence::require_caller(window).map_err(|_| FORBIDDEN)
-}
+use crate::presence::require_product_caller as require_caller;
 
 fn take_answer(id: &str, capture: Capture) -> Value {
     let mut source = json!({
