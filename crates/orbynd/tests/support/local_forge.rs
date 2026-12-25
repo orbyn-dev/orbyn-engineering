@@ -1,8 +1,25 @@
-//! Serve a GitHub-shaped origin from a test's bare repository without a network connection.
+//! Serve an SSH origin from a test's bare repository without a network connection.
 use super::run_git;
 use std::path::Path;
 
 pub fn serve_origin(checkout: &Path, bare: &Path) {
+    serve_ssh(checkout, bare);
+    run_git(
+        checkout,
+        &["remote", "set-url", "origin", "git@github.com:o/r.git"],
+    );
+}
+
+/// A push-only remote for the branch API tests, which do not install a forge CLI.
+pub fn add_push_remote(checkout: &Path, bare: &Path) {
+    serve_ssh(checkout, bare);
+    run_git(
+        checkout,
+        &["remote", "add", "origin", "git@gitlab.invalid:o/r.git"],
+    );
+}
+
+fn serve_ssh(checkout: &Path, bare: &Path) {
     // Git runs its SSH command from the checkout root. Never execute the remote's command.
     std::fs::write(
         checkout.join(".git/fixture-ssh"),
@@ -25,10 +42,6 @@ esac
     run_git(
         checkout,
         &["config", "core.sshCommand", "sh .git/fixture-ssh"],
-    );
-    run_git(
-        checkout,
-        &["remote", "set-url", "origin", "git@github.com:o/r.git"],
     );
 }
 

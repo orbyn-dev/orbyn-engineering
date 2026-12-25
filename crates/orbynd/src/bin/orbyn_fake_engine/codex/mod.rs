@@ -15,7 +15,10 @@ pub(super) const USAGE_LIMIT_MESSAGE: &str = "You have hit your usage limit.";
 
 // Scripted Crew prompts include the full assignment and verification plan.
 fn model_context_window() -> u64 {
-    if sibling_exists("crew-builders-scripted") || sibling_exists("crew-goal-scripted") {
+    if sibling_exists("crew-builders-scripted")
+        || sibling_exists("crew-goal-scripted")
+        || std::env::var("ORBYN_FAKE_LARGE_CONTEXT").as_deref() == Ok("1")
+    {
         8192
     } else {
         1000
