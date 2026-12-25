@@ -6,7 +6,7 @@ import {
   hostError, normalizeRuntimeMode, owned, parseCompactCommand, verifyLaunch,
 } from "./launch.mjs";
 import { runPiOneShot } from "./oneShot.mjs";
-import { defaultSpawn, num, piModels, piStats, recordContextWindow, str, within } from "./protocol.mjs";
+import { compactUsageOf, defaultSpawn, piModels, piStats, recordContextWindow, str, within } from "./protocol.mjs";
 import { createPiRuntime } from "./runtime.mjs";
 import { rememberEntries } from "./compaction.mjs";
 
@@ -48,7 +48,7 @@ export function piFamily({
               if (operation === "resume" && typeof request.engineSessionId !== "string") throw hostError("InvalidOpen", "resume needs engineSessionId.", "invalid_request");
               const runtimeMode = normalizeRuntimeMode(options.runtimeMode);
               const session = {
-                id: sessionId, cwd, options, proc: undefined, pending: new Map(), nextId: 0, engineSessionId: undefined, leaf: undefined, turns: [],
+                id: sessionId, cwd, options, proc: undefined, engineSessionId: undefined, leaf: undefined, turns: [],
                 run: null, compacting: false, closing: false, broken: false, models: undefined, contextWindow: undefined, confinement: request.confinement,
                 resumeFile: operation === "resume" ? request.engineSessionId : undefined,
                 runtimeMode, serviceTier: undefined, serviceTierMayBeSet: false, compactionPoint: null,
@@ -71,7 +71,6 @@ export function piFamily({
                 session.engineSessionId = file;
                 const entries = await readEntries(session);
                 rememberEntries(session, entries, false);
-                session.leaf = str(entries, "leafId");
                 session.turns = branchTurns(entries);
                 await applySelection(session, {}, state);
               } catch (cause) {
@@ -107,15 +106,8 @@ export function piFamily({
                   void pending.then(
                     (data) => {
                       if (run.failure === null && !run.cancelling && !run.nativeAborted && run.compactUsage === undefined) {
-                        const afterTokens = num(data, "estimatedTokensAfter") ?? num(data, "tokensAfter");
-                        const compactUsage = {
-                          compacted: true,
-                          ...(afterTokens !== undefined ? { totalTokens: afterTokens } : {}),
-                          ...(session.contextWindow !== undefined ? { contextWindow: session.contextWindow } : {}),
-                        };
-                        if (compactUsage.totalTokens !== undefined || compactUsage.contextWindow !== undefined) {
-                          run.compactUsage = compactUsage;
-                        }
+                        const compactUsage = compactUsageOf(data, session.contextWindow);
+                        if (compactUsage !== undefined) run.compactUsage = compactUsage;
                       }
                       return finalize(session, run);
                     },
@@ -215,10 +207,7 @@ export function piFamily({
                 ? request.customInstructions.trim()
                 : undefined;
               const data = await call(session, { type: "compact", ...(customInstructions === undefined ? {} : { customInstructions }) }, COMPACT_TIMEOUT_MS);
-              const afterTokens = num(data, "estimatedTokensAfter") ?? num(data, "tokensAfter");
-              const usage = afterTokens !== undefined || session.contextWindow !== undefined
-                ? { compacted: true, ...(afterTokens !== undefined ? { totalTokens: afterTokens } : {}), ...(session.contextWindow !== undefined ? { contextWindow: session.contextWindow } : {}) }
-                : undefined;
+              const usage = compactUsageOf(data, session.contextWindow);
               return { result: data ?? null, ...(usage ? { usage } : {}) };
             }
             case "rollback": {
@@ -253,7 +242,6 @@ export function piFamily({
               session.engineSessionId = file;
               const entries = await readEntries(session);
               rememberEntries(session, entries, false);
-              session.leaf = str(entries, "leafId");
               session.turns = branchTurns(entries).slice(0, keptCount);
               return { ok: true, engineSessionId: file };
             }
