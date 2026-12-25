@@ -1,8 +1,19 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { startProject, type PullFixture, type Service } from "./service";
+import {
+  linkPull,
+  makeRepo,
+  openPullChipDialog,
+  openThreadPullChip,
+  pullLinks,
+  pullRowFor,
+  pullWatches,
+  trustRepository,
+  type TaskFolder,
+} from "./service/multiRepo";
 
 /**
  * F70: two repositories of ONE project each have a pull request numbered #7, against a real `orbynd` with
@@ -28,85 +39,17 @@ const fixtures: PullFixture[] = [
   { number: SAME, title: SECOND_TITLE, headRefName: "seven-second", baseRefName: "main", author: { login: "grace" }, repoDir: "second-repo", unlisted: true },
 ];
 
-interface RepoRow {
-  id: string;
-  name: string;
-  path: string;
-  trusted: boolean;
-}
-interface TaskFolder {
-  root: string;
-  branch: string;
-  repos: { repo_id: string; name: string; branch: string }[];
-}
-interface PullLink {
-  number: number;
-}
-interface PullWatchRow {
-  repo_id: string;
-  number: number;
-}
-
 let service: Service;
 let projectId = "";
 let secondRepoId = "";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-
-/** A real Git repository on main with its own bare origin, beside the fixture project. */
-function makeRepo(parent: string, name: string, remote: string): string {
-  const path = join(parent, name);
-  mkdirSync(path);
-  writeFileSync(join(path, "README.md"), `# ${name}\n`);
-  git(path, "init", "-q", "-b", "main");
-  git(path, "add", ".");
-  git(path, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "First");
-  git(path, "remote", "add", "origin", remote);
-  git(path, "push", "-q", "origin", "main");
-  return path;
-}
-
-/** Registers and trusts one repository of the project through the real routes. */
-async function trustRepository(path: string): Promise<RepoRow> {
-  const view = await service.api<{ repositories: RepoRow[] }>("GET", `/api/projects/${projectId}/repos`);
-  const found = view.repositories.find((row) => row.path === path);
-  const repository = found ?? (await service.api<RepoRow>("POST", `/api/projects/${projectId}/repos/add-folder`, { path }));
-  if (!repository.trusted) await service.api("POST", `/api/projects/${projectId}/repos/${encodeURIComponent(repository.id)}/trust`);
-  return repository;
-}
-
-const repoQuery = (repoId?: string) => (repoId ? `?repo_id=${encodeURIComponent(repoId)}` : "");
-
-const link = (threadId: string, repoId: string | undefined, number: number) =>
-  service.api<void>("POST", `/api/threads/${threadId}/pulls${repoQuery(repoId)}`, { number });
-
-async function links(threadId: string, repoId?: string): Promise<number[]> {
-  const rows = await service.api<PullLink[]>("GET", `/api/threads/${threadId}/pulls${repoQuery(repoId)}`);
-  return rows.map((row) => row.number);
-}
-
-async function watchesOf(threadId: string, repoId?: string): Promise<PullWatchRow[]> {
-  return service.api<PullWatchRow[]>("GET", `/api/threads/${threadId}/watches${repoQuery(repoId)}`);
-}
-
-async function openThread(page: Page, threadId: string): Promise<Locator> {
-  await page.setViewportSize(WINDOW);
-  await page.goto(`${service.page}#/threads/${threadId}`);
-  const chip = page.locator(".pr-chip");
-  await expect(chip).toBeVisible({ timeout: 30_000 });
-  return chip;
-}
-
-async function openChip(page: Page, chip: Locator): Promise<Locator> {
-  await chip.click();
-  const dialog = page.getByRole("dialog", { name: "Pull requests" });
-  await expect(dialog).toBeVisible();
-  return dialog;
-}
-
-
-/** The one `.pr-row` holding the row button with this exact accessible label (the button's parent). */
-const rowFor = (dialog: Locator, label: string) => dialog.getByRole("button", { name: label, exact: true }).locator("..");
+const link = (threadId: string, repoId: string | undefined, number: number) => linkPull(service, threadId, repoId, number);
+const links = (threadId: string, repoId?: string) => pullLinks(service, threadId, repoId);
+const watchesOf = (threadId: string, repoId?: string) => pullWatches(service, threadId, repoId);
+const openThread = (page: Page, threadId: string) => openThreadPullChip(page, service.page, threadId, WINDOW);
+const openChip = openPullChipDialog;
+const rowFor = pullRowFor;
 
 async function startThread(): Promise<{ id: string; primary: string; second: string }> {
   const thread = await service.api<{ id: string }>("POST", `/api/projects/${projectId}/repo-threads`, {
@@ -133,7 +76,7 @@ test.beforeAll(async () => {
   const secondRemote = join(run, "github.com/o/second.git");
   mkdirSync(dirname(secondRemote), { recursive: true });
   git(run, "init", "-q", "--bare", "-b", "main", secondRemote);
-  secondRepoId = (await trustRepository(makeRepo(run, "second-repo", secondRemote))).id;
+  secondRepoId = (await trustRepository(service, projectId, makeRepo(run, "second-repo", { remote: secondRemote }))).id;
 });
 test.afterAll(() => service.stop());
 
