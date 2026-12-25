@@ -10,7 +10,7 @@ import { Bars, Tile } from "./parts";
 import { AreaTable, EngineTable } from "./Tables";
 import { Tiles, type Metric } from "./Tiles";
 import { PERIODS, dashboardClient, type DashboardClient, type Period } from "./contract";
-import { CHECKS_TEXT, NEEDED_TEXT, dayLong, mergesOf, text, waitingKindLabel, workingWhyLabel, type DashLive, type DashModel } from "./model";
+import { CHECKS_TEXT, NEEDED_TEXT, dayLong, mergesOf, waitingKindLabel, workingWhyLabel, type DashLive, type DashModel } from "./model";
 import { ALL, readChoice, writeChoice } from "./prefs";
 import { useModel } from "./useDashboard";
 import "./dashboard.css";
@@ -114,7 +114,7 @@ function RightNow({ live, hideNeedsYou = false }: { live: DashLive; hideNeedsYou
   );
 }
 
-function Empty(_: { name: string }) {
+function Empty() {
   return (
     <div className="cx-cwstate">
       <b>No merges yet</b>
@@ -197,7 +197,7 @@ function MetricView({ model, metric, onBack }: { model: DashModel; metric: Metri
   );
 }
 
-function ProjectView({ client, id, name, days, compact, hideNeedsYou, metric, onMetric, onWindow }: { client: DashboardClient; id: string; name: string; days: Period; compact: boolean; hideNeedsYou: boolean; metric: Metric | null; onMetric(next: Metric | null): void; onWindow(days: number | null): void }) {
+function ProjectView({ client, id, days, compact, hideNeedsYou, metric, onMetric, onWindow }: { client: DashboardClient; id: string; days: Period; compact: boolean; hideNeedsYou: boolean; metric: Metric | null; onMetric(next: Metric | null): void; onWindow(days: number | null): void }) {
   const read = useModel(client, id, days);
   const slow = useWaited(read.status === "loading");
   // Only the trust record reads one window of its own; the history read honours the period chosen.
@@ -210,7 +210,7 @@ function ProjectView({ client, id, name, days, compact, hideNeedsYou, metric, on
   if (read.status === "error") return <><Failure failure={read.error} onRetry={() => void read.reload()} /><Unread /></>;
   const model = read.data;
   // Right now ignores the window: a repository with no merges still shows what waits for the person and what works.
-  if (model.merges === 0) return <>{!compact && model.live ? <RightNow live={model.live} hideNeedsYou={hideNeedsYou} /> : null}<Empty name={name} /></>;
+  if (model.merges === 0) return <>{!compact && model.live ? <RightNow live={model.live} hideNeedsYou={hideNeedsYou} /> : null}<Empty /></>;
   if (metric && model.weeks && model.weeks.length > 0 && !compact) return <MetricView model={model} metric={metric} onBack={() => onMetric(null)} />;
   const few = model.merges < model.minRate;
   return (
@@ -284,7 +284,6 @@ export function Dashboard({ projects, client: given, sample, compact, hideProjec
       onChoice?.(next, period);
     }
   };
-  const current = projects.find((entry) => entry.id === project);
   return (
     <section className="cx-dash" aria-label="Crew dashboard" data-compact={compact ? "" : undefined}>
       <div className="cx-t10hd">
@@ -308,7 +307,6 @@ export function Dashboard({ projects, client: given, sample, compact, hideProjec
             key={`${project}:${days}`}
             client={client}
             id={project}
-            name={text(current?.name) || "this project"}
             days={days}
             compact={compact === true}
             hideNeedsYou={hideNeedsYou}
