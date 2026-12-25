@@ -20,25 +20,6 @@ import "./inspection.css";
 import "./diff/styles/changes-diff.css";
 import "./diff/styles/changes-actions.css";
 export { GitActionDialog, PublishDialog, useGitAvailable } from "./diff/GitActionDialog";
-export {
-  DiffPatch,
-  changeOf,
-  hunkLabel,
-  isBinaryPatch,
-  numberRows,
-  parsePatch,
-  renameOf,
-  splitRows,
-  canRevert,
-  hunkPatch,
-  hunksOf,
-  revertedContent,
-  singleHunkPatch,
-  type DiffLine,
-  type Row,
-  type Hunk,
-  type PatchActions,
-} from "../../product/diff";
 export { RestoreFilesDialog } from "./diff/RestoreFilesDialog";
 export { useWorktreeEdits } from "./editor/worktreeEdits";
 export { PanelHost } from "./PanelHost";

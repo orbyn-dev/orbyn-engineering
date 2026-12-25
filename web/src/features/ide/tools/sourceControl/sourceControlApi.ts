@@ -4,7 +4,7 @@ import type { ExplorerWorktree } from "../../../../generated/ExplorerWorktree";
 import type { FileDiff } from "../../../../generated/FileDiff";
 import type { ProjectPull } from "../../../../generated/ProjectPull";
 import type { VcsStatus } from "../../../../generated/VcsStatus";
-import { canRevert, hunksOf, isBinaryPatch, numberRows, parsePatch, revertedContent, type Hunk } from "../../../panels";
+import { canRevert, hunksOf, isBinaryPatch, numberRows, parsePatch, revertedContent, type Hunk } from "../../../../product/diff";
 import { dirty, type CodeSession } from "../../session/codeSession";
 
 const q = encodeURIComponent;
