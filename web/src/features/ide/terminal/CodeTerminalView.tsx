@@ -5,13 +5,17 @@ import { isMacClient } from "../../../lib/platform";
 import { toFailure } from "../../../lib/useAsync";
 import { isTerminalShortcut } from "../../../product/shell/shortcuts";
 import { useUi } from "../../../product/state/ui";
+import {
+  loadXterm,
+  mountXtermHost,
+  prefersCursorBlink,
+  resolvedTerminalFontFamily,
+} from "../../../product/terminal";
 import { Button } from "../../../ui/controls";
 import {
   detectLoopbackServerUrls,
   linkProvider,
   readingKey,
-  terminalSearchMarks,
-  terminalTheme,
   type TerminalSearchControls,
 } from "../../panels";
 import { forgetPersonKey, personKeyProtocols, type CheckoutApi } from "../api";
@@ -52,28 +56,6 @@ type BannerState =
   | { kind: "exited"; exitCode: number | null }
   | { kind: "locked" }
   | { kind: "disconnected"; message?: string };
-
-const FALLBACK_MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-
-function resolvedFontFamily(codeFont: string): string {
-  const custom = codeFont.trim();
-  if (custom) return custom;
-  if (typeof document !== "undefined") {
-    const token = getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim();
-    if (token) return token;
-  }
-  return FALLBACK_MONO;
-}
-
-const loadXterm = async () => {
-  const [{ Terminal }, { FitAddon }, { SearchAddon }] = await Promise.all([
-    import("@xterm/xterm"),
-    import("@xterm/addon-fit"),
-    import("@xterm/addon-search"),
-    import("@xterm/xterm/css/xterm.css"),
-  ]);
-  return { Terminal, FitAddon, SearchAddon };
-};
 
 export function CodeTerminalView({
   api,
@@ -152,7 +134,7 @@ export function CodeTerminalView({
     const term = termRef.current;
     if (!term) return;
     term.options.fontSize = fontSize;
-    term.options.fontFamily = resolvedFontFamily(fontFamily);
+    term.options.fontFamily = resolvedTerminalFontFamily(fontFamily);
     fitRef.current();
   }, [fontSize, fontFamily]);
 
@@ -171,7 +153,7 @@ export function CodeTerminalView({
     };
 
     async function connect(element: HTMLDivElement) {
-      const [{ Terminal, FitAddon, SearchAddon }, protocols] = await Promise.all([
+      const [modules, protocols] = await Promise.all([
         loadXterm(),
         personKeyProtocols(),
       ]);
@@ -181,46 +163,32 @@ export function CodeTerminalView({
       let live = aliveAtStart;
       let locked = false;
       let socket: WebSocket | null = null;
+      let sentSize = "";
       const encoder = new TextEncoder();
       const decoder = new TextDecoder();
       const mac = isMacClient();
 
-      const terminal = new Terminal({
-        convertEol: false,
-        fontSize: fontSizeRef.current,
-        fontFamily: resolvedFontFamily(fontFamilyRef.current),
-        scrollback: 5000,
-        allowProposedApi: true,
-        disableStdin: effectiveObserve || !aliveAtStart,
-        cursorBlink:
-          typeof window !== "undefined" &&
-          typeof window.matchMedia === "function" &&
-          !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-        theme: terminalTheme(),
-      });
-      termRef.current = terminal;
-
-      const fit = new FitAddon();
-      terminal.loadAddon(fit);
-      const search = SearchAddon ? new SearchAddon() : null;
-      if (search) terminal.loadAddon(search);
-
-      const clearTerminal = () => {
-        publishUrls([]);
-        terminal.clear();
-      };
-
+      let clearTerminal = () => {};
       const sendInput = (text: string) => {
         if (!effectiveObserve && live && !locked && socket?.readyState === WebSocket.OPEN) {
           socket.send(encoder.encode(text));
         }
       };
 
-      if (typeof terminal.attachCustomKeyEventHandler === "function") {
-        terminal.attachCustomKeyEventHandler((event) => {
+      const xtermHost = mountXtermHost({
+        modules,
+        mountElement: element,
+        waitForFonts: true,
+        terminalOptions: {
+          fontSize: fontSizeRef.current,
+          fontFamily: resolvedTerminalFontFamily(fontFamilyRef.current),
+          disableStdin: effectiveObserve || !aliveAtStart,
+          cursorBlink: prefersCursorBlink(),
+        },
+        customKeyEventHandler: (term, event) => {
           if (event.type !== "keydown") return true;
           if (isTerminalShortcut(event)) return false;
-          if (readingKey(terminal, event, mac)) return false;
+          if (readingKey(term, event, mac)) return false;
 
           const key = event.key.toLowerCase();
           const primaryMod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
@@ -249,7 +217,7 @@ export function CodeTerminalView({
           const macCopy = mac && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && key === "c";
           const shiftCopy = event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey && key === "c";
           if (macCopy || shiftCopy) {
-            const selected = typeof terminal.getSelection === "function" ? terminal.getSelection() : "";
+            const selected = typeof term.getSelection === "function" ? term.getSelection() : "";
             if (selected) {
               event.preventDefault();
               void navigator.clipboard?.writeText(selected).catch(() => undefined);
@@ -267,7 +235,7 @@ export function CodeTerminalView({
                 ?.readText()
                 .then((text) => {
                   if (!text || disposed || effectiveObserve || !live || locked) return;
-                  if (typeof terminal.paste === "function") terminal.paste(text);
+                  if (typeof term.paste === "function") term.paste(text);
                   else sendInput(text);
                 })
                 .catch(() => undefined);
@@ -276,20 +244,23 @@ export function CodeTerminalView({
           }
 
           return true;
-        });
-      }
-
-      const applyTheme = () => {
-        if (!disposed) terminal.options.theme = terminalTheme();
-      };
-      const themeObserver = new MutationObserver(applyTheme);
-      themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["style", "data-theme", "data-preset"],
+        },
+        onFit: (cols, rows) => {
+          const next = JSON.stringify({ cols, rows });
+          if (!effectiveObserve && live && !locked && next !== sentSize && socket?.readyState === WebSocket.OPEN) {
+            socket.send(next);
+            sentSize = next;
+          }
+        },
       });
-      const themeFrame = requestAnimationFrame(applyTheme);
+      const { terminal, searchControls, fit: fitAndSync } = xtermHost;
+      termRef.current = terminal;
+      fitRef.current = fitAndSync;
 
-      terminal.open(element);
+      clearTerminal = () => {
+        publishUrls([]);
+        terminal.clear();
+      };
 
       const links =
         typeof terminal.registerLinkProvider === "function"
@@ -308,47 +279,9 @@ export function CodeTerminalView({
             )
           : null;
 
-      if (search) {
-        callbacksRef.current.onControlsReady({
-          find: (text, direction) => {
-            if (disposed) return;
-            if (text === "") {
-              search.clearDecorations();
-              return;
-            }
-            const options = { decorations: terminalSearchMarks() };
-            if (direction === "previous") search.findPrevious(text, options);
-            else search.findNext(text, options);
-          },
-          onResults: (listener) => {
-            if (disposed) return () => undefined;
-            const sub = search.onDidChangeResults(({ resultIndex, resultCount }) => {
-              if (!disposed) listener({ index: resultIndex, count: resultCount });
-            });
-            return () => {
-              if (!disposed) sub.dispose();
-            };
-          },
-        });
+      if (searchControls) {
+        callbacksRef.current.onControlsReady(searchControls);
       }
-
-      const fontsPromise = typeof document !== "undefined" ? document.fonts?.ready : undefined;
-      let fontsReady = !fontsPromise;
-      let sentSize = "";
-
-      const fitAndSync = () => {
-        if (disposed || !fontsReady || !element.clientWidth || !element.clientHeight) return;
-        fit.fit();
-        const cols = terminal.cols;
-        const rows = terminal.rows;
-        if (!cols || !rows) return;
-        const next = JSON.stringify({ cols, rows });
-        if (!effectiveObserve && live && !locked && next !== sentSize && socket?.readyState === WebSocket.OPEN) {
-          socket.send(next);
-          sentSize = next;
-        }
-      };
-      fitRef.current = fitAndSync;
 
       handleRef.current = {
         clear: clearTerminal,
@@ -358,37 +291,13 @@ export function CodeTerminalView({
         fit: fitAndSync,
       };
 
-      let resizeFrame = 0;
-      const resizeObserver = new ResizeObserver(() => {
-        cancelAnimationFrame(resizeFrame);
-        resizeFrame = requestAnimationFrame(() => {
-          resizeFrame = 0;
-          fitAndSync();
-        });
-      });
-      resizeObserver.observe(element);
-
-      if (fontsPromise) {
-        void fontsPromise.then(() => {
-          if (disposed) return;
-          fontsReady = true;
-          fitAndSync();
-        });
-      } else {
-        fitAndSync();
-      }
-
       const disposeBase = () => {
-        cancelAnimationFrame(themeFrame);
-        cancelAnimationFrame(resizeFrame);
-        resizeObserver.disconnect();
-        themeObserver.disconnect();
         links?.dispose();
         callbacksRef.current.onControlsReady(null);
         handleRef.current = null;
         fitRef.current = () => undefined;
         termRef.current = null;
-        terminal.dispose();
+        xtermHost.dispose();
       };
       release = disposeBase;
 
@@ -454,7 +363,7 @@ export function CodeTerminalView({
         if (disposed) return;
         opened = true;
         setBanner(null);
-        if (fontsReady) fitAndSync();
+        if (xtermHost.isFontsReady()) fitAndSync();
         if (!effectiveObserve && document.activeElement === document.body) terminal.focus();
       };
 
