@@ -1,7 +1,9 @@
 //! Thread operations that reach beyond the store: closing terminals on settle,
 //! the requested title call and the periodic lifecycle tick.
 
-use orbyn_contracts::{Thread, UpdateThread};
+mod update;
+
+use orbyn_contracts::Thread;
 
 use crate::agents::titles::{TitleCall, generate_title};
 use crate::app::Core;
@@ -21,24 +23,6 @@ pub(crate) const LIMIT_CONTINUATION: &str = "Continue where you left off.";
 pub(crate) const MAX_RESUME_TRIES: i64 = 3;
 
 impl Core {
-    pub fn update_thread(&self, id: &str, patch: &UpdateThread, actor: &str) -> Result<Thread> {
-        let thread = self.store.update_thread(id, patch, actor)?;
-        if patch.permission_mode.is_some() {
-            self.sync_channel_bot_permission_modes(id, &thread, actor);
-        }
-        if patch.settled == Some(true) || patch.archived == Some(true) {
-            self.terminals.close(id);
-            self.previews.close_thread(id);
-        }
-        if patch.archived == Some(true) {
-            self.retire_crew_channel_thread(id, &thread.project_id);
-        }
-        if patch.settled == Some(true) {
-            self.run_hook_scripts(id, |script| script.run_on_settle);
-        }
-        Ok(thread)
-    }
-
     pub fn delete_thread(&self, id: &str, actor: &str) -> Result<()> {
         let project_id = self.store.thread(id).ok().map(|t| t.project_id);
         let files = self.store.family_attachment_paths(id)?;

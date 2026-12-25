@@ -81,11 +81,14 @@ async fn start_run(
     };
     state.core.check_turn_for(&thread, &wanted).await?;
     if body.permission_mode.is_some() || !selection::is_empty(&wanted) {
-        // `check_turn_for` awaited, so a person may have lowered the mode meanwhile: check again with no await before the write,
-        // or a token-only request that sent the old, equal mode would restore the looser one.
-        if let Some(mode) = body.permission_mode {
-            needs_key(mode, state.core.thread_permission_mode(&id)?)?;
-        }
+        // Reauthorize after the await and bind that decision to the writer transaction.
+        let expected = if let Some(mode) = body.permission_mode {
+            let current = state.core.thread_permission_mode(&id)?;
+            needs_key(mode, current)?;
+            Some(current)
+        } else {
+            None
+        };
         let patch = UpdateThread {
             permission_mode: body.permission_mode,
             model: wanted.model,
@@ -93,7 +96,9 @@ async fn start_run(
             options: Some(wanted.options),
             ..UpdateThread::default()
         };
-        state.core.update_thread(&id, &patch, LOCAL_USER)?;
+        state
+            .core
+            .update_thread_if_mode(&id, &patch, LOCAL_USER, expected)?;
     }
     let run = state.core.runs.admit_with_result(
         &id,
