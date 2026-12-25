@@ -9,8 +9,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { useAttention } from "../../panels/terminal/attention/store";
 import { Sidebar } from "./Sidebar";
-// Load the real lazy chunk before the interaction timeout starts on a cold test worker.
-import "./DeleteThreadsDialog";
+import "./DeleteThreadsDialog"; // Preload the real chunk before timing the interaction.
 
 const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
   pinned_at: null,
@@ -319,7 +318,6 @@ describe("folders and Ledger", () => {
     render(<Sidebar route={home} />);
     const heads = [...document.querySelectorAll(".ledger-head")].map((head) => head.textContent);
     expect(heads).toEqual(expect.arrayContaining(["Needs you1", "Done today1"]));
-    // The Ledger row names the reason in lower case.
     expect(within(screen.getByRole("link", { name: /Rebuild search index/ })).getByText("terminal")).toBeVisible();
     useAttention.getState().reset();
   });
