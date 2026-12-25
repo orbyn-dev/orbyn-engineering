@@ -1,5 +1,7 @@
 //! Migration 160, structured handoff ledger, session watermarks, and effective handoff event tests.
 
+mod side_chat;
+
 use orbyn_contracts::{
     AgUiEvent, ContextHandoff, ContextHandoffStrategy, HandoffStatus, HistoricalItem,
     HistoricalItemKind, ModelSelection, ProviderThreadSessionWatermark, RunState,

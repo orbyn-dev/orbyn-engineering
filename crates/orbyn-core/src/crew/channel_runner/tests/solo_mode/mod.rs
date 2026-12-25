@@ -116,6 +116,26 @@ async fn solo_mode_hides_and_blocks_crew_delegate_and_suppresses_auto_wake_on_sw
             .any(|name| name == "crew_delegate")
     );
 
+    // A side chat is Solo while its parent keeps the project's Ready Team profile.
+    let side = core.store.create_side_chat(&parent, "Side chat").unwrap();
+    assert!(core.chief_of_staff_context(&parent).is_some());
+    assert!(core.is_solo_thread(&side));
+    assert!(core.chief_of_staff_context(&side).is_none());
+    assert!(
+        !tool_names(&core.crew_tool_specs_for_thread(&side.id))
+            .iter()
+            .any(|name| name == "crew_delegate")
+    );
+    let side_binding = cos_binding(&project.id, &side.id, "run-side-1");
+    let err = core
+        .crew_delegate_tool(
+            &side_binding,
+            &json!({ "bot": "builder", "prompt": "review" }),
+        )
+        .await
+        .expect_err("a side chat must not delegate to the project crew");
+    assert!(err.message.contains("Solo mode"), "{err:?}");
+
     {
         let mut reg = core.crew.channel_runs.lock().unwrap();
         reg.wake

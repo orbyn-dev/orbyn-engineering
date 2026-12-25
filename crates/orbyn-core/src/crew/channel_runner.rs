@@ -54,6 +54,7 @@ use crate::agents::permission_modes::{effective, never_asks};
 use crate::agents::provider_facts::Unavailable;
 use crate::agents::selection::is_default_model_sentinel;
 use crate::app::Core;
+use crate::conversation::is_side_chat;
 use crate::store::Store;
 
 /// True when `bot` represents the parent Chief of Staff coordinator entry stored in `roster`
@@ -506,6 +507,9 @@ impl Core {
         if !self.crew_enabled() {
             return false;
         }
+        if is_side_chat(thread) {
+            return true;
+        }
         let crew_store = ProjectCrewStore::new(self.store.clone());
         let Ok(profile) = crew_store.profile(&thread.project_id) else {
             return false;
@@ -528,7 +532,7 @@ impl Core {
         &self,
         thread: &Thread,
     ) -> Option<ProjectCrewProfile> {
-        if !self.crew_enabled() {
+        if !self.crew_enabled() || is_side_chat(thread) {
             return None;
         }
         let crew_store = ProjectCrewStore::new(self.store.clone());
