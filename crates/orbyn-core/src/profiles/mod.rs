@@ -9,8 +9,8 @@ mod machine;
 mod tests;
 
 use orbyn_contracts::{
-    ApplyProfileAnswer, AutopilotMode, PermissionMode, Profile, ProfileCheck, ProfileDraft,
-    ProfileGrant, ProfileList, ProfileTier, ProfileWarning, SetDefaultProfile, UpdateProfile,
+    AutopilotMode, PermissionMode, Profile, ProfileCheck, ProfileDraft, ProfileGrant, ProfileList,
+    ProfileTier, ProfileWarning, SetDefaultProfile, UpdateProfile,
 };
 
 use crate::app::Core;
@@ -366,23 +366,6 @@ impl Core {
             return Err(builtin_refused());
         }
         self.store.delete_execution_profile(id)
-    }
-
-    /// `PUT /api/threads/{id}/profile` (Person).
-    pub async fn apply_profile_to_thread(
-        &self,
-        thread_id: &str,
-        body: &orbyn_contracts::ApplyProfile,
-    ) -> Result<ApplyProfileAnswer> {
-        self.apply_thread(thread_id, body).await
-    }
-
-    /// `POST /api/crew/profile/apply` (Person).
-    pub async fn apply_profile_to_crew(
-        &self,
-        body: &orbyn_contracts::ApplyCrewProfile,
-    ) -> Result<ApplyProfileAnswer> {
-        self.apply_crew(body).await
     }
 }
 
