@@ -5,7 +5,9 @@ import { type Service, libraryReady, openPanelTab, startService, toggleTerminal 
 interface Thread {
   id: string;
   title: string;
-  lifecycle: { pinned_at: string | null; settled_at: string | null; snoozed_until: string | null; position: number };
+  model: string | null;
+  effort?: string | null;
+  lifecycle: { pinned_at: string | null; settled_at: string | null; snoozed_until: string | null; position: number; permission_mode?: string };
 }
 
 let service: Service;
@@ -192,7 +194,7 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
     .filter({ has: page.locator("b", { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
   await expect(claudeOption).toHaveCount(1);
   await claudeOption.click();
-  await expect.poll(async () => (await thread(id) as unknown as { model: string | null }).model).not.toBeNull();
+  await expect.poll(async () => (await thread(id)).model).not.toBeNull();
   await expect(trigger).toBeVisible();
   await expect(trigger).toContainText(label === "Default" ? "Default model" : label.replace(/^(gpt-|claude[ -])/i, ""));
 
@@ -203,14 +205,14 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
     const name = (await value.locator("span").first().innerText()).trim();
     await value.click();
     await expect(page.getByRole("menuitem", { name: new RegExp(`^Effort: ${name}`) })).toBeVisible();
-    expect((await thread(id) as unknown as { effort: string | null }).effort).not.toBeNull();
+    expect((await thread(id)).effort).not.toBeNull();
   }
 
   await page.getByRole("menuitem", { name: "Permissions: Full access", exact: true }).click();
   await expect(page.getByText("Runs all commands without restrictions.")).toBeVisible();
   await page.getByRole("menuitemradio", { name: "Supervised" }).click();
   await expect
-    .poll(async () => (await thread(id) as unknown as { lifecycle: { permission_mode: string } }).lifecycle.permission_mode)
+    .poll(async () => (await thread(id)).lifecycle.permission_mode)
     .toBe("supervised");
   await expect(page.getByRole("menuitem", { name: "Permissions: Supervised", exact: true })).toBeVisible();
   await service.api("PATCH", `/api/threads/${id}`, { permission_mode: "full_access" });
