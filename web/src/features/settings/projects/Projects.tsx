@@ -244,7 +244,7 @@ function BaseDirectoryControl({ value, save, disabled }: { value: unknown; save(
   useEffect(() => { setDraft(stored); }, [stored]);
   return (
     <>
-      <input aria-label="Base directory" value={draft} disabled={disabled} spellCheck={false}
+      <input aria-label="Base directory" placeholder="Not set (default folder)" value={draft} disabled={disabled} spellCheck={false}
         onChange={(event) => setDraft(event.target.value)} onBlur={() => { if (draft !== stored) save(draft); }} />
       <Button small disabled={disabled} onClick={() => setChoosing(true)}>Choose…</Button>
       {choosing ? (
@@ -303,7 +303,11 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
         : "This project is no longer available."}</p> : !group ?
       <><p className="setting-line-desc">Choose a project to manage its name, icon, checkouts and actions.</p>
         {catalog.groups.length > 0 ? (
-          <SettingGroup title="Projects">
+          <SettingGroup
+            id={catalog.groups.length > 1 ? "projects-actions" : undefined}
+            tabIndex={catalog.groups.length > 1 ? -1 : undefined}
+            ariaLabel="Projects"
+          >
             {catalog.groups.map((entry) => {
               const desc = entry.members.length === 1 ? (entry.members[0]?.path ?? undefined) : `${entry.members.length} checkouts`;
               return (
@@ -327,11 +331,13 @@ function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean })
           description: "Default folder where new projects are created.",
           render: (value, save, control) => <BaseDirectoryControl value={value} save={save} disabled={control.disabled || blocked} />,
         }] }]} />
-        <SettingGroup>
-          <SettingRow settingId="projects-actions" title={settingsLabel("projects-actions")} description={catalog.groups.length > 0 ? "Reusable commands and scripts are configured per project. Choose a project above to edit its actions." : "Add a project to configure reusable commands and scripts."}>
-            {catalog.groups.length === 1 ? <Button small tone="quiet" onClick={() => scope.select({ kind: "project_group", group_key: catalog.groups[0]!.key })}>Open {catalog.groups[0]!.label}</Button> : null}
-          </SettingRow>
-        </SettingGroup>
+        {catalog.groups.length <= 1 ? (
+          <SettingGroup>
+            <SettingRow settingId="projects-actions" title={settingsLabel("projects-actions")} description={catalog.groups.length === 1 ? "Reusable commands and scripts are configured per project." : "Add a project to configure reusable commands and scripts."}>
+              {catalog.groups.length === 1 ? <Button small tone="quiet" onClick={() => scope.select({ kind: "project_group", group_key: catalog.groups[0]!.key })}>Open {catalog.groups[0]!.label}</Button> : null}
+            </SettingRow>
+          </SettingGroup>
+        ) : null}
         {!hideModelDefaults ? (
           <>
             <ProjectModelDefaults query={scope.query} disabled={blocked} />

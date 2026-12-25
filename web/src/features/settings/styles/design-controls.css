@@ -223,10 +223,22 @@
   color: var(--color-textSoft);
 }
 .theme-preview-grid {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
+  max-width: 400px;
+  width: 100%;
   padding: 8px 0 12px;
+}
+.theme-preview-grid .native-theme-card {
+  width: 100%;
+  min-width: 0;
+}
+.theme-preview-grid .native-theme-thumb {
+  width: 100%;
+  max-width: 112px;
+  height: auto;
+  aspect-ratio: 112 / 70;
 }
 .theme-preset-chips {
   display: flex;
