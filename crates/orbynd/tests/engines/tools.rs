@@ -187,5 +187,31 @@ async fn an_engine_instance_shares_one_read_between_its_threads() {
         1,
         "the instance's answer is kept per engine id"
     );
+
+    // `?refresh=false` and `?refresh=0` must not force a cache refresh on thread or engine tools.
+    let thread = service.thread(&project, "claude-wide").await;
+    let after_initial = count();
+    for query in ["refresh=false", "refresh=0"] {
+        let _ = service
+            .json(&format!("/api/threads/{thread}/tools?{query}"))
+            .await;
+        let _ = service
+            .json(&format!("/api/engines/claude-wide/tools?{query}"))
+            .await;
+    }
+    assert_eq!(
+        count(),
+        after_initial,
+        "false/0 refresh query must reuse the cached tool list"
+    );
+    let _ = service
+        .json(&format!("/api/threads/{thread}/tools?refresh=1"))
+        .await;
+    assert_eq!(count(), after_initial + 1);
+    let _ = service
+        .json("/api/engines/claude-wide/tools?refresh=true")
+        .await;
+    assert_eq!(count(), after_initial + 2);
+
     service.stop().await;
 }
