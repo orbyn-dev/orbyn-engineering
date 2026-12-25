@@ -662,7 +662,7 @@ impl Core {
             return Ok(());
         }
         let every = self.config.crew_merge_watch_interval;
-        let stagger = escape_scan_stagger(every, cfg!(test));
+        let stagger = escape_scan_stagger(every);
         if !stagger.is_zero() {
             tokio::select! { biased; _ = stop.cancelled() => return Ok(()), () = tokio::time::sleep(stagger) => {} }
         }
@@ -704,8 +704,8 @@ impl Core {
     }
 }
 
-fn escape_scan_stagger(every: Option<Duration>, is_test: bool) -> Duration {
-    if is_test {
+fn escape_scan_stagger(every: Option<Duration>) -> Duration {
+    if cfg!(test) {
         return Duration::ZERO;
     }
     every.map_or(Duration::from_secs(17), |d| {
