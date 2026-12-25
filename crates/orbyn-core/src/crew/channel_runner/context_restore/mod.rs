@@ -80,7 +80,6 @@ pub(super) struct Collected {
     pub records: Vec<CandidateRecord>,
     /// Ids of secret-bearing recorded items omitted from `records` (never their text); read by
     /// the apply layer in the stacked apply PR to report `secret` unavailability.
-    #[allow(dead_code)]
     pub secret_ids: HashSet<String>,
     pub secret_omitted: u32,
 }
@@ -150,10 +149,6 @@ pub(super) fn preview(text: &str) -> String {
     short
 }
 
-fn reference(kind: &str, reference: String) -> String {
-    format!("{kind}:{reference}")
-}
-
 /// Where a recorded candidate came from: its recorded time (when any) and message/tool role.
 struct Origin {
     at: Option<String>,
@@ -176,7 +171,7 @@ fn candidate(
     if text.trim().is_empty() {
         return None;
     }
-    let id = reference(kind, reference_text.clone());
+    let id = format!("{kind}:{reference_text}");
     if find_secret(&json!(text)).is_some() {
         return Some(Err(id));
     }

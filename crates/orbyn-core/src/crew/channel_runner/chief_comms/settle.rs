@@ -55,15 +55,15 @@ impl Core {
         self.store.run_chief_comms_mode(run_id).ok().flatten() == Some(ChiefCommsMode::ToolOnly)
     }
 
-    pub(crate) fn has_pending_goal_or_ci_work(&self, thread_id: &str) -> bool {
-        if let Ok(Some(g)) = self.store.crew_goal(thread_id)
+    pub(crate) fn has_pending_goal_or_ci_work(&self, thread_id: &str) -> Result<bool> {
+        if let Some(g) = self.store.crew_goal(thread_id)?
             && g.state == "active"
             && (super::super::goals::delivery_wait::pending(&g).is_some()
                 || g.attempts.iter().any(|a| {
                     a.superseded_at.is_none() && matches!(a.state.as_str(), "queued" | "running")
                 }))
         {
-            return true;
+            return Ok(true);
         }
         let has_ci = self
             .crew
@@ -72,12 +72,12 @@ impl Core {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .goal_ci_rechecks
             .contains_key(thread_id);
-        let has_task = self.store.crew_tasks_led_by(thread_id).is_ok_and(|tasks| {
-            tasks
-                .iter()
-                .any(|t| !crate::crew::lifecycle::is_final(&t.state) && t.state != "needs_person")
-        });
-        has_ci || has_task
+        let has_task = self
+            .store
+            .crew_tasks_led_by(thread_id)?
+            .iter()
+            .any(|t| !crate::crew::lifecycle::is_final(&t.state) && t.state != "needs_person");
+        Ok(has_ci || has_task)
     }
 
     /// Runs pre-close 5-case settlement for a `Completed` `ToolOnly` Chief run while active in SQLite,
@@ -117,7 +117,7 @@ impl Core {
         let s = &self.store;
         if active_workers > 0
             || pending_wake_batches > 0
-            || self.has_pending_goal_or_ci_work(&scope.thread_id)
+            || self.has_pending_goal_or_ci_work(&scope.thread_id)?
             || s.has_queued_crew_note(&scope.thread_id)?
         {
             let mut delegated_bots: Vec<String> =
