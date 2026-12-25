@@ -7,7 +7,6 @@ import {
   BUILT_IN_EXCLUDED_APPS,
   MAX_EXCLUDED_APP_LENGTH,
   MAX_EXCLUDED_APPS,
-  SNAPSHOT_SETUP_AVAILABLE,
   excludedAppProblem,
   shortcutKeys,
   shortcutText,
@@ -254,7 +253,7 @@ export function SnapshotSettingsSection() {
             <span className="snapshot-added-count">{excluded.length === 0 ? "None added" : `${excluded.length} added`}</span>
             <NativeButton variant="ghost" size="sm" onClick={() => setEditingExclusions(true)}>Edit list…</NativeButton>
           </Row>
-          {SNAPSHOT_SETUP_AVAILABLE ? <Setup state={state} onOpen={() => openSetup("all")} /> : null}
+          <Setup state={state} onOpen={() => openSetup("all")} />
         </>
       ) : null}
 

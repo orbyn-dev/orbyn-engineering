@@ -9,13 +9,6 @@ import { SnapshotRuntime } from "./SnapshotRuntime";
 import { SnapshotSettingsSection } from "./SnapshotSettingsSection";
 import { macState } from "./snapshotFixture.test-support";
 
-// The setup entry and dialog are built for Screen Recording (docs/snapshots.md). The Accessibility allow action stays
-// off: the shell only reads the grant back, so these tests exercise the dialog without an Allow Accessibility button.
-vi.mock("./types", async (original) => {
-  const actual = await original<typeof import("./types")>();
-  return { ...actual, SNAPSHOT_SETUP_AVAILABLE: true };
-});
-
 let mock: ReturnType<typeof createSnapshotMock>;
 
 const RESTART_NOTE = "Restart Orbyn after enabling in System Settings.";

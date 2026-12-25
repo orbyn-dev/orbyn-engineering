@@ -4,7 +4,7 @@ import { NativeButton, StatusPill } from "../../ui/native";
 import { useUi } from "../../product/state/ui";
 import { useSnapshot } from "./runtime";
 import { SnapshotDraftChip, SnapshotWorks } from "./SnapshotChip";
-import { shortcutKeys, shortcutText, SNAPSHOT_SETUP_AVAILABLE } from "./types";
+import { shortcutKeys, shortcutText } from "./types";
 import "./snapshot.css";
 
 const Waiting = () => <span className="snapshot-waiting"><i className="spin" aria-label="Waiting" />Waiting</span>;
@@ -25,7 +25,6 @@ export function SnapshotSetupDialog() {
   const waitingFor = useSnapshot((state) => state.waitingFor);
   const worked = useSnapshot((state) => state.testCaptureWorked);
   const testDraft = useSnapshot((state) => state.testDraft);
-  const clearTestDraft = useSnapshot((state) => state.clearTestDraft);
   const removeTestText = useSnapshot((state) => state.removeTestText);
   const discard = useSnapshot((state) => state.discard);
   const action = useSnapshot((state) => state.setupAction);
@@ -52,7 +51,7 @@ export function SnapshotSetupDialog() {
     return () => window.removeEventListener("focus", read);
   }, [open, refresh]);
 
-  if (!SNAPSHOT_SETUP_AVAILABLE || !open || !state || !state.supported) return null;
+  if (!open || !state || !state.supported) return null;
   const mac = state.platform === "macos";
   const keys = shortcutKeys(chord, state.platform);
   const testBlocked = mac && !screenRecording;
@@ -130,7 +129,6 @@ export function SnapshotSetupDialog() {
           source={testDraft.source}
           onRemove={() => {
             void discard(testDraft.captureId);
-            clearTestDraft();
           }}
           onRemoveText={removeTestText}
         />
