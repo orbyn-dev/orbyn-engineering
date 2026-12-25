@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pullNumberOf } from "./pullLink";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Markdown, safeHref } from "./Markdown";
 
@@ -251,5 +251,48 @@ describe("Markdown table CSS contract", () => {
     const tableCodeRule = cssRuleBlock(threadCss, ".md table :not(pre) > code");
     expect(tableCodeRule).toMatch(/\bword-break:\s*normal\b/);
     expect(tableCodeRule).toMatch(/\boverflow-wrap:\s*break-word\b/);
+  });
+});
+
+describe("Markdown streaming incremental parse and throttle", () => {
+  it("preserves completed block DOM nodes while streaming trailing tokens, throttles bursts, and flushes synchronously on completion", () => {
+    vi.useFakeTimers();
+    try {
+      const tailPrefix = `${"word ".repeat(105)}Second`;
+      const initial = `First completed paragraph.\n\n${tailPrefix}`;
+      const { container, rerender } = render(<Markdown text={initial} streaming />);
+      const firstParagraph = container.querySelector("p");
+      expect(firstParagraph?.textContent).toBe("First completed paragraph.");
+      expect(container.querySelectorAll("p")[1]?.textContent).toBe(tailPrefix);
+
+      rerender(<Markdown text={`${initial} token-1`} streaming />);
+      rerender(<Markdown text={`${initial} token-1 token-2`} streaming />);
+      expect(container.querySelectorAll("p")[1]?.textContent).toBe(tailPrefix);
+
+      act(() => { vi.advanceTimersByTime(60); });
+      expect(container.querySelectorAll("p")[1]?.textContent).toBe(`${tailPrefix} token-1 token-2`);
+      expect(container.querySelector("p")).toBe(firstParagraph);
+
+      const finalText = `${initial} token-1 token-2 final.`;
+      rerender(<Markdown text={finalText} streaming={false} />);
+      expect(container.querySelectorAll("p")[1]?.textContent).toBe(`${tailPrefix} token-1 token-2 final.`);
+      expect(container.querySelector("p")).toBe(firstParagraph);
+      expect(container.innerHTML).toBe(render(<Markdown text={finalText} />).container.innerHTML);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("never flashes backwards or remounts earlier blocks when streaming crosses 512 chars", () => {
+    const start = "First completed paragraph.\n\nHi";
+    const { container, rerender } = render(<Markdown text={start} streaming />);
+    const firstParagraph = container.querySelector("p");
+    const startLen = container.textContent?.length ?? 0;
+    const medium = `${start} ${"word ".repeat(30)}`;
+    rerender(<Markdown text={medium} streaming />);
+    const mediumLen = container.textContent?.length ?? 0;
+    expect(mediumLen).toBeGreaterThan(startLen);
+    const pastThreshold = `${medium}${"tail ".repeat(110)}`;
+    rerender(<Markdown text={pastThreshold} streaming />);
+    expect(container.textContent?.length).toBeGreaterThan(mediumLen);
+    expect(container.querySelector("p")).toBe(firstParagraph);
   });
 });

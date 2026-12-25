@@ -76,38 +76,54 @@ export function useThreadIssueWatches(threadId: string): {
 
   const setWatching = useCallback(
     async (issue: IssueTarget, next: boolean) => {
-      const prev = useWatches.getState().byThread[threadId];
-      const current = prev?.readFrom === version ? prev.watches : [];
       const target = refKey(issue);
-      const updated = next
-        ? current.some((watch) => refKey(watch) === target)
-          ? current
-          : [
-              ...current,
-              {
-                thread_id: threadId,
-                tracker: issue.tracker,
-                scope: issue.scope,
-                key: issue.key,
-                last_state: null,
-                last_comment_count: 0,
-                last_checked_at: null,
-                failures: 0,
-                comment_wakes: 0,
-                created_at: new Date().toISOString(),
-              },
-            ]
-        : current.filter((watch) => refKey(watch) !== target);
-      useWatches.setState((state) => ({
-        byThread: { ...state.byThread, [threadId]: { watches: updated, readFrom: version } },
-      }));
+      let previousWatch: IssueWatch | undefined;
+      useWatches.setState((state) => {
+        const prev = state.byThread[threadId];
+        const current = prev?.readFrom === version ? prev.watches : [];
+        previousWatch = current.find((watch) => refKey(watch) === target);
+        const updated = next
+          ? previousWatch
+            ? current
+            : [
+                ...current,
+                {
+                  thread_id: threadId,
+                  tracker: issue.tracker,
+                  scope: issue.scope,
+                  key: issue.key,
+                  last_state: null,
+                  last_comment_count: 0,
+                  last_checked_at: null,
+                  failures: 0,
+                  comment_wakes: 0,
+                  created_at: new Date().toISOString(),
+                },
+              ]
+          : current.filter((watch) => refKey(watch) !== target);
+        return {
+          byThread: { ...state.byThread, [threadId]: { watches: updated, readFrom: version } },
+        };
+      });
       try {
         if (next) await issuesApi().watchIssue(threadId, issue);
         else await issuesApi().unwatchIssue(threadId, issue);
       } catch (failure) {
-        useWatches.setState((state) => ({
-          byThread: { ...state.byThread, [threadId]: { watches: current, readFrom: version } },
-        }));
+        useWatches.setState((state) => {
+          const latest = state.byThread[threadId];
+          if (latest && latest.readFrom !== version) return state;
+          const base = latest ? latest.watches : [];
+          const rolled = next
+            ? previousWatch
+              ? base
+              : base.filter((watch) => refKey(watch) !== target)
+            : previousWatch && !base.some((watch) => refKey(watch) === target)
+              ? [...base, previousWatch]
+              : base;
+          return {
+            byThread: { ...state.byThread, [threadId]: { watches: rolled, readFrom: version } },
+          };
+        });
         throw failure;
       }
     },

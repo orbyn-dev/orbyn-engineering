@@ -128,7 +128,7 @@ export function usePullSearch(query: string, enabled: boolean): { pulls: PullEnt
 export function PullsNote({ status, heading, onRetry }: { status: "loading" | "error"; heading: boolean; onRetry(): void }) {
   return (
     <div>
-      {heading ? <div className="palette-group">Pull requests</div> : null}
+      {heading ? <div className="palette-group" role="presentation">Pull requests</div> : null}
       <div className="palette-note" role="status">
         {status === "error" ? <TriangleAlert className="palette-note-icon" size={14} aria-hidden /> : null}
         <span>{status === "loading" ? "Looking for pull requests…" : "Couldn’t read pull requests. Threads and commands still work."}</span>

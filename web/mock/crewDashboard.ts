@@ -227,6 +227,7 @@ export function createCrewDashboardMock(init: { delayMs?: number; failAll?: bool
   const reads: string[] = [];
   let failing = init.failAll === true;
   const gate = async (signal: AbortSignal) => {
+    if (signal.aborted) throw new DOMException("Aborted", "AbortError");
     if (init.never) await new Promise<void>((_resolve, reject) => signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }));
     await new Promise((resolve) => setTimeout(resolve, init.delayMs ?? 0));
     if (signal.aborted) throw new DOMException("Aborted", "AbortError");

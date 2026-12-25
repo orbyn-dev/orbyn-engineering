@@ -1,6 +1,6 @@
 import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Thread } from "../../api/types";
+import type { Run, Thread } from "../../api/types";
 import { LimitBanner } from "./banners/ThreadBanners";
 import { TimelineRow } from "./timeline/items";
 import type { StoppedItem, ThreadItem } from "../../product/timeline/types";
@@ -12,7 +12,7 @@ const thread: Thread = { id: "t", project_id: "p", title: "T", engine: "codex", 
   cwd: "/fixture", worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: "completed", created_at: "", updated_at: "",
   lifecycle: { pinned_at: null, archived_at: null, settled_at: null, snoozed_until: null, unread: false, auto_settle: null,
     position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised" } };
-const running = { id: "r1", thread_id: "t", state: "running", error: null, started_at: "", ended_at: null } as unknown as Thread["active_run"];
+const running: Run = { id: "r1", thread_id: "t", state: "running", error: null, started_at: "", ended_at: null };
 const user = (text: string): ThreadItem => ({ kind: "message", key: "u", seq: 1, runId: "r1", ts: "", role: "user", text, done: true });
 const load = (items: ThreadItem[]) => useThreadLogs.setState((state) => ({ logs: { ...state.logs, t: { ...emptyLog, items } } }));
 

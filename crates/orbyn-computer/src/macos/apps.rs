@@ -5,19 +5,17 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::runtime::AnyObject;
 use objc2::{ClassType, msg_send};
 use objc2_app_kit::{
-    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSBitmapImageFileType,
-    NSBitmapImageRep, NSBitmapImageRepPropertyKey, NSRunningApplication, NSWorkspace,
+    NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication,
+    NSWorkspace,
 };
-use objc2_foundation::NSDictionary;
 
+use super::app_icons::{cached_app_icon_png, icon_cache_key};
 use super::cf::{
     CFArrayRef, Cf, cf_array_at, cf_array_len, cf_dict_get, cf_dict_to_rect, cf_to_bool, cf_to_i64,
     cf_to_string,
 };
-use crate::normalize::bound_icon_png;
 use crate::types::{ComputerError, NativeApp, NativeWindow};
 
 const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1 << 0;
@@ -32,6 +30,10 @@ unsafe extern "C" {
 
 /// Lists currently running macOS GUI applications without launching any app.
 pub fn list_running_apps() -> Result<Vec<NativeApp>, ComputerError> {
+    list_running_apps_with_icons(true)
+}
+
+fn list_running_apps_with_icons(include_icons: bool) -> Result<Vec<NativeApp>, ComputerError> {
     autoreleasepool(|_| {
         let workspace = NSWorkspace::sharedWorkspace();
         let running = workspace.runningApplications();
@@ -60,7 +62,12 @@ pub fn list_running_apps() -> Result<Vec<NativeApp>, ComputerError> {
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| id.clone());
             let is_active = app.isActive();
-            let icon_png = extract_app_icon_png(&app);
+            let icon_png = if include_icons {
+                let cache_key = icon_cache_key(bundle_id.as_deref(), pid, &name);
+                cached_app_icon_png(&cache_key, &app)
+            } else {
+                None
+            };
 
             apps.push(NativeApp {
                 id,
@@ -74,19 +81,6 @@ pub fn list_running_apps() -> Result<Vec<NativeApp>, ComputerError> {
 
         Ok(apps)
     })
-}
-
-/// Best-effort bounded 64x64 PNG icon extraction for an `NSRunningApplication`.
-fn extract_app_icon_png(app: &NSRunningApplication) -> Option<Vec<u8>> {
-    let icon = app.icon()?;
-    let tiff = icon.TIFFRepresentation()?;
-    let bitmap = NSBitmapImageRep::imageRepWithData(&tiff)?;
-    let properties = NSDictionary::<NSBitmapImageRepPropertyKey, AnyObject>::new();
-    // SAFETY: an empty properties dictionary is valid for PNG encoding on `NSBitmapImageRep`.
-    let png_data = unsafe {
-        bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties)
-    }?;
-    bound_icon_png(&png_data.to_vec()).ok()
 }
 
 /// Resolves the stable `app_id` (bundle identifier or `pid:<n>`) for a running PID.
@@ -351,7 +345,7 @@ fn run_open(flag: &str, app_ref: &str) -> Result<bool, ComputerError> {
 pub fn launch_app(app_ref: &str) -> Result<NativeApp, ComputerError> {
     let trimmed = validate_launch_app_ref(app_ref)?;
 
-    if let Some(mut running) = find_matching_app(&list_running_apps()?, trimmed) {
+    if let Some(mut running) = find_matching_app(&list_running_apps_with_icons(false)?, trimmed) {
         activate_pid(running.pid);
         running.is_active = true;
         return Ok(running);
@@ -363,7 +357,7 @@ pub fn launch_app(app_ref: &str) -> Result<NativeApp, ComputerError> {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if let Some(mut app) = find_matching_app(&list_running_apps()?, trimmed) {
+        if let Some(mut app) = find_matching_app(&list_running_apps_with_icons(false)?, trimmed) {
             activate_pid(app.pid);
             app.is_active = true;
             return Ok(app);
@@ -468,5 +462,43 @@ mod tests {
                 "expected InvalidInput for {bad:?}"
             );
         }
+    }
+
+    #[test]
+    fn list_running_apps_omits_icons_when_disabled_and_caches_bounded_icons_off_main_thread() {
+        let without_icons = list_running_apps_with_icons(false).expect("list apps without icons");
+        assert!(without_icons.iter().all(|app| app.icon_png.is_none()));
+
+        let (cold, warm, apps) = std::thread::spawn(|| {
+            let t0 = Instant::now();
+            let first = list_running_apps().expect("cold list_running_apps");
+            let cold = t0.elapsed();
+            let t1 = Instant::now();
+            let second = list_running_apps().expect("warm list_running_apps");
+            assert!(!first.is_empty());
+            (cold, t1.elapsed(), second)
+        })
+        .join()
+        .expect("background thread must not panic");
+
+        let mut icon_count = 0usize;
+        for bytes in apps.iter().filter_map(|app| app.icon_png.as_deref()) {
+            let decoded = image::load_from_memory(bytes).expect("valid PNG icon");
+            assert!(
+                decoded.width() <= crate::normalize::MAX_ICON_DIMENSION
+                    && decoded.height() <= crate::normalize::MAX_ICON_DIMENSION
+            );
+            icon_count += 1;
+        }
+        assert!(
+            icon_count > 0,
+            "expected >=1 icon among {} apps",
+            apps.len()
+        );
+        println!(
+            "list_running_apps benchmark: {} apps ({icon_count} icons), cold={cold:?}, warm={warm:?}",
+            apps.len()
+        );
+        assert!(warm < Duration::from_secs(2), "warm={warm:?} cold={cold:?}");
     }
 }

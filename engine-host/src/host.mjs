@@ -9,6 +9,7 @@ async function probeSdk(family) {
   let timer;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => resolve(undefined), SDK_PROBE_MS);
+    timer.unref?.();
   });
   try {
     return await Promise.race([
@@ -28,7 +29,6 @@ export function runHost({ family, input, output, version = "0.1.0", onExit }) {
   const write = (frame) => output.write(encodeFrame(frame));
   let initialised = false;
   const handler = family.create({ send: write, log: (event) => write({ type: "log", level: "info", event }) });
-  const open = new Set();
 
   write({
     type: "hello",
@@ -81,13 +81,10 @@ export function runHost({ family, input, output, version = "0.1.0", onExit }) {
         err.name = "UnsupportedRequest";
         return fail(err);
       }
-      open.add(id);
       const result = await handler.handle(request);
       write({ type: "response", id, ok: true, result: result ?? null });
     } catch (cause) {
       fail(cause);
-    } finally {
-      open.delete(id);
     }
   };
 

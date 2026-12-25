@@ -87,6 +87,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   const [busy, setBusy] = useState(false);
   // False once the person left this review: a write already sent finishes, but it no longer moves the page.
   const here = useRef(true);
+  const attemptedApprove = useRef(false);
   useEffect(() => {
     here.current = true;
     return () => {
@@ -101,12 +102,16 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   }, [proposal, text]);
   // A read that no longer holds this proposal open (the person's write got through before the connection failed, or it was
   // dismissed elsewhere) leaves nothing to review: the person goes back to the Lessons page, told what became of it.
+  // Only a page that attempted Approve marks the skill as newly added; visiting an already-approved URL directly does not.
   const settled = proposals.status === "ready" ? proposals.list.proposals.find((one) => one.id === id) : undefined;
   const gone = proposals.status === "ready" && !proposal;
   useEffect(() => {
     if (!gone || !here.current) return;
-    if (settled?.state === "approved") markSkillAdded(settled.skill?.name ?? proposalName(settled), settled.lessons.length);
-    else useUi.getState().pushToast("This proposal is not open any more.");
+    if (attemptedApprove.current && settled?.state === "approved") {
+      markSkillAdded(settled.skill?.name ?? proposalName(settled), settled.lessons.length);
+    } else {
+      useUi.getState().pushToast("This proposal is not open any more.");
+    }
     navigate({ name: "settings", section: "crew", crewPage: "lessons", repo });
   }, [gone, settled, repo]);
   if (proposals.status === "missing") return null;
@@ -145,6 +150,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
   const lines = padding.split("\n").length;
   const send = async () => {
     if (busy) return;
+    attemptedApprove.current = true;
     setBusy(true);
     setFailure(null);
     try {
@@ -161,6 +167,7 @@ function ProposalReview({ id, repo }: { id: string; repo: string }) {
       }
       // The write may have reached the service before the connection failed: read the proposal again to see where it is.
       if (one.code === NETWORK_ERROR) void proposals.reload();
+      else attemptedApprove.current = false;
       if (!here.current) return;
       setBusy(false);
       setFailure({ secret: one.code === "secret_refused", message: one.message, code: one.code });

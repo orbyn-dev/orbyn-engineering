@@ -72,8 +72,8 @@ describe("providers index", () => {
     expect(within(row("DeepSeek Harness")).getByText("Connected")).toBeVisible();
     expect(within(row("DeepSeek Harness")).getByText("deepseek-chat")).toBeVisible();
 
-    // Antigravity is installed but signed out: readiness, account and default model stay plain without raw step prefixes.
-    await waitFor(() => expect(within(row("Antigravity")).getAllByText("Sign in required").length).toBeGreaterThan(0));
+    // Antigravity is installed but signed out: readiness shows Sign in required once, while Account and Default model stay quiet.
+    await waitFor(() => expect(within(row("Antigravity")).getAllByText("Sign in required")).toHaveLength(1));
     expect(within(row("Antigravity")).queryByText(/First failing step/)).toBeNull();
 
     // OpenCode lists its accounts and is keyed by account: Work endpoint, Personal native login.

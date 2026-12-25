@@ -32,6 +32,29 @@ use archive::{
 pub(super) use archive::{UNBUNDLED, idle_poll};
 
 impl Workspace {
+    /// Runs fast recovery and returns `true` when the managed library markers exist on disk.
+    pub fn prepare_warm(&self) -> Result<bool> {
+        let Some(state) = self.current() else {
+            return Ok(false);
+        };
+        std::fs::create_dir_all(&self.data_dir)?;
+        let data = canonicalize(&self.data_dir)?;
+        recover_replacement(&data)?;
+        clear_staging(&data)?;
+        Ok(!state.adopted
+            && state.root.join("skills/catalog.json").is_file()
+            && state.root.join("AGENTS.md").is_file())
+    }
+
+    /// Runs slow warm-startup checks under `upgrading` and aborts saving if `current()` mutated.
+    pub async fn settle_warm(&self) -> Result<()> {
+        let _one_at_a_time = self.upgrading.lock().await;
+        match self.current() {
+            Some(state) if !state.adopted && state.root.exists() => self.settle_state(state).await,
+            _ => Ok(()),
+        }
+    }
+
     /// Makes sure there is a library before the service answers anything. A library
     /// already in place is left exactly as it is, and an adopted one is never looked
     /// at, even when it has gone missing: that folder is the person's.
@@ -66,6 +89,7 @@ impl Workspace {
 
     /// A crash can land between a replacement and saving it.
     async fn settle_state(&self, mut state: WorkspaceState) -> Result<()> {
+        let snapshot = state.clone();
         let mut changed = false;
         if let Some(url) = state.url.as_deref().and_then(migrate_library_url) {
             state.url = Some(url);
@@ -81,6 +105,18 @@ impl Workspace {
         if state.snapshot.is_some() && upstream_of(&state.root).await.is_some() {
             state.snapshot = None;
             changed = true;
+        }
+        let key = |s: &WorkspaceState| {
+            (
+                s.root.clone(),
+                s.adopted,
+                s.url.clone(),
+                s.snapshot.clone(),
+                s.rollback.as_ref().map(|r| (r.from.clone(), r.to.clone())),
+            )
+        };
+        if !self.current().is_some_and(|c| key(&c) == key(&snapshot)) {
+            return Ok(());
         }
         if changed {
             self.save(state.clone())?;

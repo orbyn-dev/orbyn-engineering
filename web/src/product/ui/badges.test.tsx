@@ -1,6 +1,8 @@
-import { act, render } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { ProjectBadge, ProjectImageActivity } from "./badges";
+import { ProjectIconVisual } from "./ProjectIconVisual";
+import { loadInstalledProjectIcons, popularIcons, searchProjectIcons } from "../projects/projectIconChoices";
 import { useWorkspace } from "../state/workspace";
 import { projects, workspaceStatus } from "../../../mock/fixtures";
 import type { Project } from "../../api/types";
@@ -97,4 +99,59 @@ it("does not subscribe or keep a timer while its project image surface is inacti
   expect(images.subscribe).not.toHaveBeenCalled();
   rendered.rerender(<ProjectImageActivity.Provider value><ProjectBadge name={normal.name} project={normal} /></ProjectImageActivity.Provider>);
   expect(images.subscribe).toHaveBeenCalledTimes(1);
+});
+
+it("renders folder-code synchronously and lazily loads custom Lucide overrides including aliases", async () => {
+  vi.useRealTimers();
+  const { container: defaultView } = render(
+    <ProjectIconVisual icon={{ kind: "lucide", name: "folder-code", color: "blue" }} size={16} />,
+  );
+  expect(defaultView.querySelector("svg.lucide-folder-code")).not.toBeNull();
+
+  const { container: customView } = render(
+    <ProjectIconVisual icon={{ kind: "lucide", name: "code-2", color: "teal" }} size={16} />,
+  );
+  await waitFor(() => {
+    expect(customView.querySelector("svg.lucide-code-xml")).not.toBeNull();
+  });
+});
+
+it("loads the full Lucide icon list lazily for search while keeping popular icons immediate", async () => {
+  expect(searchProjectIcons("")).toEqual(popularIcons);
+  const names = await loadInstalledProjectIcons();
+  expect(names.length).toBeGreaterThan(1500);
+  expect(searchProjectIcons("  rocket  ")).toContain("rocket");
+  expect(searchProjectIcons("alarm clock")).toContain("alarm-clock-check");
+});
+
+it("falls back cleanly on prototype property names and retries after transient catalog rejection", async () => {
+  vi.useRealTimers();
+  for (const dangerous of ["constructor", "toString", "__proto__"]) {
+    const { container } = render(
+      <ProjectIconVisual icon={{ kind: "lucide", name: dangerous, color: "blue" }} size={16} />,
+    );
+    expect(container.querySelector("svg.lucide-folder-code")).not.toBeNull();
+  }
+
+  vi.resetModules();
+  vi.doMock("lucide-react/dynamicIconImports", () => ({
+    get default() {
+      throw new Error("chunk unavailable");
+    },
+  }));
+  try {
+    const freshChoices = await import("../projects/projectIconChoices");
+    const { ProjectIconVisual: FreshVisual } = await import("./ProjectIconVisual");
+    await expect(freshChoices.loadProjectIcon("rocket")).rejects.toThrow("chunk unavailable");
+    vi.doUnmock("lucide-react/dynamicIconImports");
+    const { container: concurrentA } = render(<FreshVisual icon={{ kind: "lucide", name: "rocket", color: "blue" }} size={16} />);
+    const { container: concurrentB } = render(<FreshVisual icon={{ kind: "lucide", name: "rocket", color: "teal" }} size={16} />);
+    await waitFor(() => {
+      expect(concurrentA.querySelector("svg.lucide-rocket")).not.toBeNull();
+      expect(concurrentB.querySelector("svg.lucide-rocket")).not.toBeNull();
+    });
+  } finally {
+    vi.doUnmock("lucide-react/dynamicIconImports");
+    vi.resetModules();
+  }
 });

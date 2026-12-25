@@ -43,7 +43,7 @@ function HistoryAppIcon({
   return (
     <span className="plugins-grant-icon" aria-hidden="true">
       {safeSrc ? (
-        <img src={safeSrc} alt="" />
+        <img src={safeSrc} alt="" width={36} height={36} />
       ) : label ? (
         label.slice(0, 1).toUpperCase()
       ) : (

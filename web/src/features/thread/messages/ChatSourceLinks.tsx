@@ -8,16 +8,16 @@ import { MarkdownSourceContext } from "../../content";
 import { api } from "../api";
 import { effectiveMode, useIdeMode } from "../../ide";
 import { reposApi } from "../../repos";
-import { useExplorer } from "../../workspace";
 import {
+  cleanPath,
   FileLinkPreviewDialog,
+  matchingWorktreeId,
   type FileLinkPreviewTarget,
   type ResolvedPreviewLocation,
 } from "./preview/FileLinkPreviewDialog";
 
 let pending: AbortController | null = null;
 
-const cleanPath = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "");
 const foldForCompare = (value: string) => (/^(?:[a-z]:|\/\/)/i.test(value) ? value.toLowerCase() : value);
 
 function relativeDirPath(path: string, cwd: string): string | undefined {
@@ -35,22 +35,6 @@ function relativeDirPath(path: string, cwd: string): string | undefined {
   }
   const stripped = cleanTarget.replace(/^(?:\.\/)+/, "");
   return stripped || ".";
-}
-
-function matchingWorktreeId(projectId: string, threadId: string, worktreePath: string, repoId?: string): string | undefined {
-  const rows = useExplorer.getState().worktrees[projectId]?.data?.worktrees;
-  if (!rows) return undefined;
-  const target = cleanPath(worktreePath);
-  const exact = rows.find((row) => cleanPath(row.path) === target);
-  if (exact) return exact.id;
-  if (!repoId) {
-    const owned = rows.find((row) =>
-      row.threads.some((item) => item.id === threadId) &&
-      (target === cleanPath(row.path) || target.startsWith(`${cleanPath(row.path)}/`)),
-    );
-    if (owned) return owned.id;
-  }
-  return undefined;
 }
 
 export interface OpenChatSourceOptions {

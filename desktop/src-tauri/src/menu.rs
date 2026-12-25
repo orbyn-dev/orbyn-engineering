@@ -23,7 +23,7 @@ use tauri::menu::AboutMetadata;
 use tauri::menu::{
     Menu, MenuBuilder, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, SubmenuBuilder,
 };
-use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 const ZOOM_MIN: f64 = 0.5;
 const ZOOM_MAX: f64 = 3.0;
@@ -193,16 +193,6 @@ pub fn run(app: &AppHandle, id: &str) {
         }
         _ => {}
     }
-}
-
-fn item<R: Runtime>(
-    app: &AppHandle<R>,
-    id: &str,
-    label: &str,
-    enabled: bool,
-    keys: Option<&str>,
-) -> tauri::Result<MenuItem<R>> {
-    MenuItem::with_id(app, id, label, enabled, keys)
 }
 
 /// One line of a menu, as data: the tests compare what each platform declares, and `realize`
@@ -383,7 +373,8 @@ fn realize(app: &AppHandle, title: &str, entries: &[Entry]) -> tauri::Result<Sub
         menu = match entry {
             Entry::Separator => menu.separator(),
             Entry::Item { id, label, keys } => {
-                let made = item(app, id, label, code_menu::initial_enabled(id), *keys)?;
+                let made =
+                    MenuItem::with_id(app, id, label, code_menu::initial_enabled(id), *keys)?;
                 if *id == "quit"
                     && let Some(slot) = app.try_state::<QuitItem>()
                 {

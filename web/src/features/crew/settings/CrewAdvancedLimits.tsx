@@ -324,6 +324,7 @@ export function CrewAdvancedLimits({
                 <span className="crew-switch-label">{lessonsSaving ? "Saving…" : useLessons ? "On" : "Off"}</span>
                 <ToggleSwitch
                   className="crew-table-toggle"
+                  hideLabel
                   label={`Use lessons in ${projectName}`}
                   checked={useLessons}
                   disabled={lessonsState !== "ready" || lessonsSaving}

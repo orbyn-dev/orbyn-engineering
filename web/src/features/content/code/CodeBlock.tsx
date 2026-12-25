@@ -1,4 +1,7 @@
 import { Check, Copy, WrapText } from "lucide-react";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
+import "../../../styles/rich-content.css";
 import { useEffect, useState } from "react";
 import { useUi } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";

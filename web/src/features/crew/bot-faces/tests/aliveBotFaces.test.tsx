@@ -6,7 +6,7 @@ import { useUi } from "../../../../product/state/ui";
 import { defaults } from "../../../../product/state/ui/defaults";
 import { savedPrefs } from "../../../../product/state/ui/savedPrefs";
 import { DEFAULT_CREW_GLOBAL } from "../../home/crewProfileModel";
-import { BotFace, resetBotReactionHistory, useBotStateReaction, type BotSize, type BotState } from "../index";
+import { BotFace, BotStatusPill, resetBotReactionHistory, useBotStateReaction, type BotSize, type BotState } from "../index";
 
 beforeEach(() => {
   localStorage.clear();
@@ -161,5 +161,19 @@ describe("Alive Crew BotFaces (#4636)", () => {
     expect(reactionsCss).toContain('.bf-root:not([data-face-style])[data-reaction="verified"] .bf-head');
     expect(babyCss).toContain('.bf-root[data-face-style][data-animated="true"][data-state="working"]:not([data-reaction]) .bb-head');
     expect(babyCss).toContain(".bb-eyes,\n.bb-eye {\n  transform-box: fill-box;\n  transform-origin: center;\n}");
+  });
+
+  it("sets data-animated='false' on BotFace and BotStatusPill when animMode='off'", () => {
+    useUi.setState({ botAnimations: true, botAnimMode: "subtle" });
+    const face = render(<BotFace role="builder" state="working" animMode="off" />);
+    const root = face.container.querySelector(".bf-root");
+    expect(root).toHaveAttribute("data-animated", "false");
+    expect(root).toHaveAttribute("data-anim-mode", "off");
+    face.unmount();
+
+    const pill = render(<BotStatusPill state="working" animMode="off" />);
+    const pillRoot = pill.container.querySelector(".bf-pill");
+    expect(pillRoot).toHaveAttribute("data-animated", "false");
+    expect(pillRoot).toHaveAttribute("data-anim-mode", "off");
   });
 });

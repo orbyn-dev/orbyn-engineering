@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { terminalTheme } from "../TerminalPanel";
+import { terminalTheme } from "../../../../product/terminal";
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
@@ -57,7 +57,7 @@ function contrastRatio(a: string, b: string): number {
 afterEach(() => {
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.removeAttribute("data-preset");
-  document.documentElement.style.removeProperty("--color-raised");
+  document.documentElement.style.removeProperty("--color-background");
   document.documentElement.style.removeProperty("--color-text");
   document.documentElement.style.removeProperty("--color-selected");
   for (const [, cssName] of ANSI_KEYS) {
@@ -71,7 +71,7 @@ describe("terminalTheme", () => {
       name: "Light",
       dark: false,
       preset: null,
-      raised: "#ffffff",
+      background: "#ffffff",
       text: "rgb(0 0 0 / 92%)",
       selected: "rgb(0 0 0 / 6.5%)",
       expectedBg: "#ffffff",
@@ -81,7 +81,7 @@ describe("terminalTheme", () => {
       name: "Dark",
       dark: true,
       preset: null,
-      raised: "#0a0a0a",
+      background: "#0a0a0a",
       text: "rgb(255 255 255 / 94%)",
       selected: "rgb(255 255 255 / 8.5%)",
       expectedBg: "#0a0a0a",
@@ -91,7 +91,7 @@ describe("terminalTheme", () => {
       name: "Dim",
       dark: true,
       preset: "dim",
-      raised: "#161616",
+      background: "#161616",
       text: "rgb(255 255 255 / 92%)",
       selected: "rgb(255 255 255 / 8%)",
       expectedBg: "#161616",
@@ -101,7 +101,7 @@ describe("terminalTheme", () => {
       name: "Dusk (custom preset)",
       dark: true,
       preset: "dusk",
-      raised: "#1c1f27",
+      background: "#1c1f27",
       text: "#e6e8ee",
       selected: "rgb(255 255 255 / 8.5%)",
       expectedBg: "#1c1f27",
@@ -109,10 +109,10 @@ describe("terminalTheme", () => {
     },
   ])(
     "resolves opaque #rrggbb high-contrast xterm + 16-color ANSI tokens in $name theme",
-    ({ dark, preset, raised, text, selected, expectedBg, expectedFg }) => {
+    ({ dark, preset, background, text, selected, expectedBg, expectedFg }) => {
       if (dark) document.documentElement.setAttribute("data-theme", "dark");
       if (preset) document.documentElement.setAttribute("data-preset", preset);
-      document.documentElement.style.setProperty("--color-raised", raised);
+      document.documentElement.style.setProperty("--color-background", background);
       document.documentElement.style.setProperty("--color-text", text);
       document.documentElement.style.setProperty("--color-selected", selected);
       const ansi = readAnsiFromTokens(dark);

@@ -326,10 +326,6 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             </strong>
           </div>
           <div className="plugins-kv-item">
-            <span>Model name</span>
-            <strong className="mono">{voiceStatus?.model_name ?? "—"}</strong>
-          </div>
-          <div className="plugins-kv-item">
             <span>Listening</span>
             <strong>
               {statusFailureMessage
@@ -340,6 +336,16 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             </strong>
           </div>
         </div>
+
+        {voiceStatus?.model_name ? (
+          <details className="plugins-diagnostics">
+            <summary>Diagnostics</summary>
+            <div className="plugins-diagnostics-body">
+              <span>Model</span>
+              <code className="mono">{voiceStatus.model_name}</code>
+            </div>
+          </details>
+        ) : null}
 
         {statusFailureMessage ? (
           <div className="plugins-banner plugins-banner-err" role="alert">
@@ -388,7 +394,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           </a>
         </div>
 
-        <VoicePickerContent title="Curated voices" />
+        <VoicePickerContent title="Curated voices" voiceEnabled={voice.enabled} />
       </section>
 
       <section className="plugins-detail-card" aria-label="Shortcut and behavior">

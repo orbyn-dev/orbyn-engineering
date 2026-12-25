@@ -247,17 +247,16 @@ it("Ignore whitespace drops pairs that differ only in spacing", async () => {
 });
 
 // changes-compare-menu
-it("changes-compare-menu: the pair is the base and the branch, and its menu picks the base of the Branch scope", async () => {
+it("changes-compare-menu: the pair is shown in Branch scope and picks the base", async () => {
   const user = userEvent.setup();
   const server = setup();
   await open();
-  const pair = await screen.findByRole("button", { name: "Compare main to fix/login" });
-  // The Working tree takes no base, so the pair is context only.
-  expect(pair).toHaveAttribute("aria-disabled", "true");
+  // The Working tree takes no base, so no disabled compare pair is rendered.
+  expect(screen.queryByRole("button", { name: "Compare main to fix/login" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
   await user.click(await screen.findByRole("menuitem", { name: "Branch" }));
   await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "branch&base=main" })));
-  await user.click(screen.getByRole("button", { name: "Compare main to fix/login" }));
+  await user.click(await screen.findByRole("button", { name: "Compare main to fix/login" }));
   const menu = await screen.findByRole("menu", { name: "Compare" });
   expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["main", "develop", "fix/loginthis branch"]);
   expect([...menu.querySelectorAll(".menu-heading")].map((heading) => heading.textContent)).toEqual(["Base", "Compare with"]);
@@ -272,9 +271,8 @@ it("changes-empty: an empty Working tree says so in one line and offers the Bran
   const user = userEvent.setup();
   const server = setup([]);
   await open();
-  expect(await screen.findByText("No changes in Working tree.")).toBeInTheDocument();
-  expect(screen.getByText("Everything is committed.")).toBeInTheDocument();
-  expect(screen.getByText(/^\+0/)).toBeInTheDocument();
+  expect(await screen.findByText("No working tree changes")).toBeInTheDocument();
+  expect(screen.queryByText(/^\+0/)).toBeNull();
   await user.click(screen.getByRole("button", { name: "Show Branch changes" }));
   await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "branch&base=main" })));
   expect(screen.getByRole("button", { name: "Scope: Branch" })).toBeInTheDocument();
@@ -327,7 +325,7 @@ it("changes-binary: a binary file says it changed, with Open, and no sizes are m
   await open();
   expect(await screen.findByText("Binary file changed.")).toBeInTheDocument();
   expect(screen.queryByRole("group", { name: "Patch" })).toBeNull();
-  expect(screen.getByText(/^\+0/)).toBeInTheDocument();
+  expect(screen.queryByText(/^\+0/)).toBeNull();
   await user.click(screen.getAllByRole("button", { name: "Open" }).at(-1)!);
   await waitFor(() => expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "assets/logo.png" })));
 });
@@ -442,11 +440,11 @@ it("a Markdown file of a Commit scope has no Rendered, since the checkout is not
   await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull());
 });
 
-it("changes-narrow: below 640 px the pair sits on its own row under the list and the patch stacks", async () => {
+it("changes-narrow: below 640 px Working tree stays on one row and the patch stacks", async () => {
   setup(undefined, { width: 380 });
   useUi.getState().setPrefs({ diffLayout: "split" });
   await open();
-  expect(document.querySelectorAll(".ch2 > .chrow")).toHaveLength(2);
+  expect(document.querySelectorAll(".ch2 > .chrow")).toHaveLength(1);
   expect(document.querySelector(".x2cols")).toBeNull();
   expect(screen.getByRole("group", { name: "Patch" })).toHaveAttribute("data-layout", "stacked");
 });
@@ -604,7 +602,7 @@ it("hides Create pull request where the header's Git menu hides, outside a Git r
 it("offers Create pull request from the branch once the working tree is clean after a commit", async () => {
   setup((req) => (req.scope === "branch" ? [REDIRECT] : []));
   await open();
-  expect(await screen.findByText("No changes in Working tree.")).toBeInTheDocument();
+  expect(await screen.findByText("No working tree changes")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "Create pull request" })).toBeInTheDocument();
 });
 
@@ -743,7 +741,7 @@ it("an empty scope says so and links to the nearest scope", async () => {
   await open();
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
   await user.click(await screen.findByRole("menuitem", { name: "Commit" }));
-  expect(await screen.findByText("No changes in Commit.")).toBeInTheDocument();
+  expect(await screen.findByText("No commit changes")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show Branch changes" }));
   await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "branch&base=main" })));
 });

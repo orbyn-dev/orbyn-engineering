@@ -449,3 +449,24 @@ it("does not approve reload if reconnect supersedes an in-flight Save & Reload",
   expect(invoke).not.toHaveBeenCalledWith("resolve_code_reload", { id: 111, approve: true });
   expect(screen.getByRole("dialog", { name: "Keep your edits before reconnecting" })).toBeVisible();
 });
+
+it("does not confirm quit if reconnect supersedes an in-flight Save all", async () => {
+  await edit("main", "slow-quit.ts");
+  let finishSave!: (result: ReturnType<typeof file>) => void;
+  save.mockImplementationOnce(() => new Promise((resolve) => { finishSave = resolve; }));
+
+  render(<CodeQuitGuard />);
+  ask();
+  expect(screen.getByRole("dialog", { name: "Save changes before quitting?" })).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Save all" }));
+  lifecycle("reconnect", 122);
+  expect(invoke).toHaveBeenCalledWith("code_quit_guard", { action: "cancel", request: 7 });
+
+  await act(async () => {
+    finishSave(file("slow-quit.ts", "main edit", "saved"));
+    await Promise.resolve();
+  });
+  expect(invoke).not.toHaveBeenCalledWith("code_quit_guard", { action: "confirm", request: 7 });
+  expect(screen.getByRole("dialog", { name: "Keep your edits before reconnecting" })).toBeVisible();
+});

@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MOTION } from "../lib/motion";
+import { displayColour, isColour } from "./themes";
 
 const dir = join(process.cwd(), "src/styles");
 const files = readdirSync(dir).filter((name) => name.endsWith(".css"));
@@ -181,6 +182,8 @@ describe("control radii (Orbyn Components)", () => {
     expect(block(allCss["styles/pages.css"]!, ".segment button")).toContain("border-radius: var(--radius-7)");
     expect(block(allCss["styles/model-picker.css"]!, ".access-segment")).toContain("border-radius: var(--radius-10)");
     expect(block(allCss["styles/model-picker.css"]!, ".access-segment button")).toContain("border-radius: var(--radius-7)");
+    expect(block(allCss["features/ide/ideMode.css"]!, ".ide-mode-switch")).toContain("border-radius: var(--radius-10)");
+    expect(block(allCss["features/ide/ideMode.css"]!, ".ide-mode-switch .ide-mode-btn")).toContain("border-radius: var(--radius-7)");
     expect(block(allCss["app/shell/styles/shell-chrome.css"]!, ".route-tabs button")).toContain("border-radius: var(--radius-md)");
     expect(block(allCss["styles/base.css"]!, ".menu")).toContain("border-radius: var(--radius-14)");
   });
@@ -207,5 +210,16 @@ describe("control radii (Orbyn Components)", () => {
       "features/settings/styles/settings-extras.css",
     ].map((file) => allCss[file] ?? "").join("\n");
     expect(pagesAll).not.toMatch(/\.settings-(?:main|scope) \.btn\s*\{[^}]*border-radius/);
+  });
+
+  it("displayColour formats alpha 0 and near-1 values as valid colours accepted by isColour", () => {
+    expect(displayColour("rgba(0, 0, 0, 0)")).toBe("rgba(0,0,0,0)");
+    expect(isColour(displayColour("rgba(0, 0, 0, 0)"))).toBe(true);
+    expect(displayColour("rgba(0, 0, 0, 0.0001)")).toBe("rgba(0,0,0,0)");
+    expect(isColour(displayColour("rgba(0, 0, 0, 0.0001)"))).toBe(true);
+    expect(displayColour("rgba(0, 0, 0, 0.9999)")).toBe("#000000");
+    expect(isColour(displayColour("rgba(0, 0, 0, 0.9999)"))).toBe(true);
+    expect(displayColour("rgb(0 0 0 / 3.5%)")).toBe("rgba(0,0,0,.035)");
+    expect(isColour(displayColour("rgb(0 0 0 / 3.5%)"))).toBe(true);
   });
 });

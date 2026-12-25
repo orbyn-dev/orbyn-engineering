@@ -32,8 +32,8 @@ it("draws the failed block, not the empty block, when the one selected tracker f
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Copy details" })).toBeVisible();
   // The counts the service could not give stay dashes, and the empty block and the Updated line are not drawn.
-  expect(screen.getByRole("button", { name: "Open · –" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "Closed · –" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Open –" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Closed –" })).toBeVisible();
   expect(screen.queryByRole("heading", { name: "No open issues" })).toBeNull();
   expect(screen.queryByText(/^Updated /)).toBeNull();
   expect(rows()).toHaveLength(0);

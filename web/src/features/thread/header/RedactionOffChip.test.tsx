@@ -68,8 +68,8 @@ describe("redact-off-indicator", () => {
     expect(chip.className).not.toMatch(/(^|[-_\s])(danger|err|error|red)($|[-_\s])/i);
 
     const row = chip.parentElement!;
-    expect([...row.children].slice(0, 2).map((node) => node.textContent?.trim())).toEqual([
-      "fix/login",
+    expect(row).toHaveClass("page-sub");
+    expect([...row.children].map((node) => node.textContent?.trim())).toEqual([
       "Redaction off",
     ]);
 

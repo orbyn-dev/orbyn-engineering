@@ -1,5 +1,44 @@
 /* The project rail can take a third of the window. Size the role editor by its own space. */
-.ch-root.ch-setup { container: setup / inline-size; }
+.ch-root.ch-setup,
+.ch-setup.ch-setup-embedded { container: setup / inline-size; }
+.ch-setup.ch-setup-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ch-setup .ch-embedded-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ch-setup .ch-embedded-status {
+  min-height: 20px;
+  display: inline-flex;
+  align-items: center;
+}
+.ch-setup .ch-saved-note {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
+.ch-setup .ch-body-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.ch-setup .ch-rule-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.ch-setup .ch-rule-unit {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
 .ch-setup .ch-setup-fields {
   display: flex;
   flex: none;
@@ -75,5 +114,7 @@
   .ch-setup .ch-header { height: auto; padding-inline: 16px; }
   .ch-setup .ch-body { padding: 16px; }
   .ch-setup .ch-rule-row { grid-template-columns: minmax(0, 1fr); }
-  .ch-setup .ch-checks-wrap { justify-content: flex-start; }
+  .ch-setup .ch-checks-wrap,
+  .ch-setup .ch-rule-controls { justify-content: flex-start; }
+  .ch-setup .ch-rule-controls .segmented { flex-wrap: wrap; max-width: 100%; }
 }

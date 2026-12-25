@@ -79,17 +79,31 @@ function GroupBlock({ group, mode, projectId }: { projectId?: string; group: Too
   const [open, setOpen] = useState(OPEN_AT_FIRST.has(group.id));
   const expandable = group.items.length > 0;
   const label = GROUP_LABEL[group.id] ?? group.id;
+  if (!expandable) {
+    return (
+      <section className="tg-group" aria-label={label}>
+        <div className="tg-head">
+          <span>{label}</span>
+          <span className="tg-count">{group.count}</span>
+          {group.id === "skills" ? (
+            <a className="tg-open-skills" href={routeHref({ name: "skills", projectId })} onClick={(event) => { event.preventDefault(); navigate({ name: "skills", projectId }); }}>
+              Open Skills
+            </a>
+          ) : null}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="tg-group" aria-label={label}>
       <div className="tg-head">
         <button
           type="button"
           className="tg-toggle"
-          aria-expanded={expandable ? open : undefined}
-          disabled={!expandable}
+          aria-expanded={open}
           onClick={() => setOpen(!open)}
         >
-          {expandable ? open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden /> : <span className="tg-nochev" aria-hidden />}
+          {open ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
           <span>{label}</span>
           <span className="tg-count">{group.count}</span>
         </button>
@@ -99,7 +113,7 @@ function GroupBlock({ group, mode, projectId }: { projectId?: string; group: Too
           </a>
         ) : null}
       </div>
-      {expandable && open ? (
+      {open ? (
         <ul className="tg-rows">
           {group.items.map((entry) => (
             <ToolRow key={`${entry.name}:${entry.source ?? ""}`} entry={entry} group={group.id} mode={mode} />
@@ -112,11 +126,23 @@ function GroupBlock({ group, mode, projectId }: { projectId?: string; group: Too
 
 /** The groups an engine reported, then one quiet line for each it did not. Read-only: no switches. */
 export function ToolsList({ tools, engineName, mode, projectId }: { projectId?: string; tools: EngineTools; engineName: string; mode: "thread" | "settings" }) {
+  const expandable = tools.groups.filter((group) => group.items.length > 0 || group.id === "skills");
+  const summaryOnly = tools.groups.filter((group) => group.items.length === 0 && group.id !== "skills" && group.count > 0);
   return (
     <div className="tg-list">
-      {tools.groups.map((group) => (
+      {expandable.map((group) => (
         <GroupBlock projectId={projectId} key={group.id} group={group} mode={mode} />
       ))}
+      {summaryOnly.length > 0 ? (
+        <p className="tg-summary" aria-label="Tool counts">
+          {summaryOnly.map((group, idx) => (
+            <span key={group.id}>
+              {idx > 0 ? " · " : null}
+              {GROUP_LABEL[group.id] ?? group.id} <span className="tg-count">{group.count}</span>
+            </span>
+          ))}
+        </p>
+      ) : null}
       {tools.incomplete ? <p className="tg-note">The list may be incomplete.</p> : null}
       {notReportedNotes(engineName, tools).map((line) => (
         <p key={line} className="tg-note">

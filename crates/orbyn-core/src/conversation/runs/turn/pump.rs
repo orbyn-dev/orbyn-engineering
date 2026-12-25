@@ -161,6 +161,7 @@ impl RunManager {
                     }
                     () = cancel.cancelled(), if !cancelling => {
                         cancelling = true;
+                        let _ = self.write_events(scope, state.shaper.flush());
                         stop_deadline
                             .as_mut()
                             .reset(tokio::time::Instant::now() + STOP_TIMEOUT);
@@ -406,48 +407,38 @@ impl RunManager {
             .await
     }
 
-    /// Writes events in order. Returns how the run ends if it can no longer write.
+    /// Writes events in order in a single store transaction. Returns how the run ends if it can no longer write.
     pub(crate) fn write_events(
         &self,
         scope: &RunScope,
         events: Vec<AgUiEvent>,
     ) -> Option<EngineOutcome> {
-        for event in events {
-            // Only the service may attest a skill read, context, plan, attachment block,
-            // monitoring notice delivery/clearance or restored-context record.
-            if let AgUiEvent::Custom { name, .. } = &event
-                && service_attested(name)
-            {
-                continue;
-            }
-            match self.store.append_run_event(&scope.run_id, &event) {
-                Ok(_) => {}
-                Err(CoreError::RunClosed | CoreError::StaleOwner) => {
-                    return Some(EngineOutcome::Cancelled);
-                }
-                Err(error) => return Some(EngineOutcome::Failed(error.public_message())),
-            }
-        }
-        None
+        let filtered: Vec<AgUiEvent> = events
+            .into_iter()
+            .filter(|event| {
+                // Only the service may attest a skill read, context, plan, attachment block,
+                // monitoring notice delivery/clearance or restored-context record.
+                !matches!(event, AgUiEvent::Custom { name, .. } if service_attested(name))
+            })
+            .collect();
+        self.write_service_events(scope, filtered)
     }
 
-    /// Persists Core-constructed, service-attested events directly to the run log without
-    /// applying the engine-spoof `service_attested` drop filter.
+    /// Persists Core-constructed, service-attested events directly to the run log in one batch
+    /// transaction without applying the engine-spoof `service_attested` drop filter.
     pub(crate) fn write_service_events(
         &self,
         scope: &RunScope,
         events: Vec<AgUiEvent>,
     ) -> Option<EngineOutcome> {
-        for event in events {
-            match self.store.append_run_event(&scope.run_id, &event) {
-                Ok(_) => {}
-                Err(CoreError::RunClosed | CoreError::StaleOwner) => {
-                    return Some(EngineOutcome::Cancelled);
-                }
-                Err(error) => return Some(EngineOutcome::Failed(error.public_message())),
-            }
+        if events.is_empty() {
+            return None;
         }
-        None
+        match self.store.append_run_events(&scope.run_id, &events) {
+            Ok(_) => None,
+            Err(CoreError::RunClosed | CoreError::StaleOwner) => Some(EngineOutcome::Cancelled),
+            Err(error) => Some(EngineOutcome::Failed(error.public_message())),
+        }
     }
 
     /// Runs the gate on its own task so a long wait does not stall the event log.

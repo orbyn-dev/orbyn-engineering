@@ -1,6 +1,5 @@
 import { lstat, open as openFile, readFile, realpath, stat, unlink } from "node:fs/promises";
 import { basename, dirname, extname } from "node:path";
-import { mergeOptionEnv, resolveWindowsLaunch as piLaunch } from "../shared.mjs";
 import {
   EXTENSION_PATH_ENV, IMAGE_TYPES, MAX_ATTACHMENTS, MAX_IMAGE_BYTES, NATIVE_IMAGES, PROBE_ATTEMPTS, PROBE_RETRY_MS,
   COMPACTION_POINT_COMMAND, PREPARED_COMPACTION_COMMAND, RUNTIME_MODE_COMMAND, RUNTIME_MODE_ENV, SERVICE_TIER_COMMAND,
@@ -8,8 +7,9 @@ import {
   withoutToolAndExtensionArgs,
 } from "./launch.mjs";
 import {
-  accumulateUsage, delay, isObject, kindOf, num, piError, recordContextWindow, recordFramer, resolveModelSlug, retryFor, str, summarize, unsupportedThinkingLevelMessage, usageOf,
+  accumulateUsage, compactUsageOf, delay, isObject, kindOf, num, recordContextWindow, resolveModelSlug, retryFor, str, unsupportedThinkingLevelMessage, usageOf,
 } from "./protocol.mjs";
+import { createPiRpcChannel, piSpawnError, preparePiLaunch, pumpPiStdout } from "./rpc.mjs";
 import { createPiUiBridge } from "./ui.mjs";
 import { beginCompactionProbe, clearCompactionProbe, compactedUpdate, rememberEntries } from "./compaction.mjs";
 
@@ -24,56 +24,19 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
   };
   const runOf = (sendId) => [...sessions.values()].find((s) => s.run?.sendId === sendId);
   // ---- wire ---------------------------------------------------------------------------------------------------------
-  const failPending = (session, error) => {
-    for (const [, p] of session.pending) {
-      clearTimeout(p.timer);
-      p.reject(error);
-    }
-    session.pending.clear();
-  };
-
-  const write = (session, record) => {
-    try {
-      session.proc.write(`${JSON.stringify(record)}\n`);
-    } catch (cause) {
-      throw piError("write", String(cause?.message ?? cause), "engine");
-    }
-  };
-
+  const rpcOf = (session) =>
+    (session.rpc ??= createPiRpcChannel({
+      getProc: () => session.proc,
+      idPrefix: "orbyn",
+      defaultTimeoutMs: requestTimeoutMs,
+      getClosedError: () => (session.broken || session.closing ? hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost") : undefined),
+      onUnmatchedResponse: (command) => ctx.log({ type: "unmatchedResponse", command }),
+    }));
+  const failPending = (session, error) => rpcOf(session).failPending(error);
+  const write = (session, record) => rpcOf(session).write(record);
   /** One command and its `response`; the data of a success, or a PiRpcError. */
-  const call = (session, record, timeoutMs = requestTimeoutMs) => {
-    if (session.broken || session.closing) return Promise.reject(hostError("PiServerLost", "Pi stopped. Open the session again.", "session_lost"));
-    const id = `orbyn-${++session.nextId}`;
-    return new Promise((resolveCall, rejectCall) => {
-      const timer = setTimeout(() => {
-        session.pending.delete(id);
-        rejectCall(piError(record.type, `timed out after ${timeoutMs}ms`, "network"));
-      }, timeoutMs);
-      session.pending.set(id, { command: record.type, resolve: resolveCall, reject: rejectCall, timer });
-      try {
-        write(session, { ...record, id });
-      } catch (cause) {
-        clearTimeout(timer);
-        session.pending.delete(id);
-        rejectCall(cause);
-      }
-    });
-  };
-
-  const onResponse = (session, record) => {
-    const command = str(record, "command");
-    let id = str(record, "id");
-    // Pi echoes the id; a response without one belongs to the oldest request of that command (T3 answers prompts this way).
-    if (id === undefined || !session.pending.has(id)) {
-      id = [...session.pending].find(([, p]) => p.command === command && str(record, "id") === undefined)?.[0];
-    }
-    const pending = id === undefined ? undefined : session.pending.get(id);
-    if (!pending) return ctx.log({ type: "unmatchedResponse", command });
-    session.pending.delete(id);
-    clearTimeout(pending.timer);
-    if (record.success === true) pending.resolve(record.data);
-    else pending.reject(piError(command ?? "request", summarize(record.error)));
-  };
+  const call = (session, record, timeoutMs = requestTimeoutMs) => rpcOf(session).call(record, timeoutMs);
+  const onResponse = (session, record) => rpcOf(session).handleResponse(record);
 
   // ---- run end ------------------------------------------------------------------------------------------------------
   const failFrame = (error, extra = {}) => {
@@ -132,7 +95,6 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     try {
       const data = await call(session, { type: "get_entries", ...(since === undefined ? {} : { since }) }, 5_000);
       rememberEntries(session, data, since !== undefined);
-      if (typeof data?.leafId === "string") session.leaf = data.leafId;
       if (since === undefined) return undefined;
       const users = (Array.isArray(data?.entries) ? data.entries : []).filter(isUserEntry);
       return users[0]?.id;
@@ -188,7 +150,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
         run.settleAgain = false;
         const state = await probeState(session, run);
         if (state === undefined || session.run !== run) return;
-        const busy = state.isStreaming === true || state.isCompacting === true || (num(state, "pendingMessageCount") ?? 0) > 0;
+        const busy = state?.isStreaming === true || state?.isCompacting === true || (num(state, "pendingMessageCount") ?? 0) > 0;
         const file = str(state, "sessionFile");
         // An extension may move the thread to another session file (ctx.newSession); the core is told.
         if (file !== undefined && file !== session.engineSessionId) {
@@ -253,15 +215,8 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
       } else if (errorMessage) {
         run.failure = errorMessage;
       } else if (run.kind === "compact") {
-        const afterTokens = num(event.result, "estimatedTokensAfter") ?? num(event.result, "tokensAfter");
-        const compactUsage = {
-          compacted: true,
-          ...(afterTokens !== undefined ? { totalTokens: afterTokens } : {}),
-          ...(session.contextWindow !== undefined ? { contextWindow: session.contextWindow } : {}),
-        };
-        if (compactUsage.totalTokens !== undefined || compactUsage.contextWindow !== undefined) {
-          run.compactUsage = compactUsage;
-        }
+        const compactUsage = compactUsageOf(event.result, session.contextWindow);
+        if (compactUsage !== undefined) run.compactUsage = compactUsage;
       }
     }
     if (type === "agent_start") {
@@ -301,64 +256,37 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
     }
   };
 
-  const pump = async (session) => {
-    const frame = recordFramer();
-    try {
-      for await (const chunk of session.proc.stdout) {
-        const { lines, dropped } = frame(String(chunk));
-        if (dropped > 0) ctx.log({ type: "recordDropped", count: dropped });
-        for (const line of lines) {
-          let record;
-          try {
-            record = JSON.parse(line);
-          } catch {
-            ctx.log({ type: "nonJsonLine", length: line.length });
-            continue;
-          }
-          if (isObject(record)) handleEvent(session, record);
-        }
-      }
-    } catch (cause) {
-      return lose(session, cause);
-    }
-    lose(session, new Error("Pi closed its output."));
-  };
+  const pump = (session) =>
+    pumpPiStdout(session.proc.stdout, {
+      onRecord: (record) => handleEvent(session, record),
+      onDropped: (count) => ctx.log({ type: "recordDropped", count }),
+      onNonJsonLine: (length) => ctx.log({ type: "nonJsonLine", length }),
+      onError: (cause) => lose(session, cause),
+      onClose: () => lose(session, new Error("Pi closed its output.")),
+    });
 
   // ---- session ------------------------------------------------------------------------------------------------------
-  const spawnError = (cause) => {
-    if (owned.has(cause)) return cause;
-    if (cause?.code === "ENOENT") return hostError("PiNotFound", "Pi is not installed or not on PATH.", "engine");
-    return hostError("PiStartFailed", `Pi did not start${cause?.message ? `: ${cause.message}` : "."}`, "engine", cause);
-  };
-
   const startProcess = (request, session, launched) => {
     const { cwd, confinement } = request;
-    const prefix = confinement?.argvPrefix;
-    if (prefix !== undefined && !(Array.isArray(prefix) && prefix.length > 0 && prefix.every((p) => typeof p === "string" && p.length > 0))) {
-      throw hostError("InvalidConfinement", "confinement.argvPrefix must be a list of non-empty strings.", "invalid_request");
-    }
     const forking = session.forkFrom !== undefined;
     const extra = forking ? withoutToolAndExtensionArgs(launched.args) : [...launched.args, ...(launched.extensionPath === undefined ? [] : ["--extension", launched.extensionPath])];
-    const fromCore = confinement?.env !== undefined;
-    const env = {};
-    for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) if (typeof value === "string") env[name] = value;
-    const added = mergeOptionEnv(env, request.options?.env, { makeError: hostError });
-    if (request.options?.env?.GH_CONFIG_DIR) {
-      for (const k of Object.keys(env)) if (/^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GH_HOST)$/i.test(k)) delete env[k];
-    }
-    if (added.length > 0) ctx.log({ type: "envAdded", keys: added });
     // The extension's own variables (endpoint file, path, runtime mode); a fork or ephemeral process runs no extension.
+    const extraEnv = {};
     if (!forking && !session.ephemeral) {
-      Object.assign(env, launched.extensionEnv);
-      if (launched.extensionPath !== undefined) env[EXTENSION_PATH_ENV] = launched.extensionPath;
+      Object.assign(extraEnv, launched.extensionEnv);
+      if (launched.extensionPath !== undefined) extraEnv[EXTENSION_PATH_ENV] = launched.extensionPath;
       if (session.runtimeMode !== undefined) {
-        env[RUNTIME_MODE_ENV] = session.runtimeMode;
-        env[T3_RUNTIME_MODE_ENV] = t3RuntimeMode(session.runtimeMode);
+        extraEnv[RUNTIME_MODE_ENV] = session.runtimeMode;
+        extraEnv[T3_RUNTIME_MODE_ENV] = t3RuntimeMode(session.runtimeMode);
       }
     }
-    const binary = request.options?.piPath ?? "pi";
-    const launch = prefix === undefined ? piLaunch(binary, env) : { command: binary, args: [] };
-    const [command, ...head] = prefix === undefined ? [launch.command, ...launch.args] : [...prefix, binary];
+    const { command, head, env, added, cwd: confinedCwd } = preparePiLaunch({
+      confinement,
+      optEnv: request.options?.env,
+      piPath: request.options?.piPath,
+      extraEnv,
+    });
+    if (added.length > 0) ctx.log({ type: "envAdded", keys: added });
     // A throwaway process (the model list) keeps no session file and stays off the network of its own (T3 mcpInjection.ts).
     const args = [
       ...head,
@@ -371,9 +299,9 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
       ...(forking ? ["--no-extensions", "--no-tools", "--fork", session.forkFrom] : []),
     ];
     try {
-      return spawn({ command, args, cwd: confinement?.cwd ?? cwd, env });
+      return spawn({ command, args, cwd: confinedCwd ?? cwd, env });
     } catch (cause) {
-      throw spawnError(cause);
+      throw piSpawnError(cause);
     }
   };
 
@@ -461,7 +389,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
       let resetThinking = false;
       let selectedModel = state?.model;
       if (model !== undefined) {
-        const live = `${str(state.model, "provider")}/${str(state.model, "id")}`;
+        const live = `${str(state?.model, "provider")}/${str(state?.model, "id")}`;
         if (live !== model) {
           let parsed = resolveModelSlug(model, session.models);
           if (parsed === null || !session.models?.some((m) => `${str(m, "provider")}/${str(m, "id")}` === model)) {
@@ -522,13 +450,13 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
   const throwaway = async (request, flags) => {
     const launched = await verifyLaunch(request.options);
     const session = {
-      id: undefined, cwd: request.cwd, options: {}, proc: undefined, pending: new Map(), nextId: 0, run: null, compacting: false,
+      id: undefined, cwd: request.cwd, options: {}, proc: undefined, run: null, compacting: false,
       closing: false, broken: false, asyncSubagents: new Map(), latestAsyncSnapshotRuns: [], ...flags,
     };
     session.proc = startProcess(request, session, launched);
     void pump(session);
     void Promise.resolve(session.proc.exited).then((exit) =>
-      exit?.error ? lose(session, exit.error, spawnError(exit.error)) : lose(session, new Error(`Pi exited (${exit?.code ?? exit?.signal ?? "unknown"}).`)),
+      exit?.error ? lose(session, exit.error, piSpawnError(exit.error)) : lose(session, new Error(`Pi exited (${exit?.code ?? exit?.signal ?? "unknown"}).`)),
     );
     return session;
   };
@@ -588,7 +516,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
 
   return {
     sessionOf, runOf, call, failPending, failFrame, finish, lose, finalize, settle,
-    startProcess, spawnError, readEntries, branchTurns, applySelection, applyRuntimeMode,
+    startProcess, spawnError: piSpawnError, readEntries, branchTurns, applySelection, applyRuntimeMode,
     applyServiceTier, setPreparedCompaction, setCompactionPointReporting, promptPayload,
     throwaway, removeUncutCopy, closeProcess, promptAck, pump, respond: ui.respond,
     cancelPendingAsks: ui.cancelPendingAsks, clearAsyncSubagents: ui.clearAsyncSubagents,

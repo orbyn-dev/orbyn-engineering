@@ -15,6 +15,7 @@ export interface VoicePickerContentProps {
   onSelectVoice?: (voiceId: string) => void;
   title?: string | null;
   className?: string;
+  voiceEnabled?: boolean;
 }
 
 /** Curated 2-column Voice Picker with 0.75x–1.5x speed slider, 1-click preview toggle, and Language selector. */
@@ -23,6 +24,7 @@ export function VoicePickerContent({
   onSelectVoice,
   title = "Voice Picker",
   className,
+  voiceEnabled = true,
 }: VoicePickerContentProps = {}): JSX.Element {
   const speedId = useId();
   const langId = useId();
@@ -92,7 +94,11 @@ export function VoicePickerContent({
               </div>
               <div className="vp-card-foot">
                 {selected ? (
-                  <span className="vp-bot-badge" data-active-voice-badge="true">Active</span>
+                  voiceEnabled ? (
+                    <span className="vp-bot-badge" data-active-voice-badge="true">Active</span>
+                  ) : (
+                    <span className="vp-avail-label" data-active-voice-badge="false">Selected</span>
+                  )
                 ) : (
                   <span className="vp-avail-label">Available</span>
                 )}

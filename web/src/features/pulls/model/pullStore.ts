@@ -120,14 +120,14 @@ export const reloadHeldPulls = (heard: string[]) => quietReloadHeld(heard);
 export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
   // The newest read per thread wins; an older one that lands late is ignored.
   const newest = new Map<string, number>();
-  const pending = new Map<string, number>();
+  const pending = new Map<string, Set<number>>();
   const holders = new Map<string, number>();
   const threads = new Map<string, HeldThread>();
   // Threads whose chip heard of a change while a read was running: one more read follows it.
   const deferred = new Set<string>();
   /** One quiet read for a thread, however many topics of a burst named it. It never takes over a running read. */
   const reloadQuietly = (thread: HeldThread) => {
-    if ((pending.get(thread.id) ?? 0) > 0) {
+    if ((pending.get(thread.id)?.size ?? 0) > 0) {
       deferred.add(thread.id);
       return;
     }
@@ -168,7 +168,9 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
     if (targets.length === 0) return;
     const mine = ++counter;
     newest.set(thread.id, mine);
-    pending.set(thread.id, (pending.get(thread.id) ?? 0) + 1);
+    const active = pending.get(thread.id);
+    if (active) active.add(mine);
+    else pending.set(thread.id, new Set([mine]));
     // An event-driven read shows no busy state.
     if (!options.quiet) patch(thread.id, { busy: true });
     const current = () => newest.get(thread.id) === mine;
@@ -252,14 +254,14 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
     } catch {
       if (current() && !options.quiet) patch(thread.id, { failed: true });
     } finally {
-      const left = (pending.get(thread.id) ?? 1) - 1;
-      if (left <= 0) {
+      const active = pending.get(thread.id);
+      if (active && active.delete(mine) && active.size === 0) {
         pending.delete(thread.id);
         // A thread that was forgotten meanwhile stays forgotten.
         if (newest.has(thread.id)) patch(thread.id, { busy: false });
         const held = threads.get(thread.id);
         if (deferred.delete(thread.id) && held && newest.has(thread.id)) reloadQuietly(held);
-      } else pending.set(thread.id, left);
+      }
     }
   }
 

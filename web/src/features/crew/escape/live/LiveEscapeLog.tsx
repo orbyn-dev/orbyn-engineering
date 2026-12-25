@@ -1,4 +1,4 @@
-import { routeHref } from "../../../../product/state/route";
+import { routeHref, useRoute } from "../../../../product/state/route";
 import type { Project } from "../../../../api/types";
 import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
 import { Loading } from "../../../../product/ui/states";
@@ -19,8 +19,8 @@ const PANEL_CARDS = 4;
 /** The dash every tile shows while the log can't be read: never a zero, because nothing was measured. */
 function DashTiles() {
   return (
-    <div className="cx-t10g">
-      {["Escapes", "Why it got through", "Checks from escapes", "Counted against"].map((label) => (
+    <div className="cx-t10g cx-t10two">
+      {["Escapes", "Counted against"].map((label) => (
         <div className="cx-t10c" key={label}>
           <span className="cx-t10l">{label}</span>
           <span className="cx-t10b">—</span>
@@ -83,10 +83,10 @@ function EngineCounts({ log }: { log: EscapeLog }) {
   );
 }
 
-/** The four tiles: two of them carry no number until the report is built, and say so. */
+/** The live summary tiles: counted escape states and per-engine counts. */
 function Tiles({ log }: { log: EscapeLog }) {
   return (
-    <div className="cx-t10g">
+    <div className="cx-t10g cx-t10two">
       <div className="cx-t10c">
         <span className="cx-t10l">Escapes</span>
         <span className="cx-t10b">
@@ -95,20 +95,8 @@ function Tiles({ log }: { log: EscapeLog }) {
         </span>
         <span className="cx-t10s">{count(log.possible)} possible · {count(log.dismissed)} dismissed, counted apart and never added</span>
         <span className="cx-t10f">
-          of {count(log.merges)} merges · last {log.window_days} days{log.low_sample ? " · low sample" : ""} · Rate: Not measured
+          of {count(log.merges)} merges · last {log.window_days} days{log.low_sample ? " · low sample" : ""}
         </span>
-      </div>
-      <div className="cx-t10c">
-        <span className="cx-t10l">Why it got through</span>
-        <span className="cx-t10b">Not measured</span>
-        <span className="cx-t10s">test gaps and tooling gaps</span>
-        <span className="cx-t10f">Each escape’s own gap is in the table.</span>
-      </div>
-      <div className="cx-t10c">
-        <span className="cx-t10l">Checks from escapes</span>
-        <span className="cx-t10b">Not measured</span>
-        <span className="cx-t10s">checks added, being written and failed</span>
-        <span className="cx-t10f">A check’s state is on the escape.</span>
       </div>
       <div className="cx-t10c">
         <span className="cx-t10l">Counted against</span>
@@ -120,7 +108,7 @@ function Tiles({ log }: { log: EscapeLog }) {
   );
 }
 
-/** The two tiles a 640 px window draws (Crew Designs v79, `escape-narrow-window`): the counted states, and the rate the log carries none of. */
+/** The two live tiles a 640 px window draws: counted states and per-engine counts. */
 function WindowTiles({ log }: { log: EscapeLog }) {
   return (
     <div className="cx-t10g cx-t10two">
@@ -134,23 +122,23 @@ function WindowTiles({ log }: { log: EscapeLog }) {
         <span className="cx-t10f">Of {count(log.merges)} merges · last {log.window_days} days{log.low_sample ? " · low sample" : ""}</span>
       </div>
       <div className="cx-t10c">
-        <span className="cx-t10l">Rate</span>
-        <span className="cx-t10b">Not measured</span>
-        <span className="cx-t10s">Not shown yet</span>
-        <span className="cx-t10f">Last {log.window_days} days</span>
+        <span className="cx-t10l">Counted against</span>
+        <span className="cx-t10b">Per engine</span>
+        <span className="cx-t10s">confirmed · possible · dismissed, of the engine’s merges</span>
+        <EngineCounts log={log} />
       </div>
     </div>
   );
 }
 
-/** The one counts card a 320 px panel draws (Crew Designs v79, `escape-narrow-panel`), with no rate the read does not carry. */
+/** The one counts card a 320 px panel draws (Crew Designs v79, `escape-narrow-panel`). */
 function PanelCountCard({ log }: { log: EscapeLog }) {
   return (
     <div className="cx-t14card">
       <b>{count(log.confirmed)} confirmed</b>
       <small>
         {count(log.possible)} possible · {count(log.dismissed)} dismissed, counted apart. Of {count(log.merges)} merges ·
-        last {log.window_days} days. No rate: Not measured
+        last {log.window_days} days.
       </small>
     </div>
   );
@@ -245,7 +233,7 @@ function WhatCounts({ log }: { log: EscapeLog }) {
  * is the same page below 640 px, measured (not chosen by frame id) (two tiles, one card per escape) and `escape-narrow-panel` the 320 px side panel (one counts
  * card, one card per escape), as the design's narrow frames draw. The limit is the core's own cap and the read carries
  * the count, so the page says it is reached only when the count does. Counts are shown apart and never added; there is
- * no rate in this slice, so the tiles say so instead of inventing one. The window is the stored one, so the header names
+ * no rate in this slice, so the tiles omit rate instead of inventing one. The window is the stored one, so the header names
  * it and offers no window of its own. Nothing here sends a write: the person's acts are on the possible list and on the
  * escape's own page.
  */
@@ -264,6 +252,8 @@ export function LiveEscapeLog({
   panel?: boolean;
 }) {
   const [measure, narrow] = useNarrow();
+  const route = useRoute();
+  const inSettings = route.name === "settings";
   const variant: LogVariant = panel ? "panel" : narrow ? "window" : "full";
   const read = useEscapeLog(project);
   const log = read.status === "ready" ? read.data : null;
@@ -275,7 +265,7 @@ export function LiveEscapeLog({
     <Frame live panel={panel}>
       {panel ? <PanelHead onOpen={() => { window.location.hash = href({ page: "escapes", project }); }} /> : null}
       <div className="cx-cwpg" ref={measure}>
-        {variant === "full" ? (
+        {variant === "full" && !inSettings ? (
           <div className="cx-flcr">
             <span>Dashboard</span>
             <Ic n="right" sm />

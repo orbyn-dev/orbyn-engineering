@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Project } from "../../../../api/types";
 import { ApiFailure, NETWORK_ERROR } from "../../../../api/client";
+import { useRoute } from "../../../../product/state/route";
 import { Loading } from "../../../../product/ui/states";
 import type { EscapeRow } from "../../../../generated/EscapeRow";
 import { useNarrow } from "../../board/useWidth";
@@ -63,26 +64,37 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
   // The tab strip's count and the window the empty state names come from the log read, as the log's own Possible tile does.
   const all = useEscapeLog(project);
   const confirmed = useEscapeLog(project, "confirmed");
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
+  const inFlight = useRef(new Set<string>());
   const [refused, setRefused] = useState<{ id: string; why: string; stale: boolean } | null>(null);
   const rows = possible.status === "ready" ? possible.data.rows : null;
   const total = possible.status === "ready" ? possible.data.total : 0;
 
   const decide = (id: string, kind: "confirm" | "dismiss") => {
     const row = rows?.find((one) => one.id === id);
-    if (!row) return;
-    setBusy(id);
-    setRefused(null);
+    if (!row || inFlight.current.has(id)) return;
+    inFlight.current.add(id);
+    setBusyIds((current) => new Set(current).add(id));
+    setRefused((current) => (current?.id === id ? null : current));
     const body = { project, seen: { state: row.state, gap: row.gap } };
+    const settle = () => {
+      inFlight.current.delete(id);
+      setBusyIds((current) => {
+        if (!current.has(id)) return current;
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    };
     void (kind === "confirm" ? escapeApi.confirm(id, body) : escapeApi.dismiss(id, body))
       .then(() => {
-        setBusy(null);
+        settle();
         void possible.reload();
         void confirmed.reload();
         void all.reload();
       })
       .catch((error: unknown) => {
-        setBusy(null);
+        settle();
         const failure = error instanceof ApiFailure ? error : new ApiFailure("unexpected", "Something went wrong.", 0);
         setRefused({ id, why: why(failure), stale: failure.code === "stale" });
         // A refusal may mean the page's copy is out of date: read both lists again.
@@ -92,12 +104,14 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
       });
   };
 
+  const route = useRoute();
+  const inSettings = route.name === "settings";
   const days = all.status === "ready" ? all.data.window_days : null;
   return (
     <Frame live panel={panel}>
       {panel ? <PanelHead onOpen={() => { window.location.hash = href({ page: "possible", project }); }} /> : null}
       <div className="cx-cwpg" ref={measure}>
-        {variant === "full" ? (
+        {variant === "full" && !inSettings ? (
           <div className="cx-flcr">
             <span>Dashboard</span>
             <Ic n="right" sm />
@@ -135,7 +149,7 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
               </div>
               {rows.map((row) => (
                 <div key={row.id} style={{ display: "contents" }}>
-                  <Card row={row} busy={busy === row.id} onDecide={decide} />
+                  <Card row={row} busy={busyIds.has(row.id)} onDecide={decide} />
                   {refused?.id === row.id ? (
                     <div className="cx-cwbn cx-red" style={{ margin: "0" }} role="alert">
                       <Ic n="alert" sm />

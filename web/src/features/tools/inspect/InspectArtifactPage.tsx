@@ -9,6 +9,8 @@ import {
   ShieldQuestion,
   X,
 } from "lucide-react";
+import "../../../styles/toolcalls.css";
+import "../../../styles/tools.css";
 import {
   useCallback,
   useEffect,

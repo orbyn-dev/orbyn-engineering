@@ -1,6 +1,6 @@
 // Pure parts of prepare-sdks.mjs: which packages of the lockfile ship beside the host, and where they go.
 // No file or network access here, so node --test can cover them.
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 /** The engine SDK the host loads from disk. Everything else the host needs is bundled by esbuild. */
 export const SDK_PACKAGES = ["@cursor/sdk"];
@@ -93,16 +93,14 @@ export function stagingLock(lock, keys, manifest) {
   const packages = { "": { name: manifest.name, version: manifest.version, dependencies: manifest.dependencies } };
   for (const key of keys) {
     const entry = structuredClone(lock.packages[key]);
-    for (const field of ["optionalDependencies", "peerDependencies"]) {
-      if (!entry[field]) continue;
-      for (const name of Object.keys(entry[field])) {
+    if (entry.optionalDependencies) {
+      for (const name of Object.keys(entry.optionalDependencies)) {
         const found = resolveKey(lock.packages, key, name);
-        if (!found || !keep.has(found)) {
-          if (field === "optionalDependencies") delete entry[field][name];
-        }
+        if (!found || !keep.has(found)) delete entry.optionalDependencies[name];
       }
-      if (Object.keys(entry[field]).length === 0) delete entry[field];
+      if (Object.keys(entry.optionalDependencies).length === 0) delete entry.optionalDependencies;
     }
+    if (entry.peerDependencies && Object.keys(entry.peerDependencies).length === 0) delete entry.peerDependencies;
     // Development-only markers from the full tree do not apply to a production install of these packages.
     delete entry.dev;
     delete entry.devOptional;

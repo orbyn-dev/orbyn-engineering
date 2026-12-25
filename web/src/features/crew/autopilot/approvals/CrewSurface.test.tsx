@@ -103,7 +103,7 @@ describe("CrewSurface", () => {
       { tab: "board", hash: "#/crew/board", expectedHash: "#/crew/activity", selected: /^Activity/ },
       { tab: "map", hash: "#/crew/map", expectedHash: "#/crew/activity", selected: /^Activity/ },
       { tab: "lanes", hash: "#/crew/lanes", expectedHash: "#/crew/activity", selected: /^Activity/ },
-      { tab: "background", hash: "#/crew/background", expectedHash: "#/crew/activity", selected: /^Activity/ },
+      { tab: "background", hash: "#/crew/background", expectedHash: "#/crew/activity?filter=watches", selected: /^Activity/ },
     ];
     for (const entry of legacyCases) {
       window.location.hash = entry.hash;
@@ -170,10 +170,11 @@ describe("CrewSurface", () => {
     });
     expect(await screen.findByRole("button", { name: "← Back to Activity" })).toBeVisible();
 
-    // Switching project inside ?view=dashboard stays in activity/dashboard without injecting filter=reviewer.
-    const projectMenuBtn = await screen.findByRole("button", { name: /Project:/ });
-    await user.click(projectMenuBtn);
-    await user.click(within(screen.getByRole("menu", { name: "Project" })).getByRole("menuitemradio", { name: "marketing-site" }));
+    // Switching project inside ?view=dashboard uses CrewHome's single topbar Project selector without injecting filter=reviewer.
+    expect(screen.queryByRole("button", { name: /Project:/ })).toBeNull();
+    const projectBtn = screen.getByRole("button", { name: "Project" });
+    await user.click(projectBtn);
+    await user.click(within(screen.getByRole("listbox", { name: "Project" })).getByRole("option", { name: "marketing-site" }));
     await waitFor(() => expect(window.location.hash).toBe("#/crew/activity?view=dashboard&project=p-site"));
 
     // When filter=reviewer IS active on ?view=dashboard, switching project preserves it.
@@ -181,9 +182,8 @@ describe("CrewSurface", () => {
       window.location.hash = "#/crew/activity?filter=reviewer&view=dashboard&project=p-site";
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     });
-    const projectMenuBtn2 = await screen.findByRole("button", { name: /Project:/ });
-    await user.click(projectMenuBtn2);
-    await user.click(within(screen.getByRole("menu", { name: "Project" })).getByRole("menuitemradio", { name: "orbyn-engineering-app" }));
+    await user.click(screen.getByRole("button", { name: "Project" }));
+    await user.click(within(screen.getByRole("listbox", { name: "Project" })).getByRole("option", { name: "orbyn-engineering-app" }));
     await waitFor(() => expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&view=dashboard&project=p-app"));
 
     act(() => {

@@ -37,10 +37,8 @@ def write(root: Path, files: dict) -> None:
         path.write_text(content, encoding="utf-8")
 
 
-def commit(root: Path, files: dict, remove=()) -> str:
+def commit(root: Path, files: dict) -> str:
     write(root, files)
-    for rel in remove:
-        (root / rel).unlink()
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "change")
     return git(root, "rev-parse", "HEAD")

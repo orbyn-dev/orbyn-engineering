@@ -67,19 +67,50 @@ describe("waiting and failure triggers on Needs-you rows", () => {
     now += 5000;
     const arrival = needsItem("arrival", now - 1000);
     view.rerender(<TeamRequests needs={readyNeeds([history, arrival])} onReview={onReview} />);
-    const waitingRow = screen.getByText("Approve arrival").closest(".ch-summary-row") as HTMLElement;
+    const waitingRow = screen.getByText(/Approve arrival/).closest(".ch-summary-row") as HTMLElement;
     expect(waitingRow.querySelector(".bf-root")).toHaveAttribute("data-reaction", "waiting");
 
     now += 1000;
     const failed = needsItem("failed", now - 500, { kind: "could_not_start", title: "Builder could not start", from: "builder" });
     view.rerender(<TeamRequests needs={readyNeeds([history, arrival, failed])} onReview={onReview} />);
-    const failedRow = screen.getByText("Builder could not start").closest(".ch-summary-row") as HTMLElement;
+    const failedRow = screen.getByText(/3 requests waiting in Inbox/).closest(".ch-summary-row") as HTMLElement;
     expect(failedRow.querySelector(".bf-root")).toHaveAttribute("data-reaction", "failure");
-    expect(within(failedRow).getByRole("button", { name: "Review request" })).toBeVisible();
+    expect(within(failedRow).getByRole("button", { name: "Open Inbox" })).toBeVisible();
 
     // Re-rendering the same request history does not replay either event.
     view.rerender(<TeamRequests needs={readyNeeds([history, arrival, failed])} onReview={onReview} />);
     expect(view.container.querySelector("[data-reaction]")).toBeNull();
+  });
+  it("groups multiple active bots on the same thread into one Working now row with inline avatars and labels", () => {
+    const grouped = teamSnapshot({
+      sessions: [
+        {
+          threadId: "t-shared",
+          threadTitle: "Implement auth middleware",
+          botId: "chief",
+          botName: "Chief of Staff",
+          role: "chief_of_staff",
+          state: "working",
+          label: "Coordinating",
+          updatedAt: "2026-12-12T10:00:00.000Z",
+        },
+        {
+          threadId: "t-shared",
+          threadTitle: "Implement auth middleware",
+          botId: "build",
+          botName: "Builder",
+          role: "builder",
+          state: "working",
+          label: "Editing",
+          updatedAt: "2026-12-12T10:05:00.000Z",
+        },
+      ],
+    });
+    render(<TeamWork team={grouped} />);
+    const work = screen.getByRole("region", { name: "Working now" });
+    expect(within(work).getAllByRole("button", { name: "Open session" })).toHaveLength(1);
+    expect(work).toHaveTextContent("Chief of Staff, Builder");
+    expect(work.querySelectorAll(".ch-bot-avatars .bf-root")).toHaveLength(2);
   });
 });
 

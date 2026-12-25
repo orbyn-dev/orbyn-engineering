@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import "../../styles/pages.css";
 import "./codemode.css";
 import type { EngineStatus } from "../../api/types";
 import { toFailure } from "../../lib/useAsync";
@@ -12,7 +13,15 @@ import { getCodeMode, putCodeMode } from "./api";
  *
  * The markup is the settings rows' own class names, so this feature needs no import from the settings feature.
  */
-export function CodeModeSetting({ engine }: { engine: EngineStatus }) {
+export function CodeModeSetting({
+  engine,
+  variant = "group",
+  disabled = false,
+}: {
+  engine: EngineStatus;
+  variant?: "group" | "row";
+  disabled?: boolean;
+}) {
   const [on, setOn] = useState<boolean | null>(null);
   /** null until the service answered; false on a 404; true once it answered with a value. */
   const [offered, setOffered] = useState<boolean | null>(null);
@@ -76,6 +85,21 @@ export function CodeModeSetting({ engine }: { engine: EngineStatus }) {
   if (offered !== true && !failure) return null;
 
   const description = "Let this engine run multi-tool scripts. Approvals still apply.";
+  if (variant === "row") {
+    return (
+      <div className="setting-line">
+        <ToggleSwitch
+          className="cm-toggle"
+          label={engine.name}
+          checked={on === true}
+          disabled={disabled || offered !== true || busy || on === null}
+          onChange={() => void flip()}
+        />
+        {failure ? <p className="field-error" role="alert">{failure}</p> : null}
+      </div>
+    );
+  }
+
   return (
     <>
       <p className="set-grp">Code Mode</p>

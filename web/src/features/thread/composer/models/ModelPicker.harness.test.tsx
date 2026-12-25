@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -150,5 +152,40 @@ describe("ModelPicker Orbyn Harness grouping", () => {
       });
     });
     expect(within(picker).queryByRole("link", { name: "Set up API key" })).not.toBeInTheDocument();
+  });
+
+  it("wraps provider filter chips without horizontal overflow or fade clipping and formats capability labels", async () => {
+    const pickerCss = readFileSync(join(process.cwd(), "src/styles/model-picker.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const chipsRule = /\.model-chips\s*\{([^}]*)\}/.exec(pickerCss)?.[1] ?? "";
+    expect(chipsRule).toMatch(/flex-wrap:\s*wrap;/);
+    expect(chipsRule).toMatch(/max-height:\s*min\(104px,\s*22dvh\);/);
+    expect(chipsRule).toMatch(/overflow-y:\s*auto;/);
+    expect(chipsRule).not.toMatch(/overflow-x:\s*auto;/);
+    expect(chipsRule).not.toMatch(/white-space:\s*nowrap;/);
+    expect(pickerCss).not.toContain(".model-chips-row[data-more]::after");
+    const listRule = /\.model-list\s*\{([^}]*)\}/.exec(pickerCss)?.[1] ?? "";
+    expect(listRule).toMatch(/flex:\s*1 1 240px;/);
+    expect(listRule).toMatch(/min-height:\s*0;/);
+    expect(pickerCss).toMatch(/\.composer-control > \.provider-logo,\s*\.composer-control > svg\s*\{\s*flex:\s*none;/s);
+
+    seedModels({
+      codex: codexCatalog,
+      "orbyn-harness": {
+        ...harnessCatalog,
+        models: [
+          {
+            ...harnessCatalog.models[0]!,
+            options: [{ id: "config:reasoning_effort", label: "reasoning_effort", values: [{ id: "high", label: "High", default: true }] }],
+          },
+        ],
+      },
+    });
+    const user = userEvent.setup();
+    render(<ModelPickerTrigger engines={engines} selected={{ engine: "codex", model: "gpt-5.4" }} onPick={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: "GPT-5.4" }));
+    const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+    const harnessOpt = within(picker).getByRole("option", { name: /claude-sonnet-4-6/i });
+    expect(harnessOpt.querySelector(".model-option-tag")).toHaveTextContent("Reasoning effort");
+    expect(harnessOpt.textContent).not.toContain("reasoning_effort");
   });
 });

@@ -161,14 +161,19 @@ def load_baseline(path):
         raise UsageError(f'cannot read baseline {path}: {error}')
 
 
+DEFAULT_CAP = 600
+DEFAULT_MAX_FLAT = 15
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--root', default='.', help='git repository to audit (default: current directory)')
-    parser.add_argument('--cap', type=int, default=600, help='line cap per source file (default 600)')
-    parser.add_argument('--max-flat', type=int, default=15, help='source files allowed directly in a folder (default 15)')
+    parser.add_argument('--cap', type=int, default=None, help=f'line cap per source file (default {DEFAULT_CAP})')
+    parser.add_argument('--max-flat', type=int, default=None,
+                        help=f'source files allowed directly in a folder (default {DEFAULT_MAX_FLAT})')
     parser.add_argument('--since', type=int, default=180, help='churn window in days (default 180)')
     parser.add_argument('--top', type=int, default=15, help='hotspots to list (default 15)')
-    parser.add_argument('--exclude', action='append', default=[], metavar='GLOB',
+    parser.add_argument('--exclude', action='append', default=None, metavar='GLOB',
                         help='skip matching paths, e.g. vendored code (repeatable; recorded in the baseline)')
     parser.add_argument('--json', action='store_true', help='print JSON')
     parser.add_argument('--write-baseline', metavar='FILE',
@@ -181,15 +186,23 @@ def parse_args(argv):
 
 def run(args):
     root = Path(git(Path(args.root).resolve(), 'rev-parse', '--show-toplevel').strip())
-    if min(args.cap, args.max_flat, args.since, args.top) < 1:
+    if any(value is not None and value < 1 for value in (args.cap, args.max_flat, args.since, args.top)):
         raise UsageError('--cap, --max-flat, --since and --top must be at least 1')
     baseline = load_baseline(args.check) if args.check else None
     previous = baseline
     if previous is None and args.write_baseline and Path(args.write_baseline).exists():
         previous = load_baseline(args.write_baseline)
-    if previous:  # compare with the limits the baseline was recorded with
-        args.cap, args.max_flat = previous.get('cap', args.cap), previous.get('max_flat', args.max_flat)
-        args.exclude = previous.get('exclude', args.exclude)
+    if args.check:  # compare with the limits the baseline was recorded with
+        args.cap = previous.get('cap', DEFAULT_CAP)
+        args.max_flat = previous.get('max_flat', DEFAULT_MAX_FLAT)
+        args.exclude = previous.get('exclude', [])
+    else:  # preserve recorded settings on --write-baseline unless explicitly overridden
+        if args.cap is None:
+            args.cap = previous.get('cap', DEFAULT_CAP) if previous else DEFAULT_CAP
+        if args.max_flat is None:
+            args.max_flat = previous.get('max_flat', DEFAULT_MAX_FLAT) if previous else DEFAULT_MAX_FLAT
+        if args.exclude is None:
+            args.exclude = previous.get('exclude', []) if previous else []
     report = build_report(root, args.cap, args.max_flat, args.since, args.top, args.exclude)
     bad, good = compare(previous, report) if previous else ([], [])
     if args.write_baseline:

@@ -369,6 +369,47 @@ describe("permissionsBridge single-owner helper mode", () => {
     });
   });
 
+  it("populates permissions, grants, and history immediately while listComputerApps is still pending, then updates runningApps with sequence guards", async () => {
+    type Apps = Awaited<ReturnType<typeof api.listComputerApps>>;
+    let resolveSlowApps!: (apps: Apps) => void;
+    const appsSpy = vi
+      .spyOn(api, "listComputerApps")
+      .mockImplementationOnce(() => new Promise<Apps>((resolve) => { resolveSlowApps = resolve; }));
+
+    mock.plugins.setPermissions({
+      platform: "macos", accessibility: true, screen_recording: true, microphone: false,
+      helper_installed: true, helper_running: true,
+    });
+    await usePluginsStore.getState().upsertGrant({
+      app_id: "com.apple.Safari", bundle_or_aumid: "com.apple.Safari", display_name: "Safari", decision: "always_allow",
+    });
+
+    await usePluginsStore.getState().loadComputerDetails();
+    expect(usePluginsStore.getState().permissions).toMatchObject({ accessibility: true, screen_recording: true, helper_installed: true });
+    expect(usePluginsStore.getState().grants.map((g) => g.app_id)).toEqual(["com.apple.Safari"]);
+    expect(usePluginsStore.getState().history).toHaveLength(2);
+    expect(usePluginsStore.getState().runningApps).toEqual([]);
+    expect(appsSpy).toHaveBeenCalledTimes(1);
+
+    const safariApp = { id: "com.apple.Safari", name: "Safari", pid: 42, bundle_id: "com.apple.Safari", is_active: true };
+    resolveSlowApps([safariApp]);
+    await vi.waitFor(() => expect(usePluginsStore.getState().runningApps).toEqual([safariApp]));
+
+    // Sequence guard: slower loadComputerDetails runningApps must not overwrite a newer loadRunningApps.
+    let resolveStaleApps!: (apps: Apps) => void;
+    const notesApp = { id: "com.apple.Notes", name: "Notes", pid: 99, bundle_id: "com.apple.Notes", is_active: false };
+    appsSpy
+      .mockImplementationOnce(() => new Promise<Apps>((resolve) => { resolveStaleApps = resolve; }))
+      .mockResolvedValueOnce([notesApp]);
+    await usePluginsStore.getState().loadComputerDetails();
+    await usePluginsStore.getState().loadRunningApps();
+    expect(usePluginsStore.getState().runningApps).toEqual([notesApp]);
+    resolveStaleApps([safariApp]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(usePluginsStore.getState().runningApps).toEqual([notesApp]);
+  });
+
   it("guards helperPollInflight reset with poll generation and stops active helper poll on focus refresh", async () => {
     vi.useFakeTimers();
     type Perm = Awaited<ReturnType<typeof api.computerPermissions>>;

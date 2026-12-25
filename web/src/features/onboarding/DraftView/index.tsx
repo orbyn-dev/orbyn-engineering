@@ -15,14 +15,13 @@ import { navigate } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { useLayoutWidth } from "../../../lib/useLayout";
 import "../onboarding.css";
 import "../styles/draftView.css";
 import { NoProjects } from "../NoProjects";
 import { IconButton } from "../../../ui/controls";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
-import { ErrorState, Loading, NarrowBack } from "../../../product/ui/states";
+import { ErrorState, Loading } from "../../../product/ui/states";
 import { ACCESS, shownAccess } from "../../../product/composer/access";
 import { pasteFiles, UNREADABLE_IMAGE } from "../../../product/composer/clipboard/pasteFiles";
 import { canDrawImageThumbnail } from "../../../product/composer/attachments/imagePreview";
@@ -49,7 +48,6 @@ export { SCRATCH } from "../../../product/state/draftStore";
 
 /** The default screen: a composer for a thread that doesn't exist until you send. */
 export function DraftView({ projectId }: { projectId: string | null }) {
-  const layout = useLayoutWidth();
   const projects = useVisibleProjects();
   const engines = useWorkspace((state) => state.engines.data);
   const putThread = useWorkspace((state) => state.putThread);
@@ -363,15 +361,6 @@ export function DraftView({ projectId }: { projectId: string | null }) {
         </div>
       ) : null}
       <section className="draft-main thread-main" aria-label="New chat">
-        {layout === "phone" ? (
-          <header className="topbar draft-topbar">
-            <NarrowBack />
-            <div className="crumbs">
-              <span className="draft-topbar-title">New chat</span>
-              <span className="page-sub"><span className="page-sub-item">{project?.name ?? "No project"}</span></span>
-            </div>
-          </header>
-        ) : null}
     <div className="thread-stage draft-stage" data-hero>
       <div className="composer-lane">
         <div className="composer-group">

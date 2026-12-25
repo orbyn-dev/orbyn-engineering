@@ -1,13 +1,14 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../../api/client";
 import type { AgUiEvent, Thread, WireThreadEvent } from "../../../../api/types";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../../../product/timeline/projection";
-import type { MessageItem, NoticeItem } from "../../../../product/timeline/types";
+import type { BotResultItem, MessageItem, NoticeItem } from "../../../../product/timeline/types";
 import { scrollTimelineToRun } from "../../../codemode/timelineScroll";
 import { useActivityTarget } from "../../../panels/activity/activityTarget";
 import { Transcript } from "../../Transcript";
@@ -16,7 +17,9 @@ import { ThreadItemView } from "../../timeline/items";
 import { TimelineThread } from "../../timeline/timelineThread";
 import { transcriptFor } from "../../timeline/transcriptRegistry";
 import { announcementFor } from "../../timeline/useAnnounce";
+import { api } from "../../api";
 import { RunStatusLine } from "../../view/ThreadStatusLines";
+import { BotResultRow } from "../BotResultRow";
 import { delegatedWorkOf, replyFooterTargetOf } from "../completion/delegatedWork";
 import { CrewQuoteContext } from "../direct/quoteContext";
 
@@ -158,6 +161,8 @@ describe("Quiet Chief message treatments, worker refs, and warn notice", () => {
     const row = container.querySelector('[data-notice-tone="warn"]')!;
     expect(row).toHaveAttribute("role", "status");
     expect(row).toHaveAttribute("data-notice-kind", "crew.chief_empty_notice");
+    expect(row).toHaveTextContent("Chief finished without posting an update.");
+    expect(row).not.toHaveTextContent("Open Activity to inspect");
     await user.click(within(row as HTMLElement).getByRole("button", { name: "Open Activity" }));
     expect(useUi.getState()).toMatchObject({ panelOpen: true, panelTab: "activity" });
     expect(useActivityTarget.getState().pending).toMatchObject({ threadId: "t1", section: "worklog", runId: "r-empty" });
@@ -260,5 +265,77 @@ describe("Quiet Chief accessibility, G11ReplyFooter guard, and calm live status"
     expect(scrollTimelineToRun("t1", "missing-run")).toBe(false);
     expect(transcriptFor("t1")?.scrollToMessage?.("chief-msg-r1-1")).toBe(true);
     expect(transcriptFor("t1")?.scrollToMessage?.("nonexistent")).toBe(false);
+  });
+
+  it("matches Reviewer BotResultRow avatar color, shape, and faceStyle to CrewQuoteContext", () => {
+    const bots: DelegatedBotSummary[] = [{
+      thread_id: "t1", bot_id: "reviewer", bot_name: "Reviewer", role: "reviewer",
+      face_shape: "sprout", face_color: "#7859ae", face_style: "mochi", state: "dormant", status_label: "Failed", queue_depth: 0,
+    }];
+    const botResult: BotResultItem = {
+      kind: "bot_result", key: "bot:1", seq: 1, ts: "2026-12-24T11:00:01Z", runId: "r1",
+      botId: "reviewer", botName: "Reviewer", role: "reviewer", taskId: "task-1", status: "Failed",
+      error: "Auth lint failed on guard.rs", summary: null, worktree: null, workerThreadId: "w-rev", fallbackMessageId: null,
+    };
+    const { container } = render(
+      <TimelineThread value="t1">
+        <CrewQuoteContext.Provider value={{ threadId: "t1", projectId: "p1", bots, chosenBot: null, openBotTab: vi.fn() }}>
+          <BotResultRow item={botResult} />
+        </CrewQuoteContext.Provider>
+      </TimelineThread>,
+    );
+    const face = container.querySelector(".bf-root");
+    expect(face).toHaveAttribute("data-shape", "sprout");
+    expect(face).toHaveAttribute("data-face-style", "mochi");
+    expect(face).toHaveAttribute("style", expect.stringContaining("#7859AE"));
+  });
+
+  it("renders MessageActions outside .chief-question-card and styles engine_warning as .notice-info", () => {
+    const questionItem = msg({
+      key: "msg:r1:q1",
+      text: "Should we deploy to staging now?",
+      chiefMessage: { kind: "question", headline: "Confirm rollout", workerRefs: [], callIndex: 1 },
+    });
+    const warningItem: NoticeItem = {
+      kind: "notice", key: "notice:2", seq: 2, ts: "2026-12-24T11:00:02Z", runId: "r1",
+      tone: "neutral", text: "retired-model is not available, so this turn runs on fallback-model.", code: "engine_warning",
+    };
+    const { container } = render(
+      <TimelineThread value="t1">
+        <ThreadItemView live={false} item={questionItem} />
+        <ThreadItemView live={false} item={warningItem} />
+      </TimelineThread>,
+    );
+    const questionRoot = container.querySelector('[data-chief-message-kind="question"]')!;
+    const card = questionRoot.querySelector(".chief-question-card")!;
+    const actions = questionRoot.querySelector(".msg-actions")!;
+    expect(card).toHaveTextContent("Should we deploy to staging now?");
+    expect(card.contains(actions)).toBe(false);
+    expect(actions.parentElement).toBe(questionRoot);
+
+    const warn = container.querySelector('[data-notice-kind="engine_warning"]')!;
+    expect(warn).toHaveClass("notice-info");
+    expect(warn).toHaveTextContent("Ran on fallback-model — retired-model unavailable");
+  });
+
+  it("reports a toast error instead of leaking an unhandled rejection when Unsettle fails", async () => {
+    const user = userEvent.setup();
+    useUi.setState({ toasts: [] });
+    const settled = makeThread({
+      id: "t-settled",
+      last_run_state: "completed",
+      lifecycle: {
+        pinned_at: null, archived_at: null, settled_at: "2026-12-24T11:00:00Z", snoozed_until: null,
+        unread: false, auto_settle: null, position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised",
+      },
+    });
+    vi.spyOn(api, "patchThread").mockRejectedValueOnce(new ApiFailure("unavailable", "Service offline.", 503));
+    render(<RunStatusLine thread={settled} />);
+    await user.click(screen.getByRole("button", { name: "Unsettle" }));
+    await waitFor(() =>
+      expect(useUi.getState().toasts.map((toast) => toast.text)).toContain(
+        "Couldn't unsettle the thread. Service offline.",
+      ),
+    );
   });
 });

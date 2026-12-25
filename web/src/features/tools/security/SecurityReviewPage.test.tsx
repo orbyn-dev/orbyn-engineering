@@ -118,6 +118,8 @@ describe("SecurityReviewPage", () => {
     await user.click(screen.getByLabelText("src/a.ts"));
     expect(await screen.findByText('export const token = "[hidden: API key]";')).toBeInTheDocument();
     expect(screen.getByText("1 value redacted")).toBeInTheDocument();
+    expect(screen.getByText("Omitted files (1)")).toBeInTheDocument();
+    expect(screen.queryByText("Not selected")).toBeNull();
     expect(previewSpy).toHaveBeenCalledWith("proj-alpha", ["src/a.ts"], expect.any(AbortSignal));
     expect(startSpy).not.toHaveBeenCalled();
   });

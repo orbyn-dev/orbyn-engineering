@@ -1,3 +1,4 @@
+import "../../styles/thread-ask.css";
 export { cursorThreadApi, setCursorThreadApi, useEngineNotice } from "./api";
 export { MODE_REFUSED, NOTICE_REQUIRED, NO_APPROVALS } from "./contract";
 export type { CrewRoleFields, CursorThreadApi, NoticeRefusal, NoticeState } from "./contract";

@@ -58,7 +58,7 @@ test("models: lists the server's models with efforts, no settings, headers or ke
 });
 
 test("models: marks the server's default and reuses a running server without stopping it", async () => {
-  const { client, calls } = fake({
+  const { client } = fake({
     model: {
       list: async () => ({ data: [{ id: "a", providerID: "p", name: "A", capabilities: {}, variants: [{ id: "high", settings: { reasoningEffort: "high" } }], limit: { context: 10, output: 5 }, enabled: true, status: "active" }, { id: "b", providerID: "p", name: "B", capabilities: {}, variants: [], limit: { context: 10, output: 5 }, enabled: false, status: "deprecated" }] }),
       default: async () => ({ data: { id: "b", providerID: "p" } }),
@@ -74,7 +74,6 @@ test("models: marks the server's default and reuses a running server without sto
   assert.deepEqual(res.result[0].efforts, ["high"]);
   await settle();
   assert.equal(h.stops.count, 0);
-  assert.ok(calls);
 });
 
 test("usage: cumulative tokens and cost from the session, context from the last step against the model's window", async () => {

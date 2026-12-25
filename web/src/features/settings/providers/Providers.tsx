@@ -96,7 +96,8 @@ export function ProvidersSection({ onSubViewChange }: { onSubViewChange?(inSubVi
   const handleProviderChange = useCallback((id: string | null) => {
     if (isOrbynHarnessEngine(id)) {
       setSelectedProviderId(null);
-      navigate({ name: "settings", section: "harness" });
+      syncProvidersHash({});
+      document.getElementById("harness-providers")?.scrollIntoView?.({ block: "start" });
       return;
     }
     setSelectedProviderId(id);
@@ -104,7 +105,10 @@ export function ProvidersSection({ onSubViewChange }: { onSubViewChange?(inSubVi
   }, [syncProvidersHash]);
   const openProviderFromAdd = (id: string) => {
     if (isOrbynHarnessEngine(id)) {
-      navigate({ name: "settings", section: "harness" });
+      setSelectedProviderId(null);
+      setView({ page: "list" });
+      syncProvidersHash({});
+      requestAnimationFrame(() => document.getElementById("harness-providers")?.scrollIntoView?.({ block: "start" }));
       return;
     }
     openerStack.current.length = 0;
@@ -120,7 +124,7 @@ export function ProvidersSection({ onSubViewChange }: { onSubViewChange?(inSubVi
     if (!routeView && isOrbynHarnessEngine(routeProvider)) {
       setSelectedProviderId(null);
       setView((current) => (current.page === "list" ? current : { page: "list" }));
-      navigate({ name: "settings", section: "harness" });
+      navigate({ name: "settings", section: "providers", row: "harness-providers" });
       return;
     }
     if (routeView === "add-provider") {

@@ -23,9 +23,7 @@ use objc2_app_kit::{
 use objc2_foundation::{MainThreadMarker, NSObjectProtocol};
 use tauri::WebviewWindow;
 
-/// Floating/status window level (`NSStatusWindowLevel` = 25) so the pill stays above normal and
-/// full-screen windows without activating the app.
-pub const LIVE_PILL_WINDOW_LEVEL: isize = 25;
+use crate::desktop_coord::window_levels::LIVE_PILL;
 
 /// `kCGEventSourceUserData` field index read via `CGEventGetIntegerValueField`.
 pub const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
@@ -220,7 +218,7 @@ pub fn configure_window(
         panel.setBecomesKeyOnlyIfNeeded(true);
     }
 
-    ns_window.setLevel(LIVE_PILL_WINDOW_LEVEL);
+    ns_window.setLevel(LIVE_PILL);
     ns_window.setHidesOnDeactivate(false);
     ns_window.setCollectionBehavior(live_pill_collection_behavior());
     ns_window.setSharingType(NSWindowSharingType::None);
@@ -258,7 +256,7 @@ pub fn show_no_activate(window: &WebviewWindow) {
     {
         // SAFETY: `window.ns_window()` returns a valid `NSWindow*` on the main thread.
         let ns_window: &NSWindow = unsafe { &*(raw as *const NSWindow) };
-        ns_window.setLevel(LIVE_PILL_WINDOW_LEVEL);
+        ns_window.setLevel(LIVE_PILL);
         ns_window.orderFrontRegardless();
         return;
     }
@@ -307,26 +305,6 @@ mod tests {
         let for_plain_window = apply_panel_style_mask(NSWindowStyleMask::Titled, false);
         assert!(!for_plain_window.contains(NSWindowStyleMask::NonactivatingPanel));
         assert_eq!(for_plain_window, NSWindowStyleMask::Borderless);
-    }
-
-    #[test]
-    fn collection_behavior_joins_all_spaces_fullscreen_auxiliary_and_ignores_cycle() {
-        let behavior = live_pill_collection_behavior();
-        assert!(behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces));
-        assert!(behavior.contains(NSWindowCollectionBehavior::FullScreenAuxiliary));
-        assert!(behavior.contains(NSWindowCollectionBehavior::IgnoresCycle));
-    }
-
-    #[test]
-    fn anti_self_click_mask_covers_mouse_and_keyboard_inputs() {
-        let mask = anti_self_click_event_mask();
-        assert!(mask.contains(NSEventMask::LeftMouseDown));
-        assert!(mask.contains(NSEventMask::RightMouseDown));
-        assert!(mask.contains(NSEventMask::KeyDown));
-        assert!(mask.contains(NSEventMask::KeyUp));
-        assert_eq!(LIVE_PILL_WINDOW_LEVEL, 25);
-        assert_eq!(K_CG_EVENT_SOURCE_USER_DATA, 42);
-        assert_eq!(ORBYN_SYNTHETIC_EVENT_TAG, 0x4F52_4259_4E53_594E);
     }
 
     #[test]

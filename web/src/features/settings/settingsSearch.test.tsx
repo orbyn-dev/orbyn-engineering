@@ -120,13 +120,13 @@ it("matches PR as an initialism, shows the full path and highlights the selected
   expect(row).not.toHaveAttribute("data-anchored");
 });
 
-it("finds System & Shortcuts by shortcut and Crew & Bots by bot", async () => {
+it("finds Keybindings by shortcut and Crew & Bots by bot", async () => {
   const user = userEvent.setup();
   installMockFetch();
   render(<SettingsPage section="general" onClose={() => undefined} />);
   const search = screen.getByRole("combobox", { name: "Search settings" });
   await user.type(search, "shortcut");
-  expect(within(screen.getByLabelText("Search results")).getByRole("option", { name: "System & Shortcuts" })).toBeVisible();
+  expect(within(screen.getByLabelText("Search results")).getByRole("option", { name: "Keybindings" })).toBeVisible();
   await user.keyboard("{Escape}");
   expect(search).toHaveValue("");
   await user.type(search, "bot");
@@ -296,20 +296,29 @@ it("keeps Crew usable while explaining an unknown nested path", async () => {
   expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Crew & Bots");
 });
 
-it.each([
-  ["skills", "Skills", "#/skills"],
-  ["memory", "Memory", "#/memory"],
-  ["usage", "Usage", "#/usage"],
-  ["scheduled tasks", "Scheduled tasks", "#/tasks"],
-  ["archive", "Archive", "#/archive"],
-  ["plugins", "Plugins", "#/plugins"],
-  ["browser", "Plugins", "#/plugins"],
-])("finds the management destination for %s", async (query, label, href) => {
+it("replaces the nav list in place while searching and scopes results to Settings (no duplicate Open workspace section)", async () => {
   installMockFetch();
   const user = userEvent.setup();
   const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);
-  await user.type(screen.getByRole("combobox", { name: "Search settings" }), query);
-  expect(container.querySelector(`.settings-search-menu a[aria-label="${label}"]`)).toHaveAttribute("href", href);
+  expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+
+  // Searching "archive" matches a Settings row and replaces the sidebar nav cleanly without an Open › Archive row.
+  const search = screen.getByRole("combobox", { name: "Search settings" });
+  await user.type(search, "archive");
+  expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
+  expect(container.querySelector('.settings-search-wrap[data-searching="true"]')).not.toBeNull();
+  expect(container.querySelector('.settings-search-menu a[aria-label="Archive"]')).toBeNull();
+  expect(screen.queryByText("Open")).toBeNull();
+
+  // Zero Settings matches guide the user to Command Palette (⌘K) instead of duplicating the sidebar.
+  await user.clear(search);
+  await user.type(search, "plugins");
+  expect(screen.getByRole("status")).toHaveTextContent(/No settings found/);
+  expect(screen.getByRole("status")).toHaveTextContent(/⌘K|Ctrl\+K/);
+
+  // Clearing search restores the Settings nav list.
+  await user.clear(search);
+  expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
 });
 
 it("focuses top-level Contrast and auto-expands Fonts & code size when navigating from search to Interface font", async () => {

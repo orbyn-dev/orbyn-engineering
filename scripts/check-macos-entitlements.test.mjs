@@ -197,7 +197,7 @@ test("nested Resources/helpers/Orbyn Computer Use.app passes --release with runt
     assert.equal(ok.status, 0, ok.stderr);
     assert.match(ok.stdout, /Entitlements ok: 4 binaries checked\./);
 
-    // Tamper with nested helper Info.plist without re-signing the helper; nested verification must fail.
+    // Tamper with the nested helper bundle without re-signing the helper; nested verification must fail.
     writeFileSync(join(helperApp, "Contents", "Resources-tampered.txt"), "tampered");
     assert.equal(spawnSync("codesign", ["--force", "--sign", "-", "--options", "runtime", built.path], { encoding: "utf8" }).status, 0);
     const badSeal = check(built.path, "--release");

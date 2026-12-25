@@ -409,7 +409,7 @@ test("confirming the revert escape writes a revert lesson visible in Settings > 
     page,
     `/api/crew/lessons/${encodeURIComponent(lessonId)}`,
   );
-  await row.getByRole("button", { name: "Open", exact: true }).click();
+  await row.getByRole("button", { name: /^Open lesson:/ }).click();
   const detail = (await (
     await answered(lessonDetailRead, `GET /api/crew/lessons/${lessonId}`)
   ).json()) as LessonDetail;

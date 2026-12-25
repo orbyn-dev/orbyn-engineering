@@ -162,7 +162,7 @@ fn http_daemon_transport_sends_bearer_and_person_key_and_handles_status_codes() 
 
     let url = url::Url::parse(&format!("http://{addr}/?token=secret-tok")).unwrap();
     let ep = DaemonEndpoint::from_url_and_person_key(&url, Some("person-k".into())).unwrap();
-    let t = HttpDaemonTransport(ep);
+    let t = HttpDaemonTransport::new(ep);
     let r1 = t.post_json(
         "/api/voice/live/transcript",
         r#"{"text":"hi","is_final":true}"#,
@@ -365,4 +365,189 @@ fn cloud_mute_exhausted_asr_stop_lease_preemption_and_options_work_cleanly() {
     assert!(p.session_id == "s-1" && p.provider == LiveTalkerProvider::OpenAiRealtime);
     assert!(p.engine == Some(VoiceEngineKind::OsNative) && p.locale.as_deref() == Some("vi-VN"));
     assert_eq!(p.turn_end_silence_ms, Some(720));
+}
+
+#[test]
+fn http_daemon_transport_reuses_keepalive_and_reconnects_when_dropped() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let accepts = Arc::new(AtomicUsize::new(0));
+    let srv_accepts = Arc::clone(&accepts);
+    let srv = std::thread::spawn(move || {
+        let mut buf = [0u8; 2048];
+        let (mut c1, _) = listener.accept().unwrap();
+        srv_accepts.fetch_add(1, Ordering::SeqCst);
+        for resp in [
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n",
+            "HTTP/1.1 204 No Content\r\n\r\n",
+        ] {
+            let n = c1.read(&mut buf).unwrap();
+            assert!(
+                std::str::from_utf8(&buf[..n])
+                    .unwrap()
+                    .contains("Connection: keep-alive\r\n")
+            );
+            c1.write_all(resp.as_bytes()).unwrap();
+        }
+        drop(c1);
+        let (mut c2, _) = listener.accept().unwrap();
+        srv_accepts.fetch_add(1, Ordering::SeqCst);
+        let _ = c2.read(&mut buf).unwrap();
+        c2.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+            .unwrap();
+    });
+    let url = url::Url::parse(&format!("http://{addr}/?token=t")).unwrap();
+    let t = HttpDaemonTransport::new(DaemonEndpoint::from_url_and_person_key(&url, None).unwrap());
+    for _ in 0..4 {
+        assert_eq!(t.post_json("/api/voice/live/audio", "{}"), PostOutcome::Ok);
+    }
+    srv.join().unwrap();
+    assert_eq!(accepts.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn http_daemon_transport_does_not_retry_timeout_on_reused_socket() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let accepts = Arc::new(AtomicUsize::new(0));
+    let reqs = Arc::new(AtomicUsize::new(0));
+    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+    let (srv_accepts, srv_reqs) = (Arc::clone(&accepts), Arc::clone(&reqs));
+    let srv = std::thread::spawn(move || {
+        let mut buf = [0u8; 2048];
+        let (mut c1, _) = listener.accept().unwrap();
+        srv_accepts.fetch_add(1, Ordering::SeqCst);
+        assert!(c1.read(&mut buf).unwrap() > 0);
+        srv_reqs.fetch_add(1, Ordering::SeqCst);
+        c1.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+            .unwrap();
+        assert!(c1.read(&mut buf).unwrap() > 0);
+        srv_reqs.fetch_add(1, Ordering::SeqCst);
+        let _ = done_rx.recv();
+    });
+    let url = url::Url::parse(&format!("http://{addr}/?token=t")).unwrap();
+    let t = HttpDaemonTransport::new(DaemonEndpoint::from_url_and_person_key(&url, None).unwrap());
+    assert_eq!(t.post_json("/api/voice/live/audio", "{}"), PostOutcome::Ok);
+    assert_eq!(
+        t.post_json("/api/voice/live/audio", "{}"),
+        PostOutcome::TransientError
+    );
+    let _ = done_tx.send(());
+    srv.join().unwrap();
+    assert_eq!(accepts.load(Ordering::SeqCst), 1);
+    assert_eq!(reqs.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn http_daemon_transport_drops_socket_on_malformed_headers_and_chunked_trailers() {
+    let oversized_header = format!("HTTP/1.1 200 OK\r\nX-Pad: {}\r\n\r\n", "a".repeat(17_000));
+    let oversized_trailer = format!(
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{{}}\r\n0\r\nX-Tr: {}\r\n\r\n",
+        "b".repeat(4200)
+    );
+    let bad_responses: Vec<(&[u8], PostOutcome)> = vec![
+        (
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nX-Truncated",
+            PostOutcome::TransientError,
+        ),
+        (oversized_header.as_bytes(), PostOutcome::TransientError),
+        (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}XX0\r\n\r\n",
+            PostOutcome::Ok,
+        ),
+        (
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\nX-Bad",
+            PostOutcome::Ok,
+        ),
+        (oversized_trailer.as_bytes(), PostOutcome::Ok),
+    ];
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let accepts = Arc::new(AtomicUsize::new(0));
+    let srv_accepts = Arc::clone(&accepts);
+    let srv_resps: Vec<Vec<u8>> = bad_responses.iter().map(|(b, _)| b.to_vec()).collect();
+    let srv = std::thread::spawn(move || {
+        let mut buf = [0u8; 2048];
+        for resp in srv_resps {
+            let (mut conn, _) = listener.accept().unwrap();
+            srv_accepts.fetch_add(1, Ordering::SeqCst);
+            let _ = conn.read(&mut buf);
+            let _ = conn.write_all(&resp);
+            drop(conn);
+        }
+        let (mut ok_conn, _) = listener.accept().unwrap();
+        srv_accepts.fetch_add(1, Ordering::SeqCst);
+        let _ = ok_conn.read(&mut buf);
+        ok_conn
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+            .unwrap();
+    });
+    let url = url::Url::parse(&format!("http://{addr}/?token=t")).unwrap();
+    let t = HttpDaemonTransport::new(DaemonEndpoint::from_url_and_person_key(&url, None).unwrap());
+    for (_, expected) in &bad_responses {
+        assert_eq!(t.post_json("/api/voice/live/audio", "{}"), *expected);
+    }
+    assert_eq!(t.post_json("/api/voice/live/audio", "{}"), PostOutcome::Ok);
+    srv.join().unwrap();
+    assert_eq!(accepts.load(Ordering::SeqCst), bad_responses.len() + 1);
+}
+
+#[test]
+fn repeated_finish_turn_errors_trigger_fatal_stop() {
+    use orbyn_voice::{FinalTranscript, PartialTranscript};
+
+    struct FailingFinishStream(Arc<AtomicUsize>);
+    impl AsrStream for FailingFinishStream {
+        fn push_audio(
+            &mut self,
+            _samples: &[f32],
+            _timestamp_ms: u64,
+        ) -> VoiceResult<Option<PartialTranscript>> {
+            Ok(None)
+        }
+        fn finish(&mut self) -> VoiceResult<FinalTranscript> {
+            self.0.fetch_add(1, Ordering::AcqRel);
+            Err(VoiceError::Asr("end-of-turn recognizer failure".into()))
+        }
+        fn cancel(&mut self) {}
+    }
+
+    struct FailingFinishEngine(Arc<AtomicUsize>);
+    impl VoiceEngine for FailingFinishEngine {
+        fn kind(&self) -> VoiceEngineKind {
+            VoiceEngineKind::Fake
+        }
+        fn capabilities(&self) -> AsrCapabilities {
+            FakeAsrBackend::with_transcript("").capabilities()
+        }
+        fn is_available(&self) -> bool {
+            true
+        }
+        fn start_stream(&self, _sid: &str, _locale: &str) -> VoiceResult<Box<dyn AsrStream>> {
+            Ok(Box::new(FailingFinishStream(Arc::clone(&self.0))))
+        }
+    }
+
+    let mut samples = FakeAudioSource::silence_ms(64);
+    for _ in 0..7 {
+        samples.extend(FakeAudioSource::sine_wave_ms(440.0, 0.25, 160));
+        samples.extend(FakeAudioSource::silence_ms(520));
+    }
+    let finish_calls = Arc::new(AtomicUsize::new(0));
+    let engine = FailingFinishEngine(Arc::clone(&finish_calls));
+    let first = engine.start_stream("lv-test", "en-US").unwrap();
+    let transport = Arc::new(FakeTransport::default());
+    let stopped = run_test(
+        LiveTalkerProvider::LocalHybrid,
+        samples,
+        false,
+        None,
+        Arc::new(AtomicBool::new(false)),
+        Some((Box::new(engine), first)),
+        Arc::clone(&transport),
+    );
+    assert!(stopped);
+    assert_eq!(finish_calls.load(Ordering::Acquire), 5);
+    assert_eq!(transport.at("/api/voice/live/stop").len(), 1);
 }

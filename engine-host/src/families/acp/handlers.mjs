@@ -1,7 +1,7 @@
 // Request handlers for the ACP family: open, send, steer, cancel, respond, closeSession, models, listSessions.
 
 import { KIRO_COMPACT_METHOD, KIRO_STEER_METHOD } from "../acpAgents.mjs";
-import { parseCompactCommand } from "../shared.mjs";
+import { createTtlCache, digestValue, parseCompactCommand } from "../shared.mjs";
 import { CLOSE_REQUEST_TIMEOUT_MS, isRecord, text, hostError, acpError } from "./process.mjs";
 import { acpModelCatalog, normalizeConfigOptions } from "./catalog.mjs";
 import { formAnswers } from "./forms.mjs";
@@ -35,6 +35,7 @@ export function createRequestHandlers({
   applySelection,
   enforceKiroAutopilot,
 }) {
+  const modelsCache = createTtlCache({ ttlMs: 45_000, maxEntries: 32 });
   const open = async (request) => {
     if (sessions.has(request.sessionId)) throw hostError("SessionOpen", "this session is already open", "invalid_request");
     const operation = request.operation;
@@ -445,31 +446,33 @@ export function createRequestHandlers({
     }
     if (request.agent === undefined) throw hostError("InvalidModels", "models needs an agent or an open session.", "invalid_request");
     const agent = validateAgent(request.agent);
-    const spawn = spawnSession({ cwd: request.cwd ?? process.cwd(), options: {}, confinement: request.confinement }, agent);
-    const session = makeSessionState(`models-${request.id}`, {}, agent, spawn);
-    try {
-      await startSession(request, session);
-      const hookMeta = typeof session.hooks.sessionMetaFor === "function"
-        ? session.hooks.sessionMetaFor(session.init, request.options, [])
-        : session.hooks.sessionMeta;
-      const sessionNewMeta = mergeSessionMeta(request.options?._meta, hookMeta);
-      const result = await session.connection.request(
-        "session/new",
-        {
-          cwd: session.spawn.cwd,
-          mcpServers: [],
-          ...(sessionNewMeta === undefined ? {} : { _meta: sessionNewMeta }),
-        },
-        { timeoutMs: requestTimeoutMs },
-      );
-      session.engineSessionId = text(result?.sessionId);
-      const configOptions = normalizeConfigOptions(result?.configOptions) ?? [];
-      return withInitializeMetadata(acpModelCatalog({ configOptions, models: result?.models, modes: result?.modes }, agent.id), session.init);
-    } catch (cause) {
-      throw acpError(cause);
-    } finally {
-      await teardownThrowaway(session);
-    }
+    return await modelsCache.get(
+      digestValue({ agent, cwd: request.cwd ?? null, confinement: request.confinement ?? null, options: request.options ?? null }),
+      async () => {
+        const spawn = spawnSession({ cwd: request.cwd ?? process.cwd(), options: {}, confinement: request.confinement }, agent);
+        const session = makeSessionState(`models-${request.id}`, {}, agent, spawn);
+        try {
+          await startSession(request, session);
+          const hookMeta = typeof session.hooks.sessionMetaFor === "function"
+            ? session.hooks.sessionMetaFor(session.init, request.options, [])
+            : session.hooks.sessionMeta;
+          const sessionNewMeta = mergeSessionMeta(request.options?._meta, hookMeta);
+          const result = await session.connection.request(
+            "session/new",
+            { cwd: session.spawn.cwd, mcpServers: [], ...(sessionNewMeta === undefined ? {} : { _meta: sessionNewMeta }) },
+            { timeoutMs: requestTimeoutMs },
+          );
+          session.engineSessionId = text(result?.sessionId);
+          const configOptions = normalizeConfigOptions(result?.configOptions) ?? [];
+          return withInitializeMetadata(acpModelCatalog({ configOptions, models: result?.models, modes: result?.modes }, agent.id), session.init);
+        } catch (cause) {
+          throw acpError(cause);
+        } finally {
+          await teardownThrowaway(session);
+        }
+      },
+      { bypass: request.refresh === true },
+    );
   };
 
   const listSessionsFor = async (session, request) => {
@@ -510,5 +513,5 @@ export function createRequestHandlers({
     }
   };
 
-  return { open, send, steer, cancel, respond, closeSession, models, listSessions };
+  return { open, send, steer, cancel, respond, closeSession, models, listSessions, clearCaches: () => modelsCache.clear() };
 }

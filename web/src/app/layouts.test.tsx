@@ -53,21 +53,21 @@ describe("layouts by window width", () => {
     expect(screen.queryByRole("button", { name: "Focus view" })).toBeNull();
     expect(sidebar()).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Search chats" }));
-    await user.click(await screen.findByRole("button", { name: /^Focus view/ }));
+    await user.click(await screen.findByRole("option", { name: /^Focus view/ }));
     expect(sidebar()).toBeNull();
     await waitFor(() => expect(panel()).toBeNull());
     expect(useUi.getState().sidebarCollapsed).toBe(false);
     expect(useUi.getState().panelOpen).toBe(true);
     await user.keyboard("{Control>}k{/Control}");
-    await user.click(await screen.findByRole("button", { name: /^Exit Focus view/ }));
+    await user.click(await screen.findByRole("option", { name: /^Exit Focus view/ }));
     expect(sidebar()).toBeVisible();
     expect(panel()).toBeVisible();
     expect(useUi.getState().panelTab).toBe(tab);
     expect(screen.getByRole("textbox", { name: /^Message/ })).toHaveFocus();
   });
 
-  it("docks the sidebar, the thread and the panel from 1160 px", async () => {
-    setViewportWidth(1160);
+  it("docks the sidebar, the thread and the panel from 1024 px", async () => {
+    setViewportWidth(1024);
     const user = userEvent.setup();
     render(<App />);
     await user.click(await showPanel());
@@ -76,8 +76,8 @@ describe("layouts by window width", () => {
     expect(thread()).not.toHaveAttribute("hidden");
   });
 
-  it("layout-medium, layout-medium-panel: keeps the sidebar docked from 900 to 1159 px and floats the panel over the thread", async () => {
-    setViewportWidth(1159);
+  it("layout-medium, layout-medium-panel: keeps the sidebar docked from 900 to 1023 px and floats the panel over the thread", async () => {
+    setViewportWidth(1023);
     const user = userEvent.setup();
     render(<App />);
     const button = await showPanel();
@@ -353,7 +353,7 @@ describe("the phone's panel button", () => {
 
     const ctxTab = /\.ctx-tab\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
     expect(ctxTab).toMatch(/gap:\s*3px;/);
-    expect(ctxTab).toMatch(/flex:\s*0 1 148px;/);
+    expect(ctxTab).toMatch(/flex:\s*0 0 auto;/);
     expect(ctxTab).toMatch(/min-width:\s*90px;/);
     expect(ctxTab).toMatch(/max-width:\s*176px;/);
     expect(ctxTab).toMatch(/padding:\s*0 4px 0 7px;/);
@@ -367,12 +367,13 @@ describe("the phone's panel button", () => {
     expect(ctxClose).toMatch(/width:\s*24px;/);
     expect(ctxClose).toMatch(/height:\s*24px;/);
 
-    expect(stripCss).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{\s*margin-top: var\(--titlebar-h\);/);
+    expect(stripCss).not.toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\]\)\s*\{\s*margin-top: var\(--titlebar-h\);/);
+    expect(stripCss).toMatch(/\.context\[data-mode="docked"\]:not\(\[data-maximized\],\s*:has\(> \.drawer-head\)\)\s*> \.ctx-strip/);
     const stripClearance = /> \.ctx-strip\s*\{([^}]*)\}/.exec(stripCss)?.[1] ?? "";
     expect(stripClearance).toMatch(/padding-right:\s*max\(6px,\s*calc\(var\(--bar-end-w,\s*0px\) \+ 14px \+ 6px\)\);/);
   });
 
-  it("wraps composer bar/context and ellipsizes repos chip & forked mobile thread topbar cleanly", () => {
+  it("wraps composer bar/context and keeps the mobile thread topbar single-row without wrapping branch or chips", () => {
     const composerCss = readFileSync(join(process.cwd(), "src/styles/composer.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const reposCss = readFileSync(join(process.cwd(), "src/features/repos/repos.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const threadCss = [
@@ -391,10 +392,8 @@ describe("the phone's panel button", () => {
     expect(reposChip).toMatch(/overflow:\s*hidden;/);
 
     const threadMobile = [...threadCss.matchAll(/@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "").join("\n");
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\)\s*\{[^}]*height:\s*auto;[^}]*flex-wrap:\s*wrap;/s);
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs\s*\{[^}]*order:\s*2;[^}]*flex-wrap:\s*nowrap;/s);
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.topbar-branch-group\s*\{[^}]*order:\s*4;[^}]*flex:\s*1\s+0\s+100%;/s);
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line\) \.crumbs \.page-sub\s*\{[^}]*flex:\s*1\s+0\s+100%;[^}]*flex-wrap:\s*wrap;/s);
+    expect(threadMobile).not.toMatch(/flex-wrap:\s*wrap/);
+    expect(threadMobile).not.toMatch(/\.topbar-branch-group\s*\{[^}]*flex:\s*1\s+0\s+100%/s);
     expect(threadMobile).toMatch(/\.thread-main > \.topbar \.fam-line\s*\{[^}]*max-width:\s*100%;/s);
     const chipNorm = /\.thread-main > \.topbar \.crumbs :is\(\.fam-chip,\s*\.pr-chip,\s*\.repos-chip,\s*\.iss-chip-btn\)\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
     expect(chipNorm).toMatch(/min-height:\s*24px;/);
@@ -403,6 +402,28 @@ describe("the phone's panel button", () => {
     expect(chipNorm).toMatch(/padding:\s*0 7px;/);
     expect(chipNorm).toMatch(/border-radius:\s*var\(--radius-sm\);/);
     expect(chipNorm).toMatch(/font-size:\s*var\(--text-caption\);/);
+  });
+
+  it("suppresses duplicate NarrowBack in phone ThreadTopBar and surfaces Branch, Git and Pull requests inside Thread menu", async () => {
+    setViewportWidth(390);
+    useUi.setState({ layoutKey: "t-done", panelOpen: false });
+    const user = userEvent.setup();
+    render(<App />);
+    const toggle = await showPanel();
+    const topbar = toggle.closest(".topbar") as HTMLElement;
+    expect(within(topbar).queryByRole("link", { name: "Back to threads" })).toBeNull();
+    expect(topbar.querySelector(".topbar-branch-group")).toBeNull();
+    expect(within(topbar).queryByRole("button", { name: "Pull requests" })).toBeNull();
+
+    await user.click(within(topbar).getByRole("button", { name: "Thread menu" }));
+    const menu = await screen.findByRole("menu", { name: "Thread menu" });
+    const branchItem = within(menu).getByRole("menuitem", { name: "Branch" });
+    expect(branchItem).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "Git…" })).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "Pull requests" })).toBeVisible();
+
+    await user.click(branchItem);
+    expect(await screen.findByRole("dialog", { name: "Switch branch" })).toBeVisible();
   });
 
   it("gives CommandPalette a backdrop scrim, visible search focus ring, and ellipsized input", () => {

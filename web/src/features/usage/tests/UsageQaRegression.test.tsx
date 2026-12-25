@@ -154,7 +154,7 @@ it("renders every Usage reading when the requests route answers with the report 
   expect(await screen.findByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuetext", "85% used");
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
-  expect(card("Account billing")).toHaveTextContent("Not connected");
+  expect(screen.getByRole("row", { name: /Account statement/ })).toHaveTextContent("Not connected");
 
   // Sessions tab is directly reachable and renders its own page shape.
   await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
@@ -278,7 +278,7 @@ it("renders every Usage reading against the development mock API without crashin
   expect(screen.queryByText("Request-level usage could not be read")).toBeNull();
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
   expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
-  expect(card("Account billing")).toHaveTextContent("Not connected");
+  expect(screen.getByRole("row", { name: /Account statement/ })).toHaveTextContent("Not connected");
 
   // Sessions tab comes from the mock's /api/usage/sessions page (zero and Unknown stay apart).
   await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));

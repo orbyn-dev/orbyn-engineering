@@ -186,8 +186,15 @@ export function UseDialog({ item, kind, mode, where, sets = [], onRun, onInsert,
         ))}
         <div className="field">
           <span className="lib-label">{kind === "workflow" ? "Command that will run" : "Text that will be inserted"}</span>
-          {shown ? <pre className="lib-pre" data-testid="rendered">{shown.text}{shown.cut ? "…" : ""}</pre> : <p className="field-hint">{problems.size > 0 ? "The text can’t be built until every parameter is valid." : renderFailure ?? "Building the text…"}</p>}
-          {renderFailure && shown === null && problems.size === 0 ? <p className="field-error" role="alert">{renderFailure}</p> : null}
+          {shown ? (
+            <pre className="lib-pre" data-testid="rendered">{shown.text}{shown.cut ? "…" : ""}</pre>
+          ) : problems.size > 0 ? (
+            <p className="field-hint">The text can’t be built until every parameter is valid.</p>
+          ) : renderFailure ? (
+            <p className="field-error" role="alert">{renderFailure}</p>
+          ) : (
+            <p className="field-hint">Building the text…</p>
+          )}
         </div>
         {kind === "workflow" && mode === "run" && sets.length > 0 ? (
           <fieldset className="lib-sets">

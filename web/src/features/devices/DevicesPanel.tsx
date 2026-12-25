@@ -1,4 +1,10 @@
 import { MoreHorizontal, RefreshCw, Smartphone } from "lucide-react";
+import "../../styles/thread-ask.css";
+import "../../styles/thread-panels.css";
+import "../../styles/panels/panel-surface.css";
+import "../../styles/toolcalls.css";
+import "../../styles/detailsCard.css";
+import "../../styles/panelTabs.css";
 import { useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { useUi } from "../../product/state/ui";

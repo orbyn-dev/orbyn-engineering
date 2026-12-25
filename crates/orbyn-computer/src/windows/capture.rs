@@ -90,7 +90,7 @@ pub(crate) fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, Com
             "SelectObject failed".to_string(),
         ));
     }
-    let _selected_guard = SelectedObject {
+    let selected_guard = SelectedObject {
         dc: mem_dc,
         previous,
     };
@@ -102,6 +102,10 @@ pub(crate) fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, Com
             "PrintWindow(PW_RENDERFULLCONTENT) failed".to_string(),
         ));
     }
+
+    // Deselect `bitmap` from `mem_dc` before calling `GetDIBits`: the Win32 `GetDIBits`
+    // contract requires that `hbmp` must not be selected into a DC during the call.
+    drop(selected_guard);
 
     let u_width = width as u32;
     let u_height = height as u32;
@@ -119,8 +123,9 @@ pub(crate) fn capture_window_png(window_id: u64) -> Result<WindowScreenshot, Com
     bmi.bmiHeader.biCompression = BI_RGB;
 
     let mut pixels = vec![0_u8; byte_len];
-    // SAFETY: `mem_dc` and `bitmap` are live, and `pixels` holds `width * height * 4` writable
-    // bytes matching the top-down 32-bpp `bmi` descriptor.
+    // SAFETY: `mem_dc` and `bitmap` are live, `bitmap` has been deselected from `mem_dc` by
+    // dropping `selected_guard`, and `pixels` holds `width * height * 4` writable bytes
+    // matching the top-down 32-bpp `bmi` descriptor.
     let scanlines = unsafe {
         GetDIBits(
             mem_dc,

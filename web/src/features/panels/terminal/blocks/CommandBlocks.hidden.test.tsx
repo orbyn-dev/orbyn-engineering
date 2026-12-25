@@ -200,4 +200,16 @@ describe("the terminal chip's hidden mark", () => {
     await waitFor(() => expect(useComposerChips.getState().chips.th).toHaveLength(1));
     expect((useComposerChips.getState().chips.th?.[0] as TerminalChip).hidden).toBeUndefined();
   });
+
+  it("shows an alert and preserves existing blocks when loading earlier commands fails", async () => {
+    const api = install([block()], {});
+    api.list.mockImplementation((_t, p: { before?: string }) =>
+      p?.before ? Promise.reject(new Error("boom")) : Promise.resolve(list([block()], { next_before: "c1" })),
+    );
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByRole("button", { name: "Show earlier commands" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load earlier commands.");
+    expect(screen.getByRole("group", { name: "Command npm run deploy" })).toBeInTheDocument();
+  });
 });

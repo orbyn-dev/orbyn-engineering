@@ -156,7 +156,6 @@ async function seedCrewInbox() {
     const list = await api<{ items: { kind: string; thread_id?: string | null; name?: string }[] }>("GET", "/api/crew/needs-you");
     items = list.items;
     if (items.some((item) => item.kind === "could_not_start")) break;
-    await api("GET", "/api/crew/needs-you");
   }
   return { count: items.length, kinds: [...new Set(items.map((item) => item.kind))], thread_rows: items.filter((item) => item.thread_id).length };
 }
@@ -434,10 +433,8 @@ test("Crew Inbox opening (Needs-you row) and session plan loading", async () => 
       planResources.push({ count: entries.length, durations: entries.map((entry) => entry.duration_ms) });
       await backHome(page);
     }
-    report.session_plan = { label: "thread open with attached plan (transcript + plan dock), not an isolated plan fetch", open_with_plan: { page_ms: mean(planJourneys, "page_ms"), wall_ms: mean(planJourneys, "wall_ms"), raw: raw(planJourneys) }, resources: { requests_per_open: planResources.map((r) => r.count), note: "observed 2 requests per thread open in the current UI (same in legacy and default; pre-existing, not gated)", duration_ms: planResources.flatMap((r) => r.durations) } };
-    // The current UI fetches /session-plan twice per thread open (2 in every sample, both arms); record
-    // the count and require at least one rather than treating the pre-existing double fetch as a regression.
-    expect(planResources.every((r) => r.count >= 1), "at least one GET /session-plan per thread open").toBe(true);
+    report.session_plan = { label: "thread open with attached plan (transcript + plan dock), not an isolated plan fetch", open_with_plan: { page_ms: mean(planJourneys, "page_ms"), wall_ms: mean(planJourneys, "wall_ms"), raw: raw(planJourneys) }, resources: { requests_per_open: planResources.map((r) => r.count), duration_ms: planResources.flatMap((r) => r.durations) } };
+    expect(planResources.every((r) => r.count <= 1), "at most one GET /session-plan per thread open").toBe(true);
   } finally {
     await browser.close();
   }

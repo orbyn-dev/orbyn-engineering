@@ -1,11 +1,17 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { highlight, type Token } from "../../content";
 import { CommentPeek, type PeekComment } from "./CommentPeek";
-import { indentOf, lineCount, piecesOf, positionOf } from "./editorModel";
+import { indentOf, piecesOf, positionOf } from "./editorModel";
 import { rememberTabScroll, tabScrollOf } from "../../../product/state/fileTabMoves";
 
 /** Past this many lines the colour is off, so typing stays quick. */
 const COLOUR_LINES = 20_000;
+/** Files above this line count window their gutter and highlight DOM rows to the scroll viewport. */
+const VIRTUALIZE_LINES = 200;
+/** Extra lines mounted above and below the viewport so scrolling stays seamless. */
+const LINE_OVERSCAN = 30;
+/** Fallback viewport height (px) when layout has not measured `clientHeight` (e.g. jsdom). */
+const FALLBACK_VIEWPORT_HEIGHT = 600;
 const DEFAULT_LINE = 19;
 const DEFAULT_TOP = 4;
 const DEFAULT_CHAR = 7.8;
@@ -56,7 +62,7 @@ function indentUnit(text: string): string {
   return "  ";
 }
 
-function applyTabIndent(
+export function applyTabIndent(
   value: string,
   start: number,
   end: number,
@@ -71,7 +77,7 @@ function applyTabIndent(
         end: start + unit.length,
       };
     }
-    const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const lineStart = start === 0 ? 0 : value.lastIndexOf("\n", start - 1) + 1;
     const blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
     const segment = value.slice(lineStart, blockEnd);
     const lines = segment.split("\n");
@@ -83,7 +89,7 @@ function applyTabIndent(
     };
   }
   // Outdent selected line(s) only if leading indentation actually exists; otherwise allow Shift+Tab focus traversal.
-  const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+  const lineStart = start === 0 ? 0 : value.lastIndexOf("\n", start - 1) + 1;
   const blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
   const lineEndIndex = value.indexOf("\n", blockEnd);
   const sliceEnd = lineEndIndex < 0 ? value.length : lineEndIndex;
@@ -160,6 +166,7 @@ export const CodeEditor = forwardRef<
     paddingTop: DEFAULT_TOP,
     charWidth: DEFAULT_CHAR,
   });
+  const [viewportHeight, setViewportHeight] = useState(0);
   const metricsRef = useRef(metrics);
   metricsRef.current = metrics;
   useLayoutEffect(() => {
@@ -174,6 +181,8 @@ export const CodeEditor = forwardRef<
           ? current
           : next,
       );
+      const nextHeight = element.clientHeight;
+      setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight));
     };
     sync();
     const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
@@ -328,8 +337,26 @@ export const CodeEditor = forwardRef<
     });
     return out;
   }, [matches, offsets]);
-  const row = positionOf(text, cursor).line;
-  const total = lineCount(text);
+  const row = useMemo(() => positionOf(text, cursor).line, [text, cursor]);
+  const total = lines.length;
+  const { startLine, endLine } = useMemo(() => {
+    if (total <= VIRTUALIZE_LINES) return { startLine: 0, endLine: total };
+    const effectiveHeight = viewportHeight > 0 ? viewportHeight : FALLBACK_VIEWPORT_HEIGHT;
+    const visibleTop = Math.max(0, scroll.top - topOffset);
+    const visibleStart = Math.floor(visibleTop / lineHeight);
+    const visibleEnd = Math.ceil((visibleTop + effectiveHeight) / lineHeight);
+    const clampedStart = Math.max(0, Math.min(total - 1, visibleStart));
+    return {
+      startLine: Math.max(0, clampedStart - LINE_OVERSCAN),
+      endLine: Math.min(total, visibleEnd + LINE_OVERSCAN),
+    };
+  }, [total, viewportHeight, scroll.top, topOffset, lineHeight]);
+  const windowOffsetY = startLine * lineHeight - scroll.top;
+  const gutterText = useMemo(() => {
+    const numbers: number[] = [];
+    for (let at = startLine; at < endLine; at += 1) numbers.push(at + 1);
+    return numbers.join("\n");
+  }, [startLine, endLine]);
 
   return (
     <div
@@ -352,7 +379,7 @@ export const CodeEditor = forwardRef<
         onMouseLeave={() => setHover(null)}
       >
         <pre className="ed-gut" aria-hidden>
-          <span style={{ transform: `translateY(${-scroll.top}px)` }}>{lines.map((_, at) => at + 1).join("\n")}</span>
+          <span style={{ transform: `translateY(${windowOffsetY}px)` }}>{gutterText}</span>
         </pre>
         {commentedLines.map((line) => (
           <button
@@ -392,8 +419,9 @@ export const CodeEditor = forwardRef<
         ) : null}
         <div className="ed-cur" aria-hidden style={{ transform: `translateY(${topOffset + (row - 1) * lineHeight - scroll.top}px)` }} />
         <pre className="ed-hl" aria-hidden>
-          <span style={{ transform: `translate(${-scroll.left}px, ${-scroll.top}px)` }}>
-            {lines.map((line, at) => {
+          <span style={{ transform: `translate(${-scroll.left}px, ${windowOffsetY}px)` }}>
+            {lines.slice(startLine, endLine).map((line, index) => {
+              const at = startLine + index;
               const from = offsets[at] ?? 0;
               const own = byLine.get(at) ?? [];
               const colours = coloured ? tokens?.[at] : undefined;
@@ -401,9 +429,9 @@ export const CodeEditor = forwardRef<
               const pieces = piecesOf(fresh ?? [{ content: line }], from, own);
               return (
                 <span key={at}>
-                  {pieces.map((piece, index) => (
+                  {pieces.map((piece, pieceIndex) => (
                     <span
-                      key={index}
+                      key={pieceIndex}
                       style={piece.color ? { color: piece.color } : undefined}
                       data-mark={piece.match === undefined ? undefined : piece.match === current ? "current" : "match"}
                     >

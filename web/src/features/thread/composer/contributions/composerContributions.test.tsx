@@ -98,7 +98,7 @@ describe("composer bar action contributions", () => {
     expect(document.activeElement).toBe(textarea);
 
     await user.click(screen.getByRole("button", { name: "Composer actions" }));
-    expect(screen.getByRole("img", { name: "Chief of Staff" })).toBeVisible();
+    expect(screen.queryByRole("img", { name: "Chief of Staff" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Talk to Chief of Staff" })).toBeNull();
 
     voiceShouldThrow = false;
@@ -124,10 +124,11 @@ describe("composer bar action contributions", () => {
     const view = render(<ComposerActionContributions props={baseProps} resetKey="t1" entries={entries} />);
     expect(screen.queryByRole("button", { name: "Snap Shot" })).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Talk to Chief of Staff" })).toBeVisible();
-    expect(screen.getByRole("img", { name: "Chief of Staff" })).toBeVisible();
+    expect(screen.queryByRole("img", { name: "Chief of Staff" })).toBeNull();
 
     snapshotShouldThrow = false;
-    view.rerender(<ComposerActionContributions props={baseProps} resetKey="t2" entries={entries} />);
+    view.rerender(<ComposerActionContributions props={{ ...baseProps, crewModeToggle: <button type="button">Team</button> }} resetKey="t2" entries={entries} />);
     expect(screen.getByRole("button", { name: "Snap Shot" })).toBeVisible();
+    expect(screen.getByRole("img", { name: "Chief of Staff" })).toBeVisible();
   });
 });

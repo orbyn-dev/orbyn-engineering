@@ -51,6 +51,19 @@ describe("Explain Compaction provider states", () => {
     // The summarize call's buckets are never shown as covered/before/after tokens.
     expect(within(card).queryByText("2,440 tokens")).toBeNull();
     expect(within(card).queryByText(/18,100|10,420/)).toBeNull();
+    cleanup();
+
+    // Missing summarize-call buckets are omitted rather than zeroed.
+    const partialPanel = await openCompaction([
+      custom(1, "context.compacting", { trigger: "manual" }, at(10, 7, 50)),
+      custom(2, "context.compacted", {
+        trigger: "manual", summary: "OpenCode compaction summary", summarizationModel: "opencode/big-pickle",
+        summarizationTokens: { input: 900, output: 120 }, summarizationCostUsd: 0.0042,
+      }, at(10, 8, 5)),
+    ]);
+    const partialUsage = partialPanel.querySelector("[data-summarize-usage]") as HTMLElement;
+    expect(partialUsage).toHaveTextContent("Summarize call: 1,020 tokens · $0.0042");
+    expect(partialUsage).toHaveAttribute("title", "Summarize model: opencode/big-pickle");
   });
 
   it("OpenCode: failed compaction shows the honest failed card and the provider's bounded message, never counts", async () => {

@@ -46,6 +46,10 @@ impl Core {
         self.store.epoch()
     }
 
+    pub fn store_write_revision(&self) -> u64 {
+        self.store.write_revision()
+    }
+
     pub fn save_custom_engine(&self, engine: &CustomEngine, actor: &str) -> Result<()> {
         self.store.save_custom_engine(engine, actor)
     }

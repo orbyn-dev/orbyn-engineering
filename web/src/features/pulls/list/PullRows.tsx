@@ -1,4 +1,10 @@
 import { useRef, type KeyboardEvent } from "react";
+import "../../../styles/thread-ask.css";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
+import "../../../styles/toolcalls.css";
+import "../../../styles/panelStrip.css";
+import "../../../styles/pages.css";
 import { CircleCheck, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, MessageSquare, SquareCheck } from "lucide-react";
 import { compactAge } from "../../../lib/format";
 import { Button, IconButton } from "../../../ui/controls";

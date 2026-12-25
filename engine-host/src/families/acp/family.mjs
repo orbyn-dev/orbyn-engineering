@@ -131,7 +131,7 @@ export function acpFamily({
         const usage = acpUsage(result?.usage);
         const stopReason = result?.stopReason;
         const delegated = { end_turn: { ok: true, reason: "completed" }, cancelled: { ok: true, reason: "cancelled" } }[stopReason];
-        const failed = stopReason === "max_tokens" || stopReason === "max_turn_requests" ? "maxTurns" : stopReason === "refusal" ? "refused" : undefined;
+        const failed = stopReason === "max_tokens" || stopReason === "max_turn_requests" ? "maxTurns" : undefined;
         if (delegated) {
           if (run.compact && delegated.reason === "completed" && !run.sawCompactionCompleted && !run.sawCompactionFailed) {
             emit(run, {
@@ -396,6 +396,7 @@ export function acpFamily({
             await Promise.resolve(session.child?.close()).catch(() => {});
           }
           sessions.clear();
+          handlers.clearCaches?.();
         },
       };
     },

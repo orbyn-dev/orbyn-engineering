@@ -107,24 +107,24 @@ describe("Settings › Crew continuous-only safety limits", () => {
     unmount();
 
     const projectView = await openProject(user);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
     expect(projectView.container.textContent).not.toMatch(/\bFinite\b/i);
     expect(document.getElementById("crew-execution-policy")).toBeNull();
     expect(document.getElementById("crew-turn-limit-per-task")).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Execution policy" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Reset to global defaults" })).toBeNull();
-    expect(screen.getByText("Using global defaults for Atlas")).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Advanced" }));
     expect(screen.getByRole("group", { name: "Chief wake ceiling" })).toHaveTextContent("20");
     expect(auditA11y(projectView.container)).toEqual([]);
   });
 
-  it("exposes Chief wake ceiling under Advanced for project scope and saves updates continuously", async () => {
+  it("exposes Chief wake ceiling for project scope and saves updates continuously on Save team setup", async () => {
     const user = userEvent.setup();
     seedProject();
     const { container } = await openProject(user);
-    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
     const put = policyPUT();
     await user.click(screen.getByRole("button", { name: "Increase Chief wake ceiling" }));
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     const body = put.mock.calls[0]![1];
     expect(body.execution_policy).toEqual({ version: 1, mode: "continuous" });
@@ -137,11 +137,12 @@ describe("Settings › Crew continuous-only safety limits", () => {
     const user = userEvent.setup();
     seedLegacyProject(35);
     const { container } = await openProject(user);
-    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
     expect(screen.getByRole("group", { name: "Chief wake ceiling" })).toHaveTextContent("35");
     expect(container.textContent).not.toMatch(/\bFinite\b/i);
     const put = policyPUT();
     await user.click(screen.getByRole("button", { name: "Increase Chief wake ceiling" }));
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect(put.mock.calls[0]![1].chief_wake_ceiling).toBe(36);
   });
@@ -150,6 +151,7 @@ describe("Settings › Crew continuous-only safety limits", () => {
     const user = userEvent.setup();
     seedProject({ chiefWakeCeiling: 31, maxParallelBots: 2 });
     await openProject(user);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
     const serverDefault = toWireProjectProfile(buildDefaultProjectProfile("p-app", GLOBAL, "unconfigured"), GLOBAL);
     const del = vi.spyOn(channel, "deleteProjectCrewProfile").mockResolvedValue(serverDefault);
     await user.click(screen.getByRole("button", { name: "Reset to global defaults" }));
@@ -166,13 +168,14 @@ describe("Settings › Crew continuous-only safety limits", () => {
       wire.chief_wake_ceiling = 20;
     });
     await openProject(user);
-    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
     const put = vi.spyOn(channel, "putProjectCrewProfile").mockImplementation(async (_projectId, body) => ({
       ...body,
       project_id: "p-app",
       execution_policy: UNKNOWN_POLICY,
     }) as WireProjectCrewProfile);
     await user.click(screen.getByRole("button", { name: "Increase Chief wake ceiling" }));
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
     expect("execution_policy" in put.mock.calls[0]![1]).toBe(false);
     expect(put.mock.calls[0]![1].chief_wake_ceiling).toBe(21);

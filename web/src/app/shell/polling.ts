@@ -19,7 +19,7 @@ export const shouldPoll = (hidden: boolean, running: boolean): boolean => !hidde
  * polls and are not this one's: a scheduled task's run (`useTaskRunNotifications`) and a Crew item
  * that needs the person (`useCrewNotifications`).
  */
-export function startShellPolling(): () => void {
+export function startShellPolling({ handleVisibility = true }: { handleVisibility?: boolean } = {}): () => void {
   let ticks = 0;
   const timer = setInterval(() => {
     ticks += 1;
@@ -29,9 +29,9 @@ export function startShellPolling(): () => void {
   const onVisibility = () => {
     if (!document.hidden) void loadAll(quickFocus(Date.now(), lastFull));
   };
-  document.addEventListener("visibilitychange", onVisibility);
+  if (handleVisibility) document.addEventListener("visibilitychange", onVisibility);
   return () => {
     clearInterval(timer);
-    document.removeEventListener("visibilitychange", onVisibility);
+    if (handleVisibility) document.removeEventListener("visibilitychange", onVisibility);
   };
 }

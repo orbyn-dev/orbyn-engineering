@@ -5,6 +5,7 @@ import { navigate } from "../../../product/state/route";
 import type { MenuItem } from "../../../ui/Menu";
 import { copyText } from "../../../product/ui/copyText";
 import { pickTranscript } from "../../../product/state/transcriptImport";
+import { ensureTranscriptHost, hasTranscriptHostLoader, isTranscriptHostLoaded } from "../crewShell";
 import type { ProjectFolder } from "./groups";
 
 const GROUPING_LABELS: Record<ProjectGroupingMode, string> = {
@@ -50,7 +51,15 @@ export function folderMenuItems(
     {
       label: "Import transcript…",
       icon: <FileText size={14} aria-hidden />,
-      onSelect: () => pickTranscript(project),
+      onSelect: () => {
+        if (!hasTranscriptHostLoader() || isTranscriptHostLoaded()) {
+          pickTranscript(project);
+          return;
+        }
+        void ensureTranscriptHost().then((loaded) => {
+          if (loaded) setTimeout(() => pickTranscript(project), 0);
+        });
+      },
     },
     {
       label: "Copy path",

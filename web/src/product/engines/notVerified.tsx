@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import "../../styles/model-picker.css";
 import { request } from "../../api/client";
 import type { EngineStatus } from "../../api/types";
 import type { ProviderList } from "../../generated/ProviderList";

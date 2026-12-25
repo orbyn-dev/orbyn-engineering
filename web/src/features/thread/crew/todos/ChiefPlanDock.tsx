@@ -1,10 +1,8 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import type { SessionPlan } from "../../../../generated/SessionPlan";
-import { AWAKE, topics } from "../../../../lib/dataRefresh";
-import { useAsync } from "../../../../lib/useAsync";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { onSessionPlanChanged, readSessionPlan } from "../../api";
+import { useSharedSessionPlan } from "../../session-plan/threadSessionStore";
 import { WorkflowPlanActions } from "../../../crew";
 import { ToDoDock, type TodoStep } from "./ToDoDock";
 import { latestLivePlan } from "./livePlan";
@@ -32,17 +30,7 @@ export function planTodoSteps(plan: SessionPlan | null | undefined): TodoStep[] 
  * Live and attached plans stay separate records and are never merged.
  */
 export function ChiefPlanDock({ threadId }: { threadId: string }) {
-  const read = useAsync(
-    "crew-plan:" + threadId,
-    (signal, context) => readSessionPlan(threadId, signal, { share: !context.background && !context.force }),
-    { refreshOn: topics(AWAKE, "session-plan:" + threadId) },
-  );
-  const reload = read.reloadNow;
-  useEffect(() => {
-    return onSessionPlanChanged((id) => {
-      if (id === threadId) void reload();
-    });
-  }, [threadId, reload]);
+  const read = useSharedSessionPlan(threadId);
   const logItems = useThreadLogs((state) => state.logs[threadId]?.items);
   const liveSteps = useMemo(
     () => latestLivePlan(logItems).map((step) => ({ text: step.text, status: step.status ?? null })),
@@ -59,8 +47,7 @@ export function ChiefPlanDock({ threadId }: { threadId: string }) {
     ) : null;
   return (
     <div className="crew-chief-plan">
-      {actions ? <div className="crew-chief-plan-actions">{actions}</div> : null}
-      <ToDoDock steps={steps} title="To-dos" />
+      <ToDoDock steps={steps} title="To-dos" footer={actions} />
     </div>
   );
 }

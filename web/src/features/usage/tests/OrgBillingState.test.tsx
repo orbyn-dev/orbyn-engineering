@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { api, type OrgBillingConnection, type OrgBillingOverview, type OrgBillingProviderSupport, type OrgBillingReconciliationReport, type OrgCurrencyAmount } from "../api";
 import { apiError, createFakeUsageServer, deferredResponse, type FakeUsageServer } from "../support/fakeUsageServer";
 import {
-  connectErrorMessage, formatUtcDate, formatUtcDayWindow, formatUtcTime, orgAttentionMessage, orgMoney, orgProviderLabel, orgStatementCard,
+  connectErrorMessage, formatUtcDate, formatUtcDayWindow, formatUtcTime, orgAttentionMessage, orgMoney, orgProviderLabel,
 } from "../orgBilling/orgBillingFormat";
 import { useOrgBilling } from "../orgBilling/useOrgBilling";
 
@@ -28,7 +28,6 @@ describe("org billing formatting", () => {
     expect(orgProviderLabel("custom")).toBe("Custom");
     expect(orgMoney([])).toBe("—");
     expect(orgMoney([usd(5), usd(2.5, "eur")])).toBe("$5.00 USD · €2.50 EUR");
-    expect(orgStatementCard([usd(5)])).toEqual({ value: "$5.00", note: "USD · org-wide; never added to local estimates" });
     expect(formatUtcDate("2026-12-18T09:12:00Z")).toBe("18 Dec 2026");
     expect(formatUtcTime("2026-12-18T09:12:00Z")).toBe("09:12 UTC");
     expect(formatUtcDayWindow("2026-12-12T00:00:00Z", "2026-12-19T00:00:00Z")).toBe("12–18 Dec 2026");

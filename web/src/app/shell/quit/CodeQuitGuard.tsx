@@ -344,10 +344,17 @@ export function CodeQuitGuard() {
           if (request.changes.length > 0) undoCode = await prepareCodeExit(request.changes, discard);
           if (request.external.length > 0) undoExternal = await prepareExternalExit(request.external, discard);
         }
+        if (openRequestId.current !== request.id) {
+          undoExternal?.();
+          undoCode?.();
+          return;
+        }
         await reply(action === "cancel" ? "cancel" : "confirm", request.id);
-        openRequestId.current = null;
-        setRequest(undefined);
-        handling.current = false;
+        if (openRequestId.current === request.id) {
+          openRequestId.current = null;
+          setRequest(undefined);
+          handling.current = false;
+        }
       } catch (reason) {
         undoExternal?.();
         undoCode?.();

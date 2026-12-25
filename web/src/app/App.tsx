@@ -1,21 +1,43 @@
-import { CodeQuitGuard } from "./shell/quit/CodeQuitGuard";
-import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { ApiFailure, api, setUnauthorizedHandler } from "../api/client";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
+import { bridge } from "../api/bridge";
+import { ApiFailure, NETWORK_ERROR, api, setUnauthorizedHandler } from "../api/client";
 import { followEnvironmentTheme } from "../api/environmentEvents";
+import { desktopServiceOrigin } from "../api/origin";
 import { followShell, readShellStatus } from "../api/shell";
+import { readToken } from "../api/token";
 import { adoptEnvironmentTheme } from "./environmentTheme";
+import { AWAKE, registerRefresh } from "../lib/dataRefresh";
 import { toFailure } from "../lib/useAsync";
 import { useUi, applyTheme } from "../product/state/ui";
+import { Logo } from "../product/ui/Logo";
+import { clearBootPrefetch, useWorkspace } from "../product/state/workspace";
 import { ErrorState, Splash } from "../product/ui/states";
+import { BootWindowChrome } from "./TitleBar";
 import { onShellEvent, ScreenBoundary, Shell } from "./shell";
 import { useConnection, watchConnection } from "../product/state/connection";
 import { migrateLegacyModelPrefsOnce } from "../product/state/modelStore";
-import { useIdeMode } from "../features/ide";
+// eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling ide/workspace/repos barrels into initial boot
+import { useIdeMode } from "../features/ide/ideModeStore";
 import { upgradeToast } from "../product/state/healthToasts";
-import { SnapshotRuntime } from "../features/snapshot";
-import { LauncherRuntime, LauncherWindowHost, launcherWindowRoute } from "../features/launcher";
-import { DesktopOverlayView } from "../features/computer";
-import { LivePillView, isLivePillRoute } from "../features/live-pill";
+
+function DeferredHost({ load }: { load: () => Promise<ComponentType<Record<string, never>>> }) {
+  const [Host, setHost] = useState<ComponentType<Record<string, never>> | null>(null);
+  useEffect(() => {
+    let live = true;
+    void load()
+      .then((Comp) => { if (live) setHost(() => Comp); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [load]);
+  return Host ? <Host /> : null;
+}
+
+const loadCodeQuitGuard = () => import("./shell/quit/CodeQuitGuard").then((m) => m.CodeQuitGuard);
+const loadSnapshotRuntime = () => import("../features/snapshot").then((m) => m.SnapshotRuntime);
+const loadLauncherRuntime = () => import("../features/launcher").then((m) => m.LauncherRuntime);
+const LauncherWindowHost = lazy(() => import("../features/launcher").then((module) => ({ default: module.LauncherWindowHost })));
+const DesktopOverlayView = lazy(() => import("../features/computer").then((module) => ({ default: module.DesktopOverlayView })));
+const LivePillView = lazy(() => import("../features/live-pill").then((module) => ({ default: module.LivePillView })));
 
 /** The sign-in screen is a boot screen as well as a page: it is fetched when a service asks for a key. */
 const SignIn = lazy(() => import("../features/onboarding").then((module) => ({ default: module.SignIn })));
@@ -32,6 +54,16 @@ function matchPreviewWindowRoute(hash: string): { threadId: string; tabId: strin
 
 function isComputerOverlayRoute(hash: string): boolean {
   return hash.startsWith("#/computer-overlay");
+}
+
+function launcherWindowRoute(hash: string): "menubar" | "quick-launcher" | null {
+  if (hash === "#/menubar") return "menubar";
+  if (hash === "#/quick-launcher") return "quick-launcher";
+  return null;
+}
+
+function isLivePillRoute(hash: string): boolean {
+  return hash === "#/live-pill" || hash.startsWith("#/live-pill?") || hash.startsWith("#/live-pill/");
 }
 
 /**
@@ -113,7 +145,15 @@ function LivePillHost() {
     query.addEventListener("change", follow);
     return () => query.removeEventListener("change", follow);
   }, [theme]);
-  return <LivePillView />;
+  return (
+    <Suspense fallback={null}>
+      <LivePillView />
+    </Suspense>
+  );
+}
+
+function isAuxiliaryRoute(hash: string): boolean {
+  return Boolean(matchPreviewWindowRoute(hash) || launcherWindowRoute(hash) || isComputerOverlayRoute(hash));
 }
 
 /** A platform design screen (dev builds only) skips the boot and makes no request. */
@@ -126,21 +166,41 @@ export function App() {
     query?.addEventListener?.("change", sync);
     return () => query?.removeEventListener?.("change", sync);
   }, []);
+  const auxiliary = isAuxiliaryRoute(hash);
   if (__ORBYN_PREVIEWS__ && hash.startsWith("#/preview/")) {
-    return <DevPreviewHost hash={hash} fallback={<BootedApp />} />;
+    return <DevPreviewHost hash={hash} fallback={<BootedApp auxiliary={auxiliary} />} />;
   }
   if (isLivePillRoute(hash)) {
     return <LivePillHost />;
   }
   return <>
-    {!matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) && !isComputerOverlayRoute(hash) ? <CodeQuitGuard /> : null}
-    <BootedApp />
+    {bridge()?.invoke && !auxiliary ? (
+      <DeferredHost load={loadCodeQuitGuard} />
+    ) : null}
+    <BootedApp auxiliary={auxiliary} />
   </>;
 }
 
-function BootedApp() {
+function isLoopbackHost(host: string): boolean {
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1" || host.endsWith(".localhost");
+}
+
+function canPreflightBoot(): boolean {
+  if (typeof window !== "undefined" && isAuxiliaryRoute(window.location.hash)) return false;
+  if (readToken() !== null || typeof bridge()?.invoke === "function") return true;
+  try {
+    if (desktopServiceOrigin(window.location) !== null) return true;
+  } catch {
+    return false;
+  }
+  return typeof window !== "undefined" && isLoopbackHost(window.location.hostname);
+}
+
+function BootedApp({ auxiliary }: { auxiliary: boolean }) {
   const [boot, setBoot] = useState<Boot>({ state: "loading" });
   const theme = useUi((state) => state.theme);
+  const preflightedRef = useRef(false);
+  const bootAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     applyTheme(theme);
@@ -152,8 +212,19 @@ function BootedApp() {
   }, [theme]);
 
   const start = useCallback(() => {
+    bootAbortRef.current?.abort();
+    clearBootPrefetch();
+    preflightedRef.current = false;
     const abort = new AbortController();
+    bootAbortRef.current = abort;
     setBoot({ state: "loading" });
+    const preflight = canPreflightBoot();
+    preflightedRef.current = preflight;
+    if (preflight) {
+      useWorkspace.getState().prefetchBoot(abort.signal);
+      void readShellStatus(abort.signal).catch(() => undefined);
+      void useIdeMode.getState().load(abort.signal);
+    }
     api.info(abort.signal).then(
       (info) => {
         adoptEnvironmentTheme(info.environment_theme);
@@ -165,29 +236,56 @@ function BootedApp() {
       (error: unknown) => {
         if (abort.signal.aborted) return;
         const failure = toFailure(error);
+        abort.abort();
+        clearBootPrefetch();
+        preflightedRef.current = false;
         setBoot(failure.status === 401 ? { state: "sign-in" } : { state: "failed", failure });
       },
     );
-    return () => abort.abort();
+    return () => {
+      bootAbortRef.current?.abort();
+      clearBootPrefetch();
+      preflightedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => setBoot({ state: "sign-in" }));
+    setUnauthorizedHandler(() => {
+      bootAbortRef.current?.abort();
+      clearBootPrefetch();
+      preflightedRef.current = false;
+      setBoot({ state: "sign-in" });
+    });
     return start();
   }, [start]);
 
   const ready = boot.state === "ready";
   useEffect(() => {
     if (!ready) return;
-    // The theme streams as it is set; a focus re-check covers a missed frame and Crew Preview switched by a restarted service. A re-check that fails turns the flag off.
-    const recheck = () => void api.info().then((info) => { adoptEnvironmentTheme(info.environment_theme); useConnection.setState({ crewPreview: info.crew_preview === true }); }, () => useConnection.setState({ crewPreview: false }));
-    const stopTheme = followEnvironmentTheme((theme) => adoptEnvironmentTheme(theme));
-    window.addEventListener("focus", recheck);
-    return () => {
-      window.removeEventListener("focus", recheck);
-      stopTheme();
-    };
+    return followEnvironmentTheme((theme) => adoptEnvironmentTheme(theme));
   }, [ready]);
+  useEffect(() => {
+    if (!ready) return;
+    // The theme streams as it is set; a focus re-check covers a missed frame and Crew Preview switched by a restarted service. A re-check that fails turns the flag off.
+    const recheck = () =>
+      void api.info().then(
+        (info) => {
+          adoptEnvironmentTheme(info.environment_theme);
+          useConnection.setState({ crewPreview: info.crew_preview === true });
+        },
+        () => useConnection.setState({ crewPreview: false }),
+      );
+    if (auxiliary) {
+      window.addEventListener("focus", recheck);
+      return () => window.removeEventListener("focus", recheck);
+    }
+    return registerRefresh(
+      (what) => what === AWAKE,
+      (heard) => {
+        if (heard.includes(AWAKE)) recheck();
+      },
+    );
+  }, [ready, auxiliary]);
   useEffect(() => {
     if (!ready) return;
     return watchConnection((signal) =>
@@ -203,8 +301,10 @@ function BootedApp() {
   }, [ready]);
   useEffect(() => {
     if (!ready) return;
-    void readShellStatus().catch(() => undefined);
-    void useIdeMode.getState().load();
+    if (!preflightedRef.current) {
+      void readShellStatus().catch(() => undefined);
+      void useIdeMode.getState().load();
+    }
     void migrateLegacyModelPrefsOnce().catch(() => undefined);
     const preview = matchPreviewWindowRoute(window.location.hash);
     const auxiliary = Boolean(preview || launcherWindowRoute(window.location.hash) || isComputerOverlayRoute(window.location.hash));
@@ -218,39 +318,68 @@ function BootedApp() {
   switch (boot.state) {
     case "loading":
       return (
-        <Splash label="Connecting to Orbyn" />
+        <>
+          <BootWindowChrome />
+          <Splash label="Connecting to Orbyn" />
+        </>
       );
     case "sign-in":
       // Sign-in is its own chunk, so the boot screen keeps the splash until its code arrives, and a chunk
       // that does not arrive is answered by the boundary rather than by a blank window.
       return (
-        <ScreenBoundary>
-          <Suspense fallback={<Splash label="Connecting to Orbyn" />}>
-            <SignIn onSignedIn={start} />
-          </Suspense>
-        </ScreenBoundary>
+        <>
+          <BootWindowChrome />
+          <ScreenBoundary>
+            <Suspense fallback={<Splash label="Connecting to Orbyn" />}>
+              <SignIn onSignedIn={start} />
+            </Suspense>
+          </ScreenBoundary>
+        </>
       );
     case "failed":
       return (
-        <main className="boot">
-          <ErrorState title="Can't reach Orbyn" failure={boot.failure} onRetry={start} />
-        </main>
+        <>
+          <BootWindowChrome />
+          <main className="standalone service-boot-failed">
+            <div className="standalone-card">
+              <span className="standalone-brand">
+                <Logo size={28} />
+                Orbyn Engineering
+              </span>
+              <ErrorState
+                heading="h1"
+                title="Can't reach Orbyn"
+                failure={boot.failure}
+                hint={
+                  boot.failure.code === "unavailable" || boot.failure.code === NETWORK_ERROR
+                    ? "Check that the Orbyn service is running and try again."
+                    : undefined
+                }
+                onRetry={start}
+              />
+            </div>
+          </main>
+        </>
       );
     case "ready": {
-      if (isComputerOverlayRoute(window.location.hash)) return <DesktopOverlayView />;
+      if (isComputerOverlayRoute(window.location.hash)) {
+        return <Suspense fallback={null}><DesktopOverlayView /></Suspense>;
+      }
       const preview = matchPreviewWindowRoute(window.location.hash);
       const launcherSurface = launcherWindowRoute(window.location.hash);
-      if (launcherSurface) return <LauncherWindowHost surface={launcherSurface} />;
+      if (launcherSurface) {
+        return <Suspense fallback={null}><LauncherWindowHost surface={launcherSurface} /></Suspense>;
+      }
       return (
         <>
-          <SnapshotRuntime />
+          <DeferredHost load={loadSnapshotRuntime} />
           {preview ? (
             <Suspense fallback={null}>
               <PreviewWindow {...preview} />
             </Suspense>
           ) : (
             <>
-              <LauncherRuntime />
+              <DeferredHost load={loadLauncherRuntime} />
               <Shell />
             </>
           )}

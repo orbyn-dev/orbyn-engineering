@@ -143,3 +143,25 @@ it("keeps the dialog open and says the service's refusal in its own words, and o
   await waitFor(() => expect(screen.queryByText("orbyn-notes")).toBeNull());
   expect(writes).toEqual(["POST /api/projects/p1/git/init", "POST /api/projects/p1/git/init"]);
 });
+
+it("drops a previous project's cached ReposView when projectId changes to a 404 non-git project", async () => {
+  const p1 = project({ id: "p1", name: "alpha", is_git: true, trusted: true });
+  const p2 = project({ id: "p2", name: "orbyn-notes", is_git: false, trusted: true });
+  useWorkspace.setState({ projects: { data: [p1, p2], error: null, loading: false } });
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const path = new URL(String(input), "http://test").pathname;
+    if (path === "/api/projects/p1/repos") {
+      return json({
+        repositories: [{ id: "r1", name: "alpha", path: "/tmp/alpha", primary: true, trusted: true, is_git: true, has_remote: false, clone: null }],
+      });
+    }
+    return json({ code: "not_found", message: "No route" }, 404);
+  }));
+  const view = render(<RepositoriesSection projectId="p1" projectName="alpha" />);
+  expect(await screen.findByText("alpha")).toBeVisible();
+
+  view.rerender(<RepositoriesSection projectId="p2" projectName="orbyn-notes" />);
+  expect(await screen.findByText("orbyn-notes")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Set up Git" })).toBeVisible();
+  expect(screen.queryByText("alpha")).toBeNull();
+});

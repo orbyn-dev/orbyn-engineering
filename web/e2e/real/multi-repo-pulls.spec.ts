@@ -26,6 +26,7 @@ import { openPanelTab, startProject, type PullFixture, type Service } from "./se
  * unit tests).
  */
 
+test.describe.configure({ mode: "serial" });
 test.setTimeout(120_000);
 
 const WINDOW = { width: 1500, height: 900 };

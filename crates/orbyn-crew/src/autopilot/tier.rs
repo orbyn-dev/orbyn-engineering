@@ -246,6 +246,189 @@ const GIT_READS: [&str; 12] = [
     "ls-tree",
 ];
 
+fn sed_read_only(args: &[String]) -> bool {
+    sed_read_only_inner(args).unwrap_or(false)
+}
+
+fn sed_read_only_inner(args: &[String]) -> Option<bool> {
+    let (mut end_opts, mut has_pos_script, mut info_flag) = (false, false, false);
+    let mut scripts: Vec<&str> = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if !end_opts && arg == "--" {
+            end_opts = true;
+        } else if !end_opts && arg.starts_with("--") {
+            match arg.as_str() {
+                "--quiet" | "--silent" | "--regexp-extended" | "--posix" | "--separate"
+                | "--unbuffered" | "--null-data" | "--zero-terminated" => {}
+                "--version" | "--help" => info_flag = true,
+                "--expression" => scripts.push(iter.next()?.as_str()),
+                s if s.starts_with("--expression=") => scripts.push(&s["--expression=".len()..]),
+                _ => return Some(false),
+            }
+        } else if !end_opts && arg.starts_with('-') && arg.len() > 1 {
+            let short = &arg[1..];
+            for (idx, ch) in short.char_indices() {
+                match ch {
+                    'n' | 'E' | 'r' | 'u' | 's' | 'z' => {}
+                    'e' => {
+                        let rest = &short[idx + ch.len_utf8()..];
+                        scripts.push(if !rest.is_empty() {
+                            rest
+                        } else {
+                            iter.next()?.as_str()
+                        });
+                        break;
+                    }
+                    _ => return Some(false),
+                }
+            }
+        } else if scripts.is_empty() && !has_pos_script {
+            scripts.push(arg.as_str());
+            has_pos_script = true;
+        }
+    }
+    Some(if scripts.is_empty() {
+        info_flag
+    } else {
+        scripts
+            .iter()
+            .all(|s| sed_script_ok(&s.chars().collect::<Vec<_>>()).unwrap_or(false))
+    })
+}
+
+fn skip_sed_delimited(chars: &[char], i: &mut usize, delim: char, brackets: bool) -> bool {
+    let mut in_bracket = false;
+    while let Some(&ch) = chars.get(*i) {
+        if ch == '\n' {
+            return false;
+        } else if ch == '\\' && !in_bracket {
+            *i += 2;
+        } else if brackets && !in_bracket && ch == '[' {
+            in_bracket = true;
+            *i += 1 + usize::from(chars.get(*i + 1) == Some(&'^'));
+            *i += usize::from(chars.get(*i) == Some(&']'));
+        } else if in_bracket {
+            if ch == '[' && matches!(chars.get(*i + 1), Some(':' | '.' | '=')) {
+                let kind = chars[*i + 1];
+                let Some(end) = (*i + 2..chars.len().saturating_sub(1))
+                    .find(|&k| chars[k] == kind && chars[k + 1] == ']')
+                else {
+                    return false;
+                };
+                *i = end + 2;
+            } else {
+                in_bracket = ch != ']';
+                *i += 1;
+            }
+        } else if ch == delim {
+            *i += 1;
+            return true;
+        } else {
+            *i += 1;
+        }
+    }
+    false
+}
+
+fn skip_sed_addr(chars: &[char], i: &mut usize) -> Option<bool> {
+    match *chars.get(*i)? {
+        '$' => *i += 1,
+        '0'..='9' => {
+            while chars.get(*i).is_some_and(char::is_ascii_digit) {
+                *i += 1;
+            }
+        }
+        '/' => {
+            *i += 1;
+            if !skip_sed_delimited(chars, i, '/', true) {
+                return None;
+            }
+            while matches!(chars.get(*i), Some('I' | 'M')) {
+                *i += 1;
+            }
+        }
+        _ => return Some(false),
+    }
+    Some(true)
+}
+
+fn sed_script_ok(chars: &[char]) -> Option<bool> {
+    let (mut i, mut saw_command) = (0, false);
+    while i < chars.len() {
+        while matches!(
+            chars.get(i),
+            Some(' ' | '\t' | '\r' | '\n' | ';' | '{' | '}')
+        ) {
+            i += 1;
+        }
+        let Some(&head) = chars.get(i) else { break };
+        if head == '#' {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if skip_sed_addr(chars, &mut i)? {
+            while matches!(chars.get(i), Some(' ' | '\t')) {
+                i += 1;
+            }
+            if chars.get(i) == Some(&',') {
+                i += 1;
+                while matches!(chars.get(i), Some(' ' | '\t')) {
+                    i += 1;
+                }
+                if !skip_sed_addr(chars, &mut i)? {
+                    return Some(false);
+                }
+            }
+        }
+        while matches!(chars.get(i), Some(' ' | '\t' | '!')) {
+            i += 1;
+        }
+        let &cmd = chars.get(i)?;
+        i += 1;
+        if cmd == '{' {
+            continue;
+        }
+        saw_command = true;
+        match cmd {
+            'p' | 'P' | 'd' | 'D' | 'n' | 'N' | 'h' | 'H' | 'g' | 'G' | 'x' | '=' | 'z' | 'F' => {}
+            'q' | 'Q' | 'l' => {
+                while matches!(chars.get(i), Some(' ' | '\t' | '0'..='9')) {
+                    i += 1;
+                }
+            }
+            's' | 'y' => {
+                let &delim = chars.get(i).filter(|d| !matches!(d, '\n' | '\r' | '\\'))?;
+                i += 1;
+                if !skip_sed_delimited(chars, &mut i, delim, cmd == 's')
+                    || !skip_sed_delimited(chars, &mut i, delim, false)
+                {
+                    return Some(false);
+                }
+                while cmd == 's'
+                    && let Some(&flag) = chars.get(i)
+                    && !matches!(flag, ';' | '\n' | '\r' | '}' | ' ' | '\t')
+                {
+                    if !matches!(flag, 'g' | 'p' | 'i' | 'I' | 'm' | 'M' | '0'..='9') {
+                        return Some(false);
+                    }
+                    i += 1;
+                }
+            }
+            _ => return Some(false),
+        }
+        while matches!(chars.get(i), Some(' ' | '\t')) {
+            i += 1;
+        }
+        if i < chars.len() && !matches!(chars[i], ';' | '\n' | '\r' | '}') {
+            return Some(false);
+        }
+    }
+    Some(saw_command)
+}
+
 fn read_only(command: &Simple, ctx: &Ctx<'_>) -> bool {
     if !command.redirects.is_empty() {
         return false;
@@ -264,7 +447,7 @@ fn read_only(command: &Simple, ctx: &Ctx<'_>) -> bool {
                 "-exec" | "-execdir" | "-ok" | "-delete" | "-fprint" | "-fprintf"
             )
         }),
-        "sed" => !command.args.iter().any(|a| a.starts_with("-i")),
+        "sed" => sed_read_only(&command.args),
         "git" => command
             .args
             .iter()
@@ -343,4 +526,65 @@ pub fn tier_of(
     grants: &Grants<'_>,
 ) -> Need {
     tier(&super::hard::context(kind, target, paths, scene), grants).need
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::autopilot::hard::Scene;
+
+    #[test]
+    fn sed_read_only_rejects_in_place_bundled_flags_and_script_writes() {
+        let scene = Scene {
+            worktree: Path::new("/work/repo"),
+            protected: &[],
+            allowed_hosts: &[],
+            data_dir: None,
+            branch: Some("feat/x"),
+            default_branch: None,
+        };
+        let grants = Grants {
+            writes: &[],
+            check_commands: &[],
+        };
+        let check = |cmd| tier_of(ActionKind::Command, cmd, &[], &scene, &grants);
+        for cmd in [
+            "sed -i 's/a/b/' file.txt",
+            "sed --in-place 's/a/b/' file.txt",
+            "sed --in-place=.bak 's/a/b/' file.txt",
+            "sed -ni '1,10p' file.txt",
+            "sed -Ei 's/a/b/' file.txt",
+            "sed 'w /tmp/out' file.txt",
+            "sed 'w out.txt' file.txt",
+            "sed 'W out.txt' file.txt",
+            "sed 's/a/b/gw out.txt' file.txt",
+            "sed 's/a/b/e' file.txt",
+            "sed 'e id' file.txt",
+            "sed -f script.sed file.txt",
+            "sed --file=script.sed file.txt",
+            "sed -ne 's/a/b/w out.txt' file.txt",
+            "sed 'r /etc/passwd' file.txt",
+            "sed -n 's/[[:space:]/]/#x/w out.txt' file.txt",
+            "sed -n 's/[[:space:]/]/#x/p;e id' file.txt",
+            "sed -n 's/[[=a=]/]/#x/w out.txt' file.txt",
+            "sed -n 's/[[.a.]/]/#x/w out.txt' file.txt",
+            "sed -n 's/[]/]/#x/w out.txt' file.txt",
+            "sed -n 's/[^]/]/#x/w out.txt' file.txt",
+            "sed -n 's|[[:space:]|]|#x|w out.txt' file.txt",
+        ] {
+            assert_eq!(check(cmd), Need::Lead, "{cmd}");
+        }
+        for cmd in [
+            "sed -n '1,10p' file.txt",
+            "sed -E 's/foo/bar/g' src/main.rs",
+            "sed -e 's/foo/write/g' -e '1,5d' src/main.rs",
+            "sed --quiet '1,20p' src/main.rs",
+            "sed -n '1,5{p;q}' src/main.rs",
+            "sed -n 's/[[:space:]]/ /gp' src/main.rs",
+        ] {
+            assert_eq!(check(cmd), Need::Nothing, "{cmd}");
+        }
+    }
 }
