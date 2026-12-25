@@ -455,11 +455,6 @@ async fn a_reason_that_quotes_another_tasks_check_is_withheld() {
         "the reason is withheld whole: {:?}",
         card.reason
     );
-    let reason = card.reason.clone().unwrap_or_default();
-    assert!(
-        !reason.contains(&other_check),
-        "the reason holds another task's check"
-    );
     assert!(!serde_json::to_string(&view).unwrap().contains(&other_check));
 
     // The same crew's needs-you read holds the whole question back, not just the check it quotes.

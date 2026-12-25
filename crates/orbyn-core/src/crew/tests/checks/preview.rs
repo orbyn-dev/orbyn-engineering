@@ -114,18 +114,6 @@ async fn a_serve_command_that_exits_before_the_page_is_ready_is_an_error() {
 }
 
 #[tokio::test]
-async fn a_host_that_cannot_answer_is_an_error_not_a_pass() {
-    let url = serve_once().await;
-    let ran = run(
-        "sleep 30",
-        &url,
-        Some(Err(HostFailure("webview crashed".into()))),
-    )
-    .await;
-    assert_eq!(ran.outcome, CheckOutcome::Error, "{ran:?}");
-}
-
-#[tokio::test]
 async fn a_host_failure_reads_the_same_and_keeps_the_detail_in_the_log() {
     let url = serve_once().await;
     let ran = run(

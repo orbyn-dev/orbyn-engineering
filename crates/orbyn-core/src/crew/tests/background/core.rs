@@ -15,7 +15,7 @@ use crate::{Core, CoreConfig};
 struct Fixture {
     core: Arc<Core>,
     project: String,
-    _dir: TempDir,
+    dir: TempDir,
 }
 
 fn fixture(preview: bool) -> Fixture {
@@ -26,7 +26,7 @@ fn fixture(preview: bool) -> Fixture {
     let project = core
         .store
         .add_project(NewProject {
-            path: "/background-project",
+            path: super::temp_project_dir(dir.path()).to_str().unwrap(),
             name: "background",
             is_git: false,
             managed: false,
@@ -36,7 +36,7 @@ fn fixture(preview: bool) -> Fixture {
     Fixture {
         core,
         project: project.id,
-        _dir: dir,
+        dir,
     }
 }
 
@@ -809,7 +809,7 @@ async fn lists_are_paged_and_a_repository_file_is_never_written() {
         0
     );
     // Rule 4: the project's folder is untouched, and nothing named crew.json exists in the data folder.
-    assert!(!std::path::Path::new("/background-project/.orbyn").exists());
+    super::assert_no_crew_files(f.dir.path());
 }
 
 fn audit_rows(core: &Core, action: &str) -> Vec<orbyn_contracts::AuditEvent> {
