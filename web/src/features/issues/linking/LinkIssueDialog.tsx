@@ -10,7 +10,7 @@ import { TRACKER_NAMES, type IssueListFailure, type IssueRef } from "../contract
 import { IssueGlyph } from "../list/IssueGlyph";
 import { FailedStrips } from "../list/IssueStates";
 import { useThreadIssues } from "../model/links";
-import { isTracker, notFoundWords, reasonOf, refKey, stateWord, trackerName } from "../model/model";
+import { isTracker, notFoundWords, reasonOf, refKey, stateWord } from "../model/model";
 import "../issues.css";
 
 const SEARCH_MS = 150;
@@ -156,7 +156,7 @@ export function LinkIssueDialog({ thread, initialQuery = "", onClose }: { thread
                 }}
               >
                 <span className="iss-dlg-line"><IssueGlyph state={option.state} /><span className="iss-key">{option.display_key}</span><b title={option.title}>{option.title}</b></span>
-                <span className="iss-quiet iss-dlg-sub">{trackerName(option.tracker)} · {option.scope}{option.state.category === "closed" ? ` · ${stateWord(option.state)}` : ""}</span>
+                <span className="iss-quiet iss-dlg-sub">{TRACKER_NAMES[option.tracker]} · {option.scope}{option.state.category === "closed" ? ` · ${stateWord(option.state)}` : ""}</span>
               </li>
             );
           })}

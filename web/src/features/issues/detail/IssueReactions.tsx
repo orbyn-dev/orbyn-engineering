@@ -5,7 +5,7 @@ import { canSendPersonKey } from "../../../api/personKey";
 import { useUi } from "../../../product/state/ui";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
-import { issuesApi, markNotOffered, useReactRefused } from "../api";
+import { issuesApi, markNotOffered, useRefused } from "../api";
 import type { IssueDetail, IssueReaction } from "../contract";
 import { routeAbsent } from "../model/edit";
 import type { IssueWriter } from "./IssueEdit";
@@ -43,7 +43,7 @@ function reactionWord(content: string): string {
  * control rather than offer one that cannot work. A first "no such route" hides the bar for the life of the client.
  */
 export function ReactionBar({ issue, write, writing }: { issue: IssueDetail; write: IssueWriter; writing: boolean }) {
-  const refused = useReactRefused();
+  const refused = useRefused("react");
   const pushToast = useUi((state) => state.pushToast);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const sending = useRef(false);

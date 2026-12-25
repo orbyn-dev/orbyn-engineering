@@ -8,7 +8,7 @@ import { Button, Field } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
-import { issuesApi, markNotOffered, useApiVersion, useCreateRefused } from "../api";
+import { issuesApi, markNotOffered, useApiVersion, useRefused } from "../api";
 import { TRACKER_NAMES, type IssuePerson, type TrackerKind, type TrackerRow } from "../contract";
 import { BODY_MAX, byteLength, createProblem, outcomeUnknown, routeAbsent } from "../model/edit";
 import { Person } from "../list/IssuePerson";
@@ -35,7 +35,7 @@ import { reasonOf, TRACKER_BADGES } from "../model/model";
 
 /** The New issue button of the page bar and its dialog. `preferred` is the list's current tracker, when that one is connected. */
 export function NewIssue({ trackers, preferred, onCheckList }: { trackers: TrackerRow[]; preferred: TrackerKind | null; onCheckList(): void }) {
-  const refused = useCreateRefused();
+  const refused = useRefused("create");
   const [open, setOpen] = useState(false);
   const rows = trackers.filter((row) => row.connected && (row.scope ?? "") !== "");
   // A Person-class write: where the page has no shell to send the key, the control is not offered.
