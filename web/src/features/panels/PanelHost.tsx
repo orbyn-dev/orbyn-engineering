@@ -25,7 +25,7 @@ import { PanelTabBar } from "./strip/PanelTabBar";
 import { deviceLauncherItem } from "./strip/launcher";
 import { moveIndex, useTabDrag } from "./strip/tabDrag";
 import { repoLabel, useThreadRepos } from "../repos";
-import { FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, fileTabFolders, orderChanged, tabOf, tabSlots, visibleTabs } from "./strip/tabs";
+import { FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PHONE_CTRL_WIDTH, PHONE_TAB_MIN_WIDTH, PRIMARY_TAB_IDS, RIGHT_TABS, WAITING_LINE, fileTabFolders, orderChanged, tabOf, tabSlots, visibleTabs, type TabSlotPitches } from "./strip/tabs";
 import { PANEL_DEFAULT } from "./strip/panelWidth";
 import { useConnectionKind } from "../../product/state/connection";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -176,7 +176,17 @@ export function PanelHost({
     const pad = Math.max(STRIP_PAD, (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0));
     const room = head.clientWidth - pad - (end?.offsetWidth ?? 0);
     const gap = parseFloat(style.columnGap) || 2;
-    const next = tabSlots(room, latest.current.count, gap);
+    const coarseOrNarrow = typeof window !== "undefined" && window.matchMedia("(max-width: 640px), (pointer: coarse)").matches;
+    const addBtn = head.querySelector<HTMLElement>(".ctx-add");
+    const tabEl = head.querySelector<HTMLElement>(".ctx-tab");
+    const pitches: TabSlotPitches | undefined = coarseOrNarrow
+      ? {
+          tabMinWidth: tabEl ? Math.max(PHONE_TAB_MIN_WIDTH, parseFloat(getComputedStyle(tabEl).minWidth) || 0) : PHONE_TAB_MIN_WIDTH,
+          addWidth: addBtn && addBtn.offsetWidth > 0 ? addBtn.offsetWidth : PHONE_CTRL_WIDTH,
+          moreWidth: PHONE_CTRL_WIDTH,
+        }
+      : undefined;
+    const next = tabSlots(room, latest.current.count, gap, pitches);
     setSlots((prev) => (prev === next ? prev : next));
   }, []);
   useLayoutEffect(() => {
@@ -198,10 +208,15 @@ export function PanelHost({
     const titlebar = head.closest(".shell")?.querySelector(":scope > .titlebar");
     const mutations = titlebar && typeof MutationObserver !== "undefined" ? new MutationObserver(scheduleRefit) : null;
     if (titlebar) mutations?.observe(titlebar, { attributes: true, attributeFilter: ["data-nav", "data-bar"] });
+    const coarseMedia = typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 640px), (pointer: coarse)")
+      : null;
+    coarseMedia?.addEventListener?.("change", scheduleRefit);
     return () => {
       if (raf !== 0) cancelAnimationFrame(raf);
       observer?.disconnect();
       mutations?.disconnect();
+      coarseMedia?.removeEventListener?.("change", scheduleRefit);
     };
   }, [refit]);
   useLayoutEffect(refit, [count, mode, maximized, reading, refit]);
