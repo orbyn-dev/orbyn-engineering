@@ -159,8 +159,11 @@ impl HelperClient {
             armed: true,
         };
 
-        let write_ok = {
+        {
             let mut w = self.writer.lock().await;
+            if !self.is_connected() {
+                return Err(plat("helper IPC connection is closed"));
+            }
             let mut write_guard = WriteGuard {
                 client: self,
                 armed: true,
@@ -170,18 +173,15 @@ impl HelperClient {
                 w.flush().await
             })
             .await;
-            if matches!(res, Ok(Ok(()))) {
-                write_guard.armed = false;
+            write_guard.armed = false;
+            if !matches!(res, Ok(Ok(()))) {
+                let msg = match res {
+                    Ok(Err(e)) => format!("helper write failed: {e}"),
+                    _ => "timed out writing helper request".into(),
+                };
+                self.disconnect(&msg);
+                return Err(plat(msg));
             }
-            res
-        };
-        if !matches!(write_ok, Ok(Ok(()))) {
-            let msg = match write_ok {
-                Ok(Err(e)) => format!("helper write failed: {e}"),
-                _ => "timed out writing helper request".into(),
-            };
-            self.disconnect(&msg);
-            return Err(plat(msg));
         }
 
         match timeout(req_timeout, rx).await {
@@ -328,4 +328,118 @@ fn plat(msg: impl Into<String>) -> ComputerError {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::net::UnixListener;
+
+    use super::*;
+    use crate::testing::TempDir;
+
+    #[tokio::test]
+    async fn write_error_drains_pending_rpcs_with_write_failure_reason() {
+        let tmp = TempDir::new();
+        let sock = tmp.path().join("broken-write.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let (read_closed_tx, read_closed_rx) = oneshot::channel::<()>();
+        let (keep_alive_tx, keep_alive_rx) = oneshot::channel::<()>();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (read_half, mut write_half) = stream.into_split();
+            let mut reader = BufReader::new(read_half);
+
+            let hello_line = read_bounded_line(&mut reader, MAX_HELPER_FRAME_BYTES)
+                .await
+                .unwrap()
+                .unwrap();
+            let hello: HelperRequestEnvelope = serde_json::from_str(&hello_line).unwrap();
+            let resp = HelperResponseEnvelope::Response {
+                id: hello.id,
+                result: HelperResult::Ok {
+                    payload: HelperPayload::Hello {
+                        protocol_version: HELPER_PROTOCOL_VERSION,
+                        helper_pid: std::process::id(),
+                    },
+                },
+            };
+            let encoded = encode_ndjson_line(&resp, MAX_HELPER_FRAME_BYTES).unwrap();
+            write_half.write_all(&encoded).await.unwrap();
+            write_half.flush().await.unwrap();
+
+            // Read the first RPC request without replying so it stays in `client.pending`.
+            let _first = read_bounded_line(&mut reader, MAX_HELPER_FRAME_BYTES)
+                .await
+                .unwrap()
+                .unwrap();
+
+            // Shut down only our read half while keeping write half open so the client's
+            // reader task does not observe EOF. The client's next write fails with BrokenPipe.
+            let stream = reader.into_inner().reunite(write_half).unwrap();
+            let std_stream = stream.into_std().unwrap();
+            std_stream.shutdown(std::net::Shutdown::Read).unwrap();
+            let _ = read_closed_tx.send(());
+            let _ = keep_alive_rx.await;
+            drop(std_stream);
+        });
+
+        let client = Arc::new(HelperClient::connect(&sock, "tok").await.unwrap());
+        let pending_client = Arc::clone(&client);
+        let pending_call = tokio::spawn(async move {
+            pending_client
+                .request_with_timeout(HelperRequest::Health, Duration::from_secs(5))
+                .await
+        });
+
+        read_closed_rx.await.unwrap();
+
+        // Queue two writers behind `client.writer` while `connected == true` so both pass
+        // the outer `is_connected()` checks and contend directly on `self.writer.lock().await`.
+        let hold = client.writer.lock().await;
+        let c1 = Arc::clone(&client);
+        let c2 = Arc::clone(&client);
+        let w1 = tokio::spawn(async move {
+            c1.request_with_timeout(HelperRequest::Health, Duration::from_secs(5))
+                .await
+        });
+        let w2 = tokio::spawn(async move {
+            c2.request_with_timeout(HelperRequest::Health, Duration::from_secs(5))
+                .await
+        });
+        while client.pending_len() < 3 {
+            tokio::task::yield_now().await;
+        }
+        drop(hold);
+
+        let r1 = w1.await.unwrap().expect_err("first writer must fail");
+        let r2 = w2.await.unwrap().expect_err("second writer must fail");
+        let msgs = [r1.to_string(), r2.to_string()];
+        assert!(
+            msgs.iter().any(|m| m.contains("helper write failed:")),
+            "one writer must report the BrokenPipe write failure: {msgs:?}"
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("helper IPC connection is closed")),
+            "the queued writer must see disconnect under the writer lock instead of writing again: {msgs:?}"
+        );
+
+        let pending_err = pending_call
+            .await
+            .unwrap()
+            .expect_err("pending RPC must fail when write disconnects");
+        let reason = pending_err.to_string();
+        assert!(
+            reason.contains("helper write failed:"),
+            "pending RPC must see write failure reason, not cancel reason: {reason}"
+        );
+        assert!(
+            !reason.contains("cancelled mid-frame"),
+            "WriteGuard must not clobber write error reason: {reason}"
+        );
+
+        let _ = keep_alive_tx.send(());
+        server.await.unwrap();
+    }
 }
