@@ -27,7 +27,7 @@ use super::{
 pub const GEMINI_LIVE_WS_URL: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
 /// Default Gemini Live model identifier.
-pub const GEMINI_LIVE_DEFAULT_MODEL: &str = "models/gemini-2.0-flash-live-001";
+pub const GEMINI_LIVE_DEFAULT_MODEL: &str = "models/gemini-2.5-flash-native-audio-preview";
 
 /// Builds and validates the Gemini Live WebSocket URL (rejects non-loopback `ws://` and `?key=`).
 pub fn build_endpoint_url(base_url: Option<&str>) -> VoiceResult<String> {
@@ -45,10 +45,16 @@ pub fn build_auth_headers(api_key: &SecretApiKey) -> Vec<(String, String)> {
 
 /// Encodes the initial Gemini Live `BidiGenerateContentSetup` JSON frame.
 pub fn encode_setup_message(model: &str, config: &LiveTalkerConfig) -> Value {
-    let normalized_model = if model.starts_with("models/") {
-        model.to_owned()
+    let trimmed = model.trim();
+    let effective = if trimmed.is_empty() {
+        GEMINI_LIVE_DEFAULT_MODEL
     } else {
-        format!("models/{model}")
+        trimmed
+    };
+    let normalized_model = if effective.starts_with("models/") {
+        effective.to_owned()
+    } else {
+        format!("models/{effective}")
     };
 
     let mut generation_config = json!({
@@ -85,6 +91,7 @@ pub fn encode_setup_message(model: &str, config: &LiveTalkerConfig) -> Value {
             "parts": [{ "text": config.system_prompt }]
         },
         "inputAudioTranscription": {},
+        "outputAudioTranscription": {},
     });
 
     if !config.tools.is_empty() {
@@ -92,11 +99,15 @@ pub fn encode_setup_message(model: &str, config: &LiveTalkerConfig) -> Value {
             .tools
             .iter()
             .map(|tool| {
-                json!({
+                let mut decl = json!({
                     "name": tool.name,
                     "description": tool.description,
                     "parameters": tool.parameters,
-                })
+                });
+                if tool.non_blocking {
+                    decl["behavior"] = json!("NON_BLOCKING");
+                }
+                decl
             })
             .collect();
         setup["tools"] = json!([{ "functionDeclarations": declarations }]);
@@ -213,6 +224,22 @@ pub fn parse_server_message(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
             .get("turnComplete")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+
+        if let Some(output_transcription) = server_content.get("outputTranscription")
+            && let Some(text) = output_transcription
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|t| !t.trim().is_empty())
+        {
+            let is_final = output_transcription
+                .get("finished")
+                .and_then(Value::as_bool)
+                .unwrap_or(turn_complete);
+            events.push(LiveTalkerEvent::AssistantText {
+                text: text.to_owned(),
+                is_final,
+            });
+        }
 
         if let Some(parts) = server_content
             .get("modelTurn")
@@ -386,7 +413,13 @@ impl LiveTalkerBackend for GeminiLiveBackend {
             .await
             .map_err(|err| self.scrub_error(err))?;
 
-        let setup_json = serde_json::to_string(&encode_setup_message(&self.model, &config))
+        let effective_model = config
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&self.model);
+        let setup_json = serde_json::to_string(&encode_setup_message(effective_model, &config))
             .map_err(|err| VoiceError::Audio(format!("failed to encode setup frame: {err}")))?;
         session
             .send_text_frame(setup_json)

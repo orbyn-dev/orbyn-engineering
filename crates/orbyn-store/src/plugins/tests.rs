@@ -135,6 +135,7 @@ fn plugin_states_crud_and_typed_configs_stay_decoupled() {
             locale: Some("en-US".into()),
             voice_name: Some("Puck".into()),
             turn_end_silence_ms: Some(550),
+            ..VoiceConfig::default()
         })
         .unwrap();
     assert_eq!(f.store.voice_config().unwrap(), saved_voice);
@@ -587,6 +588,9 @@ fn voice_config_preserves_all_fields_across_toggles_and_legacy_blobs() {
     cfg.locale = Some("vi-VN".into());
     cfg.voice_name = Some("sage".into());
     cfg.turn_end_silence_ms = Some(520);
+    cfg.live_turn_detection = Some(orbyn_contracts::LiveTurnDetectionMode::ServerVad);
+    cfg.live_turn_eagerness = Some(orbyn_contracts::LiveTurnEagerness::Medium);
+    cfg.live_model = Some("gpt-realtime".into());
     for enabled in [true, false, true] {
         cfg.enabled = enabled;
         f.store.save_voice_config(&cfg).unwrap();

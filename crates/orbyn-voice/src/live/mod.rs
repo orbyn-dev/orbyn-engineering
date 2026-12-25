@@ -8,6 +8,8 @@ pub mod openai;
 mod tests;
 #[cfg(test)]
 mod tests_aec;
+#[cfg(test)]
+mod tests_cloud;
 pub mod transport;
 
 use std::fmt;
@@ -55,12 +57,63 @@ impl fmt::Display for LiveTalkerProvider {
     }
 }
 
+/// Server-side turn detection strategy for cloud Live Talker backends.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveTurnDetectionMode {
+    #[default]
+    SemanticVad,
+    ServerVad,
+}
+
+impl fmt::Display for LiveTurnDetectionMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SemanticVad => f.write_str("semantic_vad"),
+            Self::ServerVad => f.write_str("server_vad"),
+        }
+    }
+}
+
+/// Semantic VAD turn-taking eagerness preset (`low`, `auto`, `medium`, `high`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveTurnEagerness {
+    Low,
+    #[default]
+    Auto,
+    Medium,
+    High,
+}
+
+impl LiveTurnEagerness {
+    /// Returns the wire token expected by OpenAI Realtime `semantic_vad.eagerness`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Auto => "auto",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
+impl fmt::Display for LiveTurnEagerness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// JSON-Schema tool declaration exposed to a Live Talker session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LiveToolSpec {
     pub name: String,
     pub description: String,
     pub parameters: Value,
+    /// When `true`, providers supporting non-blocking function declarations (such as Gemini Live
+    /// `behavior: "NON_BLOCKING"`) allow live speech to continue while the tool runs asynchronously.
+    #[serde(default)]
+    pub non_blocking: bool,
 }
 
 /// Session configuration passed to [`LiveTalkerBackend::connect`].
@@ -69,11 +122,17 @@ pub struct LiveTalkerConfig {
     pub provider: LiveTalkerProvider,
     pub locale: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tts_rate: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_end_silence_ms: Option<u32>,
+    #[serde(default)]
+    pub turn_detection: LiveTurnDetectionMode,
+    #[serde(default)]
+    pub turn_eagerness: LiveTurnEagerness,
     /// `true` when hardware acoustic echo cancellation (e.g. macOS VoiceProcessingIO) is active.
     #[serde(default)]
     pub hardware_aec: bool,
@@ -90,9 +149,12 @@ impl Default for LiveTalkerConfig {
         Self {
             provider: LiveTalkerProvider::LocalHybrid,
             locale: "en-US".to_owned(),
+            model: None,
             voice_name: None,
             tts_rate: None,
             turn_end_silence_ms: None,
+            turn_detection: LiveTurnDetectionMode::SemanticVad,
+            turn_eagerness: LiveTurnEagerness::Auto,
             hardware_aec: false,
             system_prompt:
                 "You are Orbyn Live Talker. Keep spoken replies brief, clear, and action-focused."

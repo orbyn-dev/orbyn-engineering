@@ -1,8 +1,8 @@
 //! Durable plugin configuration states and computer-use per-app consent grants.
 
 use orbyn_contracts::{
-    AppConsentGrant, ComputerMode, ComputerUseConfig, LiveTalkerProvider,
-    UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind, VoiceInputMode,
+    AppConsentGrant, ComputerMode, ComputerUseConfig, LiveTalkerProvider, LiveTurnDetectionMode,
+    LiveTurnEagerness, UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind, VoiceInputMode,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
@@ -174,6 +174,23 @@ fn voice_from_row(row: StoredPluginState) -> VoiceConfig {
             .map(|value| {
                 orbyn_contracts::clamp_voice_turn_end_silence_ms(value.min(u32::MAX as u64) as u32)
             }),
+        live_turn_detection: row
+            .config_json
+            .get("live_turn_detection")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<LiveTurnDetectionMode>(value).ok()),
+        live_turn_eagerness: row
+            .config_json
+            .get("live_turn_eagerness")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<LiveTurnEagerness>(value).ok()),
+        live_model: row
+            .config_json
+            .get("live_model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
     }
 }
 

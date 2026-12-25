@@ -36,8 +36,8 @@ impl LiveFrameSession for MockSession {
     }
 }
 
-struct MockTransport {
-    captured_url: Arc<Mutex<Option<String>>>,
+pub(super) struct MockTransport {
+    pub(super) captured_url: Arc<Mutex<Option<String>>>,
     captured_headers: Arc<Mutex<Vec<(String, String)>>>,
     outbound: Arc<Mutex<Vec<String>>>,
     inbound_tx: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
@@ -46,7 +46,7 @@ struct MockTransport {
 }
 
 impl MockTransport {
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             captured_url: Arc::new(Mutex::new(None)),
             captured_headers: Arc::new(Mutex::new(Vec::new())),
@@ -68,13 +68,13 @@ impl MockTransport {
         })
     }
 
-    fn push_server_frame(&self, frame: serde_json::Value) {
+    pub(super) fn push_server_frame(&self, frame: serde_json::Value) {
         if let Some(tx) = self.inbound_tx.lock().expect("inbound_tx").as_ref() {
             let _ = tx.send(frame.to_string());
         }
     }
 
-    fn outbound_json(&self) -> Vec<serde_json::Value> {
+    pub(super) fn outbound_json(&self) -> Vec<serde_json::Value> {
         self.outbound
             .lock()
             .expect("outbound")
@@ -129,6 +129,7 @@ fn sample_tools() -> Vec<LiveToolSpec> {
             "properties": { "prompt": { "type": "string" } },
             "required": ["prompt"]
         }),
+        non_blocking: true,
     }]
 }
 

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use crate::audio::FakeAudioSource;
 use crate::live::{
-    LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, gemini,
-    local_hybrid::LocalHybridBackend, openai,
+    LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider,
+    LiveTurnDetectionMode, gemini, local_hybrid::LocalHybridBackend, openai,
 };
 use crate::playback::f32_to_pcm16_le;
 use crate::tts::FakeTtsEngine;
@@ -55,6 +55,7 @@ fn gemini_and_openai_setup_encode_locale_clamped_rate_and_turn_end_silence() {
         voice_name: Some("coral".to_owned()),
         tts_rate: Some(0.4),
         turn_end_silence_ms: Some(1_200),
+        turn_detection: LiveTurnDetectionMode::ServerVad,
         ..LiveTalkerConfig::default()
     };
     let oa = openai::encode_session_update(&cfg);

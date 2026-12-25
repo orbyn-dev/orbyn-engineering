@@ -25,8 +25,9 @@ pub use audio::{
 pub use error::{VoiceError, VoiceResult};
 pub use live::{
     FakeLiveTalkerBackend, FakeLiveTalkerHandle, GeminiLiveBackend, LiveTalkerBackend,
-    LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, LiveToolSpec, LocalHybridBackend,
-    OpenAiRealtimeBackend, SecretApiKey, is_stop_phrase, redact_secret,
+    LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, LiveToolSpec, LiveTurnDetectionMode,
+    LiveTurnEagerness, LocalHybridBackend, OpenAiRealtimeBackend, SecretApiKey, is_stop_phrase,
+    redact_secret,
 };
 pub use models::{ModelDirResolver, VoiceModelManifest};
 #[cfg(feature = "live-audio")]
