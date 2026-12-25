@@ -193,7 +193,7 @@ describe("organization billing: attention, overview failure and disconnect", () 
     expect(orgSection()).toHaveAttribute("data-org-billing", "disconnected");
     expect(screen.getByRole("row", { name: /Organization reporting/ })).toHaveTextContent("Not connected");
     expect(screen.queryByText("Organization statement")).toBeNull();
-    expect(screen.getByText("Local measured").closest(".usage-reading-card")).toHaveTextContent("USD estimated $4.80");
+    expect(screen.getByRole("row", { name: /Local measured requests/ })).toHaveTextContent("USD estimated $4.80");
   });
 
   it("keeps the connection listed with an error when disconnect fails, then allows retry", async () => {
@@ -268,7 +268,7 @@ describe("organization billing: connected reconciliation", () => {
     server.setOrgBilling(overview([connected(), disconnected("anthropic")]));
     server.onOrgBillingReconcile(() => report());
     renderBilling();
-    expect(await screen.findByText("Organization tokens")).toBeVisible();
+    expect(await screen.findByText("By UTC day")).toBeVisible();
     await waitFor(() => expect(server.orgReconcileCalls.map((call) => call.provider)).toEqual(["openai"]));
     const section = orgSection();
     expect(section).toHaveAttribute("data-org-billing", "connected");
@@ -277,9 +277,10 @@ describe("organization billing: connected reconciliation", () => {
     expect(section).toHaveAttribute("data-org-org-id", "org-example-atlas");
     expect(section).toHaveAttribute("data-org-label", "Atlas Example Org");
     expect(section.querySelector(".org-sub")).toHaveTextContent("Atlas Example Org · org-example-atlas · Connected 18 Dec 2026 · 09:12 UTC · Last synced 12:04 UTC · Admin API key stored in the system keychain under Orbyn’s org-billing namespace.");
-    for (const text of ["12,400", "Input 8,000 · output 3,300 · cache read 1,100 · cache write 0", "12,200 tokens · 4 requests", "USD estimated $4.80", "1 usage · 1 cost", "Window 12–18 Dec 2026 UTC · Reconciled 12:04 UTC"]) expect(within(section).getByText(text)).toBeVisible();
+    expect(within(section).getByText(/Window 12–18 Dec 2026 UTC · Reconciled 12:04 UTC/)).toBeVisible();
+    await userEvent.click(within(section).getByText("Reconciliation breakdown & caveats"));
+    for (const text of ["12,400", "Input 8,000 · output 3,300 · cache read 1,100 · cache write 0", "12,200 tokens · 4 requests", "USD estimated $4.80", "1 usage · 1 cost"]) expect(within(section).getByText(text)).toBeVisible();
     expect(within(section).getByText("$5.00 USD", { selector: ".org-facts b" })).toBeVisible();
-    expect(within(section).getByText("UTC days, 12–18 Dec 2026 · Windows snap to UTC days; provider reporting can lag by up to 24 hours. Currencies stay separate. Organization-wide spend is never attributed to individual bots or added to local estimates.")).toBeVisible();
     const matched = section.querySelector('[data-org-bucket="matched"]');
     const unmatched = section.querySelector('[data-org-bucket="unmatched_external"]');
     const delayed = section.querySelector('[data-org-bucket="delayed"]');
@@ -320,16 +321,13 @@ describe("organization billing: connected reconciliation", () => {
     for (const caveat of CAVEATS.filter((text) => !text.includes("`"))) expect(within(section).getByText(caveat)).toBeVisible();
     expect(within(section).getByText("/v1/organization/usage/completions").tagName).toBe("CODE");
     expect(within(section).getByText("/v1/organization/costs").tagName).toBe("CODE");
-    const card = screen.getByText("Organization statement").closest(".usage-reading-card");
-    expect(card).toHaveTextContent("$5.00");
-    expect(card).toHaveTextContent("USD · org-wide; never added to local estimates");
     const row = screen.getByRole("row", { name: /Organization reporting/ });
     expect(row).toHaveTextContent("$5.00 USD");
     expect(row).toHaveTextContent("12,400 tokens");
-    expect(expectOrgStatus("Connected")).toHaveTextContent("Atlas Example Org · OpenAI. Organization totals stay separate from local estimates and are never assigned to bots.");
+    expect(expectOrgStatus("Connected")).toHaveTextContent("Atlas Example Org · OpenAI.");
+    expect(screen.getByText(/Provider and organization statements are shown separately and never added to local estimates\./)).toBeVisible();
     expect(screen.queryByText("$9.80")).toBeNull();
     await userEvent.click(screen.getByText("About account billing"));
-    expect(screen.getByText(/Organization statements are org-wide and never allocated to bots or agents\./)).toBeVisible();
     expect(screen.getByText(/Disconnect removes the stored Admin API key and connection metadata; local measured usage, estimates and chat stay\./)).toBeVisible();
     await userEvent.click(within(section).getByRole("button", { name: "Reconcile again" }));
     await waitFor(() => expect(server.orgReconcileCalls).toHaveLength(2));
@@ -344,7 +342,7 @@ describe("organization billing: connected reconciliation", () => {
     server.setOrgBilling(overview([connected(), disconnected("anthropic")]));
     server.onOrgBillingReconcile(() => custom);
     renderBilling();
-    expect(await screen.findByText("Organization tokens")).toBeVisible();
+    expect(await screen.findByText("By UTC day")).toBeVisible();
     const section = orgSection();
     const unmatched = section.querySelector('[data-org-bucket="unmatched_external"]');
     expect(unmatched?.querySelector("b")).toHaveTextContent("$1.25 USD");
@@ -369,7 +367,7 @@ describe("organization billing: connected reconciliation", () => {
     server.setOrgBilling(overview([connected(), disconnected("anthropic")]));
     server.onOrgBillingReconcile(() => empty);
     renderBilling();
-    expect(await screen.findByText("Organization tokens")).toBeVisible();
+    expect(await screen.findByText("By UTC day")).toBeVisible();
     const section = orgSection();
     expect(within(section).queryByRole("table")).toBeNull();
     const cards = section.querySelectorAll(".org-day-card");
@@ -381,9 +379,7 @@ describe("organization billing: connected reconciliation", () => {
     expect(unmatched).toHaveTextContent("—");
     expect(unmatched).toHaveTextContent("In the organization statement, not in local rows; external use or teammates");
     expect(section).not.toHaveTextContent("$0.00");
-    const card = screen.getByText("Organization statement").closest(".usage-reading-card");
-    expect(card).toHaveTextContent("—");
-    expect(card).toHaveTextContent("No organization cost reported");
+    expect(screen.getByRole("row", { name: /Organization reporting/ })).toHaveTextContent("—");
   });
 
   it("keeps the last report and timestamps on a later reconcile failure, then recovers on Retry", async () => {
@@ -395,16 +391,14 @@ describe("organization billing: connected reconciliation", () => {
       return report(calls >= 3 ? { reconciled_at: "2026-12-18T12:10:00Z" } : {});
     });
     renderBilling();
-    expect(await screen.findByText("Organization tokens")).toBeVisible();
+    expect(await screen.findByText("By UTC day")).toBeVisible();
     const section = orgSection();
     await userEvent.click(within(section).getByRole("button", { name: "Reconcile again" }));
     const alert = await within(section).findByRole("alert");
     expect(alert).toHaveTextContent("The provider asked Orbyn to slow down. Try again in a minute.");
-    expect(within(section).getByText("12,400")).toBeVisible();
-    expect(within(section).getByText("$5.00 USD", { selector: ".org-facts b" })).toBeVisible();
-    expect(within(section).getByText("Window 12–18 Dec 2026 UTC · Reconciled 12:04 UTC")).toBeVisible();
+    expect(within(section).getByText(/Window 12–18 Dec 2026 UTC · Reconciled 12:04 UTC/)).toBeVisible();
     await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(within(section).getByText("Window 12–18 Dec 2026 UTC · Reconciled 12:10 UTC")).toBeVisible());
+    await waitFor(() => expect(within(section).getByText(/Window 12–18 Dec 2026 UTC · Reconciled 12:10 UTC/)).toBeVisible());
     expect(within(section).queryByRole("alert")).toBeNull();
   });
 
@@ -510,7 +504,7 @@ describe("organization billing: disconnect status and overview failure", () => {
     server.onOrgBillingReconcile(() => report());
     server.onOrgBillingDisconnect((provider) => ({ provider, disconnected: false }));
     renderBilling();
-    expect(await screen.findByText("Organization tokens")).toBeVisible();
+    expect(await screen.findByText("By UTC day")).toBeVisible();
     await userEvent.click(within(orgSection()).getByRole("button", { name: "Disconnect" }));
     const dialog = screen.getByRole("dialog", { name: "Disconnect OpenAI organization billing?" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));

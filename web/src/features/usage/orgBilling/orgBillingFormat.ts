@@ -23,14 +23,6 @@ export function orgMoney(costs: readonly OrgCurrencyAmount[]): string {
   return costs.map((entry) => `${formatCost(entry.amount, entry.currency)} ${entry.currency.trim().toUpperCase()}`).join(" · ");
 }
 
-export function orgStatementCard(costs: readonly OrgCurrencyAmount[]): { value: string; note: string } {
-  if (costs.length === 0) return { value: "—", note: "No organization cost reported" };
-  return {
-    value: costs.map((entry) => formatCost(entry.amount, entry.currency)).join(" · "),
-    note: `${costs.map((entry) => entry.currency.trim().toUpperCase()).join(", ")} · org-wide; never added to local estimates`,
-  };
-}
-
 export function formatUtcDate(iso: string): string {
   const at = new Date(iso);
   if (Number.isNaN(at.getTime())) return iso;

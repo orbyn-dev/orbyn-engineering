@@ -265,20 +265,22 @@ export function ConnectedOrg({ connection, org, providers, onUpdateKey, onDiscon
       {!report && busy && !issue ? <p className="org-sub" role="status">Reconciling organization statements…</p> : null}
       {shown ? (
         <>
-          <p className="org-sub">Window {window} UTC · Reconciled {formatUtcTime(shown.reconciled_at)}</p>
-          <OrgFacts report={shown} />
+          <p className="org-sub">Window {window} UTC · Reconciled {formatUtcTime(shown.reconciled_at)} · Windows snap to UTC days; provider reporting can lag by up to 24 hours.</p>
           <OrgBuckets report={shown} />
-          <p className="org-sub">UTC days, {window} · Windows snap to UTC days; provider reporting can lag by up to 24 hours. Currencies stay separate. Organization-wide spend is never attributed to individual bots or added to local estimates.</p>
           <h3 className="usage-reading-h">By UTC day</h3>
           {narrow ? <OrgDayCards days={shown.days} /> : <OrgDayTable days={shown.days} />}
-          {shown.caveats.length > 0 ? (
-            <div className="usage-callout org-caveats">
-              <b>Caveats</b>
-              <ul className="org-key-list">
-                {shown.caveats.map((caveat) => <Caveat key={caveat} text={caveat} />)}
-              </ul>
-            </div>
-          ) : null}
+          <details className="org-unsupported">
+            <summary>Reconciliation breakdown &amp; caveats</summary>
+            <OrgFacts report={shown} />
+            {shown.caveats.length > 0 ? (
+              <div className="usage-callout org-caveats">
+                <b>Caveats</b>
+                <ul className="org-key-list">
+                  {shown.caveats.map((caveat) => <Caveat key={caveat} text={caveat} />)}
+                </ul>
+              </div>
+            ) : null}
+          </details>
         </>
       ) : null}
     </section>
