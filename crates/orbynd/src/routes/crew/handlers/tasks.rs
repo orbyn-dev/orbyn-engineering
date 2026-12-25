@@ -30,8 +30,6 @@ pub(in crate::routes::crew) async fn cancel_task(
     Path(id): Path<String>,
     body: Bytes,
 ) -> ApiResult<impl IntoResponse> {
-    // The flag first: with it off, a malformed body is still "no such route".
-    state.core.crew_preview_state()?;
     let body: wire::CrewTaskCancel = if body.iter().all(u8::is_ascii_whitespace) {
         wire::CrewTaskCancel { reason: None }
     } else {
@@ -51,10 +49,6 @@ pub(in crate::routes::crew) async fn retry_elsewhere(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    // The flag first: with it off nothing here exists.
-    if !state.core.config.crew_preview {
-        return Err(CoreError::NotFound("route".into()).into());
-    }
     Ok(Json(state.core.crew_retry_elsewhere(&id, "user").await?))
 }
 
@@ -64,9 +58,6 @@ pub(in crate::routes::crew) async fn reassign(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<orbyn_contracts::CrewReassignBody>,
 ) -> ApiResult<impl IntoResponse> {
-    if !state.core.config.crew_preview {
-        return Err(CoreError::NotFound("route".into()).into());
-    }
     Ok(Json(
         state.core.crew_reassign(&id, &body.engine, "user").await?,
     ))
@@ -137,10 +128,6 @@ pub(in crate::routes::crew) async fn rerun_checks(
     Path(id): Path<String>,
     body: Bytes,
 ) -> ApiResult<impl IntoResponse> {
-    // The flag first: with it off nothing here exists, and the body is not even read.
-    if !state.core.config.crew_preview {
-        return Err(CoreError::NotFound("route".into()).into());
-    }
     let body: wire::CrewTaskRerun = if body.iter().all(u8::is_ascii_whitespace) {
         wire::CrewTaskRerun { reason: None }
     } else {
@@ -160,10 +147,6 @@ pub(in crate::routes::crew) async fn prove_head(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    // The flag first: with it off nothing here exists.
-    if !state.core.config.crew_preview {
-        return Err(CoreError::NotFound("route".into()).into());
-    }
     Ok(Json(state.core.crew_prove_head(&id, "user").await?))
 }
 
@@ -173,10 +156,6 @@ pub(in crate::routes::crew) async fn add_task_check(
     Path(id): Path<String>,
     body: Bytes,
 ) -> ApiResult<impl IntoResponse> {
-    // The flag first: with it off nothing here exists, and the body is not even read.
-    if !state.core.config.crew_preview {
-        return Err(CoreError::NotFound("route".into()).into());
-    }
     let body: wire::AddTaskCheckBody = serde_json::from_slice(&body)
         .map_err(|_| CoreError::Invalid("the body must be a valid check definition".into()))?;
     Ok(Json(
@@ -201,10 +180,6 @@ pub(in crate::routes::crew) async fn decide_manual_check(
     Path((id, check)): Path<(String, String)>,
     body: Bytes,
 ) -> ApiResult<impl IntoResponse> {
-    // The flag first: with it off nothing here exists, and the body is not even read.
-    if !state.core.config.crew_preview {
-        return Err(CoreError::NotFound("route".into()).into());
-    }
     if body.iter().all(u8::is_ascii_whitespace) {
         return Err(CoreError::Invalid(
             "the body names a decision: { \"decision\": \"pass\" | \"deny\" }".into(),
