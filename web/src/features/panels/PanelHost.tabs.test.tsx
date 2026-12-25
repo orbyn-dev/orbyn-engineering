@@ -634,34 +634,34 @@ describe("surface tabs", () => {
   });
 });
 
-describe("reordering by drag", () => {
-  /** Lays the tabs out on the 92px pitch inside `.ctx-tabs`, so the pointer has somewhere to land. */
-  function layout() {
-    return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains("ctx-tabs")) {
-        return { left: 0, right: 640, width: 640, top: 0, bottom: 30, height: 30, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-      }
-      const at = this.dataset.tab ? [...(this.parentElement?.querySelectorAll("[data-tab]") ?? [])].indexOf(this) : 0;
-      return { left: at * 92, right: at * 92 + 90, width: 90, top: 0, bottom: 30, height: 30, x: at * 92, y: 0, toJSON: () => ({}) } as DOMRect;
-    });
-  }
-  const press = (name: string, x: number) => fireEvent.pointerDown(screen.getByRole("tab", { name }), { button: 0, pointerId: 1, clientX: x, clientY: 16 });
-  const move = (x: number, y = 16) => fireEvent.pointerMove(window, { pointerId: 1, clientX: x, clientY: y });
-  const release = (x: number) => fireEvent.pointerUp(window, { pointerId: 1, clientX: x, clientY: 16 });
+/** Lays the tabs out on the 92px pitch inside `.ctx-tabs`, so the pointer has somewhere to land. */
+function mockTabStripLayout() {
+  return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    if (this.classList.contains("ctx-tabs")) {
+      return { left: 0, right: 640, width: 640, top: 0, bottom: 30, height: 30, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+    }
+    const at = this.dataset.tab ? [...(this.parentElement?.querySelectorAll("[data-tab]") ?? [])].indexOf(this) : 0;
+    return { left: at * 92, right: at * 92 + 90, width: 90, top: 0, bottom: 30, height: 30, x: at * 92, y: 0, toJSON: () => ({}) } as DOMRect;
+  });
+}
+const pressTab = (name: string, x: number) => fireEvent.pointerDown(screen.getByRole("tab", { name }), { button: 0, pointerId: 1, clientX: x, clientY: 16 });
+const moveTab = (x: number, y = 16) => fireEvent.pointerMove(window, { pointerId: 1, clientX: x, clientY: y });
+const releaseTab = (x: number) => fireEvent.pointerUp(window, { pointerId: 1, clientX: x, clientY: 16 });
 
+describe("reordering by drag", () => {
   it("panel-tabs-drag: lifts the dragged tab, shows a line where it lands and slides the others aside, then reorders on release", async () => {
     const user = userEvent.setup();
-    const rects = layout();
+    const rects = mockTabStripLayout();
     try {
       panel();
-      press("Activity", 16 + 3 * 92);
-      move(16 + 3 * 92 - 40);
+      pressTab("Activity", 16 + 3 * 92);
+      moveTab(16 + 3 * 92 - 40);
       expect(screen.getByRole("tab", { name: "Activity" }).closest(".ctx-tab")).toHaveAttribute("data-dragging");
-      move(10);
+      moveTab(10);
       expect(document.querySelector(".ctx-ins")).not.toBeNull();
       expect(screen.getByRole("tab", { name: "Changes" }).closest(".ctx-tab")).toHaveAttribute("data-shifted");
       expect(screen.getByRole("tab", { name: "notes.md" }).closest(".ctx-tab")).not.toHaveAttribute("data-shifted");
-      release(10);
+      releaseTab(10);
       expect(names()).toEqual(["Activity", "Changes", "Browser", "Review", "notes.md"]);
       expect(document.querySelector(".ctx-ins")).toBeNull();
       // The panel's own live region: the DiffPanel's loading state has a status role too, so the region is named by
@@ -676,19 +676,19 @@ describe("reordering by drag", () => {
   });
 
   it("puts the tab back with Escape and does not open it when a drag ends on its own slot", () => {
-    const rects = layout();
+    const rects = mockTabStripLayout();
     try {
       useUi.setState({ panelTab: "diff" });
       panel();
-      press("Review", 16 + 2 * 92);
-      move(20);
+      pressTab("Review", 16 + 2 * 92);
+      moveTab(20);
       fireEvent.keyDown(document.body, { key: "Escape" });
-      release(20);
+      releaseTab(20);
       expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "notes.md"]);
       expect(document.querySelector(".ctx-ins")).toBeNull();
-      press("Review", 16 + 2 * 92);
-      move(16 + 2 * 92 + 6);
-      release(16 + 2 * 92 + 6);
+      pressTab("Review", 16 + 2 * 92);
+      moveTab(16 + 2 * 92 + 6);
+      releaseTab(16 + 2 * 92 + 6);
       expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "notes.md"]);
       expect(useUi.getState().panelTab).toBe("diff");
     } finally {
@@ -698,31 +698,21 @@ describe("reordering by drag", () => {
 });
 
 describe("a drag that cannot finish", () => {
-  const rects = () =>
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.classList.contains("ctx-tabs")) {
-        return { left: 0, right: 640, width: 640, top: 0, bottom: 30, height: 30, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-      }
-      const at = this.dataset.tab ? [...(this.parentElement?.querySelectorAll("[data-tab]") ?? [])].indexOf(this) : 0;
-      return { left: at * 92, right: at * 92 + 90, width: 90, top: 0, bottom: 30, height: 30, x: at * 92, y: 0, toJSON: () => ({}) } as DOMRect;
-    });
-  const press = (name: string, x: number) => fireEvent.pointerDown(screen.getByRole("tab", { name }), { button: 0, pointerId: 1, clientX: x, clientY: 16 });
-  const move = (x: number) => fireEvent.pointerMove(window, { pointerId: 1, clientX: x, clientY: 16 });
   const dragging = () => document.querySelector("[data-dragging]");
 
   it("puts the tab back when the window loses focus or the pointer capture is lost, and the next move drags nothing", () => {
-    const spy = rects();
+    const spy = mockTabStripLayout();
     try {
       panel();
-      press("Review", 16 + 2 * 92);
-      move(20);
+      pressTab("Review", 16 + 2 * 92);
+      moveTab(20);
       expect(dragging()).not.toBeNull();
       fireEvent.blur(window);
       expect(dragging()).toBeNull();
-      move(30);
+      moveTab(30);
       expect(dragging()).toBeNull();
-      press("Review", 16 + 2 * 92);
-      move(20);
+      pressTab("Review", 16 + 2 * 92);
+      moveTab(20);
       fireEvent(window, Object.assign(new Event("lostpointercapture", { bubbles: true }), { pointerId: 1 }));
       expect(dragging()).toBeNull();
       expect(names()).toEqual(["Changes", "Browser", "Review", "Activity", "notes.md"]);
@@ -732,11 +722,11 @@ describe("a drag that cannot finish", () => {
   });
 
   it("cancels the drag when a tab opens or closes while it is held", () => {
-    const spy = rects();
+    const spy = mockTabStripLayout();
     try {
       panel();
-      press("Review", 16 + 2 * 92);
-      move(20);
+      pressTab("Review", 16 + 2 * 92);
+      moveTab(20);
       expect(dragging()).not.toBeNull();
       act(() => useUi.getState().reopenPanelTab("tools"));
       expect(dragging()).toBeNull();
