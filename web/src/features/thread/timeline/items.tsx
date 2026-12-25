@@ -1,3 +1,4 @@
+import { TrailWindow } from "../trail/TrailWindow";
 import { formatFailureCopy, isErrorBannerMounted, PreparationRetryButton, ResendButton, subscribeErrorBannerState } from "../banners/ThreadBanners";
 import { navigate } from "../../../product/state/route";
 import { useModelStore } from "../../../product/state/modelStore";
@@ -80,7 +81,7 @@ function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean;
           <PlanCard text={plan} />
         </>
       ) : (
-        <Markdown text={item.text} renderText={renderBotMentions} />
+        <Markdown text={item.text} streaming={live && !item.done} renderText={renderBotMentions} />
       )}
       {chief ? <ChiefMessageFooter meta={chief} runId={item.runId} /> : null}
     </>
@@ -427,18 +428,10 @@ export function Working({ row, tools }: { row: WorkingRow; tools: ToolItem[] }) 
   );
 }
 
-/**
- * The summary of a finished turn. What it hides mounts when first opened and then stays, so
- * closing animates; find reads the log rather than this tree, and opens the fold when it needs it.
- */
+/** Closed turns release heavy cards. Find can mount them to locate a range. */
 function Fold({ fold, live }: { fold: TurnFold; live: boolean }) {
   const threadId = useThreadOfTimeline();
-  const [open, setOpenNow] = useOpenState(`fold:${fold.key}`, false);
-  const [loaded, setLoaded] = useOpenState(`fold-loaded:${fold.key}`, false);
-  const setOpen = (value: boolean) => {
-    setOpenNow(value);
-    if (value) setLoaded(true);
-  };
+  const [open, setOpen] = useOpenState(`fold:${fold.key}`, false);
   return (
     <div className="work">
       <SurfacedWorkflows value>
@@ -454,10 +447,10 @@ function Fold({ fold, live }: { fold: TurnFold; live: boolean }) {
         }
       >
         <div className="work-fold">
-          {(open || loaded) && fold.entries.map((entry) => (
+          <TrailWindow open={open} items={fold.entries} rowHeight={48} render={(entry) => (
             <TimelineRow key={entry.key} entry={entry} live={false} tools={NO_TOOLS} />
-          ))}
-          {open || loaded ? <GroupControls entries={fold.entries} /> : null}
+          )} />
+          {open ? <GroupControls entries={fold.entries} /> : null}
         </div>
       </Collapsible>
       </SurfacedWorkflows>

@@ -1,3 +1,4 @@
+import { TrailWindow } from "./TrailWindow";
 import { Check, ChevronRight, Copy, Eye, FileText, Folder, Globe, GitFork, Image as ImageIcon, Loader2, Minus, Plug, Search, Square, SquarePen, SquareTerminal, X, AppWindow, Wrench, type LucideIcon } from "lucide-react";
 import { use, useEffect, useRef, useState } from "react";
 import { callDuration } from "../../../lib/format";
@@ -377,9 +378,9 @@ export function TrailRun({ run, live }: { run: CallRun; live: boolean }) {
       }
     >
       <div className="tk">
-        {run.items.map((item) => (
+        <TrailWindow open={open} items={run.items} rowHeight={26} render={(item) => (
           <ToolCallRow key={item.key} item={item} live={live} />
-        ))}
+        )} />
       </div>
     </Collapsible>
   );

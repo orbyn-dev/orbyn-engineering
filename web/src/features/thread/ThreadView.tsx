@@ -24,6 +24,7 @@ import { SideThreadActions } from "./view/SideChatPanel";
 import { AskChief, isHistoricalRecord } from "./crew/AskChief";
 import { openActivityDetails, openAttentionTerminal, PanelHost, TaskGateBar, TerminalAttention, TerminalBar } from "../panels";
 import { ArchivedBanner, CompactingStep } from "./ThreadStates";
+import { SearchingTranscript } from "./trail/TrailWindow";
 import { Transcript } from "./Transcript";
 import { ServiceDownBanner } from "./banners/ConnectionStatus";
 import { ContextFullBanner, ImportedThreadMarker, LimitBanner, ThreadErrorBanner, isContextNearlyFull } from "./banners/ThreadBanners";
@@ -372,6 +373,7 @@ export function ThreadView({ id }: { id: string }) {
             <CrewSummaryCard key={`staged-crew:${thread.id}`} thread={thread} staged />
           ) : (
             <CrewQuoteContext.Provider value={crewQuote}>
+            <SearchingTranscript.Provider value={finding}>
             <Transcript
               statusInFooter
               quoteToBot={quoteToBot}
@@ -415,6 +417,7 @@ export function ThreadView({ id }: { id: string }) {
                 </>
               }
             />
+            </SearchingTranscript.Provider>
             </CrewQuoteContext.Provider>
           )}
           <ImportedThreadMarker thread={thread} />

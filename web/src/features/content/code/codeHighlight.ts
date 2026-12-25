@@ -1,84 +1,40 @@
-import type { HighlighterCore } from "shiki/core";
+import { highlight as localHighlight, languageId, type Token } from "./highlightEngine";
 
-export interface Token {
-  content: string;
-  color?: string;
+export { languageId, type Token };
+
+let worker: Worker | undefined;
+let nextId = 0;
+const pending = new Map<number, (lines: Token[][] | null) => void>();
+
+function stop() {
+  worker?.terminate();
+  worker = undefined;
+  for (const finish of pending.values()) finish(null);
+  pending.clear();
 }
 
-const LANGUAGES: Record<string, () => Promise<unknown>> = {
-  bash: () => import("shiki/langs/bash.mjs"),
-  css: () => import("shiki/langs/css.mjs"),
-  go: () => import("shiki/langs/go.mjs"),
-  html: () => import("shiki/langs/html.mjs"),
-  javascript: () => import("shiki/langs/javascript.mjs"),
-  json: () => import("shiki/langs/json.mjs"),
-  jsx: () => import("shiki/langs/jsx.mjs"),
-  markdown: () => import("shiki/langs/markdown.mjs"),
-  python: () => import("shiki/langs/python.mjs"),
-  rust: () => import("shiki/langs/rust.mjs"),
-  sql: () => import("shiki/langs/sql.mjs"),
-  toml: () => import("shiki/langs/toml.mjs"),
-  tsx: () => import("shiki/langs/tsx.mjs"),
-  typescript: () => import("shiki/langs/typescript.mjs"),
-  yaml: () => import("shiki/langs/yaml.mjs"),
-};
-
-const ALIASES: Record<string, string> = {
-  js: "javascript",
-  md: "markdown",
-  py: "python",
-  rs: "rust",
-  sh: "bash",
-  shell: "bash",
-  ts: "typescript",
-  yml: "yaml",
-  zsh: "bash",
-};
-
-export const languageId = (lang: string): string | null => {
-  const id = ALIASES[lang.toLowerCase()] ?? lang.toLowerCase();
-  return id in LANGUAGES ? id : null;
-};
-
-/** Token colours resolve through CSS variables, so both themes share one grammar pass. */
-const THEME = {
-  name: "orbyn",
-  type: "dark" as const,
-  fg: "var(--code-text)",
-  bg: "transparent",
-  settings: [
-    { settings: { foreground: "var(--code-text)" } },
-    { scope: ["comment", "punctuation.definition.comment"], settings: { foreground: "var(--code-comment)" } },
-    { scope: ["string", "string.quoted"], settings: { foreground: "var(--code-string)" } },
-    { scope: ["constant.numeric", "constant.language"], settings: { foreground: "var(--code-number)" } },
-    { scope: ["keyword", "storage", "storage.type", "storage.modifier"], settings: { foreground: "var(--code-keyword)" } },
-    { scope: ["entity.name.function", "support.function"], settings: { foreground: "var(--code-function)" } },
-    { scope: ["entity.name.type", "support.type", "entity.name.class"], settings: { foreground: "var(--code-type)" } },
-    { scope: ["variable.parameter", "variable.other.property"], settings: { foreground: "var(--code-variable)" } },
-  ],
-};
-
-let highlighter: Promise<HighlighterCore> | null = null;
-const loaded = new Set<string>();
-
-const getHighlighter = () => {
-  highlighter ??= Promise.all([import("shiki/core"), import("shiki/engine/javascript")]).then(
-    ([{ createHighlighterCore }, { createJavaScriptRegexEngine }]) =>
-      createHighlighterCore({ themes: [THEME], langs: [], engine: createJavaScriptRegexEngine() }),
-  );
-  return highlighter;
-};
-
-/** Lines of coloured tokens, or null for a language without a grammar here. */
+/** A missing worker or refused grammar leaves the original plain text visible. */
 export async function highlight(code: string, lang: string): Promise<Token[][] | null> {
-  const id = languageId(lang);
-  const load = id ? LANGUAGES[id] : undefined;
-  if (!id || !load) return null;
-  const core = await getHighlighter();
-  if (!loaded.has(id)) {
-    const grammar = (await load()) as { default: Parameters<HighlighterCore["loadLanguage"]>[0] };
-    await core.loadLanguage(grammar.default);
-    loaded.add(id);
+  if (code.length < 16_384) return localHighlight(code, lang);
+  if (!languageId(lang) || typeof Worker === "undefined") return null;
+  try {
+    if (!worker) {
+      worker = new Worker(new URL("./highlight.worker.ts", import.meta.url), { type: "module" });
+      worker.onerror = worker.onmessageerror = stop;
+      worker.onmessage = ({ data }: MessageEvent<{ id: number; lines: Token[][] | null }>) => {
+        pending.get(data.id)?.(data.lines);
+        pending.delete(data.id);
+      };
+    }
+    const id = nextId++;
+    const result = new Promise<Token[][] | null>((resolve) => {
+      const timeout = setTimeout(stop, 30_000);
+      pending.set(id, (lines) => { clearTimeout(timeout); resolve(lines); });
+    });
+    worker.postMessage({ id, code, lang });
+    return result;
+  } catch {
+    stop();
+    return null;
   }
-  return core.codeToTokensBase(code, { lang: id as never, theme: "orbyn" });
 }

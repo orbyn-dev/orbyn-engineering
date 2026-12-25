@@ -13,6 +13,7 @@ import { inlineText, parseInline, type Block, type InlineNode } from "../../../l
 import { fileLinkTarget, inlineCodeFileTarget, safeHref, threadLinkId } from "../../../lib/links";
 import { Mermaid } from "./Mermaid";
 import { createBlockParser } from "./stream/streamBlocks";
+import { useStreamingText } from "./stream/useStreamingText";
 import { Tex } from "./Tex";
 
 /**
@@ -358,9 +359,10 @@ export function MarkdownPreview({ text }: { text: string }) {
   return <div className="md">{blocks.map((block, at) => renderBlock(block, at, String(at), true))}</div>;
 }
 
-export function Markdown({ text, projectId = null, remoteImages = "render", repoId, renderText }: { text: string; projectId?: string | null; remoteImages?: "render" | "link"; /** The repository whose file is drawn: its relative media and links are that repository's, never the thread's folder's. */ repoId?: string; /** Optional safe transform for plain prose text nodes (skipped in code, links, and previews). */ renderText?: TextRenderer }) {
+export function Markdown({ text, streaming = false, projectId = null, remoteImages = "render", repoId, renderText }: { text: string; streaming?: boolean; projectId?: string | null; remoteImages?: "render" | "link"; /** The repository whose file is drawn: its relative media and links are that repository's, never the thread's folder's. */ repoId?: string; /** Optional safe transform for plain prose text nodes (skipped in code, links, and previews). */ renderText?: TextRenderer }) {
   const [parse] = useState(createBlockParser);
-  const blocks = useMemo(() => parse(text), [parse, text]);
+  const visible = useStreamingText(text, streaming);
+  const blocks = useMemo(() => parse(visible), [parse, visible]);
   const route = useRoute();
   const source = useContext(MarkdownSourceContext);
   const threadId = source ? source.threadId : route.name === "thread" ? route.id : null;
