@@ -25,7 +25,7 @@ pub struct AddedLane {
     pub updated_unix: i64,
 }
 
-fn row(r: &Row<'_>) -> rusqlite::Result<AddedLane> {
+pub(super) fn row(r: &Row<'_>) -> rusqlite::Result<AddedLane> {
     Ok(AddedLane {
         id: r.get("id")?,
         subject_id: r.get("subject_id")?,

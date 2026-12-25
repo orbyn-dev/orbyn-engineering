@@ -25,6 +25,9 @@ mod crew_chief_comms;
 mod crew_dispatch_intents;
 #[path = "core/crew_flow.rs"]
 mod crew_flow;
+#[path = "core/flow_batch.rs"]
+mod flow_batch;
+pub use flow_batch::{CrewFlowBatch, CrewRead, CrewTaskData};
 #[cfg(test)]
 #[path = "core/crew_formats_tests.rs"]
 mod crew_formats_tests;

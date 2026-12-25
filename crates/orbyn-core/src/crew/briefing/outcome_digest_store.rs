@@ -318,10 +318,14 @@ impl Core {
             answered_tasks.extend(self.store.crew_answered_question_tasks(chunk)?);
         }
 
+        let batch = self.store.crew_flow_batch(
+            task_ids.iter().map(String::as_str),
+            crate::store::CrewRead::Results,
+        )?;
         let mut candidates = Vec::with_capacity(window_tasks.len());
         for (task, parsed_created, completed_at_ms, timestamp_invalid) in window_tasks {
             let merge = merges_by_task.get(&task.id);
-            let results = self.store.crew_results(&task.id)?;
+            let results = &batch.get(&task.id)?.results;
             let final_result = results
                 .iter()
                 .rev()

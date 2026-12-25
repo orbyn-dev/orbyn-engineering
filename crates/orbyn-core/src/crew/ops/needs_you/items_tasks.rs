@@ -1,6 +1,5 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
@@ -12,7 +11,6 @@ use crate::crew::flow::scrub::Scrub;
 use crate::crew::wire_name;
 use crate::error::Result;
 use crate::plugins::kernel::CallCancel;
-use crate::redaction::Redactor;
 use crate::store::NeedsYouTask;
 use crate::util::format_unix;
 
@@ -20,17 +18,24 @@ impl NeedsYouReader<'_> {
     pub(super) fn collect_task_needs_you(
         &self,
         (scope, cancel): (Scope<'_>, Option<CallCancel<'_>>),
-        person: &Arc<Redactor>,
+        titles: &mut Vec<(usize, String)>,
         scrubs: &mut BTreeMap<String, Scrub>,
         seen: &mut BTreeSet<String>,
         items: &mut Vec<wire::NeedsYouItem>,
         stopped: &mut Vec<NeedsYouTask>,
     ) -> Result<()> {
         check_cancelled(cancel)?;
-        for waiting in self
+        let refusals = self
             .store
-            .crew_could_not_stop(scope.crew(), scope.project())?
-        {
+            .crew_could_not_stop(scope.crew(), scope.project())?;
+        let batch = self.store.batch(
+            refusals
+                .iter()
+                .filter(|w| scope.keeps(w.project_id.as_deref(), &w.task.crew_id))
+                .map(|w| w.task.id.as_str()),
+            crate::store::CrewRead::Refusals,
+        )?;
+        for waiting in refusals {
             if !scope.keeps(waiting.project_id.as_deref(), &waiting.task.crew_id) {
                 continue;
             }
@@ -38,8 +43,9 @@ impl NeedsYouReader<'_> {
                 continue;
             }
             let kind = wire::NeedsYouKind::CouldNotStop;
-            let brief = self.store.crew_brief(&waiting.task.id)?;
-            let route = self.store.crew_route_decisions(&waiting.task.id)?.pop();
+            let data = batch.get(&waiting.task.id)?;
+            let brief = &data.brief;
+            let route = data.routes.last();
             let scrub = match scrubs.entry(waiting.task.crew_id.clone()) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => entry.insert(self.scrub(&waiting.task.crew_id)?),
@@ -106,7 +112,8 @@ impl NeedsYouReader<'_> {
             } else {
                 (line(scrub.text(&asked, REASON_MAX)), line(question))
             };
-            let name = self.needs_you_title(person, scrubs, &wait.task.id, &wait.task.crew_id)?;
+            titles.push((items.len(), wait.task.id.clone()));
+            let name = None;
             items.push(wire::NeedsYouItem {
                 id: wait.task.id.clone(),
                 kind,
@@ -133,11 +140,22 @@ impl NeedsYouReader<'_> {
         }
 
         check_cancelled(cancel)?;
-        for place in self.store.crew_tasks_in_states(
+        let places = self.store.crew_tasks_in_states(
             &["needs_person", "stopped"],
             scope.crew(),
             scope.project(),
-        )? {
+        )?;
+        let batch = self.store.batch(
+            places
+                .iter()
+                .filter(|p| {
+                    p.task.state == "needs_person"
+                        && scope.keeps(p.project_id.as_deref(), &p.task.crew_id)
+                })
+                .map(|p| p.task.id.as_str()),
+            crate::store::CrewRead::NeedsYou,
+        )?;
+        for place in places {
             if !scope.keeps(place.project_id.as_deref(), &place.task.crew_id) {
                 continue;
             }
@@ -145,13 +163,17 @@ impl NeedsYouReader<'_> {
                 stopped.push(place);
                 continue;
             }
-            let kind = if self.task_could_not_start(&place.task)? {
-                wire::NeedsYouKind::CouldNotStart
-            } else if !self
-                .store
-                .crew_manual_checks_waiting(&place.task.id)?
-                .is_empty()
+            let data = batch.get(&place.task.id)?;
+            let kind = if data
+                .run
+                .as_ref()
+                .is_some_and(|r| r.last_report_run.is_none() && r.attempts == 0)
+                && data.fixes.is_empty()
+                && data.evidence.is_empty()
+                && data.gates.is_empty()
             {
+                wire::NeedsYouKind::CouldNotStart
+            } else if data.manual_waiting {
                 wire::NeedsYouKind::ManualCheck
             } else {
                 wire::NeedsYouKind::TaskNeedsPerson
@@ -163,8 +185,13 @@ impl NeedsYouReader<'_> {
                     Entry::Occupied(entry) => entry.into_mut(),
                     Entry::Vacant(entry) => entry.insert(self.scrub(&place.task.crew_id)?),
                 };
-                let (reason, question, hidden, undecided) =
-                    self.needs_you_reason(&place.task.id, scrub)?;
+                let (reason, question, hidden, undecided) = super::needs_you_reason(
+                    data.results
+                        .iter()
+                        .rfind(|r| r.state == wire::ResultState::NeedsPerson)
+                        .map(|r| r.summary.as_str()),
+                    scrub,
+                );
                 let reason = match reason {
                     Some(reason) => Some(reason),
                     None => fixed_reason(kind).map(str::to_owned),
@@ -178,8 +205,10 @@ impl NeedsYouReader<'_> {
                 )
             };
             if seen.insert(place.task.id.clone()) {
-                let name =
-                    self.needs_you_title(person, scrubs, &place.task.id, &place.task.crew_id)?;
+                let name = data
+                    .brief
+                    .as_ref()
+                    .and_then(|b| line(scrubs[&place.task.crew_id].text(&b.outcome, REASON_MAX)));
                 items.push(wire::NeedsYouItem {
                     id: place.task.id.clone(),
                     kind,
@@ -223,7 +252,8 @@ impl NeedsYouReader<'_> {
                 continue;
             }
             // The merge record keeps no pull request title (the forge intent holds only its number), so the task's title names it.
-            let name = self.needs_you_title(person, scrubs, &merge.task_id, &merge.crew_id)?;
+            titles.push((items.len(), merge.task_id.clone()));
+            let name = None;
             items.push(wire::NeedsYouItem {
                 id: merge.task_id.clone(),
                 kind: wire::NeedsYouKind::MergeWaiting,
@@ -263,7 +293,8 @@ impl NeedsYouReader<'_> {
                 {
                     continue;
                 }
-                let name = self.needs_you_title(person, scrubs, &hold.task_id, &hold.crew_id)?;
+                titles.push((items.len(), hold.task_id.clone()));
+                let name = None;
                 items.push(wire::NeedsYouItem {
                     kind: wire::NeedsYouKind::CommandApproval,
                     id: hold.id,

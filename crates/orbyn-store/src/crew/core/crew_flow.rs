@@ -501,51 +501,36 @@ impl Store {
     ) -> Result<(Vec<MessageEdge>, bool)> {
         let conn = self.reader();
         let (floor, cut) = window_floor(&conn, MESSAGE_ROWS, crew_id, window)?;
+        // Only the newest delivery per recipient counts, and only a unanimous mode is shown.
         let mut statement = conn.prepare(
-            "SELECT m.sender, m.recipient, m.kind, COUNT(*), MAX(m.rowid) FROM crew_messages m
-             JOIN crew_tasks t ON t.id = m.task_id WHERE t.crew_id = ?1 AND m.rowid >= ?3
-             GROUP BY m.sender, m.recipient, m.kind ORDER BY MAX(m.rowid) DESC LIMIT ?2",
+            "WITH edges AS (
+                 SELECT m.sender, m.recipient, m.kind, COUNT(*) AS n, MAX(m.rowid) AS newest
+                 FROM crew_messages m JOIN crew_tasks t ON t.id = m.task_id
+                 WHERE t.crew_id = ?1 AND m.rowid >= ?3
+                 GROUP BY m.sender, m.recipient, m.kind ORDER BY newest DESC LIMIT ?2
+             )
+             SELECT e.sender, e.recipient, e.kind, e.n,
+                    CASE WHEN COUNT(DISTINCT d.mode) = 1 THEN MIN(d.mode) END,
+                    CASE WHEN json_valid(m.body) THEN json_extract(m.body, '$.created_at') END,
+                    COUNT(d.recipient)
+             FROM edges e JOIN crew_messages m ON m.rowid = e.newest
+             LEFT JOIN crew_deliveries d ON d.message_id = m.id
+               AND d.id = (SELECT MAX(id) FROM crew_deliveries WHERE message_id = m.id AND recipient = d.recipient)
+             GROUP BY e.newest ORDER BY e.newest DESC",
         )?;
-        let rows: Vec<(String, String, String, u32, i64)> = statement
+        let edges = statement
             .query_map(rusqlite::params![crew_id, limit, floor], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
+                Ok(MessageEdge {
+                    sender: row.get(0)?,
+                    recipient: row.get(1)?,
+                    kind: row.get(2)?,
+                    count: row.get(3)?,
+                    mode: row.get(4)?,
+                    newest_at: row.get(5)?,
+                    recipients: row.get(6)?,
+                })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        let mut newest = conn.prepare(
-            "SELECT CASE WHEN COUNT(DISTINCT d.mode) = 1 THEN MIN(d.mode) END, COUNT(DISTINCT d.recipient),
-                    (SELECT json_extract(body, '$.created_at') FROM crew_messages WHERE rowid = ?1)
-             FROM crew_deliveries d JOIN crew_messages x ON x.id = d.message_id
-             WHERE x.rowid = ?1
-               AND d.id = (SELECT MAX(id) FROM crew_deliveries WHERE message_id = d.message_id AND recipient = d.recipient)",
-        )?;
-        let mut edges = Vec::new();
-        for (sender, recipient, kind, count, rowid) in rows {
-            // The mode only when every recipient's newest row agrees; otherwise none, never one recipient's state.
-            let (mode, recipients, newest_at) = newest
-                .query_row([rowid], |row| {
-                    Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, u32>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                    ))
-                })
-                .unwrap_or((None, 0, None));
-            edges.push(MessageEdge {
-                sender,
-                recipient,
-                kind,
-                count,
-                mode,
-                newest_at,
-                recipients,
-            });
-        }
         Ok((edges, cut))
     }
 
@@ -565,18 +550,20 @@ impl Store {
             |row| row.get(0),
         )?;
         let mut statement = conn.prepare(
-            "SELECT m.id, m.sender, m.recipient, m.kind,
+            "WITH page AS (
+                 SELECT m.rowid AS seq, m.id, m.sender, m.recipient, m.kind, m.body
+                 FROM crew_messages m JOIN crew_tasks t ON t.id = m.task_id
+                 WHERE t.crew_id = ?1 AND (?2 IS NULL OR m.sender = ?2 OR m.recipient = ?2)
+                 ORDER BY m.rowid DESC LIMIT ?3 OFFSET ?4
+             )
+             SELECT m.id, m.sender, m.recipient, m.kind,
                     json_extract(m.body, '$.created_at'), json_extract(m.body, '$.in_reply_to'),
-                    (SELECT CASE WHEN COUNT(DISTINCT d.mode) = 1 THEN MIN(d.mode) END FROM crew_deliveries d
-                      WHERE d.message_id = m.id
-                        AND d.id = (SELECT MAX(id) FROM crew_deliveries WHERE message_id = d.message_id AND recipient = d.recipient)),
-                    (SELECT CASE WHEN COUNT(DISTINCT d.mode) = 1 THEN MAX(d.at) END FROM crew_deliveries d
-                      WHERE d.message_id = m.id
-                        AND d.id = (SELECT MAX(id) FROM crew_deliveries WHERE message_id = d.message_id AND recipient = d.recipient)),
-                    (SELECT COUNT(DISTINCT d.recipient) FROM crew_deliveries d WHERE d.message_id = m.id)
-             FROM crew_messages m JOIN crew_tasks t ON t.id = m.task_id
-             WHERE t.crew_id = ?1 AND (?2 IS NULL OR m.sender = ?2 OR m.recipient = ?2)
-             ORDER BY m.rowid DESC LIMIT ?3 OFFSET ?4",
+                    CASE WHEN COUNT(DISTINCT d.mode) = 1 THEN MIN(d.mode) END,
+                    CASE WHEN COUNT(DISTINCT d.mode) = 1 THEN MAX(d.at) END,
+                    COUNT(d.recipient)
+             FROM page m LEFT JOIN crew_deliveries d ON d.message_id = m.id
+               AND d.id = (SELECT MAX(id) FROM crew_deliveries WHERE message_id = m.id AND recipient = d.recipient)
+             GROUP BY m.seq ORDER BY m.seq DESC",
         )?;
         let rows = statement
             .query_map(rusqlite::params![crew_id, member, limit, offset], |row| {

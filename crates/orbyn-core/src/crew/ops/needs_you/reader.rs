@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
-use super::{QUESTION_MAX, REASON_MAX, line};
-use crate::crew::{autopilot::HeldWaiting, flow::scrub::Scrub, settle::UNDECIDED_CHECKS};
+use crate::crew::{autopilot::HeldWaiting, flow::scrub::Scrub};
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::CallCancel;
 use crate::{redaction::Redactor, store as st};
@@ -24,11 +23,8 @@ pub(super) struct NeedsYouStore<'a>(&'a st::Store);
 impl NeedsYouStore<'_> {
     fwd_read! {
         fn crew_could_not_stop(c: Opt<'_>, p: Opt<'_>) -> Vec<st::CouldNotStopTask>;
-        fn crew_brief(id: &str) -> Option<wire::Brief>;
-        fn crew_route_decisions(id: &str) -> Vec<wire::RouteDecision>;
         fn crew_worker_questions(c: Opt<'_>, p: Opt<'_>) -> Vec<st::WorkerQuestionWait>;
         fn crew_tasks_in_states(s: &[&str], c: Opt<'_>, p: Opt<'_>) -> Vec<st::NeedsYouTask>;
-        fn crew_manual_checks_waiting(id: &str) -> Vec<String>;
         fn crew_waiting_merges(c: Opt<'_>, p: Opt<'_>) -> Vec<st::MergeRecord>;
         fn crew_projects_of_tasks(ids: &[String]) -> BTreeMap<String, String>;
         fn crew_waiting_merge_entries(c: Opt<'_>, p: Opt<'_>) -> Vec<st::MergeEntry>;
@@ -46,8 +42,28 @@ impl NeedsYouStore<'_> {
         self.0.counterexample_escalated_findings()
     }
 
-    pub(super) fn crew_task(&self, id: &str) -> Result<Option<st::CrewTask>> {
-        self.0.crew_task(id)
+    pub(super) fn batch<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a str>,
+        view: st::CrewRead,
+    ) -> Result<st::CrewFlowBatch> {
+        self.0.crew_flow_batch(ids, view)
+    }
+
+    pub(super) fn titles(&self, ids: &[String]) -> Result<BTreeMap<String, wire::Brief>> {
+        let mut briefs = BTreeMap::new();
+        for chunk in ids.chunks(500) {
+            briefs.extend(self.0.crew_briefs_of_tasks(chunk)?);
+        }
+        Ok(briefs)
+    }
+
+    pub(super) fn task_ids(&self, ids: &[String]) -> Result<BTreeSet<String>> {
+        let mut tasks = BTreeSet::new();
+        for chunk in ids.chunks(500) {
+            tasks.extend(self.0.crew_task_created_at(chunk)?.into_keys());
+        }
+        Ok(tasks)
     }
 }
 
@@ -91,41 +107,12 @@ impl<'a> NeedsYouReader<'a> {
     pub(super) fn now(&self) -> i64 {
         self.now
     }
-    pub(super) fn task_could_not_start(&self, t: &st::CrewTask) -> Result<bool> {
-        let s = self.store.0;
-        let idle = |r: st::CrewRun| r.last_report_run.is_none() && r.attempts == 0;
-        Ok(t.state == "needs_person"
-            && s.crew_run(&t.id)?.is_some_and(idle)
-            && s.crew_fixes_of(&t.id)?.is_empty()
-            && s.crew_evidence(&t.id)?.is_empty()
-            && s.crew_gates(&t.id)?.is_empty())
-    }
     pub(super) fn projects(&self) -> Result<Vec<wire::Project>> {
         let mut projects = self.store.0.list_projects()?;
         if let Some(root) = self.library_root.as_deref() {
             projects.iter_mut().for_each(|p| p.library = p.path == root);
         }
         Ok(projects)
-    }
-    pub(super) fn needs_you_reason(
-        &self,
-        task_id: &str,
-        sc: &Scrub,
-    ) -> Result<(Option<String>, Option<String>, bool, bool)> {
-        let rows = self.store.0.crew_results(task_id)?;
-        let Some(r) = rows
-            .into_iter()
-            .rev()
-            .find(|r| r.state == wire::ResultState::NeedsPerson)
-        else {
-            return Ok((None, None, false, false));
-        };
-        let (q, hidden) = sc.marked(&r.summary, QUESTION_MAX);
-        if hidden {
-            return Ok((None, None, true, false));
-        }
-        let reason = line(sc.text(&r.summary, REASON_MAX));
-        Ok((reason, line(q), false, r.summary == UNDECIDED_CHECKS))
     }
 }
 

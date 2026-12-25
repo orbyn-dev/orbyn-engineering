@@ -174,15 +174,20 @@ impl Core {
         let mut threads = Vec::new();
         let mut rows = Vec::new();
         let had_tasks = !tasks.is_empty();
+        let batch = self.store.crew_flow_batch(
+            tasks.iter().map(|t| t.id.as_str()),
+            crate::store::CrewRead::Map,
+        )?;
         for task in tasks {
-            let Some(run) = self.store.crew_run(&task.id)? else {
+            let data = batch.get(&task.id)?;
+            let Some(run) = &data.run else {
                 continue;
             };
             if let Some(thread) = &run.worker_thread_id {
                 threads.push(thread.clone());
             }
-            let brief = self.store.crew_brief(&task.id)?;
-            let route = self.store.crew_route_decisions(&task.id)?.pop();
+            let brief = data.brief.as_ref();
+            let route = data.routes.last();
             rows.push((task, run, brief, route));
         }
         let last: BTreeMap<String, String> = self
@@ -268,10 +273,14 @@ impl Core {
                 .map(|at| now.saturating_sub(at).max(0));
             let grants = brief.as_ref().map(|b| &b.files);
             // KC3: the one working function, with the latest fix as the only work that outlives the task's state.
-            let latest_fix = match self.store.crew_fixes_of(&task.id)?.last() {
-                Some(fix) => self.store.crew_task(&fix.fix_task_id)?.map(|t| t.state),
-                None => None,
-            };
+            let data = batch.get(&task.id)?;
+            let latest_fix = data.fixes.last().and_then(|(_, state)| state.as_deref());
+            let branch = data
+                .results
+                .iter()
+                .rev()
+                .find_map(|result| result.branch.as_ref())
+                .map(|b| scrub.text(b.as_str(), super::artifacts::BRANCH_MAX));
             let node_tokens = run
                 .worker_thread_id
                 .as_deref()
@@ -343,8 +352,8 @@ impl Core {
                 effort: route.as_ref().map(|r| wire_name(&r.effort)),
                 state: Some(task.state.clone()),
                 quiet: quiet_of(&task.state, idle),
-                branch: super::artifacts::published_branch(&self.store, &[&task.id], &scrub)?,
-                working: flow_working(working(&task.state, latest_fix.as_deref())),
+                branch,
+                working: flow_working(working(&task.state, latest_fix)),
                 engine_status: engine_status(&engine),
                 subagents,
                 outcome: brief

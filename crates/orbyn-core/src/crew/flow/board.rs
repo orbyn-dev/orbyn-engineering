@@ -122,7 +122,6 @@ impl Core {
     /// field does not name, because its dismissible wait was dismissed here, has no kind but keeps the task's own refusal sentence:
     /// it sits on the Stopped rail and says why it never ran.
     fn board_card(
-        store: &crate::store::Store,
         facts: &Facts,
         scrub: &Scrub,
         wait: Option<&wire::NeedsYouItem>,
@@ -133,7 +132,7 @@ impl Core {
         let reason = match wait {
             Some(item) => item.reason.clone(),
             None if task.state == "needs_person" && facts.could_not_start() => {
-                Self::needs_you_reason(store, facts, scrub)?.0
+                crate::crew::needs_you::needs_you_reason(facts.refusal.as_deref(), scrub).0
             }
             None => None,
         };
@@ -147,10 +146,8 @@ impl Core {
         // KC3: the one working function answers, and the latest fix is the only work that outlives the task's state.
         let latest_fix = facts.fixes.last().map(|(_, state)| state.as_str());
         let could_not_start = facts.could_not_start();
-        let can_reassign = facts
-            .run
-            .as_ref()
-            .is_some_and(|r| !matches!(store.background_run(&r.lead_thread_id), Ok(Some(_))))
+        let can_reassign = facts.run.is_some()
+            && !facts.background
             && (could_not_start || !crate::crew::lifecycle::is_final(&task.state));
         Ok((
             overdue || high,
@@ -220,7 +217,7 @@ impl Core {
             .needs_you_all(Scope::Crew(&facts.task.crew_id))?
             .into_iter()
             .find(|item| item.id == facts.task.id);
-        let (_, card) = Self::board_card(&self.store, &facts, &scrub, wait.as_ref())?;
+        let (_, card) = Self::board_card(&facts, &scrub, wait.as_ref())?;
         Ok(card)
     }
 
@@ -304,10 +301,14 @@ impl Core {
         let mut kinds = std::collections::BTreeMap::new();
         let mut grouped: Vec<Vec<(bool, wire::FlowCard)>> =
             COLUMNS.iter().map(|_| Vec::new()).collect();
+        let batch = store.crew_flow_batch(
+            tasks.iter().map(|t| t.id.as_str()),
+            crate::store::CrewRead::Board,
+        )?;
         for task in tasks {
-            let facts = Facts::from_store(store, task, serde_json::Value::Null)?;
+            let facts = Facts::from_batch(&batch, task, serde_json::Value::Null)?;
             let wait = waits.get(&facts.task.id);
-            let (urgent, card) = Self::board_card(store, &facts, &scrub, wait)?;
+            let (urgent, card) = Self::board_card(&facts, &scrub, wait)?;
             if let Some(name) = &card.engine {
                 *engines.entry(name.clone()).or_insert(0u32) += 1;
             }

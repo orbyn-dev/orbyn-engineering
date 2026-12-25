@@ -193,17 +193,17 @@ impl Core {
             passed: 0,
         };
         let mut matched: Vec<(bool, wire::FlowTaskRow)> = Vec::new();
-        for task in tasks {
-            let state = task.state.clone();
-            let facts = self.flow_facts(task)?;
+        for facts in self.flow_facts_batch(tasks)? {
+            let facts = facts?;
+            let state = &facts.task.state;
             let line = cells(&facts, waits.get(&facts.task.id).copied());
             counts.all += 1;
-            let needs = in_filter(&line, &state, wire::FlowFilter::NeedsYou);
+            let needs = in_filter(&line, state, wire::FlowFilter::NeedsYou);
             counts.needs_you += u32::from(needs);
-            counts.reviewing += u32::from(in_filter(&line, &state, wire::FlowFilter::Reviewing));
-            counts.failed += u32::from(in_filter(&line, &state, wire::FlowFilter::Failed));
-            counts.passed += u32::from(in_filter(&line, &state, wire::FlowFilter::Passed));
-            if !in_filter(&line, &state, filter) {
+            counts.reviewing += u32::from(in_filter(&line, state, wire::FlowFilter::Reviewing));
+            counts.failed += u32::from(in_filter(&line, state, wire::FlowFilter::Failed));
+            counts.passed += u32::from(in_filter(&line, state, wire::FlowFilter::Passed));
+            if !in_filter(&line, state, filter) {
                 continue;
             }
             let row = flow_row(&facts, line, &scrub);

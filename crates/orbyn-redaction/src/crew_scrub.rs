@@ -197,17 +197,28 @@ pub fn crew_key_needles(
     crew_id: &str,
 ) -> std::result::Result<Vec<String>, CrewError> {
     let mut needles = Vec::new();
-    for (task, _) in store
+    let ids: Vec<_> = store
         .crew_tasks_in_crew(crew_id)
         .map_err(crew_store_error)?
-    {
-        if let Some(key) = store.crew_answer_key(&task.id).map_err(crew_store_error)? {
-            needles.extend(key_needles(&key));
-        }
-        // A repro the lead used to decide a finding is stored apart from any key, and is as secret as one.
-        for repro in store.crew_repros_of(&task.id).map_err(crew_store_error)? {
-            if let Ok(check) = serde_json::from_str::<CrewCheck>(&repro.repro) {
-                needles.extend(check_needles(&[check]));
+        .into_iter()
+        .map(|(t, _)| t.id)
+        .collect();
+    for chunk in ids.chunks(500) {
+        let keys = store
+            .crew_answer_keys_of_tasks(chunk)
+            .map_err(crew_store_error)?;
+        let repros = store
+            .crew_repros_of_tasks(chunk)
+            .map_err(crew_store_error)?;
+        // Preserve the original task order and, within each task, key before repros.
+        for id in chunk {
+            if let Some(key) = keys.get(id) {
+                needles.extend(key_needles(key));
+            }
+            for repro in repros.get(id).into_iter().flatten() {
+                if let Ok(check) = serde_json::from_str::<CrewCheck>(repro) {
+                    needles.extend(check_needles(&[check]));
+                }
             }
         }
     }

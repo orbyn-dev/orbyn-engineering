@@ -59,24 +59,24 @@ impl Store {
         // Fetch only the step array of the last revision (at most 100 steps).
         // Do not filter away a tombstone until after selecting that revision.
         let mut read = tx.prepare_cached(
-            "SELECT r.plan_id, r.revision, json_extract(r.payload, '$.steps')
-             FROM threads t JOIN session_plan_revisions r ON r.thread_id=t.id
+            "SELECT t.id, r.plan_id, r.revision, json_extract(r.payload, '$.steps')
+             FROM json_each(?1) selected JOIN threads t ON t.id=selected.value
+             JOIN session_plan_revisions r ON r.thread_id=t.id
                AND r.revision=(SELECT MAX(v.revision) FROM session_plan_revisions v WHERE v.thread_id=t.id)
-             WHERE t.id=?1 AND t.project_id=?2 AND r.project_id=?2 AND r.payload IS NOT NULL
+             WHERE t.project_id=?2 AND r.project_id=?2 AND r.payload IS NOT NULL
                AND t.archived_at IS NULL AND t.removed_project_name IS NULL AND t.scratch=0
                AND t.parent_thread_id IS NULL AND t.relation IS NOT 'subagent'
                AND NOT EXISTS(SELECT 1 FROM crew_runs WHERE worker_thread_id=t.id)
-               AND NOT EXISTS(SELECT 1 FROM crew_background_runs WHERE id=t.id)",
+               AND NOT EXISTS(SELECT 1 FROM crew_background_runs WHERE id=t.id)
+             ORDER BY selected.key",
         )?;
-        for thread in candidates.into_iter().take(SESSION_LIMIT) {
-            let row: Option<(String, u32, String)> = read
-                .query_row(params![thread, project], |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
-                .optional()?;
-            let Some((plan_id, revision, steps)) = row else {
-                continue;
-            };
+        let ids = serde_json::to_string(&candidates[..candidates.len().min(SESSION_LIMIT)])?;
+        let mut rows = read.query(params![ids, project])?;
+        while let Some(row) = rows.next()? {
+            let thread: String = row.get(0)?;
+            let plan_id: String = row.get(1)?;
+            let revision: u32 = row.get(2)?;
+            let steps: String = row.get(3)?;
             for step in serde_json::from_str::<Vec<SessionPlanStep>>(&steps)? {
                 if !step.title.to_lowercase().contains(&needle) {
                     continue;

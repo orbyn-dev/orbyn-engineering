@@ -114,21 +114,20 @@ pub fn status_of(rounds: &[(u32, Vec<String>)], round: u32, fingerprint: &str) -
 impl Core {
     /// What one review run spent, as the result it stored records it. A run that has not ended yet, or whose
     /// engine reports no usage, has nothing to state: the fields stay null rather than zero.
-    fn spent_on_review(&self, task_id: &str) -> Result<LaneCost, CrewError> {
-        let mut results = self.store.crew_results(task_id).map_err(internal)?;
-        let Some(result) = results.pop() else {
-            return Ok(LaneCost {
+    fn spent_on_review(data: &crate::store::CrewTaskData) -> LaneCost {
+        let Some(result) = data.results.last() else {
+            return LaneCost {
                 runs: 1,
                 ..LaneCost::default()
-            });
+            };
         };
-        Ok(LaneCost {
+        LaneCost {
             runs: 1,
             turns: result.usage.turns,
             minutes: result.usage.minutes,
             tokens_in: result.usage.tokens_in,
             tokens_out: result.usage.tokens_out,
-        })
+        }
     }
 
     pub(super) fn crew_status_tool(
@@ -147,9 +146,21 @@ impl Core {
 
     /// The review of finished work, as the lead reads it.
     pub fn review_status(&self, subject: &str) -> Result<Value, CrewError> {
-        let reviews = self.store.crew_reviews_of(subject).map_err(internal)?;
-        let controls = self.store.crew_review_controls(subject).map_err(internal)?;
-        let added_lanes = self.store.crew_added_lanes(subject).map_err(internal)?;
+        let batch = self
+            .store
+            .crew_flow_batch([subject], crate::store::CrewRead::Review)
+            .map_err(internal)?;
+        Self::review_from_batch(&batch, subject)
+    }
+
+    pub(in crate::crew) fn review_from_batch(
+        batch: &crate::store::CrewFlowBatch,
+        subject: &str,
+    ) -> Result<Value, CrewError> {
+        let data = batch.get(subject).map_err(internal)?;
+        let reviews = &data.reviews;
+        let controls = &data.controls;
+        let added_lanes = &data.added_lanes;
         let is_cancelled_added = |task_id: &str| {
             added_lanes
                 .iter()
@@ -161,7 +172,7 @@ impl Core {
             .filter(|r| r.role == "finding_check")
             .map(|r| r.task_id.as_str())
             .collect();
-        let all_findings = self.store.crew_findings_of(subject).map_err(internal)?;
+        let all_findings = &data.findings;
         let cancelled_findings: std::collections::BTreeSet<String> = all_findings
             .iter()
             .filter(|f| {
@@ -170,19 +181,16 @@ impl Core {
             .map(|f| f.finding.id.as_str().to_owned())
             .collect();
         let findings: Vec<_> = all_findings
-            .into_iter()
+            .iter()
             .filter(|f| {
                 !second_runs.contains(&f.task_id.as_str()) && !is_cancelled_added(&f.task_id)
             })
             .collect();
-        let fixes = self.store.crew_fixes_of(subject).map_err(internal)?;
-        let gates = self.store.crew_gates(subject).map_err(internal)?;
-        let dismissals: BTreeMap<String, crate::store::FindingDismissal> = self
-            .store
-            .crew_finding_dismissals(subject)
-            .map_err(internal)?
-            .into_iter()
-            .map(|d| (d.finding_id.clone(), d))
+        let gates = &data.gates;
+        let dismissals: BTreeMap<_, _> = data
+            .dismissals
+            .iter()
+            .map(|d| (d.finding_id.as_str(), d))
             .collect();
 
         // Lane -> its rounds, with the fingerprints a finished round reported.
@@ -192,12 +200,9 @@ impl Core {
         // What the lanes cost, per run and in total, and what only the second blind lane cost (#1864).
         let mut lane_cost = LaneCost::default();
         let mut second_cost = LaneCost::default();
-        for review in &reviews {
-            let state = self
-                .store
-                .crew_task(&review.task_id)
-                .map_err(internal)?
-                .map_or_else(|| "gone".to_owned(), |t| t.state);
+        for review in reviews {
+            let lane = batch.get(&review.task_id).map_err(internal)?;
+            let state = lane.task.as_ref().map_or("gone", |t| t.state.as_str());
             if review.role == "finding_check" {
                 if review
                     .check_of
@@ -206,7 +211,7 @@ impl Core {
                 {
                     continue;
                 }
-                let cost = self.spent_on_review(&review.task_id)?;
+                let cost = Self::spent_on_review(lane);
                 second_cost.add(cost);
                 seconds.push(json!({
                     "finding": review.check_of, "lane": review.lane, "task": review.task_id, "state": state,
@@ -215,7 +220,7 @@ impl Core {
                 continue;
             }
             let cancelled_added = is_cancelled_added(&review.task_id);
-            let cost = self.spent_on_review(&review.task_id)?;
+            let cost = Self::spent_on_review(lane);
             if !cancelled_added {
                 lane_cost.add(cost);
             }
@@ -223,9 +228,9 @@ impl Core {
                 "round": review.round, "task": review.task_id, "state": state, "commit": review.commit,
                 "cancelled_added": cancelled_added,
                 "cost": cost.value(),
-                "same_engine_as_author": self.store.crew_run(&review.task_id).map_err(internal)?
+                "same_engine_as_author": lane.run.as_ref()
                     .is_some_and(|r| r.worker_thread_id.is_some())
-                    && self.store.crew_route_decisions(&review.task_id).map_err(internal)?
+                    && lane.routes
                     .iter().any(|d| d.reasons.iter().any(|r| r.code.as_str() == "same_engine_as_author")),
             }));
             if state == "passed" && !cancelled_added {
@@ -258,11 +263,19 @@ impl Core {
             })
         };
         let state_of = |task: &str| {
-            self.store
-                .crew_task(task)
-                .ok()
-                .flatten()
-                .map_or_else(String::new, |t| t.state)
+            data.fixes
+                .iter()
+                .find(|(f, _)| f.fix_task_id == task)
+                .and_then(|(_, s)| s.as_deref())
+                .or_else(|| {
+                    batch
+                        .get(task)
+                        .ok()?
+                        .task
+                        .as_ref()
+                        .map(|t| t.state.as_str())
+                })
+                .unwrap_or_default()
         };
         // A place is a lane and a file: a reworded claim is the same place. It blocks once a finding there is confirmed,
         // and stops blocking only when a fix that names it, and whose key proves the file changed, has passed and no later
@@ -273,14 +286,19 @@ impl Core {
         let mut blocked = false;
         for stored in &findings {
             let here = place(stored);
-            let cluster: Vec<&crate::store::StoredFinding> =
-                findings.iter().filter(|o| place(o) == here).collect();
+            let cluster: Vec<&crate::store::StoredFinding> = findings
+                .iter()
+                .copied()
+                .filter(|o| place(o) == here)
+                .collect();
             let confirmed = cluster.iter().any(|o| {
                 !dismissals.contains_key(o.finding.id.as_str())
                     && decision(o.finding.id.as_str()) == Some(GateDecision::Confirmed)
             });
-            let place_fixes: Vec<&crate::store::CrewFix> = fixes
+            let place_fixes: Vec<&crate::store::CrewFix> = data
+                .fixes
                 .iter()
+                .map(|(f, _)| f)
                 .filter(|f| {
                     cluster
                         .iter()
@@ -307,12 +325,7 @@ impl Core {
             let proven = cluster.iter().any(|o| {
                 !dismissals.contains_key(o.finding.id.as_str())
                     && decision(o.finding.id.as_str()) == Some(GateDecision::Confirmed)
-                    && self
-                        .store
-                        .crew_finding_repro(o.finding.id.as_str())
-                        .ok()
-                        .flatten()
-                        .is_some()
+                    && data.repros.contains(o.finding.id.as_str())
             });
             let blocks_place = confirmed && (fix_round.is_none() || !proven || reappeared);
             let own = decision(stored.finding.id.as_str());
@@ -377,7 +390,7 @@ impl Core {
                     })
                     .max_by_key(|r| r.round);
                 let gate = match latest {
-                    Some(review) => self.lane_gate(review, &review.commit, &json!(shown))?,
+                    Some(review) => Self::lane_gate(batch, review, &review.commit, &json!(shown))?,
                     None => None,
                 };
                 let removed = controls

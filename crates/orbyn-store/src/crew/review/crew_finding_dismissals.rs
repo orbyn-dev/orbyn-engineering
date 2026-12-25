@@ -18,7 +18,7 @@ pub struct FindingDismissal {
     pub created_unix: i64,
 }
 
-fn row(r: &Row<'_>) -> rusqlite::Result<FindingDismissal> {
+pub(super) fn row(r: &Row<'_>) -> rusqlite::Result<FindingDismissal> {
     Ok(FindingDismissal {
         finding_id: r.get("finding_id")?,
         subject_id: r.get("subject_id")?,

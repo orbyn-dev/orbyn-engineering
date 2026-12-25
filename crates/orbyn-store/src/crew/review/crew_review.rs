@@ -56,7 +56,7 @@ pub struct CrewFix {
     pub fingerprint: String,
 }
 
-fn review_row(row: &Row<'_>) -> rusqlite::Result<CrewReview> {
+pub(super) fn review_row(row: &Row<'_>) -> rusqlite::Result<CrewReview> {
     Ok(CrewReview {
         task_id: row.get("task_id")?,
         subject_id: row.get("subject_id")?,
@@ -68,7 +68,9 @@ fn review_row(row: &Row<'_>) -> rusqlite::Result<CrewReview> {
     })
 }
 
-fn finding_of(row: &Row<'_>) -> rusqlite::Result<(String, String, String, String, u32, String)> {
+pub(super) fn finding_of(
+    row: &Row<'_>,
+) -> rusqlite::Result<(String, String, String, String, u32, String)> {
     Ok((
         row.get("body")?,
         row.get("task_id")?,
@@ -79,7 +81,9 @@ fn finding_of(row: &Row<'_>) -> rusqlite::Result<(String, String, String, String
     ))
 }
 
-fn stored(parts: (String, String, String, String, u32, String)) -> Result<StoredFinding> {
+pub(super) fn stored(
+    parts: (String, String, String, String, u32, String),
+) -> Result<StoredFinding> {
     let (body, task_id, subject_id, lane, round, fingerprint) = parts;
     match read_object(&body)? {
         CrewObject::Finding(finding) => Ok(StoredFinding {

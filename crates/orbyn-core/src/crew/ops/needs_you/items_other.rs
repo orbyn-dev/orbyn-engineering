@@ -1,6 +1,5 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
@@ -13,7 +12,6 @@ use crate::crew::flow::scrub::Scrub;
 use crate::crew::{valid_id, wire_name};
 use crate::error::Result;
 use crate::plugins::kernel::CallCancel;
-use crate::redaction::Redactor;
 use crate::store::NeedsYouTask;
 use crate::util::format_unix;
 
@@ -21,7 +19,7 @@ impl NeedsYouReader<'_> {
     pub(super) fn collect_other_needs_you(
         &self,
         (scope, cancel): (Scope<'_>, Option<CallCancel<'_>>),
-        person: &Arc<Redactor>,
+        titles: &mut Vec<(usize, String)>,
         scrubs: &mut BTreeMap<String, Scrub>,
         seen: &mut BTreeSet<String>,
         items: &mut Vec<wire::NeedsYouItem>,
@@ -43,7 +41,8 @@ impl NeedsYouReader<'_> {
                 {
                     continue;
                 }
-                let name = self.needs_you_title(person, scrubs, &entry.task_id, &entry.crew_id)?;
+                titles.push((items.len(), entry.task_id.clone()));
+                let name = None;
                 items.push(wire::NeedsYouItem {
                     kind: wire::NeedsYouKind::MergeGateWaiting,
                     id: entry.task_id,
@@ -91,7 +90,8 @@ impl NeedsYouReader<'_> {
             bus_question_tasks.insert(wait.task.id.clone());
             let kind = wire::NeedsYouKind::TaskNeedsPerson;
             let asked = wait.message.body.as_str();
-            let name = self.needs_you_title(person, scrubs, &wait.task.id, &wait.task.crew_id)?;
+            titles.push((items.len(), wait.task.id.clone()));
+            let name = None;
             let scrub = match scrubs.entry(wait.task.crew_id.clone()) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => entry.insert(self.scrub(&wait.task.crew_id)?),
@@ -271,7 +271,8 @@ impl NeedsYouReader<'_> {
             {
                 continue;
             }
-            let name = self.needs_you_title(person, scrubs, &place.task.id, &place.task.crew_id)?;
+            titles.push((items.len(), place.task.id.clone()));
+            let name = None;
             items.push(wire::NeedsYouItem {
                 id: place.task.id.clone(),
                 kind: wire::NeedsYouKind::TripwireStop,
@@ -303,7 +304,8 @@ impl NeedsYouReader<'_> {
             if !stopped_twice || !seen.insert(place.task.id.clone()) {
                 continue;
             }
-            let name = self.needs_you_title(person, scrubs, &place.task.id, &place.task.crew_id)?;
+            titles.push((items.len(), place.task.id.clone()));
+            let name = None;
             items.push(wire::NeedsYouItem {
                 id: place.task.id.clone(),
                 kind: wire::NeedsYouKind::WorkerStoppedTwice,
@@ -335,7 +337,14 @@ impl NeedsYouReader<'_> {
         // the finding clears the item; a linked Crew task row is already shown by its own rule.
         check_cancelled(cancel)?;
         if scope.crew().is_none() {
-            for finding in self.store.counterexample_escalated_findings()? {
+            let findings = self.store.counterexample_escalated_findings()?;
+            let ids = findings
+                .iter()
+                .filter(|f| scope.keeps(Some(&f.project_id), ""))
+                .filter_map(|f| f.assignment.as_ref()?.task_id.clone())
+                .collect::<Vec<_>>();
+            let existing = self.store.task_ids(&ids)?;
+            for finding in findings {
                 if !scope.keeps(Some(&finding.project_id), "") {
                     continue;
                 }
@@ -346,7 +355,7 @@ impl NeedsYouReader<'_> {
                 else {
                     continue;
                 };
-                if self.store.crew_task(&task_id).ok().flatten().is_some() {
+                if existing.contains(&task_id) {
                     continue;
                 }
                 if !seen.insert(task_id.clone()) {
@@ -354,7 +363,7 @@ impl NeedsYouReader<'_> {
                 }
                 let safe_title = crate::crew::guard::redact(&finding.title);
                 let name = line(crate::redaction::cut_safely(
-                    &person.dotted(&safe_title),
+                    &self.person.dotted(&safe_title),
                     REASON_MAX,
                 ));
                 let sentence = format!(
@@ -362,7 +371,7 @@ impl NeedsYouReader<'_> {
                     safe_title, finding.attempts
                 );
                 let reason = line(crate::redaction::cut_safely(
-                    &person.dotted(&sentence),
+                    &self.person.dotted(&sentence),
                     REASON_MAX,
                 ));
                 items.push(wire::NeedsYouItem {
@@ -415,7 +424,7 @@ impl NeedsYouReader<'_> {
                         };
                         let safe = crate::crew::guard::redact(&project.name);
                         let name = line(crate::redaction::cut_safely(
-                            &person.labelled(safe.trim()),
+                            &self.person.labelled(safe.trim()),
                             REASON_MAX,
                         ));
                         items.push(wire::NeedsYouItem {
@@ -463,7 +472,7 @@ impl NeedsYouReader<'_> {
                     since: proposal.created_at,
                     dismissible: false,
                     reason: fixed_reason(wire::NeedsYouKind::RepairProposal).map(str::to_owned),
-                    name: line(person.labelled(proposal.title.trim())),
+                    name: line(self.person.labelled(proposal.title.trim())),
                     engine: None,
                     model: None,
                     task_kind: None,

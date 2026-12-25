@@ -105,7 +105,7 @@ fn strings(value: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn entry_row(row: &Row<'_>) -> rusqlite::Result<MergeEntry> {
+pub(super) fn entry_row(row: &Row<'_>) -> rusqlite::Result<MergeEntry> {
     Ok(MergeEntry {
         task_id: row.get("task_id")?,
         crew_id: row.get("crew_id")?,

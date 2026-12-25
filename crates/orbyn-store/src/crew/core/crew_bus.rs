@@ -162,39 +162,30 @@ impl Store {
 
     /// Every task of a crew with its run, oldest first. Its members are the runs' members.
     pub fn crew_tasks_in_crew(&self, crew_id: &str) -> Result<Vec<(CrewTask, CrewRun)>> {
-        let tasks: Vec<CrewTask> = {
-            let conn = self.reader();
-            let mut statement = conn.prepare(
-                "SELECT * FROM crew_tasks WHERE crew_id = ?1 ORDER BY created_at, rowid",
-            )?;
-            statement
-                .query_map([crew_id], task_row)?
-                .collect::<rusqlite::Result<_>>()?
-        };
-        let mut found = Vec::new();
-        for task in tasks {
-            if let Some(run) = self.crew_run(&task.id)? {
-                found.push((task, run));
-            }
-        }
-        Ok(found)
+        let conn = self.reader();
+        let mut statement = conn.prepare(
+            "SELECT t.*, r.* FROM crew_tasks t JOIN crew_runs r ON r.task_id=t.id
+             WHERE t.crew_id = ?1 ORDER BY t.created_at, t.rowid",
+        )?;
+        Ok(statement
+            .query_map([crew_id], |row| {
+                Ok((task_row(row)?, super::crew_runs::run_row(row)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
     }
 
     /// Whether every id names Evidence stored in one of the crew's tasks.
     pub fn crew_has_evidence(&self, crew_id: &str, ids: &[String]) -> Result<bool> {
         let conn = self.reader();
-        for id in ids {
-            let found: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM crew_evidence e JOIN crew_tasks t ON t.id = e.task_id
-                 WHERE t.crew_id = ?1 AND e.id = ?2",
-                params![crew_id, id],
-                |row| row.get(0),
-            )?;
-            if found == 0 {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        Ok(conn.query_row(
+            "SELECT NOT EXISTS (
+                SELECT value FROM json_each(?2)
+                EXCEPT SELECT e.id FROM crew_evidence e JOIN crew_tasks t ON t.id=e.task_id
+                       WHERE t.crew_id=?1
+            )",
+            params![crew_id, serde_json::to_string(ids)?],
+            |row| row.get(0),
+        )?)
     }
 
     /// Records how `message_id` reached `recipient`, or that it is held for the recipient's
