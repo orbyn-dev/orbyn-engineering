@@ -160,7 +160,7 @@ function fromWireCleanup(cleanup: boolean, current?: WorktreeCleanup): WorktreeC
 }
 
 const UI_TO_WIRE_PROVIDER: Record<string, string> = {
-  "claude sdk": "claude", claude: "claude",
+  "claude sdk": "claude", "claude code": "claude", claude: "claude",
   codex: "codex", opencode: "opencode",
   "gemini cli": "gemini", gemini: "gemini",
   deepseek: "deepseek", "deepseek harness": "deepseek", dsh: "deepseek",
