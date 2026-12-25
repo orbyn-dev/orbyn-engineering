@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::fixture;
 
-struct Served {
+pub(super) struct Served {
     inner: fixture::Served,
 }
 
@@ -24,7 +24,7 @@ impl Deref for Served {
     }
 }
 
-async fn serve(name: &str, preview: bool, remote: bool) -> Served {
+pub(super) async fn serve(name: &str, preview: bool, remote: bool) -> Served {
     let inner = fixture::serve_configured(
         &format!("orbynd-rerun-{name}"),
         remote,
@@ -41,7 +41,7 @@ async fn serve(name: &str, preview: bool, remote: bool) -> Served {
 
 impl Served {
     /// A repository with one commit, as a checkout.
-    fn checkout(&self, name: &str) -> PathBuf {
+    pub(super) fn checkout(&self, name: &str) -> PathBuf {
         let repo = self.dir.join(name);
         git(&repo, &["init", "-q"]);
         std::fs::write(repo.join("a.txt"), "a\n").unwrap();
@@ -74,7 +74,7 @@ impl Served {
         self.rerun_as(id, body, Some("token")).await
     }
 
-    fn audit(&self, prefix: &str) -> Vec<String> {
+    pub(super) fn audit(&self, prefix: &str) -> Vec<String> {
         let mut rows = self.core.store.list_audit(None, 200).unwrap();
         rows.reverse();
         rows.into_iter()

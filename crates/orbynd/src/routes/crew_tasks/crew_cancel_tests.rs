@@ -77,14 +77,17 @@ impl Served {
     }
 
     fn audit(&self, action: &str) -> usize {
-        self.core
-            .store
-            .list_audit(None, 100)
-            .unwrap()
-            .iter()
-            .filter(|row| row.action == action)
-            .count()
+        audit_count(&self.core, action)
     }
+}
+
+pub(super) fn audit_count(core: &orbyn_core::Core, action: &str) -> usize {
+    core.store
+        .list_audit(None, 100)
+        .unwrap()
+        .iter()
+        .filter(|row| row.action == action)
+        .count()
 }
 
 #[tokio::test]
