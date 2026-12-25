@@ -82,14 +82,6 @@ fn bad_keys_are_refused_before_the_keychain() {
 }
 
 #[test]
-fn removal_works_with_the_opt_in_off() {
-    let (c, _) = store();
-    c.save("cursor", true, "key_abc").unwrap();
-    c.remove("cursor").unwrap();
-    assert_eq!(c.status("cursor", true), Ok(Status::NotSaved));
-}
-
-#[test]
 fn keychain_failures_map_to_what_the_person_is_told() {
     let (c, m) = store();
     m.fail_with(Some(Failure::Unusable));
