@@ -204,7 +204,6 @@ async fn a_second_denial_of_a_decided_request_keeps_the_first_words() {
         "person",
     )
     .unwrap();
-    // The waiter is gone, so the words stay for a shim poll to take.
     let _ = waiting.await.unwrap();
     gate.decide_device(
         &approval.id,
