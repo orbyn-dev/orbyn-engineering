@@ -320,13 +320,6 @@ fn make_handoff(
 impl Store {
     pub const SIDE_CHAT_FRAMING_MAX_CHARS: usize = SIDE_CHAT_FRAMING_MAX_CHARS;
 
-    fn clear_seq_through(&self, thread_id: &str, through: i64) -> Result<i64> {
-        Ok(self.reader().query_row(
-            "SELECT MAX(seq) FROM thread_events WHERE thread_id = ?1 AND seq <= ?2 AND json_valid(event) AND json_extract(event, '$.type') = 'CUSTOM' AND json_extract(event, '$.name') = 'thread.cleared'",
-            params![thread_id, through], |row| row.get::<_, Option<i64>>(0),
-        ).optional()?.flatten().unwrap_or(0))
-    }
-
     /// Maximum `seq` of parent events copied into `child_id` at fork time.
     fn fork_boundary_seq(&self, child_id: &str, parent_id: &str) -> Result<i64> {
         Ok(self.reader().query_row(
@@ -389,8 +382,8 @@ impl Store {
             if curr_through <= 0 {
                 break;
             }
-            let clear_seq = self.clear_seq_through(&curr_id, curr_through)?;
-            let effective = self.effective_handoff_events(&curr_id, curr_through, &[])?;
+            let (clear_seq, effective) =
+                self.effective_handoff_events_with_clear(&curr_id, curr_through, &[])?;
             if let Some(parent_id) = parent_thread_id
                 .as_ref()
                 .filter(|_| matches!(relation.as_deref(), Some("fork" | "side") | None))

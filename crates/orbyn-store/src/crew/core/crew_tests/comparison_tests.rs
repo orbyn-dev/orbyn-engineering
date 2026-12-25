@@ -10,14 +10,8 @@ use orbyn_contracts::{
 
 use rusqlite::params;
 
-use super::{CoreError, NewProject, Store};
+use super::{CoreError, NewProject, Store, open};
 use crate::testing::TempDir;
-
-pub(super) fn open() -> (TempDir, Store) {
-    let dir = TempDir::new();
-    let store = Store::open(&dir.path().join("orbyn.sqlite3"), "epoch-a").unwrap();
-    (dir, store)
-}
 
 pub(super) fn add_project(store: &Store, dir: &TempDir, name: &str, trusted: bool) -> String {
     let project = store
@@ -173,10 +167,6 @@ pub(super) fn rule_request(comparison: &CounterexampleComparison) -> RecordDecis
     }
 }
 
-fn action(record: &orbyn_contracts::AuditEvent) -> &str {
-    &record.action
-}
-
 #[test]
 fn a_comparison_is_trusted_audited_bounded_and_read_back() {
     let (dir, store) = open();
@@ -206,7 +196,7 @@ fn a_comparison_is_trusted_audited_bounded_and_read_back() {
     let audit = store.list_audit(None, 100).unwrap();
     let row = audit
         .iter()
-        .find(|row| action(row) == "crew.counterexamples.comparison.start")
+        .find(|row| row.action == "crew.counterexamples.comparison.start")
         .expect("a comparison start audit row");
     assert_eq!(row.target, project);
     assert_eq!(row.detail["record"], "cmp-1");
@@ -252,7 +242,7 @@ fn a_comparison_is_trusted_audited_bounded_and_read_back() {
             .list_audit(None, 200)
             .unwrap()
             .iter()
-            .any(|row| action(row) == "crew.counterexamples.comparison.prune")
+            .any(|row| row.action == "crew.counterexamples.comparison.prune")
     );
 }
 
