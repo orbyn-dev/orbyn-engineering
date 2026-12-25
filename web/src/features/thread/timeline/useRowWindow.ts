@@ -287,6 +287,7 @@ export function useRowWindow({
       return;
     }
     relayout.current = false;
+    const previousTop = contentTop.current;
     const first = segments.find((segment) => segment.kind === "row");
     const firstElement = first && mounted.current.get(entries[first.index]!.key);
     if (first && firstElement) {
@@ -315,7 +316,9 @@ export function useRowWindow({
     } else if (pinned.current) {
       // Only when the layout changed: a focus or selection change must never move the view.
       if (laidOut.current !== offsets) stickToEnd();
-    } else if (anchor.current) {
+    } else if (anchor.current && (laidOut.current !== offsets || previousTop !== contentTop.current)) {
+      // Tab can scroll a control into view before the scroll event updates the anchor.
+      // A focus-only render must keep that new position.
       const at = indexByKey.get(anchor.current.key);
       if (at !== undefined) {
         const want = offsets[at]! + contentTop.current - anchor.current.offset;
