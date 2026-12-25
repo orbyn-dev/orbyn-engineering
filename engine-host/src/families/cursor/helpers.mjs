@@ -232,12 +232,39 @@ export function parseJsonc(text) {
       out += ch;
     }
   }
-  const withoutTrailingCommas = out.replace(/,\s*([}\]])/g, "$1");
+  let withoutTrailingCommas = "";
+  inString = false;
+  escaped = false;
+  for (let i = 0; i < out.length; i++) {
+    const ch = out[i];
+    if (inString) {
+      withoutTrailingCommas += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      withoutTrailingCommas += ch;
+    } else if (ch === ",") {
+      let j = i + 1;
+      while (j < out.length && /\s/.test(out[j])) j += 1;
+      if (out[j] === "}" || out[j] === "]") continue;
+      withoutTrailingCommas += ch;
+    } else {
+      withoutTrailingCommas += ch;
+    }
+  }
   try {
     return JSON.parse(withoutTrailingCommas);
   } catch {
     return null;
   }
+}
+
+function resolveUserHome(homeDir, env) {
+  return homeDir?.trim() || env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
 }
 
 function cursorProjectSlug(projectRoot) {
@@ -302,7 +329,7 @@ const defaultGitRoot = createGitRootResolver();
 export async function loadWorkspaceMcpServers({ cwd, env = process.env, includeProject = false, homeDir, resolveGitRoot = defaultGitRoot } = {}) {
   if (!cwd) return {};
   const projectRoot = await resolveGitRoot(cwd);
-  const userHome = homeDir ?? env.HOME?.trim() ?? env.USERPROFILE?.trim() ?? homedir();
+  const userHome = resolveUserHome(homeDir, env);
   const cursorDataDir = env.CURSOR_DATA_DIR?.trim() || path.join(userHome, ".cursor");
 
   const variables = new Map([
@@ -427,7 +454,7 @@ export function parseSkillFrontmatter(contents) {
 
 /** Discovers Cursor skills from project `.cursor/skills`, user `~/.cursor/skills`, and system `~/.cursor/skills-cursor`. */
 export async function discoverCursorSkills({ cwd, env = process.env, homeDir } = {}) {
-  const userHome = homeDir ?? env.HOME?.trim() ?? env.USERPROFILE?.trim() ?? homedir();
+  const userHome = resolveUserHome(homeDir, env);
   const rootsBelow = (base, scope) => [
     { directory: path.join(base, ".cursor", "skills"), scope },
     { directory: path.join(base, ".agents", "skills"), scope },

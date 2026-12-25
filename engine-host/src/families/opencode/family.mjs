@@ -367,7 +367,8 @@ export function opencodeFamily({ loadSdk, launch = spawnServer, wakeGraceMs = WA
               } catch (cause) {
                 throw clientError(cause);
               }
-              await Promise.race([ended, new Promise((r) => setTimeout(r, session.options.cancelGraceMs ?? 5000))]);
+              let grace;
+              await Promise.race([ended, new Promise((r) => (grace = setTimeout(r, session.options.cancelGraceMs ?? 5000)).unref?.())]).finally(() => clearTimeout(grace));
               finish(session, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
               return { cancelled: true };
             }

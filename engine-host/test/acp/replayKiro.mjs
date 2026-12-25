@@ -68,7 +68,7 @@ export function replayKiro(source) {
   });
 }
 
-export function kiroOptions(options = {}) {
+export function kiroOptions(options = []) {
   const state = options.map((option) => ({ ...option }));
   return {
     state,
