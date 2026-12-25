@@ -23,8 +23,7 @@ const markers = [
   // Crew dashboard (features/crew/dashboard): a frame id and the sample client the Preview frames use. The page itself ships behind Crew Preview.
   "dash-narrow-window",
   "createCrewDashboardMock",
-  // Crew Designs Flow (features/crew/flow): a frame id.
-  "flow-narrow-panel",
+  // Crew Needs You preview (features/crew/needsyou): a frame id.
   "needsyou-narrow-panel",
   // Engine host design preview (features/settings/engineHost): the dev-only hash route and its mock.
   "preview/engine-host",

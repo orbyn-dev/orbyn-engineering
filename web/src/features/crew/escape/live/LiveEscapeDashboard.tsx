@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Project } from "../../../../api/types";
 import type { EscapeReport } from "../../../../generated/EscapeReport";
 import { useRoute } from "../../../../product/state/route";
-import { useNarrow } from "../../board/useWidth";
+import { useNarrow } from "../../shared/useWidth";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
