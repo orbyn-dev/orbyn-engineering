@@ -66,11 +66,17 @@ use state::PlatformFacts;
 struct ReaperState {
     stop: bool,
     deadlines: VecDeque<Instant>,
+    pending: Arc<Mutex<Pending>>,
+    thread: Option<JoinHandle<()>>,
+    #[cfg(test)]
+    sweeps: Arc<(Mutex<u64>, Condvar)>,
 }
 
-fn schedule_reaper(sync: &(Mutex<ReaperState>, Condvar), at: Instant) {
-    let (lock, cv) = sync;
-    if let Ok(mut state) = lock.lock() {
+fn schedule_reaper(sync: &Arc<(Mutex<ReaperState>, Condvar)>, at: Instant) {
+    let (lock, cv) = &**sync;
+    if let Ok(mut state) = lock.lock()
+        && !state.stop
+    {
         let pos = state
             .deadlines
             .iter()
@@ -79,6 +85,14 @@ fn schedule_reaper(sync: &(Mutex<ReaperState>, Condvar), at: Instant) {
         state.deadlines.insert(pos, at);
         while state.deadlines.len() > pending::MAX_PENDING {
             state.deadlines.pop_front();
+        }
+        if state.thread.is_none() {
+            state.thread = Some(SnapShot::spawn_reaper(
+                sync.clone(),
+                state.pending.clone(),
+                #[cfg(test)]
+                state.sweeps.clone(),
+            ));
         }
         cv.notify_one();
     }
@@ -91,7 +105,6 @@ pub struct SnapShot {
     registration: Mutex<Registration>,
     screen_recording_setup: Mutex<ScreenRecordingSetup>,
     reaper_sync: Arc<(Mutex<ReaperState>, Condvar)>,
-    reaper: Option<JoinHandle<()>>,
     #[cfg(test)]
     sweeps: Arc<(Mutex<u64>, Condvar)>,
 }
@@ -99,20 +112,38 @@ pub struct SnapShot {
 impl Default for SnapShot {
     fn default() -> Self {
         let pending = Arc::new(Mutex::new(Pending::default()));
-        let reaper_sync = Arc::new((
-            Mutex::new(ReaperState {
-                stop: false,
-                deadlines: VecDeque::new(),
-            }),
-            Condvar::new(),
-        ));
-        let watched = pending.clone();
-        let sync_in_thread = reaper_sync.clone();
         #[cfg(test)]
         let sweeps = Arc::new((Mutex::new(0u64), Condvar::new()));
-        #[cfg(test)]
-        let sweeps_in_thread = sweeps.clone();
-        let reaper = thread::spawn(move || {
+        Self {
+            settings: Mutex::new(Settings::default()),
+            pending: pending.clone(),
+            gate: Arc::new(Gate::default()),
+            registration: Mutex::new(Registration::default()),
+            screen_recording_setup: Mutex::new(ScreenRecordingSetup::default()),
+            reaper_sync: Arc::new((
+                Mutex::new(ReaperState {
+                    stop: false,
+                    deadlines: VecDeque::new(),
+                    pending,
+                    thread: None,
+                    #[cfg(test)]
+                    sweeps: sweeps.clone(),
+                }),
+                Condvar::new(),
+            )),
+            #[cfg(test)]
+            sweeps,
+        }
+    }
+}
+
+impl SnapShot {
+    fn spawn_reaper(
+        sync_in_thread: Arc<(Mutex<ReaperState>, Condvar)>,
+        watched: Arc<Mutex<Pending>>,
+        #[cfg(test)] sweeps_in_thread: Arc<(Mutex<u64>, Condvar)>,
+    ) -> JoinHandle<()> {
+        thread::spawn(move || {
             let (lock, cv) = &*sync_in_thread;
             let mut state = lock
                 .lock()
@@ -155,29 +186,21 @@ impl Default for SnapShot {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                 };
             }
-        });
-        Self {
-            settings: Mutex::new(Settings::default()),
-            pending,
-            gate: Arc::new(Gate::default()),
-            registration: Mutex::new(Registration::default()),
-            screen_recording_setup: Mutex::new(ScreenRecordingSetup::default()),
-            reaper_sync,
-            reaper: Some(reaper),
-            #[cfg(test)]
-            sweeps,
-        }
+        })
     }
 }
 
 impl Drop for SnapShot {
     fn drop(&mut self) {
         let (lock, cv) = &*self.reaper_sync;
-        if let Ok(mut state) = lock.lock() {
-            state.stop = true;
-            cv.notify_all();
-        }
-        if let Some(reaper) = self.reaper.take() {
+        let mut state = lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.stop = true;
+        cv.notify_all();
+        let reaper = state.thread.take();
+        drop(state);
+        if let Some(reaper) = reaper {
             let _ = reaper.join();
         }
     }
@@ -371,9 +394,11 @@ mod tests {
             (expired, fresh, before)
         };
 
+        assert!(snapshot.reaper_sync.0.lock().unwrap().thread.is_none());
         // Wake the reaper immediately and wait for it to finish one sweep without touching
         // `pending` from the test thread.
         schedule_reaper(&snapshot.reaper_sync, Instant::now());
+        assert!(snapshot.reaper_sync.0.lock().unwrap().thread.is_some());
         let (count, cv) = &*snapshot.sweeps;
         let guard = count.lock().expect("the sweep counter lock");
         let (_guard, wait_result) = cv

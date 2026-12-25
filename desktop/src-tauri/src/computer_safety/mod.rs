@@ -113,6 +113,7 @@ pub struct ComputerSafety {
     drag_companion: DragCompanionController,
     preview: Arc<PreviewEmitter>,
     safety_preview_held: Arc<AtomicBool>,
+    focus_gate: commands::FocusRefreshGate,
 }
 
 impl Default for ComputerSafety {
@@ -134,6 +135,7 @@ impl ComputerSafety {
             drag_companion: DragCompanionController::default(),
             preview: Arc::new(PreviewEmitter::default()),
             safety_preview_held: Arc::new(AtomicBool::new(false)),
+            focus_gate: commands::FocusRefreshGate::default(),
         }
     }
     /// Monotonic milliseconds since this safety monitor was created (shared with OS hooks).
@@ -405,20 +407,9 @@ fn handle_safety_event(
     }
 }
 
-/// Refreshes shell facts and emits fresh permission & TCC status to the main window on focus.
+/// Schedules an async, debounced, single-flight permission & TCC refresh on main-window focus.
 pub fn on_focus(app: &AppHandle) {
-    crate::system::report(app);
-    if let Some(safety) = app.try_state::<ComputerSafety>() {
-        let status = safety.permissions().status();
-        let _ = app.emit_to(
-            "main",
-            permissions_guide::EVENT_PERMISSIONS_UPDATED,
-            &status,
-        );
-        let tcc_status = safety.drag_companion().status_for_app(app);
-        preview_emitter::invalidate_permission_cache();
-        let _ = app.emit_to("main", drag_companion::EVENT_TCC_UPDATED, &tcc_status);
-    }
+    commands::schedule_on_focus(app);
 }
 
 /// Clean shutdown called on `RunEvent::Exit` to unhook input monitors, release any held keys,

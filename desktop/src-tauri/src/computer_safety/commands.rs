@@ -9,8 +9,8 @@ use super::{ComputerSafety, parse_optional_body, require_caller};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
-use tauri::{AppHandle, Manager, State, WebviewWindow, ipc::Request};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, ipc::Request};
 
 type Safety<'a> = State<'a, ComputerSafety>;
 type TccRes = Result<TccCompanionStatus, &'static str>;
@@ -219,4 +219,129 @@ pub fn computer_preview_release(app: AppHandle, w: WebviewWindow, s: Safety<'_>)
 pub fn computer_preview_status(w: WebviewWindow, s: Safety<'_>) -> PrevRes {
     require_caller(&w)?;
     Ok(s.preview().status())
+}
+
+#[derive(Default)]
+pub(super) struct FocusRefreshGate(std::sync::Mutex<(bool, bool, Option<Instant>)>);
+
+impl FocusRefreshGate {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (bool, bool, Option<Instant>)> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn try_acquire(&self, now: Instant, iv: Duration) -> Option<Duration> {
+        let mut s = self.lock();
+        if s.0 {
+            s.1 = true;
+            return None;
+        }
+        let delay = s.2.map_or(Duration::ZERO, |t| {
+            iv.saturating_sub(now.saturating_duration_since(t))
+        });
+        *s = (true, false, Some(now + delay));
+        Some(delay)
+    }
+
+    fn finish(&self, now: Instant, iv: Duration) -> Option<Duration> {
+        let mut s = self.lock();
+        if s.1 {
+            let delay =
+                s.2.map_or(iv, |t| iv.saturating_sub(now.saturating_duration_since(t)));
+            (s.1, s.2) = (false, Some(now + delay));
+            return Some(delay);
+        }
+        (s.0, s.2) = (false, Some(now));
+        None
+    }
+}
+
+struct GateGuard<'a>(&'a FocusRefreshGate, bool);
+impl Drop for GateGuard<'_> {
+    fn drop(&mut self) {
+        if !self.1 {
+            *self.0.lock() = (false, false, Some(Instant::now()));
+        }
+    }
+}
+
+struct SnapshotChecker([bool; 3]);
+impl PermissionChecker for SnapshotChecker {
+    fn is_granted(&self, p: PermissionPane) -> bool {
+        self.0[match p {
+            PermissionPane::Accessibility => 0,
+            PermissionPane::ScreenRecording => 1,
+            PermissionPane::Microphone => 2,
+        }]
+    }
+    fn open_pane(&self, p: PermissionPane) -> Result<(), String> {
+        super::permissions_guide::PlatformPermissionChecker.open_pane(p)
+    }
+}
+
+pub(super) fn schedule_on_focus(app: &AppHandle) {
+    const DEBOUNCE: Duration = Duration::from_millis(300);
+    let Some(safety) = app.try_state::<ComputerSafety>() else {
+        return;
+    };
+    let Some(mut delay) = safety.focus_gate.try_acquire(Instant::now(), DEBOUNCE) else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(safety) = app.try_state::<ComputerSafety>() else {
+            return;
+        };
+        let mut guard = GateGuard(&safety.focus_gate, false);
+        loop {
+            if !delay.is_zero() {
+                std::thread::sleep(delay);
+            }
+            let p = super::permissions_guide::PlatformPermissionChecker;
+            let c = SnapshotChecker([
+                p.is_granted(PermissionPane::Accessibility),
+                p.is_granted(PermissionPane::ScreenRecording),
+                p.is_granted(PermissionPane::Microphone),
+            ]);
+            let status = safety.permissions().status_with(&c, &PermissionPane::ALL);
+            crate::system::report_with_permissions(&app, Some(c.0));
+            let _ = app.emit_to(
+                "main",
+                super::permissions_guide::EVENT_PERMISSIONS_UPDATED,
+                &status,
+            );
+            let tcc = safety
+                .drag_companion()
+                .status_with_probe(&c, |_| probe_daemon_helper_permissions(&app));
+            super::preview_emitter::invalidate_permission_cache();
+            let _ = app.emit_to("main", super::drag_companion::EVENT_TCC_UPDATED, &tcc);
+            if let Some(next) = safety.focus_gate.finish(Instant::now(), DEBOUNCE) {
+                delay = next;
+            } else {
+                guard.1 = true;
+                break;
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_gate_coalesces_in_flight_and_cooldown_grants() {
+        use PermissionPane as P;
+        let g = FocusRefreshGate::default();
+        let (t0, ms) = (Instant::now(), Duration::from_millis);
+        assert_eq!(g.try_acquire(t0, ms(300)), Some(Duration::ZERO));
+        assert_eq!(g.try_acquire(t0 + ms(10), ms(300)), None);
+        assert_eq!(g.finish(t0 + ms(20), ms(300)), Some(ms(280)));
+        assert_eq!(g.finish(t0 + ms(310), ms(300)), None);
+        assert_eq!(g.try_acquire(t0 + ms(400), ms(300)), Some(ms(210)));
+        assert_eq!(g.finish(t0 + ms(620), ms(300)), None);
+        let c = SnapshotChecker([true, false, true]);
+        assert!(c.is_granted(P::Accessibility) && !c.is_granted(P::ScreenRecording));
+    }
 }
