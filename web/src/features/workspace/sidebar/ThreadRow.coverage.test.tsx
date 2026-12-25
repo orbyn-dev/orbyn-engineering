@@ -3,9 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Thread } from "../../../api/types";
 import type { ThreadLifecycle } from "../../../generated/ThreadLifecycle";
 import { useWorkspace } from "../../../product/state/workspace";
+import * as crewShell from "../../crew/shell";
+import { installCrewShell } from "../crewShell";
 import type { DropVerb, SidebarSection } from "./groups";
 import type { DelegatedBotSummary } from "./threadBots";
 import { ThreadRow, type RowActions } from "./ThreadRow";
+
+installCrewShell(crewShell);
 
 const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
   pinned_at: null,

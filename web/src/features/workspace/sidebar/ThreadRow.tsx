@@ -1,6 +1,6 @@
 import { useNow } from "../../../lib/useNow";
 import { AlarmClock, Check, CircleCheck, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { memo, Suspense, lazy, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
 import { compactAge } from "../../../lib/format";
@@ -10,15 +10,16 @@ import { routeHref } from "../../../product/state/route";
 import { engineById, useWorkspace } from "../../../product/state/workspace";
 import { ProjectBadge } from "../../../product/ui/badges";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
-import { BotFace, resolveConfiguredBotAvatar, useBotSessionFocus, useBotStateReaction, useCrewProfiles } from "../../crew";
 import type { DropVerb, SidebarSection } from "./groups";
-import { IssueMark } from "../../issues";
 import { createLongPress } from "./longPress";
 import { createSwipeReveal } from "./swipeReveal";
 import { threadRunState } from "./RunState";
+import { getBotSessionFocusStore, resolveConfiguredBotAvatarSafe, useCrewProfilesSafe, useCrewShell, type CrewShell } from "../crewShell";
 import { deriveChiefState, mapThreadToBotState, type DelegatedBotSummary } from "./threadBots";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";
 import { warmThread } from "../../../product/state/threadLogs";
+
+const LazyIssueMark = lazy(() => import("../../issues").then((module) => ({ default: module.IssueMark })));
 
 const HOVER_DELAY_MS = 150;
 const EMPTY_BOTS: readonly DelegatedBotSummary[] = [];
@@ -203,6 +204,17 @@ export interface RowActions {
   onDismissWoke(thread: Thread): void;
 }
 
+function RowChiefFace({ crew, thread, faceStyle, shape, color, state }: {
+  crew: CrewShell; thread: Thread; faceStyle: import("../../crew").BotFaceStyle;
+  shape?: import("../../crew").BotFaceShape; color?: string; state: import("../../crew").BotState;
+}) {
+  const reaction = crew.useBotStateReaction(thread.id, state, {
+    lastRunState: thread.last_run_state, activeRunId: thread.active_run?.id ?? null,
+  });
+  const BotFace = crew.BotFace;
+  return <BotFace role="chief_of_staff" faceStyle={faceStyle} shape={shape} color={color} phaseSeed={thread.id} size={24} state={state} reaction={reaction} halo={false} />;
+}
+
 export const ThreadRow = memo(function ThreadRow({
   thread,
   section,
@@ -260,15 +272,12 @@ export const ThreadRow = memo(function ThreadRow({
   const pinned = Boolean(lifecycle?.pinned_at);
   const unread = lifecycle?.unread === true;
   const status = useRowStatus(thread);
-  const globalProfile = useCrewProfiles((state) => state.global);
-  const projectProfile = useCrewProfiles((state) => state.projects[thread.project_id]);
-  const chiefAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, "chief_of_staff");
+  const globalProfile = useCrewProfilesSafe((state) => state.global);
+  const projectProfile = useCrewProfilesSafe((state) => state.projects[thread.project_id]);
+  const chiefAvatar = resolveConfiguredBotAvatarSafe(globalProfile, projectProfile, "chief_of_staff");
   const hasBots = bots.length > 0;
   const chiefState = deriveChiefState(thread, bots);
-  const chiefReaction = useBotStateReaction(thread.id, chiefState, {
-    lastRunState: thread.last_run_state,
-    activeRunId: thread.active_run?.id ?? null,
-  });
+  const crew = useCrewShell();
   const delegatedStatus =
     hasBots && (chiefState === "waiting" || chiefState === "failed") && chiefState !== mapThreadToBotState(thread)
       ? chiefState === "waiting"
@@ -335,7 +344,7 @@ export const ThreadRow = memo(function ThreadRow({
       {badge ?? (
         <>
           <span className="row-rest">
-            {ledger ? null : <IssueMark threadId={thread.id} />}
+            {ledger ? null : <Suspense fallback={null}><LazyIssueMark threadId={thread.id} /></Suspense>}
             {section === "snoozed" && lifecycle?.snoozed_until ? (
               <time className="row-age" dateTime={lifecycle.snoozed_until}>
                 {compactAge(lifecycle.snoozed_until)}
@@ -496,7 +505,7 @@ export const ThreadRow = memo(function ThreadRow({
             return;
           }
           if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.detail < 2) {
-            useBotSessionFocus.getState().clear();
+            getBotSessionFocusStore().getState().clear();
           }
           actions.onClick(event, thread);
         }}
@@ -546,17 +555,7 @@ export const ThreadRow = memo(function ThreadRow({
         }}
       >
         <span className="sb-bot-face" aria-hidden="true">
-          <BotFace
-            role="chief_of_staff"
-            faceStyle={chiefAvatar.faceStyle}
-            shape={chiefAvatar.silhouetteShape}
-            color={chiefAvatar.colorHex}
-            phaseSeed={thread.id}
-            size={24}
-            state={chiefState}
-            reaction={chiefReaction}
-            halo={false}
-          />
+          {crew ? <RowChiefFace crew={crew} thread={thread} faceStyle={chiefAvatar.faceStyle} shape={chiefAvatar.silhouetteShape} color={chiefAvatar.colorHex} state={chiefState} /> : null}
         </span>
         <span className="thread-row-body">
           {title}
