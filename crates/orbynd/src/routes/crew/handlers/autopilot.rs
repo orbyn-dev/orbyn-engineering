@@ -67,12 +67,17 @@ pub(in crate::routes::crew) async fn dashboard(
     State(state): State<AppState>,
     query: QueryMap,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.crew_dashboard(
-        &required(&query, "project")?,
-        number(&query, "days")?,
-        offset_minutes(&query)?,
-        unix_now(),
-    )?))
+    let project = required(&query, "project")?;
+    let days = number(&query, "days")?;
+    let offset = offset_minutes(&query)?;
+    Ok(Json(
+        crate::http::blocking_read(move || {
+            state
+                .core
+                .crew_dashboard(&project, days, offset, unix_now())
+        })
+        .await??,
+    ))
 }
 
 /// Every repository's merges in a window, one row each: the count the dashboard's project menu draws beside a name

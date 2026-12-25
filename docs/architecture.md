@@ -321,7 +321,7 @@ than an invented default. Built-in mode instructions and Orbyn's separate thread
 context are both retained. The collaboration mode does not widen permissions.
 
 `response_streaming_mode` (a device choice, never per project) `turn` holds a reply's text until that message ends;
-`paragraph` is the default and writes it as it comes, merged over 33 ms. Reasoning and
+`paragraph` is the default and writes it as it comes, merged over 50 ms. Reasoning and
 tools always go out as they happen. Steering answers `delivered` or `queued`: an engine
 with no mid-turn input takes it on the next turn, and an engine that refuses one sends it
 to the queue with a `steer.failed` note. The person's own `message_id` is used for the
@@ -4009,7 +4009,7 @@ never matches a compound command (`;`, `|`, `&`, redirection, substitution), so
 ## Event stream
 
 Every run event is stored in `thread_events` with a per-thread `seq`, and followers
-are woken after commit. Text from an engine is merged for up to 33 ms or 8 KiB before it
+are woken after commit. Text from an engine is merged for up to 50 ms or 8 KiB before it
 is written, and anything else flushes it first, so order holds. Tool traffic is bounded
 per tool: arguments at 16 KiB, output at 8 KiB with a notice, and after 64 tools a run
 keeps a tool's row and not its output. Raw items stay whole for the inspector. A follower carries only a position and always reads from

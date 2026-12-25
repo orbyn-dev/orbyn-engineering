@@ -49,10 +49,14 @@ impl Follower {
     /// read and the wait still ends the wait.
     pub(super) async fn next_batch(&mut self) -> Option<Vec<ThreadEvent>> {
         loop {
-            let batch = match self
-                .core
-                .thread_events_after(&self.thread_id, self.cursor, BATCH)
-            {
+            let core = self.core.clone();
+            let thread_id = self.thread_id.clone();
+            let cursor = self.cursor;
+            let read = crate::http::blocking_read(move || {
+                core.thread_events_after(&thread_id, cursor, BATCH)
+            })
+            .await;
+            let batch = match read.and_then(|batch| batch) {
                 Ok(batch) => batch,
                 Err(error) => {
                     tracing::warn!(%error, "could not read the event log");

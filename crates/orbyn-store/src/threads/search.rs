@@ -144,7 +144,7 @@ impl Store {
     /// selected finished turns for a worker's bounded history.
     pub fn run_messages(&self, run_id: &str, limit: usize) -> Result<Vec<ThreadMessage>> {
         let conn = self.reader();
-        let mut statement = conn.prepare(
+        let mut statement = conn.prepare_cached(
             "SELECT message_id, seq, role, ts, text FROM thread_messages
              WHERE run_key = ?1
                AND NOT (role = 'user' AND LTRIM(text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')
@@ -171,7 +171,7 @@ impl Store {
     pub fn thread_messages(&self, thread_id: &str, limit: usize) -> Result<Vec<ThreadMessage>> {
         self.thread(thread_id)?;
         let conn = self.reader();
-        let mut statement = conn.prepare(
+        let mut statement = conn.prepare_cached(
             "SELECT message_id, seq, role, ts, text FROM thread_messages
              WHERE thread_id = ?1
                AND NOT (role = 'user' AND LTRIM(text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')
@@ -202,7 +202,7 @@ impl Store {
     ) -> Result<Option<ThreadMessage>> {
         self.thread(thread_id)?;
         let conn = self.reader();
-        let mut statement = conn.prepare(
+        let mut statement = conn.prepare_cached(
             "SELECT message_id, seq, role, ts, text FROM thread_messages
              WHERE thread_id = ?1 AND message_id = ?2 LIMIT 1",
         )?;
@@ -288,7 +288,7 @@ impl Store {
         values.push(SqlValue::from(i64::try_from(rows).unwrap_or(i64::MAX)));
 
         let conn = self.reader();
-        let mut statement = conn.prepare(&sql)?;
+        let mut statement = conn.prepare_cached(&sql)?;
         let mut read_rows = statement.query(params_from_iter(values))?;
         let mut page = SearchPage {
             hits: Vec::new(),

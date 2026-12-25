@@ -514,7 +514,7 @@ impl Store {
     pub fn list_approvals(&self, state: Option<ApprovalState>) -> Result<Vec<Approval>> {
         let conn = self.reader();
         let state = state.map(wire_name).transpose()?;
-        let mut statement = conn.prepare(
+        let mut statement = conn.prepare_cached(
             "SELECT * FROM approvals WHERE (?1 IS NULL OR state = ?1)
              ORDER BY created_at DESC LIMIT 500",
         )?;
@@ -526,7 +526,7 @@ impl Store {
     /// worker only ever sees decisions from its own thread, bounded to a scan cap.
     pub fn approvals_for_thread(&self, thread_id: &str) -> Result<Vec<Approval>> {
         let conn = self.reader();
-        let mut statement = conn.prepare(
+        let mut statement = conn.prepare_cached(
             "SELECT * FROM approvals WHERE thread_id = ?1
              ORDER BY created_at DESC, rowid DESC LIMIT 200",
         )?;
@@ -536,7 +536,7 @@ impl Store {
 
     pub fn pending_for_thread(&self, thread_id: &str) -> Result<Vec<Approval>> {
         let conn = self.reader();
-        let mut statement = conn.prepare(
+        let mut statement = conn.prepare_cached(
             "SELECT * FROM approvals WHERE thread_id = ?1 AND state = 'pending'
              ORDER BY created_at",
         )?;
@@ -549,8 +549,9 @@ impl Store {
     pub fn expire_pending_device_requests(&self, actor: &str) -> Result<usize> {
         let ids: Vec<String> = {
             let conn = self.reader();
-            let mut statement = conn
-                .prepare("SELECT id FROM approvals WHERE kind = 'device' AND state = 'pending'")?;
+            let mut statement = conn.prepare_cached(
+                "SELECT id FROM approvals WHERE kind = 'device' AND state = 'pending'",
+            )?;
             let rows = statement.query_map([], |row| row.get(0))?;
             rows.collect::<Result<Vec<_>, _>>()?
         };
@@ -569,7 +570,7 @@ impl Store {
     /// computer, oldest first, for the agent-access state read.
     pub fn pending_device_requests(&self, project_id: Option<&str>) -> Result<Vec<Approval>> {
         let conn = self.reader();
-        let mut statement = conn.prepare(
+        let mut statement = conn.prepare_cached(
             "SELECT a.* FROM approvals a JOIN threads t ON t.id = a.thread_id
              WHERE a.kind = 'device' AND a.state = 'pending'
                AND (?1 IS NULL OR t.project_id = ?1)

@@ -156,7 +156,10 @@ async fn list_threads(
     headers: HeaderMap,
     Query(q): Query<ThreadsQuery>,
 ) -> ApiResult<Response> {
-    etag::list_threads(&state.core, &headers, q.project_id.as_deref(), q.archived)
+    crate::http::blocking_read(move || {
+        etag::list_threads(&state.core, &headers, q.project_id.as_deref(), q.archived)
+    })
+    .await?
 }
 
 async fn create_thread(
@@ -224,8 +227,11 @@ async fn list_items(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    state.core.thread(&id)?;
-    Ok(Json(state.core.thread_items(&id, 500)?))
+    crate::http::blocking_read(move || {
+        state.core.thread(&id)?;
+        Ok(Json(state.core.thread_items(&id, 500)?))
+    })
+    .await?
 }
 
 async fn get_item(
@@ -372,7 +378,10 @@ async fn search_messages(
     State(state): State<AppState>,
     Query(query): Query<MessageSearchQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.search_messages(&query.q, &query.scope())?))
+    Ok(Json(
+        crate::http::blocking_read(move || state.core.search_messages(&query.q, &query.scope()))
+            .await??,
+    ))
 }
 
 /// The matches of one search, newest first, sent while the read runs: the same order
@@ -392,7 +401,7 @@ struct SearchFrames {
 impl SearchFrames {
     /// The next frame: hits in read order, then one `done` (or a `failed` if the read
     /// broke after some hits), then `None`.
-    fn next_frame(&mut self) -> Option<MessageSearchEvent> {
+    async fn next_frame(&mut self) -> Option<MessageSearchEvent> {
         loop {
             if let Some(frame) = self.pending.pop_front() {
                 return Some(frame);
@@ -408,13 +417,18 @@ impl SearchFrames {
                     truncated: self.cursor.truncated(),
                 });
             }
-            match self.core.search_messages_page(
-                &self.query,
-                &self.scope,
-                &mut self.cursor,
-                SEARCH_PAGE,
-            ) {
-                Ok(page) => {
+            let core = self.core.clone();
+            let query = self.query.clone();
+            let scope = self.scope.clone();
+            let mut cursor = std::mem::take(&mut self.cursor);
+            let read = crate::http::blocking_read(move || {
+                let page = core.search_messages_page(&query, &scope, &mut cursor, SEARCH_PAGE)?;
+                Ok((cursor, page))
+            })
+            .await;
+            match read.and_then(|page| page) {
+                Ok((cursor, page)) => {
+                    self.cursor = cursor;
                     self.words = page.words;
                     self.too_short = page.too_short;
                     self.pending.extend(
@@ -443,9 +457,13 @@ async fn search_messages_stream(
     let mut cursor = SearchCursor::default();
     // The first page is read here, so a query the whole read refuses is a `400` rather
     // than a stream that opens and fails.
-    let first = state
-        .core
-        .search_messages_page(&query.q, &scope, &mut cursor, SEARCH_PAGE)?;
+    let core = state.core.clone();
+    let (cursor, first, scope, query) = crate::http::blocking_read(move || {
+        let page = core.search_messages_page(&query.q, &scope, &mut cursor, SEARCH_PAGE);
+        (cursor, page, scope, query)
+    })
+    .await?;
+    let first = first?;
     let frames = SearchFrames {
         core: state.core.clone(),
         query: query.q,
@@ -461,7 +479,7 @@ async fn search_messages_stream(
         finished: false,
     };
     let frames = stream::unfold(frames, |mut frames| async move {
-        let event = frames.next_frame()?;
+        let event = frames.next_frame().await?;
         let frame = Event::default().json_data(&event).ok()?;
         Some((Ok::<_, Infallible>(frame), frames))
     });

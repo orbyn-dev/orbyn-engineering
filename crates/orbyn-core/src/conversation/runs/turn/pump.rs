@@ -410,25 +410,13 @@ impl RunManager {
     pub(crate) fn write_events(
         &self,
         scope: &RunScope,
-        events: Vec<AgUiEvent>,
+        mut events: Vec<AgUiEvent>,
     ) -> Option<EngineOutcome> {
-        for event in events {
-            // Only the service may attest a skill read, context, plan, attachment block,
-            // monitoring notice delivery/clearance or restored-context record.
-            if let AgUiEvent::Custom { name, .. } = &event
-                && service_attested(name)
-            {
-                continue;
-            }
-            match self.store.append_run_event(&scope.run_id, &event) {
-                Ok(_) => {}
-                Err(CoreError::RunClosed | CoreError::StaleOwner) => {
-                    return Some(EngineOutcome::Cancelled);
-                }
-                Err(error) => return Some(EngineOutcome::Failed(error.public_message())),
-            }
-        }
-        None
+        // Drop engine copies of service attestations before reserving sequence numbers.
+        events.retain(
+            |event| !matches!(event, AgUiEvent::Custom { name, .. } if service_attested(name)),
+        );
+        self.write_service_events(scope, events)
     }
 
     /// Persists Core-constructed, service-attested events directly to the run log without
@@ -438,16 +426,11 @@ impl RunManager {
         scope: &RunScope,
         events: Vec<AgUiEvent>,
     ) -> Option<EngineOutcome> {
-        for event in events {
-            match self.store.append_run_event(&scope.run_id, &event) {
-                Ok(_) => {}
-                Err(CoreError::RunClosed | CoreError::StaleOwner) => {
-                    return Some(EngineOutcome::Cancelled);
-                }
-                Err(error) => return Some(EngineOutcome::Failed(error.public_message())),
-            }
+        match self.store.append_run_events(&scope.run_id, &events) {
+            Ok(_) => None,
+            Err(CoreError::RunClosed | CoreError::StaleOwner) => Some(EngineOutcome::Cancelled),
+            Err(error) => Some(EngineOutcome::Failed(error.public_message())),
         }
-        None
     }
 
     /// Runs the gate on its own task so a long wait does not stall the event log.

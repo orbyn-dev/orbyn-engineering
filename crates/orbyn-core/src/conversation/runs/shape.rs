@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tokio::time::Instant;
 
 /// Merged text waits this long at most.
-pub const FLUSH_AFTER: Duration = Duration::from_millis(33);
+pub const FLUSH_AFTER: Duration = Duration::from_millis(50);
 const FLUSH_BYTES: usize = 8 * 1024;
 /// A tool's arguments in the log. Past this the JSON cannot be parsed, so this is set
 /// above the usual call and not at a tidy preview size.

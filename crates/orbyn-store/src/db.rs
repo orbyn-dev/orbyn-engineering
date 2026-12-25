@@ -470,75 +470,8 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
     )
 }
 
-pub(crate) fn insert_event(
-    tx: &Transaction<'_>,
-    appended: &mut Appended,
-    thread_id: &str,
-    run_id: Option<&str>,
-    event: &AgUiEvent,
-) -> Result<ThreadEvent> {
-    let seq: i64 = tx.query_row(
-        "UPDATE threads SET next_seq = next_seq + 1, updated_at = ?2 WHERE id = ?1
-         RETURNING next_seq - 1",
-        params![thread_id, now()],
-        |row| row.get(0),
-    )?;
-    let record = ThreadEvent {
-        seq,
-        thread_id: thread_id.to_owned(),
-        run_id: run_id.map(str::to_owned),
-        ts: now(),
-        event: event.clone(),
-    };
-    tx.execute(
-        "INSERT INTO thread_events (thread_id, seq, run_id, ts, event)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![
-            record.thread_id,
-            record.seq,
-            record.run_id,
-            record.ts,
-            serde_json::to_string(event)?
-        ],
-    )?;
-    match event {
-        AgUiEvent::TextMessageStart { message_id, role } => {
-            index_message(tx, &record, message_id, role, "")?;
-        }
-        AgUiEvent::TextMessageContent { message_id, delta } => {
-            index_message(tx, &record, message_id, "assistant", delta)?;
-        }
-        _ => {}
-    }
-    appended.0.push((thread_id.to_owned(), seq));
-    Ok(record)
-}
-
-/// Keeps the whole text of a message beside the log, for search.
-fn index_message(
-    tx: &Transaction<'_>,
-    record: &ThreadEvent,
-    message_id: &str,
-    role: &str,
-    text: &str,
-) -> Result<()> {
-    tx.execute(
-        "INSERT INTO thread_messages (thread_id, run_key, message_id, seq, role, ts, text)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT (thread_id, run_key, message_id)
-         DO UPDATE SET text = text || excluded.text",
-        params![
-            record.thread_id,
-            record.run_id.as_deref().unwrap_or(""),
-            message_id,
-            record.seq,
-            role,
-            record.ts,
-            text
-        ],
-    )?;
-    Ok(())
-}
+mod events;
+pub(crate) use events::{insert_event, insert_events};
 
 /// The serde name of a unit enum, which is also its stored form.
 pub(crate) fn wire_name<T: Serialize>(value: T) -> Result<String> {
