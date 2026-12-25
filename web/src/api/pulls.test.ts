@@ -255,3 +255,17 @@ it("reads and changes Azure Boards links only on the selected pull and repositor
   ]);
   expect(JSON.parse(calls.mock.calls[1]![1].body as string)).toEqual(change);
 });
+
+describe("pullsApi.projectRepos", () => {
+  it("returns empty array on 404 when multi-repo is disabled, but rethrows aborts and server errors", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "not_found", message: "off" }), { status: 404 })));
+    await expect(pullsApi.projectRepos("p1")).resolves.toEqual([]);
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ code: "internal", message: "boom" }), { status: 500 })));
+    await expect(pullsApi.projectRepos("p1")).rejects.toMatchObject({ status: 500 });
+
+    const abortErr = new DOMException("Aborted", "AbortError");
+    vi.stubGlobal("fetch", vi.fn(async () => { throw abortErr; }));
+    await expect(pullsApi.projectRepos("p1")).rejects.toThrow("Aborted");
+  });
+});

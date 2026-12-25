@@ -22,8 +22,8 @@ import type { WorkflowScript } from "../../generated/WorkflowScript";
 import type { WorkflowStop } from "../../generated/WorkflowStop";
 import type {
   Approval,
+  Attachment,
   AttachmentSource,
-  AttachmentWithSource,
   BranchInfo,
   Checkpoint,
   CommitInfo,
@@ -168,7 +168,7 @@ export const threadEndpoints = {
     request<JsonValue | null>("GET", `/api/threads/${q(threadId)}/usage`, undefined, signal),
   commands: (threadId: string, signal?: AbortSignal) =>
     request<SlashCommand[]>("GET", `/api/threads/${q(threadId)}/commands`, undefined, signal, { share: true }),
-  uploadAttachment: async (threadId: string, file: File): Promise<AttachmentWithSource> => {
+  uploadAttachment: async (threadId: string, file: File): Promise<Attachment> => {
     let response: Response;
     try {
       response = await fetch(serviceUrl(`/api/threads/${q(threadId)}/attachments?name=${q(file.name)}`), {
@@ -181,7 +181,7 @@ export const threadEndpoints = {
       throw new ApiFailure(NETWORK_ERROR, "Can't reach the Orbyn service.", 0);
     }
     if (!response.ok) throw await failureFrom(response);
-    return (await response.json()) as AttachmentWithSource;
+    return (await response.json()) as Attachment;
   },
 
   /**

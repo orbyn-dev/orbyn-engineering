@@ -487,4 +487,21 @@ describe("mock plugins voice & computer-consent scenario", () => {
     );
     stop();
   });
+
+  it("drops malformed Live Talker status frames missing required fields", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      sseResponse([
+        'event: status\ndata: {"active":true,"provider":"unknown_provider"}\n\n',
+        'event: status\ndata: {"active":true,"provider":"openai_realtime","locale":"en-US","tools":["x"],"screen_frames_enabled":false,"key_configured":true}\n\n',
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const statuses: unknown[] = [];
+    const stop = api.subscribeVoiceLiveStream({ onStatus: (status) => statuses.push(status) });
+
+    await waitFor(() => expect(statuses).toHaveLength(1));
+    expect(statuses[0]).toMatchObject({ active: true, provider: "openai_realtime", tools: ["x"] });
+    stop();
+  });
 });
