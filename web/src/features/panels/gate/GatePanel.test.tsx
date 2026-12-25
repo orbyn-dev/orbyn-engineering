@@ -239,7 +239,7 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     await user.click(within(bar).getByRole("button", { name: "View log" }));
     expect(within(bar).getByLabelText("Selected check log")).toHaveTextContent("FAIL auth/redirect.test.ts");
     await user.click(within(bar).getByRole("button", { name: "Open gate" }));
-    expect(window.location.hash).toBe("#/gate");
+    expect(window.location.hash).toBe("#/pulls?tab=gate");
   });
 
   it("x-gate-error: shows plain exit code, manual Retry with no automatic retry, Open Providers, and Commit anyway", async () => {
@@ -371,7 +371,7 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     // Empty GatePanel offers Gate history navigation.
     const emptyView = render(<GatePanel threadId={thread.id} />);
     await user.click(screen.getByRole("button", { name: "Gate history" }));
-    expect(window.location.hash).toBe("#/gate");
+    expect(window.location.hash).toBe("#/pulls?tab=gate");
     emptyView.unmount();
 
     // Active GatePanel and TaskGateBar both navigate to #/gate.
@@ -388,11 +388,11 @@ describe("GatePanel and TaskGateBar (Pass 508: t-gate & x-gate-*)", () => {
     const bar = screen.getByRole("region", { name: "Task gate" });
 
     await user.click(within(bar).getByRole("button", { name: "History" }));
-    expect(window.location.hash).toBe("#/gate");
+    expect(window.location.hash).toBe("#/pulls?tab=gate");
 
     window.location.hash = "#/threads/thread-gate-1";
     await user.click(within(panel).getByRole("button", { name: "Gate history" }));
-    expect(window.location.hash).toBe("#/gate");
+    expect(window.location.hash).toBe("#/pulls?tab=gate");
   });
 
   it("renders SemReviewCertificate in GatePanel for git projects and opens caller in editor on Jump to caller", async () => {

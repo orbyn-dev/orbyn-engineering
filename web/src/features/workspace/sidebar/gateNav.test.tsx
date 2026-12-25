@@ -51,13 +51,24 @@ describe("Workspace in the left rail", () => {
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
   });
 
-  it("renders GateHistoryPage for #/gate when crewPreview is false without calling /api/crew/*", async () => {
+  it("highlights Reviews for #/pulls?tab=gate and Security review for #/inspect inside Tools & Apps", () => {
+    const view = render(<SidebarNav route={{ name: "pulls", tab: "gate" }} ledger={false} />);
+    expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
+
+    view.rerender(<SidebarNav route={{ name: "inspect" }} ledger={false} />);
+    expect(screen.getByRole("link", { name: "Security review" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("folds legacy #/gate into Reviews (#/pulls?tab=gate) when crewPreview is false without calling /api/crew/*", async () => {
     window.history.replaceState(null, "", "#/gate");
     render(<RouteView route={parseRoute("#/gate") as PageRoute} needsProject={false} onScreen={() => undefined} />);
 
     expect(await screen.findByRole("heading", { name: "Review gate" })).toBeVisible();
     expect(await screen.findByText("No review gate runs yet")).toBeVisible();
-    expect(window.location.hash).toBe("#/gate");
+    await waitFor(() => expect(window.location.hash).toBe("#/pulls?tab=gate"));
+    expect(screen.getByRole("tab", { name: "Pull requests" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Review gate" })).toHaveAttribute("aria-selected", "true");
 
     const fetchCalls = vi.mocked(globalThis.fetch).mock.calls.map((call) => String(call[0]));
     expect(fetchCalls.some((url) => url.startsWith("/api/crew/"))).toBe(false);

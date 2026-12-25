@@ -180,6 +180,32 @@
 .pulls-rail-search {
   width: 100%;
 }
+.pulls-rail-sections {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.pulls-rail-section-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: var(--text-label);
+  cursor: pointer;
+}
+.pulls-rail-section-tab:hover { color: var(--color-text); background: var(--color-rowHover); }
+.pulls-rail-section-tab[aria-selected="true"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+  font-weight: 500;
+}
 .pulls-rail-filters {
   display: flex;
   flex-wrap: wrap;
