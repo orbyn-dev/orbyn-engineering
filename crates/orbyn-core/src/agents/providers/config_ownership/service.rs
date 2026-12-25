@@ -190,9 +190,6 @@ impl Core {
         }
     }
 
-    /// Effective configuration ownership for an engine or connection, with sources, locks
-    /// and overrides. A profile Orbyn cannot read safely is reported as not editable, with
-    /// the reason, rather than guessed at.
     /// Read-only provider-native MCP and permission policy for one connection. Absent for
     /// providers without a readable native policy; never edits and never returns secrets,
     /// commands, URLs, env values, rule text or paths. Claude's project `.mcp.json` is read
@@ -212,28 +209,29 @@ impl Core {
         Ok(Some(native_policy::read(&plan, project_path.as_deref())))
     }
 
+    /// Effective configuration ownership for an engine or connection, with sources, locks
+    /// and overrides. A profile Orbyn cannot read safely is reported as not editable, with
+    /// the reason, rather than guessed at.
     pub async fn provider_config(&self, engine_id: &str) -> Result<ProviderConfigView> {
         let plan = match self.resolve_profile(engine_id)? {
             Resolution::Supported(plan) => *plan,
             Resolution::Unsupported(view) => {
-                return Ok(self.with_codex_endpoint_note(engine_id, *view));
+                return self.with_codex_endpoint_note(engine_id, *view);
             }
         };
         let raw = match atomic::read_profile(&plan.path) {
             Ok(raw) => raw,
             Err(reason) => {
-                return Ok(self
-                    .with_codex_endpoint_note(engine_id, read_failure_view(&plan, &reason, true)));
+                return self
+                    .with_codex_endpoint_note(engine_id, read_failure_view(&plan, &reason, true));
             }
         };
         match read_snapshot(&plan, &raw) {
             Ok(snapshot) => {
-                Ok(self.with_codex_endpoint_note(engine_id, build_view(&plan, &raw, &snapshot)))
+                self.with_codex_endpoint_note(engine_id, build_view(&plan, &raw, &snapshot))
             }
-            Err(reason) => Ok(self.with_codex_endpoint_note(
-                engine_id,
-                read_failure_view(&plan, &reason, raw.exists),
-            )),
+            Err(reason) => self
+                .with_codex_endpoint_note(engine_id, read_failure_view(&plan, &reason, raw.exists)),
         }
     }
 
@@ -244,16 +242,14 @@ impl Core {
         &self,
         engine_id: &str,
         mut view: ProviderConfigView,
-    ) -> ProviderConfigView {
-        let Ok(instances) = instance_store::list(&self.store) else {
-            return view;
-        };
+    ) -> Result<ProviderConfigView> {
+        let instances = instance_store::list(&self.store)?;
         let target = view.connection.as_deref().unwrap_or(engine_id);
         let Some(instance) = instances
             .into_iter()
             .find(|instance| instance.id == target && instance.driver == "codex")
         else {
-            return view;
+            return Ok(view);
         };
         if instance_store::declared_endpoint(&instance).is_some() {
             view.notes.push(
@@ -261,7 +257,7 @@ impl Core {
                     .to_owned(),
             );
         }
-        view
+        Ok(view)
     }
 
     /// Previews managed-key edits against the current profile. Writes nothing.
@@ -380,7 +376,9 @@ pub(super) fn normalize_edits(
     reset: bool,
 ) -> Result<BTreeMap<String, Option<String>>> {
     if reset && !edits.is_empty() {
-        return Err(invalid("Send either edits or reset, not both.".to_owned()));
+        return Err(CoreError::Invalid(
+            "Send either edits or reset, not both.".to_owned(),
+        ));
     }
     if reset {
         return Ok(kind
@@ -392,16 +390,20 @@ pub(super) fn normalize_edits(
     let mut out = BTreeMap::new();
     for edit in edits {
         if out.contains_key(&edit.key) {
-            return Err(invalid(format!("`{}` is listed twice.", edit.key)));
+            return Err(CoreError::Invalid(format!(
+                "`{}` is listed twice.",
+                edit.key
+            )));
         }
         let value = edit.value.as_deref().map(str::trim);
         if value == Some("") {
-            return Err(invalid(format!(
+            return Err(CoreError::Invalid(format!(
                 "The value for `{}` is empty. Clear the key instead.",
                 edit.key
             )));
         }
-        kind.check_edit(&edit.key, value).map_err(invalid)?;
+        kind.check_edit(&edit.key, value)
+            .map_err(CoreError::Invalid)?;
         out.insert(edit.key.clone(), value.map(str::to_owned));
     }
     Ok(out)
@@ -418,10 +420,6 @@ pub(super) fn effective_value(
         .cloned()
         .or_else(|| orbyn.get(key).cloned())
         .or_else(|| snapshot.profile.get(key).cloned())
-}
-
-pub(super) fn invalid(reason: String) -> CoreError {
-    CoreError::Invalid(reason)
 }
 
 pub(super) fn refused(
@@ -451,32 +449,19 @@ pub(super) fn conflict(current: &str, expected: &str) -> CoreError {
     )
 }
 
-pub(super) fn unreadable_edit(reason: String) -> CoreError {
-    CoreError::Unsupported(reason)
-}
-
 pub(super) fn changes_for(
     plan: &ProfilePlan,
     snapshot: &Snapshot,
     edits: &BTreeMap<String, Option<String>>,
 ) -> Vec<ConfigChange> {
-    let mut after_base = snapshot.base.clone();
     let mut after_profile = snapshot.profile.clone();
-    let mut after_overrides = snapshot.profile_overrides.clone();
     for (key, value) in edits {
         match value {
             Some(value) => {
-                if after_overrides.contains(key) {
-                    after_profile.insert(key.clone(), value.clone());
-                } else {
-                    after_base.insert(key.clone(), value.clone());
-                    after_profile.insert(key.clone(), value.clone());
-                }
+                after_profile.insert(key.clone(), value.clone());
             }
             None => {
-                after_base.remove(key);
                 after_profile.remove(key);
-                after_overrides.remove(key);
             }
         }
     }

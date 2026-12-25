@@ -94,8 +94,9 @@ impl ProviderAdapterRegistry {
     }
     pub fn shipped(selector: KernelProviderSelector) -> Self {
         let mut builder = ProviderAdapterBuilder::new();
-        let _ = codex_claude::register(&mut builder);
-        let _ = builtins::register(&mut builder);
+        codex_claude::register(&mut builder)
+            .expect("shipped codex/claude provider adapters must register");
+        builtins::register(&mut builder).expect("shipped builtin provider adapters must register");
         builder.build(selector)
     }
     pub fn is_legacy_forced(&self) -> bool {
