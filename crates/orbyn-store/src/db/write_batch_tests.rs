@@ -1,17 +1,43 @@
-//! Parity, revision-bump, guard, and benchmark tests for batched event writes.
+//! Parity, atomicity, periodic pruning, revision-bump, and benchmark tests.
 
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use orbyn_contracts::{AgUiEvent, RunState};
+use orbyn_contracts::{AgUiEvent, RunState, ThreadUsage};
+use rusqlite::params;
+use serde_json::json;
 
-use crate::Store;
 use crate::error::CoreError;
+use crate::runs::{UsageLedgerWrite, UsageSnapshotWrite};
 use crate::tests::{admit, fixture};
+use crate::{NewUsageRequest, Store};
 
-fn txt(d: &str) -> AgUiEvent {
-    AgUiEvent::TextMessageContent {
-        message_id: "m1".into(),
-        delta: d.into(),
+fn req(key: &str, run: Option<&str>) -> NewUsageRequest {
+    NewUsageRequest {
+        request_key: key.into(),
+        account: "acct".into(),
+        harness: "claude".into(),
+        run: run.map(Into::into),
+        day: "2026-12-25".into(),
+        at: "2026-12-25T01:00:00Z".into(),
+        evidence: "provider_response".into(),
+        total_tokens: Some(150),
+        ..Default::default()
+    }
+}
+fn tu(t: u64) -> ThreadUsage {
+    ThreadUsage {
+        total_tokens: Some(t),
+        context_window: Some(200_000),
+        raw: json!({}),
+    }
+}
+fn sn<'a>(u: &'a ThreadUsage, ev: Option<&'a AgUiEvent>) -> UsageSnapshotWrite<'a> {
+    UsageSnapshotWrite {
+        thread_usage: Some(u),
+        run_usage: Some(u),
+        event: ev,
+        clear_run_usage_if: None,
     }
 }
 
@@ -21,11 +47,18 @@ fn append_run_events_parity_guards_and_single_revision_bump() {
     let rs = admit(&fs.store, &fs.thread).unwrap().id;
     let rb = admit(&fb.store, &fb.thread).unwrap().id;
     let mut rx = fb.store.hub().subscribe(&fb.thread);
-    let mut evs = vec![AgUiEvent::TextMessageStart {
+    let m0 = AgUiEvent::TextMessageStart {
         message_id: "m1".into(),
         role: "assistant".into(),
-    }];
-    evs.extend((0..18).map(|i| txt(&format!("d{i} "))));
+    };
+    let mut evs = vec![m0];
+    for i in 0..18 {
+        let delta = format!("d{i} ");
+        evs.push(AgUiEvent::TextMessageContent {
+            message_id: "m1".into(),
+            delta,
+        });
+    }
     evs.push(AgUiEvent::TextMessageEnd {
         message_id: "m1".into(),
     });
@@ -47,18 +80,97 @@ fn append_run_events_parity_guards_and_single_revision_bump() {
     assert_eq!((bm.len(), &bm[0].text), (sm.len(), &sm[0].text));
     let seq0 = fb.store.latest_seq(&fb.thread).unwrap();
     assert!(fb.store.append_run_events(&rb, &[]).unwrap().is_empty());
-    let st = Store::open(&fb.path, "epoch-b").unwrap();
-    assert!(matches!(
-        st.append_run_events(&rb, &evs),
-        Err(CoreError::StaleOwner)
-    ));
-    assert_eq!(fb.store.latest_seq(&fb.thread).unwrap(), seq0);
-    assert_eq!(fb.store.write_revision() - b0, 1);
+    let es = Store::open(&fb.path, "epoch-b")
+        .unwrap()
+        .append_run_events(&rb, &evs);
+    assert!(matches!(es, Err(CoreError::StaleOwner)));
+    assert_eq!(
+        (
+            fb.store.latest_seq(&fb.thread).unwrap(),
+            fb.store.write_revision() - b0
+        ),
+        (seq0, 1)
+    );
     fb.store.finish_run(&rb, RunState::Completed, None).unwrap();
     assert!(matches!(
         fb.store.append_run_events(&rb, &evs),
         Err(CoreError::RunClosed)
     ));
+}
+
+#[test]
+fn record_usage_and_emit_is_atomic_isolated_and_prunes_periodically() {
+    let f = fixture();
+    let s = &f.store;
+    let run = admit(s, &f.thread).unwrap().id;
+    let seq0 = s.latest_seq(&f.thread).unwrap();
+    let (u, u2) = (tu(150), tu(175));
+    let old = "INSERT INTO usage_requests (request_key, account, harness, at, day, evidence, created_at) VALUES (?1, 'acct', 'claude', '2026-12-10T01:00:00Z', '2026-12-10', 'provider_response', '2000-01-01T00:00:00Z')";
+    let cnt = "SELECT COUNT(*) FROM usage_requests WHERE created_at = '2000-01-01T00:00:00Z'";
+    let n_old = || {
+        s.reader()
+            .query_row(cnt, [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    s.writer().execute(old, params!["old-0"]).unwrap();
+    let (req0, ev_u) = (
+        req("k-0", Some(&run)),
+        AgUiEvent::Custom {
+            name: "usage".into(),
+            value: json!(u),
+        },
+    );
+    let (snap, empty) = (sn(&u, Some(&ev_u)), UsageSnapshotWrite::default());
+    let (l0, ev0) = s
+        .record_usage_and_emit(&run, Some(&req0), &snap, None, None)
+        .unwrap();
+    assert!(l0 == UsageLedgerWrite::Inserted && ev0.is_some());
+    assert_eq!((s.latest_seq(&f.thread).unwrap(), n_old()), (seq0 + 1, 0));
+    assert_eq!(s.usage(&f.thread).unwrap().unwrap().total_tokens, Some(150));
+    s.writer().execute(old, params!["old-mid"]).unwrap();
+    for i in 1..64 {
+        assert!(
+            s.record_usage_request(&req(&format!("k-{i}"), None))
+                .unwrap()
+        );
+    }
+    assert_eq!(n_old(), 1);
+    assert!(s.record_usage_request(&req("k-64", None)).unwrap() && n_old() == 0);
+    let rev0 = s.write_revision();
+    let sk = s
+        .record_usage_and_emit(&run, None, &empty, None, None)
+        .unwrap();
+    assert_eq!(
+        (sk, s.write_revision()),
+        ((UsageLedgerWrite::Skipped, None), rev0)
+    );
+    let dup = s
+        .record_usage_and_emit(&run, Some(&req0), &snap, Some(&empty), None)
+        .unwrap();
+    assert_eq!(dup, (UsageLedgerWrite::Duplicate, None));
+    let mut bad = req(" ", Some(&run));
+    bad.account.clear();
+    let (c0, sn_err) = (
+        s.usage_prune_count.load(Ordering::Relaxed),
+        sn(&u2, Some(&ev_u)),
+    );
+    let (lf, evf) = s
+        .record_usage_and_emit(&run, Some(&bad), &snap, None, Some(&sn_err))
+        .unwrap();
+    assert!(lf == UsageLedgerWrite::Failed && evf.is_some());
+    assert_eq!(s.usage(&f.thread).unwrap().unwrap().total_tokens, Some(175));
+    assert_eq!(s.usage_prune_count.load(Ordering::Relaxed), c0);
+    s.finish_run(&run, RunState::Completed, None).unwrap();
+    let cl = req("k-closed", Some(&run));
+    assert!(matches!(
+        s.record_usage_and_emit(&run, Some(&cl), &snap, None, None),
+        Err(CoreError::RunClosed)
+    ));
+    assert!(s.usage_request("k-closed").unwrap().is_none());
+    s.reset_in_place(&f.path).unwrap();
+    assert_eq!(s.usage_prune_count.load(Ordering::Relaxed), 0);
+    s.writer().execute(old, params!["old-reset"]).unwrap();
+    assert!(s.record_usage_request(&req("k-reset", None)).unwrap() && n_old() == 0);
 }
 
 #[test]
@@ -70,7 +182,15 @@ fn append_run_events_batch_speedup_with_normal_sync() {
     }
     let rs = admit(&fs.store, &fs.thread).unwrap().id;
     let rb = admit(&fb.store, &fb.thread).unwrap().id;
-    let evs: Vec<_> = (0..200).map(|i| txt(&format!("t-{i} "))).collect();
+    let evs: Vec<_> = (0..200)
+        .map(|i| {
+            let delta = format!("t-{i} ");
+            AgUiEvent::TextMessageContent {
+                message_id: "m1".into(),
+                delta,
+            }
+        })
+        .collect();
     fs.store.append_run_event(&rs, &evs[0]).unwrap();
     fb.store.append_run_event(&rb, &evs[0]).unwrap();
     let t0 = Instant::now();

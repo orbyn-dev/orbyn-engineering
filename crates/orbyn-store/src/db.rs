@@ -2,6 +2,7 @@
 //! commit with post-commit follower wakeups, and shared row/wire helpers.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use orbyn_contracts::{AgUiEvent, Run, RunState, ThreadEvent};
@@ -57,6 +58,7 @@ impl Store {
             cancels: Mutex::default(),
             vault_needles: crate::governance::vault::VaultRedactionCache::default(),
             revisions: revisions::WriteRevisions::default(),
+            usage_prune_count: AtomicU64::new(0),
         })
     }
 
@@ -120,6 +122,7 @@ impl Store {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
         self.vault_needles.replace(Vec::new());
+        self.usage_prune_count.store(0, Ordering::Relaxed);
         self.revisions.bump();
         self.project_changes.send_modify(|n| *n += 1);
         self.run_changes.send_modify(|n| *n += 1);
