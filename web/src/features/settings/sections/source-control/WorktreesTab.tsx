@@ -12,11 +12,6 @@ const NAMING_MODES = [
   { value: "custom", label: "Custom", description: "Named using your branch name instructions." },
 ];
 
-/** The three ways a branch is named; the row's description says what the chosen one does. */
-function BranchNaming({ value, save }: { value: string; save(next: string): void }) {
-  return <Segmented label="Branch naming" value={value} options={NAMING_MODES.map(({ value, label }) => ({ value, label }))} onChange={save} />;
-}
-
 /** The prefix without its slash; the row's description shows the branch name it makes. */
 function BranchPrefix({ value, save, disabled, mixed }: { value: string; save(next: string): void; disabled: boolean; mixed?: boolean }) {
   const [draft, setDraft] = useState(value);
@@ -67,7 +62,14 @@ export function WorktreesTab() {
                 key: "branch_naming_mode",
                 title: settingsLabel("source-control-branch-naming"),
                 describe: (valueOf) => NAMING_MODES.find((mode) => mode.value === valueOf("branch_naming_mode"))?.description,
-                render: (value, save) => <BranchNaming value={String(value ?? "")} save={save} />,
+                render: (value, save) => (
+                  <Segmented
+                    label="Branch naming"
+                    value={String(value ?? "")}
+                    options={NAMING_MODES.map(({ value: modeValue, label }) => ({ value: modeValue, label }))}
+                    onChange={save}
+                  />
+                ),
               },
               {
                 key: "branch_name_prefix",

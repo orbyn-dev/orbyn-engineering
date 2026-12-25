@@ -287,7 +287,7 @@ function CleanupRules({ query }: { query: ProjectScopesQuery }) {
     <SettingRow title={TITLE} actions={
       <div className="setting-inheritance-actions">
         <PreferenceInheritance row={{ key: row.key, title: TITLE }} view={view} global={row.environment} members={row.members} mixed={mixed}
-          disabled={disabled} onResetOverrides={() => undefined} />
+          disabled={disabled} />
       </div>}>
       <ModeSelect label={TITLE} mode={first.mode} mixed={mixed} disabled={disabled}
         set={change} />
@@ -358,8 +358,7 @@ function ProjectsTable({ row, groups, rulesOf, legacyAge, from, writeGlobal, wri
             <span role="cell">{group.label}</span>
             <span role="cell" className="set-inline-control">
               <span className="setting-inheritance-actions">
-                <PreferenceInheritance row={{ key: row.key, title: TITLE }} view={view} global={row.environment} mixed={mixed} disabled={disabled}
-                  onResetOverrides={() => undefined} />
+                <PreferenceInheritance row={{ key: row.key, title: TITLE }} view={view} global={row.environment} mixed={mixed} disabled={disabled} />
               </span>
               <ModeSelect label={`${TITLE} for ${group.label}`} mode={mode} mixed={mixed} disabled={disabled} set={(next) => {
                 void write(group, mixed && next === "custom"
