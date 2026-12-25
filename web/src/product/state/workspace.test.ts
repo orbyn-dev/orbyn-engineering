@@ -390,4 +390,36 @@ describe("an unchanged poll", () => {
       singleSpy.mockRestore();
     }
   });
+
+  it("launches api.projects() and api.allThreads() concurrently in refreshAll and merges non-scratch threads", async () => {
+    const pDeferred = deferred<Project[]>();
+    const tDeferred = deferred<Thread[]>();
+    const pSpy = vi.spyOn(api, "projects").mockReturnValueOnce(pDeferred.promise);
+    const tSpy = vi.spyOn(api, "allThreads").mockReturnValueOnce(tDeferred.promise);
+    const aSpy = vi.spyOn(api, "pendingApprovals").mockResolvedValue([]);
+    useWorkspace.setState({ projects: { data: null, error: null, loading: false }, threadIds: {}, threads: {} });
+    try {
+      const done = useWorkspace.getState().refreshAll({ quick: true });
+      await Promise.resolve();
+      // Both requests must be in flight BEFORE projects resolves.
+      expect(pSpy).toHaveBeenCalledTimes(1);
+      expect(tSpy).toHaveBeenCalledTimes(1);
+
+      const keepThread = { id: "t-keep", project_id: "p1", title: "Keep", scratch: false, active_run: null, updated_at: "2026-12-01T00:00:00Z" } as unknown as Thread;
+      const scratchThread = { id: "t-scratch", project_id: "scratch-proj", title: "Scratch", scratch: true, active_run: null, updated_at: "2026-12-01T00:00:00Z" } as unknown as Thread;
+      const orphanThread = { id: "t-orphan", project_id: "removed", title: "Orphan", scratch: false, active_run: null, updated_at: "2026-12-01T00:00:00Z" } as unknown as Thread;
+      tDeferred.resolve([keepThread, scratchThread, orphanThread]);
+      pDeferred.resolve([{ ...projects[0]!, id: "p1" }]);
+      await done;
+
+      expect(useWorkspace.getState().threadIds.p1?.data).toEqual(["t-keep"]);
+      expect(useWorkspace.getState().threads["t-keep"]).toBeDefined();
+      expect(useWorkspace.getState().threads["t-scratch"]).toBeDefined();
+      expect(useWorkspace.getState().threads["t-orphan"]).toBeUndefined();
+    } finally {
+      pSpy.mockRestore();
+      tSpy.mockRestore();
+      aSpy.mockRestore();
+    }
+  });
 });

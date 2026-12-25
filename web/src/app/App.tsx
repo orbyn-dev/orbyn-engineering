@@ -1,12 +1,15 @@
-import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { bridge } from "../api/bridge";
 import { ApiFailure, NETWORK_ERROR, api, setUnauthorizedHandler } from "../api/client";
 import { followEnvironmentTheme } from "../api/environmentEvents";
+import { desktopServiceOrigin } from "../api/origin";
 import { followShell, readShellStatus } from "../api/shell";
+import { readToken } from "../api/token";
 import { adoptEnvironmentTheme } from "./environmentTheme";
 import { toFailure } from "../lib/useAsync";
 import { useUi, applyTheme } from "../product/state/ui";
 import { Logo } from "../product/ui/Logo";
+import { clearBootPrefetch, useWorkspace } from "../product/state/workspace";
 import { ErrorState, Splash } from "../product/ui/states";
 import { BootWindowChrome } from "./TitleBar";
 import { onShellEvent, ScreenBoundary, Shell } from "./shell";
@@ -148,6 +151,10 @@ function LivePillHost() {
   );
 }
 
+function isAuxiliaryRoute(hash: string): boolean {
+  return Boolean(matchPreviewWindowRoute(hash) || launcherWindowRoute(hash) || isComputerOverlayRoute(hash));
+}
+
 /** A platform design screen (dev builds only) skips the boot and makes no request. */
 export function App() {
   const hash = useSyncExternalStore(subscribeHash, readHash);
@@ -165,16 +172,33 @@ export function App() {
     return <LivePillHost />;
   }
   return <>
-    {bridge()?.invoke && !matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) && !isComputerOverlayRoute(hash) ? (
+    {bridge()?.invoke && !isAuxiliaryRoute(hash) ? (
       <DeferredHost load={loadCodeQuitGuard} />
     ) : null}
     <BootedApp />
   </>;
 }
 
+function isLoopbackHost(host: string): boolean {
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1" || host.endsWith(".localhost");
+}
+
+function canPreflightBoot(): boolean {
+  if (typeof window !== "undefined" && isAuxiliaryRoute(window.location.hash)) return false;
+  if (readToken() !== null || typeof bridge()?.invoke === "function") return true;
+  try {
+    if (desktopServiceOrigin(window.location) !== null) return true;
+  } catch {
+    return false;
+  }
+  return typeof window !== "undefined" && isLoopbackHost(window.location.hostname);
+}
+
 function BootedApp() {
   const [boot, setBoot] = useState<Boot>({ state: "loading" });
   const theme = useUi((state) => state.theme);
+  const preflightedRef = useRef(false);
+  const bootAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     applyTheme(theme);
@@ -186,8 +210,19 @@ function BootedApp() {
   }, [theme]);
 
   const start = useCallback(() => {
+    bootAbortRef.current?.abort();
+    clearBootPrefetch();
+    preflightedRef.current = false;
     const abort = new AbortController();
+    bootAbortRef.current = abort;
     setBoot({ state: "loading" });
+    const preflight = canPreflightBoot();
+    preflightedRef.current = preflight;
+    if (preflight) {
+      useWorkspace.getState().prefetchBoot(abort.signal);
+      void readShellStatus(abort.signal).catch(() => undefined);
+      void useIdeMode.getState().load(abort.signal);
+    }
     api.info(abort.signal).then(
       (info) => {
         adoptEnvironmentTheme(info.environment_theme);
@@ -199,14 +234,26 @@ function BootedApp() {
       (error: unknown) => {
         if (abort.signal.aborted) return;
         const failure = toFailure(error);
+        abort.abort();
+        clearBootPrefetch();
+        preflightedRef.current = false;
         setBoot(failure.status === 401 ? { state: "sign-in" } : { state: "failed", failure });
       },
     );
-    return () => abort.abort();
+    return () => {
+      bootAbortRef.current?.abort();
+      clearBootPrefetch();
+      preflightedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => setBoot({ state: "sign-in" }));
+    setUnauthorizedHandler(() => {
+      bootAbortRef.current?.abort();
+      clearBootPrefetch();
+      preflightedRef.current = false;
+      setBoot({ state: "sign-in" });
+    });
     return start();
   }, [start]);
 
@@ -237,8 +284,10 @@ function BootedApp() {
   }, [ready]);
   useEffect(() => {
     if (!ready) return;
-    void readShellStatus().catch(() => undefined);
-    void useIdeMode.getState().load();
+    if (!preflightedRef.current) {
+      void readShellStatus().catch(() => undefined);
+      void useIdeMode.getState().load();
+    }
     void migrateLegacyModelPrefsOnce().catch(() => undefined);
     const preview = matchPreviewWindowRoute(window.location.hash);
     const auxiliary = Boolean(preview || launcherWindowRoute(window.location.hash) || isComputerOverlayRoute(window.location.hash));
