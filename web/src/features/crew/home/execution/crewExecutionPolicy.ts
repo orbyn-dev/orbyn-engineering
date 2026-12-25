@@ -68,7 +68,7 @@ export function sanitizeChiefWakeCeiling(raw: unknown): number | undefined {
 
 /** The read-only view of one project's wake ceiling state for the Settings page. */
 export function projectPolicyView(
-  profile: { executionPolicy?: CrewExecutionPolicy | null; chiefWakeCeiling?: number | null; turnLimit?: number } | null | undefined,
+  profile: { chiefWakeCeiling?: number | null; turnLimit?: number } | null | undefined,
   fallbackTurnLimit?: number,
 ) {
   return {
