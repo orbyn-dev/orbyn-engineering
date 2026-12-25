@@ -167,8 +167,10 @@ async function seedReadingPosition(page: Page, composer: Locator, transcript: Lo
   const box = await transcript.boundingBox();
   if (!box) throw new Error("transcript bounding box unavailable");
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // Keep a nonzero reading position even when a short fixture has less than 600px of travel.
+  const distance = await transcript.evaluate((el) => Math.min(600, Math.floor((el.scrollHeight - el.clientHeight) / 2)));
   for (let step = 0; step < 6; step++) {
-    await page.mouse.wheel(0, -600);
+    await page.mouse.wheel(0, -distance);
     await twoFrames(page);
     if ((await transcript.getAttribute("data-following")) === "false") break;
   }

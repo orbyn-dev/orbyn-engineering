@@ -148,7 +148,7 @@ async function seedBriefing() {
 }
 
 async function seedCrewInbox() {
-  // A 500 GB floor is above the remote /tmp tmpfs, so the trusted project raises a live low-disk
+  // A 500 GB floor is above the fixture volume’s available space, so the trusted project raises a live low-disk
   // Needs-you row alongside the worker-backed task_needs_person row.
   await api("PUT", "/api/preferences", { values: { crew_min_free_gb: 500 } });
   let items: { kind: string; thread_id?: string | null; name?: string }[] = [];
@@ -188,7 +188,7 @@ test.beforeAll(async () => {
   await api("POST", `/api/projects/${projectId}/trust`);
   const engines = await api<{ id: string; name: string }[]>("GET", "/api/engines");
   engine = engines.find((e) => /codex/i.test(e.id) || /codex/i.test(e.name))?.id ?? engines[0]!.id;
-  report.service = { mode: MODE, selection_env: selectionEnv, platform: process.platform, release_bin: process.env.ORBYN_BIN ?? null, parent_stdin_person_key: true, worker_capable_claude: true, fixture: "protocol-double scenes + worker-capable fake Claude; synthetic trusted project in /tmp" };
+  report.service = { mode: MODE, selection_env: selectionEnv, platform: process.platform, release_bin: process.env.ORBYN_BIN ?? null, parent_stdin_person_key: true, worker_capable_claude: true, fixture: "protocol-double scenes + worker-capable fake Claude; synthetic trusted project in the temporary directory" };
   const seedStarted = performance.now();
   threadA = await makeThread("Kernel thread A", 2);
   threadB = await makeThread("Kernel thread B", 2);
