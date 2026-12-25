@@ -82,7 +82,7 @@ impl BotDrainScheduler {
     /// - `Queued`: drops queued items and returns to `Dormant`.
     /// - `Paused | Dormant | Retired`: returns current snapshot without error.
     pub fn stop_bot(&self, thread_id: &str, bot_id: &str) -> Result<BotDrainSnapshot> {
-        let (snapshot, clear_bot_queue) = {
+        let (snapshot, cleared_queue) = {
             let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
             let session = sessions
                 .get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
@@ -95,28 +95,48 @@ impl BotDrainScheduler {
                 | BotSessionState::Acquiring => {
                     if let Some(task_state) = session.active_task_state {
                         if task_state != DelegatedTaskState::Open {
-                            let _ =
-                                validate_task_transition(task_state, DelegatedTaskState::Stopped);
+                            validate_task_transition(task_state, DelegatedTaskState::Stopped)?;
                         }
                         session.active_task_state = Some(DelegatedTaskState::Stopped);
                     }
                     session.state = BotSessionState::Paused;
-                    (session.snapshot(), false)
+                    (session.snapshot(), None)
                 }
                 BotSessionState::Queued => {
+                    let prev_task_state = session.active_task_state;
+                    let drained: Vec<_> = session.queue.drain(..).collect();
                     session.active_item = None;
                     session.active_task_state = Some(DelegatedTaskState::Stopped);
-                    session.queue.clear();
                     session.state = BotSessionState::Dormant;
-                    (session.snapshot(), true)
+                    (session.snapshot(), Some((drained, prev_task_state)))
                 }
                 BotSessionState::Paused | BotSessionState::Dormant | BotSessionState::Retired => {
-                    (session.snapshot(), false)
+                    (session.snapshot(), None)
                 }
             }
         };
-        if clear_bot_queue && let Some(store) = &self.store {
-            let _ = store.clear_crew_bot_queue_for_bot(thread_id, bot_id);
+        if let (Some((drained, prev_task_state)), Some(store)) = (cleared_queue, &self.store)
+            && let Err(err) = store.clear_crew_bot_queue_for_bot(thread_id, bot_id)
+        {
+            tracing::warn!(
+                thread_id,
+                bot_id,
+                error = %err,
+                "failed to clear persisted crew bot queue on stop_bot; rolling back to Queued"
+            );
+            let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+            if let Some(session) = sessions.get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
+                && session.state == BotSessionState::Dormant
+            {
+                for item in drained.into_iter().rev() {
+                    session.queue.push_front(item);
+                }
+                session.active_task_state = prev_task_state;
+                if !session.queue.is_empty() {
+                    session.state = BotSessionState::Queued;
+                }
+            }
+            return Err(err);
         }
         Ok(snapshot)
     }
@@ -373,8 +393,17 @@ impl BotDrainScheduler {
             };
             (session.snapshot(), task_id)
         };
-        if let (Some(store), Some(task_id)) = (&self.store, settled_task_id.as_deref()) {
-            let _ = store.remove_crew_bot_queue_item(task_id);
+        if let (Some(store), Some(task_id)) = (&self.store, settled_task_id.as_deref())
+            && let Err(err) = store.remove_crew_bot_queue_item(task_id)
+        {
+            tracing::warn!(
+                thread_id,
+                bot_id,
+                task_id,
+                error = %err,
+                "failed to remove persisted crew bot queue item on settle_interrupted_turn"
+            );
+            return Err(err);
         }
         Ok(snapshot)
     }

@@ -95,40 +95,59 @@ impl BacktestRequest {
                 "a backtest needs at least one lane".into(),
             ));
         }
-        let mut seen = BTreeSet::new();
-        for spec in &self.lanes {
-            check_name("a lane", &spec.lane)?;
-            check_name("an engine", &spec.engine)?;
-            check_name("a model", &spec.model)?;
-            if words(&spec.lane).any(|word| BUILDER_WORDS.contains(&word.as_str())) {
-                return Err(CoreError::Invalid(
-                    "a backtest replays reviews and checks, never a builder".into(),
-                ));
-            }
-            if !seen.insert((spec.lane.as_str(), spec.engine.as_str())) {
-                return Err(CoreError::Invalid(
-                    "a lane is listed twice on one engine".into(),
-                ));
-            }
-            match self.budgets.get(&spec.engine) {
-                Some(tokens) if *tokens >= 1 => {}
-                _ => {
-                    return Err(CoreError::Invalid(
-                        "every engine of a lane needs a token budget of at least 1".into(),
-                    ));
-                }
-            }
-        }
+        validate_lanes(
+            self.lanes.iter().map(|spec| {
+                (
+                    spec.lane.as_str(),
+                    spec.engine.as_str(),
+                    spec.model.as_str(),
+                )
+            }),
+            |engine| self.budgets.get(engine).is_some_and(|tokens| *tokens >= 1),
+        )?;
         for (engine, tokens) in &self.budgets {
-            check_name("a budget", engine)?;
-            if !(1..=MOST_BUDGET_TOKENS).contains(tokens) {
-                return Err(CoreError::Invalid(format!(
-                    "a token budget must be from 1 to {MOST_BUDGET_TOKENS}"
-                )));
-            }
+            validate_budget_entry(engine, *tokens)?;
         }
         Ok(())
     }
+}
+
+pub(super) fn validate_budget_entry(engine: &str, tokens: u64) -> Result<()> {
+    check_name("a budget", engine)?;
+    if !(1..=MOST_BUDGET_TOKENS).contains(&tokens) {
+        return Err(CoreError::Invalid(format!(
+            "a token budget must be from 1 to {MOST_BUDGET_TOKENS}"
+        )));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_lanes<'a>(
+    lanes: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+    has_positive_budget: impl Fn(&str) -> bool,
+) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for (lane, engine, model) in lanes {
+        check_name("a lane", lane)?;
+        check_name("an engine", engine)?;
+        check_name("a model", model)?;
+        if words(lane).any(|word| BUILDER_WORDS.contains(&word.as_str())) {
+            return Err(CoreError::Invalid(
+                "a backtest replays reviews and checks, never a builder".into(),
+            ));
+        }
+        if !seen.insert((lane, engine)) {
+            return Err(CoreError::Invalid(
+                "a lane is listed twice on one engine".into(),
+            ));
+        }
+        if !has_positive_budget(engine) {
+            return Err(CoreError::Invalid(
+                "every engine of a lane needs a token budget of at least 1".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// A finding a replay raised: its fingerprint and the files it is about. The files score it and are not stored.

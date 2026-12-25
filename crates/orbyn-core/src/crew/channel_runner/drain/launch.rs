@@ -20,7 +20,7 @@ use crate::crew::guard::redact;
 use crate::crew::ops::channel_api::direct::attachments::{
     stage_worker_attachments, unavailable_block,
 };
-use crate::error::Result as CoreResult;
+use crate::error::{CoreError, Result as CoreResult};
 
 pub(super) struct AcquiredBotLaunch<'a> {
     pub(super) project_id: &'a str,
@@ -69,11 +69,22 @@ impl Core {
 
         let exec_snap = match self.crew.bot_drain.grant_execution(thread_id, bot_id) {
             Ok(snap) => snap,
-            Err(_) => {
-                if let Some(updated) = self.crew.bot_drain.snapshot(thread_id, bot_id) {
-                    self.crew
-                        .channels
-                        .sync_bot_waiting_lease(thread_id, bot_id, &updated);
+            Err(err) => {
+                if matches!(err, CoreError::Invalid(ref msg) if msg.starts_with("SingleWriteLease:"))
+                {
+                    if let Some(updated) = self.crew.bot_drain.snapshot(thread_id, bot_id) {
+                        self.crew
+                            .channels
+                            .sync_bot_waiting_lease(thread_id, bot_id, &updated);
+                    }
+                } else {
+                    tracing::warn!(
+                        thread_id,
+                        bot_id,
+                        task_id = %item.task_id,
+                        %err,
+                        "aborting bot launch because grant_execution failed"
+                    );
                 }
                 return;
             }

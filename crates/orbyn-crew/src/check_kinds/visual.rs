@@ -11,7 +11,9 @@ use std::time::{Duration, Instant};
 use image::{ImageFormat, Rgba, RgbaImage};
 use orbyn_contracts::{CheckOutcome, DEFAULT_TOLERANCE_PERMILLE, VisualParams};
 
-use crate::browser::{HostFailure, MAX_IMAGE_BYTES, PageHost, PageRequest, VIEWPORT, unobserved};
+use crate::browser::{
+    MAX_IMAGE_BYTES, PageHost, PageLoad, PageRequest, VIEWPORT, load_page, unobserved,
+};
 use crate::checks::{Ran, Site, ran};
 use crate::evidence_files::{Role, keep};
 use crate::preview::Served;
@@ -91,17 +93,9 @@ async fn compare(
         metrics: false,
         probe: None,
     };
-    let report = match tokio::time::timeout(allowed, page.host.page(request)).await {
-        Ok(Ok(report)) => report,
-        Ok(Err(HostFailure(why))) => {
-            return Ok(unobserved(
-                description.to_owned(),
-                "The browser could not load the page.",
-                started,
-            )
-            .with_log(why));
-        }
-        Err(_) => return Err("The browser ran out of time and was stopped.".into()),
+    let report = match load_page(page, request, allowed, description, started).await? {
+        PageLoad::Report(report) => report,
+        PageLoad::Unobserved(done) => return Ok(done),
     };
     if !(200..300).contains(&report.status) {
         return Err(format!("The page answered {}.", report.status));
