@@ -17,9 +17,7 @@ import { hasActivePermissionPollListener, usePluginsStore } from "../state/plugi
 import { ComputerHelperRow } from "../ui/ComputerHelperRow";
 import { ComputerHistorySection } from "../ui/ComputerHistorySection";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
-import { PERMISSION_PANES, formatAppDisplayName, resolveGrantDisplay, safeImageDataUrl } from "./computerUseAppFormat";
-
-export { formatAppDisplayName };
+import { PERMISSION_PANES, resolveGrantDisplay, safeImageDataUrl } from "./computerUseAppFormat";
 
 const DEFAULT_COMPUTER_USE: ComputerUseConfig = {
   enabled: false,

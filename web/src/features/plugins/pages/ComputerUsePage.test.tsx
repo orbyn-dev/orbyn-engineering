@@ -5,7 +5,8 @@ import { installMockFetch, withTauriBridge as clearTauriBridge } from "../../../
 import { api } from "../api";
 import { PluginsPage } from "../PluginsPage";
 import { resetPluginsStore, usePluginsStore } from "../state/pluginsStore";
-import { ComputerUsePage, formatAppDisplayName } from "./ComputerUsePage";
+import { ComputerUsePage } from "./ComputerUsePage";
+import { formatAppDisplayName } from "./computerUseAppFormat";
 
 describe("ComputerUsePage permissions lifecycle", () => {
   beforeEach(() => {
