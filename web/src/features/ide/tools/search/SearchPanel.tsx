@@ -202,7 +202,7 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
     || (rawResult.busy
       ? "Searching…"
       : isTruncated
-        ? `Partial results · ${totalLines} matching lines. Some files were skipped or a search limit was reached.`
+        ? `${totalLines}+ matches (limit reached)`
         : `${totalLines} matching line${totalLines === 1 ? "" : "s"}${groups.length > 0 ? ` in ${groups.length} file${groups.length === 1 ? "" : "s"}` : ""}`);
 
   return (

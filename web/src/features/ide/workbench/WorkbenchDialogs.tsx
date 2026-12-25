@@ -48,11 +48,11 @@ export function WorkbenchBanners({
       )}
       {agentLocked && (
         <div className="code-banner" data-tone="warn" role="status">
-          <span>Read-only while <strong>{blockerThreadTitle || "Active thread"}</strong> is active on this checkout.</span>
+          <span>Read-only while <strong>{blockerThreadTitle || "Active chat"}</strong> is active on this checkout.</span>
           {blockerThreadId && (
             <span className="code-banner-actions">
               <Button small onClick={() => { navigate({ name: "thread", id: blockerThreadId }); void useIdeMode.getState().setMode("ade"); }}>
-                View thread
+                View chat
               </Button>
             </span>
           )}

@@ -63,7 +63,7 @@ export function BinaryPreview({ session, doc, row, files }: BinaryPreviewProps) 
       </Button>
       <Button small tone="quiet" disabled={!canOpenOutside} icon={<ExternalLink size={14} />}
         onClick={() => { void openInOutsideEditor(session, path, files); }}>
-        Open in an outside editor
+        Open in editor
       </Button>
     </div>
   );
