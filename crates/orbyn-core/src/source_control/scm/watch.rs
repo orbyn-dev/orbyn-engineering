@@ -180,12 +180,16 @@ pub(super) async fn read_watch(
     cwd: &Path,
     number: u64,
 ) -> Result<(WatchState, Option<String>)> {
-    let detail = forge::pull_detail(forge, cwd, number).await?;
+    let (detail, checks, conversation, viewer) = tokio::join!(
+        forge::pull_detail(forge, cwd, number),
+        forge::pull_checks(forge, cwd, number),
+        forge::conversation(forge, cwd, number),
+        forge::viewer(forge, cwd),
+    );
+    let detail = detail?;
     let finished = detail.pull.state != "open";
-    let checks = forge::pull_checks(forge, cwd, number)
-        .await
-        .unwrap_or_default();
-    let conversation = forge::conversation(forge, cwd, number).await?;
+    let checks = checks.unwrap_or_default();
+    let conversation = conversation?;
     let mut comments: Vec<(String, Option<String>)> = conversation
         .comments
         .iter()
@@ -205,7 +209,7 @@ pub(super) async fn read_watch(
             comments,
             finished,
         },
-        forge::viewer(forge, cwd).await,
+        viewer,
     ))
 }
 

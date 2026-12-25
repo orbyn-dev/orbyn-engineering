@@ -769,32 +769,32 @@ async fn list_one(
     forge::list_pulls(forge, cwd, filter).await
 }
 
+/// Reads pull requests across trusted projects with bounded concurrency.
 async fn read_all(
     projects: Vec<Project>,
     filter: PullFilter,
     disabled: Vec<String>,
 ) -> Result<PullList> {
-    let mut list = PullList {
-        pulls: Vec::new(),
-        failed: Vec::new(),
-    };
-    for project in projects {
-        let cwd = PathBuf::from(&project.path);
-        if git(&cwd, &["remote", "get-url", "origin"]).await.is_err() {
-            continue;
-        }
-        match list_one(&cwd, &filter, &disabled).await {
-            Ok(pulls) => list
-                .pulls
-                .extend(pulls.into_iter().map(|pull| PullListEntry {
-                    project_id: project.id.clone(),
-                    pull,
-                })),
-            Err(error) => list.failed.push(PullListFailure {
-                project_id: project.id,
-                message: error.public_message(),
+    use futures_util::stream::{self, StreamExt};
+    let (filter, disabled) = (&filter, &disabled);
+    let results: Vec<_> = stream::iter(projects)
+        .map(|p| async move { (p.id, list_one(Path::new(&p.path), filter, disabled).await) })
+        .buffered(4)
+        .collect()
+        .await;
+    let (mut pulls, mut failed) = (Vec::new(), Vec::new());
+    for (project_id, outcome) in results {
+        match outcome {
+            Ok(rows) => pulls.extend(rows.into_iter().map(|pull| PullListEntry {
+                project_id: project_id.clone(),
+                pull,
+            })),
+            Err(CoreError::Invalid(ref msg)) if msg == "This project has no origin remote." => {}
+            Err(err) => failed.push(PullListFailure {
+                project_id,
+                message: err.public_message(),
             }),
         }
     }
-    Ok(list)
+    Ok(PullList { pulls, failed })
 }
