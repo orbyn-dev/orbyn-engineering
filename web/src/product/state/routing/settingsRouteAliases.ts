@@ -1,8 +1,8 @@
 import type { ProjectSettingsSelection } from "../../../generated/ProjectSettingsSelection";
 
-export const SETTINGS_SECTIONS = ["general", "crew", "providers", "safety", "secrets", "maintenance"] as const;
+export const SETTINGS_SECTIONS = ["general", "crew", "providers", "projects", "keybindings", "safety", "secrets", "maintenance"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
-export type LegacySettingsSection = "appearance" | "chat" | "harness" | "budgets" | "keybindings" | "projects" | "source-control" | "account";
+export type LegacySettingsSection = "appearance" | "chat" | "harness" | "budgets" | "source-control" | "account";
 export type AnySettingsSection = SettingsSection | LegacySettingsSection;
 export const SOURCE_CONTROL_TABS = ["git-prs", "worktrees", "forges"] as const;
 export type SourceControlTab = (typeof SOURCE_CONTROL_TABS)[number];
@@ -10,7 +10,7 @@ export const ROW_KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const LEGACY_PARENT = new Map<string, SettingsSection>([
   ["appearance", "general"], ["chat", "general"], ["harness", "providers"], ["source-control", "providers"],
-  ["keybindings", "maintenance"], ["projects", "maintenance"], ["account", "maintenance"],
+  ["account", "maintenance"],
 ]);
 
 /** Maps any canonical or legacy section slug onto its consolidated top-level section. */
@@ -30,11 +30,11 @@ const SAFETY_CHAT_ROWS = new Set(["default-access-mode", "new-threads-start-in"]
 const PROVIDER_PROJECT_ROWS = new Set(["default-model", "effort-and-options", "fallback-model"]);
 const SIMPLE_ALIASES = new Map<string, SettingsSection>([
   ["harness", "providers"],
-  ["keybindings", "maintenance"], ["shortcuts", "maintenance"], ["account", "maintenance"], ["system", "maintenance"],
+  ["shortcuts", "keybindings"], ["account", "maintenance"], ["system", "maintenance"],
   ["privacy", "secrets"], ["vault", "secrets"], ["permissions", "safety"], ["permissions-safety", "safety"],
 ]);
 
-export const LEGACY_SETTINGS_HASH_RE = /^#\/settings\/(?:about|connections|diffs|worktrees|threads|appearance|chat|harness|keybindings|shortcuts|projects|git|source-control|privacy|vault|account|system|crew-bots|permissions|permissions-safety|general\/(?:poll-pull-requests|quick-launcher)|labs\/(?:multiline-rows|context-window-indicator))(?:\/|\?|$)/;
+export const LEGACY_SETTINGS_HASH_RE = /^#\/settings\/(?:about|connections|diffs|worktrees|threads|appearance|chat|harness|shortcuts|git|source-control|privacy|vault|account|system|crew-bots|permissions|permissions-safety|general\/(?:poll-pull-requests|quick-launcher)|labs\/(?:multiline-rows|context-window-indicator))(?:\/|\?|$)/;
 
 export type LegacySettingsResolution =
   | { name: "archive" }
@@ -70,7 +70,7 @@ export function resolveLegacySettingsRoute(first: string | undefined, second: st
   }
   if (first === "source-control" || first === "git") return { name: "settings", section: "providers", tab: tab ?? "git-prs", ...(row ? { row } : {}), ...scope };
   if (first === "general" && second === "poll-pull-requests") return { name: "settings", section: "providers", row: "poll-pull-requests", ...scope };
-  if (first === "general" && second === "quick-launcher") return { name: "settings", section: "maintenance", row: "quick-launcher", ...scope };
+  if (first === "general" && second === "quick-launcher") return { name: "settings", section: "keybindings", row: "quick-launcher", ...scope };
   if (first === "threads") { const mapped = row && !DROPPED_THREAD_ROWS.has(row) ? (RETIRED_THREAD_ROWS.get(row) ?? row) : undefined; return { name: "settings", section: "general", ...(mapped ? { row: mapped } : {}), ...scope }; }
   if (first === "chat") {
     if (second === "warm-next-turn") return { name: "settings", section: "providers", ...scope };
@@ -78,7 +78,7 @@ export function resolveLegacySettingsRoute(first: string | undefined, second: st
     if (row && SAFETY_CHAT_ROWS.has(row)) return { name: "settings", section: "safety", row, ...scope };
     return { name: "settings", section: "general", ...(row ? { row } : {}), ...scope };
   }
-  if (first === "projects") return row && PROVIDER_PROJECT_ROWS.has(row) ? { name: "settings", section: "providers", row, ...scope } : { name: "settings", section: "maintenance", ...(row ? { row } : {}), ...scope };
+  if (first === "projects") return row && PROVIDER_PROJECT_ROWS.has(row) ? { name: "settings", section: "providers", row, ...scope } : { name: "settings", section: "projects", ...(row ? { row } : {}), ...scope };
   if (first === "crew-bots") return { name: "settings", section: "crew", ...scope };
   const simple = SIMPLE_ALIASES.get(first);
   return simple ? { name: "settings", section: simple, ...(row ? { row } : {}), ...scope } : null;

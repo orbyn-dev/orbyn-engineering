@@ -23,9 +23,11 @@ export const labels: Record<SettingsSection, string> = {
   general: "General",
   crew: "Crew & Bots",
   providers: "Providers & Models",
+  projects: "Projects",
+  keybindings: "Keybindings",
   safety: "Permissions & Safety",
   secrets: "Vault",
-  maintenance: "System & Shortcuts",
+  maintenance: "System",
 };
 
 const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)));
@@ -33,9 +35,11 @@ const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
   general: ["appearance", "theme", "chat", "threads", "notifications"],
   crew: ["crew", "bot", "bots", "agent", "agents", "team"],
   providers: ["providers", "models", "engines", "ai", "harness", "orbyn harness", "api key", "openai", "anthropic", "deepseek", "deepseek api", "gemini", "gemini api", "openrouter", "ollama", "local model", "custom endpoint", "mcp", "pr", "prs", "git", "diff", "diffs", "worktree", "worktrees", "source control"],
+  projects: ["projects", "project", "workspaces", "workspace", "base directory", "actions"],
+  keybindings: ["shortcut", "shortcuts", "keybindings", "keyboard shortcuts", "hotkeys", "quick launcher"],
   safety: ["permissions", "safety", "guardrails", "computer use", "tcc", "blocklist"],
   secrets: ["vault", "keychain", "secrets", "secret", "api token", "env secret", "redaction", "masking", "privacy"],
-  maintenance: ["about", "maintenance", "system", "updates", "version", "licences", "licenses", "shortcut", "shortcuts", "keybindings", "keyboard shortcuts", "projects", "account", "sync"],
+  maintenance: ["about", "maintenance", "system", "updates", "version", "licences", "licenses", "account", "sync"],
 };
 
 /** Per-section error boundary: shows an unavailable fallback without unmounting SettingsPage. */

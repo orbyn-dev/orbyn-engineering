@@ -41,31 +41,32 @@ describe("ProvidersModelsHub cleanup, sub-view isolation, and retired Git routes
     expect(document.querySelectorAll("#projects-default-model")).toHaveLength(1);
     expect(document.querySelectorAll("#projects-effort-and-options")).toHaveLength(1);
     expect(document.querySelectorAll("#projects-fallback-model")).toHaveLength(1);
-    expect(screen.getByRole("link", { name: "Inspect MCP & tools" })).toBeVisible();
+    // Redundant cross-link stub rows removed from Providers & Models.
+    expect(screen.queryByRole("link", { name: "Inspect MCP & tools" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open Tools & Apps" })).toBeNull();
     expect(screen.getByRole("button", { name: "Git, Pull Requests & Forges" })).toHaveAttribute("aria-expanded", "false");
 
     // Opening + Add provider hides sibling hub cards and syncs URL hash.
     await user.click(screen.getByRole("button", { name: "Add provider" }));
     expect(await screen.findByRole("heading", { name: "Add provider" })).toBeVisible();
     expect(window.location.hash).toBe("#/settings/providers?view=add-provider");
-    expect(screen.queryByRole("link", { name: "Inspect MCP & tools" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Git, Pull Requests & Forges" })).toBeNull();
 
     // Clicking Providers & Models in the Settings sidebar returns cleanly to the Provider Index.
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     await user.click(within(nav).getByRole("link", { name: "Providers & Models" }));
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Inspect MCP & tools" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Git, Pull Requests & Forges" })).toBeVisible();
 
     // Opening a Provider Detail hides sibling hub cards and syncs URL hash; sidebar click returns to index.
     await user.click(screen.getByRole("button", { name: "Open Claude Code" }));
     expect(await screen.findByRole("button", { name: "All providers" })).toBeVisible();
     expect(window.location.hash).toBe("#/settings/providers?provider=claude");
-    expect(screen.queryByRole("link", { name: "Inspect MCP & tools" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Git, Pull Requests & Forges" })).toBeNull();
 
     await user.click(within(nav).getByRole("link", { name: "Providers & Models" }));
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "Inspect MCP & tools" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Git, Pull Requests & Forges" })).toBeVisible();
   });
 
   it.each([

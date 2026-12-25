@@ -16,7 +16,7 @@ export interface SettingSearchItem {
 
 /** Labels shared by the actual rows and search; dynamic records are not settings. */
 export const SETTINGS: readonly SettingSearchItem[] = [
-  {"id": "projects-actions", "title": "Actions", "section": "maintenance", "keywords": "commands scripts reusable"},
+  {"id": "projects-actions", "title": "Actions", "section": "projects", "keywords": "commands scripts reusable"},
   {"id": "general-welcome-steps", "title": "Welcome steps", "section": "general"},
   {"id": "general-thread-notifications", "title": "Thread notifications", "section": "general", "keywords": "alerts sound ping"},
   {"id": "general-in-app-notifications", "title": "In-app toasts", "section": "general", "keywords": "in-app notifications toast popup alert"},
@@ -40,10 +40,10 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "general-keep-the-computer-awake-during-runs", "title": "Keep the computer awake during runs", "section": "general", "keywords": "sleep power caffeine"},
   {"id": "providers-check-providers-for-updates", "title": "Check providers for updates", "section": "providers", "keywords": "upgrade version cli"},
   {"id": "maintenance-continue-after-update", "title": "Continue threads after an update", "section": "maintenance", "keywords": "resume threads restart update"},
-  {"id": "projects-base-directory", "title": "Base directory", "section": "maintenance", "keywords": "folder projects path"},
+  {"id": "projects-base-directory", "title": "Base directory", "section": "projects", "keywords": "folder projects path"},
   {"id": "general-quit-confirmation", "title": "Quit confirmation", "section": "general", "macosOnly": true, "keywords": "close exit shortcut"},
-  {"id": "maintenance-shortcuts", "title": "Keyboard shortcuts", "section": "maintenance", "keywords": "shortcuts keybindings hotkeys dictate point and chat"},
-  {"id": "keybindings-quick-launcher", "title": "Quick launcher", "section": "maintenance", "desktopOnly": true, "keywords": "hotkey shortcut command palette"},
+  {"id": "maintenance-shortcuts", "title": "Keyboard shortcuts", "section": "keybindings", "keywords": "shortcuts keybindings hotkeys dictate point and chat"},
+  {"id": "keybindings-quick-launcher", "title": "Quick launcher", "section": "keybindings", "desktopOnly": true, "keywords": "hotkey shortcut command palette"},
   {"id": "chat-import-history", "title": "Import history", "section": "general", "keywords": "threads conversations sessions claude codex"},
   {"id": "maintenance-triage", "title": "Triage a problem", "section": "maintenance", "keywords": "support bug report about"},
   {"id": "chat-chat-width", "title": "Chat width", "section": "general", "keywords": "column reading width narrow wide"},
@@ -106,8 +106,6 @@ export const SETTINGS: readonly SettingSearchItem[] = [
   {"id": "projects-default-model", "title": "Default model", "section": "providers", "keywords": "provider model automatic inheritance"},
   {"id": "projects-effort-and-options", "title": "Effort and options", "section": "providers", "keywords": "effort reasoning options service tier speed"},
   {"id": "projects-fallback-model", "title": "Fallback model", "section": "providers", "keywords": "backup model unavailable"},
-  {"id": "providers-mcp-servers", "title": "MCP servers", "section": "providers", "keywords": "add mcp server stdio http tools vault"},
-  {"id": "providers-connect-apps", "title": "Connect apps", "section": "providers", "keywords": "connectors trackers github linear jira plugins"},
   {"id": "general-command-line-tool", "title": "Command line tool", "section": "maintenance", "desktopOnly": true, "availability": "cli"},
   {"id": "appearance-dark-theme", "title": "Dark theme", "section": "general", "keywords": "preset palette scheme"},
   {"id": "appearance-light-theme", "title": "Light theme", "section": "general", "keywords": "preset palette scheme"},
@@ -133,7 +131,8 @@ export function settingSearchId(section: SettingsSection, title: string): string
 
 const SECTION_LABELS: Readonly<Record<SettingsSection, string>> = {
   general: "general", crew: "crew & bots", providers: "providers & models",
-  safety: "permissions & safety", secrets: "vault", maintenance: "system & shortcuts",
+  projects: "projects", keybindings: "keybindings",
+  safety: "permissions & safety", secrets: "vault", maintenance: "system",
 };
 
 const wordMatches = (text: string, word: string) =>

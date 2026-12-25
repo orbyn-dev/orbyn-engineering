@@ -28,9 +28,21 @@ function ProjectsScopeBanner() {
   return <SettingRow title="Filtered to one project" description="Showing project-scoped workspace settings from your current link."><NativeButton size="sm" variant="secondary" onClick={() => scope.select(undefined)}>Back to All projects</NativeButton></SettingRow>;
 }
 
-/** Consolidated System & Shortcuts tab: unified shortcuts, CLI, Projects & Workspaces, Account & Sync, and Updates & About. */
-export function SystemShortcutsSection() {
-  const mac = isMacClient(), account = useAccountGate(), rules = useShortcuts();
+/** Dedicated Projects & workspaces Settings panel (split from System & Shortcuts). */
+export function ProjectsSettingsPanel() {
+  return (
+    <SettingGroup title="Projects & workspaces">
+      <SettingsScopeProvider section="projects" forceActive>
+        <ProjectsScopeBanner />
+        <ProjectsSection hideModelDefaults />
+      </SettingsScopeProvider>
+    </SettingGroup>
+  );
+}
+
+/** Dedicated Keybindings Settings panel (split from System & Shortcuts). */
+export function KeybindingsSettingsPanel() {
+  const mac = isMacClient(), rules = useShortcuts();
   const quickLauncher = useUi((s) => s.quickLauncherShortcut), snapshot = useUi((s) => s.snapshotShortcut);
   const labelFor = (cmd: (typeof CORE_SHORTCUTS)[number][3]) =>
     cmd === "snapshot" ? snapshotShortcutLabel(snapshot, mac)
@@ -44,8 +56,16 @@ export function SystemShortcutsSection() {
         </div>
       </SettingGroup>
       <AdvancedGroup id="system-all-keybindings" label="Customize all keybindings" summary="Quick launcher hotkey, custom chords, and keybindings.json"><KeybindingsSection /></AdvancedGroup>
+    </>
+  );
+}
+
+/** System tab: CLI, Account & Sync, Updates, Storage hygiene, Cleanup, Diagnostics & About. */
+export function SystemShortcutsSection() {
+  const account = useAccountGate();
+  return (
+    <>
       <DesktopApp mode="cli" />
-      <SettingGroup title="Projects & workspaces"><SettingsScopeProvider section="maintenance" forceActive><ProjectsScopeBanner /><ProjectsSection hideModelDefaults /></SettingsScopeProvider></SettingGroup>
       {account.on ? <SettingGroup title="Account & sync"><AccountSection /></SettingGroup> : null}
       <MaintenanceSection />
     </>
