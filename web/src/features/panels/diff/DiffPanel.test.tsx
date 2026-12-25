@@ -1,8 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import type { FileContent, FileDiff } from "../../../api/types";
-import type { JjStatus } from "../../../generated/JjStatus";
+import type { FileDiff } from "../../../api/types";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import * as codeNavigation from "../../../product/state/navigation/codeNavigation";
 import { fileTabId, useUi } from "../../../product/state/ui";
@@ -199,7 +198,7 @@ it("the Commit scope lists the commits, and a commit's comments show only on tha
 });
 
 it("shows a Jujutsu checkout's change above the header", async () => {
-  setup().setJjStatus({ change_id: "kkmpptxz", commit_id: "a1b2c3", bookmarks: ["main"], description: "Fix it", conflict: false } as unknown as JjStatus);
+  setup().setJjStatus({ change_id: "kkmpptxz", commit_id: "a1b2c3", bookmarks: ["main"], description: "Fix it", conflict: false, changed_files: 1, additions: 1, deletions: 0 });
   await open();
   expect(await screen.findByRole("note", { name: "Jujutsu change" })).toHaveTextContent("kkmpptxz");
 });
@@ -416,7 +415,7 @@ it("a match in another file opens that file", async () => {
 it("changes-markdown-rendered: a Markdown file offers Rendered and Source, remembered, and says comments are off while rendered", async () => {
   const user = userEvent.setup();
   const server = setup([{ path: "docs/login.md", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1,2 @@\n # Login\n+Sign in.\n" }])
-    .onFile(() => ({ content: "# Login\n\nSign in.\n", binary: false, truncated: false, size: 3, revision: "r" }) as unknown as FileContent);
+    .onFile(() => ({ path: "docs/login.md", content: "# Login\n\nSign in.\n", binary: false, truncated: false, size: 3, max_bytes: 1048576, read_only: false, revision: "r" }));
   await open();
   const toggle = screen.getByRole("radiogroup", { name: "View" });
   expect(within(toggle).getByRole("radio", { name: "Source" })).toBeChecked();
