@@ -97,7 +97,6 @@ pub struct TransitionInput {
     /// Outer `Option` tracks whether a prior session model was recorded; inner `Option` is the model id.
     pub previous_model: Option<Option<String>>,
     pub target_model: Option<String>,
-    pub pending_handoff: Option<String>,
     pub target_watermark: Option<ProviderThreadSessionWatermark>,
     pub current_through_seq: i64,
     pub is_retry: bool,

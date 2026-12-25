@@ -42,7 +42,7 @@
     "crates/orbyn-core/src/conversation/automations.rs": 731,
     "crates/orbyn-core/src/conversation/photo_conversion.rs": 635,
     "crates/orbyn-core/src/conversation/renders.rs": 816,
-    "crates/orbyn-core/src/conversation/runs/checkpoints.rs": 751,
+    "crates/orbyn-core/src/conversation/runs/checkpoints.rs": 749,
     "crates/orbyn-core/src/conversation/runs/shape.rs": 689,
     "crates/orbyn-core/src/conversation/runs/tests/compact.rs": 648,
     "crates/orbyn-core/src/conversation/runs/turn/start.rs": 623,
