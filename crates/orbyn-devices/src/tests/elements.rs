@@ -1,8 +1,6 @@
 //! Show elements: the Android screen read, its caps and redaction, and the iOS refusal. Every
 //! command is the shared fake Node program, so no real adb runs.
 
-use serde_json::Value;
-
 use super::*;
 use crate::test_support::Fake;
 
@@ -19,15 +17,6 @@ fn node(text: &str, desc: &str, class: &str, bounds: &str, password: bool) -> St
     format!(
         "<node index=\"0\" text=\"{text}\" resource-id=\"\" class=\"{class}\" package=\"p\" content-desc=\"{desc}\" clickable=\"true\" password=\"{password}\" bounds=\"{bounds}\" />"
     )
-}
-
-fn call_args(call: &Value) -> Vec<String> {
-    call["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|arg| arg.as_str().unwrap().to_owned())
-        .collect()
 }
 
 #[tokio::test]
@@ -51,21 +40,21 @@ async fn android_elements_are_the_labelled_nodes_with_role_and_bounds() {
     // The accessibility description wins over text.
     assert_eq!(answer.elements[1].label, "Open menu");
     assert_eq!(answer.elements[1].role, "ImageButton");
-    let argv: Vec<Vec<String>> = fake
-        .calls()
+    let calls = fake.calls();
+    let argv: Vec<Vec<&str>> = calls
         .iter()
         .map(call_args)
-        .filter(|args| args.iter().any(|arg| arg == "uiautomator"))
+        .filter(|args| args.contains(&"uiautomator"))
         .collect();
     assert_eq!(
         argv,
         vec![vec![
-            "-s".to_owned(),
-            "emulator-5554".to_owned(),
-            "exec-out".to_owned(),
-            "uiautomator".to_owned(),
-            "dump".to_owned(),
-            "/dev/tty".to_owned(),
+            "-s",
+            "emulator-5554",
+            "exec-out",
+            "uiautomator",
+            "dump",
+            "/dev/tty",
         ]]
     );
 }

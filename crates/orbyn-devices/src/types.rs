@@ -387,8 +387,7 @@ pub(crate) fn tool_output_too_large() -> CoreError {
     refusal(413, "tool_output_too_large", TOOL_OUTPUT_TOO_LARGE_MESSAGE)
 }
 
-/// Where Xcode keeps its developer folder on a Mac. `xcrun simctl` fails when `xcode-select` points at the
-/// command-line tools instead; the service then retries with this folder, if it exists.
+/// Default Android AVD directory resolved from standard Android SDK environment variables or `$HOME/.android/avd`.
 pub(crate) fn default_avd_home() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("ANDROID_AVD_HOME") {
         return Some(PathBuf::from(dir));
