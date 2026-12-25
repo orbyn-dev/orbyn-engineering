@@ -90,7 +90,8 @@ export const commitShaOf = (href: string): string | null =>
 /** Shows a commit this checkout has in the Diff surface, and sends any other to the host. */
 async function openCommit(threadId: string, sha: string, href: string) {
   const commits = await api.commits(threadId).catch(() => []);
-  const local = commits.find((commit) => commit.sha.startsWith(sha));
+  const target = sha.toLowerCase();
+  const local = commits.find((commit) => commit.sha.toLowerCase().startsWith(target));
   if (local) useUi.getState().revealCommit(local.sha);
   else window.open(href, "_blank", "noopener,noreferrer");
 }

@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api } from "../../../api/client";
+import { useUi } from "../../../product/state/ui";
 import { threads } from "../../../../mock/fixtures";
 import type { MockApi } from "../../../../mock/api";
 import { installMockFetch } from "../../../test-support";
@@ -8,7 +10,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { pullChecks, pullPreviewPlacement, pullReview, pullState } from "./PullLinkPreview";
 import { pullNumberOf, pullRepositoryLabel, samePullRequest } from "./pullLink";
 import { Markdown } from "./Markdown";
-import { previewProjectId } from "./MarkdownLink";
+import { ExternalLink, previewProjectId } from "./MarkdownLink";
 
 // Pull request 203 of the mock service's "pulls" scenario: opened by riley, checks passing, review required.
 const servedHref = "https://github.com/orbyn-dev/orbyn-engineering/pull/203";
@@ -177,5 +179,29 @@ describe("pull link presentation", () => {
     expect(previewProjectId("#/threads/t-approval")).toBe("p-app");
     expect(previewProjectId("#/pulls")).toBeNull();
     expect(previewProjectId("#/threads/missing")).toBeNull();
+  });
+
+  it("matches uppercase commit link SHAs case-insensitively against lowercase git commits", async () => {
+    window.location.hash = "#/threads/t1";
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const reveal = vi.fn();
+    const prevReveal = useUi.getState().revealCommit;
+    useUi.setState({ revealCommit: reveal });
+    const commitsSpy = vi.spyOn(api, "commits").mockResolvedValue([
+      { sha: "abcdef1234567890", short_sha: "abcdef1", subject: "test", author: "a", date: "" } as never,
+    ]);
+    try {
+      render(<ExternalLink href="https://github.com/org/repo/commit/ABCDEF1">ABCDEF1</ExternalLink>);
+      fireEvent.click(screen.getByRole("link", { name: "ABCDEF1" }));
+      await act(async () => {
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      });
+      expect(reveal).toHaveBeenCalledWith("abcdef1234567890");
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      commitsSpy.mockRestore();
+      open.mockRestore();
+      useUi.setState({ revealCommit: prevReveal });
+    }
   });
 });
