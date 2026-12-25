@@ -511,3 +511,46 @@ async fn gemini_connect_model_validation_thought_filtering_and_caption_dedup() {
     );
     b_default.close().await.expect("close");
 }
+
+#[tokio::test]
+async fn gemini_and_openai_reconnect_without_close_emit_no_spurious_closed() {
+    let mut gemini = GeminiLiveBackend::with_transport(
+        SecretApiKey::new("gemini-key").unwrap(),
+        None,
+        None,
+        MockTransport::new(),
+    );
+    let _rx1 = gemini
+        .connect(LiveTalkerConfig::default())
+        .await
+        .expect("first connect");
+    let mut rx2 = gemini
+        .connect(LiveTalkerConfig::default())
+        .await
+        .expect("second connect");
+    tokio::task::yield_now().await;
+    assert!(
+        rx2.try_recv().is_err(),
+        "reconnecting Gemini must not emit spurious Closed from prior reader_task"
+    );
+
+    let mut openai = OpenAiRealtimeBackend::with_transport(
+        SecretApiKey::new("openai-key").unwrap(),
+        None,
+        None,
+        MockTransport::new(),
+    );
+    let _orx1 = openai
+        .connect(LiveTalkerConfig::default())
+        .await
+        .expect("first connect");
+    let mut orx2 = openai
+        .connect(LiveTalkerConfig::default())
+        .await
+        .expect("second connect");
+    tokio::task::yield_now().await;
+    assert!(
+        orx2.try_recv().is_err(),
+        "reconnecting OpenAI must not emit spurious Closed from prior reader_task"
+    );
+}
