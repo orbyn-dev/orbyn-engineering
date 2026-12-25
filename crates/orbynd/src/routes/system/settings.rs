@@ -4,9 +4,9 @@ use std::collections::HashMap;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::middleware::{Next, from_fn_with_state};
+use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use orbyn_contracts::{
@@ -15,6 +15,7 @@ use orbyn_contracts::{
 };
 use serde::Deserialize;
 
+use super::engine_credentials::local_only;
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState, LOCAL_USER};
 
 pub fn routes(state: AppState) -> Router<AppState> {
@@ -63,20 +64,6 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/storage/cleanup/preview", get(storage_preview))
         .route("/api/health/dependencies", get(dependency_health))
         .merge(local_writes)
-}
-
-async fn local_only(
-    State(state): State<AppState>,
-    request: Request,
-    next: Next,
-) -> Result<Response, ApiFailure> {
-    if state.remote {
-        return Err(ApiFailure::forbidden(
-            "local_only",
-            "Do this from the computer the app runs on.",
-        ));
-    }
-    Ok(next.run(request).await)
 }
 
 async fn info(State(state): State<AppState>, headers: HeaderMap) -> Response {

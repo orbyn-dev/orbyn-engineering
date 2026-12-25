@@ -108,64 +108,7 @@ pub fn canonical(path: impl AsRef<Path>) -> PathBuf {
 pub const FAKE: &str = env!("CARGO_BIN_EXE_orbyn-fake-engine");
 const ORBYND: &str = env!("CARGO_BIN_EXE_orbynd");
 
-/// A folder under the system temp folder, removed when this guard drops.
-///
-/// The same guard as `orbyn_core::testing::TempDir`, and for the same reason: a removal
-/// fails while a handle inside the folder is still open, which on Windows leaves the
-/// whole tree behind. The retries only cover a handle that is about to let go; a fixture
-/// that keeps a service, a child process or a store alive has to declare its `TempDir`
-/// **after** that field, because struct fields drop in declaration order.
-pub struct TempDir(PathBuf);
-
-/// How many times a removal is retried before the guard reports the folder as left
-/// behind. A process that has just exited can hold a file for a moment.
-const REMOVAL_ATTEMPTS: u32 = 5;
-
-/// The pause between removal attempts.
-const REMOVAL_PAUSE: Duration = Duration::from_millis(20);
-
-impl TempDir {
-    pub fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("orbynd-test-{}", orbyn_core::util::new_id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(canonical(path))
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let mut failure = None;
-        for attempt in 0..REMOVAL_ATTEMPTS {
-            match std::fs::remove_dir_all(&self.0) {
-                Ok(()) => return,
-                // Another owner of the same path removed it.
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-                Err(error) => {
-                    failure = Some(error);
-                    if attempt + 1 < REMOVAL_ATTEMPTS {
-                        std::thread::sleep(REMOVAL_PAUSE);
-                    }
-                }
-            }
-        }
-        // Never panic here: a panic while unwinding aborts the whole test binary. Say it
-        // instead, so a folder that outlives its test is a visible leak rather than silent
-        // growth in the temp folder; this guard threw its error away before, which is how
-        // the leak went unnoticed.
-        if let Some(error) = failure {
-            use std::io::Write as _;
-            let _ = writeln!(
-                std::io::stderr(),
-                "TempDir left {} behind: {error}",
-                self.0.display()
-            );
-        }
-    }
-}
+pub use orbyn_util::testing::TempDir;
 
 /// The newest schema this build knows: what a start upgrades an old database to.
 pub fn latest_schema() -> i64 {
@@ -215,6 +158,33 @@ pub fn old_database(data: &Path, through: i64) -> rusqlite::Connection {
 pub struct Options {
     pub env: Vec<(String, String)>,
     pub args: Vec<String>,
+}
+
+impl Options {
+    /// Service options isolating `HOME`, provider config homes, and fake-engine launches under `dir`.
+    pub fn isolated(dir: &TempDir) -> Self {
+        Self {
+            env: vec![
+                ("HOME".into(), dir.path().to_string_lossy().into_owned()),
+                (
+                    "CODEX_HOME".into(),
+                    dir.path().join("codex").to_string_lossy().into_owned(),
+                ),
+                (
+                    "CLAUDE_CONFIG_DIR".into(),
+                    dir.path().join("claude").to_string_lossy().into_owned(),
+                ),
+                (
+                    "ORBYN_FAKE_LAUNCH_FILE".into(),
+                    dir.path()
+                        .join("launch.ndjson")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+            ],
+            ..Self::default()
+        }
+    }
 }
 
 /// A child a case spawned itself, with the environment it was given, so `Service::adopt` can check
