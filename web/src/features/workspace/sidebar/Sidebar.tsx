@@ -405,11 +405,9 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const row = (
     thread: Thread,
     section: SidebarSection,
-    compact: boolean,
-    highlighted = false,
-    nested = false,
-    showProject = false,
+    options: { nested?: boolean; showProject?: boolean } = {},
   ) => {
+    const { nested = false, showProject = false } = options;
     const dragged = drag?.id === thread.id;
     const verb = dragged
       ? dropVerb(drag.from, drag.target?.section ?? null)
@@ -424,12 +422,12 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         thread={thread}
         section={section}
         selected={thread.id === selectedThread}
-        compact={compact}
+        compact={false}
         multiline={multilineRows}
         multiSelected={selection.has(thread.id)}
         focusable={thread.id === rovingId}
         dragging={dragged}
-        highlighted={highlighted}
+        highlighted={false}
         nested={nested}
         showProject={showProject}
         ledger={ledger}
@@ -513,7 +511,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                 <DraftRow route={route} />
                 {dragging ? <DragBoundary label="Pinned" section="pinned" active={dragTarget === "pinned"} /> : null}
                 {shown.pinned.length ? <li className="side-label">Pinned</li> : null}
-                {shown.pinned.map((thread) => row(thread, "pinned", false))}
+                {shown.pinned.map((thread) => row(thread, "pinned"))}
                 {dragging ? <DragBoundary label="Active" section="active" active={dragTarget === "active"} /> : null}
                 {!foldersView && !ledger && shown.active.length ? <li className="side-label">Active chats</li> : null}
                 {ledger
@@ -525,16 +523,16 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                               <span>{group.label}</span>
                               <span className="group-count">{group.rows.length}</span>
                             </li>,
-                            ...group.rows.map((thread) => row(thread, "active", false)),
+                            ...group.rows.map((thread) => row(thread, "active")),
                           ],
                     )
                   : foldersView
                   ? folderRows.map(({ header, threads }) => [
                       ...header,
-                      ...threads.map((thread) => row(thread, "active", true, false, true)),
+                      ...threads.map((thread) => row(thread, "active", { nested: true })),
                     ])
-                  : shown.active.map((thread) => row(thread, "active", false))}
-                {strays.map((thread) => row(thread, "active", false, false, false, true))}
+                  : shown.active.map((thread) => row(thread, "active"))}
+                {strays.map((thread) => row(thread, "active", { showProject: true }))}
                 {activeEmpty ? <li className="sidebar-empty">No active chats</li> : null}
                 {foldersView ? null : emptyProjects.map((project) => <EmptyProjectRow key={project.id} project={project} />)}
                 {dragging && noActiveRows ? (
@@ -545,7 +543,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                 <div className="sidebar-groups">
                   {shown.snoozed.length > 0 ? (
                     <Group id="snoozed" label="Snoozed" count={shown.snoozed.length} defaultOpen>
-                      {shown.snoozed.map((thread) => row(thread, "snoozed", true))}
+                      {shown.snoozed.map((thread) => row(thread, "snoozed"))}
                     </Group>
                   ) : null}
                   {shown.settled.length > 0 || dragging ? (
@@ -557,7 +555,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                       dropSection="settled"
                       forceOpen={dragging}
                     >
-                      {settledRows.map((thread) => row(thread, "settled", true))}
+                      {settledRows.map((thread) => row(thread, "settled"))}
                       {shown.settled.length === 0 ? (
                         <DropPlaceholder label="Settled" section="settled" active={dragTarget === "settled"} />
                       ) : null}

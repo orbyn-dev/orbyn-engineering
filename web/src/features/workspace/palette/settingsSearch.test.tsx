@@ -1,20 +1,12 @@
-import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { installMockFetch } from "../../../test-support";
-import { CommandPalette } from "./CommandPalette";
+import { searchCommandPalette as search } from "./tests/test-support";
 
 beforeEach(() => {
   installMockFetch();
   window.localStorage.clear();
 });
-
-async function search(text: string) {
-  const user = userEvent.setup();
-  render(<CommandPalette start="root" onClose={() => undefined} />);
-  await user.type(await screen.findByRole("combobox"), text);
-  return user;
-}
 
 describe("Settings in the command palette", () => {
   it("lists the consolidated 8 Settings pages for the word settings", async () => {

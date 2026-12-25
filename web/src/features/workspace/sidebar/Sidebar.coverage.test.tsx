@@ -9,52 +9,24 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { useAttention } from "../../panels/terminal/attention/store";
 import { Sidebar } from "./Sidebar";
-
-const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
-  pinned_at: null,
-  archived_at: null,
-  settled_at: null,
-  snoozed_until: null,
-  unread: false,
-  auto_settle: null,
-  position: 0,
-  parent_thread_id: null,
-  relation: null,
-  permission_mode: "supervised",
-  ...patch,
-});
-
-const project = (id: string, name: string): Project => ({
-  id,
-  name,
-  path: `/code/${name.toLowerCase()}`,
-  trusted: true,
-  is_git: true,
-  created_at: "2026-01-01T00:00:00Z",
-  managed: false,
-  scratch: false,
-});
+import { makeSidebarProject as project, makeSidebarThread } from "./tests/test-support";
 
 const NOW = Date.now();
 const iso = (offsetMs: number) => new Date(NOW + offsetMs).toISOString();
 
-const thread = (id: string, title: string, patch: Partial<Thread> = {}, life: Partial<ThreadLifecycle> = {}): Thread => ({
-  id,
-  project_id: "p1",
-  title,
-  engine: "claude",
-  model: null,
-  cwd: `/code/${id}`,
-  worktree: null,
-  skill_profile: null,
-  active_run: null,
-  last_run_state: "completed",
-  created_at: iso(-3_600_000),
-  updated_at: iso(-60_000),
-  scratch: false,
-  lifecycle: lifecycle(life),
-  ...patch,
-});
+const thread = (id: string, title: string, patch: Partial<Thread> = {}, life: Partial<ThreadLifecycle> = {}): Thread =>
+  makeSidebarThread(
+    {
+      id,
+      title,
+      cwd: `/code/${id}`,
+      last_run_state: "completed",
+      created_at: iso(-3_600_000),
+      updated_at: iso(-60_000),
+      ...patch,
+    },
+    life,
+  );
 
 const load = (threads: Thread[], projects: Project[] = [project("p1", "Alpha")]) => {
   const byId = Object.fromEntries(threads.map((t) => [t.id, t]));
