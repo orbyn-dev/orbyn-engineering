@@ -417,9 +417,7 @@ pub fn shutdown(app: &AppHandle) {
     });
 }
 
-fn require_main_caller(window: &WebviewWindow) -> Result<(), &'static str> {
-    crate::presence::require_caller(window).map_err(|_| FORBIDDEN)
-}
+use crate::presence::require_product_caller as require_main_caller;
 
 fn require_live_pill_only_caller(window: &WebviewWindow) -> Result<(), &'static str> {
     let url = window.url().map_err(|_| FORBIDDEN)?;
