@@ -3,7 +3,6 @@
 // in-session live human-stop observation. Absent/unknown facts produce no row; nothing is inferred.
 import type { CrewGoal } from "../../../../generated/CrewGoal";
 import type { CrewGoalStatusRead } from "../../../../generated/CrewGoalStatusRead";
-import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { SessionWorker } from "../../../../generated/SessionWorker";
 import { routeHref } from "../../../../product/state/route";
 import type { BotRole } from "../../bot-faces";
@@ -17,8 +16,6 @@ export type ActivityRunTone = "warn" | "danger" | "muted";
 export interface ActivityRunInput {
   threadId: string;
   threadTitle?: string | null;
-  /** Session-view read (bounded); policy/workers come from it. */
-  policy: CrewPolicyRead | null;
   goal: CrewGoal | null;
   goalStatus?: CrewGoalStatusRead | null;
   workers: readonly SessionWorker[];

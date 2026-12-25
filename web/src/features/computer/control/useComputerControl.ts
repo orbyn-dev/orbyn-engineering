@@ -467,10 +467,6 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
   },
 }));
 
-export function resetComputerControlStore(): void {
-  useComputerControlStore.getState().reset();
-}
-
 export interface UseComputerControlOptions {
   disableTauriBridge?: boolean;
   disableConfigSync?: boolean;

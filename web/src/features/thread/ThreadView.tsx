@@ -17,7 +17,7 @@ import { StarterPrompts } from "../../product/ui/StarterPrompts";
 import { Empty, ErrorState, Loading } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
-import { CrewSummaryCard, useBotSessionFocus, useCrewFlag } from "../crew";
+import { CrewSummaryCard, clearLiveHumanStop, liveHumanStopOf, useBotSessionFocus, useCrewFlag, useLiveHumanStopsRevision } from "../crew";
 import { FamilyPanel } from "../family";
 import { DetailsPanel } from "./details/DetailsPanel";
 import { SideThreadActions } from "./view/SideChatPanel";
@@ -39,7 +39,6 @@ import { CrewQuoteContext, liveBotTarget, quoteToBotAction } from "./crew/direct
 import { useThreadBotPanelTabs } from "./crew/useThreadBotPanelTabs";
 import { useThreadCrewChannel } from "./crew/useThreadCrewChannel";
 import { StopTaskDialog } from "./crew/continuity/StopTaskDialog";
-import { clearLiveHumanStop, liveHumanStopOf, useLiveHumanStopsRevision } from "./crew/continuity/liveStop";
 import { useCrewStopQueue } from "./crew/continuity/useCrewStopQueue";
 import { cancelledRunStopView } from "../crew";
 import { StoppedRunCard } from "./crew/continuity/StoppedRunCard";

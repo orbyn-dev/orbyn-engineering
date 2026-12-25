@@ -1,10 +1,9 @@
 import { useId, useRef, useState } from "react";
 import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import { useUi } from "../../../../product/state/ui";
-import { PARALLEL_UNIT_LABELS, type ParallelUnitState } from "../../../crew";
+import { PARALLEL_UNIT_LABELS, clearLiveHumanStop, type ParallelUnitState } from "../../../crew";
 import { newClientMessageId } from "../direct/directModel";
 import { postDirectBotMessage } from "./sessionViewApi";
-import { clearLiveHumanStop } from "../continuity/liveStop";
 import { todoSummary } from "../todos/ToDoDock";
 import {
   checkpointDetailLines,

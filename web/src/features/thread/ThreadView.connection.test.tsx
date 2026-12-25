@@ -7,7 +7,7 @@ import { useThreadLogs } from "../../product/state/threadLogs";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch } from "../../test-support";
 import * as crew from "../crew";
-import { clearLiveHumanStop, clearLiveHumanStopsForTest, markLiveHumanStop } from "./crew/continuity/liveStop";
+import { clearLiveHumanStop, clearLiveHumanStopsForTest, markLiveHumanStop } from "../crew";
 import { RECONNECT_BANNER_GRACE_MS, ThreadView } from "./ThreadView";
 import { isVisitedCurrent, useVisit } from "./useVisit";
 
