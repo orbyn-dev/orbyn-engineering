@@ -88,7 +88,6 @@ fn crew_projection_reads_scale_by_chunks() {
 }
 
 #[test]
-#[ignore = "local board hydration benchmark, run explicitly with --ignored --nocapture"]
 fn compare_board_reads_on_500_tasks() {
     let (_dir, store, ids) = board(500);
     let legacy = || {

@@ -116,7 +116,6 @@ async fn flow_sources_keep_fixed_read_counts_and_stable_order() {
 }
 
 #[tokio::test]
-#[ignore = "local timing of the complete API, run with --ignored --nocapture"]
 async fn measure_full_board_on_500_tasks() {
     let w = crew(arc(|_, _| Turn::Silent)).await;
     seed(&w, 0, 500);

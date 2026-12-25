@@ -61,7 +61,6 @@ fn failed_batch_leaves_no_sequence_gap_index_entry_or_wake() {
 }
 
 #[test]
-#[ignore = "local SQLite throughput comparison"]
 fn compare_stream_insert_throughput() {
     let batch = vec![delta("word "); 32];
     for batched in [false, true] {
@@ -77,7 +76,14 @@ fn compare_stream_insert_throughput() {
                 }
             }
         }
-        eprintln!("3200 deltas, batched={batched}, {:?}", start.elapsed());
+        let elapsed = start.elapsed();
+        let messages = f.store.thread_messages(&f.thread, 10).unwrap();
+        let message = messages
+            .iter()
+            .find(|row| row.message_id == "stream-test")
+            .unwrap();
+        assert_eq!(message.text, "word ".repeat(3200));
+        eprintln!("3200 deltas, batched={batched}, {elapsed:?}");
     }
 }
 
