@@ -3,7 +3,6 @@
  * adjustments here describe what JSON actually delivers.
  */
 import type { Approval as ApprovalWire } from "../generated/Approval";
-import type { Attachment } from "../generated/Attachment";
 import type { EngineInstalls as EngineInstallsWire } from "../generated/EngineInstalls";
 import type { EngineBilledRead as EngineBilledReadWire } from "../generated/EngineBilledRead";
 import type { EngineLimits as EngineLimitsWire } from "../generated/EngineLimits";
@@ -64,11 +63,7 @@ export type { ApplyAllResult } from "../generated/ApplyAllResult";
 export type { Approval } from "../generated/Approval";
 export type { ApprovalState } from "../generated/ApprovalState";
 export type { Attachment } from "../generated/Attachment";
-
 export type { AttachmentSource } from "../generated/AttachmentSource";
-
-/** The Attachment answer now carries `source` itself; the alias keeps the callers that name it. */
-export type AttachmentWithSource = Attachment;
 export type { AuthState } from "../generated/AuthState";
 export type { CreateThread } from "../generated/CreateThread";
 export type { CustomEngine } from "../generated/CustomEngine";
@@ -268,9 +263,6 @@ export type { KeybindingRule } from "../generated/KeybindingRule";
 export type { PreferenceView } from "../generated/PreferenceView";
 export type { GateHistoryOutcome } from "../generated/GateHistoryOutcome";
 export type { GateHistoryCounts } from "../generated/GateHistoryCounts";
-export type { GateHistoryEntry as GateHistoryEntryWire } from "../generated/GateHistoryEntry";
-export type { GateHistoryErrorNotice } from "../generated/GateHistoryErrorNotice";
-export type { GateHistorySummary as GateHistorySummaryWire } from "../generated/GateHistorySummary";
 export type { PluginGroup } from "../generated/PluginGroup";
 export type { PluginDescriptor } from "../generated/PluginDescriptor";
 export type { PluginToggleRequest } from "../generated/PluginToggleRequest";

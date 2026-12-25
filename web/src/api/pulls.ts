@@ -1,4 +1,4 @@
-import { request, type RequestOptions } from "./client";
+import { ApiFailure, request, type RequestOptions } from "./client";
 import { readPreferences } from "./preferences";
 import type {
   AskedAboutStop,
@@ -184,8 +184,9 @@ export const pullsApi = {
     try {
       const view = await request<ReposView>("GET", `/api/projects/${q(projectId)}/repos`, undefined, signal);
       return typeof view === "object" && view !== null && Array.isArray(view.repositories) ? view.repositories : [];
-    } catch {
-      return [];
+    } catch (error) {
+      if (error instanceof ApiFailure && error.status === 404) return [];
+      throw error;
     }
   },
   /** The thread's pull requests. `repoId` picks one repository of a multi-repository thread; absent is the primary and sends no parameter. */
