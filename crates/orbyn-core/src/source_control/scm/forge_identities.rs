@@ -68,7 +68,7 @@ impl Core {
         let rule = self.store.upsert_forge_identity_rule(request)?;
         let target = format!("{}:{}", rule.host, rule.target);
         self.scm_audit(actor, "forge_identity.upsert", &target, None)?;
-        let _ = self.invalidate_pending_forge_approvals(None, "system:forge_identity_changed");
+        self.invalidate_pending_forge_approvals(None, "system:forge_identity_changed")?;
         Ok(rule)
     }
 
@@ -82,7 +82,7 @@ impl Core {
             return Err(CoreError::NotFound("Forge identity rule not found.".into()));
         }
         self.scm_audit(actor, "forge_identity.delete", id, None)?;
-        let _ = self.invalidate_pending_forge_approvals(None, "system:forge_identity_changed");
+        self.invalidate_pending_forge_approvals(None, "system:forge_identity_changed")?;
         Ok(())
     }
 
@@ -193,8 +193,7 @@ impl Core {
             self.scm_audit(actor, "forge_identity.project_clear", &audit_target, None)?;
         }
 
-        let _ = self
-            .invalidate_pending_forge_approvals(Some(project_id), "system:forge_identity_changed");
+        self.invalidate_pending_forge_approvals(Some(project_id), "system:forge_identity_changed")?;
         self.project_forge_identity(project_id).await
     }
 
@@ -500,5 +499,29 @@ mod tests {
 
         let missing_origin_err = core.project_forge_identity(&project.id).await.unwrap_err();
         assert!(matches!(missing_origin_err, CoreError::Unsupported(_)));
+    }
+
+    #[test]
+    fn forge_identity_rule_mutations_propagate_approval_invalidation_errors() {
+        let dir = crate::testing::TempDir::new();
+        let mut config =
+            crate::app::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.engines.lookup_latest = false;
+        let core = Core::open(config).unwrap();
+        let req = UpsertForgeIdentityRule {
+            provider: ForgeProvider::Github,
+            host: "github.com".into(),
+            scope: ForgeIdentityScope::HostDefault,
+            target: "github.com".into(),
+            account: "alice".into(),
+            origin_id: None,
+        };
+        let rule = core.upsert_forge_identity_rule(&req, "tester").unwrap();
+        core.store
+            .writer_for_test()
+            .execute_batch("DROP TABLE approvals")
+            .unwrap();
+        assert!(core.upsert_forge_identity_rule(&req, "tester").is_err());
+        assert!(core.delete_forge_identity_rule(&rule.id, "tester").is_err());
     }
 }

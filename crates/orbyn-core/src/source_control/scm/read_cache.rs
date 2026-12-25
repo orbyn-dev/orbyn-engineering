@@ -295,20 +295,35 @@ impl Core {
         crate::repos::asked_repo().unwrap_or_else(|| project_id.to_owned())
     }
 
+    async fn read_pull_cached<V, F, Fut>(
+        &self,
+        cache: &Swr<V>,
+        project_id: &str,
+        number: u64,
+        refresh: bool,
+        read: F,
+    ) -> Result<V>
+    where
+        V: Clone + PartialEq + Send + Sync + 'static,
+        F: FnOnce(Forge, PathBuf) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<V>> + Send + 'static,
+    {
+        let project = self.repo_project(project_id)?;
+        let disabled = self.disabled_source_control_hosts()?;
+        read_pull(cache, project, number, refresh, disabled, read).await
+    }
+
     pub(super) async fn cached_detail(
         &self,
         project_id: &str,
         number: u64,
         refresh: bool,
     ) -> Result<PullRequestDetail> {
-        let project = self.repo_project(project_id)?;
-        let disabled = self.disabled_source_control_hosts()?;
-        read_pull(
+        self.read_pull_cached(
             &self.scm_reads.detail,
-            project,
+            project_id,
             number,
             refresh,
-            disabled,
             move |forge, cwd| async move {
                 crate::source_control::forge::pull_detail(forge, &cwd, number).await
             },
@@ -322,14 +337,11 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<Vec<PullCheck>> {
-        let project = self.repo_project(project_id)?;
-        let disabled = self.disabled_source_control_hosts()?;
-        read_pull(
+        self.read_pull_cached(
             &self.scm_reads.checks,
-            project,
+            project_id,
             number,
             refresh,
-            disabled,
             move |forge, cwd| async move {
                 crate::source_control::forge::pull_checks(forge, &cwd, number).await
             },
@@ -472,14 +484,11 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<Vec<PullRevision>> {
-        let project = self.repo_project(project_id)?;
-        let disabled = self.disabled_source_control_hosts()?;
-        read_pull(
+        self.read_pull_cached(
             &self.scm_reads.revisions,
-            project,
+            project_id,
             number,
             refresh,
-            disabled,
             move |forge, cwd| async move {
                 crate::source_control::forge::pull_revisions(forge, &cwd, number).await
             },
@@ -493,14 +502,11 @@ impl Core {
         number: u64,
         refresh: bool,
     ) -> Result<PullStack> {
-        let project = self.repo_project(project_id)?;
-        let disabled = self.disabled_source_control_hosts()?;
-        read_pull(
+        self.read_pull_cached(
             &self.scm_reads.stack,
-            project,
+            project_id,
             number,
             refresh,
-            disabled,
             move |forge, cwd| async move {
                 let filter = crate::source_control::forge::PullFilter {
                     state: "open".into(),

@@ -126,10 +126,7 @@ impl Core {
         }
         let detail = self.project_pull(project_id, number, true).await?;
         let files = self.pull_files(project_id, number, true).await?;
-        let revisions = self
-            .pull_revisions(project_id, number, true)
-            .await
-            .unwrap_or_default();
+        let revisions = self.pull_revisions(project_id, number, true).await?;
         self.write_review_guide_from_data(
             project_id,
             &repo,
