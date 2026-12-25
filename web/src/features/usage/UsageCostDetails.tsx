@@ -1,5 +1,4 @@
 import type { UsageReport, UsageRequestPage, UsageRequestRow } from "../../api/types";
-import type { UsageDays, UsageMetric } from "./usageModel";
 import { costByCurrency, formatCost, readRequestPage, requestPricing, formatCount } from "./usageReadings";
 import { ReadingCard, ReadingTag, UsageDisclosure } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
@@ -33,11 +32,8 @@ export function UsageCostDetails({
 }: {
   report: UsageReport;
   requests: UsageRequestPage | null;
-  days: UsageDays;
   only: string | null;
-  now: number;
   nameOf(engine: string): string;
-  onTab?(tab: UsageMetric): void;
   loadMore?: () => void;
 }) {
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));

@@ -1,5 +1,5 @@
 import type { UsageReport } from "../../api/types";
-import { usageTotals, type UsageDays, type UsageMetric } from "./usageModel";
+import { usageTotals, type UsageDays } from "./usageModel";
 import { costByCurrency, formatCost, formatWindow, formatCount, formatReadWindow } from "./usageReadings";
 import { ReadingTag, UsageDisclosure } from "./UsageParts";
 import { OrgBilling, OrgBillingRow } from "./orgBilling/OrgBilling";
@@ -24,7 +24,6 @@ export function UsageBilling({
   only: string | null;
   now: number;
   nameOf(engine: string): string;
-  onTab?(tab: UsageMetric): void;
 }) {
   const org = useOrgBilling();
   const orgConnected = org.connections.some((entry) => entry.status === "connected");

@@ -1,5 +1,5 @@
 import type { UsageReport, UsageRequestPage } from "../../api/types";
-import { usageTotals, type UsageDays, type UsageMetric } from "./usageModel";
+import { usageTotals, type UsageDays } from "./usageModel";
 import { formatHit, readRequestPage, requestEvidence, formatCount } from "./usageReadings";
 import { ReadingCard, ReadingTag, UsageDisclosure, type ReadingTone } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
@@ -48,7 +48,6 @@ export function UsageTokensOverview({
   only: string | null;
   now: number;
   nameOf(engine: string): string;
-  onTab?(tab: UsageMetric): void;
 }) {
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
   const models = engines.flatMap((engine) => engine.models);

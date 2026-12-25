@@ -340,7 +340,7 @@ export function UsagePage() {
               {usage.data ? (
                 <div className="usage-data" data-reveal={revealed || undefined}>
                   {metric === "billing" ? (
-                    <UsageBilling report={usage.data} days={days} only={only} now={now} nameOf={nameOf} onTab={setMetric} />
+                    <UsageBilling report={usage.data} days={days} only={only} now={now} nameOf={nameOf} />
                   ) : metric === "session" ? (
                     <UsageSessions
                       page={sessions.data}
@@ -361,11 +361,8 @@ export function UsagePage() {
                         <UsageCostDetails
                           report={usage.data}
                           requests={requests.data}
-                          days={days}
                           only={only}
-                          now={now}
                           nameOf={nameOf}
-                          onTab={setMetric}
                           loadMore={() => void requests.loadMore()}
                         />
                       ) : (
@@ -376,7 +373,6 @@ export function UsagePage() {
                           only={only}
                           now={now}
                           nameOf={nameOf}
-                          onTab={setMetric}
                         />
                       )}
                       <UsageView
