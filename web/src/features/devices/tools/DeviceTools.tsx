@@ -18,7 +18,10 @@ import {
   type PushOutcome,
 } from "../toolsApi";
 import { DeviceToolsPlatforms } from "./DeviceToolsPlatforms";
-import { AccessibilityPane, AppearancePane, LocationPane, PermissionsPane, PushPaneFor, TextPane } from "./ToolsContent";
+import { AccessibilityPane } from "./ToolsAccessibility";
+import { AppearancePane, TextPane } from "./ToolsAppearanceText";
+import { LocationPane, PermissionsPane } from "./ToolsLocationPermissions";
+import { PushPaneFor } from "./ToolsPush";
 import "./tools.css";
 
 export type ToolTab = "appearance" | "text" | "accessibility" | "location" | "permissions" | "push";
