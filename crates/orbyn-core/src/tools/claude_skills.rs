@@ -482,8 +482,10 @@ fn common_git(path: &Path) -> Option<PathBuf> {
 }
 
 fn inside(root: &Path, path: &Path) -> bool {
-    let root = canonical(root);
-    path.starts_with(&root) || canonical(path).starts_with(&root)
+    let (Ok(root), Ok(path)) = (canonicalize(root), canonicalize(path)) else {
+        return false;
+    };
+    path.starts_with(&root)
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -645,32 +647,30 @@ mod tests {
     #[test]
     fn a_plugin_cannot_declare_a_root_outside_itself() {
         let dir = TempDir::new();
-        let config = dir.path().join("claude");
-        let checkout = dir.path().join("repo");
+        let root = canonical(dir.path());
+        let (config, checkout) = (root.join("claude"), root.join("repo"));
         let plugin = config.join("plugins/cache/demo/1.0.0");
-        skill(
-            &plugin.join("inside"),
-            "listed",
-            "---\nname: listed\ndescription: listed\n---\n",
-        );
-        skill(
-            &dir.path().join("escape"),
-            "escaped",
-            "---\nname: escaped\ndescription: escaped\n---\n",
-        );
+        let outside = config.join("plugins/cache/escape");
+        skill(&plugin.join("inside"), "listed", "---\nname: listed\n---\n");
+        skill(&outside, "escaped", "---\nname: escaped\n---\n");
+        assert!(inside(&plugin, &plugin.join("inside")));
+        assert!(!inside(&plugin, &plugin.join("../../escape")));
+        assert!(!inside(&plugin, &plugin.join("../../missing")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, plugin.join("link")).unwrap();
+            assert!(!inside(&plugin, &plugin.join("link")));
+        }
         std::fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
         std::fs::write(
             plugin.join(".claude-plugin/plugin.json"),
-            r#"{"name":"demo","skills":["./inside","../escape"]}"#,
+            r#"{"name":"demo","skills":["./inside","../../escape","./link"]}"#,
         )
         .unwrap();
         std::fs::create_dir_all(config.join("plugins")).unwrap();
         std::fs::write(
             config.join("plugins/installed_plugins.json"),
-            serde_json::json!({ "plugins": { "demo@market": [
-                { "scope": "user", "installPath": plugin }
-            ] } })
-            .to_string(),
+            serde_json::json!({ "plugins": { "demo@market": [{ "scope": "user", "installPath": plugin }] } }).to_string(),
         )
         .unwrap();
         std::fs::write(

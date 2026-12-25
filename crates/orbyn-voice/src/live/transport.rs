@@ -45,20 +45,7 @@ pub fn validate_live_ws_url(url: &str) -> VoiceResult<String> {
 
     if let Some(rest) = trimmed.strip_prefix("ws://") {
         let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let host = if authority.starts_with('[') {
-            authority
-                .split(']')
-                .next()
-                .map(|h| format!("{h}]"))
-                .unwrap_or_default()
-        } else {
-            authority
-                .split(':')
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-        };
-        if matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]") {
+        if is_loopback_authority(authority) {
             return Ok(trimmed.to_owned());
         }
         return Err(VoiceError::RuntimeUnavailable {
@@ -72,6 +59,38 @@ pub fn validate_live_ws_url(url: &str) -> VoiceResult<String> {
         engine: "live_websocket".to_owned(),
         detail: "Live Talker endpoint URL must use wss:// (or loopback ws://).".to_owned(),
     })
+}
+
+fn is_loopback_authority(authority: &str) -> bool {
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let Some((bracketed, after)) = rest.split_once(']') else {
+            return false;
+        };
+        let port = match after {
+            "" => None,
+            s => match s.strip_prefix(':') {
+                Some(p) => Some(p),
+                None => return false,
+            },
+        };
+        (format!("[{}]", bracketed.to_ascii_lowercase()), port)
+    } else if let Some((h, port_str)) = authority.split_once(':') {
+        (h.to_ascii_lowercase(), Some(port_str))
+    } else {
+        (authority.to_ascii_lowercase(), None)
+    };
+    if port.is_some_and(|p| {
+        p.is_empty()
+            || p.starts_with('0')
+            || !p.bytes().all(|b| b.is_ascii_digit())
+            || p.parse::<u16>().is_err()
+    }) {
+        return false;
+    }
+    matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]")
 }
 
 /// Connected JSON text frame session used by WebSocket-backed Live Talker providers.
@@ -223,5 +242,42 @@ impl LiveFrameTransport for TungsteniteWsTransport {
             }),
             inbound_rx,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_live_ws_url;
+
+    #[test]
+    fn validate_live_ws_url_rejects_userinfo_and_malformed_loopback_authorities() {
+        for bypass in [
+            "ws://localhost:80@evil.com/path",
+            "ws://localhost@evil.com",
+            "ws://127.0.0.1:1@evil.com",
+            "ws://[::1]@evil.com",
+            "ws://[::1]evil.com/path",
+            "ws://user:pass@localhost:8080/x",
+            "ws://localhost:notaport/x",
+            "ws://localhost:/x",
+            "ws://localhost:0/x",
+            "ws://localhost:08080/x",
+            "ws://localhost:99999/x",
+            "ws://localhost\\@evil.com/",
+            "ws://[::1%25eth0]:8080/",
+            "ws://localhost./",
+            "WS://localhost/x",
+        ] {
+            assert!(validate_live_ws_url(bypass).is_err(), "{bypass}");
+        }
+        for valid in [
+            "ws://localhost:8080/x",
+            "ws://127.0.0.1/x",
+            "ws://[::1]:9000/x",
+            "ws://[::1]/x",
+            "wss://example.com/v1/live",
+        ] {
+            assert_eq!(validate_live_ws_url(valid).unwrap(), valid);
+        }
     }
 }
