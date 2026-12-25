@@ -117,14 +117,7 @@ pub(super) fn retry_after(headers: &HeaderMap) -> Option<u64> {
         .ok()
 }
 
-pub(super) fn wait_words(seconds: Option<u64>) -> String {
-    match seconds.map(|s| s.min(24 * 60 * 60)) {
-        None => "in a minute".to_owned(),
-        Some(0 | 1) => "in a second".to_owned(),
-        Some(s) if s < 120 => format!("in {s} seconds"),
-        Some(s) => format!("in {} minutes", s.div_ceil(60)),
-    }
-}
+pub(super) use crate::shared::wait_words;
 
 pub(super) fn parse(body: &[u8]) -> Result<Value> {
     serde_json::from_slice(body).map_err(|_| unreadable())
@@ -199,19 +192,6 @@ impl Azure {
         }
     }
 
-    /// One read of the API. `what` names the thing a 404 means is missing.
-    pub(super) async fn fetch(
-        &self,
-        method: Method,
-        path: &str,
-        query: &[(&str, String)],
-        body: Option<String>,
-        what: &str,
-    ) -> Result<Fetched> {
-        self.send(method, path, query, body, "application/json", what)
-            .await
-    }
-
     /// One request of the API, read or write. The token, host, redirect, timeout and size rules are the read's; a
     /// JSON body travels in the body, never in the address, and the content type names its shape (a work item create
     /// is a JSON Patch document).
@@ -220,8 +200,7 @@ impl Azure {
         method: Method,
         path: &str,
         query: &[(&str, String)],
-        body: Option<String>,
-        content_type: &str,
+        body: Option<(&str, String)>,
         what: &str,
     ) -> Result<Fetched> {
         let encoded =
@@ -239,7 +218,7 @@ impl Azure {
             .header(AUTHORIZATION, token)
             .header(ACCEPT, "application/json")
             .timeout(self.timeout);
-        if let Some(body) = body {
+        if let Some((content_type, body)) = body {
             request = request.header(CONTENT_TYPE, content_type).body(body);
         }
         let mut response = request.send().await.map_err(|_| unavailable())?;
@@ -267,11 +246,11 @@ impl Azure {
     pub(super) async fn ids(&self, base: &str, query: &str, top: u32) -> Result<Vec<u64>> {
         let body = serde_json::json!({ "query": query }).to_string();
         let got = self
-            .fetch(
+            .send(
                 Method::POST,
                 &format!("{base}/_apis/wit/wiql"),
                 &[("api-version", "7.1".to_owned()), ("$top", top.to_string())],
-                Some(body),
+                Some(("application/json", body)),
                 "project",
             )
             .await?;
@@ -296,7 +275,7 @@ impl Azure {
                 .collect::<Vec<_>>()
                 .join(",");
             let got = self
-                .fetch(
+                .send(
                     Method::GET,
                     &format!("{base}/_apis/wit/workitems"),
                     &[
@@ -314,12 +293,8 @@ impl Azure {
                 .and_then(Value::as_array)
                 .ok_or_else(unreadable)?;
             for row in rows {
-                let item = checked_item(row)?;
-                let id = item
-                    .get("id")
-                    .and_then(Value::as_u64)
-                    .ok_or_else(unreadable)?;
-                found.insert(id, item.clone());
+                let (id, _) = checked_item(row)?;
+                found.insert(id, row.clone());
             }
         }
         Ok(ids.iter().filter_map(|id| found.get(id).cloned()).collect())
@@ -329,7 +304,7 @@ impl Azure {
     /// type. Azure names a work item by its type, so the create cannot leave it out.
     pub(super) async fn work_item_type(&self, base: &str) -> Result<String> {
         let got = self
-            .fetch(
+            .send(
                 Method::GET,
                 &format!("{base}/_apis/wit/workitemtypes"),
                 &[("api-version", "7.1".to_owned())],
@@ -367,7 +342,7 @@ impl Azure {
         let mut all = Vec::new();
         for _ in 0..MAX_REVISION_PAGES {
             let fetched = self
-                .fetch(
+                .send(
                     Method::GET,
                     &format!("{base}/_apis/wit/workItems/{key}/revisions"),
                     &[

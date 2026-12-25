@@ -202,18 +202,15 @@ pub(super) fn activity(revisions: &[Value], closed: impl Fn(&str) -> bool) -> Ve
     let mut events = Vec::new();
     let mut was_closed: Option<bool> = None;
     for revision in revisions {
-        let fields = revision.get("fields");
-        let Some(state) = fields
-            .and_then(|fields| fields.get("System.State"))
-            .and_then(Value::as_str)
-        else {
+        let Some(fields) = revision.get("fields") else {
+            continue;
+        };
+        let Some(state) = fields.get("System.State").and_then(Value::as_str) else {
             continue;
         };
         let now_closed = closed(state);
         let before = was_closed.replace(now_closed);
-        let at = fields
-            .map(|fields| clip(&text(fields, "System.ChangedDate"), MAX_DATE))
-            .unwrap_or_default();
+        let at = clip(&text(fields, "System.ChangedDate"), MAX_DATE);
         if before.is_none_or(|before| before == now_closed) || at.is_empty() {
             continue;
         }
@@ -223,9 +220,7 @@ pub(super) fn activity(revisions: &[Value], closed: impl Fn(&str) -> bool) -> Ve
             } else {
                 IssueActivityKind::Reopened
             },
-            actor: fields
-                .and_then(|fields| fields.get("System.ChangedBy"))
-                .and_then(actor),
+            actor: fields.get("System.ChangedBy").and_then(actor),
             at,
             close_reason: None,
         });
@@ -304,28 +299,26 @@ pub(super) fn assignees(fields: &Value) -> Vec<IssueActor> {
 
 /// A work item object with exactly the fields the reader uses: a numeric `id` and a `fields` object. Anything
 /// else is refused, so a wrong shape is not half read.
-pub(super) fn checked_item(value: &Value) -> Result<&Value> {
-    if value.get("id").and_then(Value::as_u64).is_none()
-        || !value.get("fields").is_some_and(Value::is_object)
-    {
-        return Err(unreadable());
-    }
-    Ok(value)
-}
-
-pub(super) fn summary(host: &str, base: &str, scope: &str, value: &Value) -> Result<IssueSummary> {
-    let item = checked_item(value)?;
-    let id = item
+pub(super) fn checked_item(value: &Value) -> Result<(u64, &Value)> {
+    let id = value
         .get("id")
         .and_then(Value::as_u64)
         .ok_or_else(unreadable)?;
-    let fields = item.get("fields").ok_or_else(unreadable)?;
+    let fields = value
+        .get("fields")
+        .filter(|fields| fields.is_object())
+        .ok_or_else(unreadable)?;
+    Ok((id, fields))
+}
+
+pub(super) fn summary(host: &str, base: &str, scope: &str, value: &Value) -> Result<IssueSummary> {
+    let (id, fields) = checked_item(value)?;
     let state = fields
         .get("System.State")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let own_url = format!("{host}{base}/_workitems/edit/{id}");
-    let web_url = item
+    let web_url = value
         .get("_links")
         .and_then(|links| links.get("html"))
         .and_then(|html| html.get("href"))
