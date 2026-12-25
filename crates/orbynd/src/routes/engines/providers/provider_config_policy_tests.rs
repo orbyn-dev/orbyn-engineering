@@ -1,73 +1,18 @@
 //! Round-27 HTTP coverage: Codex approval_policy/sandbox_mode edits through Config ownership
 //! (preview, apply, restore, admin lock) with comments and MCP entries preserved.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use serde_json::json;
 
-use orbyn_core::credentials::{Credentials, DEV_SERVICE, MemoryBackend};
-use orbyn_core::{Core, CoreConfig};
-use serde_json::{Value, json};
+use super::super::fixture::{self, ProviderServed};
 
-use super::super::fixture::{self, TempDir};
-
-const KEY: &str = "the-key";
-
-struct Served {
-    inner: fixture::Served,
-    provider_home: PathBuf,
-}
-
-async fn serve(name: &str) -> Served {
-    let folder = TempDir::new(&format!("orbynd-codex-ownership-{name}"));
-    let dir = folder.path().to_owned();
-    let provider_home = dir.join("provider-home");
-    std::fs::create_dir_all(&provider_home).unwrap();
-    let mut config = CoreConfig::new(dir, "http://127.0.0.1:1".into());
-    config.engines.lookup_latest = false;
-    config.engines.known_engine_ids = Some(Vec::new());
-    config.provider_home = Some(provider_home.clone());
-    let memory = Arc::new(MemoryBackend::default());
-    let core = Arc::new(
-        Core::open(config)
-            .unwrap()
-            .with_credentials(Credentials::new(memory, DEV_SERVICE)),
-    );
-    let inner = fixture::serve_with_core(core, folder, fixture::person_access(KEY), false, "token");
-    Served {
-        inner,
-        provider_home,
-    }
-}
-
-impl Served {
-    async fn call(
-        &self,
-        method: &str,
-        path: &str,
-        body: Option<Value>,
-        person: bool,
-    ) -> (u16, Value, String) {
-        self.inner
-            .call_raw(
-                method,
-                path,
-                body,
-                Some("token"),
-                person.then_some(KEY),
-                None,
-            )
-            .await
-    }
-
-    fn shared_config(&self) -> PathBuf {
-        self.provider_home.join(".codex").join("config.toml")
-    }
+fn serve(name: &str) -> ProviderServed {
+    fixture::serve_provider(&format!("orbynd-codex-policy-{name}"), false, false, true)
 }
 
 #[tokio::test]
 async fn codex_permission_edits_preview_apply_restore_and_admin_lock_over_http() {
-    let s = serve("codex-permission-edit").await;
-    let path = s.shared_config();
+    let s = serve("codex-permission-edit");
+    let path = s.codex_config();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let original = r#"# kept comment
 model = "gpt-6-astra"
@@ -211,8 +156,8 @@ args = ["-y", "@modelcontextprotocol/server-filesystem", "secret-mcp-arg"]
 
 #[tokio::test]
 async fn codex_mcp_edits_preview_apply_restore_and_admin_lock_over_http() {
-    let s = serve("codex-mcp-edit").await;
-    let path = s.shared_config();
+    let s = serve("codex-mcp-edit");
+    let path = s.codex_config();
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let original = r#"# kept comment
 model = "gpt-6-astra"
