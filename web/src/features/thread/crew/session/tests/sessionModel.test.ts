@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SessionJob } from "../../../../../generated/SessionJob";
 import type { SessionTask } from "../../../../../generated/SessionTask";
-import type { SessionWorker } from "../../../../../generated/SessionWorker";
 import type { ThreadSessionView } from "../../../../../generated/ThreadSessionView";
+import { makeSessionJob, makeSessionTask as task, makeSessionWorker as worker, secs } from "../../support/sessionFixtures";
 import {
   JOBS_ACTIVE,
   TASKS_ACTIVE,
@@ -26,33 +26,8 @@ import { formatElapsedMs, shortClock, toCount } from "../sessionFormat";
 
 const at = (hour: number, minute: number, day = 16) => new Date(2026, 11, day, hour, minute, 0, 0).toISOString();
 
-const worker = (over: Partial<SessionWorker> & Pick<SessionWorker, "bot_id" | "bot_name">): SessionWorker => ({
-  group: "settled",
-  status_label: "Idle",
-  queue_depth: 0,
-  source: "goal",
-  ...over,
-});
-
-const task = (over: Partial<SessionTask> & Pick<SessionTask, "id" | "title">): SessionTask => ({
-  kind: "work",
-  state: "pending",
-  depends_on: [],
-  blocked_by: [],
-  verification: "not_required",
-  attempts: [],
-  ...over,
-});
-
-const secs = (n: number) => n as unknown as bigint;
-const job = (over: Partial<SessionJob> & Pick<SessionJob, "task_id" | "title">): SessionJob => ({
-  kind: "shell",
-  state: "finished",
-  started_at: at(10, 0),
-  elapsed_secs: secs(38),
-  stoppable: false,
-  ...over,
-});
+const job = (over: Partial<SessionJob> & Pick<SessionJob, "task_id" | "title">): SessionJob =>
+  makeSessionJob(at(10, 0), over);
 
 const view = (over: Partial<ThreadSessionView> = {}): ThreadSessionView => ({
   thread_id: "lead",

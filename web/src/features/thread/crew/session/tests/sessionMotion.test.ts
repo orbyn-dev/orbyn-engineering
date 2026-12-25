@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { SessionWorker } from "../../../../../generated/SessionWorker";
 import type { ThreadSessionView } from "../../../../../generated/ThreadSessionView";
@@ -82,6 +82,5 @@ describe("session motion reactions", () => {
     // Another thread's view is ignored.
     rerender({ threadId: "other", next: view([worker({ failure_event_id: "w-build:10" })], "lead") });
     expect(result.current).toEqual({});
-    act(() => undefined);
   });
 });
