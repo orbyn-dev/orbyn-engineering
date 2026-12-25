@@ -229,14 +229,14 @@ async fn a_redirect_is_not_followed_with_the_batch() {
 
 #[test]
 fn span_bodies_are_root_otlp_traces_with_ids_times_and_status() {
-    let end = "1700000000000000000";
+    let end: i128 = 1_700_000_000_000_000_000;
     let queued = vec![
         QueuedSpan {
             trace_id: "a".repeat(32),
             span_id: "b".repeat(16),
             name: "GET /api/info".into(),
             duration_ms: 12.5,
-            end_time_unix_nano: end.into(),
+            end_time_unix_nano: end,
             outcome: Outcome::Succeeded,
         },
         QueuedSpan {
@@ -244,7 +244,7 @@ fn span_bodies_are_root_otlp_traces_with_ids_times_and_status() {
             span_id: "b".repeat(16),
             name: "POST /api/projects".into(),
             duration_ms: 12.5,
-            end_time_unix_nano: end.into(),
+            end_time_unix_nano: end,
             outcome: Outcome::Failed,
         },
         QueuedSpan {
@@ -252,11 +252,11 @@ fn span_bodies_are_root_otlp_traces_with_ids_times_and_status() {
             span_id: "b".repeat(16),
             name: "GET /api/workspace".into(),
             duration_ms: 12.5,
-            end_time_unix_nano: end.into(),
+            end_time_unix_nano: end,
             outcome: Outcome::Interrupted,
         },
     ];
-    let body = Exporter::spans_body(&queued).expect("a body");
+    let body = Exporter::spans_body(&queued);
     let spans = body["resourceSpans"][0]["scopeSpans"][0]["spans"]
         .as_array()
         .expect("spans");
@@ -268,7 +268,7 @@ fn span_bodies_are_root_otlp_traces_with_ids_times_and_status() {
     for span in spans {
         assert_eq!(span["kind"], 2);
         assert_eq!(span["startTimeUnixNano"], "1699999999987500000");
-        assert_eq!(span["endTimeUnixNano"], end);
+        assert_eq!(span["endTimeUnixNano"], end.to_string());
         assert!(lower_hex(span["traceId"].as_str().unwrap(), 32));
         assert!(lower_hex(span["spanId"].as_str().unwrap(), 16));
         assert!(span.get("parentSpanId").is_none());
@@ -293,8 +293,8 @@ fn a_queued_span_keeps_its_ids_across_bodies() {
         let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
         (span["traceId"].clone(), span["spanId"].clone())
     };
-    let first = ids(&Exporter::spans_body(&queued).unwrap());
-    let second = ids(&Exporter::spans_body(&queued).unwrap());
+    let first = ids(&Exporter::spans_body(&queued));
+    let second = ids(&Exporter::spans_body(&queued));
     assert_eq!(first, second);
     assert!(lower_hex(first.0.as_str().unwrap(), 32));
     assert!(lower_hex(first.1.as_str().unwrap(), 16));
