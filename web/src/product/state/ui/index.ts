@@ -23,7 +23,6 @@ export {
   type BuiltinTab,
   type FileTabId,
   type BotTab,
-  type LeftBarView,
   isFileTab,
   isBotTab,
   isSessionTab,

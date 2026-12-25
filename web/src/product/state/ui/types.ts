@@ -66,7 +66,6 @@ export function cleanTabs(order: unknown, closed: unknown): { order: RightTab[];
   for (const id of RIGHT_TAB_IDS) if (!merged.includes(id)) merged.push(id);
   return { order: merged, closed: shut };
 }
-export type LeftBarView = "threads" | "files";
 /** The order with `tab` in it: a dynamic tab not yet open joins the end. */
 export const withTab = (order: readonly RightTab[], tab: RightTab): RightTab[] => (order.includes(tab) ? [...order] : [...order, tab]);
 
@@ -119,8 +118,6 @@ export interface Prefs {
   sidebarWidthCustom: boolean;
   /** Sidebar groups the viewer has opened or closed. */
   groups: Record<string, boolean>;
-  /** The left bar's view: the thread list or the file explorer. Remembered for each person. */
-  leftBarView: LeftBarView;
   /** Explorer rows the viewer opened (true) or folded (false); a row not here follows its default. */
   explorerOpen: Record<string, boolean>;
   /** Projects the thread list is limited to; empty is all. */
