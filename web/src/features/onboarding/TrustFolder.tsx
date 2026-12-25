@@ -26,9 +26,6 @@ export function TrustFolder({ projectId, threadId }: { projectId: string; thread
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const next: Route = threadId
-    ? { name: "thread", id: threadId }
-    : { name: "new", projectId };
   const leave: Route = threadId ? { name: "thread", id: threadId } : { name: "home" };
   // Trusting is a `Person` route: only a page that holds the person key may ask. A browser tab says why instead of
   // offering a button the service would refuse.
@@ -38,10 +35,9 @@ export function TrustFolder({ projectId, threadId }: { projectId: string; thread
   useEffect(() => {
     if (project?.trusted && !failure) {
       if (!threadId && selection?.projectId === projectId) selection.apply();
-      navigate(next);
+      navigate(threadId ? { name: "thread", id: threadId } : { name: "new", projectId });
     }
-    // `next` is derived from the props in this effect's identity.
-  }, [project?.trusted, failure, projectId, threadId, selection]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [project?.trusted, failure, projectId, threadId, selection]);
 
   if (!project || failure) {
     return (

@@ -92,9 +92,8 @@ export function PullLinkPreview({
       (detail) => {
         if (samePullRequest(detail.pull.url, href)) setPull(detail.pull);
       },
-      (error: unknown) => {
+      () => {
         // A missing or forbidden pull request simply shows no card.
-        if (error instanceof DOMException && error.name === "AbortError") return;
       },
     );
     return () => controller.abort();

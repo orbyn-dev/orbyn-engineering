@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { pullNumberOf } from "./pullLink";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Markdown, safeHref } from "./Markdown";
+import { safeHref } from "../../../lib/links";
+import { Markdown } from "./Markdown";
 
 describe("Markdown", () => {
   it("renders the supported blocks", () => {
@@ -194,14 +194,6 @@ describe("Markdown", () => {
     expect(headers[1]).toHaveStyle({ textAlign: "right" });
     fireEvent.click(screen.getByRole("button", { name: "Copy table" }));
     expect(writeText).toHaveBeenCalledWith("Col & 1\tN\nOne\nTwo\t42");
-  });
-});
-
-describe("pull request links", () => {
-  it("reads the number from a host's address and nothing else", () => {
-    expect(pullNumberOf("https://github.com/o/r/pull/42")).toBe(42);
-    expect(pullNumberOf("https://github.com/o/r/pull/42/files#x")).toBe(42);
-    expect(pullNumberOf("https://example.com/docs")).toBeNull();
   });
 });
 

@@ -407,11 +407,10 @@ describe("cancelling the wait", () => {
   async function waiting() {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
-    const view = await signedInPage(() => {
+    await signedInPage(() => {
       mock.setAccountWaiting(2);
       mock.setAccount({ devices: { syncStuck: true } });
     });
-    void view;
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     await user.click(await screen.findByRole("button", { name: "Sync now, then sign out" }));
     await screen.findByText("Syncing your changes before signing out…");
