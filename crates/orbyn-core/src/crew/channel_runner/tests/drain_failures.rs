@@ -493,7 +493,7 @@ async fn drain_skips_pass_without_staling_profile_when_engine_statuses_fail() {
 
     // Force `self.engines.statuses(false)` to fail via `list_custom_engines()`.
     core.store
-        .reader()
+        .writer_for_test()
         .execute_batch("DROP TABLE custom_engines;")
         .unwrap();
 
@@ -563,7 +563,7 @@ async fn drain_skips_pass_without_failing_global_bot_when_global_settings_damage
 
     // Corrupt `crew_global_settings` JSON so `crew_store.global_settings()` returns Err.
     core.store
-        .reader()
+        .writer_for_test()
         .execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('crew_global_settings', '{corrupt')",
             [],

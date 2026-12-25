@@ -173,3 +173,21 @@ fn pooled_readers_reject_writes_before_and_after_reset() {
         }
     }
 }
+
+#[test]
+fn failed_reset_keeps_fallback_readers_query_only() {
+    let f = fixture();
+    // A directory cannot be unlinked as a database or reopened as a SQLite file.
+    let blocked = f.path.with_extension("blocked");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(f.store.reset_in_place(&blocked).is_err());
+    let readers: Vec<_> = (0..INITIAL_READ_POOL_SIZE)
+        .map(|_| f.store.reader())
+        .collect();
+    for reader in readers {
+        let err = reader
+            .execute_batch("CREATE TABLE blocked_write (id INTEGER)")
+            .unwrap_err();
+        assert_eq!(err.sqlite_error_code(), Some(rusqlite::ErrorCode::ReadOnly));
+    }
+}
