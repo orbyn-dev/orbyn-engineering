@@ -288,7 +288,7 @@
     "web/src/features/thread/crew/crewThread.test.tsx": 1006,
     "web/src/features/thread/trail/ToolTrail.test.tsx": 755,
     "web/src/features/usage/UsagePage.test.tsx": 707,
-    "web/src/features/usage/usage.css": 925,
+    "web/src/features/usage/usage.css": 920,
     "web/src/features/workspace/sidebar/Sidebar.coverage.test.tsx": 638,
     "web/src/features/workspace/sidebar/nestedBots.test.tsx": 1569,
     "web/src/product/timeline/projection.test.ts": 1105,

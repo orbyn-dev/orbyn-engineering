@@ -1,7 +1,7 @@
 import type { UsageReport, UsageRequestPage } from "../../api/types";
 import { usageTotals, type UsageDays, type UsageMetric } from "./usageModel";
 import { formatHit, readRequestPage, requestEvidence, formatCount } from "./usageReadings";
-import { ReadingTag, UsageDisclosure, type ReadingTone } from "./UsageParts";
+import { ReadingCard, ReadingTag, UsageDisclosure, type ReadingTone } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
 
 function LayerRow({
@@ -26,16 +26,6 @@ function LayerRow({
         <small>{note}</small>
       </td>
     </tr>
-  );
-}
-
-function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
-  return (
-    <div className="usage-reading-card">
-      <small>{label}</small>
-      <b>{value}</b>
-      <span>{note}</span>
-    </div>
   );
 }
 

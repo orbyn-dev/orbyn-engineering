@@ -1,18 +1,8 @@
 import type { UsageReport, UsageRequestPage, UsageRequestRow } from "../../api/types";
 import type { UsageDays, UsageMetric } from "./usageModel";
 import { costByCurrency, formatCost, readRequestPage, requestPricing, formatCount } from "./usageReadings";
-import { ReadingTag, UsageDisclosure } from "./UsageParts";
+import { ReadingCard, ReadingTag, UsageDisclosure } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
-
-function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
-  return (
-    <div className="usage-reading-card">
-      <small>{label}</small>
-      <b>{value}</b>
-      <span>{note}</span>
-    </div>
-  );
-}
 
 function requestTokens(row: UsageRequestRow): { input: string; output: string } {
   const prompt =

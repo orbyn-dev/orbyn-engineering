@@ -501,11 +501,6 @@
     align-items: start;
   }
 }
-@media (max-width: 899px) {
-  .usage-cols {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 @media (max-width: 599px) {
   .limit-win-plain:has(.native-btn) { grid-template-columns: minmax(0, 1fr); }
   .limit-win-plain:has(.native-btn) .limit-end,
