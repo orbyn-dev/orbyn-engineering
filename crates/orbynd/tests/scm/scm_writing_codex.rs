@@ -1,64 +1,14 @@
 //! Codex structured SCM writing test (kept alongside `scm_writing.rs`).
-use crate::support;
+use super::scm_writing::{fixture_with_head, git, pull_titles};
+use crate::support::run_git;
 
 use serde_json::{Value, json};
 use std::path::Path;
-use support::{Options, Service, TempDir, run_git};
-
-fn git(cwd: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{args:?}: {output:?}");
-    String::from_utf8(output.stdout).unwrap()
-}
 
 #[tokio::test]
 async fn codex_generates_commit_and_pull_request_text_with_hardened_exec() {
-    let dir = TempDir::new();
-    let record = dir.path().join("one-shot.txt");
-    let barrier = dir.path().join("barrier");
-    std::fs::write(barrier.with_extension("release"), "release").unwrap();
-    let options = Options {
-        env: vec![
-            (
-                "ORBYN_FAKE_SCM_BARRIER".into(),
-                barrier.to_str().unwrap().into(),
-            ),
-            (
-                "ORBYN_FAKE_ONE_SHOT_FILE".into(),
-                record.to_str().unwrap().into(),
-            ),
-            (
-                "CODEX_HOME".into(),
-                dir.path().join("codex").to_str().unwrap().into(),
-            ),
-            ("HOME".into(), dir.path().to_str().unwrap().into()),
-            ("USERPROFILE".into(), dir.path().to_str().unwrap().into()),
-        ],
-        ..Default::default()
-    };
+    let (dir, service, thread, record) = fixture_with_head("codex", true).await;
     let cwd = dir.path().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    run_git(&cwd, &["init", "-q", "-b", "main"]);
-    run_git(&cwd, &["config", "user.name", "Test"]);
-    run_git(&cwd, &["config", "user.email", "test@example.com"]);
-    std::fs::write(cwd.join("tracked.txt"), "initial\n").unwrap();
-    run_git(&cwd, &["add", "."]);
-    run_git(&cwd, &["commit", "-qm", "initial"]);
-
-    let service = Service::start(&dir.path().join("data"), options);
-    let project = service.project(&cwd, true).await;
-    let thread = service.thread(&project, "codex").await;
-    assert_eq!(
-        service
-            .patch(&thread, json!({"model":"chosen-model"}))
-            .await
-            .0,
-        200
-    );
 
     run_git(&cwd, &["switch", "-qc", "feature"]);
     std::fs::write(cwd.join("tracked.txt"), "codex change\n").unwrap();
@@ -74,15 +24,10 @@ async fn codex_generates_commit_and_pull_request_text_with_hardened_exec() {
         git(&cwd, &["log", "-1", "--format=%s"]).trim(),
         "feat(git): describe the change"
     );
-    let titles: Vec<String> = service
-        .audit(&thread)
-        .await
-        .into_iter()
-        .filter(|row| row["action"] == "git.pull_request")
-        .map(|row| row["target"].as_str().unwrap().to_owned())
-        .rev()
-        .collect();
-    assert_eq!(titles, ["feat(git): describe the change"]);
+    assert_eq!(
+        pull_titles(&service, &thread).await,
+        ["feat(git): describe the change"]
+    );
 
     let boundary: Value = serde_json::from_str(
         &std::fs::read_to_string(record.with_extension("writing.json")).unwrap(),
