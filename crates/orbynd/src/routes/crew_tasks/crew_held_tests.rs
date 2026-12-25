@@ -6,12 +6,11 @@
 
 use std::ops::Deref;
 
-use orbyn_contracts as wire;
-use orbyn_core::crew::Stamper;
 use orbyn_core::crew::fixtures::hold_command;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use super::crew_tasks_tests::seed_task;
 use super::fixture;
 
 struct Served {
@@ -99,42 +98,11 @@ impl Served {
 
     /// A stored task with a worker, holding `command`: the hold's id.
     fn held(&self, label: &str, command: &str) -> (String, String) {
-        let stamper = Stamper {
-            crew_id: wire::CrewId::new("crew-1").unwrap(),
-            engine: wire::CrewToken::new("claude").unwrap(),
-            member: wire::CrewMember::new("lead-01").unwrap(),
-            now: wire::CrewTimestamp::new("2026-11-12T10:00:00Z").unwrap(),
-        };
-        let brief = stamper
-            .brief(&json!({
-                "kind": "implement",
-                "outcome": format!("Task {label}."),
-                "inputs": [],
-                "files": [{ "path": "src/**", "mode": "write" }],
-                "allowed_effects": ["read_repo", "write_leased", "run_checks"],
-                "stop_when": ["Done."],
-                "budget": { "turns": 20, "minutes": 30 }
-            }))
-            .unwrap();
-        let key = stamper
-            .answer_key(
-                &json!({
-                    "checks": [{ "id": "chk-run", "kind": "command",
-                        "params": { "run": format!("echo key-check-{label}-text") }, "proves": "It runs." }],
-                    "protected_paths": ["tests/**"]
-                }),
-                &brief.id,
-            )
-            .unwrap();
-        let task = self
-            .core
-            .store
-            .create_crew_task(&brief, &key, &format!("run-{label}"))
-            .unwrap();
+        let (task_id, _) = seed_task(&self.core, label);
         let checkout = self.dir.join(format!("checkout-{label}"));
         std::fs::create_dir_all(&checkout).unwrap();
-        let hold = hold_command(&self.core, &task.id, &checkout, command);
-        (task.id, hold)
+        let hold = hold_command(&self.core, &task_id, &checkout, command);
+        (task_id, hold)
     }
 
     fn state(&self, hold: &str) -> String {
