@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
@@ -8,7 +9,7 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { DRAFT_KEY } from "../../../product/state/draftStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
+import { installMockFetch, setViewportWidth } from "../../../test-support";
 import { DraftView } from "../../onboarding/DraftView";
 import { Composer } from "./Composer";
 
@@ -112,10 +113,62 @@ describe("composer sizing and CSS parity", () => {
 
     for (const selector of [".composer textarea", ".composer-mirror"]) {
       const body = ruleBody(css, selector);
-      expect(body, selector).toMatch(/min-height:\s*24px;/);
+      expect(body, selector).toMatch(/min-height:\s*52px;/);
       expect(body, selector).toMatch(/max-height:\s*max\(260px,\s*42dvh\);/);
-      expect(body, selector).toMatch(/padding:\s*2px 4px;/);
+      expect(body, selector).toMatch(/padding:\s*14px 16px 6px;/);
       expect(body, selector).toMatch(/line-height:\s*1\.4;/);
     }
+
+    const mobile = /@media \(max-width:\s*640px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+    expect(mobile).toMatch(/\.composer textarea,\s*\.composer-mirror\s*\{[^}]*min-height:\s*44px;[^}]*padding:\s*10px 14px 4px;/s);
+  });
+
+  it("shows the active model label visibly on the composer and shortens the placeholder on phone widths", () => {
+    const claudeEngine = {
+      id: "claude",
+      name: "Claude",
+      installed: true,
+      capabilities: { managed: true, permission_modes: ["supervised", "full_access"] },
+    } as unknown as EngineStatus;
+    setViewportWidth(1440);
+    const { rerender } = render(<Composer thread={thread} engine={claudeEngine} showContext />);
+    expect(screen.getByRole("textbox")).toHaveAttribute("placeholder", "Ask anything. @ files, $ skills, / commands");
+    const modelBtn = screen.getByRole("button", { name: /^Model:.*opus/i });
+    expect(modelBtn).toBeVisible();
+    expect(modelBtn).toHaveTextContent("Opus");
+
+    for (const width of [390, 320]) {
+      act(() => setViewportWidth(width));
+      rerender(<Composer thread={thread} engine={claudeEngine} showContext />);
+      expect(screen.getByRole("textbox")).toHaveAttribute("placeholder", "Ask anything…");
+    }
+    setViewportWidth(1024);
+  });
+
+  it("scopes aria-expanded strictly to the trigger that opened ModelPopover", async () => {
+    const user = userEvent.setup();
+    const claudeEngine = {
+      id: "claude",
+      name: "Claude",
+      installed: true,
+      capabilities: { managed: true, permission_modes: ["supervised", "full_access"] },
+    } as unknown as EngineStatus;
+    render(<Composer thread={thread} engine={claudeEngine} showContext />);
+    const chip = screen.getByRole("button", { name: /^Model:/i });
+    const plus = screen.getByRole("button", { name: "Composer actions" });
+
+    await user.click(chip);
+    expect(await screen.findByRole("dialog", { name: "Choose a model" })).toBeVisible();
+    expect(chip).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose a model" })).toBeNull());
+    expect(chip).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(plus);
+    const menuModelItem = screen.getByRole("menuitem", { name: /^Model/ });
+    await user.click(menuModelItem);
+    expect(await screen.findByRole("dialog", { name: "Choose a model" })).toBeVisible();
+    expect(chip).toHaveAttribute("aria-expanded", "false");
+    expect(menuModelItem).toHaveAttribute("aria-expanded", "true");
   });
 });
