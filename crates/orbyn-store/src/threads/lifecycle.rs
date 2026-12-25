@@ -493,7 +493,6 @@ impl Store {
         })
     }
 
-    /// Writes a generated title unless someone renamed the thread meanwhile.
     /// How many runs a thread has been given, this one included.
     pub fn run_count(&self, thread_id: &str) -> Result<i64> {
         Ok(self.reader().query_row(
@@ -503,6 +502,7 @@ impl Store {
         )?)
     }
 
+    /// Writes a generated title unless someone renamed the thread meanwhile.
     pub fn apply_generated_title(&self, id: &str, expected: &str, title: &str) -> Result<bool> {
         self.commit(|tx, appended| {
             let changed = tx.execute(

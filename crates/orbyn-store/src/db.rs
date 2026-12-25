@@ -387,7 +387,7 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<Option<orbyn_contracts::D
                 |row| row.get(0),
             )?;
             if !applied {
-                // Shipped migrations 139, 151, 152, 153, 155, 156, 157, and 158 use non-idempotent DDL
+                // Shipped migrations 139, 151, 152, 153, 155, 156, 157, 158, 159, and 162 use non-idempotent DDL
                 // (ALTER TABLE ADD COLUMN or CREATE TABLE without IF NOT EXISTS) whose checksums
                 // are immutable. A repair/rewind path can replay them over an already-migrated
                 // schema; keep the existing schema objects and data and only record the migration.

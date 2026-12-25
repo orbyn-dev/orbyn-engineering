@@ -383,7 +383,6 @@ impl Store {
         })
     }
 
-    /// Ends the engine session and leaves `handoff` for the next run.
     /// Takes messages past a rewind out of search, as clients hide them. The log
     /// keeps them.
     pub fn forget_messages_after(&self, thread_id: &str, through: i64) -> Result<()> {
@@ -500,7 +499,6 @@ impl Store {
         })
     }
 
-    /// Hands the text to one run only.
     /// The handoff waiting for a run. It stays until a run has finished with it.
     pub fn pending_handoff(&self, thread_id: &str) -> Result<Option<String>> {
         Ok(self.reader().query_row(
