@@ -1,8 +1,8 @@
 import type { ProjectSettingsSelection } from "../../../generated/ProjectSettingsSelection";
 
-export const SETTINGS_SECTIONS = ["general", "crew", "providers", "safety", "secrets", "budgets", "maintenance"] as const;
+export const SETTINGS_SECTIONS = ["general", "crew", "providers", "safety", "secrets", "maintenance"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
-export type LegacySettingsSection = "appearance" | "chat" | "harness" | "keybindings" | "projects" | "source-control" | "account";
+export type LegacySettingsSection = "appearance" | "chat" | "harness" | "budgets" | "keybindings" | "projects" | "source-control" | "account";
 export type AnySettingsSection = SettingsSection | LegacySettingsSection;
 export const SOURCE_CONTROL_TABS = ["git-prs", "worktrees", "forges"] as const;
 export type SourceControlTab = (typeof SOURCE_CONTROL_TABS)[number];
@@ -32,13 +32,13 @@ const SIMPLE_ALIASES = new Map<string, SettingsSection>([
   ["harness", "providers"],
   ["keybindings", "maintenance"], ["shortcuts", "maintenance"], ["account", "maintenance"], ["system", "maintenance"],
   ["privacy", "secrets"], ["vault", "secrets"], ["permissions", "safety"], ["permissions-safety", "safety"],
-  ["usage", "budgets"], ["usage-budgets", "budgets"],
 ]);
 
-export const LEGACY_SETTINGS_HASH_RE = /^#\/settings\/(?:about|connections|diffs|worktrees|threads|appearance|chat|harness|keybindings|shortcuts|projects|git|source-control|privacy|vault|account|system|crew-bots|permissions|permissions-safety|usage|usage-budgets|general\/(?:poll-pull-requests|quick-launcher)|labs\/(?:multiline-rows|context-window-indicator))(?:\/|\?|$)/;
+export const LEGACY_SETTINGS_HASH_RE = /^#\/settings\/(?:about|connections|diffs|worktrees|threads|appearance|chat|harness|keybindings|shortcuts|projects|git|source-control|privacy|vault|account|system|crew-bots|permissions|permissions-safety|general\/(?:poll-pull-requests|quick-launcher)|labs\/(?:multiline-rows|context-window-indicator))(?:\/|\?|$)/;
 
 export type LegacySettingsResolution =
   | { name: "archive" }
+  | { name: "usage" }
   | { name: "plugins"; plugin: string }
   | { name: "tasks"; task?: string; edit?: boolean }
   | { name: "settings"; section: SettingsSection; tab?: SourceControlTab; row?: string; selection?: ProjectSettingsSelection; machine?: string };
@@ -50,6 +50,7 @@ export function resolveLegacySettingsRoute(first: string | undefined, second: st
   const tab = SOURCE_CONTROL_TABS.find((entry) => entry === params.get("tab"));
   if (!first) return null;
   if (first === "archive") return { name: "archive" };
+  if (first === "budgets" || first === "usage" || first === "usage-budgets") return { name: "usage" };
   if (first === "connections") return { name: "settings", section: "maintenance" };
   if (first === "about") { const mapped = row ? RETIRED_ABOUT_ROWS.get(row) : undefined; return { name: "settings", section: "maintenance", ...(mapped ? { row: mapped } : {}) }; }
   if (first === "appearance") {

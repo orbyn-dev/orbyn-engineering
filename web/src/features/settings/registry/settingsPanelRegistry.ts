@@ -7,7 +7,6 @@ import { VaultSection } from "../secrets/VaultSection";
 import { GeneralSection } from "../sections/GeneralSection";
 import { PermissionsSafetySection } from "../hub/PermissionsSafetySection";
 import { SystemShortcutsSection } from "../hub/SystemShortcutsSection";
-import { UsageBudgetsSection } from "../hub/UsageBudgetsSection";
 
 export type SettingsPanelComponent = ComponentType<Record<string, never>>;
 
@@ -20,7 +19,6 @@ export const SETTINGS_PANELS: readonly SettingsPanelEntry[] = Object.freeze([
   { id: "providers", Component: ProvidersModelsHub },
   { id: "safety", Component: PermissionsSafetySection },
   { id: "secrets", Component: VaultSection },
-  { id: "budgets", Component: UsageBudgetsSection },
   { id: "maintenance", Component: SystemShortcutsSection },
 ] as const);
 

@@ -33,11 +33,9 @@ describe("the wide settings panel", () => {
     expect(links).toEqual([
       "General",
       "Crew & Bots",
-      "Orbyn Harness",
       "Providers & Models",
       "Permissions & Safety",
       "Vault",
-      "Usage & Budgets",
       "System & Shortcuts",
     ]);
     expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Providers & Models"]);
@@ -64,7 +62,7 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
       const { unmount } = render(<SettingsPage section="providers" onClose={() => undefined} />);
       const nav = await screen.findByRole("navigation", { name: "Settings sections" });
       expect(nav).toHaveClass("settings-nav-strip");
-      expect(within(nav).getAllByRole("link")).toHaveLength(8);
+      expect(within(nav).getAllByRole("link")).toHaveLength(6);
       expect(within(nav).getByRole("link", { name: "Providers & Models" })).toHaveAttribute("aria-current", "page");
       expect(within(nav).getByRole("link", { name: "Vault" })).toHaveAttribute("href", "#/settings/secrets");
       expect(within(nav).getByRole("link", { name: "System & Shortcuts" })).toHaveAttribute("href", "#/settings/maintenance");
