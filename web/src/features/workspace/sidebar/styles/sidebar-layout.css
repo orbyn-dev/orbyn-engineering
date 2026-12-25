@@ -41,7 +41,11 @@
   position: absolute;
   z-index: 7;
   inset: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
   background: var(--color-backdrop);
+  cursor: pointer;
   transition: opacity var(--m-slow) var(--m-out);
 }
 @starting-style { .drawer-scrim { opacity: 0; } }
@@ -49,6 +53,13 @@
   z-index: auto;
 }
 .shell:is([data-layout="small"], [data-nav-mode="drawer"]) > .titlebar > :not(.titlebar-drag) {
+  z-index: 9;
+}
+.shell:is([data-layout="small"], [data-nav-mode="drawer"])[data-drawer="open"] > .titlebar > :not(.titlebar-drag):not([data-sidebar-toggle]) {
+  z-index: 6;
+  pointer-events: none;
+}
+.shell:is([data-layout="small"], [data-nav-mode="drawer"])[data-drawer="open"] > .titlebar > [data-sidebar-toggle] {
   z-index: 9;
 }
 /* Collapsed on a docked window, the sidebar stays mounted: out of the grid and unpainted, so showing it
@@ -479,4 +490,19 @@ li[data-selected] .thread-row .row-actions,
 }
 .row-pin:hover {
   color: var(--color-text);
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .search-trigger,
+  .nav-row,
+  .thread-row {
+    min-height: 44px;
+    height: auto;
+  }
+  .row-action,
+  .row-pin {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
 }

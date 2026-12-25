@@ -436,5 +436,6 @@
   .plugins-scroll,
   .plugins-detail-head { padding-left: 16px; padding-right: 16px; }
   .plugins-search-wrap { flex: 1 1 100%; min-width: 0; width: 100%; }
-  .plugins-detail-actions { margin-left: 0; }
+  .plugins-header-actions,
+  .plugins-detail-actions { margin-left: 0; flex-wrap: wrap; }
 }
