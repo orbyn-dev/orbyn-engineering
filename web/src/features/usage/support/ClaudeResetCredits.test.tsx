@@ -3,19 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaudeResetCredits } from "./ClaudeResetCredits";
 import { LimitsView } from "../UsageLimits";
-import { engine, limitsOf } from "./fakeUsageServer";
+import { engine, jsonResponse, limitsOf } from "./fakeUsageServer";
 
 interface RecordedRequest {
   method: string;
   url: string;
   body: unknown;
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
 }
 
 describe("ClaudeResetCredits", () => {

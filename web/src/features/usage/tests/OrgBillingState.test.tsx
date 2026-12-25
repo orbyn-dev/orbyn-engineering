@@ -1,7 +1,8 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { api, type OrgBillingConnection, type OrgBillingOverview, type OrgBillingProviderSupport, type OrgBillingReconciliationReport, type OrgCurrencyAmount } from "../api";
+import { api, type OrgBillingConnection, type OrgBillingOverview, type OrgBillingProviderSupport, type OrgBillingReconciliationReport } from "../api";
 import { apiError, createFakeUsageServer, deferredResponse, type FakeUsageServer } from "../support/fakeUsageServer";
+import { orgBig as big, orgUsd as usd } from "../support/usageTestData";
 import {
   connectErrorMessage, formatUtcDate, formatUtcDayWindow, formatUtcTime, orgAttentionMessage, orgMoney, orgProviderLabel,
 } from "../orgBilling/orgBillingFormat";
@@ -9,8 +10,6 @@ import { useOrgBilling } from "../orgBilling/useOrgBilling";
 
 let server: FakeUsageServer;
 beforeEach(() => { server = createFakeUsageServer(); });
-const big = (value: number) => value as unknown as bigint;
-const usd = (amount: number, currency = "USD"): OrgCurrencyAmount => ({ currency, amount });
 const provider = (id: string): OrgBillingProviderSupport => ({ provider: id, supported: true, status: "supported", reason: `${id} org API`, api_endpoints: [`/v1/${id}/usage`] });
 const connected = (over: Partial<OrgBillingConnection> = {}): OrgBillingConnection => ({ provider: "openai", status: "connected", org_id: "org-atlas", label: "Atlas Example Org", ...over });
 const overview = (connections: OrgBillingConnection[] = []): OrgBillingOverview => ({ connections, providers: [provider("openai"), provider("anthropic")] });

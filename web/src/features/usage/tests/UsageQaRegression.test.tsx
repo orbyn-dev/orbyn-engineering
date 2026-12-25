@@ -3,82 +3,24 @@ import { join } from "node:path";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { UsageReport, UsageRequestPage, UsageSessionPage, UsageSessionRow } from "../../../api/types";
+import type { UsageRequestPage, UsageSessionPage } from "../../../api/types";
 import { createMockApi } from "../../../../mock/api";
 import { useUi } from "../../../product/state/ui";
-import { codexLimits, createFakeUsageServer, type FakeUsageServer } from "../support/fakeUsageServer";
+import { codexLimits, createFakeUsageServer, jsonResponse, type FakeUsageServer } from "../support/fakeUsageServer";
+import { day, engine, model, sessionPage, sessionRow, usageReport } from "../support/usageTestData";
 import { UsageCostDetails } from "../UsageCostDetails";
 import { UsagePage } from "../UsagePage";
 import { UsageView } from "../UsageView";
 
-const today = new Date().toISOString().slice(0, 10);
-const at = `${today}T01:00:00Z`;
-
-type Engine = UsageReport["engines"][number];
-type Model = Engine["models"][number];
-
-const model = (over: Partial<Model> = {}): Model => ({
-  model: "local-model",
-  input_tokens: 400,
-  output_tokens: 200,
-  cache_read_tokens: 600,
-  cache_write_tokens: 0,
-  estimated_cost: null,
-  cost_split: null,
-  tiers: [{ tier: "standard", tokens: 1200, estimated_cost: null }],
-  unpriced_tokens: 1200,
-  days: [],
-  ...over,
-});
-
-const engine = (over: Partial<Engine> = {}): Engine => ({
-  engine: "claude",
-  status: "scanned",
-  files_scanned: 1,
-  files_skipped: 0,
-  history_path: null,
-  models: [],
-  days: [],
-  ...over,
-});
-
-const day = (tokens: number, estimated: number | null = null) => ({ date: today, tokens, estimated_cost: estimated });
-
-const usageReport = (engines: Engine[]): UsageReport => ({
-  host_id: "local",
-  scanned_at: at,
-  engines,
-  devices: [{ device_id: "local", device_name: "This Mac", os: "macos", is_self: true, scanned_at: at, total_tokens: 0, total_cost: null, engines: [] }],
-});
-
-const sessionRow = (over: Partial<UsageSessionRow> = {}): UsageSessionRow => ({
-  thread_id: "t-chief",
-  project_id: "p",
-  title: "Chief thread",
-  bot: "Chief of Staff",
-  engine: "claude",
-  account: "claude",
-  session: "sess-1",
-  turns: 6,
-  steps: 141,
-  cumulative_tokens: 8_049_685,
-  uncached_input_tokens: 500_000,
-  cache_read_tokens: 6_000_000,
-  cache_write_tokens: 0,
-  output_tokens: 1_500_000,
-  cache_hit: 0.8587,
-  unknown_requests: 0,
-  speed_tokens_per_second: 65,
-  context_used_tokens: 43_520,
-  context_window_tokens: 128_000,
-  context_percent: 34,
-  last_at: at,
-  measured_zero: false,
-  unknown: false,
-  ...over,
-});
-
-const sessionPage = (sessions: UsageSessionRow[]): UsageSessionPage => ({ sessions, coverage: [] });
+function stubMockApiFetch(mock: ReturnType<typeof createMockApi>) {
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+    const reply = mock.handle(method, url, body);
+    return Promise.resolve(jsonResponse(reply.body ?? null, reply.status));
+  });
+}
 
 const card = (label: string) => {
   const node = screen
@@ -246,13 +188,7 @@ it("renders every Usage reading against the development mock API without crashin
   const mock = createMockApi();
   // The mock's Limits route answers only in a limits scenario; the Usage report is the same fixture.
   mock.reset("limits-near");
-  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    const method = (init?.method ?? "GET").toUpperCase();
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    const reply = mock.handle(method, url, body);
-    return Promise.resolve(new Response(JSON.stringify(reply.body ?? null), { status: reply.status, headers: { "Content-Type": "application/json" } }));
-  });
+  stubMockApiFetch(mock);
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   render(<UsagePage />);
 
@@ -296,13 +232,7 @@ it("computes the monthly spend budget bar from canonical model/daily totals inst
     spendCaps: { dailyCapUsd: null, monthlyCapUsd: 50, alertAtPercent: 80, pauseCrewAtLimit: false },
   });
   const mock = createMockApi();
-  vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    const method = init?.method ?? (input instanceof Request ? input.method : "GET");
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-    const reply = mock.handle(method, url, body);
-    return Promise.resolve(new Response(JSON.stringify(reply.body ?? null), { status: reply.status, headers: { "Content-Type": "application/json" } }));
-  });
+  stubMockApiFetch(mock);
 
   render(<UsagePage />);
   await userEvent.click(await screen.findByRole("tab", { name: "Cost" }));
