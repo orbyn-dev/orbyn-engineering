@@ -1,8 +1,9 @@
-import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { render, waitFor } from "@testing-library/react";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   isOllamaProxyModel,
   isPreviewProvider,
+  loadExtendedBrandMarks,
   PROVIDER_BRAND_LABELS,
   ProviderLogo,
   resolveProviderBrand,
@@ -64,7 +65,45 @@ const ADAPTIVE_PAINT_BRANDS: ProviderBrand[] = [
   "omp",
 ];
 
+describe("ProviderLogo lazy catalog", () => {
+  it("renders a valid fallback SVG with data-provider immediately and upgrades once extended marks load", async () => {
+    const { container } = render(<ProviderLogo provider="deepseek" size={16} />);
+    const svg = container.querySelector("svg");
+    expect(svg).not.toBeNull();
+    expect(svg).toHaveAttribute("data-provider", "deepseek");
+    expect(svg?.querySelectorAll("path").length).toBeGreaterThan(0);
+
+    await waitFor(() => {
+      const upgraded = container.querySelector("svg");
+      expect(upgraded).toHaveAttribute("viewBox", "0 0 24 24");
+    });
+  });
+
+  it("clears cached rejection so a transient extended-marks load failure can recover on retry", async () => {
+    vi.resetModules();
+    vi.doMock("./providerLogos/extendedMarks", () => ({
+      get EXTENDED_BRAND_MARKS() {
+        throw new Error("extended marks chunk unavailable");
+      },
+    }));
+    try {
+      const fresh = await import("./ProviderLogo");
+      await expect(fresh.loadExtendedBrandMarks()).rejects.toThrow("extended marks chunk unavailable");
+      vi.doUnmock("./providerLogos/extendedMarks");
+      const marks = await fresh.loadExtendedBrandMarks();
+      expect(marks.deepseek).toBeDefined();
+    } finally {
+      vi.doUnmock("./providerLogos/extendedMarks");
+      vi.resetModules();
+    }
+  });
+});
+
 describe("ProviderLogo", () => {
+  beforeAll(async () => {
+    await loadExtendedBrandMarks();
+  });
+
   it("covers all 33 canonical brands in PROVIDER_BRAND_LABELS", () => {
     expect(BRANDS).toHaveLength(33);
     expect(Object.keys(PROVIDER_BRAND_LABELS).sort()).toEqual([...BRANDS].sort());
