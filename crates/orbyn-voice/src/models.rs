@@ -372,10 +372,10 @@ fn is_valid_sha256_hex(s: &str) -> bool {
 }
 
 pub fn validate_relative_path(rel: &str) -> VoiceResult<()> {
-    if rel.trim().is_empty() {
-        return Err(VoiceError::Manifest(
-            "file relative_path must not be empty".to_string(),
-        ));
+    if rel.trim().is_empty() || rel.contains('\\') || rel.contains(':') {
+        return Err(VoiceError::Manifest(format!(
+            "file relative_path '{rel}' must be a safe relative path"
+        )));
     }
     let path = Path::new(rel);
     if path.is_absolute()

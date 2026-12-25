@@ -16,12 +16,12 @@ pub use barge_in::{
 };
 pub use heuristic::HeuristicTurnDetector;
 pub use mel::{
-    AudioRingBuffer8s, SMART_TURN_SAMPLE_RATE_HZ, SMART_TURN_WINDOW_SAMPLES, WHISPER_HOP_LENGTH,
-    WHISPER_MEL_LEN, WHISPER_N_FFT, WHISPER_N_FRAMES, WHISPER_N_MELS, extract_whisper_mel_80x800,
+    AudioRingBuffer8s, SMART_TURN_WINDOW_SAMPLES, WHISPER_MEL_LEN, WHISPER_N_FFT, WHISPER_N_FRAMES,
+    WHISPER_N_MELS, extract_whisper_mel_80x800,
 };
 pub use smart_turn_onnx::{
     DynamicOnnxSmartTurn, HybridTurnDetector, ONNXRUNTIME_LIB_ENV_VAR, SmartTurnModel,
-    TURN_BACKEND_HEURISTIC, TURN_BACKEND_SMART_TURN_ONNX,
+    TURN_BACKEND_HEURISTIC, TURN_BACKEND_SMART_TURN_ONNX, probe_active_turn_backend,
 };
 
 use crate::live::LiveTurnEagerness;

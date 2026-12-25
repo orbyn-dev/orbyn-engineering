@@ -284,39 +284,22 @@ export function createVoicePluginMock(
   }
 
   function modelsSnapshot(): VoiceModelPacksResponse {
-    const packs: VoiceModelPackStatus[] = MOCK_VOICE_MODEL_PACKS.map((pack) => ({
-      ...pack,
-      installed: installedPacks.has(pack.id),
-    }));
     return {
-      packs,
-      active_turn_detector: installedPacks.has("smart-turn-v3-int8")
-        ? "smart_turn_v3_onnx"
-        : "heuristic",
+      packs: MOCK_VOICE_MODEL_PACKS.map((p) => ({ ...p, installed: installedPacks.has(p.id) })),
+      active_turn_detector: installedPacks.has("smart-turn-v3-int8") ? "smart_turn_v3_onnx" : "heuristic",
       models_dir: "~/.orbyn/models/voice",
     };
   }
 
   function handleModelsDownload(body: unknown): MockResponse {
-    if (!isRecord(body) || typeof body.pack_id !== "string" || !body.pack_id.trim()) {
-      return err(400, "invalid_input", "pack_id is required.");
-    }
-    const packId = body.pack_id.trim();
+    const packId = isRecord(body) && typeof body.pack_id === "string" ? body.pack_id.trim() : "";
     const pack = MOCK_VOICE_MODEL_PACKS.find((item) => item.id === packId);
-    if (!pack) {
-      return err(400, "invalid_input", `Unknown voice model pack '${packId}'.`);
-    }
+    if (!packId) return err(400, "invalid_input", "pack_id is required.");
+    if (!pack) return err(400, "invalid_input", `Unknown voice model pack '${packId}'.`);
     installedPacks.add(pack.id);
-    const snapshot = modelsSnapshot();
-    const response: VoiceModelDownloadResponse = {
-      ok: true,
-      pack_id: pack.id,
-      installed: true,
-      bytes_downloaded: pack.size_bytes,
-      active_turn_detector: snapshot.active_turn_detector,
-      packs: snapshot.packs,
-    };
-    return { status: 200, body: response };
+    const snap = modelsSnapshot();
+    const res: VoiceModelDownloadResponse = { ok: true, pack_id: pack.id, installed: true, bytes_downloaded: pack.size_bytes, active_turn_detector: snap.active_turn_detector, packs: snap.packs };
+    return { status: 200, body: res };
   }
 
   function handleRoute(method: string, seg: string[], body: unknown): MockResponse | null {
@@ -327,9 +310,7 @@ export function createVoicePluginMock(
     if (method === "GET" && seg[2] === "catalog" && seg.length === 3) return handleCatalog();
     if (method === "POST" && seg[2] === "preview" && seg.length === 3) return handlePreview(body);
     if (method === "GET" && seg[2] === "models" && seg.length === 3) return { status: 200, body: modelsSnapshot() };
-    if (method === "POST" && seg[2] === "models" && seg[3] === "download" && seg.length === 4) {
-      return handleModelsDownload(body);
-    }
+    if (method === "POST" && seg[2] === "models" && seg[3] === "download" && seg.length === 4) return handleModelsDownload(body);
     if (seg[2] === "live" && seg.length === 4) return handleLive(method, seg[3], body);
     return null;
   }

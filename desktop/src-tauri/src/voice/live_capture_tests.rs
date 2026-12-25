@@ -149,6 +149,7 @@ fn run_test_with_grace(
         stop: Arc::new(StopSignal::default()),
         muted,
         assistant_speaking: speaking,
+        app_resources_dir: None,
         fast_for_test: true,
     });
     stopped.load(Ordering::Acquire)

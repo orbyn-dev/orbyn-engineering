@@ -6,6 +6,7 @@ import { Button } from "../../../ui/controls";
 import { StatusPill } from "../../../ui/native";
 
 const SMART_TURN_PACK_ID = "smart-turn-v3-int8";
+const errMsg = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
 export function VoiceModelPacksSection() {
   const [packs, setPacks] = useState<VoiceModelPackStatus[] | null>(null);
@@ -21,15 +22,15 @@ export function VoiceModelPacksSection() {
       if (signal?.aborted) return;
       setPacks(res.packs);
       setDetector(res.active_turn_detector);
-    } catch (error) {
-      if (!signal?.aborted) setLoadError(error instanceof Error && error.message ? error.message : "Couldn’t load local voice packs.");
+    } catch (e) {
+      if (!signal?.aborted) setLoadError(errMsg(e, "Couldn’t load local voice packs."));
     }
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void loadPacks(controller.signal);
-    return () => controller.abort();
+    const ac = new AbortController();
+    void loadPacks(ac.signal);
+    return () => ac.abort();
   }, [loadPacks]);
 
   const handleDownload = async (packId: string) => {
@@ -39,34 +40,21 @@ export function VoiceModelPacksSection() {
       const res = await api.downloadVoiceModel(packId);
       setPacks(res.packs);
       setDetector(res.active_turn_detector);
-    } catch (error) {
-      setDownloadError(error instanceof Error && error.message ? error.message : "Voice pack download failed.");
+    } catch (e) {
+      setDownloadError(errMsg(e, "Voice pack download failed."));
     } finally {
       setDownloadingId(null);
     }
   };
 
-  const optionalPacks = (packs ?? [])
-    .filter((p) => !p.required)
-    .sort((a, b) => (a.id === SMART_TURN_PACK_ID ? -1 : b.id === SMART_TURN_PACK_ID ? 1 : 0));
-  const detectorLabel = detector === "smart_turn_v3_onnx"
-    ? "Turn detector: Smart Turn v3"
-    : detector === "heuristic"
-      ? "Turn detector: Heuristic"
-      : "Turn detector: Checking…";
+  const optionalPacks = (packs ?? []).filter((p) => !p.required).sort((a, b) => (a.id === SMART_TURN_PACK_ID ? -1 : b.id === SMART_TURN_PACK_ID ? 1 : 0));
+  const detectorLabel = detector === "smart_turn_v3_onnx" ? "Turn detector: Smart Turn v3" : detector === "heuristic" ? "Turn detector: Heuristic" : loadError ? "Turn detector: Unavailable" : "Turn detector: Checking…";
+  const detectorTone = detector === "smart_turn_v3_onnx" ? "done" : loadError && detector === null ? "failed" : "idle";
 
   return (
     <section className="plugins-detail-card" aria-label="Optional local voice packs">
-      <div className="plugins-card-head">
-        <h2>Optional local voice packs</h2>
-        <StatusPill tone={detector === "smart_turn_v3_onnx" ? "done" : "idle"} label={detectorLabel} />
-      </div>
-      {loadError ? (
-        <div className="plugins-banner plugins-banner-err" role="alert">
-          <span>{loadError}</span>
-          <Button small onClick={() => void loadPacks()}>Retry</Button>
-        </div>
-      ) : null}
+      <div className="plugins-card-head"><h2>Optional local voice packs</h2><StatusPill tone={detectorTone} label={detectorLabel} /></div>
+      {loadError ? <div className="plugins-banner plugins-banner-err" role="alert"><span>{loadError}</span><Button small onClick={() => void loadPacks()}>Retry</Button></div> : null}
       {downloadError ? <div className="plugins-banner plugins-banner-err" role="alert"><span>{downloadError}</span></div> : null}
       {packs === null && !loadError ? <p className="field-hint">Checking installed voice packs…</p> : null}
       {optionalPacks.map((pack) => {
@@ -74,17 +62,10 @@ export function VoiceModelPacksSection() {
         const busy = downloadingId === pack.id;
         return (
           <div key={pack.id} className="plugins-grant-row">
-            <div>
-              <strong>{title}</strong>
-              <p className="field-hint">{pack.description}</p>
-            </div>
+            <div><strong>{title}</strong><p className="field-hint">{pack.description}</p></div>
             <div className="plugins-grant-actions">
               <StatusPill tone={pack.installed ? "done" : "idle"} label={pack.installed ? "Installed" : "Available"} />
-              {!pack.installed ? (
-                <Button small tone="primary" icon={<Download size={13} aria-hidden />} busy={busy} disabled={downloadingId !== null} aria-label={`Download ${title}`} onClick={() => void handleDownload(pack.id)}>
-                  {busy ? "Downloading…" : "Download"}
-                </Button>
-              ) : null}
+              {!pack.installed ? <Button small tone="primary" icon={<Download size={13} aria-hidden />} busy={busy} disabled={downloadingId !== null} aria-label={`Download ${title}`} onClick={() => void handleDownload(pack.id)}>{busy ? "Downloading…" : "Download"}</Button> : null}
             </div>
           </div>
         );

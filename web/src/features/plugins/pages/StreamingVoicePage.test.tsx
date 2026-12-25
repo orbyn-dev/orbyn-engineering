@@ -154,32 +154,27 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
 
   it("renders Optional local voice packs, downloads Smart Turn v3, and surfaces download errors", async () => {
     const user = userEvent.setup();
+    const remount = () => { cleanup(); resetPluginsStore(); useLiveVoiceCallStore.getState().reset(); installMockFetch(); };
     render(<PluginsPage plugin="streaming_voice" />);
-
     expect(await screen.findByRole("heading", { name: "Optional local voice packs" })).toBeVisible();
     expect(await screen.findByText("Smart Turn v3 (~9 MB)")).toBeVisible();
     expect(screen.getByText("Turn detector: Heuristic")).toBeVisible();
-
-    const downloadBtn = screen.getByRole("button", { name: "Download Smart Turn v3 (~9 MB)" });
-    await user.click(downloadBtn);
-
+    await user.click(screen.getByRole("button", { name: "Download Smart Turn v3 (~9 MB)" }));
     expect(await screen.findByText("Turn detector: Smart Turn v3")).toBeVisible();
     expect(await screen.findByText("Installed")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Download Smart Turn v3 (~9 MB)" })).toBeNull();
-
-    // Download failure surfaces inline alert without losing pack list.
-    cleanup();
-    resetPluginsStore();
-    useLiveVoiceCallStore.getState().reset();
-    installMockFetch();
+    remount();
     const { api } = await import("../../../api/client");
     vi.spyOn(api, "downloadVoiceModel").mockRejectedValueOnce(new Error("Checksum mismatch"));
-
     render(<PluginsPage plugin="streaming_voice" />);
-    const retryBtn = await screen.findByRole("button", { name: "Download Smart Turn v3 (~9 MB)" });
-    await user.click(retryBtn);
+    await user.click(await screen.findByRole("button", { name: "Download Smart Turn v3 (~9 MB)" }));
     const errText = await screen.findByText("Checksum mismatch");
     expect(errText).toBeVisible();
     expect(errText.closest('[role="alert"]')).not.toBeNull();
+    remount();
+    vi.spyOn(api, "voiceModels").mockRejectedValueOnce(new Error("Daemon offline"));
+    render(<PluginsPage plugin="streaming_voice" />);
+    expect(await screen.findByText("Turn detector: Unavailable")).toBeVisible();
+    expect(screen.queryByText("Turn detector: Checking…")).toBeNull();
   });
 });

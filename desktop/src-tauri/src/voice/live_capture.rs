@@ -2,6 +2,7 @@
 //! Runs mic capture inside signed `Orbyn Engineering.app` (never `orbynd`) so macOS hardened-runtime
 //! `com.apple.security.device.audio-input` stays strictly on the main app bundle.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -115,6 +116,7 @@ pub(super) struct LiveCaptureLoopParams {
     pub stop: Arc<StopSignal>,
     pub muted: Arc<AtomicBool>,
     pub assistant_speaking: Arc<AtomicBool>,
+    pub app_resources_dir: Option<PathBuf>,
     pub fast_for_test: bool,
 }
 
@@ -197,7 +199,8 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         Duration::from_millis(120)
     };
     let base_ms = clamp_turn_end_silence_ms(p.turn_end_silence_ms);
-    let mut turn_engine = LiveTurnEngine::for_live_loop(p.fast_for_test);
+    let mut turn_engine =
+        LiveTurnEngine::for_live_loop(p.fast_for_test, p.app_resources_dir.clone());
     let mut gate = AdaptiveBargeInGate::default();
     let mut vad = AdaptiveSpeechVad::with_turn_end_silence(0.025, base_ms);
     let (mut was_muted, mut fatal) = (false, false);
@@ -330,6 +333,9 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
             }
         }
 
+        if aec_speech {
+            turn_engine.on_speech();
+        }
         turn_engine.push_audio(&frame.samples);
         if let Some(active) = stream.as_mut() {
             match active.push_audio(&frame.samples, frame.timestamp_ms) {
@@ -502,8 +508,8 @@ pub(super) fn start_live_capture_blocking(
         .turn_end_silence_ms
         .map_or(TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms);
     let turn_eagerness = options.turn_eagerness.unwrap_or_default();
+    let res_dir = app.path().resource_dir().ok();
     let asr = if options.provider == LiveTalkerProvider::LocalHybrid {
-        let res_dir = app.path().resource_dir().ok();
         let resolver = build_resolver(None, res_dir.as_deref());
         let kind = options.engine.unwrap_or(VoiceEngineKind::OsNative);
         let res = resolve_voice_engine(kind, &locale, &resolver, res_dir.as_deref());
@@ -515,7 +521,7 @@ pub(super) fn start_live_capture_blocking(
         if res.engine == VoiceEngineKind::Fake {
             return Err("The test recognizer cannot capture live speech.".into());
         }
-        let eng = build_engine(res.engine, resolver, res_dir)?;
+        let eng = build_engine(res.engine, resolver, res_dir.clone())?;
         let st = eng
             .start_stream(&session_id, &locale)
             .map_err(|e| format!("Speech recognition unavailable: {e}"))?;
@@ -559,6 +565,7 @@ pub(super) fn start_live_capture_blocking(
                     stop: Arc::clone(&stop),
                     muted: Arc::clone(&muted),
                     assistant_speaking: Arc::clone(&assistant_speaking),
+                    app_resources_dir: res_dir,
                     fast_for_test: false,
                 };
                 let worker = std::thread::Builder::new()
