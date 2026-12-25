@@ -81,9 +81,8 @@ fn applied_restored_context_adds_selected_restore_facts_and_restored_item_source
     assert_eq!(selected[0]["source_digest"], "aaaa");
     assert_eq!(selected[0]["bytes"], 5);
     assert_eq!(selected[1]["kind"], "tool_result");
-    let rows: Vec<&serde_json::Value> = recorded["sources"]
-        .as_array()
-        .unwrap()
+    let sources = recorded["sources"].as_array().unwrap();
+    let rows: Vec<&serde_json::Value> = sources
         .iter()
         .filter(|source| source["kind"] == "restored_item")
         .collect();
@@ -104,5 +103,5 @@ fn applied_restored_context_adds_selected_restore_facts_and_restored_item_source
     let text = recorded.to_string();
     assert!(!text.contains("hello"));
     assert!(!text.contains("output"));
-    assert!(rows.iter().all(|row| row["kind"] != "plan_snapshot"));
+    assert!(sources.iter().all(|row| row["kind"] != "plan_snapshot"));
 }
