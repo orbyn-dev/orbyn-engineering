@@ -150,13 +150,12 @@ pub(super) fn list(
             });
         }
     }
-    entries.sort_by(|a, b| {
-        let folder = |entry: &ExplorerEntry| entry.kind != ExplorerEntryKind::Directory;
-        (folder(a), a.name.to_lowercase(), &a.name).cmp(&(
-            folder(b),
-            b.name.to_lowercase(),
-            &b.name,
-        ))
+    entries.sort_by_cached_key(|entry| {
+        (
+            entry.kind != ExplorerEntryKind::Directory,
+            entry.name.to_lowercase(),
+            entry.name.clone(),
+        )
     });
     let total = u32::try_from(entries.len()).unwrap_or(u32::MAX);
     if entries.len() > TREE_LIMIT {
