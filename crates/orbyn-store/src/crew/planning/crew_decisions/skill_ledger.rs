@@ -5,7 +5,7 @@ use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
 use super::Store;
-use super::{audit, check_trusted};
+use super::{audit, check_trusted_conn};
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
 
@@ -127,7 +127,7 @@ impl Store {
             return Ok(());
         }
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
             // Hard rule 6: write append-only audit row BEFORE mutating state.
             audit(
                 tx,

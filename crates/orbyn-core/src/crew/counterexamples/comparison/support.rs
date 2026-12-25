@@ -113,10 +113,6 @@ pub(super) fn clean_path(core: &Core, text: &str) -> Result<String> {
     Ok(path.to_owned())
 }
 
-pub(super) fn clean_behavior(core: &Core, text: &str) -> Result<String> {
-    clean_text(core, text, 80, "a candidate behavior", false)
-}
-
 /// Validates the candidate changes from a start request. At least two and at most eight, with
 /// unique identifiers; display lines are redacted and bounded.
 pub(super) fn clean_candidates(
@@ -153,7 +149,13 @@ pub(super) fn clean_candidates(
         }
         let mut behaviors = Vec::with_capacity(candidate.behaviors.len());
         for behavior in &candidate.behaviors {
-            behaviors.push(clean_behavior(core, behavior)?);
+            behaviors.push(clean_text(
+                core,
+                behavior,
+                80,
+                "a candidate behavior",
+                false,
+            )?);
         }
         // A variant runner chooses a checkout from its own person-configured map; the revision is
         // the only frozen reference the comparison can check the observed tree against, so it is

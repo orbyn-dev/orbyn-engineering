@@ -28,9 +28,6 @@ pub(super) const MAX_COMMENTS: usize = 50;
 pub(super) const LABEL_PAGE: usize = 50;
 pub(super) const MAX_LABEL_PAGES: u32 = 5;
 pub(super) const MAX_REACTION_PAGES: u32 = 2;
-/// The folders a repository keeps its issue templates in, in the order Forgejo itself looks: the new `.forgejo`
-/// custom folder first, then `.gitea`, `.github` and `docs`, each under either spelling of the folder name it documents
-/// (docs/issues.md, "As built (#1548)"). The first one that exists, which is the first whose listing answers, is the
 pub(super) const MAX_CANDIDATES: usize = 200;
 /// Forgejo's own maximum page size, and the pages one candidates read takes (four cover the 200).
 pub(super) const CANDIDATE_PAGE: usize = PAGE_LIMIT;
@@ -462,25 +459,7 @@ pub(super) fn content_word(reaction: IssueReaction) -> &'static str {
 /// The reactions in these rows, grouped by Forgejo's own content word as counts. Only the people who reacted are
 /// listed, so a word with nobody behind it is never reported.
 pub(super) fn reaction_counts(rows: &[Value]) -> Option<Vec<IssueReactionCount>> {
-    let mut counts: Vec<IssueReactionCount> = Vec::new();
-    for row in rows {
-        let Some(word) = row
-            .get("content")
-            .and_then(Value::as_str)
-            .filter(|word| !word.is_empty())
-        else {
-            continue;
-        };
-        if let Some(count) = counts.iter_mut().find(|count| count.content == word) {
-            count.count = count.count.saturating_add(1);
-        } else {
-            counts.push(IssueReactionCount {
-                content: word.to_owned(),
-                count: 1,
-            });
-        }
-    }
-    Some(counts)
+    Some(crate::shared::group_reaction_counts(rows, "content"))
 }
 
 /// A Forgejo comment id: a 64-bit numeric id, up to 19 digits, because that number is what its reaction path

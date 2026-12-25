@@ -1,4 +1,4 @@
-//! Migration 95: the threads table no longer has a plan mode column, and the threads written before it read as they did.
+//! Migration 95: verifies the threads table no longer has a plan mode column and threads created afterward read back cleanly.
 
 use crate::migrations;
 use crate::testing::TempDir;

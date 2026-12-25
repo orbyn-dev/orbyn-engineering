@@ -13,7 +13,7 @@ use rusqlite::params;
 use super::{AuditRecord, Store};
 use crate::error::{CoreError, Result};
 
-fn full_commit(id: &str) -> bool {
+pub(super) fn full_commit(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 

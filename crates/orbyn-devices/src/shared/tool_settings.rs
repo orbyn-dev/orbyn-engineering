@@ -343,7 +343,7 @@ impl Devices {
         }
     }
 
-    fn location_state(&self, platform: DevicePlatform, id: &str) -> ToolsLocation {
+    fn location_state(&self, id: &str) -> ToolsLocation {
         let remembered = self
             .locations
             .lock()
@@ -356,7 +356,7 @@ impl Devices {
                 .and_then(|location| location.place.clone()),
             latitude: remembered.as_ref().and_then(|location| location.latitude),
             longitude: remembered.as_ref().and_then(|location| location.longitude),
-            places: table::places(platform)
+            places: table::places()
                 .iter()
                 .map(|place| (*place).to_owned())
                 .collect(),
@@ -386,10 +386,7 @@ impl Devices {
         let _cleanup = PushFile(path.clone());
         // The file is the service's own absolute path; a path that could read as an option is
         // never handed to the tool.
-        let Some(file) = path
-            .to_str()
-            .filter(|file| file.starts_with('/') || path.is_absolute())
-        else {
+        let Some(file) = path.to_str().filter(|_| path.is_absolute()) else {
             return Err(tool_failed());
         };
         let argv = table::push_command(tool_id, &request.app, file);

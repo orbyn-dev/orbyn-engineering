@@ -7,13 +7,14 @@ use orbyn_computer::{
 };
 use orbyn_contracts::{
     ActionKind, AppConsentDecision, ComputerMode, ComputerUseConfig, CreatePolicyRule,
-    PermissionMode, PolicyEffect, UpsertAppConsentGrantRequest,
+    PolicyEffect, UpsertAppConsentGrantRequest,
 };
 
 use super::*;
-use crate::governance::approvals::{ApprovalGate, RunScope};
-use crate::governance::computer::{ComputerConfig, ComputerGateway, LocalBackend};
-use crate::store::{Admission, NewProject, NewThread, Store};
+use crate::governance::approvals::RunScope;
+use crate::governance::computer::ComputerGateway;
+use crate::governance::computer::test_support::safari_gateway;
+use crate::store::Store;
 use crate::testing::TempDir;
 
 struct GatewayHarness {
@@ -26,42 +27,9 @@ struct GatewayHarness {
 
 impl GatewayHarness {
     fn new(mode: ComputerMode) -> Self {
-        let dir = TempDir::new();
-        let store = Arc::new(Store::open(&dir.path().join("db"), "enc").unwrap());
-        let project = store
-            .add_project(NewProject {
-                path: "/p",
-                name: "p",
-                is_git: false,
-                managed: false,
-                scratch: false,
-            })
-            .unwrap();
-        store.trust_project(&project.id, "t").unwrap();
-        let thread = store
-            .create_thread(NewThread {
-                project_id: project.id.clone(),
-                title: "t".into(),
-                engine: "fake".into(),
-                model: None,
-                cwd: "/p".into(),
-                worktree: None,
-                skill_profile: None,
-                parent_thread_id: None,
-                relation: None,
-                scratch: false,
-            })
-            .unwrap();
-        let run = store
-            .admit_run(Admission {
-                thread_id: &thread.id,
-                prompt: "p",
-                actor: "t",
-            })
-            .unwrap();
-        store.mark_starting(&run.id).unwrap();
-        store.mark_running(&run.id).unwrap();
-        store
+        let base = safari_gateway("/p", "p", "t", 4100, "Docs");
+        base.parts
+            .store
             .add_rule(
                 &CreatePolicyRule {
                     effect: PolicyEffect::Allow,
@@ -73,7 +41,8 @@ impl GatewayHarness {
                 "t",
             )
             .unwrap();
-        store
+        base.parts
+            .store
             .save_computer_use_config(&ComputerUseConfig {
                 enabled: mode != ComputerMode::Off,
                 mode,
@@ -81,47 +50,12 @@ impl GatewayHarness {
                 double_esc_abort: true,
             })
             .unwrap();
-
-        let driver = Arc::new(FakeDesktopDriver::new());
-        driver.add_app(NativeApp {
-            id: "com.apple.Safari".into(),
-            name: "Safari".into(),
-            pid: 4100,
-            bundle_id: Some("com.apple.Safari".into()),
-            icon_png: None,
-            is_active: true,
-        });
-        driver.add_window(NativeWindow {
-            id: 42,
-            app_id: "com.apple.Safari".into(),
-            pid: 4100,
-            title: "Docs".into(),
-            bounds: Rect::new(0.0, 0.0, 1200.0, 800.0),
-            is_focused: true,
-            is_minimized: false,
-        });
-
-        let backend = Arc::new(LocalBackend::with_driver(
-            ComputerConfig::default(),
-            driver.clone(),
-        ));
-        let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(5)));
-        let gateway = ComputerGateway::new(store.clone(), gate, backend);
-        let scope = RunScope {
-            run_id: run.id,
-            thread_id: thread.id,
-            project_id: project.id,
-            engine: "fake".into(),
-            family: "fake".into(),
-            write_scope: None,
-            mode: PermissionMode::Supervised,
-        };
         Self {
-            _dir: dir,
-            store,
-            driver,
-            gateway,
-            scope,
+            _dir: base.parts._dir,
+            store: base.parts.store,
+            driver: base.driver,
+            gateway: base.gateway,
+            scope: base.parts.scope,
         }
     }
 

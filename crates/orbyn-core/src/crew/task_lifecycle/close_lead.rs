@@ -90,22 +90,16 @@ impl Core {
             .channels
             .active_bots(thread_id)
             .into_iter()
-            .filter(|bot| {
-                matches!(
-                    bot.state,
-                    BotSessionState::Queued | BotSessionState::Acquiring
-                )
-            })
             .filter_map(|bot| {
+                let state = match bot.state {
+                    BotSessionState::Queued => "queued",
+                    BotSessionState::Acquiring => "starting",
+                    _ => return None,
+                };
                 let task_id = bot.active_task_id?;
                 if exclude_task_ids.contains(&task_id) {
                     return None;
                 }
-                let state = match bot.state {
-                    BotSessionState::Queued => "queued",
-                    BotSessionState::Acquiring => "starting",
-                    _ => "running",
-                };
                 Some((
                     task_id,
                     bot.bot_id.clone(),

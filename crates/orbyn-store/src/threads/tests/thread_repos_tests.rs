@@ -1,34 +1,10 @@
 //! Migration 90: a repository's worktree records the branch it was cut from. A row written before the column keeps
 //! no base rather than a guessed one, and a write through the current store reads its base back.
 
-use rusqlite::Connection;
-
 use crate::migrations;
-use crate::testing::TempDir;
+use crate::tests::legacy_db_at;
 use crate::thread_repos::ThreadRepoRecord;
 use crate::*;
-
-/// A database exactly at `through`, created the way an older install left it.
-fn database(dir: &TempDir, through: i64) -> (std::path::PathBuf, Connection) {
-    let path = dir.path().join("old.db");
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    )
-    .unwrap();
-    for (version, sql) in migrations::MIGRATIONS
-        .iter()
-        .filter(|(version, _)| *version <= through)
-    {
-        conn.execute_batch(sql).unwrap();
-        conn.execute(
-            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 'fixture')",
-            [version],
-        )
-        .unwrap();
-    }
-    (path, conn)
-}
 
 fn record(thread_id: &str, repo_id: &str, position: u32, base: Option<&str>) -> ThreadRepoRecord {
     ThreadRepoRecord {
@@ -44,8 +20,7 @@ fn record(thread_id: &str, repo_id: &str, position: u32, base: Option<&str>) -> 
 
 #[test]
 fn a_row_stored_before_the_column_keeps_no_base_and_new_rows_read_theirs_back() {
-    let dir = TempDir::new();
-    let (path, conn) = database(&dir, 89);
+    let (_dir, path, conn) = legacy_db_at("old.db", 89, false);
     conn.execute_batch(
         "INSERT INTO projects (id, name, path, is_git, created_at) VALUES ('p1', 'p', '/repo', 1, 'first');
          INSERT INTO threads (id, project_id, title, engine, cwd, created_at, updated_at)

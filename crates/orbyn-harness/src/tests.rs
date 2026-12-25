@@ -9,7 +9,7 @@ use crate::{
     TurnLimits, TurnOutcome, run_turn,
 };
 
-fn turn_input(prompt: &str) -> TurnInput {
+pub(super) fn turn_input(prompt: &str) -> TurnInput {
     TurnInput {
         run_id: "run-1".into(),
         thread_id: "thread-1".into(),
@@ -21,7 +21,7 @@ fn turn_input(prompt: &str) -> TurnInput {
     }
 }
 
-async fn collect_all(mut rx: mpsc::Receiver<HarnessEvent>) -> Vec<HarnessEvent> {
+pub(super) async fn collect_all(mut rx: mpsc::Receiver<HarnessEvent>) -> Vec<HarnessEvent> {
     let mut events = Vec::new();
     while let Some(event) = rx.recv().await {
         events.push(event);

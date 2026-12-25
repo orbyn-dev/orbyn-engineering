@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 #[path = "vad_spectral.rs"]
 mod vad_spectral;
 
-use vad_spectral::SPEECH_SPECTRAL_FLATNESS_MAX;
 pub use vad_spectral::{
     AecMode, TURN_END_SILENCE_DEFAULT_MS, TURN_END_SILENCE_MAX_MS, TURN_END_SILENCE_MIN_MS,
     VadBackendKind, clamp_turn_end_silence_ms, compute_spectral_flatness, compute_speech_band_rms,
 };
+use vad_spectral::{SPEECH_SPECTRAL_FLATNESS_MAX, SpeechEnergyTracker};
 
 use crate::error::VoiceError;
 use crate::models::{ModelDirResolver, SILERO_VAD_PACK_ID, VoiceModelManifest};
@@ -41,6 +41,28 @@ pub struct VadDecision {
     pub energy_rms: f32,
     pub speech_started: bool,
     pub speech_ended: bool,
+    /// Continuous trailing silence duration in milliseconds (0 during active speech).
+    pub silence_ms: u64,
+    /// Normalized recent speech energy trend in `[-1.0, 1.0]` (`< 0` falling, `> 0` rising).
+    pub energy_slope: f32,
+}
+
+fn decision(
+    state: VadState,
+    energy_rms: f32,
+    speech_started: bool,
+    speech_ended: bool,
+    silence_ms: u64,
+    energy_slope: f32,
+) -> VadDecision {
+    VadDecision {
+        state,
+        energy_rms,
+        speech_started,
+        speech_ended,
+        silence_ms,
+        energy_slope,
+    }
 }
 
 /// Stateful voice activity detector operating on 16 kHz mono PCM frames.
@@ -86,6 +108,7 @@ pub struct EnergyVad {
     silence_hangover_ms: u32,
     in_speech: bool,
     silence_since_ms: Option<u64>,
+    energy_tracker: SpeechEnergyTracker,
 }
 
 impl EnergyVad {
@@ -96,6 +119,7 @@ impl EnergyVad {
             silence_hangover_ms,
             in_speech: false,
             silence_since_ms: None,
+            energy_tracker: SpeechEnergyTracker::default(),
         }
     }
 
@@ -109,51 +133,32 @@ impl VadDetector for EnergyVad {
     fn process_frame(&mut self, pcm_16k: &[f32], timestamp_ms: u64) -> VadDecision {
         let energy_rms = compute_rms(pcm_16k);
         let is_loud = energy_rms >= self.threshold;
+        if is_loud {
+            self.energy_tracker.push(energy_rms);
+        }
+        let slope = self.energy_tracker.slope();
 
         if !self.in_speech {
             if is_loud {
                 self.in_speech = true;
                 self.silence_since_ms = None;
-                VadDecision {
-                    state: VadState::Speech,
-                    energy_rms,
-                    speech_started: true,
-                    speech_ended: false,
-                }
+                decision(VadState::Speech, energy_rms, true, false, 0, slope)
             } else {
-                VadDecision {
-                    state: VadState::Silence,
-                    energy_rms,
-                    speech_started: false,
-                    speech_ended: false,
-                }
+                let since = *self.silence_since_ms.get_or_insert(timestamp_ms);
+                let sil = timestamp_ms.saturating_sub(since);
+                decision(VadState::Silence, energy_rms, false, false, sil, slope)
             }
         } else if is_loud {
             self.silence_since_ms = None;
-            VadDecision {
-                state: VadState::Speech,
-                energy_rms,
-                speech_started: false,
-                speech_ended: false,
-            }
+            decision(VadState::Speech, energy_rms, false, false, 0, slope)
         } else {
-            let silence_since = *self.silence_since_ms.get_or_insert(timestamp_ms);
-            if timestamp_ms.saturating_sub(silence_since) >= self.silence_hangover_ms as u64 {
+            let since = *self.silence_since_ms.get_or_insert(timestamp_ms);
+            let sil = timestamp_ms.saturating_sub(since);
+            if sil >= self.silence_hangover_ms as u64 {
                 self.in_speech = false;
-                self.silence_since_ms = None;
-                VadDecision {
-                    state: VadState::Silence,
-                    energy_rms,
-                    speech_started: false,
-                    speech_ended: true,
-                }
+                decision(VadState::Silence, energy_rms, false, true, sil, slope)
             } else {
-                VadDecision {
-                    state: VadState::Speech,
-                    energy_rms,
-                    speech_started: false,
-                    speech_ended: false,
-                }
+                decision(VadState::Speech, energy_rms, false, false, sil, slope)
             }
         }
     }
@@ -161,6 +166,7 @@ impl VadDetector for EnergyVad {
     fn reset(&mut self) {
         self.in_speech = false;
         self.silence_since_ms = None;
+        self.energy_tracker.reset();
     }
 }
 
@@ -174,6 +180,7 @@ pub struct AdaptiveSpeechVad {
     noise_floor_rms: f32,
     in_speech: bool,
     silence_since_ms: Option<u64>,
+    energy_tracker: SpeechEnergyTracker,
 }
 
 impl AdaptiveSpeechVad {
@@ -186,10 +193,11 @@ impl AdaptiveSpeechVad {
             noise_floor_rms: (base_threshold * 0.25).min(NOISE_FLOOR_MAX),
             in_speech: false,
             silence_since_ms: None,
+            energy_tracker: SpeechEnergyTracker::default(),
         }
     }
 
-    /// Creates an adaptive speech detector with turn-end silence clamped to `[400, 900]` ms.
+    /// Creates an adaptive speech detector with turn-end silence clamped to `[400, 2500]` ms.
     pub fn with_turn_end_silence(threshold: f32, turn_end_silence_ms: u32) -> Self {
         Self::new(threshold, clamp_turn_end_silence_ms(turn_end_silence_ms))
     }
@@ -202,6 +210,17 @@ impl AdaptiveSpeechVad {
     /// Returns the current tracked background noise floor RMS.
     pub fn noise_floor_rms(&self) -> f32 {
         self.noise_floor_rms
+    }
+
+    /// Returns the current normalized speech energy trend in `[-1.0, 1.0]`.
+    pub fn energy_slope(&self) -> f32 {
+        self.energy_tracker.slope()
+    }
+
+    /// Returns continuous trailing silence duration at `timestamp_ms` (0 during active speech).
+    pub fn trailing_silence_ms(&self, timestamp_ms: u64) -> u64 {
+        self.silence_since_ms
+            .map_or(0, |since| timestamp_ms.saturating_sub(since))
     }
 
     /// Returns the effective speech-band RMS threshold for `aec_mode`.
@@ -278,54 +297,34 @@ impl AdaptiveSpeechVad {
 impl VadDetector for AdaptiveSpeechVad {
     fn process_frame(&mut self, pcm_16k: &[f32], timestamp_ms: u64) -> VadDecision {
         let (is_speech, energy_rms, band_rms) = self.classify_speech(pcm_16k, false);
-        if !is_speech {
+        if is_speech {
+            self.energy_tracker.push(band_rms);
+        } else {
             self.update_noise_floor(band_rms);
         }
+        let slope = self.energy_tracker.slope();
 
         if !self.in_speech {
             if is_speech {
                 self.in_speech = true;
                 self.silence_since_ms = None;
-                VadDecision {
-                    state: VadState::Speech,
-                    energy_rms,
-                    speech_started: true,
-                    speech_ended: false,
-                }
+                decision(VadState::Speech, energy_rms, true, false, 0, slope)
             } else {
-                VadDecision {
-                    state: VadState::Silence,
-                    energy_rms,
-                    speech_started: false,
-                    speech_ended: false,
-                }
+                let since = *self.silence_since_ms.get_or_insert(timestamp_ms);
+                let sil = timestamp_ms.saturating_sub(since);
+                decision(VadState::Silence, energy_rms, false, false, sil, slope)
             }
         } else if is_speech {
             self.silence_since_ms = None;
-            VadDecision {
-                state: VadState::Speech,
-                energy_rms,
-                speech_started: false,
-                speech_ended: false,
-            }
+            decision(VadState::Speech, energy_rms, false, false, 0, slope)
         } else {
-            let silence_since = *self.silence_since_ms.get_or_insert(timestamp_ms);
-            if timestamp_ms.saturating_sub(silence_since) >= self.silence_hangover_ms as u64 {
+            let since = *self.silence_since_ms.get_or_insert(timestamp_ms);
+            let sil = timestamp_ms.saturating_sub(since);
+            if sil >= self.silence_hangover_ms as u64 {
                 self.in_speech = false;
-                self.silence_since_ms = None;
-                VadDecision {
-                    state: VadState::Silence,
-                    energy_rms,
-                    speech_started: false,
-                    speech_ended: true,
-                }
+                decision(VadState::Silence, energy_rms, false, true, sil, slope)
             } else {
-                VadDecision {
-                    state: VadState::Speech,
-                    energy_rms,
-                    speech_started: false,
-                    speech_ended: false,
-                }
+                decision(VadState::Speech, energy_rms, false, false, sil, slope)
             }
         }
     }
@@ -333,6 +332,7 @@ impl VadDetector for AdaptiveSpeechVad {
     fn reset(&mut self) {
         self.in_speech = false;
         self.silence_since_ms = None;
+        self.energy_tracker.reset();
     }
 }
 
@@ -383,6 +383,12 @@ impl SileroVad {
     }
     pub fn noise_floor_rms(&self) -> f32 {
         self.adaptive.noise_floor_rms()
+    }
+    pub fn energy_slope(&self) -> f32 {
+        self.adaptive.energy_slope()
+    }
+    pub fn trailing_silence_ms(&self, timestamp_ms: u64) -> u64 {
+        self.adaptive.trailing_silence_ms(timestamp_ms)
     }
     pub fn effective_threshold_with_aec(&self, assistant_speaking: bool, aec_mode: AecMode) -> f32 {
         self.adaptive

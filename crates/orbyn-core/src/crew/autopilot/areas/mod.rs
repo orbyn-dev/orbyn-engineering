@@ -13,3 +13,4 @@ pub use orbyn_crew::autopilot::areas_decide::{
     WINDOW_DAYS,
 };
 pub(crate) use view::event_record;
+pub(in crate::crew) use view::valid_area;

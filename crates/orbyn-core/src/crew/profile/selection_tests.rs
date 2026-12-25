@@ -1,7 +1,11 @@
 use super::*;
 use serde_json::json;
 
-fn catalog(engine: &str, model: &str, values: &[(&str, &str)]) -> EngineModels {
+pub(in crate::crew::profile) fn catalog(
+    engine: &str,
+    model: &str,
+    values: &[(&str, &str)],
+) -> EngineModels {
     serde_json::from_value(json!({
             "engine": engine,
             "source": "engine",
@@ -90,7 +94,7 @@ fn an_unmatched_label_is_retained_and_never_remapped() {
     assert_eq!(other_provider.effort, None);
     assert_eq!(other_provider.legacy_original.as_deref(), Some("Low"));
 
-    // Default model sentinel is not an exact model match.
+    // Provider mismatch with default sentinel is not matched either.
     let default_model = migrate_legacy_selection("Codex", "default", BotEffort::High, &deepseek);
     assert_eq!(default_model.effort, None);
     assert_eq!(default_model.legacy_original.as_deref(), Some("High"));
@@ -158,7 +162,12 @@ fn off_and_minimal_are_never_invented_from_a_legacy_label() {
     assert_eq!(medium.legacy_original.as_deref(), Some("Medium"));
 }
 
-fn bot(id: &str, provider: &str, model: &str, effort: BotEffort) -> CrewBotConfig {
+pub(in crate::crew::profile) fn bot(
+    id: &str,
+    provider: &str,
+    model: &str,
+    effort: BotEffort,
+) -> CrewBotConfig {
     CrewBotConfig {
         skill_profile: None,
         face_style: Default::default(),
@@ -175,7 +184,7 @@ fn bot(id: &str, provider: &str, model: &str, effort: BotEffort) -> CrewBotConfi
     }
 }
 
-fn stored_record(
+pub(in crate::crew::profile) fn stored_record(
     provider: &str,
     model: &str,
     effort: (&str, &str),

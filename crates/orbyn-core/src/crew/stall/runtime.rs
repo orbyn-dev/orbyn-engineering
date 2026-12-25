@@ -65,13 +65,9 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
         origin_human,
     } = target;
     let goal_now = core.store.crew_goal(&parent).ok().flatten();
-    let goal_task = goal_now
-        .as_ref()
-        .is_some_and(|goal| goal.attempts.iter().any(|attempt| attempt.task_id == task));
-    let (goal, attempt): (Option<CrewGoal>, Option<CrewGoalAttempt>) = if goal_task {
-        let Some(goal) = goal_now else {
-            return false;
-        };
+    let (goal, attempt): (Option<CrewGoal>, Option<CrewGoalAttempt>) = if let Some(goal) =
+        goal_now.filter(|goal| goal.attempts.iter().any(|attempt| attempt.task_id == task))
+    {
         if goal.state != "active" {
             return false;
         }
@@ -193,13 +189,13 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
     let earliest_event = events.iter().find_map(|row| parse_time(&row.ts));
     let attempt_started = started_hint.or(earliest_event);
     let last_progress = scan.last_progress.into_iter().chain(attempt_started).max();
-    let failure = scan.last_tool_outcome == ToolOutcomeClass::Failed
+    let (failure, latest_key) = if scan.last_tool_outcome == ToolOutcomeClass::Failed
         && scan.failure_streak >= super::FAILURE_CHECKPOINT_STREAK
-        && scan.failure_episode_key.is_some();
-    let latest_key = if failure {
-        scan.failure_episode_key.clone().unwrap_or_default()
+        && let Some(key) = scan.failure_episode_key.as_ref()
+    {
+        (true, key.clone())
     } else {
-        quiet_episode_key(&task, scan.progress_generation)
+        (false, quiet_episode_key(&task, scan.progress_generation))
     };
     let idle = last_progress.map(|at| now.saturating_sub(at).max(0));
     let latest_kind = if failure {
@@ -296,7 +292,7 @@ pub(crate) async fn evaluate(core: &Arc<Core>, worker: &str, now: i64) -> bool {
         quiet_secs,
         stall_secs,
         running_jobs: scan.running_jobs,
-        open_tool_calls: usize::from(has_open_tool_call(core, worker)),
+        open_tool_calls: 0,
         polling_wait: scan.polling_wait_active,
         has_approval_or_wait,
         ci_delivery,

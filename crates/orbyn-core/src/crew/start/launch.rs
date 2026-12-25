@@ -179,7 +179,7 @@ impl Core {
         // Before anything is stored, routed or started: a crew that spent its turn budget starts
         // no new task, and one whose budget or spend cannot be read starts none either. It never
         // stops a task already running.
-        self.refuse_spent_crew_budget(&brief)?;
+        self.refuse_spent_turn_budget(brief.crew_id.as_str())?;
         // Before anything is stored, routed or started: a lead whose volume is low on disk starts no worker.
         self.refuse_low_disk(thread).await?;
         self.crew_start_bus_limits(&bus_lead).await?;

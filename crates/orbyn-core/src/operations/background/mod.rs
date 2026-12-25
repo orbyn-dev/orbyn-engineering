@@ -112,11 +112,6 @@ enum Wait {
     Due,
 }
 
-/// Only a due pass runs work; an off period skips it and a stop ends the loop.
-fn should_run(wait: Wait) -> bool {
-    wait == Wait::Due
-}
-
 /// What one project's fetch did. It carries no output, so a remote URL or any
 /// stderr text can never reach a log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,12 +202,10 @@ impl Core {
 
     async fn provider_health_loop(&self, stop: CancellationToken) {
         loop {
-            let wait = self.sleep_until_next(PROVIDER_HEALTH_SETTING, &stop).await;
-            if wait == Wait::Stop {
-                return;
-            }
-            if !should_run(wait) {
-                continue;
+            match self.sleep_until_next(PROVIDER_HEALTH_SETTING, &stop).await {
+                Wait::Stop => return,
+                Wait::Off => continue,
+                Wait::Due => {}
             }
             if self.background_paused() {
                 continue;
@@ -232,12 +225,10 @@ impl Core {
     /// target starts.
     async fn git_fetch_loop(&self, stop: CancellationToken) {
         loop {
-            let wait = self.sleep_until_next(GIT_FETCH_SETTING, &stop).await;
-            if wait == Wait::Stop {
-                return;
-            }
-            if !should_run(wait) {
-                continue;
+            match self.sleep_until_next(GIT_FETCH_SETTING, &stop).await {
+                Wait::Stop => return,
+                Wait::Off => continue,
+                Wait::Due => {}
             }
             if self.background_paused() {
                 continue;

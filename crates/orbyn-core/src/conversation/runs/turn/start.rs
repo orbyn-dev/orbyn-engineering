@@ -494,14 +494,11 @@ impl RunManager {
             .and_then(serde_json::Value::as_bool)
             == Some(true)
         {
-            let route = match self.engines.driver(&thread.engine) {
-                Ok(driver) => crate::agents::context_recovery::route_for(
-                    &self.store,
-                    &thread.engine,
-                    driver.as_ref(),
-                ),
-                Err(_) => crate::agents::context_recovery::CompactionRoute::unsupported(),
-            };
+            let route = crate::agents::context_recovery::route_for(
+                &self.store,
+                &thread.engine,
+                driver.as_ref(),
+            );
             if let Err(error) = crate::agents::context_recovery::record_native_reconciliation(
                 &self.store,
                 thread,

@@ -306,13 +306,20 @@ impl Core {
         for target in &route.targets {
             if inline.as_deref() == Some(target.recipient.as_str()) {
                 let thread = target.thread.clone().unwrap_or_default();
-                let _ = self.store.record_crew_delivery(
+                if let Err(error) = self.store.record_crew_delivery(
                     message.id.as_str(),
                     &target.recipient,
                     &thread,
                     "live",
                     Some("returned to the crew_ask that is waiting for it"),
-                );
+                ) {
+                    tracing::warn!(
+                        %error,
+                        message = %message.id.as_str(),
+                        recipient = %target.recipient,
+                        "could not record live crew message delivery"
+                    );
+                }
                 delivered.push((target.recipient.clone(), "live".to_owned()));
                 continue;
             }
@@ -467,13 +474,20 @@ impl Core {
 
         let delivery = if waiting {
             let thread = record.worker_thread_id.clone().unwrap_or_default();
-            let _ = self.store.record_crew_delivery(
+            if let Err(error) = self.store.record_crew_delivery(
                 answer_msg.id.as_str(),
                 &asker_member,
                 &thread,
                 "live",
                 Some("returned to the crew_ask that is waiting for it"),
-            );
+            ) {
+                tracing::warn!(
+                    %error,
+                    message = %answer_msg.id.as_str(),
+                    recipient = %asker_member,
+                    "could not record live crew question answer delivery"
+                );
+            }
             "live".to_owned()
         } else {
             let target = Target {

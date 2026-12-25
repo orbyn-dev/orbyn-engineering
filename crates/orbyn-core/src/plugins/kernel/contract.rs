@@ -26,7 +26,6 @@ pub(crate) const HOST_API: u32 = 1;
 pub(crate) enum ScopeKind {
     Project,
     Thread,
-    Device,
 }
 
 impl ScopeKind {
@@ -34,7 +33,6 @@ impl ScopeKind {
         match self {
             Self::Project => "project",
             Self::Thread => "thread",
-            Self::Device => "device",
         }
     }
 }
@@ -81,15 +79,6 @@ impl<'a> RequestScope<'a> {
             kind: ScopeKind::Thread,
             id,
         })
-    }
-
-    /// A device-wide read scope issued after the route's own authority checks.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) const fn device() -> Self {
-        Self {
-            kind: ScopeKind::Device,
-            id: "device",
-        }
     }
 
     pub(crate) fn kind(&self) -> ScopeKind {

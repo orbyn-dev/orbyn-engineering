@@ -101,8 +101,7 @@ impl CodexDriver {
     ) -> Result<Option<String>> {
         let short = self.short_session_with(cwd, true).await?;
         let mut used_fallback = false;
-        let reply = match call_fork(&short.rpc, cwd, session, at_turn).await {
-            Ok(v) => v,
+        let first = match call_fork(&short.rpc, cwd, session, at_turn).await {
             Err((_code, msg)) if is_archived_error(&msg) => {
                 short
                     .rpc
@@ -112,19 +111,12 @@ impl CodexDriver {
                         CALL_TIMEOUT,
                     )
                     .await?;
-                match call_fork(&short.rpc, cwd, session, at_turn).await {
-                    Ok(v) => v,
-                    Err((code, msg))
-                        if at_turn.is_some() && is_last_turn_unsupported(code, &msg) =>
-                    {
-                        used_fallback = true;
-                        call_fork(&short.rpc, cwd, session, None)
-                            .await
-                            .map_err(|(_, e)| map_fork_error(&e))?
-                    }
-                    Err((_, e)) => return Err(map_fork_error(&e)),
-                }
+                call_fork(&short.rpc, cwd, session, at_turn).await
             }
+            other => other,
+        };
+        let reply = match first {
+            Ok(v) => v,
             Err((code, msg)) if at_turn.is_some() && is_last_turn_unsupported(code, &msg) => {
                 used_fallback = true;
                 call_fork(&short.rpc, cwd, session, None)

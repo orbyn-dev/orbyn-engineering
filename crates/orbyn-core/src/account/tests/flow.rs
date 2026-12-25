@@ -9,15 +9,15 @@ use crate::account::dev::{EMAIL_CODE, INVITE, PASSWORD};
 use crate::account::{AccountGate, ConfirmFor, Password};
 use crate::testing::TempDir;
 
-fn pw(text: &str) -> Password {
+pub(super) fn pw(text: &str) -> Password {
     Password::new(text.to_owned())
 }
 
-fn code(error: CoreError) -> &'static str {
+pub(super) fn code(error: CoreError) -> &'static str {
     error.code()
 }
 
-async fn signed_in(core: &crate::Core, email: &str) {
+pub(super) async fn signed_in(core: &crate::Core, email: &str) {
     core.account.sign_in(email, pw(PASSWORD)).await.unwrap();
 }
 
@@ -205,7 +205,7 @@ async fn five_wrong_emailed_codes_refuse_every_code_until_a_new_one_is_sent() {
 }
 
 #[tokio::test]
-async fn an_unreachable_service_does_not_count_as_a_wrong_code() {
+async fn a_malformed_code_does_not_count_as_a_wrong_code() {
     let dir = TempDir::new();
     let core = dev(&dir, "no-count");
     let a = &core.account;
@@ -481,7 +481,7 @@ async fn a_confirmation_is_for_one_action_and_one_device_and_is_used_up() {
 }
 
 #[tokio::test]
-async fn a_confirmation_ends_after_ten_minutes_and_is_peeked_without_being_used() {
+async fn a_confirmation_is_peeked_without_being_used_and_cleared_by_forget() {
     let dir = TempDir::new();
     let core = dev(&dir, "peek");
     let a = &core.account;

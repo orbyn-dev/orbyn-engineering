@@ -199,12 +199,6 @@ impl Confinement {
     /// less than was asked would leave a file open.
     pub fn with_read_only(mut self, checkout: &Path, relative: &[String]) -> Result<Self> {
         let refuse = read_only_refusal;
-        if relative.len() > read_only::MAX_PATHS {
-            return Err(refuse(format!(
-                "its brief leaves {} paths of the checkout outside its files, more than a profile can name",
-                relative.len()
-            )));
-        }
         let checkout = canonical(checkout)?;
         for path in relative {
             let escapes = Path::new(path)
@@ -218,6 +212,12 @@ impl Confinement {
             if !self.read_only.contains(&full) {
                 self.read_only.push(full);
             }
+        }
+        if self.read_only.len() > read_only::MAX_PATHS {
+            return Err(refuse(format!(
+                "its brief leaves {} paths of the checkout outside its files, more than a profile can name",
+                self.read_only.len()
+            )));
         }
         Ok(self)
     }

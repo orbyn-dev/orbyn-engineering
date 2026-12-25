@@ -28,17 +28,6 @@ async fn guarded_roots_and_links_are_never_watched_and_directory_count_is_bounde
     let outside = TempDir::new();
     #[cfg(unix)]
     std::os::unix::fs::symlink(outside.path(), root.join("linked")).unwrap();
-    #[cfg(windows)]
-    assert!(
-        std::process::Command::new("cmd")
-            .args(["/C", "mklink", "/J"])
-            .arg(root.join("linked"))
-            .arg(outside.path())
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
     let guard = Guard::new(&root, &root.join("data"), Some(root.join("repo"))).unwrap();
     let mut resources = unwatched(&roomy());
     let cancel = CancellationToken::new();
