@@ -9,8 +9,8 @@ use base64::engine::general_purpose::STANDARD as B64;
 use orbyn_contracts::LiveTalkerProvider;
 use orbyn_voice::asr::{AsrStream, FakeAsrBackend, VoiceEngine};
 use orbyn_voice::{
-    AsrCapabilities, AudioFrame, AudioSource, FakeAudioSource, TARGET_SAMPLE_RATE_HZ,
-    VoiceEngineKind, VoiceError, VoiceResult,
+    AsrCapabilities, AudioFrame, AudioSource, FakeAudioSource, LiveTurnEagerness,
+    TARGET_SAMPLE_RATE_HZ, VoiceEngineKind, VoiceError, VoiceResult,
 };
 use serde_json::Value;
 
@@ -141,6 +141,7 @@ fn run_test_with_grace(
         provider,
         locale: "en-US".into(),
         turn_end_silence_ms: 450,
+        turn_eagerness: LiveTurnEagerness::Auto,
         grace_ms,
         source,
         asr,

@@ -35,8 +35,8 @@ pub use types::{
     LiveAnnouncement, LiveTalkerAudioRequest, LiveTalkerIngestResponse,
     LiveTalkerInterruptResponse, LiveTalkerMuteRequest, LiveTalkerMuteResponse,
     LiveTalkerStartRequest, LiveTalkerStatus, LiveTalkerStopResponse, LiveTalkerTranscriptRequest,
-    TranscriptRouteFn, VoiceStartRequest, VoiceStartResponse, VoiceStopRequest, VoiceStopResponse,
-    VoiceStreamEvent,
+    LiveTalkerTtsPauseResponse, LiveTalkerTtsResumeResponse, TranscriptRouteFn, VoiceStartRequest,
+    VoiceStartResponse, VoiceStopRequest, VoiceStopResponse, VoiceStreamEvent,
 };
 
 use std::path::{Path, PathBuf};

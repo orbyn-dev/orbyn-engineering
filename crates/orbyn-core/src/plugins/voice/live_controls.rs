@@ -7,6 +7,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use orbyn_voice::live::{LiveTalkerEvent, is_stop_phrase};
 use orbyn_voice::tts::TtsEngine;
+use orbyn_voice::turn_detector::should_interrupt_on_partial;
 use tokio::sync::broadcast;
 
 use crate::app::Core;
@@ -16,7 +17,8 @@ use super::live::LiveTalkerController;
 use super::live_tools::cancel_active_runs;
 use super::types::{
     LiveTalkerAudioRequest, LiveTalkerIngestResponse, LiveTalkerInterruptResponse,
-    LiveTalkerMuteResponse, LiveTalkerTranscriptRequest, VoiceStreamEvent,
+    LiveTalkerMuteResponse, LiveTalkerTranscriptRequest, LiveTalkerTtsPauseResponse,
+    LiveTalkerTtsResumeResponse, VoiceStreamEvent,
 };
 
 const MAX_LIVE_TRANSCRIPT_BYTES: usize = 16 * 1024;
@@ -65,10 +67,33 @@ impl LiveTalkerController {
         Ok(LiveTalkerInterruptResponse { ok: true })
     }
 
+    /// Tentatively pauses active TTS playback without cancelling the active turn.
+    ///
+    /// Non-fatal when the underlying TTS engine does not support pause or is not speaking.
+    pub fn pause_tts(&self, tts: &Arc<dyn TtsEngine>) -> Result<LiveTalkerTtsPauseResponse> {
+        if !self.is_active() {
+            return Err(CoreError::Invalid("No active Live Talker session.".into()));
+        }
+        let paused = tts.pause().unwrap_or(false);
+        Ok(LiveTalkerTtsPauseResponse { ok: true, paused })
+    }
+
+    /// Resumes TTS playback previously paused during a false interruption.
+    ///
+    /// Non-fatal when the underlying TTS engine does not support resume or is not paused.
+    pub fn resume_tts(&self, tts: &Arc<dyn TtsEngine>) -> Result<LiveTalkerTtsResumeResponse> {
+        if !self.is_active() {
+            return Err(CoreError::Invalid("No active Live Talker session.".into()));
+        }
+        let resumed = tts.resume().unwrap_or(false);
+        Ok(LiveTalkerTtsResumeResponse { ok: true, resumed })
+    }
+
     /// Ingests an externally captured user transcript into the active Live Talker session.
     ///
-    /// Suppressed cleanly when muted. Stop phrases trigger immediate barge-in and bound-thread run
-    /// cancellation.
+    /// Suppressed cleanly when muted. Interim partials do not cancel active TTS playback on
+    /// passive backchannels (`"uh"`, `"yeah"`, `"got it"`) or single non-stop words; explicit stop
+    /// phrases, `>= 2` non-backchannel words, and final transcripts interrupt immediately.
     pub async fn ingest_transcript(
         &self,
         req: LiveTalkerTranscriptRequest,
@@ -92,6 +117,9 @@ impl LiveTalkerController {
             return Ok(ingest_resp(false, false));
         }
 
+        let was_tts_speaking = tts.is_speaking();
+        let should_interrupt = req.is_final || should_interrupt_on_partial(trimmed, 2);
+
         let handled_by_backend = if let Some(ref backend) = snapshot.backend {
             let locked = backend.lock().await;
             locked
@@ -103,15 +131,19 @@ impl LiveTalkerController {
         };
 
         if handled_by_backend {
-            if let Some(ref sink) = snapshot.output_sink
-                && sink.is_playing()
-            {
-                sink.clear();
-            }
-            if tts.is_speaking() {
-                self.hybrid_cancel.cancel_active_turn();
-                let _ = tts.stop();
-                let _ = self.events_tx.send(LiveTalkerEvent::BargedIn);
+            if should_interrupt {
+                if let Some(ref sink) = snapshot.output_sink
+                    && sink.is_playing()
+                {
+                    sink.clear();
+                }
+                if was_tts_speaking || tts.is_speaking() {
+                    self.hybrid_cancel.cancel_active_turn();
+                    if tts.is_speaking() {
+                        let _ = tts.stop();
+                        let _ = self.events_tx.send(LiveTalkerEvent::BargedIn);
+                    }
+                }
             }
             return Ok(ingest_resp(true, false));
         }
@@ -140,7 +172,8 @@ impl LiveTalkerController {
             .is_some_and(|sink| sink.is_playing())
             || tts.is_speaking();
         let stop_hit = req.is_final && is_stop_phrase(trimmed);
-        if playback_active || stop_hit {
+        let partial_stop_hit = !req.is_final && is_stop_phrase(trimmed);
+        if (playback_active && should_interrupt) || stop_hit || partial_stop_hit {
             if let Some(ref sink) = snapshot.output_sink {
                 sink.clear();
             }
@@ -228,6 +261,16 @@ impl Core {
         self.voice.inner.live.interrupt(&self.voice.inner.tts).await
     }
 
+    /// Tentatively pauses active Live Talker TTS playback without cancelling the active turn.
+    pub fn pause_live_talker_tts(&self) -> Result<LiveTalkerTtsPauseResponse> {
+        self.voice.inner.live.pause_tts(&self.voice.inner.tts)
+    }
+
+    /// Resumes Live Talker TTS playback previously paused during a false interruption.
+    pub fn resume_live_talker_tts(&self) -> Result<LiveTalkerTtsResumeResponse> {
+        self.voice.inner.live.resume_tts(&self.voice.inner.tts)
+    }
+
     /// Feeds an externally captured user transcript into the active Live Talker session.
     pub async fn ingest_live_transcript(
         &self,
@@ -251,5 +294,85 @@ impl Core {
         req: LiveTalkerAudioRequest,
     ) -> Result<LiveTalkerIngestResponse> {
         self.voice.inner.live.ingest_audio(req).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use orbyn_contracts::VoiceConfig;
+    use orbyn_voice::live::{LiveTalkerEvent, LocalHybridBackend};
+    use orbyn_voice::tts::{FakeTtsEngine, TtsEngine};
+
+    use super::*;
+    use crate::app::{Core, CoreConfig};
+    use crate::plugins::voice::{LiveTalkerStartRequest, VoiceService};
+    use crate::testing::TempDir;
+
+    fn test_core() -> (TempDir, Arc<Core>, Arc<FakeTtsEngine>) {
+        let dir = TempDir::new();
+        let mut cfg = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        cfg.engines.lookup_latest = false;
+        let mut core = Core::open(cfg).unwrap();
+        let tts = Arc::new(FakeTtsEngine::new());
+        core.voice = Arc::new(VoiceService::new_with_tts(
+            &dir.path().join("data"),
+            tts.clone(),
+        ));
+        core.set_voice_config(VoiceConfig {
+            enabled: true,
+            tts_replies: true,
+            ..VoiceConfig::default()
+        })
+        .unwrap();
+        (dir, Arc::new(core), tts)
+    }
+
+    fn tr_req(text: &str, is_final: bool) -> LiveTalkerTranscriptRequest {
+        LiveTalkerTranscriptRequest {
+            text: text.into(),
+            is_final,
+        }
+    }
+
+    #[tokio::test]
+    async fn live_tts_pause_resume_and_backchannel_safe_partial_guard() {
+        let (_dir, core, tts) = test_core();
+        assert!(core.pause_live_talker_tts().is_err() && core.resume_live_talker_tts().is_err());
+
+        let backend = LocalHybridBackend::new(tts.clone());
+        core.start_live_talker_with_backend(LiveTalkerStartRequest::default(), Box::new(backend))
+            .await
+            .unwrap();
+        let mut rx = core.subscribe_live_talker();
+
+        assert!(!core.pause_live_talker_tts().unwrap().paused);
+        assert!(!core.resume_live_talker_tts().unwrap().resumed);
+        tts.speak("Running checks now.", Some("en-US")).unwrap();
+        assert!(core.pause_live_talker_tts().unwrap().paused && tts.is_paused());
+        assert!(core.resume_live_talker_tts().unwrap().resumed && !tts.is_paused());
+
+        let stops_before = tts.stop_count();
+        for benign in ["uh", "yeah", "uh-huh", "got it", "hello"] {
+            let res = core
+                .ingest_live_transcript(tr_req(benign, false))
+                .await
+                .unwrap();
+            assert!(res.accepted && tts.is_speaking() && tts.stop_count() == stops_before);
+        }
+        core.ingest_live_transcript(tr_req("Wait!", false))
+            .await
+            .unwrap();
+        assert!(!tts.is_speaking() && tts.stop_count() > stops_before);
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|e| e == LiveTalkerEvent::BargedIn));
+        for (text, is_final) in [("actually check", false), ("hello", true)] {
+            tts.speak("Assistant response.", Some("en-US")).unwrap();
+            core.ingest_live_transcript(tr_req(text, is_final))
+                .await
+                .unwrap();
+            assert!(!tts.is_speaking());
+        }
+        let _ = core.stop_live_talker().await;
     }
 }

@@ -47,8 +47,16 @@ pub trait TtsEngine: Send + Sync {
         self.speak(text, locale)
     }
 
-    /// Returns `true` while an utterance is actively playing.
     fn is_speaking(&self) -> bool {
+        false
+    }
+    fn pause(&self) -> VoiceResult<bool> {
+        Ok(false)
+    }
+    fn resume(&self) -> VoiceResult<bool> {
+        Ok(false)
+    }
+    fn is_paused(&self) -> bool {
         false
     }
 
@@ -92,12 +100,16 @@ mod macos_ffi {
             rate_multiplier: f32,
         ) -> bool;
         fn orbyn_macos_tts_stop(handle: *mut c_void) -> bool;
+        fn orbyn_macos_tts_pause(handle: *mut c_void) -> bool;
+        fn orbyn_macos_tts_resume(handle: *mut c_void) -> bool;
+        fn orbyn_macos_tts_is_paused(handle: *mut c_void) -> bool;
         fn orbyn_macos_tts_is_speaking(handle: *mut c_void) -> bool;
         fn orbyn_macos_tts_destroy(handle: *mut c_void);
     }
 
     struct CompletionBridgeCtx {
         speaking: Arc<AtomicBool>,
+        paused: Arc<AtomicBool>,
         completion_tx: watch::Sender<u64>,
     }
 
@@ -108,6 +120,7 @@ mod macos_ffi {
         // SAFETY: `orbyn_macos_tts_destroy` waits on `NSCondition` until all in-flight callbacks
         // exit before returning to Rust, so `ctx` stays valid for the full callback duration.
         let bridge = unsafe { &*(ctx as *const CompletionBridgeCtx) };
+        bridge.paused.store(false, Ordering::Release);
         bridge.speaking.store(false, Ordering::Release);
         bridge.completion_tx.send_modify(|n| *n = n.wrapping_add(1));
     }
@@ -124,6 +137,7 @@ mod macos_ffi {
     impl MacosTtsHandle {
         pub(super) fn create(
             speaking: Arc<AtomicBool>,
+            paused: Arc<AtomicBool>,
             completion_tx: watch::Sender<u64>,
         ) -> Option<Self> {
             let ptr = unsafe { orbyn_macos_tts_create() };
@@ -132,6 +146,7 @@ mod macos_ffi {
             }
             let ctx = Box::into_raw(Box::new(CompletionBridgeCtx {
                 speaking,
+                paused,
                 completion_tx,
             }));
             unsafe {
@@ -170,7 +185,15 @@ mod macos_ffi {
         pub(super) fn stop(&self) -> bool {
             unsafe { orbyn_macos_tts_stop(self.ptr) }
         }
-
+        pub(super) fn pause(&self) -> bool {
+            unsafe { orbyn_macos_tts_pause(self.ptr) }
+        }
+        pub(super) fn resume(&self) -> bool {
+            unsafe { orbyn_macos_tts_resume(self.ptr) }
+        }
+        pub(super) fn is_paused(&self) -> bool {
+            unsafe { orbyn_macos_tts_is_paused(self.ptr) }
+        }
         pub(super) fn is_speaking(&self) -> bool {
             unsafe { orbyn_macos_tts_is_speaking(self.ptr) }
         }
@@ -204,6 +227,8 @@ pub struct OsNativeTts {
     #[cfg(target_os = "macos")]
     speaking: std::sync::Arc<AtomicBool>,
     #[cfg(target_os = "macos")]
+    paused: std::sync::Arc<AtomicBool>,
+    #[cfg(target_os = "macos")]
     completion_tx: watch::Sender<u64>,
     #[cfg(target_os = "macos")]
     handle: Mutex<Option<macos_ffi::MacosTtsHandle>>,
@@ -224,6 +249,8 @@ impl OsNativeTts {
             enabled,
             #[cfg(target_os = "macos")]
             speaking: std::sync::Arc::new(AtomicBool::new(false)),
+            #[cfg(target_os = "macos")]
+            paused: std::sync::Arc::new(AtomicBool::new(false)),
             #[cfg(target_os = "macos")]
             completion_tx,
             #[cfg(target_os = "macos")]
@@ -285,6 +312,7 @@ impl TtsEngine for OsNativeTts {
             if guard.is_none() {
                 let created = macos_ffi::MacosTtsHandle::create(
                     std::sync::Arc::clone(&self.speaking),
+                    std::sync::Arc::clone(&self.paused),
                     self.completion_tx.clone(),
                 )
                 .ok_or_else(|| VoiceError::RuntimeUnavailable {
@@ -296,6 +324,7 @@ impl TtsEngine for OsNativeTts {
             let handle = guard
                 .as_ref()
                 .ok_or_else(|| VoiceError::Tts("TTS synthesizer unavailable".to_string()))?;
+            self.paused.store(false, Ordering::Release);
             self.speaking.store(true, Ordering::Release);
             if !handle.speak(trimmed, locale, voice_name, rate) {
                 self.speaking.store(false, Ordering::Release);
@@ -326,50 +355,79 @@ impl TtsEngine for OsNativeTts {
 
     fn is_speaking(&self) -> bool {
         #[cfg(target_os = "macos")]
+        if self.speaking.load(Ordering::Acquire)
+            && let Ok(guard) = self.handle.lock()
+            && let Some(handle) = guard.as_ref()
         {
-            if !self.speaking.load(Ordering::Acquire) {
-                return false;
+            let active = handle.is_speaking();
+            if !active {
+                self.paused.store(false, Ordering::Release);
+                self.speaking.store(false, Ordering::Release);
             }
-            if let Ok(guard) = self.handle.lock()
-                && let Some(handle) = guard.as_ref()
-            {
-                let active = handle.is_speaking();
-                if !active {
-                    self.speaking.store(false, Ordering::Release);
-                }
-                return active;
-            }
-            false
+            return active;
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            false
-        }
+        false
     }
 
+    fn pause(&self) -> VoiceResult<bool> {
+        #[cfg(target_os = "macos")]
+        if self.enabled && self.speaking.load(Ordering::Acquire) {
+            let g = self
+                .handle
+                .lock()
+                .map_err(|_| VoiceError::Tts("TTS lock poisoned".into()))?;
+            if g.as_ref().is_some_and(macos_ffi::MacosTtsHandle::pause) {
+                self.paused.store(true, Ordering::Release);
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    fn resume(&self) -> VoiceResult<bool> {
+        #[cfg(target_os = "macos")]
+        if self.enabled && self.paused.load(Ordering::Acquire) {
+            let g = self
+                .handle
+                .lock()
+                .map_err(|_| VoiceError::Tts("TTS lock poisoned".into()))?;
+            let ok = g.as_ref().is_some_and(macos_ffi::MacosTtsHandle::resume);
+            self.paused.store(false, Ordering::Release);
+            return Ok(ok);
+        }
+        Ok(false)
+    }
+    fn is_paused(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.paused.load(Ordering::Acquire)
+            && let Ok(g) = self.handle.lock()
+            && let Some(h) = g.as_ref()
+        {
+            let p = h.is_paused();
+            if !p {
+                self.paused.store(false, Ordering::Release);
+            }
+            return p;
+        }
+        false
+    }
     fn supports_completion_callbacks(&self) -> bool {
         cfg!(target_os = "macos")
     }
-
     fn subscribe_completion(&self) -> Option<watch::Receiver<u64>> {
         #[cfg(target_os = "macos")]
-        {
-            Some(self.completion_tx.subscribe())
-        }
+        return Some(self.completion_tx.subscribe());
         #[cfg(not(target_os = "macos"))]
-        {
-            None
-        }
+        None
     }
-
     fn stop(&self) -> VoiceResult<()> {
         #[cfg(target_os = "macos")]
         {
+            self.paused.store(false, Ordering::Release);
             self.speaking.store(false, Ordering::Release);
             let guard = self
                 .handle
                 .lock()
-                .map_err(|_| VoiceError::Tts("TTS state lock poisoned".to_string()))?;
+                .map_err(|_| VoiceError::Tts("TTS lock poisoned".into()))?;
             if let Some(handle) = guard.as_ref() {
                 let _ = handle.stop();
             }
@@ -397,13 +455,15 @@ pub struct FakeTtsUtterance {
 struct FakeTtsState {
     utterances: Vec<FakeTtsUtterance>,
     stop_count: usize,
+    pause_count: usize,
+    resume_count: usize,
 }
 
-/// Thread-safe in-memory TTS engine recording utterances, speed/voice options, and completion signals.
 #[derive(Debug)]
 pub struct FakeTtsEngine {
     state: Mutex<FakeTtsState>,
     speaking: AtomicBool,
+    paused: AtomicBool,
     completion_tx: watch::Sender<u64>,
 }
 
@@ -419,42 +479,43 @@ impl FakeTtsEngine {
         Self {
             state: Mutex::new(FakeTtsState::default()),
             speaking: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
             completion_tx,
         }
     }
-
-    /// Simulates the platform synthesizer finishing the active utterance cleanly.
+    fn lock_state(&self) -> VoiceResult<std::sync::MutexGuard<'_, FakeTtsState>> {
+        self.state
+            .lock()
+            .map_err(|_| VoiceError::Tts("fake tts lock poisoned".into()))
+    }
     pub fn finish_speaking(&self) {
+        self.paused.store(false, Ordering::Release);
         self.speaking.store(false, Ordering::Release);
         self.completion_tx.send_modify(|n| *n = n.wrapping_add(1));
     }
-
     pub fn spoken_texts(&self) -> Vec<String> {
-        self.state
-            .lock()
-            .expect("fake tts lock")
-            .utterances
-            .iter()
-            .map(|u| u.text.clone())
+        self.detailed_utterances()
+            .into_iter()
+            .map(|u| u.text)
             .collect()
     }
-
     pub fn spoken_utterances(&self) -> Vec<(String, Option<String>)> {
-        self.state
-            .lock()
-            .expect("fake tts lock")
-            .utterances
-            .iter()
-            .map(|u| (u.text.clone(), u.locale.clone()))
+        self.detailed_utterances()
+            .into_iter()
+            .map(|u| (u.text, u.locale))
             .collect()
     }
-
     pub fn detailed_utterances(&self) -> Vec<FakeTtsUtterance> {
-        self.state.lock().expect("fake tts lock").utterances.clone()
+        self.state.lock().expect("fake tts").utterances.clone()
     }
-
     pub fn stop_count(&self) -> usize {
-        self.state.lock().expect("fake tts lock").stop_count
+        self.state.lock().expect("fake tts").stop_count
+    }
+    pub fn pause_count(&self) -> usize {
+        self.state.lock().expect("fake tts").pause_count
+    }
+    pub fn resume_count(&self) -> usize {
+        self.state.lock().expect("fake tts").resume_count
     }
 }
 
@@ -462,11 +523,9 @@ impl TtsEngine for FakeTtsEngine {
     fn is_available(&self) -> bool {
         true
     }
-
     fn speak(&self, text: &str, locale: Option<&str>) -> VoiceResult<()> {
         self.speak_with_options(text, locale, None, None)
     }
-
     fn speak_with_options(
         &self,
         text: &str,
@@ -478,11 +537,7 @@ impl TtsEngine for FakeTtsEngine {
         if trimmed.is_empty() {
             return Ok(());
         }
-        let mut guard = self
-            .state
-            .lock()
-            .map_err(|_| VoiceError::Tts("fake tts lock poisoned".to_string()))?;
-        guard.utterances.push(FakeTtsUtterance {
+        self.lock_state()?.utterances.push(FakeTtsUtterance {
             text: trimmed.to_string(),
             locale: normalize_locale_hint(locale).map(str::to_string),
             rate: rate.map(clamp_tts_rate),
@@ -491,28 +546,43 @@ impl TtsEngine for FakeTtsEngine {
                 .filter(|v| !v.is_empty())
                 .map(str::to_string),
         });
+        self.paused.store(false, Ordering::Release);
         self.speaking.store(true, Ordering::Release);
         Ok(())
     }
-
     fn is_speaking(&self) -> bool {
         self.speaking.load(Ordering::Acquire)
     }
-
+    fn pause(&self) -> VoiceResult<bool> {
+        if self.speaking.load(Ordering::Acquire) && !self.paused.swap(true, Ordering::AcqRel) {
+            self.lock_state()?.pause_count += 1;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn resume(&self) -> VoiceResult<bool> {
+        if !self.speaking.load(Ordering::Acquire) {
+            self.paused.store(false, Ordering::Release);
+            return Ok(false);
+        }
+        if self.paused.swap(false, Ordering::AcqRel) {
+            self.lock_state()?.resume_count += 1;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn is_paused(&self) -> bool {
+        self.speaking.load(Ordering::Acquire) && self.paused.load(Ordering::Acquire)
+    }
     fn supports_completion_callbacks(&self) -> bool {
         true
     }
-
     fn subscribe_completion(&self) -> Option<watch::Receiver<u64>> {
         Some(self.completion_tx.subscribe())
     }
-
     fn stop(&self) -> VoiceResult<()> {
-        let mut guard = self
-            .state
-            .lock()
-            .map_err(|_| VoiceError::Tts("fake tts lock poisoned".to_string()))?;
-        guard.stop_count += 1;
+        self.lock_state()?.stop_count += 1;
+        self.paused.store(false, Ordering::Release);
         if self.speaking.swap(false, Ordering::AcqRel) {
             self.completion_tx.send_modify(|n| *n = n.wrapping_add(1));
         }
@@ -521,65 +591,5 @@ impl TtsEngine for FakeTtsEngine {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn os_native_tts_is_disabled_by_default() {
-        let tts = OsNativeTts::default();
-        assert!(!tts.is_enabled());
-        assert!(!tts.is_available());
-        tts.speak("hello world", Some("en-US"))
-            .expect("disabled TTS should be a no-op");
-        tts.speak_with_rate("hello world", Some("en-US"), Some(0.5))
-            .expect("disabled TTS with rate should be a no-op");
-        tts.stop().expect("stop on disabled TTS should succeed");
-    }
-
-    #[test]
-    fn os_native_tts_enabled_handles_empty_text_and_stop() {
-        let tts = OsNativeTts::new(true);
-        assert!(tts.is_enabled());
-        #[cfg(target_os = "macos")]
-        assert!(tts.is_available());
-        tts.speak("   ", Some("en-US"))
-            .expect("whitespace text should be ignored");
-        tts.stop().expect("stop without active speech succeeds");
-    }
-
-    #[test]
-    fn fake_tts_records_utterances_and_stops() {
-        let tts = FakeTtsEngine::new();
-        assert!(tts.is_available());
-        tts.speak("   ", None).expect("whitespace ignored");
-        tts.speak("Build succeeded", Some("en-US"))
-            .expect("speak 1");
-        tts.speak("Tests passed", None).expect("speak 2");
-        tts.stop().expect("stop 1");
-        tts.stop().expect("stop 2");
-
-        assert_eq!(tts.spoken_texts(), vec!["Build succeeded", "Tests passed"]);
-        assert_eq!(
-            tts.spoken_utterances(),
-            vec![
-                ("Build succeeded".to_string(), Some("en-US".to_string())),
-                ("Tests passed".to_string(), None),
-            ]
-        );
-        assert_eq!(tts.stop_count(), 2);
-        assert!((clamp_tts_rate(0.2) - TTS_RATE_MIN).abs() < f32::EPSILON);
-        assert!((clamp_tts_rate(3.5) - TTS_RATE_MAX).abs() < f32::EPSILON);
-        assert!((clamp_tts_rate(f32::NAN) - TTS_RATE_DEFAULT).abs() < f32::EPSILON);
-        assert_eq!(normalize_locale_hint(Some("auto")), None);
-        assert_eq!(normalize_locale_hint(Some(" en-GB ")), Some("en-GB"));
-        let rx = tts.subscribe_completion().expect("completion watch");
-        let before = *rx.borrow();
-        tts.speak_with_options("Done", Some("auto"), Some(2.5), Some("Puck"))
-            .unwrap();
-        assert!(tts.is_speaking());
-        tts.finish_speaking();
-        assert!(!tts.is_speaking());
-        assert_eq!(*rx.borrow(), before + 1);
-        assert_eq!(tts.detailed_utterances().last().unwrap().rate, Some(1.5));
-    }
-}
+#[path = "tts_tests.rs"]
+mod tests;

@@ -107,6 +107,18 @@ pub(super) async fn voice_live_interrupt(
     Ok(Json(state.core.interrupt_live_talker().await?))
 }
 
+pub(super) async fn voice_live_tts_pause(
+    State(state): State<AppState>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.pause_live_talker_tts()?))
+}
+
+pub(super) async fn voice_live_tts_resume(
+    State(state): State<AppState>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(state.core.resume_live_talker_tts()?))
+}
+
 pub(super) async fn voice_live_transcript(
     State(state): State<AppState>,
     body: Bytes,
@@ -189,13 +201,19 @@ mod tests {
             .status(),
             StatusCode::BAD_REQUEST
         );
-        assert_eq!(
+        for resp in [
             voice_live_interrupt(State(state.clone()))
                 .await
-                .into_response()
-                .status(),
-            StatusCode::BAD_REQUEST
-        );
+                .into_response(),
+            voice_live_tts_pause(State(state.clone()))
+                .await
+                .into_response(),
+            voice_live_tts_resume(State(state.clone()))
+                .await
+                .into_response(),
+        ] {
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        }
         assert_eq!(
             voice_live_transcript(
                 State(state.clone()),
@@ -321,6 +339,24 @@ mod tests {
                 StatusCode::OK,
                 json!({ "ok": true, "accepted": false, "muted": true })
             )
+        );
+        assert_eq!(
+            json_of(
+                voice_live_tts_pause(State(state.clone()))
+                    .await
+                    .into_response()
+            )
+            .await,
+            (StatusCode::OK, json!({ "ok": true, "paused": false }))
+        );
+        assert_eq!(
+            json_of(
+                voice_live_tts_resume(State(state.clone()))
+                    .await
+                    .into_response()
+            )
+            .await,
+            (StatusCode::OK, json!({ "ok": true, "resumed": false }))
         );
         let (st, j) = json_of(voice_live_interrupt(State(state)).await.into_response()).await;
         assert_eq!((st, j), (StatusCode::OK, json!({ "ok": true })));
