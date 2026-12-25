@@ -55,7 +55,7 @@ describe("usageLimitsModel pace math", () => {
 });
 
 describe("PaceBar component", () => {
-  it("renders meter attributes, pace tick, gap clip-path, tooltip, and keeps neutral ink at 100%", () => {
+  it("renders meter attributes, pace tick, gap clip-path, tooltip, and semantic limit tone at 100%", () => {
     const now = Date.parse("2026-12-15T12:00:00Z");
     const resetsAt = new Date(now + 150 * 60_000).toISOString();
 
@@ -66,6 +66,7 @@ describe("PaceBar component", () => {
     const meter = screen.getByRole("meter", { name: "5-hour window" });
     expect(meter).toHaveAttribute("aria-valuenow", "100");
     expect(meter).toHaveAttribute("aria-valuetext", "100% used");
+    expect(meter).toHaveAttribute("data-limit-tone", "danger");
 
     const tick = container.querySelector(".limit-pace-tick") as HTMLElement;
     expect(tick).not.toBeNull();
@@ -81,7 +82,8 @@ describe("PaceBar component", () => {
     expect(usedWrap.title).toContain("Ahead of pace");
 
     const paceCss = readFileSync("src/features/usage/support/usageLimitsPace.css", "utf8");
-    expect(paceCss).not.toMatch(/\b(warn|amber|red)\b|--color-(warn|danger)/i);
+    expect(paceCss).toMatch(/\[data-limit-tone="warn"\][\s\S]*--color-amberSolid/);
+    expect(paceCss).toMatch(/\[data-limit-tone="danger"\][\s\S]*--color-danger/);
   });
 
   it("hides the pace tick only when ResizeObserver measures width strictly between 0 and 6px", () => {
