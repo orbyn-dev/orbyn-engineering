@@ -1,4 +1,5 @@
-import { hasControl, modeLabel, NotVerified, onOff, Switch, ValueText, type PaneProps } from "./ToolsShared";
+import { ToggleSwitch } from "../../../ui/native";
+import { modeLabel, NotVerified, onOff, ValueText, type PaneProps } from "./ToolsShared";
 import { textStepDefault, textStepLabel, textStepName, TEXT_STEP_COUNT } from "./textSteps";
 
 function BooleanToolRow({
@@ -17,11 +18,11 @@ function BooleanToolRow({
   return (
     <div className="dt-row">
       {canWrite ? (
-        <Switch
+        <ToggleSwitch
           className="dt-toggle"
           label={label}
           description={onOff(value) ?? "Unknown"}
-          on={value ?? false}
+          checked={value ?? false}
           disabled={busy}
           onChange={onChange}
         />
@@ -40,7 +41,7 @@ export function AppearancePane({ state, busy, canWrite, onChange }: PaneProps) {
   return (
     <>
       <NotVerified />
-      {hasControl(state, "appearance") ? (
+      {state.controls.includes("appearance") ? (
         <div className="dt-row">
           <div className="dt-row-label">
             <b>Appearance</b>
@@ -63,7 +64,7 @@ export function AppearancePane({ state, busy, canWrite, onChange }: PaneProps) {
           ) : null}
         </div>
       ) : null}
-      {hasControl(state, "increase_contrast") ? (
+      {state.controls.includes("increase_contrast") ? (
         <BooleanToolRow
           label="Increase contrast"
           value={appearance.increase_contrast}
@@ -72,7 +73,7 @@ export function AppearancePane({ state, busy, canWrite, onChange }: PaneProps) {
           onChange={(on) => onChange({ type: "increase_contrast", on })}
         />
       ) : null}
-      {hasControl(state, "reduce_motion") ? (
+      {state.controls.includes("reduce_motion") ? (
         <BooleanToolRow
           label="Reduce motion"
           value={appearance.reduce_motion}
@@ -91,8 +92,8 @@ export function TextPane({ state, platform, busy, canWrite, onChange }: PaneProp
   // An unreadable step still leaves the buttons usable: the person is choosing an absolute step, not incrementing a read value.
   const defaultStep = textStepDefault(platform);
   const current = step ?? defaultStep;
-  const showText = hasControl(state, "text_size");
-  const showBold = hasControl(state, "bold");
+  const showText = state.controls.includes("text_size");
+  const showBold = state.controls.includes("bold");
   return (
     <>
       <NotVerified />

@@ -9,6 +9,7 @@
 import { useEffect, useState } from "react";
 import type { DeviceToolsState } from "../../generated/DeviceToolsState";
 import { ApiFailure } from "../../api/client";
+import { createApiSlot } from "../../lib/async/apiSlot";
 import type { Device, DeviceToolList, Platform } from "./contract";
 import { pointerDevice, typeDevice, type DevicePoint, type DevicePointerInput } from "./liveInput";
 import { streamDeviceFrames, type LiveStreamOptions } from "./liveStream";
@@ -130,29 +131,18 @@ const absent: DevicesPlannedApi = {
   deviceTools: async () => null,
 };
 
-let current: DevicesPlannedApi = absent;
-let version = 0;
-const listeners = new Set<() => void>();
+const slot = createApiSlot<DevicesPlannedApi>(absent);
 
-export const devicesPlannedApi = (): DevicesPlannedApi => current;
+export const devicesPlannedApi = (): DevicesPlannedApi => slot.get();
 
 /** Tests and the dev-only preview install a client here; `null` puts the absent production client back. */
 export function setDevicesPlannedApi(next: DevicesPlannedApi | null): void {
-  current = next ?? absent;
-  version += 1;
-  for (const listener of listeners) listener();
+  slot.set(next);
 }
 
 /** Changes when the planned client is swapped, so a screen reads again from the new one. */
 export function usePlannedApiVersion(): number {
-  const [seen, setSeen] = useState(version);
-  useEffect(() => {
-    const listener = () => setSeen(version);
-    listeners.add(listener);
-    listener();
-    return () => { listeners.delete(listener); };
-  }, []);
-  return seen;
+  return slot.useVersion();
 }
 
 /** Whether the planned surface answers. `null` while asking; `false` in production (the setup and checks are Planned). */
@@ -254,7 +244,7 @@ const liveMembers = (api: DevicesPlannedApi): DevicesLivePlannedApi | null => {
 };
 
 /** The live surface of the installed Planned client, or production: a real frame stream, real pointer and typing, and a placeholder agent state that only an installed client fills. */
-export const devicesLivePlannedApi = (): DevicesLivePlannedApi => liveMembers(current) ?? productionLive;
+export const devicesLivePlannedApi = (): DevicesLivePlannedApi => liveMembers(slot.get()) ?? productionLive;
 
 /** True when the live surface is the production one, not an installed Planned client such as the dev mock: only then does the live screen stop being Planned. */
-export const liveScreenIsReal = (): boolean => liveMembers(current) === null;
+export const liveScreenIsReal = (): boolean => liveMembers(slot.get()) === null;

@@ -9,8 +9,8 @@
  * The panel keeps no Planned client for the read: a `404` from `GET /api/devices/agent-access` means an older service with
  * no route, and `agentRouteMissing` is the fallback signal the panel draws its Planned note from.
  */
-import { useEffect, useState } from "react";
 import { ApiFailure, request } from "../../api/client";
+import { createApiSlot } from "../../lib/async/apiSlot";
 import type { AgentAccessSetting } from "../../generated/AgentAccessSetting";
 import type { AgentAccessState } from "../../generated/AgentAccessState";
 import type { AgentDeviceAnswer } from "../../generated/AgentDeviceAnswer";
@@ -69,27 +69,16 @@ const http: AgentApi = {
     request<AgentAccessState>("PUT", "/api/devices/agent-access/grant/paused", { thread, device, paused } satisfies AgentGrantPause),
 };
 
-let current: AgentApi = http;
-let version = 0;
-const listeners = new Set<() => void>();
+const slot = createApiSlot<AgentApi>(http);
 
-export const agentApi = (): AgentApi => current;
+export const agentApi = (): AgentApi => slot.get();
 
 /** Tests and the dev-only preview install a mock here; `null` puts the real client back. */
 export function setAgentApi(next: AgentApi | null): void {
-  current = next ?? http;
-  version += 1;
-  for (const listener of listeners) listener();
+  slot.set(next);
 }
 
 /** Changes when the client is swapped, so an open panel reads from the new one. */
 export function useAgentApiVersion(): number {
-  const [seen, setSeen] = useState(version);
-  useEffect(() => {
-    const listener = () => setSeen(version);
-    listeners.add(listener);
-    listener();
-    return () => { listeners.delete(listener); };
-  }, []);
-  return seen;
+  return slot.useVersion();
 }

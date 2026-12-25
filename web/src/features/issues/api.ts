@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ApiFailure } from "../../api/client";
 import type { IssuesApi, TrackerKind, TrackerRow } from "./contract";
 import { createLiveIssuesApi } from "./http";
+import { createApiSlot } from "../../lib/async/apiSlot";
 import { useAsync } from "../../lib/useAsync";
 import { loadDevMock } from "../../product/devMocks";
 
@@ -10,12 +11,10 @@ import { loadDevMock } from "../../product/devMocks";
  * routes do not exist), stays quiet: the service "reports nothing", the Issues entry stays out of the sidebar, no chip draws, no
  * row has a marker and no error shows. Any other answer turns the real routes on. Tests and the dev-only preview install the mock.
  */
-let current: IssuesApi = createLiveIssuesApi();
-let version = 0;
 type Refused = "sort" | "edit" | "state" | "comment" | "create" | "react";
 /** What this service refused as "no such route" (404 or 405) on first use: those controls go back to Planned for the life of this client. */
 const refused = new Set<Refused>();
-const listeners = new Set<() => void>();
+const slot = createApiSlot<IssuesApi>(() => createLiveIssuesApi(), () => refused.clear());
 
 // Dev only: `#/preview/issues` installs the mock so the screens can be seen before the routes exist. In a
 // production build the flag is false, this branch is dead code and the mock is never emitted.
@@ -25,26 +24,16 @@ if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.start
   });
 }
 
-export const issuesApi = (): IssuesApi => current;
+export const issuesApi = (): IssuesApi => slot.get();
 
 /** Tests and the dev-only preview install the mock here; `null` puts a fresh live client back, which asks the service again. */
 export function setIssuesApi(next: IssuesApi | null): void {
-  current = next ?? createLiveIssuesApi();
-  refused.clear();
-  version += 1;
-  for (const listener of listeners) listener();
+  slot.set(next);
 }
 
 /** Changes when the client is swapped, so a screen reads again from the new one. */
 export function useApiVersion(): number {
-  const [seen, setSeen] = useState(version);
-  useEffect(() => {
-    const listener = () => setSeen(version);
-    listeners.add(listener);
-    listener();
-    return () => { listeners.delete(listener); };
-  }, []);
-  return seen;
+  return slot.useVersion();
 }
 
 /** The trackers the service reports; `rows` is `null` while loading and when the service reports none at all. */
