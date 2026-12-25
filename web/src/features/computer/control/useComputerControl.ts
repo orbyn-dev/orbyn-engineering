@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { api } from "../../../api/client";
 import type { ComputerMode, ComputerUseConfig } from "../../../api/types";
+import { isRecord } from "../../../lib/storage";
 import {
   computerOverlayClear,
   computerSafetyConfigure,
@@ -19,6 +20,8 @@ import {
   COMPUTER_PREVIEW_THUMBNAIL_EVENT,
   COMPUTER_TCC_UPDATED_EVENT,
   parseTccStatus,
+  readOptionalString,
+  safePreviewDataUrl as safeThumbnailUrl,
   type TccCompanionStatus,
 } from "./computerTccBridge";
 import {
@@ -81,21 +84,6 @@ export interface ComputerControlState extends PreviewStateSlice {
   resume(): Promise<void>;
   stopPanic(fromShell?: boolean): Promise<void>;
   reset(): void;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readOptionalString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function safeThumbnailUrl(value: unknown): string | null {
-  const str = readOptionalString(value);
-  return str && str.startsWith("data:image/") ? str : null;
 }
 
 function computeVisible(
@@ -186,7 +174,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       const keepPreview = config.enabled || pausedByHuman;
       const mode: ComputerMode = config.enabled
         ? config.mode
-        : pausedByHuman || activeAppName !== null
+        : pausedByHuman
           ? state.mode
           : "off";
       return {

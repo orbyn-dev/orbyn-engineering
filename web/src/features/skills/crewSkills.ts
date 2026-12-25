@@ -77,16 +77,12 @@ export interface AddedSkill {
   sourceLessons: readonly SkillProposalLesson[];
   /** The approved SKILL.md content as plain text. */
   skillText: string;
-  /** Persistent Crew Bot roles this skill aligns with. */
-  roles: readonly CrewBotRoleId[];
   repo: { id: string; name: string };
 }
 
 /** A proposal that waits for a person, with the repository it came from. */
 export interface ProposedSkill {
   proposal: SkillProposal;
-  /** Persistent Crew Bot roles this proposed skill aligns with. */
-  roles: readonly CrewBotRoleId[];
   repo: { id: string; name: string };
 }
 
@@ -110,18 +106,10 @@ export function useCrewSkills(): CrewSkillsRead {
   if (!on) return { status: "off", proposed: [], added: [] };
   if (read.status !== "ready") return { status: read.status, proposed: [], added: [] };
   const proposed = read.groups.flatMap((group) =>
-    openProposals(group.proposals).map((proposal) => {
-      const text = skillText(proposal.text);
-      return {
-        proposal,
-        roles: inferSkillBotRoles({
-          name: proposal.skill?.name ?? text.name ?? "",
-          description: text.description ?? "",
-          skillText: proposal.text,
-        }),
-        repo: group.repo,
-      };
-    }),
+    openProposals(group.proposals).map((proposal) => ({
+      proposal,
+      repo: group.repo,
+    })),
   );
   const added: AddedSkill[] = read.groups.flatMap((group) =>
     addedProposals(group.proposals).flatMap((proposal) => {
@@ -138,7 +126,6 @@ export function useCrewSkills(): CrewSkillsRead {
           approvedAt: proposal.approved_at,
           sourceLessons: proposal.lessons,
           skillText: proposal.text,
-          roles: inferSkillBotRoles({ name, description, skillText: proposal.text }),
           repo: group.repo,
         },
       ];
