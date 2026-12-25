@@ -1,5 +1,7 @@
 //! Batched thread event insertion and atomic usage-plus-event write helpers.
 
+use std::collections::HashMap;
+
 use orbyn_contracts::{AgUiEvent, ThreadEvent, ThreadUsage};
 use rusqlite::{ToSql, Transaction, params};
 
@@ -66,6 +68,10 @@ pub(crate) fn insert_events_batch(
         .query_row(params![tid, n, ts], |r| r.get(0))?;
     let mut stmt = tx.prepare_cached(INSERT_EVENT_SQL)?;
     let mut out = Vec::with_capacity(evs.len());
+    // Coalesce per-message text upserts so `thread_messages` + FTS5 triggers run once per
+    // distinct `message_id` in the batch while preserving first-seen `(seq, role, ts)`.
+    let mut pending: Vec<(&str, usize, &str, String)> = Vec::new();
+    let mut pending_idx: HashMap<&str, usize> = HashMap::new();
     for (i, ev) in evs.iter().enumerate() {
         let (seq, j) = (seq0 + i as i64, serde_json::to_string(ev)?);
         stmt.execute(params![tid, seq, rid, ts, j])?;
@@ -78,18 +84,27 @@ pub(crate) fn insert_events_batch(
             ts,
             event,
         };
-        match &r.event {
-            AgUiEvent::TextMessageStart {
-                message_id: m,
-                role: rl,
-            } => index_message(tx, &r, m, rl, "")?,
-            AgUiEvent::TextMessageContent {
-                message_id: m,
-                delta: d,
-            } => index_message(tx, &r, m, "assistant", d)?,
-            _ => {}
+        let piece = match ev {
+            AgUiEvent::TextMessageStart { message_id, role } => {
+                Some((message_id.as_str(), role.as_str(), ""))
+            }
+            AgUiEvent::TextMessageContent { message_id, delta } => {
+                Some((message_id.as_str(), "assistant", delta.as_str()))
+            }
+            _ => None,
+        };
+        if let Some((mid, role, delta)) = piece {
+            if let Some(&slot) = pending_idx.get(mid) {
+                pending[slot].3.push_str(delta);
+            } else {
+                pending_idx.insert(mid, pending.len());
+                pending.push((mid, out.len(), role, delta.to_owned()));
+            }
         }
         out.push(r);
+    }
+    for (mid, rec_idx, role, text) in pending {
+        index_message(tx, &out[rec_idx], mid, role, &text)?;
     }
     if let Some(last) = out.last() {
         app.0.push((tid.into(), last.seq));

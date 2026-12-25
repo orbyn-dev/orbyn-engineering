@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::error::CoreError;
 use crate::runs::{UsageLedgerWrite, UsageSnapshotWrite};
 use crate::tests::{admit, fixture};
+use crate::threads::search::SearchScope;
 use crate::{NewUsageRequest, Store};
 
 fn req(key: &str, run: Option<&str>) -> NewUsageRequest {
@@ -206,4 +207,55 @@ fn append_run_events_batch_speedup_with_normal_sync() {
     let sp = single.as_secs_f64() / batch.as_secs_f64().max(1e-9);
     eprintln!("append_run_events: single={single:.2?} batch20={batch:.2?} speedup={sp:.2}x");
     assert!(sp >= 3.0, "expected >=3x speedup, got {sp:.2}x");
+}
+
+#[test]
+fn append_run_events_coalesces_interleaved_messages_and_fts_parity() {
+    let (fs, fb) = (fixture(), fixture());
+    let rs = admit(&fs.store, &fs.thread).unwrap().id;
+    let rb = admit(&fb.store, &fb.thread).unwrap().id;
+    let st = |m: &str, r: &str| AgUiEvent::TextMessageStart {
+        message_id: m.into(),
+        role: r.into(),
+    };
+    let dl = |m: &str, d: &str| AgUiEvent::TextMessageContent {
+        message_id: m.into(),
+        delta: d.into(),
+    };
+    let b1 = [
+        st("m1", "user"),
+        dl("m1", "kes"),
+        st("m2", "assistant"),
+        dl("m1", "trel_usr_"),
+        dl("m2", "kestrel_asst"),
+        dl("m1", "one"),
+    ];
+    let b2 = [dl("m1", "_tail"), dl("m1", " done")];
+    for ev in b1.iter().chain(&b2) {
+        fs.store.append_run_event(&rs, ev).unwrap();
+    }
+    fb.store.append_run_events(&rb, &b1).unwrap();
+    fb.store.append_run_events(&rb, &b2).unwrap();
+
+    let sm = fs.store.thread_messages(&fs.thread, 50).unwrap();
+    let bm = fb.store.thread_messages(&fb.thread, 50).unwrap();
+    assert_eq!(bm.len(), 3);
+    for (b, s) in bm[1..].iter().zip(&sm[1..]) {
+        assert_eq!(
+            (&b.message_id, b.seq, &b.role, &b.text),
+            (&s.message_id, s.seq, &s.role, &s.text)
+        );
+    }
+    assert_eq!(bm[1].role, "user");
+    assert_eq!(bm[1].text, "kestrel_usr_one_tail done");
+    let sc = SearchScope::default();
+    let hit = |q| {
+        fb.store.search_messages(q, &sc).unwrap().hits[0]
+            .message_id
+            .clone()
+    };
+    assert_eq!(hit("kestrel_usr_one_tail"), "m1");
+    assert_eq!(hit("kestrel_asst"), "m2");
+    let ic = "INSERT INTO thread_messages_fts(thread_messages_fts) VALUES ('integrity-check')";
+    fb.store.writer().execute(ic, []).unwrap();
 }
