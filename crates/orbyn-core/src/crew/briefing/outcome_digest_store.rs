@@ -51,7 +51,7 @@ const DIGEST_EVENT_KINDS: [&str; 10] = [
 const WAIT_INTERVENTION_KINDS: [&str; 4] = ["person", "main_broken", "merge_waiting", "tripwire"];
 
 /// Maximum `IN (...)` batch size per SQLite query.
-const SQL_IN_CHUNK: usize = 400;
+const SQL_IN_CHUNK: usize = 500;
 
 pub(crate) fn parse_rfc3339_ms(text: &str) -> Option<i64> {
     let dt =

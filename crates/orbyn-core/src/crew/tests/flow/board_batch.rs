@@ -34,6 +34,7 @@ fn seed(w: &World, start: usize, end: usize) {
 #[tokio::test]
 async fn flow_sources_keep_fixed_read_counts_and_stable_order() {
     let w = crew(arc(|_, _| Turn::Silent)).await;
+    let project = w.core.store.thread(&w.lead).unwrap().project_id;
     let count = Arc::new(AtomicUsize::new(0));
     // Keep the eager readers checked out together so both are traced.
     for mut reader in [w.core.store.reader(), w.core.store.reader()] {
@@ -74,8 +75,14 @@ async fn flow_sources_keep_fixed_read_counts_and_stable_order() {
         let wait_reads = reads();
         let map = w.core.crew_flow_map(&w.lead).await.unwrap();
         let map_reads = reads();
-        let calls = [board_reads, list_reads, wait_reads, map_reads];
-        eprintln!("{n} tasks [board, list, waits, map] SELECTs {calls:?}");
+        let digest = w
+            .core
+            .crew_outcome_digest(&project, 0, 2_000_000_000_000)
+            .unwrap();
+        assert_eq!(digest.total_candidates, n as u64);
+        let digest_reads = reads();
+        let calls = [board_reads, list_reads, wait_reads, map_reads, digest_reads];
+        eprintln!("{n} tasks [board, list, waits, map, digest] SELECTs {calls:?}");
         assert!(calls.into_iter().all(|c| c > 0 && c < 50), "{calls:?}");
         if let Some(smaller) = previous {
             assert_eq!(calls, smaller);
