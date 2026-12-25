@@ -2,13 +2,14 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from "../../../api/types";
+import type { AcpRegistryEntry, ProviderEntry, ProviderList } from "../../../api/types";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { holdFetch, wireWrites } from "../../../wire.test-support";
 import { AddProviderView } from "./AddEngineView";
 import { ProvidersSection } from "./Providers";
+import { makeEngine } from "./workspace/tests/test-support";
 
 let mock: MockApi;
 
@@ -21,25 +22,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
 });
-
-const makeEngine = (patch: Partial<EngineStatus>): EngineStatus =>
-  ({
-    id: "claude",
-    name: "Claude Code",
-    tier: "native",
-    installed: true,
-    path: "/opt/homebrew/bin/claude",
-    version: "2.1.318",
-    auth: "logged_in",
-    latest: null,
-    support: "tested",
-    update_command: null,
-    sign_in_command: null,
-    updating: false,
-    problem: null,
-    capabilities: { managed: true, approvals: true },
-    ...patch,
-  }) as unknown as EngineStatus;
 
 const makeEntry = (patch: Partial<ProviderEntry>): ProviderEntry => ({
   id: "claude",
