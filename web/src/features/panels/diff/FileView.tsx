@@ -11,10 +11,18 @@ import { readThreadFile } from "../api";
 import { checkoutPath, openChanged } from "./openChanged";
 import { FilePreview, previewKind } from "../../../product/filePreview";
 import { Markdown } from "../../content";
-import { Patch, type PatchActions } from "./DiffPatch";
 import { fileName } from "./ChangedFiles";
 import { MenuButton } from "./ChangesHeader";
-import { changeOf, isBinaryPatch, renameOf, singleHunkPatch, type DiffLine, type Hunk } from "../../../product/diff";
+import {
+  Patch,
+  changeOf,
+  isBinaryPatch,
+  renameOf,
+  singleHunkPatch,
+  type DiffLine,
+  type Hunk,
+  type PatchActions,
+} from "../../../product/diff";
 
 const count = (value: number) => value.toLocaleString("en-US");
 

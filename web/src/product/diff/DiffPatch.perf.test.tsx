@@ -3,10 +3,10 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useComposerChips } from "../../../../product/state/composerChipStore";
-import { useUi } from "../../../../product/state/ui";
-import { useWorkspace } from "../../../../product/state/workspace";
-import { Patch } from "../DiffPatch";
+import { useComposerChips } from "../state/composerChipStore";
+import { useUi } from "../state/ui";
+import { useWorkspace } from "../state/workspace";
+import { Patch } from "./DiffPatch";
 import {
   buildHunkLookup,
   buildSplitIndex,
@@ -16,7 +16,7 @@ import {
   ROW_HEIGHT_ESTIMATE,
   splitRows,
   type DiffLine,
-} from "../../../../product/diff";
+} from "./index";
 
 function makeLargeDiff(lineCount: number): DiffLine[] {
   const body = Array.from({ length: lineCount }, (_, i) => `+const line_${i} = ${i};`).join("\n");

@@ -20,8 +20,8 @@ import "./inspection.css";
 import "./diff/styles/changes-diff.css";
 import "./diff/styles/changes-actions.css";
 export { GitActionDialog, PublishDialog, useGitAvailable } from "./diff/GitActionDialog";
-export { Patch as DiffPatch, type PatchActions } from "./diff/DiffPatch";
 export {
+  DiffPatch,
   changeOf,
   hunkLabel,
   isBinaryPatch,
@@ -37,6 +37,7 @@ export {
   type DiffLine,
   type Row,
   type Hunk,
+  type PatchActions,
 } from "../../product/diff";
 export { RestoreFilesDialog } from "./diff/RestoreFilesDialog";
 export { useWorktreeEdits } from "./editor/worktreeEdits";
