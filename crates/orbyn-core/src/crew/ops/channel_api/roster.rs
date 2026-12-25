@@ -13,7 +13,7 @@ use super::{
 use crate::app::Core;
 use crate::crew::guard::redact;
 use crate::crew::policy_read::goal_status_read;
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 
 impl Core {
     fn rosters_for_thread(
@@ -40,9 +40,7 @@ impl Core {
         &self,
         thread_id: &str,
     ) -> Result<Vec<DelegatedBotSummary>> {
-        let Ok(child_ids) = self.store.child_threads(thread_id) else {
-            return Ok(Vec::new());
-        };
+        let child_ids = self.store.child_threads(thread_id)?;
         if child_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -51,8 +49,10 @@ impl Core {
 
         let mut best_by_key: HashMap<String, (String, Thread)> = HashMap::new();
         for child_id in child_ids {
-            let Ok(child) = self.store.thread(&child_id) else {
-                continue;
+            let child = match self.store.thread(&child_id) {
+                Ok(child) => child,
+                Err(CoreError::NotFound(_)) => continue,
+                Err(error) => return Err(error),
             };
             if child
                 .lifecycle

@@ -407,3 +407,15 @@ async fn persisted_channel_bots_resolves_face_style_from_project_global_and_defa
     assert_eq!(style_for("secops"), BotFaceStyle::Ahoge);
     assert_eq!(style_for("review"), BotFaceStyle::PeekABoo);
 }
+
+#[test]
+fn persisted_channel_bots_propagates_child_threads_store_error() {
+    let dir = TempDir::new();
+    let core = test_core(dir.path());
+    let db_path = core.config.data_dir.join("orbyn.sqlite3");
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP TABLE threads")
+        .unwrap();
+    assert!(core.persisted_channel_bots("parent-1").is_err());
+}
