@@ -321,7 +321,7 @@ than an invented default. Built-in mode instructions and Orbyn's separate thread
 context are both retained. The collaboration mode does not widen permissions.
 
 `response_streaming_mode` (a device choice, never per project) `turn` holds a reply's text until that message ends;
-`paragraph` is the default and writes it as it comes, merged over 33 ms. Reasoning and
+`paragraph` is the default and writes it as it comes, merged over 60 ms. Reasoning and
 tools always go out as they happen. Steering answers `delivered` or `queued`: an engine
 with no mid-turn input takes it on the next turn, and an engine that refuses one sends it
 to the queue with a `steer.failed` note. The person's own `message_id` is used for the
@@ -1316,7 +1316,7 @@ an inclusive prompt count. A request key deduplicates repeated terminal frames, 
 same request imported again; cumulative snapshots collapse to the latest reading per session and
 attempt; replacement corrections supersede the row they name without rewriting it; retries are
 new requests. Retention is bounded: rows older than 90 days by `created_at` are pruned in bounded
-batches on write, in one bounded batch per startup open, and by explicit prune; explicit
+batches on the first insert and every 64 inserts thereafter, on startup and by explicit prune. Explicit
 prune keeps at most 50,000 newest rows, and repeated startup opens remove over-cap backlog
 one bounded batch at a time. Reads stream effective rows in bounded SQL pages over one read
 snapshot taken on a connection outside the pooled readers, resolving replacement and
@@ -4009,7 +4009,7 @@ never matches a compound command (`;`, `|`, `&`, redirection, substitution), so
 ## Event stream
 
 Every run event is stored in `thread_events` with a per-thread `seq`, and followers
-are woken after commit. Text from an engine is merged for up to 33 ms or 8 KiB before it
+are woken after commit. Text from an engine is merged for up to 60 ms or 8 KiB before it
 is written, and anything else flushes it first, so order holds. Tool traffic is bounded
 per tool: arguments at 16 KiB, output at 8 KiB with a notice, and after 64 tools a run
 keeps a tool's row and not its output. Raw items stay whole for the inspector. A follower carries only a position and always reads from
