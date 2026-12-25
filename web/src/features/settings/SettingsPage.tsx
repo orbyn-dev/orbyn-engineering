@@ -178,9 +178,8 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
   }, [onClose, narrow, narrowSearchOpen, closeNarrowSearch]);
 
   const term = query.normalize("NFKC").trim().toLocaleLowerCase();
-  const visible = (_entry: SettingsSection) => true;
   const sectionResults = groups.flatMap((group) => group.sections).filter((entry) =>
-    visible(entry) && (groupOf.get(entry)?.toLocaleLowerCase() === term || aliases[entry]?.includes(term) || (!/^prs?$/.test(term) && labels[entry].toLocaleLowerCase().includes(term))));
+    groupOf.get(entry)?.toLocaleLowerCase() === term || aliases[entry]?.includes(term) || (!/^prs?$/.test(term) && labels[entry].toLocaleLowerCase().includes(term)));
   // A shell-changed event reads past any read in flight: that answer may hold the older facts.
   const reloadShell = shell.reloadNow;
   useEffect(() => onShellChange(reloadShell), [reloadShell]);
@@ -374,7 +373,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
               if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest" });
             }}
           >
-            <SettingsPanelList current={current} visible={visible} labelOf={(entry) => labels[entry]}
+            <SettingsPanelList current={current} labelOf={(entry) => labels[entry]}
               hrefOf={(entry) => routeHref(sectionRoute(entry))}
               onOpen={(entry) => {
                 setQuery("");
@@ -410,7 +409,7 @@ function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { s
                   }
                 }}
               >
-                <SettingsPanelList current={current} visible={visible} labelOf={(entry) => labels[entry]}
+                <SettingsPanelList current={current} labelOf={(entry) => labels[entry]}
                   hrefOf={(entry) => routeHref(sectionRoute(entry))}
                   onOpen={(entry) => {
                     setQuery("");

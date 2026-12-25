@@ -64,9 +64,6 @@
   height: auto;
   min-height: 30px;
 }
-.settings-page .settings-main .btn-danger {
-  color: var(--color-danger);
-}
 
 /* A block heading inside a section, such as Layout or Actions. */
 .set-bh {
