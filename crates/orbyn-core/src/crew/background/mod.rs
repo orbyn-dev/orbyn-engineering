@@ -22,7 +22,6 @@ use crate::crew::{Page, redact, valid_id, wire_name};
 use crate::error::{CoreError, Result};
 use crate::store::{BackgroundRow, BackgroundRunRow, NewBackground, RunEnd};
 
-/// The longest name, in characters.
 pub(in crate::crew) mod daily;
 pub(in crate::crew) mod listeners;
 pub(in crate::crew) mod start;

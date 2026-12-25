@@ -13,6 +13,7 @@ use crate::audio::resample_to_16k_mono;
 use crate::error::{VoiceError, VoiceResult};
 use crate::models::ModelDirResolver;
 use crate::tts::{TtsEngine, clamp_tts_rate, normalize_locale_hint};
+use crate::turn_detector::should_interrupt_on_partial;
 use crate::types::{FinalTranscript, TARGET_SAMPLE_RATE_HZ};
 use crate::vad::{AecMode, SileroVad, TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms};
 
@@ -144,8 +145,13 @@ impl LocalHybridBackend {
             return Ok(());
         }
 
-        let was_speaking = self.assistant_speaking.swap(false, Ordering::SeqCst);
+        let stop_hit = is_stop_phrase(trimmed);
+        let should_barge = is_final || should_interrupt_on_partial(trimmed, 2);
+        let was_speaking = should_barge
+            && self.refresh_speaking_state(Instant::now())
+            && self.assistant_speaking.swap(false, Ordering::SeqCst);
         if was_speaking {
+            self.mark_assistant_finished();
             let _ = self.tts.stop();
             let _ = self.events_tx.send(LiveTalkerEvent::BargedIn);
         }
@@ -155,7 +161,7 @@ impl LocalHybridBackend {
             is_final,
         });
 
-        if is_final && is_stop_phrase(trimmed) {
+        if is_final && stop_hit {
             let _ = self.tts.stop();
             self.assistant_speaking.store(false, Ordering::SeqCst);
             let _ = self.events_tx.send(LiveTalkerEvent::StoppedByVoice);
@@ -351,5 +357,46 @@ fn pcm16_le_to_16k_f32(pcm16_le: &[u8], sample_rate_hz: u32) -> Vec<f32> {
         samples
     } else {
         resample_to_16k_mono(&samples, 1, sample_rate_hz)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tts::FakeTtsEngine;
+
+    #[tokio::test]
+    async fn local_hybrid_ingest_after_tts_callback_completion_does_not_barge_in() {
+        let tts = Arc::new(FakeTtsEngine::new());
+        let mut backend = LocalHybridBackend::new(tts.clone());
+        let mut rx = backend
+            .connect(LiveTalkerConfig::default())
+            .await
+            .expect("connect");
+        assert_eq!(rx.recv().await.unwrap(), LiveTalkerEvent::Listening);
+
+        backend.speak_assistant("all done", true).expect("speak");
+        assert_eq!(
+            rx.recv().await.unwrap(),
+            LiveTalkerEvent::AssistantText {
+                text: "all done".to_owned(),
+                is_final: true,
+            }
+        );
+        tts.finish_speaking();
+        let stops_before = tts.stop_count();
+
+        backend
+            .ingest_asr_transcript("next question", true)
+            .expect("ingest");
+        assert_eq!(
+            rx.recv().await.unwrap(),
+            LiveTalkerEvent::UserTranscript {
+                text: "next question".to_owned(),
+                is_final: true,
+            }
+        );
+        assert!(rx.try_recv().is_err(), "must not emit spurious BargedIn");
+        assert_eq!(tts.stop_count(), stops_before);
     }
 }

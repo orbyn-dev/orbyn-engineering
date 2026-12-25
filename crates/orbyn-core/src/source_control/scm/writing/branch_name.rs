@@ -190,10 +190,10 @@ impl Core {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
     use orbyn_contracts::{AuthState, EngineCapabilities, EngineTier, PermissionMode};
@@ -207,14 +207,15 @@ mod tests {
     use crate::store::NewProject;
     use crate::testing::TempDir;
 
-    struct FakeBranchDriver {
-        id: String,
-        writes: bool,
-        reply: String,
+    pub(in crate::source_control::scm::writing) struct FakeWritingDriver {
+        pub(in crate::source_control::scm::writing) id: String,
+        pub(in crate::source_control::scm::writing) writes: bool,
+        pub(in crate::source_control::scm::writing) reply: String,
+        pub(in crate::source_control::scm::writing) seen_prompt: Option<Arc<Mutex<Option<String>>>>,
     }
 
     #[async_trait]
-    impl EngineDriver for FakeBranchDriver {
+    impl EngineDriver for FakeWritingDriver {
         fn descriptor(&self) -> EngineDescriptor {
             EngineDescriptor {
                 id: self.id.clone(),
@@ -251,12 +252,15 @@ mod tests {
             self.writes
         }
 
-        async fn write_text(&self, _prompt: &str, _model: Option<&str>) -> Result<String> {
+        async fn write_text(&self, prompt: &str, _model: Option<&str>) -> Result<String> {
+            if let Some(seen) = &self.seen_prompt {
+                *seen.lock().unwrap() = Some(prompt.to_owned());
+            }
             Ok(self.reply.clone())
         }
     }
 
-    fn setup(dir: &TempDir) -> (Core, String) {
+    pub(in crate::source_control::scm::writing) fn setup(dir: &TempDir) -> (Core, String) {
         let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
         config.engines.lookup_latest = false;
         config.engines.known_engine_ids = Some(Vec::new());
@@ -280,10 +284,11 @@ mod tests {
     async fn generate_branch_name_handles_static_semantic_and_custom_modes() {
         let dir = TempDir::new();
         let (core, project_id) = setup(&dir);
-        core.engines.register(Arc::new(FakeBranchDriver {
+        core.engines.register(Arc::new(FakeWritingDriver {
             id: "writer".into(),
             writes: true,
             reply: r#"{"branch":"release/oauth-login"}"#.into(),
+            seen_prompt: None,
         }));
 
         // Static mode (default).

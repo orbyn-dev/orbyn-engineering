@@ -468,7 +468,7 @@ impl Drop for ProcessHandle {
     }
 }
 
-struct ScreenDc(HDC);
+pub(super) struct ScreenDc(pub(super) HDC);
 
 impl Drop for ScreenDc {
     fn drop(&mut self) {
@@ -479,7 +479,7 @@ impl Drop for ScreenDc {
     }
 }
 
-struct BitmapGuard(HBITMAP);
+pub(super) struct BitmapGuard(pub(super) HBITMAP);
 
 impl Drop for BitmapGuard {
     fn drop(&mut self) {

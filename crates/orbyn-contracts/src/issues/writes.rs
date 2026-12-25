@@ -1,6 +1,6 @@
 //! Issue write requests, links, reactions, work items, and tracker scopes.
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{IssueCloseReason, IssueReaction, TrackerKind};
@@ -170,23 +170,13 @@ pub struct IssueTemplate {
 }
 }
 
-/// A required field that may be `null`: a present `null` is `None`, a missing field is refused (serde would
-/// otherwise read a missing `Option` as `None`).
-fn required<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer)
-}
-
 wire! {
 /// Binds a project to the connected tracker and scope its issues come from, or unbinds it (docs/issues.md,
 /// "Create, comment, react, templates and project binding"). `tracker: null` unbinds; a binding names one scope.
 pub struct SetProjectIssueTracker {
     /// The tracker to bind; `null` unbinds. The field is required: a body without it is refused rather than read as
     /// an unbind a client did not ask for.
-    #[serde(deserialize_with = "required")]
+    #[serde(deserialize_with = "crate::crew::required")]
     pub tracker: Option<TrackerKind>,
     /// The one scope of the connection the project's issues come from; required when binding.
     #[serde(default)]

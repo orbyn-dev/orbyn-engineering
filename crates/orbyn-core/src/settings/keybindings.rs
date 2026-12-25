@@ -489,7 +489,6 @@ pub(crate) fn write_synced_rules(
             "Fix the keybindings file before changing it here.".into(),
         ));
     }
-    let before = own.len();
     let mut changed = false;
     // The same chord however it is spelled: `Mod+Y` and `mod+y` are one rule.
     let same_chord = |a: &KeybindingRule, b: &KeybindingRule| {
@@ -507,7 +506,7 @@ pub(crate) fn write_synced_rules(
         own.push(rule.clone());
         changed = true;
     }
-    if changed || own.len() != before {
+    if changed {
         write_rules(path, &own)?;
     }
     Ok(changed)

@@ -141,7 +141,7 @@ fn proposal_name(group: &ReadyLessonGroup) -> String {
 
 /// The fixed-template SKILL.md for one group, or none when the composed text looks like a secret. The body carries the
 /// lessons' own texts as bullets, newest first, while they fit; the proposal still lists every source lesson id.
-fn proposal_text(group: &ReadyLessonGroup) -> Result<Option<String>> {
+fn proposal_text(group: &ReadyLessonGroup) -> Option<String> {
     let name = proposal_name(group);
     let mut text = format!("---\nname: {name}\ndescription: {DESCRIPTION}\n---\n\n");
     for lesson in &group.lessons {
@@ -154,12 +154,12 @@ fn proposal_text(group: &ReadyLessonGroup) -> Result<Option<String>> {
     }
     let text = text.trim_end().to_owned();
     if text.chars().count() > PROPOSAL_TEXT_MAX {
-        return Ok(None);
+        return None;
     }
     if refuse_secret_text(&text).is_err() {
-        return Ok(None);
+        return None;
     }
-    Ok(Some(text))
+    Some(text)
 }
 
 impl Core {
@@ -249,7 +249,7 @@ impl Core {
 
     fn make_skill_proposals(&self, project_id: &str) -> Result<()> {
         for group in self.store.crew_group_ready(project_id)? {
-            let Some(text) = proposal_text(&group)? else {
+            let Some(text) = proposal_text(&group) else {
                 tracing::warn!(
                     group = %group.group_key,
                     "a skill proposal's text was refused by the secret scan"

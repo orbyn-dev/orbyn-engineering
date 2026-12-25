@@ -5,7 +5,6 @@ use orbyn_contracts::{ExplorerEntryKind, FileMetadata, Thread};
 use crate::error::{CoreError, Result};
 use crate::governance::approvals::WriteScope;
 use crate::store::thread_repos::ThreadRepoRecord;
-use crate::util::sha256_hex;
 
 #[cfg(target_os = "macos")]
 pub(crate) fn opened_path(file: &std::fs::File) -> std::io::Result<PathBuf> {
@@ -144,10 +143,6 @@ pub(crate) fn open_inside(
         return Err(refused());
     }
     Ok((file, opened))
-}
-
-pub(super) fn revision_of(bytes: &[u8]) -> String {
-    sha256_hex(bytes)
 }
 
 /// What one entry of a checkout is, from its own record: kind, size, permissions and

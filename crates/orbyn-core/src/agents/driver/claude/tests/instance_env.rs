@@ -1,42 +1,9 @@
 use super::*;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::agents::driver::codex::tests::instance_env::{env_for, wait_for};
 use crate::credentials::{InstanceSecrets, MemoryBackend};
 use orbyn_contracts::ProviderInstance;
-
-fn env_for(
-    secrets: &InstanceSecrets,
-    instance: &ProviderInstance,
-    endpoint: Option<&str>,
-) -> InstanceEnv {
-    let plain: Vec<(String, String)> = instance
-        .environment
-        .iter()
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    let secrets = secrets
-        .take_for_spawn_bound(&instance.id, endpoint)
-        .into_iter()
-        .map(|(key, secret)| (key, secret.expose().to_owned()))
-        .collect();
-    InstanceEnv { plain, secrets }
-}
-
-fn wait_for(path: &std::path::Path) -> String {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Ok(text) = std::fs::read_to_string(path)
-            && !text.is_empty()
-        {
-            return text;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the fake Claude CLI never wrote its environment"
-        );
-        std::thread::yield_now();
-    }
-}
 
 #[cfg(unix)]
 #[tokio::test]

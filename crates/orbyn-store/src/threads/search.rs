@@ -48,8 +48,10 @@ pub struct SearchPage {
 /// [`Store::search_messages`] returns, in the same order.
 #[derive(Clone, Debug, Default)]
 pub struct SearchCursor {
-    /// The `(ts, seq)` of the last message the scan read, newest-first.
-    after: Option<(String, i64)>,
+    /// The `(ts, seq, thread_id, run_key, message_id)` of the last message the scan read,
+    /// matching `thread_messages_by_time_seq` (`ts DESC, seq DESC`) and the `WITHOUT ROWID`
+    /// primary-key tie-breaker `(thread_id ASC, run_key ASC, message_id ASC)`.
+    after: Option<(String, i64, String, String, String)>,
     scanned: usize,
     emitted: usize,
     limit: usize,
@@ -317,7 +319,7 @@ impl Store {
         let (mut sql, mut values) = if let Some(match_expr) = fts_match {
             (
                 String::from(
-                    "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text
+                    "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text, m.run_key
                      FROM thread_messages_fts
                      JOIN thread_messages_fts_map fm ON fm.fts_id = thread_messages_fts.rowid
                      JOIN thread_messages m
@@ -334,7 +336,7 @@ impl Store {
         } else {
             (
                 String::from(
-                    "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text
+                    "SELECT m.thread_id, t.title, t.project_id, m.message_id, m.seq, m.role, m.ts, m.text, m.run_key
                      FROM thread_messages m JOIN threads t ON t.id = m.thread_id
                      WHERE (t.archived_at IS NOT NULL) = ?
                        AND NOT (m.role = 'user' AND LTRIM(m.text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')",
@@ -357,13 +359,21 @@ impl Store {
             sql.push_str(" AND m.text LIKE ? ESCAPE '\\'");
             values.push(like_pattern(word).into());
         }
-        if let Some((ts, seq)) = &cursor.after {
-            sql.push_str(" AND (m.ts < ? OR (m.ts = ? AND m.seq < ?))");
+        if let Some((ts, seq, thread_id, run_key, message_id)) = &cursor.after {
+            sql.push_str(
+                " AND (m.ts < ? OR (m.ts = ? AND (m.seq < ? OR (m.seq = ? AND (m.thread_id, m.run_key, m.message_id) > (?, ?, ?)))))",
+            );
             values.push(ts.clone().into());
             values.push(ts.clone().into());
             values.push((*seq).into());
+            values.push((*seq).into());
+            values.push(thread_id.clone().into());
+            values.push(run_key.clone().into());
+            values.push(message_id.clone().into());
         }
-        sql.push_str(" ORDER BY m.ts DESC, m.seq DESC LIMIT ?");
+        sql.push_str(
+            " ORDER BY m.ts DESC, m.seq DESC, m.thread_id ASC, m.run_key ASC, m.message_id ASC LIMIT ?",
+        );
         values.push(SqlValue::from(i64::try_from(rows).unwrap_or(i64::MAX)));
 
         let conn = self.reader();
@@ -378,9 +388,18 @@ impl Store {
         let mut at_limit = false;
         while let Some(row) = read_rows.next()? {
             read += 1;
-            let ts: String = row.get(6)?;
+            let thread_id: String = row.get(0)?;
+            let message_id: String = row.get(3)?;
             let seq: i64 = row.get(4)?;
-            cursor.after = Some((ts.clone(), seq));
+            let ts: String = row.get(6)?;
+            let run_key: String = row.get(8)?;
+            cursor.after = Some((
+                ts.clone(),
+                seq,
+                thread_id.clone(),
+                run_key,
+                message_id.clone(),
+            ));
             let role: String = row.get(5)?;
             let text: String = row.get(7)?;
             if crate::threads::is_internal_chief_nudge_text(&role, &text) {
@@ -399,10 +418,10 @@ impl Store {
                 break;
             }
             page.hits.push(MessageHit {
-                thread_id: row.get(0)?,
+                thread_id,
                 thread_title: row.get(1)?,
                 project_id: row.get(2)?,
-                message_id: row.get(3)?,
+                message_id,
                 seq,
                 role,
                 ts,

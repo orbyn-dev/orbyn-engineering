@@ -118,6 +118,11 @@ async fn acknowledge_engine_notice(
     )?))
 }
 
+/// `?refresh=1` or `?refresh=true` forces a fresh probe instead of using the cached value.
+fn refresh_of(query: &HashMap<String, String>) -> bool {
+    matches!(query.get("refresh").map(String::as_str), Some("1" | "true"))
+}
+
 /// What the thread's engine has available: servers, connectors, plugins and tools.
 async fn thread_tools(
     State(state): State<AppState>,
@@ -125,10 +130,7 @@ async fn thread_tools(
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(
-        state
-            .core
-            .thread_tools(&id, query.contains_key("refresh"))
-            .await?,
+        state.core.thread_tools(&id, refresh_of(&query)).await?,
     ))
 }
 
@@ -139,10 +141,7 @@ async fn engine_tools(
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(
-        state
-            .core
-            .engine_tools(&id, query.contains_key("refresh"))
-            .await?,
+        state.core.engine_tools(&id, refresh_of(&query)).await?,
     ))
 }
 async fn engine_models(

@@ -2,10 +2,7 @@
 
 use orbyn_contracts::FlowArtifactPrunedReason;
 
-#[allow(unused_imports)]
-pub use orbyn_crew::workspace::artifact_retention::{
-    DEFAULT_ARTIFACT_RETENTION_DAYS, delete_task_artifact_blobs,
-};
+pub use orbyn_crew::workspace::artifact_retention::DEFAULT_ARTIFACT_RETENTION_DAYS;
 
 use crate::app::Core;
 use crate::error::Result;

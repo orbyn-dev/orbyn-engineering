@@ -98,8 +98,18 @@ impl Store {
         through: i64,
         excluded_runs: &[String],
     ) -> Result<Vec<ThreadEvent>> {
+        self.effective_handoff_events_with_clear(thread_id, through, excluded_runs)
+            .map(|(_, events)| events)
+    }
+
+    pub(super) fn effective_handoff_events_with_clear(
+        &self,
+        thread_id: &str,
+        through: i64,
+        excluded_runs: &[String],
+    ) -> Result<(i64, Vec<ThreadEvent>)> {
         if through <= 0 {
-            return Ok(Vec::new());
+            return Ok((0, Vec::new()));
         }
         let conn = self.reader();
         let clear_seq: i64 = conn
@@ -154,7 +164,7 @@ impl Store {
             }
         }
         kept.reverse();
-        Ok(kept)
+        Ok((clear_seq, kept))
     }
 
     /// The conversation up to `through`, within budget, keeping the newest text.

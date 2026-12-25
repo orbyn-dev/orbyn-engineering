@@ -15,7 +15,8 @@
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde_json::json;
 
-use super::{AuditRecord, Store, insert_audit};
+use super::Store;
+use super::crew_lessons::{audit, audit_person};
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
 
@@ -142,50 +143,6 @@ fn check_open(current: &CrewSkillProposal) -> Result<()> {
     Ok(())
 }
 
-fn audit(
-    tx: &Transaction<'_>,
-    action: &str,
-    target: &str,
-    detail: serde_json::Value,
-) -> Result<()> {
-    insert_audit(
-        tx,
-        &AuditRecord {
-            actor: "core".to_owned(),
-            action: action.to_owned(),
-            target: target.to_owned(),
-            decision: None,
-            source: "core".to_owned(),
-            thread_id: None,
-            run_id: None,
-            detail,
-        },
-    )?;
-    Ok(())
-}
-
-fn audit_person(
-    tx: &Transaction<'_>,
-    action: &str,
-    target: &str,
-    detail: serde_json::Value,
-) -> Result<()> {
-    insert_audit(
-        tx,
-        &AuditRecord {
-            actor: "user".to_owned(),
-            action: action.to_owned(),
-            target: target.to_owned(),
-            decision: None,
-            source: "user".to_owned(),
-            thread_id: None,
-            run_id: None,
-            detail,
-        },
-    )?;
-    Ok(())
-}
-
 impl Store {
     /// Every proposal of one repository, newest first, whatever its state.
     pub fn skill_proposals(&self, project_id: &str) -> Result<Vec<CrewSkillProposal>> {
@@ -280,6 +237,7 @@ impl Store {
             let id = format!("prop_{}", new_id());
             audit(
                 tx,
+                "core",
                 "crew.proposal.create",
                 &id,
                 json!({

@@ -1,4 +1,4 @@
-use super::{MAX_ITEM_CHARS, MAX_LIST_ITEMS, validate_safe_text, validate_text_list};
+use super::{MAX_ITEM_CHARS, MAX_LIST_ITEMS, validate_safe_text};
 use crate::app::Core;
 use orbyn_contracts::{AgUiEvent, ChangeStatus, CheckOutcome};
 use serde_json::Value;
@@ -23,11 +23,7 @@ fn clean_line(text: &str) -> Option<String> {
     validate_safe_text(&clipped, MAX_ITEM_CHARS, false, "checkpoint").ok()
 }
 fn clean_path(path: &str) -> Option<String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() || trimmed.chars().count() > MAX_ITEM_CHARS {
-        return None;
-    }
-    validate_safe_text(trimmed, MAX_ITEM_CHARS, false, "changedFiles").ok()
+    validate_safe_text(path, MAX_ITEM_CHARS, false, "changedFiles").ok()
 }
 fn plan_items(content: &Value) -> Vec<(String, Option<String>)> {
     let raw = content
@@ -121,12 +117,6 @@ impl Core {
                 push_bounded(&mut progress.verified_evidence, clean_line(&text));
             }
         }
-        progress.completed_steps =
-            validate_text_list(progress.completed_steps, "completedSteps").unwrap_or_default();
-        progress.changed_files =
-            validate_text_list(progress.changed_files, "changedFiles").unwrap_or_default();
-        progress.verified_evidence =
-            validate_text_list(progress.verified_evidence, "verifiedEvidence").unwrap_or_default();
         progress
     }
 }

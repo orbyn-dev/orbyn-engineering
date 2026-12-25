@@ -290,13 +290,7 @@ fn marker_state_at(events: &[ThreadEvent], seq: i64) -> Option<&str> {
     }
 }
 
-fn attribute<'a>(header: &'a str, name: &str) -> Option<&'a str> {
-    let needle = format!("{name}=\"");
-    let start = header.find(&needle)? + needle.len();
-    let rest = &header[start..];
-    let end = rest.find('"')?;
-    Some(&rest[..end])
-}
+use crate::crew::skill_inventory::attribute;
 
 /// Find the block in context whose digest, header and counts match the service-written shown
 /// record. Scans every occurrence, so an earlier spoofed block cannot hide the genuine one; a

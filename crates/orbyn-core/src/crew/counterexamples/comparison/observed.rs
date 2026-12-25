@@ -5,11 +5,8 @@
 use orbyn_contracts::{ComparisonVariant, RunnerTree, RunnerVariant};
 
 use super::super::RunnerFailure;
+use super::super::reality::object_id;
 use super::support;
-
-pub(super) fn object_id(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
 
 /// A variant-aware runner must identify the clean tree it executed and prove it is the frozen
 /// base or candidate revision. A missing, dirty or mismatched tree is inconclusive, never a pass.
@@ -69,9 +66,7 @@ pub(super) fn validate_observed_tree(
         });
     }
     if stamp.tree_digest != tree.tree_digest
-        || stamp.tree.trim().is_empty()
         || stamp.tree != tree.tree
-        || stamp.commit.trim().is_empty()
         || stamp.commit != tree.commit
     {
         return Err(RunnerFailure {

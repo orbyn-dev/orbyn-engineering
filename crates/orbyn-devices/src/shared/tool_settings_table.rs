@@ -294,8 +294,8 @@ pub(super) fn permission(platform: DevicePlatform, id: &str) -> Option<FixedPerm
         .copied()
 }
 
-/// The preset names this platform offers.
-pub(super) fn places(_platform: DevicePlatform) -> &'static [&'static str] {
+/// The fixed preset place names offered on every platform.
+pub(super) fn places() -> &'static [&'static str] {
     &PLACE_NAMES
 }
 

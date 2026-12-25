@@ -241,7 +241,7 @@ where
                 if pending.remove(&id).is_some()
                     && let Some(response) = response
                 {
-                    let frame = elicitation::response(&id, &response);
+                    let frame = elicitation::elicitation_reply(&id, &response);
                     let _ = write_frame(stdin, &frame, "answer an MCP elicitation").await;
                 }
             }

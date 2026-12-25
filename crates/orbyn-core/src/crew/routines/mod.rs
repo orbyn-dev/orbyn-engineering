@@ -16,10 +16,9 @@ use orbyn_contracts::{
     CreateRoutineChainRequest, CrewRoutineChain, CrewRoutineReceipt, RoutineReceiptStatus,
     RoutineTriggerOutcome,
 };
-use serde_json::json;
 
 use crate::app::Core;
-use crate::crew::guard::find_secret;
+use crate::crew::decisions::validate_safe_text;
 use crate::error::{CoreError, Result};
 use crate::store::crew_routines::{CreateRoutineChainParams, EvaluateRoutineTriggerParams};
 use crate::util::{format_unix, new_id, now, unix_now};
@@ -35,36 +34,6 @@ pub const RECEIPT_RETENTION_SECS: i64 = 7 * 24 * 60 * 60;
 
 const MAX_NAME_CHARS: usize = 160;
 const MAX_REVISION_CHARS: usize = 128;
-
-fn validate_safe_text(text: &str, max_chars: usize, field: &str) -> Result<String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err(CoreError::Invalid(format!("{field} cannot be empty.")));
-    }
-    if trimmed.chars().count() > max_chars {
-        return Err(CoreError::Invalid(format!(
-            "{field} exceeds {max_chars} characters."
-        )));
-    }
-    if trimmed
-        .chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
-    {
-        return Err(CoreError::Invalid(format!(
-            "{field} contains unsupported control characters."
-        )));
-    }
-    if find_secret(&json!(trimmed)).is_some()
-        || !crate::redaction::Redactor::locked()
-            .spans(trimmed)
-            .is_empty()
-    {
-        return Err(CoreError::Invalid(format!(
-            "{field} cannot contain secrets or credentials."
-        )));
-    }
-    Ok(trimmed.to_owned())
-}
 
 fn validate_quiet_hours(start: Option<u8>, end: Option<u8>) -> Result<(Option<u8>, Option<u8>)> {
     match (start, end) {
@@ -110,8 +79,8 @@ impl Core {
         created_by: &str,
     ) -> Result<CrewRoutineChain> {
         self.routines_access(project_id)?;
-        let name = validate_safe_text(&req.name, MAX_NAME_CHARS, "name")?;
-        let actor = validate_safe_text(created_by, 80, "created_by")?;
+        let name = validate_safe_text(&req.name, MAX_NAME_CHARS, false, "name")?;
+        let actor = validate_safe_text(created_by, 80, false, "created_by")?;
         let (quiet_start, quiet_end) =
             validate_quiet_hours(req.quiet_hours_start, req.quiet_hours_end)?;
 
@@ -156,7 +125,7 @@ impl Core {
         actor: &str,
     ) -> Result<CrewRoutineChain> {
         self.routines_access(project_id)?;
-        let actor = validate_safe_text(actor, 80, "actor")?;
+        let actor = validate_safe_text(actor, 80, false, "actor")?;
         let next_id = next_routine_id.map(str::trim).filter(|s| !s.is_empty());
 
         let ts = now();
@@ -186,7 +155,12 @@ impl Core {
         has_approval: bool,
     ) -> Result<RoutineTriggerOutcome> {
         self.routines_access(project_id)?;
-        let revision = validate_safe_text(source_revision, MAX_REVISION_CHARS, "source_revision")?;
+        let revision = validate_safe_text(
+            source_revision,
+            MAX_REVISION_CHARS,
+            false,
+            "source_revision",
+        )?;
         if current_hour_utc > 23 {
             return Err(CoreError::Invalid(
                 "current_hour_utc must be between 0 and 23.".into(),
@@ -223,7 +197,12 @@ impl Core {
         source_revision: &str,
     ) -> Result<CrewRoutineReceipt> {
         self.routines_access(project_id)?;
-        let revision = validate_safe_text(source_revision, MAX_REVISION_CHARS, "source_revision")?;
+        let revision = validate_safe_text(
+            source_revision,
+            MAX_REVISION_CHARS,
+            false,
+            "source_revision",
+        )?;
         let receipt = self
             .store
             .get_crew_routine_receipt(project_id, routine_id, &revision)?

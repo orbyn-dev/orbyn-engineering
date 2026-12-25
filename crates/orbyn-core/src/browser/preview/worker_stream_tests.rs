@@ -1,6 +1,5 @@
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -9,20 +8,18 @@ use orbyn_contracts::{
     WorkerPreviewFrameMeta,
 };
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, watch};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_util::sync::CancellationToken;
 
 use super::crash::{Crashes, bring_back, watch_document};
 use super::pump::pump;
+use super::tests::build_fixture_tab;
 use super::worker_stream::{
     FOCUSED_CADENCE_INTERVAL, FrameEpochGuard, PreviewCadence, PreviewCadenceTracker,
     PrivacyDecision, THUMBNAIL_CADENCE_INTERVAL, build_worker_frame, classify_private_surface,
     ensure_preview_input_allowed, pointer_kind_for_workspace,
 };
-use super::{AgentControl, AgentLeaseSignal, PreviewManager, Tab, lock};
-use crate::browser::preview_bridge::Bridge;
-use crate::governance::computer::cdp::{BrowserSession, LaunchOptions};
+use super::{PreviewManager, Tab, lock};
+use crate::governance::computer::cdp::BrowserSession;
 
 fn sample_meta(
     workspace_id: &str,
@@ -154,52 +151,22 @@ fn make_tab(
     control: &str,
     workspace_mode: Option<SessionWorkspaceMode>,
 ) -> Arc<Tab> {
-    let (frames, _) = broadcast::channel(8);
-    let (worker_frames, _) = broadcast::channel(16);
-    let (worker_pointers, _) = broadcast::channel(16);
-    let (pointers, _) = broadcast::channel(16);
-    let (agent_paused_tx, _) = watch::channel(AgentLeaseSignal::default());
-    Arc::new(Tab {
-        info: Mutex::new(
-            serde_json::from_value(json!({
-                "id": "tab-1", "thread_id": "thread-1", "url": url,
-                "control": control, "recording": false, "viewers": 0,
-                "width": 1280, "height": 800, "can_go_back": false,
-                "can_go_forward": false, "title": "App", "zoom": 1.0,
-                "appearance": "system", "mobile": false, "private": false,
-                "profile": null, "opened_by": "agent", "crashed": false, "load": "idle"
-            }))
-            .unwrap(),
-        ),
-        session: tokio::sync::Mutex::new(session),
-        frames,
-        worker_frames,
-        worker_frame_sequence: AtomicU64::new(0),
-        worker_pointers,
-        worker_pointer_sequence: AtomicU64::new(0),
-        initial_frame_pending: AtomicBool::new(false),
-        pointers,
-        trace: Mutex::new(crate::browser::preview_trace::Trace::default()),
-        recording: Mutex::new(None),
-        stop: CancellationToken::new(),
-        stop_load: tokio::sync::Notify::new(),
-        agent_control: Mutex::new(AgentControl::Idle),
-        agent_paused_tx,
-        profile: PathBuf::new(),
-        keep_profile: true,
-        browser: PathBuf::new(),
-        options: LaunchOptions::default(),
-        bridge: Mutex::new(Bridge::default()),
-        files: PathBuf::new(),
-        cadence_tracker: Mutex::new(PreviewCadenceTracker::default()),
-        viewport_epoch: AtomicU64::new(1),
-        in_flight_navigation: AtomicBool::new(false),
+    build_fixture_tab(
+        session,
+        json!({
+            "id": "tab-1", "thread_id": "thread-1", "url": url,
+            "control": control, "recording": false, "viewers": 0,
+            "width": 1280, "height": 800, "can_go_back": false,
+            "can_go_forward": false, "title": "App", "zoom": 1.0,
+            "appearance": "system", "mobile": false, "private": false,
+            "profile": null, "opened_by": "agent", "crashed": false, "load": "idle"
+        }),
         workspace_mode,
-        workspace_id: "ws-worker-1".into(),
-        workspace_generation: 3,
-        worker_id: "worker-1".into(),
-        worker_name: "Worker One".into(),
-    })
+        "ws-worker-1",
+        3,
+        "worker-1",
+        "Worker One",
+    )
 }
 
 #[test]

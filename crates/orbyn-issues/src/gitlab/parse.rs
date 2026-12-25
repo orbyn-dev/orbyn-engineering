@@ -338,35 +338,13 @@ pub(super) fn award_name(reaction: IssueReaction) -> &'static str {
 /// holds it, so the counts are the person's own.
 pub(super) fn reaction_counts(rows: &Value) -> Option<Vec<IssueReactionCount>> {
     let rows = rows.as_array()?;
-    let mut counts: Vec<IssueReactionCount> = Vec::new();
-    for row in rows {
-        let Some(name) = row
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|n| !n.is_empty())
-        else {
-            continue;
-        };
-        if let Some(count) = counts.iter_mut().find(|count| count.content == name) {
-            count.count = count.count.saturating_add(1);
-        } else {
-            counts.push(IssueReactionCount {
-                content: name.to_owned(),
-                count: 1,
-            });
-        }
-    }
-    Some(counts)
+    Some(crate::shared::group_reaction_counts(rows, "name"))
 }
 
 /// A GitLab note id: a 64-bit numeric id, up to 19 digits (note ids are global and already ten digits today),
 /// because an award is removed by the note's own award id path.
 pub(super) fn note_id_ok(comment: &str) -> Result<()> {
-    if comment.is_empty()
-        || comment.len() > 19
-        || !comment.chars().all(|c| c.is_ascii_digit())
-        || comment.parse::<u64>().is_err()
-    {
+    if comment.is_empty() || comment.len() > 19 || !comment.chars().all(|c| c.is_ascii_digit()) {
         return Err(CoreError::Invalid(
             "That comment id is not a GitLab note.".into(),
         ));

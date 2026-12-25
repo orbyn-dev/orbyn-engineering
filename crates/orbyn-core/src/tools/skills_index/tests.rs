@@ -57,10 +57,6 @@ fn find<'a>(index: &'a SkillIndex, name: &str) -> &'a IndexedSkill {
     })
 }
 
-fn page(value: &Value) -> &Value {
-    value
-}
-
 fn suggestions(value: &Value) -> &Vec<Value> {
     value["suggestions"].as_array().unwrap()
 }
@@ -342,7 +338,7 @@ fn a_long_single_description_is_trimmed_and_marked_to_fit_the_budget() {
         text.len()
     );
     assert_eq!(suggestions(&value).len(), 1);
-    let entry = page(&suggestions(&value)[0]);
+    let entry = &suggestions(&value)[0];
     assert_eq!(entry["name"], "long-one");
     assert_eq!(entry["description_truncated"], true);
     let description = entry["description"].as_str().unwrap();
@@ -421,8 +417,6 @@ fn metadata_body_and_referenced_file_changes_each_trigger_one_refresh_with_indep
     // Body-only: instructions change while front matter metadata stays identical.
     let skill_md = root.join("skills/skill-0000/SKILL.md");
     let original = std::fs::read_to_string(&skill_md).unwrap();
-    // Keep the same byte length so only modification time can reveal the change;
-    // append a line in another test if the filesystem has coarse timestamps.
     std::fs::write(
         &skill_md,
         format!("{original}\nOne more instruction line.\n"),

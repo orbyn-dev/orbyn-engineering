@@ -246,101 +246,23 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
-    use async_trait::async_trait;
-    use orbyn_contracts::{AuthState, EngineCapabilities, EngineTier, PermissionMode};
     use serde_json::json;
 
+    use super::super::branch_name::tests::{FakeWritingDriver, setup};
     use super::*;
-    use crate::agents::driver::{
-        EngineDescriptor, EngineDriver, EngineEvent, EngineProbe, RunHandle, RunSpec,
-    };
-    use crate::app::CoreConfig;
-    use crate::store::NewProject;
     use crate::testing::TempDir;
-
-    struct FakeGuideDriver {
-        id: String,
-        writes: bool,
-        reply: String,
-        seen_prompt: Arc<Mutex<Option<String>>>,
-    }
-
-    #[async_trait]
-    impl EngineDriver for FakeGuideDriver {
-        fn descriptor(&self) -> EngineDescriptor {
-            EngineDescriptor {
-                id: self.id.clone(),
-                name: self.id.clone(),
-                tier: EngineTier::Native,
-                capabilities: EngineCapabilities {
-                    permission_modes: PermissionMode::ALL.to_vec(),
-                    ..Default::default()
-                },
-            }
-        }
-
-        async fn probe(&self) -> EngineProbe {
-            EngineProbe {
-                path: Some(PathBuf::from("fake")),
-                auth: Some(AuthState::LoggedIn),
-                ..EngineProbe::default()
-            }
-        }
-
-        async fn start_run(
-            &self,
-            _spec: RunSpec,
-            _events: tokio::sync::mpsc::Sender<EngineEvent>,
-        ) -> Result<RunHandle> {
-            Err(CoreError::Unsupported("unused".into()))
-        }
-
-        fn supports_one_shot(&self) -> bool {
-            self.writes
-        }
-
-        fn supports_writing(&self) -> bool {
-            self.writes
-        }
-
-        async fn write_text(&self, prompt: &str, _model: Option<&str>) -> Result<String> {
-            *self.seen_prompt.lock().unwrap() = Some(prompt.to_owned());
-            Ok(self.reply.clone())
-        }
-    }
-
-    fn setup(dir: &TempDir) -> (Core, String) {
-        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
-        config.engines.lookup_latest = false;
-        config.engines.known_engine_ids = Some(Vec::new());
-        let core = Core::open(config).unwrap();
-        let proj_dir = dir.path().join("proj");
-        std::fs::create_dir_all(&proj_dir).unwrap();
-        let project = core
-            .store
-            .add_project(NewProject {
-                path: proj_dir.to_str().unwrap(),
-                name: "proj",
-                is_git: false,
-                managed: false,
-                scratch: false,
-            })
-            .unwrap();
-        (core, project.id)
-    }
 
     #[tokio::test]
     async fn generate_review_guide_text_enforces_enabled_and_supports_writing() {
         let dir = TempDir::new();
         let (core, project_id) = setup(&dir);
-        core.engines.register(Arc::new(FakeGuideDriver {
+        core.engines.register(Arc::new(FakeWritingDriver {
             id: "readonly".into(),
             writes: false,
             reply: String::new(),
-            seen_prompt: Arc::new(Mutex::new(None)),
+            seen_prompt: None,
         }));
 
         // Disabled by default.
@@ -368,14 +290,14 @@ mod tests {
         let dir = TempDir::new();
         let (core, project_id) = setup(&dir);
         let seen = Arc::new(Mutex::new(None));
-        core.engines.register(Arc::new(FakeGuideDriver {
+        core.engines.register(Arc::new(FakeWritingDriver {
             id: "writer".into(),
             writes: true,
             reply: r#"```json
 {"stops":[{"title":"Auth middleware","summary":"Validates bearer token.","files":[{"path":"src/auth.rs","note":"Check expiry"}],"questions":["Is clock skew handled?"]}]}
 ```"#
             .into(),
-            seen_prompt: seen.clone(),
+            seen_prompt: Some(seen.clone()),
         }));
         core.set_preferences(
             Some(&project_id),

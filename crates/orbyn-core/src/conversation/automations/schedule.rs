@@ -20,7 +20,7 @@ pub fn next_run(schedule: &TaskSchedule, from: i64) -> Result<Option<i64>> {
     match schedule.kind.as_str() {
         "webhook" | "after_thread" => Ok(None),
         "interval" => Ok(Some(from + interval_seconds(schedule)?)),
-        "fixed_time" => next_fixed(schedule, from).map(Some),
+        "fixed_time" => next_fixed_after(schedule, from, None).map(Some),
         _ => Err(CoreError::Invalid("Unknown schedule.".into())),
     }
 }
@@ -56,10 +56,6 @@ pub fn next_after_fire(
         }
         _ => next_run(schedule, now),
     }
-}
-
-fn next_fixed(schedule: &TaskSchedule, from: i64) -> Result<i64> {
-    next_fixed_after(schedule, from, None)
 }
 
 /// Computes the next wall-clock occurrence strictly after `from`. When `previous_due` is
@@ -118,10 +114,6 @@ mod tests {
     use super::*;
     use crate::util::{format_unix, parse_time};
 
-    fn rfc3339(unix: i64) -> Option<String> {
-        Some(format_unix(unix))
-    }
-
     #[test]
     fn a_fixed_time_lands_on_the_next_allowed_day_in_its_zone() {
         // 2026-11-02 is a Monday; this is 12:00 UTC on it.
@@ -136,11 +128,11 @@ mod tests {
             only_on_success: false,
         };
         let tomorrow = next_run(&schedule(vec![], 0), monday).unwrap().unwrap();
-        assert_eq!(rfc3339(tomorrow).unwrap(), "2026-11-03T09:30:00Z");
+        assert_eq!(format_unix(tomorrow), "2026-11-03T09:30:00Z");
         let friday = next_run(&schedule(vec![5], 0), monday).unwrap().unwrap();
-        assert_eq!(rfc3339(friday).unwrap(), "2026-11-06T09:30:00Z");
+        assert_eq!(format_unix(friday), "2026-11-06T09:30:00Z");
         let later_today = next_run(&schedule(vec![], -300), monday).unwrap().unwrap();
-        assert_eq!(rfc3339(later_today).unwrap(), "2026-11-02T14:30:00Z");
+        assert_eq!(format_unix(later_today), "2026-11-02T14:30:00Z");
         assert!(next_run(&schedule(vec![9], 0), monday).is_err());
         let interval = TaskSchedule {
             kind: "interval".into(),
@@ -223,13 +215,13 @@ mod tests {
         let next = next_after_fire(&fixed(660), monday, tuesday)
             .unwrap()
             .unwrap();
-        assert_eq!(rfc3339(next).unwrap(), "2026-12-15T22:00:00Z"); // Wednesday 09:00 +11:00
+        assert_eq!(format_unix(next), "2026-12-15T22:00:00Z"); // Wednesday 09:00 +11:00
 
         // DST-style offset edit: the clock now reads 08:00 +10:00 (Tuesday local); 09:00 local is
         // still ahead, so the wall-clock anchor lands at 09:00 +10:00 = 2026-12-14T23:00:00Z rather
         // than Wednesday 09:00 +11:00 (2026-12-15T22:00:00Z).
         assert_eq!(
-            rfc3339(next_run(&fixed(600), tuesday - 3600).unwrap().unwrap()).unwrap(),
+            format_unix(next_run(&fixed(600), tuesday - 3600).unwrap().unwrap()),
             "2026-12-14T23:00:00Z"
         );
     }
@@ -255,14 +247,14 @@ mod tests {
         let next = next_after_fire(&fixed("01:30", -300, vec![]), fired_edt, after_fallback)
             .unwrap()
             .unwrap();
-        assert_eq!(rfc3339(next).unwrap(), "2026-11-02T06:30:00Z");
+        assert_eq!(format_unix(next), "2026-11-02T06:30:00Z");
 
         // Sunday-only weekly schedule across fall-back advances cleanly to next Sunday (7 days).
         let next_sunday =
             next_after_fire(&fixed("01:30", -300, vec![0]), fired_edt, after_fallback)
                 .unwrap()
                 .unwrap();
-        assert_eq!(rfc3339(next_sunday).unwrap(), "2026-11-08T06:30:00Z");
+        assert_eq!(format_unix(next_sunday), "2026-11-08T06:30:00Z");
 
         // Spring-forward skipped hour (US 2026-03-08): task fired at 02:30 EST (-05:00 = 07:30Z);
         // offset shifts to EDT (-04:00). 02:30 EDT (06:30Z) is already past, so next slot lands
@@ -271,6 +263,6 @@ mod tests {
         let next_spring = next_after_fire(&fixed("02:30", -240, vec![]), fired_est, fired_est)
             .unwrap()
             .unwrap();
-        assert_eq!(rfc3339(next_spring).unwrap(), "2026-03-09T06:30:00Z");
+        assert_eq!(format_unix(next_spring), "2026-03-09T06:30:00Z");
     }
 }

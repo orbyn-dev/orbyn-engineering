@@ -520,13 +520,13 @@ async fn execute<'js>(
             // running while it is inspected: the work a getter hides is still the script's CPU, and
             // the interrupt hook ends it, with `classify` reading that `cpu_hit` before anything else.
             let _script_clock = shared.resume_script();
-            let error = classify_caught(ctx, &caught, shared);
+            let error = classify_caught(&caught, shared);
             Err(error)
         }
     }
 }
 
-fn classify_caught(ctx: &Ctx<'_>, caught: &rquickjs::CaughtError<'_>, shared: &Shared) -> RunError {
+fn classify_caught(caught: &rquickjs::CaughtError<'_>, shared: &Shared) -> RunError {
     let mut error = classify(caught, shared);
     if let rquickjs::CaughtError::Exception(exception) = caught {
         let code: Option<String> = exception.get("code").ok();
@@ -541,7 +541,6 @@ fn classify_caught(ctx: &Ctx<'_>, caught: &rquickjs::CaughtError<'_>, shared: &S
     if shared.cpu_hit.load(Ordering::SeqCst) {
         return limit_error("The script used more than its CPU time.".into());
     }
-    let _ = ctx;
     error
 }
 

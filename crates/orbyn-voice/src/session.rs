@@ -324,7 +324,14 @@ impl VoiceSession {
                 }
                 StepOutcome::SpeechEnded | StepOutcome::StreamEnded => {
                     let finalized = self.stop(audio)?;
-                    return Ok(finalized.or(last_final));
+                    let non_empty = finalized
+                        .as_ref()
+                        .is_some_and(|t| !t.text.trim().is_empty());
+                    return Ok(if non_empty {
+                        finalized
+                    } else {
+                        last_final.or(finalized)
+                    });
                 }
             }
         }
@@ -551,3 +558,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "session_tests.rs"]
+mod tail_tests;

@@ -681,8 +681,11 @@ async fn icns_extent(reader: &mut tokio::fs::File, file_size: u64) -> Result<Opt
 }
 
 impl Core {
-    /// An imported copy, read whole: the inline form the badge shows.
-    fn imported_image(&self, hint: &str) -> Result<Option<ProjectIconImageData>> {
+    fn open_imported_image(
+        &self,
+        hint: &str,
+        max_bytes: Option<u64>,
+    ) -> Result<Option<(ResolvedImage, Vec<u8>)>> {
         let Some(name) = crate::project::project_image_import::imported_name(hint) else {
             return Ok(None);
         };
@@ -691,47 +694,13 @@ impl Core {
         else {
             return Ok(None);
         };
-        if metadata.len() > IMAGE_LIMIT as u64 {
+        if max_bytes.is_some_and(|limit| metadata.len() > limit) {
             return Ok(None);
         }
         let Some((media_type, mime)) = media_type(name) else {
             return Ok(None);
         };
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        std::io::Read::read_to_end(
-            &mut std::io::Read::take(file, IMAGE_LIMIT as u64 + 1),
-            &mut bytes,
-        )?;
-        if bytes.len() as u64 != metadata.len() {
-            return Err(CoreError::StaleOwner);
-        }
-        let mut digest = Sha256::new();
-        digest.update(mime.as_bytes());
-        digest.update([0]);
-        digest.update(&bytes);
-        Ok(Some(ProjectIconImageData {
-            source: ProjectIconSource::SavedImage,
-            relative_path: hint.to_owned(),
-            revision: hex(&digest.finalize()),
-            media_type,
-            data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
-        }))
-    }
-
-    /// An imported copy as a streamed file, for the raw image route.
-    fn imported_raw(&self, hint: &str) -> Result<Option<ResolvedImage>> {
-        let Some(name) = crate::project::project_image_import::imported_name(hint) else {
-            return Ok(None);
-        };
-        let Some((file, metadata)) =
-            crate::project::project_image_import::open(&self.config.data_dir, name)?
-        else {
-            return Ok(None);
-        };
-        let Some((media_type, mime)) = media_type(name) else {
-            return Ok(None);
-        };
-        let mut bytes = Vec::new();
         std::io::Read::read_to_end(
             &mut std::io::Read::take(file.try_clone()?, metadata.len() + 1),
             &mut bytes,
@@ -744,7 +713,7 @@ impl Core {
         digest.update([0]);
         digest.update(&bytes);
         let revision = hex(&digest.finalize());
-        Ok(Some(ResolvedImage {
+        let resolved = ResolvedImage {
             raw: crate::project::file_bytes::RawFile {
                 file,
                 name: name.to_owned(),
@@ -759,7 +728,26 @@ impl Core {
             revision,
             media_type,
             source: ProjectIconSource::SavedImage,
-        }))
+        };
+        Ok(Some((resolved, bytes)))
+    }
+
+    /// An imported copy, read whole: the inline form the badge shows.
+    fn imported_image(&self, hint: &str) -> Result<Option<ProjectIconImageData>> {
+        Ok(self
+            .open_imported_image(hint, Some(IMAGE_LIMIT as u64))?
+            .map(|(img, bytes)| ProjectIconImageData {
+                source: img.source,
+                relative_path: img.relative_path,
+                revision: img.revision,
+                media_type: img.media_type,
+                data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+            }))
+    }
+
+    /// An imported copy as a streamed file, for the raw image route.
+    fn imported_raw(&self, hint: &str) -> Result<Option<ResolvedImage>> {
+        Ok(self.open_imported_image(hint, None)?.map(|(img, _)| img))
     }
 
     async fn selected_project_image(

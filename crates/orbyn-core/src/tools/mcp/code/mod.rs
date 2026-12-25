@@ -186,18 +186,7 @@ impl Core {
             Some(step) => {
                 // A cancel that won the record while this step was already on its way wins the reply
                 // too: the engine must not read `completed` for a run the person ended.
-                let cancelled = self
-                    .store
-                    .code_run(&run_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|run| {
-                        run.error
-                            .as_deref()
-                            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                            .is_some_and(|error| error["kind"] == "cancelled")
-                    });
-                if cancelled {
+                if self.code_run_cancelled(&run_id) {
                     reply::cancelled(&run_id)
                 } else {
                     reply::finished(&run_id, &step, super::MAX_RESULT_BYTES)
@@ -206,18 +195,7 @@ impl Core {
             None => {
                 // A cancel drops the run's task, which ends the wait without a Step. The record is
                 // the truth: the outer call answers the same cancelled reply a resume does.
-                let cancelled = self
-                    .store
-                    .code_run(&run_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|run| {
-                        run.error
-                            .as_deref()
-                            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                            .is_some_and(|error| error["kind"] == "cancelled")
-                    });
-                if cancelled {
+                if self.code_run_cancelled(&run_id) {
                     reply::cancelled(&run_id)
                 } else {
                     if let Err(error) = self.store.code_run_set_status(&run_id, "paused", false) {
@@ -374,11 +352,8 @@ impl Core {
             .map(|live| (run_id.to_owned(), live))
     }
 
-    /// The answer for a replay whose restart lost the compare-and-set: it never says `completed`;
-    /// a cancelled row answers cancelled, anything else stays lost.
-    pub(crate) fn code_replay_taken(&self, run_id: &str) -> String {
-        let cancelled = self
-            .store
+    fn code_run_cancelled(&self, run_id: &str) -> bool {
+        self.store
             .code_run(run_id)
             .ok()
             .flatten()
@@ -387,8 +362,13 @@ impl Core {
                     .as_deref()
                     .and_then(|text| serde_json::from_str::<Value>(text).ok())
                     .is_some_and(|error| error["kind"] == "cancelled")
-            });
-        if cancelled {
+            })
+    }
+
+    /// The answer for a replay whose restart lost the compare-and-set: it never says `completed`;
+    /// a cancelled row answers cancelled, anything else stays lost.
+    pub(crate) fn code_replay_taken(&self, run_id: &str) -> String {
+        if self.code_run_cancelled(run_id) {
             reply::cancelled(run_id)
         } else {
             reply::lost(run_id, LOST)

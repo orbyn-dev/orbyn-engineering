@@ -106,10 +106,6 @@ impl CompiledCache {
 
 static CACHE: CompiledCache = CompiledCache::new();
 
-fn cached(key: String, build: impl FnOnce() -> Redactor) -> Arc<Redactor> {
-    CACHE.get_or_build(key, build)
-}
-
 fn problem(found: Problem) -> CoreError {
     CoreError::PatternRefused {
         code: "invalid_pattern",
@@ -157,7 +153,7 @@ pub fn redactor_from(
         Surface::Terminal => format!("terminal|v{rev}|{raw}"),
         Surface::Agents => format!("agents|{}|v{rev}|{raw}", project_id.unwrap_or("")),
     };
-    Ok(cached(key, || {
+    Ok(CACHE.get_or_build(key, || {
         Stored::parse(text.as_deref()).with_vault(Some((surface, project_id)), true, &needles)
     }))
 }
@@ -184,18 +180,19 @@ pub fn display_redactor(store: &Store) -> Result<Arc<Redactor>> {
     }
     let (rev, needles) = store.vault_redaction_needles();
     let key = format!("display|v{rev}|{}", text.as_deref().unwrap_or(""));
-    Ok(cached(key, || {
+    Ok(CACHE.get_or_build(key, || {
         Stored::parse(text.as_deref()).with_vault(None, false, &needles)
     }))
 }
 
-/// The detectors for a transcript file: see [`Stored::export_redactor`]. Settings that do not read give the default patterns
-/// (every format, no custom ones), never an empty set.
+/// The detectors for a transcript file, including vault needles via [`Stored::with_vault`].
+/// Settings that do not read give the default patterns (every format, no custom ones), never an
+/// empty set.
 pub fn export_redactor(store: &Store) -> Result<Arc<Redactor>> {
     let text = store.redaction_json()?;
     let (rev, needles) = store.vault_redaction_needles();
     let key = format!("export|v{rev}|{}", text.as_deref().unwrap_or(""));
-    Ok(cached(key, || {
+    Ok(CACHE.get_or_build(key, || {
         Stored::parse(text.as_deref()).with_vault(None, true, &needles)
     }))
 }
