@@ -216,7 +216,7 @@
     "crates/orbynd/tests/projects/media/project_image_picker.rs": 609,
     "crates/orbynd/tests/projects/repos/multi_repo.rs": 710,
     "crates/orbynd/tests/scm/checkpoints.rs": 659,
-    "crates/orbynd/tests/scm/scm.rs": 1326,
+    "crates/orbynd/tests/scm/scm.rs": 1324,
     "crates/orbynd/tests/scm/scm/pull_repo.rs": 603,
     "crates/orbynd/tests/scm/scm_writing.rs": 769,
     "crates/orbynd/tests/scm/worktree_cleanup.rs": 1095,
