@@ -14,13 +14,12 @@ import {
   isLoopbackUrl,
   isProfileUsable,
   isRecord,
-  modelsProbeUrlFor,
-  normalizeRoute,
   parseAllowedModels,
   parseAuthMode,
   parseExtraHeaders,
   parseProtocol,
   parseUrlMode,
+  resolveEndpointUrls,
   resolveScopeFromParams,
   scopeKey,
   validateEndpointUrl,
@@ -136,7 +135,7 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     }
 
     const prev = profiles.get(profileId) ?? null;
-    const normalizedRoute = normalizeRoute(protocol, urlMode, endpointUrl);
+    const { normalizedRoute } = resolveEndpointUrls(protocol, urlMode, endpointUrl);
     const loopback = isLoopbackUrl(endpointUrl);
     const extraHeaders = parseExtraHeaders(body.extra_headers);
     const allowedModels = parseAllowedModels(body.allowed_models, modelId);
@@ -278,7 +277,7 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     const prev = profiles.get(id);
     if (!prev) return err(404, "not_found", `Harness profile '${id}' not found.`);
     const opts = isRecord(body) ? body : {};
-    const probeUrl = modelsProbeUrlFor(prev.protocol, prev.url_mode, prev.endpoint_url);
+    const { modelsProbeUrl: probeUrl } = resolveEndpointUrls(prev.protocol, prev.url_mode, prev.endpoint_url);
     if (opts.cancel === true) {
       const cancelled: ProfileConnectionTestResult = {
         profile: structuredClone(prev),
@@ -390,7 +389,7 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     const urlError = validateEndpointUrl(endpointUrl, explicitLocalTrust, authMode);
     if (urlError) return err(400, "invalid_endpoint", urlError);
 
-    const probeUrl = modelsProbeUrlFor(protocol, urlMode, endpointUrl);
+    const { modelsProbeUrl: probeUrl } = resolveEndpointUrls(protocol, urlMode, endpointUrl);
     if (!probeUrl) {
       const unsupported: DiscoverHarnessModelsResult = {
         discovered_models: [],
