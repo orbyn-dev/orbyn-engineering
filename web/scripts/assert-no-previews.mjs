@@ -14,12 +14,11 @@ const markers = [
   "preview/crew",
   "preview\\/crew",
   "mergequeue-narrow-panel",
-  // Crew Designs v20 to v23 (features/crew/{escape,capacity,oracle,backtest,settings,shared}): a frame id of each group.
+  // Crew Designs v20 to v23 (features/crew/{escape,capacity,backtest,settings,shared}): a frame id of each group.
   // The shared stage and frame classes (cx-stage, cx-frame) are not markers: the live capacity and escape screens, which ship
   // behind crew_preview, are built on the same shared Frame, so those classes are in the production bundle by design.
   "escape-narrow-window",
   "capacity-coverage-narrow-window",
-  "oracle-narrow-window",
   "backtest-narrow-window",
   "settings-crew",
   // Crew dashboard (features/crew/dashboard): a frame id and the sample client the Preview frames use. The page itself ships behind Crew Preview.

@@ -11,12 +11,11 @@ import { ESCAPE_LIVE_SCREENS } from "./escape/live/screens";
 import { ESCAPE_SCREENS } from "./escape/screens";
 import { FLOW_SCREENS } from "./flow/screens";
 import { NEEDSYOU_SCREENS } from "./needsyou/screens";
-import { ORACLE_SCREENS } from "./oracle/screens";
 import { SETTINGS_SCREENS } from "./settings/screens";
 import { PreviewNav } from "./shared/preview-nav";
 import "./shared/frame.css";
 
-const DRAWN: Record<string, ComponentType> = { ...ESCAPE_SCREENS, ...ESCAPE_LIVE_SCREENS, ...CAPACITY_SCREENS, ...CAPACITY_LIVE_SCREENS, ...ORACLE_SCREENS, ...BACKTEST_SCREENS, ...BACKTEST_LIVE_SCREENS, ...BOARD_SCREENS, ...SETTINGS_SCREENS, ...FLOW_SCREENS, ...DASHBOARD_SCREENS, ...WATCH_SCREENS, "crew-bot-faces": BotFacesPreview, "bot-faces": BotFacesPreview };
+const DRAWN: Record<string, ComponentType> = { ...ESCAPE_SCREENS, ...ESCAPE_LIVE_SCREENS, ...CAPACITY_SCREENS, ...CAPACITY_LIVE_SCREENS, ...BACKTEST_SCREENS, ...BACKTEST_LIVE_SCREENS, ...BOARD_SCREENS, ...SETTINGS_SCREENS, ...FLOW_SCREENS, ...DASHBOARD_SCREENS, ...WATCH_SCREENS, "crew-bot-faces": BotFacesPreview, "bot-faces": BotFacesPreview };
 
 /** The frames of Crew Designs v20 to v23, the escape frames of v79 and the backtest frames of v23 on their real routes, and the Flow frames (Version 35). A separate chunk, so opening a review frame never loads them. */
 export default function DrawnScreens({ name }: { name: string }) {
