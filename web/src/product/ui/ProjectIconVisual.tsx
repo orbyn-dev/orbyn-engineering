@@ -1,21 +1,29 @@
 import { FolderCode, type LucideIcon } from "lucide-react";
-import dynamicIconImports from "lucide-react/dynamicIconImports";
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import "./ProjectIconVisual.css";
 import type { ProjectIconOverride } from "../../generated/ProjectIconOverride";
+import { getCachedProjectIcon, loadProjectIcon, subscribeProjectIcons } from "../projects/projectIconChoices";
+
+const STATIC_PROJECT_ICONS = new Map<string, LucideIcon>([
+  ["folder-code", FolderCode],
+]);
+
+function resolveStaticOrCachedIcon(name: string): LucideIcon | null {
+  return STATIC_PROJECT_ICONS.get(name) ?? getCachedProjectIcon(name);
+}
 
 /** A received name selects a package-owned loader, never a URL or executable code. */
 function NamedProjectIcon({ name, size }: { name: string; size: number }) {
-  const [loaded, setLoaded] = useState<{ name: string; Icon: LucideIcon } | null>(null);
+  const resolved = useSyncExternalStore(
+    subscribeProjectIcons,
+    () => resolveStaticOrCachedIcon(name),
+    () => resolveStaticOrCachedIcon(name),
+  );
   useEffect(() => {
-    let current = true;
-    const load = Object.hasOwn(dynamicIconImports, name) ? dynamicIconImports[name as keyof typeof dynamicIconImports] : null;
-    if (load) void load().then((module) => {
-      if (current) setLoaded({ name, Icon: module.default });
-    }).catch(() => { /* The known fallback remains visible when a package chunk cannot load. */ });
-    return () => { current = false; };
-  }, [name]);
-  const Icon = loaded?.name === name ? loaded.Icon : FolderCode;
+    if (resolved) return;
+    void loadProjectIcon(name).catch(() => { /* The known fallback remains visible when a package chunk cannot load. */ });
+  }, [name, resolved]);
+  const Icon = resolved ?? FolderCode;
   return <Icon size={size} aria-hidden />;
 }
 
