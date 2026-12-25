@@ -428,3 +428,84 @@ fn list_threads_family_and_pr_links_stay_within_two_queries_at_50_and_500() {
         }
     }
 }
+
+fn count_writer_stmts<T>(store: &Store, f: impl FnOnce() -> T) -> (usize, T) {
+    struct Clear<'a>(&'a Store, Box<AtomicUsize>);
+    impl Drop for Clear<'_> {
+        fn drop(&mut self) {
+            set_stmt_trace(&mut self.0.writer(), None);
+        }
+    }
+    let guard = Clear(store, Box::new(AtomicUsize::new(0)));
+    set_stmt_trace(&mut store.writer(), Some(&guard.1));
+    let out = f();
+    (guard.1.load(Ordering::Relaxed), out)
+}
+
+#[test]
+fn crew_lessons_and_proposals_reads_use_reader_without_write_tx() {
+    let dir = TempDir::new();
+    let store = Store::open(&dir.path().join("lessons.sqlite3"), "perf-l").unwrap();
+    let fp = "a".repeat(64);
+    let lesson = store
+        .write_crew_lesson(crate::NewCrewLesson {
+            scope: "repo".into(),
+            project_id: Some("p1".into()),
+            source: "fingerprint".into(),
+            check_kind: Some("command".into()),
+            path_class: Some("src".into()),
+            text: "Run cargo test.".into(),
+            fingerprint: Some(fp.clone()),
+            evidence: vec![],
+            edited_by_person: false,
+            names_path: false,
+            seen_count: None,
+            window_days: None,
+            correction_subtype: None,
+        })
+        .unwrap()
+        .unwrap();
+    store.delete_crew_lesson(&lesson.id, lesson.rev).unwrap();
+    store
+        .writer()
+        .execute(
+            "UPDATE crew_lessons SET deleted_at = ?1 WHERE id = ?2",
+            [
+                crate::util::format_unix(crate::util::unix_now() - 60),
+                lesson.id.clone(),
+            ],
+        )
+        .unwrap();
+    let (writer_stmts, ()) = count_writer_stmts(&store, || {
+        assert!(store.crew_lessons("repo", Some("p1")).unwrap().is_empty());
+        assert!(
+            store
+                .crew_lessons_for_brief("repo", Some("p1"))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(store.crew_lesson(&lesson.id).unwrap(), None);
+        assert_eq!(
+            store.crew_lesson_including_deleted(&lesson.id).unwrap(),
+            None
+        );
+        assert_eq!(store.crew_lessons_counts("p1").unwrap(), (0, 0, 0));
+        assert!(store.crew_use_lessons("p1").unwrap());
+        assert!(store.skill_proposals("p1").unwrap().is_empty());
+        assert_eq!(store.skill_proposal("missing").unwrap(), None);
+        assert!(store.crew_group_ready("p1").unwrap().is_empty());
+    });
+    assert_eq!(writer_stmts, 0);
+    let (purge_stmts, purged) =
+        count_writer_stmts(&store, || store.purge_expired_crew_lessons().unwrap());
+    assert!(purge_stmts > 0 && purged == vec![lesson.id]);
+    let forgotten: i64 = store
+        .reader()
+        .query_row(
+            "SELECT COUNT(*) FROM crew_lessons_forgotten WHERE fingerprint = ?1",
+            [fp],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(forgotten, 1);
+}
