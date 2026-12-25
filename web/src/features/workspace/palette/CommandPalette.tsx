@@ -16,7 +16,6 @@ import { useConnection, useConnectionKind } from "../../../product/state/connect
 import { navigate, parseRoute, SETTINGS_SECTIONS, useRoute, type Route } from "../../../product/state/route";
 import { useUi, type PaletteStart } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { reopenWelcome, useWelcomeProgress } from "../../../product/state/welcomeSteps";
 import { ProjectBadge } from "../../../product/ui/badges";
 import { NativeButton } from "../../../ui/native";
 import { AddProjectPalette } from "./AddProjectPalette";
@@ -51,7 +50,6 @@ interface Entry {
     | "toggle-privacy"
     | "toggle-theme"
     | "restart-session"
-    | "welcome-steps"
     | { file: string; line: number | null; threadId: string; repoId?: string }
     | { message: string; thread: string };
 }
@@ -97,7 +95,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const { found: fileFound, retry: retrySearch } = useCheckoutSearch(start, query);
   const messages = useMessageSearch(query, !searchTitle[start] && !pickingProject);
   const crewPreview = useConnection((state) => state.crewPreview);
-  const welcome = useWelcomeProgress();
   const { pulls, status: pullStatus, retry: retryPulls } = usePullSearch(query, !searchTitle[start] && !pickingProject);
   const plans = usePlanSearch(start === "root" && !adding && !pickingProject && query.trim().length >= 2);
   const [book, setBook] = useState(() => loadFrecency());
@@ -178,8 +175,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       { key: "new-in", group: "Commands", label: "New chat in...", icon: <SquarePen size={16} aria-hidden />, route: "new-in" },
       ...(projects?.length ? [{ key: "project-overview", group: "Commands", label: "Project overview", icon: <LayoutDashboard size={16} aria-hidden />, route: "project-overview" as const }] : []),
       ...(canSearch ? [{ key: "search-steps", group: "Commands", label: "Search plan steps", icon: <ListChecks size={16} aria-hidden />, route: "search-steps" as const }] : []),
-      { key: "welcome", group: "Commands", label: "Welcome", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
-      { key: "welcome-steps", group: "Commands", label: "Welcome steps", icon: <Sparkles size={16} aria-hidden />, route: "welcome-steps" },
+      { key: "welcome", group: "Commands", label: "Welcome", search: "welcome steps guided setup onboarding", icon: <Sparkles size={16} aria-hidden />, route: { name: "welcome" } as Route },
       ...optional.commands,
       { key: "add", group: "Commands", label: "Add project", icon: <FolderPlus size={16} aria-hidden />, route: "add-project" },
       ...(parseRoute(window.location.hash).name === "thread"
@@ -221,7 +217,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       route: { name: "thread", id: thread.id },
     }));
     if (!needle && !pickingProject) {
-      return [...recent.slice(0, 8).map((entry) => ({ ...entry, group: "Recent chats" })), ...inProjects.slice(0, 6), ...actions];
+      return [...recent.slice(0, 3).map((entry) => ({ ...entry, group: "Recent chats" })), ...inProjects.slice(0, 2), ...actions];
     }
     const all = pickingProject ? inProjects : [...recent, ...inProjects, ...actions, ...attached];
     const words = needle.split(/\s+/).filter(Boolean);
@@ -292,11 +288,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         () => pushToast("The next message starts a fresh agent session"),
         (failure: unknown) => pushToast(`Couldn't restart. ${toFailure(failure).message}`),
       );
-      return;
-    }
-    if (entry.route === "welcome-steps") {
-      onClose();
-      reopenWelcome(welcome.next?.at ?? null);
       return;
     }
     if (entry.route === "toggle-privacy") {
@@ -388,7 +379,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
           aria-controls="palette-list"
           aria-label="Search"
           aria-activedescendant={entries.length ? "palette-entry-" + Math.min(active, entries.length - 1) : undefined}
-          placeholder={searchTitle[start] ?? (pickingProject ? "Search projects" : "Search chats, projects and commands")}
+          placeholder={searchTitle[start] ?? (pickingProject ? "Search projects" : "Search or jump…")}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);

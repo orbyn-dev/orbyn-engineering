@@ -6,7 +6,7 @@ import type { AutopilotHeldList } from "../../../../generated/AutopilotHeldList"
 import { useConnection } from "../../../../product/state/connection";
 import { useTerminalWaits } from "../../../../product/state/terminalWaits";
 import { installMockFetch } from "../../../../test-support";
-import { NeedsYouShared, refreshNeedsYou, useSharedNeeds } from "../NeedsYouShared";
+import { NeedsYouRuntime, NeedsYouShared, refreshNeedsYou, useSharedNeeds } from "../NeedsYouShared";
 import { resetPollCoordinator } from "../poll/coordinator";
 import { NEEDS_REFRESH_MS, sameAreas, useNeedsYou } from "../useNeedsYou";
 
@@ -156,4 +156,75 @@ it("ticks terminal silence only while a terminal waits", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("loads lightweight summary at Shell root, upgrades to full on Inbox/Team, and preserves inboxProject/dismissals/questions", async () => {
+  mock.reset("crew-empty");
+  const original = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const path = String(input).split("?")[0] ?? String(input);
+    if (path === "/api/crew/needs-you") {
+      return Response.json({
+        count: 4,
+        items: [
+          { kind: "worker_stopped_twice", id: "t-dismissed", since: "2026-12-20T00:00:00Z", dismissible: true, name: "Dismissed", engine: "claude", model: "default" },
+          { kind: "could_not_start", id: "t-refused", since: "2026-12-20T00:00:00Z", dismissible: true, name: "Refused task", engine: "claude", model: "default" },
+          { kind: "task_needs_person", id: "t-multi", question_id: "q-1", question: "First?", thread_id: "th-1", project_id: "p-app", since: "2026-12-20T00:01:00Z", dismissible: false, name: "Task multi" },
+          { kind: "task_needs_person", id: "t-multi", question_id: "q-2", question: "Second?", thread_id: "th-1", project_id: "p-app", since: "2026-12-20T00:02:00Z", dismissible: false, name: "Task multi" },
+        ],
+      });
+    }
+    if (path === "/api/step-watches/needs-you") {
+      return Response.json([
+        { id: "sw-1", pr_id: "pr-1", project_id: "p-app", thread_id: "th-1", repo: "acme/app", number: 42, head_sha: "abc", device: "Mac", state: "waiting", needs_you: true, started_at: "2026-12-20T00:00:00Z", updated_at: "2026-12-20T00:00:00Z", last_checked_at: null, failed_at: "2026-12-20T00:00:00Z", summary: "ci", resolved_at: null, resolve_reason: null },
+      ]);
+    }
+    if (path === "/api/crew/approvals/second-engine") {
+      return Response.json({
+        items: [{ id: 7, project_id: "p-app", task_id: "t-1", engine: "codex", target: "api.example", at: "2026-12-20T00:00:00Z" }],
+        next_before: null,
+      });
+    }
+    return original(input, init);
+  });
+  const prefix = window.location.origin;
+  window.localStorage.setItem("orbyn.needsyou.dismissedStops", JSON.stringify([`${prefix}|twice:t-dismissed:2026-12-20T00:00:00Z`, `${prefix}|task:t-refused`]));
+  window.location.hash = "#/";
+  const values: Array<ReturnType<typeof useSharedNeeds>> = [];
+  const view = render(<NeedsYouRuntime onChange={(value) => { values.push(value); }} />);
+  await waitFor(() => expect(values.at(-1)?.state.status).toBe("ready"));
+  const latest = values.at(-1);
+  if (latest?.state.status !== "ready") throw new Error("summary not ready");
+  expect(latest.state.items.map((item) => item.id)).toEqual(expect.arrayContaining(["question:t-multi:q-1", "question:t-multi:q-2", "step-watch:sw-1", "second-engine:7"]));
+  expect(latest.state.globalCount).toBe(4);
+  expect(calls("/api/crew/needs-you")).toBe(1);
+  expect(calls("/api/step-watches/needs-you")).toBe(1);
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith("/api/crew/approvals/second-engine")).length).toBe(1);
+  for (const heavy of ["/api/crew/stops", "/api/crew/autopilot/review", "/api/crew/approvals/held", "/api/crew/background", "/api/crew/flow/crews"]) {
+    expect(calls(heavy), heavy).toBe(0);
+  }
+
+  // Transitioning Summary -> Full preserves ready local items (terminal waits) synchronously via child useLayoutEffect without flashing summary stubs.
+  const hasId = (v: ReturnType<typeof useSharedNeeds> | undefined, id: string) => v?.state.status === "ready" && v.state.items.some((i) => i.id === id);
+  useTerminalWaits.setState({ waits: [{ id: "w-keep", threadId: "th-1", terminalId: "term-1", terminalTitle: "Term", engine: "Codex", kind: "question", since: Date.now() - 1000, line: "$ orbyn" }] });
+  await waitFor(() => expect(hasId(values.at(-1), "terminal:w-keep")).toBe(true));
+  const atTransition = values.length;
+  act(() => { window.location.hash = "#/crew/inbox?repo=p-app"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  expect(values.slice(atTransition).some((v) => hasId(v, "terminal:w-keep"))).toBe(true);
+  expect(values.slice(atTransition).some((v) => hasId(v, "step-watch:sw-1"))).toBe(false);
+  await waitFor(() => expect(calls("/api/crew/stops")).toBeGreaterThanOrEqual(1));
+  await waitFor(() => expect(values.at(-1)?.inboxProject).toBe("p-app"));
+  act(() => { values.at(-1)?.setRequestId("req-42"); });
+  await waitFor(() => expect(values.at(-1)?.requestId).toBe("req-42"));
+
+  act(() => { window.location.hash = "#/"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  await waitFor(() => expect(values.at(-1)?.inboxProject).toBe("p-app"));
+  expect(values.at(-1)?.requestId).toBe("req-42");
+
+  const stopsBeforeTeam = calls("/api/crew/stops");
+  act(() => { window.location.hash = "#/crew/team"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  await waitFor(() => expect(calls("/api/crew/stops")).toBeGreaterThan(stopsBeforeTeam));
+  expect(values.at(-1)?.inboxProject).toBe("p-app");
+  expect(values.at(-1)?.requestId).toBe("req-42");
+  view.unmount();
 });

@@ -36,8 +36,8 @@ impl LiveFrameSession for MockSession {
     }
 }
 
-struct MockTransport {
-    captured_url: Arc<Mutex<Option<String>>>,
+pub(super) struct MockTransport {
+    pub(super) captured_url: Arc<Mutex<Option<String>>>,
     captured_headers: Arc<Mutex<Vec<(String, String)>>>,
     outbound: Arc<Mutex<Vec<String>>>,
     inbound_tx: Arc<Mutex<Option<mpsc::UnboundedSender<String>>>>,
@@ -46,7 +46,7 @@ struct MockTransport {
 }
 
 impl MockTransport {
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             captured_url: Arc::new(Mutex::new(None)),
             captured_headers: Arc::new(Mutex::new(Vec::new())),
@@ -68,13 +68,13 @@ impl MockTransport {
         })
     }
 
-    fn push_server_frame(&self, frame: serde_json::Value) {
+    pub(super) fn push_server_frame(&self, frame: serde_json::Value) {
         if let Some(tx) = self.inbound_tx.lock().expect("inbound_tx").as_ref() {
             let _ = tx.send(frame.to_string());
         }
     }
 
-    fn outbound_json(&self) -> Vec<serde_json::Value> {
+    pub(super) fn outbound_json(&self) -> Vec<serde_json::Value> {
         self.outbound
             .lock()
             .expect("outbound")
@@ -129,6 +129,7 @@ fn sample_tools() -> Vec<LiveToolSpec> {
             "properties": { "prompt": { "type": "string" } },
             "required": ["prompt"]
         }),
+        non_blocking: true,
     }]
 }
 
@@ -433,8 +434,15 @@ async fn openai_realtime_framing_headers_events_and_zero_leak_redaction() {
     let mut rx = backend.connect(cfg).await.expect("connect");
 
     let headers = transport.captured_headers.lock().expect("headers").clone();
-    assert!(headers.contains(&("Authorization".to_owned(), format!("Bearer {raw_key}"))));
-    assert!(headers.contains(&("OpenAI-Beta".to_owned(), "realtime=v1".to_owned())));
+    assert_eq!(
+        headers,
+        vec![("Authorization".to_owned(), format!("Bearer {raw_key}"))]
+    );
+    assert!(
+        !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("OpenAI-Beta"))
+    );
 
     // Screen frames strictly rejected when disabled.
     assert!(backend.send_screen_frame_jpeg(b"jpeg").await.is_err());
@@ -451,7 +459,12 @@ async fn openai_realtime_framing_headers_events_and_zero_leak_redaction() {
 
     let outbound = transport.outbound_json();
     assert_eq!(outbound[0]["type"], "session.update");
-    assert_eq!(outbound[0]["session"]["voice"], "verse");
+    assert_eq!(outbound[0]["session"]["type"], "realtime");
+    assert_eq!(
+        outbound[0]["session"]["output_modalities"],
+        json!(["audio"])
+    );
+    assert_eq!(outbound[0]["session"]["audio"]["output"]["voice"], "verse");
     assert_eq!(outbound[0]["session"]["tools"][0]["name"], "delegate_task");
     assert_eq!(outbound[1]["type"], "input_audio_buffer.append");
     assert_eq!(outbound[2]["type"], "response.cancel");

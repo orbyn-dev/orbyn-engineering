@@ -169,7 +169,33 @@ it("disambiguates repeated chat titles with human timestamps instead of raw thre
   expect(subtitles).toContain("orbyn-engineering-app");
 
   const css = readFileSync(join(process.cwd(), "src/features/workspace/palette/styles/palette.css"), "utf8");
+  expect(css).toMatch(/\.palette\s*\{[^}]*width:\s*min\(560px,\s*calc\(100vw - 32px\)\);/s);
+  expect(css).toMatch(/\.palette\s*\{[^}]*border-radius:\s*var\(--radius-14\);/s);
   expect(css).toMatch(/\.palette\s*\{[^}]*max-height:\s*min\(420px,\s*calc\(100dvh - 120px\)\);/s);
   expect(css).not.toMatch(/\.palette\s*\{[^}]*(?:^|;)\s*height:\s*min\(420px/s);
   expect(css).toMatch(/\.palette-search input[^{]*\{[^}]*min-height:\s*28px;/s);
+  expect(css).not.toContain("outline: none !important");
+  expect(css).toMatch(/@media\s*\(forced-colors:\s*active\)/);
+});
+
+it("balances initial groups with at most 3 recent chats and 2 projects so Commands appear on open with one Welcome entry", async () => {
+  const manyThreads = Object.fromEntries(
+    Array.from({ length: 8 }, (_, index) => {
+      const id = `t-extra-${index}`;
+      return [id, { ...source, id, title: `Chat ${index}`, updated_at: `2026-11-02T10:0${index}:00Z` }];
+    }),
+  );
+  useWorkspace.setState({ projects: ready(projects), threads: manyThreads });
+  render(<CommandPalette start="root" onClose={() => undefined} />);
+  const combobox = await screen.findByRole("combobox");
+  expect(combobox).toHaveAttribute("placeholder", "Search or jump…");
+  const list = document.getElementById("palette-list")!;
+  const groups = [...list.querySelectorAll(".palette-group")].map((el) => el.textContent);
+  expect(groups).toEqual(["Recent chats", "Projects", "Commands", "Settings"]);
+  const options = [...list.querySelectorAll("[role='option']")];
+  const recentCount = options.filter((el) => el.textContent?.startsWith("Chat ")).length;
+  expect(recentCount).toBe(3);
+  expect(screen.getByRole("option", { name: "Toggle theme" })).toBeVisible();
+  expect(screen.getByRole("option", { name: "Welcome" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "Welcome steps" })).toBeNull();
 });

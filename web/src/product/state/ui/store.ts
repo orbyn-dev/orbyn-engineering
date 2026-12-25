@@ -109,11 +109,8 @@ interface UiState extends Prefs {
   movePanelTab(tab: RightTab, index: number): void;
   /** The default order. Which tabs are open stays as it is. */
   resetPanelTabs(): void;
-  /** A page floating over the chat, if any. */
-  previewFloat: { threadId: string; tabId: string } | null;
   /** A URL to open, or an existing tab to reveal in the Browser panel. */
   previewRequest: string | { tabId: string } | null;
-  setPreviewFloat(float: { threadId: string; tabId: string } | null): void;
   showInBrowser(url: string | { tabId: string } | null): void;
   closePanel(): void;
   setPanelOpen(open: boolean): void;
@@ -270,11 +267,7 @@ export const useUi = create<UiState>((set, get) => {
     consumeFileReveal(nonce) {
       set((state) => state.fileReveal?.nonce === nonce ? { fileReveal: null } : state);
     },
-    previewFloat: null,
     previewRequest: null,
-    setPreviewFloat(previewFloat) {
-      set({ previewFloat });
-    },
     showInBrowser(url) {
       if (url === null) {
         set({ previewRequest: null });

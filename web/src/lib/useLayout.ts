@@ -5,8 +5,8 @@ import { useCallback, useSyncExternalStore } from "react";
  * - phone, under 600: one column; the sidebar has the page to itself on the home screen and is a
  *   full-screen sheet over any other page, and the side panel is a full-screen sheet too;
  * - small, 600 to 899: the sidebar is a drawer, the side panel an overlay;
- * - medium, 900 to 1159: the sidebar stays docked, the side panel is an overlay;
- * - wide, 1160 and up: sidebar, thread and side panel all docked;
+ * - medium, 900 to 1023: the sidebar stays docked, the side panel is an overlay;
+ * - wide, 1024 and up: sidebar, thread and side panel all docked;
  * - xwide, 1600 and up: the details card fits beside the panel as well.
  */
 export type LayoutWidth = "phone" | "small" | "medium" | "wide" | "xwide";
@@ -14,7 +14,7 @@ export type LayoutWidth = "phone" | "small" | "medium" | "wide" | "xwide";
 /** The first width of each layout above phone. */
 export const SMALL_FROM = 600;
 export const MEDIUM_FROM = 900;
-export const WIDE_FROM = 1160;
+export const WIDE_FROM = 1024;
 export const XWIDE_FROM = 1600;
 
 const PHONE = `(max-width: ${SMALL_FROM - 1}px)`;

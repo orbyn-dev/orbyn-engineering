@@ -1,8 +1,14 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dataChanged } from "../../../api/shell";
 import type { SessionPlan } from "../../../generated/SessionPlan";
+import { useConnection } from "../../../product/state/connection";
+import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import { useThreadSessionView } from "../crew/session/useThreadSessionView";
+import { ChiefPlanDock } from "../crew/todos/ChiefPlanDock";
+import { getThreadSessionEntryCountsForTests, resetThreadSessionStoreForTests } from "../session-plan/threadSessionStore";
 import { SessionFollowTitle, useSessionFollow } from "./SessionFollow";
 import { ThreadHeaderMenu } from "../header/ThreadHeaderMenu";
 import * as operations from "../api";
@@ -201,4 +207,73 @@ it("omits plan.title from the subtitle when it matches thread.title (trimmed, ca
     name: "Open Session · Invoice exports · 1/2 · Verify download",
   });
   expect(emptyTitleBtn).toHaveTextContent("Invoice exports · 1/2 · Verify download");
+});
+
+describe("threadSessionStore single-flight and timer sharing", () => {
+  beforeEach(() => {
+    resetThreadSessionStoreForTests();
+    useConnection.setState({ crewPreview: true });
+    useWorkspace.setState({ threads: { "t-empty": mock.threads.find((t) => t.id === "t-empty")! } });
+    const cur = mock.handle("GET", "/api/threads/t-empty/session-plan").body as { revision: number };
+    mock.handle("POST", "/api/threads/t-empty/session-plan", { expected_revision: cur.revision, plan });
+  });
+  afterEach(() => { resetThreadSessionStoreForTests(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  const SessionProbe = ({ threadId, token }: { threadId: string; token: string }) => { useThreadSessionView(threadId, token); return null; };
+  function Harness({ threadId, count, token = "tok" }: { threadId: string; count: number; token?: string }) {
+    useSessionFollow(threadId, "p-app");
+    return <><ChiefPlanDock threadId={threadId} />{Array.from({ length: count }, (_, i) => <SessionProbe key={i} threadId={threadId} token={`${token}-${i}`} />)}</>;
+  }
+  function spyCalls(holdFirstPlan = false) {
+    const base = globalThis.fetch;
+    const counts = { session: 0, plan: 0, planSignals: [] as AbortSignal[] };
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/session-plan") && (init?.method ?? "GET") === "GET") {
+        counts.plan += 1;
+        if (init?.signal) counts.planSignals.push(init.signal);
+        if (holdFirstPlan && counts.plan === 1) return new Promise<Response>(() => undefined);
+      } else if (url.includes("/session") && !url.includes("/session-plan")) counts.session += 1;
+      return base(input, init);
+    }));
+    return counts;
+  }
+
+  it("deduplicates 5 concurrent mounts + Follow + Dock to 1 /session, 1 /session-plan, and 1 timer", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    const counts = spyCalls();
+    const view = render(<Harness threadId="t-empty" count={5} />);
+    await act(async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); });
+    expect([counts.session, counts.plan]).toEqual([1, 1]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); await Promise.resolve(); });
+    expect(counts.session).toBe(2);
+    view.rerender(<Harness threadId="t-empty" count={1} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); await Promise.resolve(); });
+    await act(async () => { view.unmount(); await vi.advanceTimersByTimeAsync(30_000); });
+    expect(counts.session).toBe(3);
+  });
+
+  it("invalidates on mutation/SSE, aborts /session-plan on switch, coalesces burst force-refresh, and evicts on unmount", async () => {
+    const counts = spyCalls(true);
+    const { startAppDataRefresh } = await import("../../../app/shell/dataRefresh");
+    const stopRefresh = startAppDataRefresh();
+    const view = render(<Harness threadId="t-empty" count={2} />);
+    try {
+      await waitFor(() => expect([counts.session, counts.plan]).toEqual([1, 1]));
+      expect(counts.planSignals[0]?.aborted).toBe(false);
+      view.rerender(<Harness threadId="t-done" count={2} />);
+      expect(counts.planSignals[0]?.aborted).toBe(true);
+      await waitFor(() => expect([counts.session, counts.plan]).toEqual([2, 2]));
+      const cur = mock.handle("GET", path).body as { revision: number; plan: SessionPlan | null };
+      await act(async () => { await operations.updateSessionPlan("t-done", { expected_revision: cur.revision, plan: { ...(cur.plan ?? plan), title: "Updated" } }); });
+      await waitFor(() => expect(counts.plan).toBe(3));
+      await act(async () => { dataChanged("crew"); dataChanged("session-plan:t-done"); });
+      await waitFor(() => expect([counts.session, counts.plan]).toEqual([3, 4]));
+      view.rerender(<Harness threadId="t-done" count={3} token="b" />);
+      await waitFor(() => expect(counts.session).toBe(4));
+      await act(async () => { await Promise.resolve(); });
+      expect(counts.session).toBe(4);
+    } finally { view.unmount(); stopRefresh(); }
+    expect(getThreadSessionEntryCountsForTests()).toEqual({ session: 0, plan: 0 });
+  });
 });
