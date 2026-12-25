@@ -7,7 +7,6 @@ import { ACCESS } from "../../../product/composer/access";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { NarrowBack } from "../../../product/ui/states";
 import { IconButton } from "../../../ui/controls";
 import { IssueChip } from "../../issues";
 import { ReposChip } from "../../repos";
@@ -64,7 +63,6 @@ export function TopBar({
 
   return (
     <header className="topbar" data-topbar-budget="4">
-      {narrow ? <NarrowBack /> : null}
       <div className="crumbs" data-topbar-slot="title">
         {project && !narrow ? (
           <>
@@ -85,17 +83,19 @@ export function TopBar({
         </span>
         <ReposChip thread={thread} />
         <IssueChip thread={thread} />
-        <PullChip thread={thread} />
+        {!narrow ? <PullChip thread={thread} /> : null}
       </div>
-      <div className="topbar-branch-group" data-topbar-slot="branch-diff">
-        {branch ? (
-          <span className="page-sub-item topbar-branch" title={branch}>
-            <GitBranch size={13} aria-hidden />
-            <span className="topbar-branch-name">{branch}</span>
-          </span>
-        ) : null}
-        <GitActions thread={thread} />
-      </div>
+      {!narrow ? (
+        <div className="topbar-branch-group" data-topbar-slot="branch-diff">
+          {branch ? (
+            <span className="page-sub-item topbar-branch" title={branch}>
+              <GitBranch size={13} aria-hidden />
+              <span className="topbar-branch-name">{branch}</span>
+            </span>
+          ) : null}
+          <GitActions thread={thread} />
+        </div>
+      ) : null}
       {branch ? <BranchShortcut thread={thread} /> : null}
       {!narrow && accessInfo && AccessIcon ? (
         <span
@@ -116,6 +116,7 @@ export function TopBar({
         )}
         <ThreadHeaderMenu
           sessionHint={layout === "phone" || layout === "small" ? follow : null}
+          phoneActions={narrow ? { branch } : undefined}
           bots={bots}
           thread={thread}
           chiefComms={chiefComms}
