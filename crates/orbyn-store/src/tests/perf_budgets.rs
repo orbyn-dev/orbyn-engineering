@@ -1,6 +1,7 @@
 //! Deterministic EXPLAIN QUERY PLAN budgets and seeded scaling baseline harness.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use orbyn_contracts::AgUiEvent;
@@ -28,11 +29,14 @@ fn explain(store: &Store, sql: &str, args: Vec<SqlValue>) -> String {
 /// Runs `EXPLAIN QUERY PLAN` on the hot target queries and Migration 147's cumulative query.
 pub(super) fn hot_query_plans(store: &Store) -> Vec<(&'static str, String)> {
     let (s, i) = (|v: &str| SqlValue::Text(v.to_owned()), SqlValue::Integer);
+    let sel = crate::threads::core::hydrated_select("FROM threads t");
+    let ord = "ORDER BY (t.pinned_at IS NULL), t.position, t.created_at DESC";
     let q = [
-        ("list_threads_live_all", "SELECT * FROM threads WHERE archived_at IS NULL ORDER BY (pinned_at IS NULL), position, created_at DESC".into(), vec![]),
-        ("list_threads_live_by_project", "SELECT * FROM threads WHERE project_id = ?1 AND archived_at IS NULL ORDER BY (pinned_at IS NULL), position, created_at DESC".into(), vec![s("p1")]),
-        ("list_threads_archived_all", "SELECT * FROM threads WHERE archived_at IS NOT NULL ORDER BY (pinned_at IS NULL), position, created_at DESC".into(), vec![]),
-        ("list_threads_archived_by_project", "SELECT * FROM threads WHERE project_id = ?1 AND archived_at IS NOT NULL ORDER BY (pinned_at IS NULL), position, created_at DESC".into(), vec![s("p1")]),
+        ("list_threads_live_all", format!("{sel} WHERE t.archived_at IS NULL {ord}"), vec![]),
+        ("list_threads_live_by_project", format!("{sel} WHERE t.project_id = ?1 AND t.archived_at IS NULL {ord}"), vec![s("p1")]),
+        ("list_threads_archived_all", format!("{sel} WHERE t.archived_at IS NOT NULL {ord}"), vec![]),
+        ("list_threads_archived_by_project", format!("{sel} WHERE t.project_id = ?1 AND t.archived_at IS NOT NULL {ord}"), vec![s("p1")]),
+        ("list_active_run_threads", format!("{} WHERE ar.state IN {ACTIVE_STATES} AND t.archived_at IS NULL", crate::threads::core::hydrated_select("FROM runs ar JOIN threads t ON t.id = ar.thread_id")), vec![]),
         ("unread_threads", "SELECT COUNT(*) FROM threads WHERE unread = 1 AND archived_at IS NULL".into(), vec![]),
         ("with_run_state_latest", "SELECT id, thread_id, state, error, started_at, ended_at, chief_comms_mode, chief_silent_handoff FROM runs WHERE thread_id = ?1 ORDER BY started_at DESC, id DESC LIMIT 1".into(), vec![s("t1")]),
         ("active_runs", format!("SELECT id, thread_id, state, error, started_at, ended_at, chief_comms_mode, chief_silent_handoff FROM runs WHERE state IN {ACTIVE_STATES}"), vec![]),
@@ -169,7 +173,7 @@ fn has_bare_table_scan(plan: &str) -> bool {
 fn explain_hot_queries_harness_runs_and_pins_cumulative_index() {
     let f = fixture();
     let plans = hot_query_plans(&f.store);
-    assert_eq!(plans.len(), 20);
+    assert_eq!(plans.len(), 21);
     let expected_indexes: &[(&str, &str)] = &[
         ("list_threads_live_all", "threads_live_all"),
         ("list_threads_live_by_project", "threads_live_by_project"),
@@ -178,6 +182,7 @@ fn explain_hot_queries_harness_runs_and_pins_cumulative_index() {
             "list_threads_archived_by_project",
             "threads_archived_by_project",
         ),
+        ("list_active_run_threads", "runs_one_active"),
         ("unread_threads", "threads_unread_live"),
         ("with_run_state_latest", "runs_by_thread_latest"),
         ("active_runs", "runs_one_active"),
@@ -296,4 +301,130 @@ fn perf_baseline_seeded_report() {
     let scales = [("small", 50, 50, 2_000, 500, 1_000), hi]
         .map(|(l, nt, nc, ne, nm, na)| bench_scale(l, nt, nc, ne, nm, na));
     println!("PERF_STORE_BASELINE_JSON={}", json!({ "scales": scales }));
+}
+
+unsafe extern "C" fn trace_stmt_cb(
+    event: std::ffi::c_uint,
+    ctx: *mut std::ffi::c_void,
+    _: *mut std::ffi::c_void,
+    _: *mut std::ffi::c_void,
+) -> std::ffi::c_int {
+    if event == rusqlite::ffi::SQLITE_TRACE_STMT as std::ffi::c_uint {
+        // SAFETY: `ctx` points to a heap-pinned `AtomicUsize` live until `clear_trace` runs.
+        unsafe { &*(ctx as *const AtomicUsize) }.fetch_add(1, Ordering::Relaxed);
+    }
+    0
+}
+
+fn set_stmt_trace(conn: &mut rusqlite::Connection, hits: Option<&AtomicUsize>) {
+    let (mask, cb, ctx) = match hits {
+        Some(h) => (
+            rusqlite::ffi::SQLITE_TRACE_STMT as std::ffi::c_uint,
+            Some(trace_stmt_cb as unsafe extern "C" fn(_, _, _, _) -> _),
+            std::ptr::from_ref(h).cast_mut().cast(),
+        ),
+        None => (0, None, std::ptr::null_mut()),
+    };
+    // SAFETY: `ctx` is either null (`mask == 0`) or outlives all queries until cleared.
+    unsafe { rusqlite::ffi::sqlite3_trace_v2(conn.handle(), mask, cb, ctx) };
+}
+
+fn count_reader_stmts<T>(store: &Store, f: impl FnOnce() -> T) -> (usize, T) {
+    struct Clear<'a>(&'a Store, Box<AtomicUsize>);
+    impl Drop for Clear<'_> {
+        fn drop(&mut self) {
+            let (mut r1, mut r2) = (self.0.reader(), self.0.reader());
+            set_stmt_trace(&mut r1, None);
+            set_stmt_trace(&mut r2, None);
+        }
+    }
+    let guard = Clear(store, Box::new(AtomicUsize::new(0)));
+    {
+        let (mut r1, mut r2) = (store.reader(), store.reader());
+        set_stmt_trace(&mut r1, Some(&guard.1));
+        set_stmt_trace(&mut r2, Some(&guard.1));
+    }
+    let out = f();
+    (guard.1.load(Ordering::Relaxed), out)
+}
+
+#[test]
+fn list_threads_family_and_pr_links_stay_within_two_queries_at_50_and_500() {
+    for n in [50usize, 500] {
+        let dir = TempDir::new();
+        let db = dir.path().join(format!("q-{n}.sqlite3"));
+        seed_perf_db(&db, n, 0, 0, 0, 0);
+        let store = Store::open(&db, "perf-q").unwrap();
+        {
+            let mut w = store.writer();
+            let tx = w.transaction().unwrap();
+            tx.execute_batch(&format!(
+                "INSERT INTO profile_applications (scope_kind, scope_id, profile_id, name_at_apply, revision_at_apply, customized, applied_at)
+                 VALUES ('thread', 't-000000', 'prof-1', 'Fast', 1, 1, '2026-01-01T00:00:00Z');
+                 INSERT INTO pull_watches (thread_id, repo_id, number, created_at) VALUES ('t-000000', 'p-perf', 42, '2026-01-01T00:00:00Z');
+                 INSERT INTO issue_watches (thread_id, tracker, scope, issue_key, created_at) VALUES ('t-000001', 'github', 'o/r', '#1', '2026-01-01T00:00:00Z');
+                 INSERT INTO runs (id, thread_id, engine, state, owner_epoch, started_at, ended_at, chief_silent_handoff)
+                 VALUES ('r-silent', 't-000001', 'fake', 'completed', 'perf-q', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z', 1);
+                 UPDATE threads SET parent_thread_id = 't-000000', relation = 'subagent' WHERE id <> 't-000000';
+                 UPDATE threads SET handoff = '{{\"big\":\"{}\"}}' WHERE id = 't-000000';
+                 INSERT INTO projects (id, name, path, trusted, is_git, created_at) VALUES ('p-other', 'other', '/other', 1, 1, '2026-01-01T00:00:00Z');
+                 INSERT INTO threads (id, project_id, title, engine, cwd, next_seq, created_at, updated_at)
+                 VALUES ('t-other-active', 'p-other', 'Other', 'fake', '/other', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+                 INSERT INTO runs (id, thread_id, engine, state, owner_epoch, started_at) VALUES ('r-other-active', 't-other-active', 'fake', 'running', 'perf-q', '2026-01-01T00:00:00Z');",
+                "x".repeat(32_768)
+            )).unwrap();
+            let mut pr = tx.prepare("INSERT INTO thread_pull_requests (thread_id, repo_id, number, url, title, state, head, base) VALUES (?1, 'p-perf', 42, 'u', 't', 'open', 'h', 'b')").unwrap();
+            (0..n).for_each(|i| {
+                let _ = pr.execute([format!("t-{i:06}")]).unwrap();
+            });
+            drop(pr);
+            tx.commit().unwrap();
+        }
+        let (q_all, all) = count_reader_stmts(&store, || store.list_threads(None, false).unwrap());
+        let (q_proj, by_proj) = count_reader_stmts(&store, || {
+            store.list_threads(Some("p-perf"), false).unwrap()
+        });
+        let (q_fam, fam) = count_reader_stmts(&store, || store.thread_family("t-000001").unwrap());
+        let (q_pr, linked) = count_reader_stmts(&store, || {
+            store
+                .threads_linked_to_repo_pull("p-perf", "p-perf", 42)
+                .unwrap()
+        });
+        let (q_has, has) =
+            count_reader_stmts(&store, || store.project_has_threads("p-perf").unwrap());
+        let (q_act, active) =
+            count_reader_stmts(&store, || store.list_active_run_threads().unwrap());
+        assert_eq!(
+            (all.len(), by_proj.len(), fam.threads.len(), linked.len()),
+            (n + 1, n, n, n)
+        );
+        assert!(has && !store.project_has_threads("missing").unwrap());
+        assert_eq!(
+            active.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["t-000000", "t-other-active"]
+        );
+        assert!(
+            [q_all, q_proj, q_fam, q_pr]
+                .into_iter()
+                .all(|q| (1..=2).contains(&q))
+                && q_has == 1
+                && q_act == 1,
+            "n={n}: q_all={q_all} q_proj={q_proj} q_fam={q_fam} q_pr={q_pr} q_has={q_has} q_act={q_act}"
+        );
+        let t0 = all.iter().find(|t| t.id == "t-000000").unwrap();
+        let t1 = all.iter().find(|t| t.id == "t-000001").unwrap();
+        assert!(
+            t0.active_run.is_some()
+                && t0.lifecycle.as_ref().unwrap().watching
+                && t0.profile_application.is_some()
+        );
+        assert!(
+            t1.active_run.is_none()
+                && t1.last_run_silent_handoff == Some(true)
+                && t1.lifecycle.as_ref().unwrap().watching
+        );
+        for item in [t0, t1] {
+            assert_eq!(item, &store.thread(&item.id).unwrap());
+        }
+    }
 }
