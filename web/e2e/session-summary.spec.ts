@@ -1,4 +1,5 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { expectDialogFits } from "./support/layout";
 
 const path = "/api/threads/t-done/session-plan";
 const secret = "PRIVATE source CSV observation";
@@ -11,16 +12,8 @@ const steps = [
   { id: "share", title: "Share export", completed: false, depends_on: ["review"] },
 ];
 
-async function fits(dialog: Locator) {
-  const clipped = await dialog.evaluate((root) => {
-    const boxes = [root, ...root.querySelectorAll(".dialog-body, .dialog-foot, details[open], li, button")];
-    return boxes.filter((box) => {
-      const rect = box.getBoundingClientRect();
-      return rect.left < -1 || rect.right > innerWidth + 1 || box.scrollWidth > box.clientWidth + 1;
-    }).map((box) => box.className || box.tagName);
-  });
-  expect(clipped).toEqual([]);
-}
+const fits = (dialog: Parameters<typeof expectDialogFits>[0]) =>
+  expectDialogFits(dialog, ".dialog-body, .dialog-foot, details[open], li, button");
 
 for (const width of [375, 1280]) {
   test(`Plan summary and linked progress preview are keyboard accessible at ${width}px`, async ({ page }) => {
