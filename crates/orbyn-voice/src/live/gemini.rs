@@ -6,21 +6,20 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, broadcast};
-use tokio::task::JoinHandle;
+use tokio::sync::broadcast;
 
 use crate::error::{VoiceError, VoiceResult};
 
+use super::transport::CloudLiveSession;
 use super::{
-    LIVE_EVENT_CHANNEL_CAPACITY, LiveFrameSession, LiveFrameTransport, LiveTalkerBackend,
-    LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, SecretApiKey, TungsteniteWsTransport,
-    is_stop_phrase, redact_secret, validate_live_model_id, validate_live_ws_url,
+    LiveFrameTransport, LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider,
+    SecretApiKey, TungsteniteWsTransport, is_stop_phrase, validate_live_model_id,
+    validate_live_ws_url,
 };
 
 /// Default Gemini Live bidirectional WebSocket endpoint (key is sent via header, never in URL).
@@ -325,21 +324,12 @@ pub(crate) fn parse_server_message_with_state(
     Ok(events)
 }
 
-struct GeminiSessionHandle {
-    session: Box<dyn LiveFrameSession>,
-    screen_frames_enabled: bool,
-    reader_task: JoinHandle<()>,
-    closed_emitted: Arc<AtomicBool>,
-}
-
 /// Gemini Live full-duplex talker backend.
 pub struct GeminiLiveBackend {
-    api_key: SecretApiKey,
     endpoint_url: String,
     model: String,
     transport: Arc<dyn LiveFrameTransport>,
-    events_tx: broadcast::Sender<LiveTalkerEvent>,
-    active: Arc<Mutex<Option<GeminiSessionHandle>>>,
+    session: CloudLiveSession,
 }
 
 impl fmt::Debug for GeminiLiveBackend {
@@ -347,7 +337,7 @@ impl fmt::Debug for GeminiLiveBackend {
         f.debug_struct("GeminiLiveBackend")
             .field("endpoint_url", &self.endpoint_url)
             .field("model", &self.model)
-            .field("api_key", &self.api_key)
+            .field("api_key", self.session.api_key())
             .finish_non_exhaustive()
     }
 }
@@ -365,14 +355,12 @@ impl GeminiLiveBackend {
         model: Option<&str>,
         transport: Arc<dyn LiveFrameTransport>,
     ) -> Self {
-        let (events_tx, _) = broadcast::channel(LIVE_EVENT_CHANNEL_CAPACITY);
         let endpoint_url = endpoint_url
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .unwrap_or(GEMINI_LIVE_WS_URL)
             .to_owned();
         Self {
-            api_key,
             endpoint_url,
             model: model
                 .map(str::trim)
@@ -380,39 +368,13 @@ impl GeminiLiveBackend {
                 .unwrap_or(GEMINI_LIVE_DEFAULT_MODEL)
                 .to_owned(),
             transport,
-            events_tx,
-            active: Arc::new(Mutex::new(None)),
+            session: CloudLiveSession::new("gemini_live", "Gemini Live", api_key),
         }
     }
 
     /// Returns the configured endpoint URL (never contains the API key).
     pub fn endpoint_url(&self) -> &str {
         &self.endpoint_url
-    }
-
-    async fn send_json(&self, payload: Value) -> VoiceResult<()> {
-        let serialized = serde_json::to_string(&payload)
-            .map_err(|err| VoiceError::Audio(format!("failed to encode Gemini frame: {err}")))?;
-        let guard = self.active.lock().await;
-        let handle = guard
-            .as_ref()
-            .ok_or_else(|| VoiceError::RuntimeUnavailable {
-                engine: "gemini_live".to_owned(),
-                detail: "Gemini Live session is not connected".to_owned(),
-            })?;
-        handle
-            .session
-            .send_text_frame(serialized)
-            .await
-            .map_err(|err| self.scrub_error(err))
-    }
-
-    fn scrub_error(&self, err: VoiceError) -> VoiceError {
-        let scrubbed = redact_secret(&err.to_string(), &self.api_key);
-        VoiceError::RuntimeUnavailable {
-            engine: "gemini_live".to_owned(),
-            detail: scrubbed,
-        }
     }
 }
 
@@ -426,8 +388,8 @@ impl LiveTalkerBackend for GeminiLiveBackend {
         &mut self,
         config: LiveTalkerConfig,
     ) -> VoiceResult<broadcast::Receiver<LiveTalkerEvent>> {
-        let validated_url =
-            build_endpoint_url(Some(&self.endpoint_url)).map_err(|err| self.scrub_error(err))?;
+        let validated_url = build_endpoint_url(Some(&self.endpoint_url))
+            .map_err(|err| self.session.scrub_error(err))?;
         let raw_model = config
             .model
             .as_deref()
@@ -435,112 +397,66 @@ impl LiveTalkerBackend for GeminiLiveBackend {
             .filter(|value| !value.is_empty())
             .unwrap_or(&self.model);
         let validated_model =
-            validate_live_model_id(raw_model, true).map_err(|err| self.scrub_error(err))?;
+            validate_live_model_id(raw_model, true).map_err(|err| self.session.scrub_error(err))?;
         let setup_json = serde_json::to_string(&encode_setup_message(&validated_model, &config))
             .map_err(|err| VoiceError::Audio(format!("failed to encode setup frame: {err}")))?;
-        let headers = build_auth_headers(&self.api_key);
-        let (session, mut inbound_rx) = self
+        let headers = build_auth_headers(self.session.api_key());
+        let (session, inbound_rx) = self
             .transport
             .connect(&validated_url, headers)
             .await
-            .map_err(|err| self.scrub_error(err))?;
+            .map_err(|err| self.session.scrub_error(err))?;
 
         session
             .send_text_frame(setup_json)
             .await
-            .map_err(|err| self.scrub_error(err))?;
+            .map_err(|err| self.session.scrub_error(err))?;
 
-        let rx = self.events_tx.subscribe();
-        let events_tx = self.events_tx.clone();
-        let api_key = self.api_key.clone();
-        let closed_emitted = Arc::new(AtomicBool::new(false));
-        let reader_closed = Arc::clone(&closed_emitted);
-        let reader_task = tokio::spawn(async move {
-            let mut seen_output_transcription = false;
-            while let Some(raw) = inbound_rx.recv().await {
-                match parse_server_message_with_state(&raw, &mut seen_output_transcription) {
-                    Ok(parsed) => {
-                        for event in parsed {
-                            let safe_event = match event {
-                                LiveTalkerEvent::Error { message } => LiveTalkerEvent::Error {
-                                    message: redact_secret(&message, &api_key),
-                                },
-                                other => other,
-                            };
-                            let _ = events_tx.send(safe_event);
-                        }
-                    }
-                    Err(err) => {
-                        let _ = events_tx.send(LiveTalkerEvent::Error {
-                            message: redact_secret(&err.to_string(), &api_key),
-                        });
-                    }
-                }
-            }
-            if !reader_closed.swap(true, Ordering::SeqCst) {
-                let _ = events_tx.send(LiveTalkerEvent::Closed);
-            }
-        });
-
-        let previous = self.active.lock().await.replace(GeminiSessionHandle {
-            session,
-            screen_frames_enabled: config.enable_screen_frames,
-            reader_task,
-            closed_emitted,
-        });
-        if let Some(old) = previous {
-            old.closed_emitted.store(true, Ordering::SeqCst);
-            old.reader_task.abort();
-            let _ = old.session.close().await;
-        }
+        let mut seen_output_transcription = false;
+        let rx = self
+            .session
+            .activate(
+                session,
+                inbound_rx,
+                config.enable_screen_frames,
+                move |raw| parse_server_message_with_state(raw, &mut seen_output_transcription),
+            )
+            .await;
 
         Ok(rx)
     }
 
     async fn send_audio_pcm16(&self, pcm16_le: &[u8], sample_rate_hz: u32) -> VoiceResult<()> {
-        self.send_json(encode_pcm16_chunk(pcm16_le, sample_rate_hz))
+        self.session
+            .send_json(encode_pcm16_chunk(pcm16_le, sample_rate_hz))
             .await
     }
 
     async fn send_screen_frame_jpeg(&self, jpeg_bytes: &[u8]) -> VoiceResult<()> {
-        let allowed = self
-            .active
-            .lock()
+        self.session.ensure_screen_frames_enabled().await?;
+        self.session
+            .send_json(encode_screen_frame_jpeg(jpeg_bytes))
             .await
-            .as_ref()
-            .is_some_and(|handle| handle.screen_frames_enabled);
-        if !allowed {
-            return Err(VoiceError::Audio(
-                "screen frames are disabled unless Computer Use is also enabled".to_owned(),
-            ));
-        }
-        self.send_json(encode_screen_frame_jpeg(jpeg_bytes)).await
     }
 
     async fn send_text(&self, text: &str) -> VoiceResult<()> {
-        self.send_json(encode_client_text(text)).await
+        self.session.send_json(encode_client_text(text)).await
     }
 
     async fn send_tool_result(&self, call_id: &str, name: &str, result: Value) -> VoiceResult<()> {
-        self.send_json(encode_tool_response(call_id, name, result))
+        self.session
+            .send_json(encode_tool_response(call_id, name, result))
             .await
     }
 
     async fn interrupt_playback(&self) -> VoiceResult<()> {
         // Gemini Live cancels active model output when clientContent with empty turnComplete=false
         // or new audio arrives; emit BargedIn immediately so local audio sinks cut playback at once.
-        let _ = self.events_tx.send(LiveTalkerEvent::BargedIn);
+        self.session.emit_event(LiveTalkerEvent::BargedIn);
         Ok(())
     }
 
     async fn close(&mut self) -> VoiceResult<()> {
-        if let Some(handle) = self.active.lock().await.take() {
-            handle.reader_task.abort();
-            let _ = handle.session.close().await;
-            if !handle.closed_emitted.swap(true, Ordering::SeqCst) {
-                let _ = self.events_tx.send(LiveTalkerEvent::Closed);
-            }
-        }
-        Ok(())
+        self.session.close().await
     }
 }

@@ -144,16 +144,6 @@ pub trait AsrStream: Send {
 
     /// Cancels the active stream and releases any buffered decoder state.
     fn cancel(&mut self);
-
-    /// Convenience adapter feeding 16 kHz PCM samples and returning raw partial text.
-    fn accept_pcm_16k(&mut self, samples: &[f32]) -> VoiceResult<Option<String>> {
-        Ok(self.push_audio(samples, 0)?.map(|p| p.text))
-    }
-
-    /// Convenience adapter finalizing the stream and returning raw transcript text.
-    fn finalize(&mut self) -> VoiceResult<String> {
-        Ok(self.finish()?.text)
-    }
 }
 
 /// Pluggable speech-to-text backend capable of spawning streaming [`AsrStream`]s.
@@ -169,11 +159,6 @@ pub trait VoiceEngine: Send + Sync {
 
     /// Opens a new streaming ASR session bound to `session_id` and `locale` (e.g. `"en-US"`).
     fn start_stream(&self, session_id: &str, locale: &str) -> VoiceResult<Box<dyn AsrStream>>;
-
-    /// Convenience adapter opening a stream with a default session identifier.
-    fn create_stream(&self, locale: &str) -> VoiceResult<Box<dyn AsrStream>> {
-        self.start_stream("default", locale)
-    }
 }
 
 /// Deterministic in-memory ASR backend for unit and integration tests.
@@ -365,16 +350,24 @@ mod tests {
     #[test]
     fn fake_asr_with_transcript_builds_word_partials() {
         let engine = FakeAsrBackend::with_transcript("one two three");
-        let mut stream = engine.create_stream("en-US").expect("create stream");
+        let mut stream = engine
+            .start_stream("test-session", "en-US")
+            .expect("start stream");
         assert_eq!(
-            stream.accept_pcm_16k(&[0.2; 160]).expect("p1"),
+            stream
+                .push_audio(&[0.2; 160], 160)
+                .expect("p1")
+                .map(|p| p.text),
             Some("one".to_string())
         );
         assert_eq!(
-            stream.accept_pcm_16k(&[0.2; 160]).expect("p2"),
+            stream
+                .push_audio(&[0.2; 160], 320)
+                .expect("p2")
+                .map(|p| p.text),
             Some("one two".to_string())
         );
-        assert_eq!(stream.finalize().expect("final"), "one two three");
+        assert_eq!(stream.finish().expect("final").text, "one two three");
     }
 
     #[test]

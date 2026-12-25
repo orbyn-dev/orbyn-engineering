@@ -21,9 +21,7 @@ pub use asr::{
 pub use audio::CpalAudioSource;
 #[cfg(target_os = "macos")]
 pub use audio::MacosVoiceProcessingAudioSource;
-pub use audio::{
-    AudioInputSource, AudioSource, FakeAudioSource, open_default_live_input, resample_to_16k_mono,
-};
+pub use audio::{AudioSource, FakeAudioSource, open_default_live_input, resample_to_16k_mono};
 pub use error::{VoiceError, VoiceResult};
 pub use live::{
     FakeLiveTalkerBackend, FakeLiveTalkerHandle, GeminiLiveBackend, LIVE_MODEL_MAX_LEN,
