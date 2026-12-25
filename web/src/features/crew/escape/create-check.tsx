@@ -25,8 +25,8 @@ export function EscapeReviewQueueBody({ children }: { children: ReactNode }) {
   );
 }
 
-/** Crew Designs v20, frame `escape-create-check`. */
-export function EscapeCreateCheck() {
+/** Shared Review queue preview shell (header, tabs, toolbars, queue list, and dialog overlay). */
+export function EscapeReviewQueueShell({ queue, overlay }: { queue: ReactNode; overlay: ReactNode }) {
   return (
     <Frame height={860}>
       <div className="cx-cwpg">
@@ -35,7 +35,19 @@ export function EscapeCreateCheck() {
           <Seg kind="segx" on={1} items={["Flow", "Review · 7", "Map", "Board", "Lanes", "Inbox", "Report"]} />
           <span className="cx-end">Claude Code 412k of 1M tokens · Codex 62% of its weekly limit · 2h 14m</span>
         </div>
-        <EscapeReviewQueueBody>
+        <EscapeReviewQueueBody>{queue}</EscapeReviewQueueBody>
+        {overlay}
+      </div>
+    </Frame>
+  );
+}
+
+/** Crew Designs v20, frame `escape-create-check`. */
+export function EscapeCreateCheck() {
+  return (
+    <EscapeReviewQueueShell
+      queue={
+        <>
           <div className="cx-apq cx-rv">
             <div className="cx-rt"><span className="cx-aprk cx-rmd">Medium</span></div>
             <div className="cx-tt">
@@ -70,7 +82,9 @@ export function EscapeCreateCheck() {
             <div className="cx-ac"><Btn className="cx-btn">Looks good</Btn><Btn className="cx-ghost">Comment</Btn><Btn className="cx-ghost">Revert</Btn></div>
             <div className="cx-rb">Review by Sun 8 Nov, 14:32 · 22 h left</div>
           </div>
-        </EscapeReviewQueueBody>
+        </>
+      }
+      overlay={
         <div className="cx-cwov">
           <div>
             <div className="cx-cwdlg" style={{ width: "600px" }}>
@@ -121,7 +135,7 @@ export function EscapeCreateCheck() {
             </div>
           </div>
         </div>
-      </div>
-    </Frame>
+      }
+    />
   );
 }
