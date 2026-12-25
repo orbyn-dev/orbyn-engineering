@@ -141,10 +141,12 @@ export function readReply(text: string | null): CodeReply | null {
     reply.pending = value.pending.flatMap((entry) => (isRecord(entry) && typeof entry.tool === "string" && typeof entry.call === "number" ? [{ tool: entry.tool, call: entry.call }] : []));
   }
   if (isRecord(value.error) && typeof value.error.message === "string") {
+    const error = value.error;
+    const message = value.error.message;
     // A kind this file does not know is shown as the plain runtime error it most likely is.
-    const kind = KINDS.find((known) => known === (value.error as Record<string, unknown>).kind) ?? "runtime";
-    const line = (value.error as Record<string, unknown>).line;
-    reply.error = typeof line === "number" ? { kind, message: value.error.message, line } : { kind, message: value.error.message };
+    const kind = KINDS.find((known) => known === error.kind) ?? "runtime";
+    const line = error.line;
+    reply.error = typeof line === "number" ? { kind, message, line } : { kind, message };
   }
   return reply;
 }
