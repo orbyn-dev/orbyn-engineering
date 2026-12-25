@@ -41,6 +41,14 @@
   transition: width var(--m-fast) var(--m-out);
 }
 
+.limit-bar[data-limit-tone="warn"] .limit-bar-track > i {
+  background: var(--color-amberSolid);
+}
+
+.limit-bar[data-limit-tone="danger"] .limit-bar-track > i {
+  background: var(--color-danger);
+}
+
 .limit-pace-tick {
   position: absolute;
   top: -2px;
