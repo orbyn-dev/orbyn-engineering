@@ -3,14 +3,12 @@ import {
   DIRECT_DRAFT_STORE_KEY,
   addDirectFailure,
   clearDirectStoreForTest,
-  clearQueueEdit,
+  currentEdit,
   getDirectDraft,
   getDirectFailures,
-  getQueueEdit,
   reloadDirectStoreForTest,
   removeDirectFailure,
   setDirectDraft,
-  setQueueEdit,
   type DirectFailure,
 } from "../directStore";
 
@@ -137,33 +135,15 @@ describe("direct composer draft persistence", () => {
 });
 
 describe("queued message edit-draft persistence", () => {
-  it("persists unsaved queue edits under the durable message id and clears them on request", () => {
-    setDirectDraft(draftKey, "composer draft");
-    setQueueEdit("m-q1", "Edited queued prompt");
-    const raw = stored() as { e?: Record<string, string> };
-    expect(raw.e).toEqual({ "m-q1": "Edited queued prompt" });
-    reloadDirectStoreForTest();
-    expect(getQueueEdit("m-q1")).toBe("Edited queued prompt");
-    expect(getDirectDraft(draftKey)).toBe("composer draft");
-    clearQueueEdit("m-q1");
-    reloadDirectStoreForTest();
-    expect(getQueueEdit("m-q1")).toBe("");
-    // Clearing the last edit leaves the stored draft intact.
-    expect(window.localStorage.getItem(DIRECT_DRAFT_STORE_KEY)).not.toBeNull();
-  });
-
-  it("drops invalid stored queue edits and clears them in test cleanup", () => {
+  it("drops invalid stored queue edits and leaves legacy string entries out of scoped edits", () => {
     window.localStorage.setItem(DIRECT_DRAFT_STORE_KEY, JSON.stringify({
       v: 1, d: { [draftKey]: "kept" }, f: {},
       e: { "m-q1": "kept edit", "": "no key", ["k".repeat(400)]: "too long", "m-q2": 7, "m-q3": "" },
     }));
     reloadDirectStoreForTest();
-    expect(getQueueEdit("m-q1")).toBe("kept edit");
-    expect(getQueueEdit("m-q2")).toBe("");
-    expect(getQueueEdit("m-q3")).toBe("");
+    expect(currentEdit(draftKey, "m-q1")).toBeUndefined();
     expect(getDirectDraft(draftKey)).toBe("kept");
     clearDirectStoreForTest();
     expect(window.localStorage.getItem(DIRECT_DRAFT_STORE_KEY)).toBeNull();
-    expect(getQueueEdit("m-q1")).toBe("");
   });
 });
