@@ -52,11 +52,8 @@ impl Core {
         target: &MergeTarget,
         now: i64,
     ) -> Result<RecentTotals> {
-        let (repo, branch) = (
-            target.repo.to_string_lossy().into_owned(),
-            target.branch.clone(),
-        );
-        let merges = self.store.crew_merges(&repo, &branch)?;
+        let repo = target.repo.to_string_lossy();
+        let merges = self.store.crew_merges(&repo, &target.branch)?;
         let recent: Vec<&MergeRecord> = merges
             .iter()
             .rev()
