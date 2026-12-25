@@ -497,7 +497,7 @@ it("centers narrow trailing indicators, aligns 2-line row-rest, and tightens nes
   const narrowBlock = css.match(/@container teammate-row \(max-width: 200px\)\s*\{([\s\S]*?)\n\}/);
   expect(narrowBlock).not.toBeNull();
   const body = narrowBlock![1];
-  expect(body).toMatch(/\.sidebar \.teammate-row\s*\{\s*gap:\s*7px;\s*\}/);
+  expect(body).toMatch(/\.sidebar \.teammate-row\s*\{\s*gap:\s*7px;\s*min-height:\s*28px;\s*padding-block:\s*4px;\s*\}/);
   expect(body).toMatch(/\.sidebar \.teammate-row \.sb-bot-face\s*\{\s*width:\s*20px;\s*height:\s*20px;\s*\}/);
   expect(body).toMatch(/\.sidebar \.teammate-row \.row-trailing\s*\{\s*align-self:\s*center;\s*padding-top:\s*0;\s*\}/);
 });
