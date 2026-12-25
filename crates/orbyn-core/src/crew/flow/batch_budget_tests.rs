@@ -15,6 +15,7 @@ use crate::CoreConfig;
 use crate::app::Core;
 use crate::crew::Page;
 use crate::crew::flow::scrub::Scrub;
+use crate::crew::needs_you::Scope;
 use crate::testing::TempDir;
 
 fn ex(name: &str) -> Value {
@@ -159,8 +160,8 @@ pub(super) fn seed_crew_flow(count: usize, with_reviews: bool) -> (TempDir, Core
     (dir, core)
 }
 
-#[test]
-fn crew_flow_batch_o1_queries_parity_and_latency() {
+#[tokio::test]
+async fn crew_flow_batch_o1_queries_parity_and_latency() {
     assert_eq!(SQL_IN_CHUNK, 500);
     let (_d50, c50) = seed_crew_flow(50, true);
     let t50 = c50.store.crew_work_tasks("crew-01", 500).unwrap();
@@ -238,4 +239,32 @@ fn crew_flow_batch_o1_queries_parity_and_latency() {
     eprintln!(
         "PERF-P07 flow_facts_batch: q50={q50}, q500={q500}, single_500={single_ms:?}, bulk_500={bulk_ms:?}"
     );
+
+    let (_d50_nr, c50_nr) = seed_crew_flow(50, false);
+    let (_d500_nr, c500_nr) = seed_crew_flow(500, false);
+    let p200 = Page::new(Some(200), None).unwrap();
+    let e2e = |core: &Core| {
+        core.store.reset_batch_query_count();
+        let ny = core.needs_you_all(Scope::Crew("crew-01")).unwrap().len();
+        let q_ny = core.store.batch_query_count();
+        core.store.reset_batch_query_count();
+        let bd = core
+            .crew_flow_board("crew-01", None, None, None, None, Some(50), p200)
+            .unwrap()
+            .total;
+        let q_bd = core.store.batch_query_count();
+        (ny, q_ny, bd as usize, q_bd)
+    };
+    let (ny50, q_ny50, bd50, q_bd50) = e2e(&c50_nr);
+    let (ny500, q_ny500, bd500, q_bd500) = e2e(&c500_nr);
+    assert_eq!((bd50, bd500), (50, 500));
+    assert!(ny50 > 0 && ny500 > ny50 && q_ny50 == q_ny500 && q_bd50 == q_bd500);
+    c50_nr.store.reset_batch_query_count();
+    let m50 = c50_nr.crew_flow_map("crew-01").await.unwrap();
+    let q_map50 = c50_nr.store.batch_query_count();
+    c500_nr.store.reset_batch_query_count();
+    let m500 = c500_nr.crew_flow_map("crew-01").await.unwrap();
+    let q_map500 = c500_nr.store.batch_query_count();
+    assert!(!m50.nodes.is_empty() && !m500.nodes.is_empty() && q_map50 == q_map500);
+    eprintln!("PERF-P07 e2e O(1): q_ny={q_ny500}, q_board={q_bd500}, q_map={q_map500}");
 }

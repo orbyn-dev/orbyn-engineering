@@ -174,17 +174,29 @@ impl Core {
         let mut threads = Vec::new();
         let mut rows = Vec::new();
         let had_tasks = !tasks.is_empty();
+        let task_ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+        let mut runs_map = self.store.crew_runs_by_tasks(&task_ids)?;
+        let mut briefs_map = self.store.crew_briefs_by_tasks(&task_ids)?;
+        let mut routes_map = self.store.crew_route_decisions_by_tasks(&task_ids)?;
         for task in tasks {
-            let Some(run) = self.store.crew_run(&task.id)? else {
+            let Some(run) = runs_map.remove(&task.id) else {
                 continue;
             };
             if let Some(thread) = &run.worker_thread_id {
                 threads.push(thread.clone());
             }
-            let brief = self.store.crew_brief(&task.id)?;
-            let route = self.store.crew_route_decisions(&task.id)?.pop();
+            let brief = briefs_map.remove(&task.id);
+            let route = routes_map.get_mut(&task.id).and_then(Vec::pop);
             rows.push((task, run, brief, route));
         }
+        let row_ids: Vec<String> = rows.iter().map(|(t, ..)| t.id.clone()).collect();
+        let fixes_map = self.store.crew_fixes_by_tasks(&row_ids)?;
+        let fix_ids: Vec<String> = fixes_map
+            .values()
+            .filter_map(|v| v.last().map(|f| f.fix_task_id.clone()))
+            .collect();
+        let fix_tasks = self.store.crew_tasks_by_ids(&fix_ids)?;
+        let results_map = self.store.crew_results_by_tasks(&row_ids)?;
         let last: BTreeMap<String, String> = self
             .store
             .thread_last_events(&threads)?
@@ -268,10 +280,11 @@ impl Core {
                 .map(|at| now.saturating_sub(at).max(0));
             let grants = brief.as_ref().map(|b| &b.files);
             // KC3: the one working function, with the latest fix as the only work that outlives the task's state.
-            let latest_fix = match self.store.crew_fixes_of(&task.id)?.last() {
-                Some(fix) => self.store.crew_task(&fix.fix_task_id)?.map(|t| t.state),
-                None => None,
-            };
+            let latest_fix = fixes_map
+                .get(&task.id)
+                .and_then(|v| v.last())
+                .and_then(|f| fix_tasks.get(&f.fix_task_id))
+                .map(|t| t.state.as_str());
             let node_tokens = run
                 .worker_thread_id
                 .as_deref()
@@ -343,8 +356,11 @@ impl Core {
                 effort: route.as_ref().map(|r| wire_name(&r.effort)),
                 state: Some(task.state.clone()),
                 quiet: quiet_of(&task.state, idle),
-                branch: super::artifacts::published_branch(&self.store, &[&task.id], &scrub)?,
-                working: flow_working(working(&task.state, latest_fix.as_deref())),
+                branch: results_map
+                    .get(&task.id)
+                    .and_then(|rs| rs.iter().rev().find_map(|r| r.branch.as_ref()))
+                    .map(|b| scrub.text(b.as_str(), 200)),
+                working: flow_working(working(&task.state, latest_fix)),
                 engine_status: engine_status(&engine),
                 subagents,
                 outcome: brief

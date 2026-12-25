@@ -1,5 +1,6 @@
 //! Read-only store facade and check helpers for the Crew "needs you" inbox read.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -24,11 +25,17 @@ pub(super) struct NeedsYouStore<'a>(&'a st::Store);
 impl NeedsYouStore<'_> {
     fwd_read! {
         fn crew_could_not_stop(c: Opt<'_>, p: Opt<'_>) -> Vec<st::CouldNotStopTask>;
-        fn crew_brief(id: &str) -> Option<wire::Brief>;
-        fn crew_route_decisions(id: &str) -> Vec<wire::RouteDecision>;
+        fn crew_briefs_by_tasks(ids: &[String]) -> BTreeMap<String, wire::Brief>;
+        fn crew_route_decisions_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<wire::RouteDecision>>;
+        fn crew_runs_by_tasks(ids: &[String]) -> BTreeMap<String, st::CrewRun>;
+        fn crew_fixes_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<st::CrewFix>>;
+        fn crew_evidence_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<wire::Evidence>>;
+        fn crew_gates_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<wire::Gate>>;
+        fn crew_manual_checks_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<st::ManualCheck>>;
+        fn crew_results_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<wire::CrewResult>>;
+        fn crew_tasks_by_ids(ids: &[String]) -> BTreeMap<String, st::CrewTask>;
         fn crew_worker_questions(c: Opt<'_>, p: Opt<'_>) -> Vec<st::WorkerQuestionWait>;
         fn crew_tasks_in_states(s: &[&str], c: Opt<'_>, p: Opt<'_>) -> Vec<st::NeedsYouTask>;
-        fn crew_manual_checks_waiting(id: &str) -> Vec<String>;
         fn crew_waiting_merges(c: Opt<'_>, p: Opt<'_>) -> Vec<st::MergeRecord>;
         fn crew_projects_of_tasks(ids: &[String]) -> BTreeMap<String, String>;
         fn crew_waiting_merge_entries(c: Opt<'_>, p: Opt<'_>) -> Vec<st::MergeEntry>;
@@ -44,10 +51,6 @@ impl NeedsYouStore<'_> {
         &self,
     ) -> Result<Vec<wire::CounterexampleFinding>> {
         self.0.counterexample_escalated_findings()
-    }
-
-    pub(super) fn crew_task(&self, id: &str) -> Result<Option<st::CrewTask>> {
-        self.0.crew_task(id)
     }
 }
 
@@ -91,14 +94,41 @@ impl<'a> NeedsYouReader<'a> {
     pub(super) fn now(&self) -> i64 {
         self.now
     }
-    pub(super) fn task_could_not_start(&self, t: &st::CrewTask) -> Result<bool> {
-        let s = self.store.0;
-        let idle = |r: st::CrewRun| r.last_report_run.is_none() && r.attempts == 0;
-        Ok(t.state == "needs_person"
-            && s.crew_run(&t.id)?.is_some_and(idle)
-            && s.crew_fixes_of(&t.id)?.is_empty()
-            && s.crew_evidence(&t.id)?.is_empty()
-            && s.crew_gates(&t.id)?.is_empty())
+    pub(super) fn scrub_for<'b>(
+        &self,
+        scrubs: &'b mut BTreeMap<String, Scrub>,
+        crew_id: &str,
+    ) -> Result<&'b Scrub> {
+        match scrubs.entry(crew_id.to_owned()) {
+            Entry::Occupied(entry) => Ok(entry.into_mut()),
+            Entry::Vacant(entry) => Ok(entry.insert(self.scrub(crew_id)?)),
+        }
+    }
+    pub(super) fn title_from_brief(
+        &self,
+        scrubs: &mut BTreeMap<String, Scrub>,
+        brief: Option<&wire::Brief>,
+        crew_id: &str,
+    ) -> Result<Option<String>> {
+        let Some(brief) = brief else {
+            return Ok(None);
+        };
+        let scrub = self.scrub_for(scrubs, crew_id)?;
+        Ok(line(scrub.text(&brief.outcome, REASON_MAX)))
+    }
+    pub(super) fn task_could_not_start_from_batch(
+        t: &st::CrewTask,
+        run: Option<&st::CrewRun>,
+        fixes: &[st::CrewFix],
+        ev: &[wire::Evidence],
+        gates: &[wire::Gate],
+    ) -> bool {
+        let idle = |r: &st::CrewRun| r.last_report_run.is_none() && r.attempts == 0;
+        t.state == "needs_person"
+            && run.is_some_and(idle)
+            && fixes.is_empty()
+            && ev.is_empty()
+            && gates.is_empty()
     }
     pub(super) fn projects(&self) -> Result<Vec<wire::Project>> {
         let mut projects = self.store.0.list_projects()?;
@@ -107,25 +137,23 @@ impl<'a> NeedsYouReader<'a> {
         }
         Ok(projects)
     }
-    pub(super) fn needs_you_reason(
-        &self,
-        task_id: &str,
+    pub(super) fn reason_from_results(
+        rows: &[wire::CrewResult],
         sc: &Scrub,
-    ) -> Result<(Option<String>, Option<String>, bool, bool)> {
-        let rows = self.store.0.crew_results(task_id)?;
+    ) -> (Option<String>, Option<String>, bool, bool) {
         let Some(r) = rows
-            .into_iter()
+            .iter()
             .rev()
             .find(|r| r.state == wire::ResultState::NeedsPerson)
         else {
-            return Ok((None, None, false, false));
+            return (None, None, false, false);
         };
         let (q, hidden) = sc.marked(&r.summary, QUESTION_MAX);
         if hidden {
-            return Ok((None, None, true, false));
+            return (None, None, true, false);
         }
         let reason = line(sc.text(&r.summary, REASON_MAX));
-        Ok((reason, line(q), false, r.summary == UNDECIDED_CHECKS))
+        (reason, line(q), false, r.summary == UNDECIDED_CHECKS)
     }
 }
 
