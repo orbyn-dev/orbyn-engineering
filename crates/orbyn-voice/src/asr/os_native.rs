@@ -242,6 +242,26 @@ impl OsNativeBackend {
         self.availability_error_for_locale("en-US")
     }
 
+    /// Returns the honest active native ASR backend identifier for `locale`
+    /// (`"macos_speech_analyzer"` vs `"macos_sf_speech_recognizer"` on macOS).
+    pub fn active_backend_name(&self, locale: &str) -> &'static str {
+        #[cfg(target_os = "macos")]
+        {
+            let target = self.resolve_locale(locale).unwrap_or(locale);
+            macos_bridge::active_backend_name(target)
+        }
+        #[cfg(windows)]
+        {
+            let _ = locale;
+            "windows_speech_recognizer"
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        {
+            let _ = locale;
+            "unsupported"
+        }
+    }
+
     /// Returns `None` when OS speech recognition is ready for `locale` on this platform,
     /// or a specific actionable error message otherwise.
     pub fn availability_error_for_locale(&self, locale: &str) -> Option<String> {
@@ -317,6 +337,12 @@ impl VoiceEngine for OsNativeBackend {
                 ))
             })?;
             let stream = macos_bridge::OsNativeStream::spawn(session_id, canonical)?;
+            tracing::debug!(
+                session_id,
+                locale = canonical,
+                backend = stream.active_backend_name(),
+                "started macOS native ASR stream"
+            );
             Ok(Box::new(stream))
         }
 

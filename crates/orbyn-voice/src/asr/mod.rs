@@ -1,8 +1,9 @@
+pub mod macos_speech_analyzer;
 pub mod os_native;
 #[cfg(target_os = "macos")]
 mod os_native_macos;
 pub mod sherpa;
-mod sherpa_ffi;
+pub(crate) mod sherpa_ffi;
 
 use std::path::Path;
 
