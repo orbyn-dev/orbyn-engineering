@@ -21,6 +21,7 @@ import {
   takeLabels,
   visiblePulls,
   yourReview,
+  type PullDetails,
   type PullSort,
 } from "./pullModel";
 
@@ -305,14 +306,17 @@ describe("bodyOpensWith", () => {
 
 describe("emptyColumns", () => {
   const list = [entry(1), entry(2)];
-  const row = (number: number, over: Record<string, unknown> = {}) => [detailsKey("p", number), { project_id: "p", number, comment_count: 0, requested_reviewers: [], viewer_review_state: "none", ...over }] as const;
-  const map = (...rows: (readonly [string, unknown])[]) => new Map(rows) as unknown as Parameters<typeof emptyColumns>[1];
+  const row = (number: number, over: Partial<PullDetails> = {}): readonly [string, PullDetails] => [
+    detailsKey("p", number),
+    { project_id: "p", number, comment_count: 0, requested_reviewers: [], viewer_review_state: "none", ...over },
+  ];
+  const map = (...rows: (readonly [string, PullDetails])[]) => new Map(rows);
 
   it("leaves out Reviewers and Your review when every row's details are in and none has any", () => {
     expect(emptyColumns(list, map(row(1), row(2)), ["me"])).toEqual({ reviewers: true, review: true });
   });
   it("keeps a column in which any row has data", () => {
-    const reviewers = [{ kind: "user", name: "sam" }];
+    const reviewers: PullDetails["requested_reviewers"] = [{ kind: "user", name: "sam" }];
     expect(emptyColumns(list, map(row(1, { requested_reviewers: reviewers }), row(2)), ["me"])).toEqual({ reviewers: false, review: true });
     expect(emptyColumns(list, map(row(1), row(2, { viewer_review_state: "approved" })), ["me"])).toEqual({ reviewers: true, review: false });
   });

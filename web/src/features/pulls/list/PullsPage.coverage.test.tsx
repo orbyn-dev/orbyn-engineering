@@ -11,24 +11,24 @@ import { setViewportWidth } from "../../../test-support";
 import { useProjectRepoPulls } from "./useProjectRepoPulls";
 import { PullsPage } from "./PullsPage";
 
-const entry = (number: number, over: Record<string, unknown> = {}): PullListEntry =>
-  ({
-    project_id: "p",
-    project_name: "p",
-    pull: {
-      number,
-      title: `Pull ${number}`,
-      url: `https://github.com/o/r/pull/${number}`,
-      state: "open",
-      draft: false,
-      labels: [],
-      head: `feat/${number}`,
-      author: "riley",
-      review_state: null,
-      checks_state: null,
-      ...over,
-    },
-  }) as unknown as PullListEntry;
+const entry = (number: number, over: Partial<PullListEntry["pull"]> = {}): PullListEntry => ({
+  project_id: "p",
+  pull: {
+    number,
+    title: `Pull ${number}`,
+    url: `https://github.com/o/r/pull/${number}`,
+    state: "open",
+    draft: false,
+    labels: [],
+    head: `feat/${number}`,
+    base: "main",
+    author: "riley",
+    updated_at: null,
+    review_state: null,
+    checks_state: null,
+    ...over,
+  },
+});
 
 const listOf = (...pulls: PullListEntry[]): PullList => ({ pulls, failed: [] });
 

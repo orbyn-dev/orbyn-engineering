@@ -4,8 +4,21 @@ import { pullsApi } from "../api";
 import type { PullRequest } from "../../../api/types";
 import { reloadHeldPulls, useThreadPulls } from "./pullStore";
 
-const pull = (number: number, over: Partial<PullRequest> = {}) =>
-  ({ number, state: "open", draft: false, checks_state: "pass", title: `Pull ${number}`, ...over }) as unknown as PullRequest;
+const pull = (number: number, over: Partial<PullRequest> = {}): PullRequest => ({
+  number,
+  title: `Pull ${number}`,
+  url: `https://github.com/o/r/pull/${number}`,
+  state: "open",
+  head: `feat/${number}`,
+  base: "main",
+  author: "riley",
+  draft: false,
+  updated_at: null,
+  labels: [],
+  review_state: null,
+  checks_state: "pass",
+  ...over,
+});
 
 const thread = { id: "t1", project_id: "p" };
 
