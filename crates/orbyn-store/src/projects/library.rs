@@ -693,7 +693,7 @@ impl Store {
                 rows.collect::<std::result::Result<_, _>>()?
             };
             for (workflow, listed) in workflows {
-                let mut ids: Vec<String> = serde_json::from_str(&listed).unwrap_or_default();
+                let mut ids: Vec<String> = serde_json::from_str(&listed)?;
                 if ids.iter().any(|one| one == id) {
                     ids.retain(|one| one != id);
                     tx.execute(

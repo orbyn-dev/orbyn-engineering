@@ -25,6 +25,18 @@ pub enum CancelStart {
     Begun(Option<Box<CrewRun>>),
 }
 
+/// Only a task with no worker record is "no run"; a failed read must propagate.
+fn find_optional_run(
+    tx: &rusqlite::Transaction<'_>,
+    task_id: &str,
+) -> Result<Option<Box<CrewRun>>> {
+    match find_run(tx, task_id) {
+        Ok(run) => Ok(Some(Box::new(run))),
+        Err(CoreError::NotFound(_)) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// True when the task's latest `crew.task.cancel_failed` row is newer than every `crew.task.cancelled` and
 /// `crew.task.stop_retried` row: its worker may still run.
 fn stop_failed(tx: &rusqlite::Transaction<'_>, task_id: &str) -> Result<bool> {
@@ -102,12 +114,7 @@ impl Store {
                 if !stop_failed(tx, task_id)? {
                     return Ok(CancelStart::Already);
                 }
-                // Only a task with no worker record is "no run"; a failed read must not read as a stop that held.
-                let run = match find_run(tx, task_id) {
-                    Ok(run) => Some(Box::new(run)),
-                    Err(CoreError::NotFound(_)) => None,
-                    Err(error) => return Err(error),
-                };
+                let run = find_optional_run(tx, task_id)?;
                 audit(
                     tx,
                     actor,
@@ -120,7 +127,7 @@ impl Store {
             if crate::util::primitives::crew_lifecycle::is_final(&task.state) {
                 return Err(CoreError::TaskEnded);
             }
-            let run = find_run(tx, task_id).ok().map(Box::new);
+            let run = find_optional_run(tx, task_id)?;
             audit(
                 tx,
                 actor,
