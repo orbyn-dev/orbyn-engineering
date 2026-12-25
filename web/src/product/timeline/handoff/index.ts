@@ -1,15 +1,9 @@
 import type { JsonValue } from "../../../api/types";
+import { jsonRecord, readText } from "../state/projectionState";
 import type { ContextHandoffIncludedItem, ContextHandoffTimelineItem } from "../types";
 
-function record(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
-  if (value === undefined) return null;
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
-}
-
-function str(body: { [key in string]?: JsonValue }, key: string): string | null {
-  const value = body[key];
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
+const record = jsonRecord;
+const str = readText;
 
 function nonNegInt(body: { [key in string]?: JsonValue }, key: string): number | null {
   const value = body[key];

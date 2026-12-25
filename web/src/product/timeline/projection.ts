@@ -5,7 +5,7 @@ import { formatHandoffSummary, readContextHandoff } from "./handoff";
 import { readMcpAppMarker } from "./mcpAppBridge";
 import { readPiNotify } from "./piNotify";
 import { applyChiefCommsEvent, seedChiefCommsMeta, takePendingChiefMessage } from "./state/chiefCommsProjection";
-import { createFold, emptyLog, extendSeen, logMeta, mutableBackgroundTasks, mutableItems, mutableRuns, mutableSent, mutableTimeline, patch, put, removeItemByKey, type Fold, type LogMeta } from "./state/projectionState";
+import { createFold, emptyLog, extendSeen, jsonRecord as record, logMeta, mutableBackgroundTasks, mutableItems, mutableRuns, mutableSent, mutableTimeline, patch, put, removeItemByKey, type Fold, type LogMeta } from "./state/projectionState";
 import { parseSignInRequirement, readEventEngine, seedAttribution, type RunErrorAttribution } from "./state/runAttribution";
 import { approvalFromContent, diffFiles, outcomeType, planSteps } from "./snapshots";
 import { applySubagentActivity, settleSubagentForTool } from "./subagent";
@@ -16,9 +16,14 @@ export { approvalFromContent, emptyLog };
 
 const WORKFLOW_STATES: readonly string[] = ["running", "completed", "failed", "stopped"];
 
-function record(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
-  if (value === undefined) return null;
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+function suppressFallbackMessage(
+  fold: Fold,
+  scoped: (prefix: string, id: string) => string,
+  fallbackMessageId: string | null | undefined,
+): void {
+  if (!fallbackMessageId) return;
+  fold.suppressedMessages.add(fallbackMessageId);
+  removeItemByKey(fold, scoped("msg", fallbackMessageId));
 }
 
 /** True when `text` is a complete standalone JSON object (never a partial streaming chunk). */
@@ -298,10 +303,7 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         if (result) {
           put(fold, result);
           fold.botResultTaskIds.add(result.taskId);
-          if (result.fallbackMessageId) {
-            fold.suppressedMessages.add(result.fallbackMessageId);
-            removeItemByKey(fold, scoped("msg", result.fallbackMessageId));
-          }
+          suppressFallbackMessage(fold, scoped, result.fallbackMessageId);
           const review = botReviewNotice(result);
           log(
             `${result.botName} (${result.status})`,
@@ -321,20 +323,14 @@ function applyEvent(fold: Fold, wire: WireThreadEvent, engineName: string | null
         const finding = readCounterexampleFinding(event.value, base);
         if (finding) {
           put(fold, finding);
-          if (finding.fallbackMessageId) {
-            fold.suppressedMessages.add(finding.fallbackMessageId);
-            removeItemByKey(fold, scoped("msg", finding.fallbackMessageId));
-          }
+          suppressFallbackMessage(fold, scoped, finding.fallbackMessageId);
           log(`Counterexample: ${finding.title}`, finding.summary, "attention");
         }
       } else if (event.name === "crew.counterexample_comparison") {
         const comparison = readCounterexampleComparison(event.value, base);
         if (comparison) {
           put(fold, comparison);
-          if (comparison.fallbackMessageId) {
-            fold.suppressedMessages.add(comparison.fallbackMessageId);
-            removeItemByKey(fold, scoped("msg", comparison.fallbackMessageId));
-          }
+          suppressFallbackMessage(fold, scoped, comparison.fallbackMessageId);
           log(`Counterexample comparison: ${comparison.question ?? comparison.title ?? "four versions"}`, null, "attention");
         }
       } else if (event.name === "pi.notify") {

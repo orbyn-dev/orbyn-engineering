@@ -55,7 +55,6 @@ export function useCommand(command: string, handler: (argument?: string) => bool
   }, [command]);
 }
 
-const mac = () => isMacClient();
 const SHIFTED_CODE = /^(Digit|Bracket)/;
 
 type ShortcutEvent = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
@@ -74,10 +73,11 @@ const eventKey = (event: ShortcutEvent): string => {
 
 export function shortcutForEvent(event: ShortcutEvent): string | null {
   if (["Meta", "Control", "Alt", "Shift"].includes(event.key)) return null;
+  const onMac = isMacClient();
   return [
-    (mac() ? event.metaKey : event.ctrlKey) ? "mod" : null,
-    mac() && event.ctrlKey ? "ctrl" : null,
-    !mac() && event.metaKey ? "meta" : null,
+    (onMac ? event.metaKey : event.ctrlKey) ? "mod" : null,
+    onMac && event.ctrlKey ? "ctrl" : null,
+    !onMac && event.metaKey ? "meta" : null,
     event.altKey ? "alt" : null, event.shiftKey ? "shift" : null,
     eventKey(event),
   ].filter(Boolean).join("+");
@@ -87,8 +87,9 @@ export function matchesKey(rule: string, event: KeyboardEvent): boolean {
   const parts = rule.toLowerCase().split(/\+(?=.)/);
   const key = parts.pop();
   const has = (name: string) => parts.includes(name);
-  const wantsMeta = (has("mod") && mac()) || has("meta") || has("cmd");
-  const wantsCtrl = (has("mod") && !mac()) || has("ctrl");
+  const onMac = isMacClient();
+  const wantsMeta = (has("mod") && onMac) || has("meta") || has("cmd");
+  const wantsCtrl = (has("mod") && !onMac) || has("ctrl");
   return (
     event.metaKey === wantsMeta &&
     event.ctrlKey === wantsCtrl &&
@@ -164,14 +165,16 @@ export function whenHolds(when: string | null, context: WhenContext): boolean {
   );
 }
 
-const KEY_LABELS: Record<string, string> = {
+export const KEY_LABELS: Record<string, string> = {
   space: "Space",
   esc: "Esc",
   escape: "Esc",
   enter: "Enter",
+  return: "Enter",
   tab: "Tab",
   backspace: "Backspace",
   delete: "Delete",
+  insert: "Insert",
   home: "Home",
   end: "End",
   pageup: "PageUp",
