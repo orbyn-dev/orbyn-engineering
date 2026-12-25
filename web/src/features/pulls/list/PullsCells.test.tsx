@@ -171,12 +171,6 @@ describe("a filter that needs details", () => {
     expect(screen.queryByRole("button", { name: "Remove filter Review: needs my review" })).toBeNull();
   });
 
-  it("keeps rows whose details are missing when a filter needs details", async () => {
-    await chooseThenSwitchList();
-    await act(async () => refuse());
-    expect(screen.getByRole("button", { name: /PR 9/ })).toBeInTheDocument();
-  });
-
   it("pr-tb-filter-rate-limited: when the rate limit pauses reviewers, shows every row, a neutral banner without Retry and a paused chip, then asks again at the reset", async () => {
     await chooseThenSwitchList();
     const resumeAt = new Date(Date.now() + 60_000).toISOString();

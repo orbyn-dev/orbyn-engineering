@@ -385,7 +385,6 @@ describe("names and sizes", () => {
 
   it("decodes legacy names through code page 437", () => {
     expect(decodeCp437(new Uint8Array([0x41, 0x81, 0x8e]))).toBe("AüÄ");
-    expect(new Uint8Array([0x41])).toHaveLength(1);
   });
 
   it("honours the UTF-8 flag even when the legacy reading would differ", () => {

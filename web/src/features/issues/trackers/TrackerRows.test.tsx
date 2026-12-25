@@ -92,13 +92,6 @@ it("a closed issue says Closed and the tracker's own name for how it closed", as
   expect(row.querySelector(".iss-state")).toHaveTextContent("Closed · Resolved");
 });
 
-it("opens a GitLab issue's page: the key, tracker and scope", async () => {
-  setIssuesApi(createIssuesMock({ trackers: connected("gitlab"), issues: [summary("gitlab", "orbyn/web", "31", "Pipeline badge points at the wrong branch", { display_key: "#31" })] }));
-  at("#/issues/gitlab/orbyn%2Fweb/31");
-  expect(await screen.findByRole("heading", { name: "Pipeline badge points at the wrong branch" })).toBeVisible();
-  expect(screen.getByText("#31 · GitLab · orbyn/web")).toBeVisible();
-});
-
 const PAGES: Array<[TrackerKind, string, string, string, string, string]> = [
   ["gitlab", "GitLab", "orbyn/web", "31", "#31", "Pipeline badge points at the wrong branch"],
   ["azure_devops", "Azure DevOps", "Platform", "1042", "1042", "Build agent runs out of disk"],

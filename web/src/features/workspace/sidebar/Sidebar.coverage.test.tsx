@@ -371,11 +371,14 @@ describe("selecting and acting on threads", () => {
     three();
     render(<Sidebar route={home} />);
     fireEvent.click(link(/Alpha one/), { ctrlKey: true });
+    fireEvent.click(link(/Beta two/), { ctrlKey: true });
+    expect(selectedIds().sort()).toEqual(["t1", "t2"]);
     fireEvent.keyDown(document, { key: "Escape" });
+    expect(selectedIds()).toEqual([]);
+    fireEvent.click(link(/Alpha one/), { ctrlKey: true });
+    expect(selectedIds()).toEqual(["t1"]);
     fireEvent.pointerDown(document.body);
-    fireEvent.mouseDown(document.body);
-    fireEvent.click(document.body);
-    expect(selectedIds().length).toBeLessThanOrEqual(1);
+    expect(selectedIds()).toEqual([]);
   });
 
   it("renames a thread on double click and sends the new title", async () => {
@@ -557,21 +560,18 @@ describe("dragging rows", () => {
   const rect = (top: number) => ({ top, bottom: top + 30, left: 0, right: 200, width: 200, height: 30, x: 0, y: top, toJSON: () => ({}) });
 
   it("shows the drop boundaries while a row is dragged and clears them on release", () => {
-    vi.useFakeTimers();
-    try {
-      load([thread("t1", "Fix login"), thread("t2", "Add search")]);
-      render(<Sidebar route={home} />);
-      const li = document.querySelector('[data-thread-item="t1"]') as HTMLElement;
-      li.getBoundingClientRect = () => rect(10) as DOMRect;
-      const anchor = li.querySelector("a") as HTMLElement;
-      fireEvent.pointerDown(anchor, { button: 0, clientX: 20, clientY: 20, pointerId: 1, pointerType: "mouse" });
-      act(() => { fireEvent.pointerMove(window, { clientX: 20, clientY: 80, pointerId: 1, pointerType: "mouse" }); });
-      act(() => { fireEvent.pointerMove(window, { clientX: 20, clientY: 90, pointerId: 1, pointerType: "mouse" }); });
-      act(() => { fireEvent.pointerUp(window, { clientX: 20, clientY: 90, pointerId: 1, pointerType: "mouse" }); });
-      expect(document.querySelector(".drag-boundary")).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
+    load([thread("t1", "Fix login"), thread("t2", "Add search")]);
+    render(<Sidebar route={home} />);
+    const li = document.querySelector('[data-thread-item="t1"]') as HTMLElement;
+    li.getBoundingClientRect = () => rect(10) as DOMRect;
+    expect(document.querySelector(".drag-boundary")).toBeNull();
+    fireEvent.pointerDown(li.querySelector("a") as HTMLElement, { button: 0, clientX: 20, clientY: 20, pointerId: 1, pointerType: "mouse" });
+    act(() => { fireEvent.pointerMove(window, { clientX: 20, clientY: 80, pointerId: 1, pointerType: "mouse" }); });
+    expect([...document.querySelectorAll(".drag-boundary")].map((el) => el.getAttribute("data-drop-section"))).toEqual(["pinned", "active"]);
+    expect(document.querySelector(".sidebar-scroll")).toHaveAttribute("data-dragging", "true");
+    act(() => { fireEvent.pointerUp(window, { clientX: 20, clientY: 80, pointerId: 1, pointerType: "mouse" }); });
+    expect(document.querySelector(".drag-boundary")).toBeNull();
+    expect(document.querySelector(".sidebar-scroll")).not.toHaveAttribute("data-dragging");
   });
 
   it("ignores a press on a Working row and a press with a modifier", () => {

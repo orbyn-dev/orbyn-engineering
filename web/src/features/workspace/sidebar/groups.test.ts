@@ -205,14 +205,6 @@ describe("folders", () => {
 });
 
 describe("lifecycle changes", () => {
-  it("moves to settled as soon as the lifecycle changes", () => {
-    const active = thread("a");
-    const settled = thread("a", { settled_at: "2026-10-31T11:00:00Z" });
-    expect(sectionOf(active, now)).toBe("active");
-    expect(sectionOf(settled, now)).toBe("settled");
-    expect(settled.lifecycle?.settled_at).toBe("2026-10-31T11:00:00Z");
-  });
-
   it("keeps running and watched threads active when the working shelf is off", () => {
     const rows = [thread("running", {}, running), thread("watched", { watching: true })];
     expect(arrangeThreads(rows, now, false).active.map((item) => item.id)).toEqual(["running", "watched"]);

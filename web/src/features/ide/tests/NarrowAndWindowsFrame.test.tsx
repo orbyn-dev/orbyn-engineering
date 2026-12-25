@@ -9,6 +9,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { TitleBar } from "../../../app/TitleBar";
 import { Shell } from "../../../app/shell/Shell";
+import { ideApi } from "../api";
 import { useIdeMode } from "../ideModeStore";
 import {
   formatCheckoutPill,
@@ -327,9 +328,14 @@ describe("IDE-P08 narrow 390px 4-tab layout, Windows breakpoints, vibrancy token
     expect(screen.getByRole("heading", { name: "Code is open in the desktop IDE" })).toBeVisible();
     expect(screen.getByText("src/main.rs:42")).toBeVisible();
 
+    useIdeMode.setState({ status });
+    vi.mocked(ideApi.setMode).mockResolvedValueOnce({ ...status, mode: "ade" });
+
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Return to Chat" }));
     });
+    expect(ideApi.setMode).toHaveBeenCalledWith({ mode: "ade", dock: null });
+    expect(useIdeMode.getState().status?.mode).toBe("ade");
   });
 
   it("formats checkout pills without repeating the project name and resolves active Chat context", () => {
