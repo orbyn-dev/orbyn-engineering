@@ -5,7 +5,9 @@ import { IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 
-export type DiffSource = "worktree" | "staged" | "turn" | "thread" | "branch" | "commit";
+import type { DiffSource } from "../../../product/diff";
+
+export type { DiffSource };
 
 export const DIFF_SOURCES: { id: DiffSource; label: string }[] = [
   { id: "worktree", label: "Working tree" },
@@ -171,7 +173,9 @@ export function ChangesHeader({ source, onSource, total, wide, pair, modeToggle,
   refreshing: boolean;
   onRefresh(): void;
 }) {
-  const pairNode = pair ? <Pair pair={pair} /> : null;
+  const showPair = pair !== null && pair.enabled;
+  const pairNode = showPair ? <Pair pair={pair} /> : null;
+  const showTotals = total && !("conflicts" in total) && (total.added > 0 || total.removed > 0);
   return (
     <div className="ch2">
       <div className="chrow">
@@ -180,23 +184,23 @@ export function ChangesHeader({ source, onSource, total, wide, pair, modeToggle,
           <span className="num x2n" aria-hidden><i className="x2pill" /></span>
         ) : total && "conflicts" in total ? (
           <span className="num x2n">{total.conflicts === 1 ? "1 conflict" : `${total.conflicts} conflicts`}</span>
-        ) : total ? (
+        ) : showTotals ? (
           <span className="num x2n">
-            +{count(total.added)} <span className="r">−{count(total.removed)}</span>
+            +{count(total.added)} <span className={total.removed > 0 ? "r" : undefined}>−{count(total.removed)}</span>
           </span>
         ) : null}
         {wide ? pairNode : null}
         <span className="x2sp" />
-        {wide ? modeToggle : null}
+        {wide || !pairNode ? modeToggle : null}
         <ViewOptions wide={wide} />
         <IconButton label="Refresh" onClick={onRefresh} disabled={refreshing}>
           <RefreshCw size={14} className={refreshing ? "spin" : undefined} aria-hidden />
         </IconButton>
       </div>
-      {!wide && (pairNode || modeToggle) ? (
+      {!wide && pairNode ? (
         <div className="chrow">
           {pairNode}
-          {pairNode && modeToggle ? <span className="x2sp" /> : null}
+          {modeToggle ? <span className="x2sp" /> : null}
           {modeToggle}
         </div>
       ) : null}

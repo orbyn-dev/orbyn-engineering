@@ -10,7 +10,7 @@ interface PaceBarProps {
   now?: number;
 }
 
-/** Quota usage bar with an elapsed-time pace tick, calm neutral ink, and explanatory tooltip. */
+/** Quota usage bar with an elapsed-time pace tick, neutral ink below 90%, amber at >= 90%, red at 100%, and explanatory tooltip. */
 export function PaceBar({ name, percent, usedPercent, windowMinutes, resetsAt, now = Date.now() }: PaceBarProps) {
   const barRef = useRef<HTMLSpanElement | null>(null);
   const [barWidth, setBarWidth] = useState<number | null>(null);
@@ -27,6 +27,7 @@ export function PaceBar({ name, percent, usedPercent, windowMinutes, resetsAt, n
   }, []);
 
   const displayPercent = Math.min(100, Math.max(0, Math.round(percent)));
+  const limitTone = displayPercent >= 100 ? "danger" : displayPercent >= 90 ? "warn" : undefined;
   const exactUsed = Math.min(100, Math.max(0, usedPercent ?? percent));
   const elapsed = elapsedShare({ window_minutes: windowMinutes, resets_at: resetsAt }, now);
   const pace = elapsed === null ? null : paceOfShares(exactUsed, elapsed);
@@ -55,6 +56,7 @@ export function PaceBar({ name, percent, usedPercent, windowMinutes, resetsAt, n
         <span
           ref={barRef}
           className="limit-bar"
+          data-limit-tone={limitTone}
           role="meter"
           aria-label={name}
           aria-valuemin={0}

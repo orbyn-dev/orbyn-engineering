@@ -87,6 +87,7 @@ impl CoalescedResult {
 }
 
 struct InflightProbe {
+    probe_id: u64,
     generation: u64,
     epoch: u64,
     rx: watch::Receiver<Option<CoalescedResult>>,
@@ -99,27 +100,49 @@ pub(crate) struct AntigravityLimitsCache {
 
 #[derive(Default)]
 struct CacheState {
+    next_probe_id: u64,
     cached: HashMap<String, CachedLimits>,
     inflight: HashMap<String, InflightProbe>,
 }
 
+struct InflightGuard<'a> {
+    cache: &'a AntigravityLimitsCache,
+    id: String,
+    probe_id: u64,
+    armed: bool,
+}
+
+impl Drop for InflightGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut state = self.cache.lock();
+            if state
+                .inflight
+                .get(&self.id)
+                .is_some_and(|f| f.probe_id == self.probe_id)
+            {
+                state.inflight.remove(&self.id);
+            }
+        }
+    }
+}
+
 impl AntigravityLimitsCache {
-    pub(crate) fn forget(&self) {
-        let mut state = self
-            .inner
+    fn lock(&self) -> std::sync::MutexGuard<'_, CacheState> {
+        self.inner
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn forget(&self) {
+        let mut state = self.lock();
         state.cached.clear();
         state.inflight.clear();
     }
 
     #[cfg(test)]
     pub(crate) fn rewind_for_test(&self, id: &str, by: Duration) {
-        let mut state = self
-            .inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(entry) = state.cached.get_mut(id) {
+        if let Some(entry) = self.lock().cached.get_mut(id) {
             entry.at = entry.at.checked_sub(by).unwrap_or_else(Instant::now);
         }
     }
@@ -136,22 +159,46 @@ impl AntigravityLimitsCache {
         current_generation: impl Fn() -> u64,
         current_epoch: impl Fn() -> u64,
     ) -> Result<EngineLimits> {
+        let live_fp = (!force)
+            .then(|| current_fingerprint(id, data_dir))
+            .flatten();
+        self.read_with(
+            id,
+            live_fp,
+            generation,
+            epoch,
+            force,
+            current_generation,
+            current_epoch,
+            || probe_antigravity_limits(id, driver_path, data_dir),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn read_with<F, Fut>(
+        &self,
+        id: &str,
+        live_fp: Option<String>,
+        generation: u64,
+        epoch: u64,
+        force: bool,
+        current_generation: impl Fn() -> u64,
+        current_epoch: impl Fn() -> u64,
+        probe: F,
+    ) -> Result<EngineLimits>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<EngineLimits>>,
+    {
         enum NextStep {
             Cached(EngineLimits),
             Wait(watch::Receiver<Option<CoalescedResult>>),
-            Probe(watch::Sender<Option<CoalescedResult>>),
+            Probe(u64, watch::Sender<Option<CoalescedResult>>),
         }
 
-        let live_fp = if force {
-            None
-        } else {
-            current_fingerprint(id, data_dir)
-        };
         let step = {
-            let mut state = self
-                .inner
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut state = self.lock();
             if !force
                 && let Some(entry) = state.cached.get(id)
                 && entry.generation == generation
@@ -167,40 +214,47 @@ impl AntigravityLimitsCache {
                 NextStep::Wait(flight.rx.clone())
             } else {
                 let (tx, rx) = watch::channel(None);
+                state.next_probe_id = state.next_probe_id.wrapping_add(1);
+                let probe_id = state.next_probe_id;
                 state.inflight.insert(
                     id.to_owned(),
                     InflightProbe {
+                        probe_id,
                         generation,
                         epoch,
                         rx,
                     },
                 );
-                NextStep::Probe(tx)
+                NextStep::Probe(probe_id, tx)
             }
         };
 
         let mut rx = match step {
             NextStep::Cached(limits) => return Ok(limits),
             NextStep::Wait(rx) => rx,
-            NextStep::Probe(tx) => {
-                let probe_result = probe_antigravity_limits(id, driver_path, data_dir).await;
+            NextStep::Probe(probe_id, tx) => {
+                let mut guard = InflightGuard {
+                    cache: self,
+                    id: id.to_owned(),
+                    probe_id,
+                    armed: true,
+                };
+                let probe_result = probe().await;
                 let coalesced = match &probe_result {
                     Ok(limits) => CoalescedResult::Ok(limits.clone()),
                     Err(CoreError::Unsupported(msg)) => CoalescedResult::Unsupported(msg.clone()),
                     Err(error) => CoalescedResult::Unavailable(error.public_message()),
                 };
                 {
-                    let mut state = self
-                        .inner
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let mut state = self.lock();
                     if state
                         .inflight
                         .get(id)
-                        .is_some_and(|f| f.generation == generation && f.epoch == epoch)
+                        .is_some_and(|f| f.probe_id == probe_id)
                     {
                         state.inflight.remove(id);
                     }
+                    guard.armed = false;
                     match &probe_result {
                         Ok(limits)
                             if generation == current_generation() && epoch == current_epoch() =>

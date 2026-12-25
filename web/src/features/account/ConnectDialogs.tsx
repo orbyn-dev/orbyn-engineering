@@ -50,12 +50,15 @@ export function ConnectChoice({ onClose, onConnected }: { onClose(): void; onCon
   };
   const later = async () => {
     setBusy(true);
+    setProblem(null);
     try {
       await accountApi.connectLater();
-    } catch {
-      // The choice stays open; nothing was changed.
+      onClose();
+    } catch (error) {
+      setProblem(problemOf(error).kind === "network" ? NETWORK_TEXT : "Couldn’t save your choice. Nothing was changed.");
+    } finally {
+      setBusy(false);
     }
-    onClose();
   };
   return (
     <Dialog

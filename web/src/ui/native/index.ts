@@ -2,6 +2,7 @@ import "./native.css";
 
 export {
   ContextMenu,
+  handleMenuItemKeyDown,
   type ContextMenuItem,
   type ContextMenuPosition,
   type ContextMenuProps,

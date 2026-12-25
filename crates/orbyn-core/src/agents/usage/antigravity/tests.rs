@@ -366,14 +366,9 @@ fn antigravity_history_dedupes_protobuf_and_normalizes_gemini4_and_38_flash() {
     let mut cache = ScanCache::default();
     let progress = EngineProgress::default();
     let outcome = scan_antigravity_dirs(&[conv_dir], &mut cache, None, &progress, &mut || {});
-    let (status, scanned, skipped, totals) = (
-        outcome.status,
-        outcome.scanned,
-        outcome.skipped,
-        outcome.totals,
-    );
-    assert_eq!(status, "scanned");
-    assert_eq!((scanned, skipped), (2, 1));
+    assert_eq!(outcome.status, "scanned");
+    assert_eq!((outcome.scanned, outcome.skipped), (2, 1));
+    let totals = &outcome.totals;
 
     let day = "2026-05-28";
     assert_eq!(
@@ -428,12 +423,7 @@ fn antigravity_history_dedupes_protobuf_and_normalizes_gemini4_and_38_flash() {
 
     // Built-in pricing prices all Gemini 4 + 3.8 Flash models out of the box.
     let defaults = crate::store::default_settings();
-    let summary = summarize(
-        "antigravity",
-        (status.clone(), scanned, skipped, totals.clone(), None),
-        &defaults,
-        None,
-    );
+    let summary = summarize("antigravity", &outcome, &defaults, None);
     let neon = summary
         .models
         .iter()
@@ -468,12 +458,7 @@ fn antigravity_history_dedupes_protobuf_and_normalizes_gemini4_and_38_flash() {
         tier: None,
         ..ModelPrice::default()
     });
-    let overridden = summarize(
-        "antigravity",
-        (status, scanned, skipped, totals, None),
-        &custom,
-        None,
-    );
+    let overridden = summarize("antigravity", &outcome, &custom, None);
     let merged_neon = overridden
         .models
         .iter()

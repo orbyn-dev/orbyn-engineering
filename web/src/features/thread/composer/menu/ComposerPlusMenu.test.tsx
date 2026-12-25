@@ -4,29 +4,35 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../../api/client";
-import type { EngineModels, EngineStatus, Thread } from "../../../../api/types";
+import type { EngineModels, Thread } from "../../../../api/types";
 import { runHandlers } from "../../../../product/shell/shortcuts";
 import { useConnection } from "../../../../product/state/connection";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import * as counterexamples from "../../../crew/counterexamples/api";
+import { makeTestEngine, makeTestThread } from "../../tests/threadFixtures";
 import { Composer } from "../Composer";
 
 const makeEngine = () =>
-  ({
+  makeTestEngine({
     id: "claude",
     name: "Claude",
-    installed: true,
     capabilities: { managed: true, permission_modes: ["supervised", "auto_edits", "auto", "full_access"], approvals: true, skill_delivery: [] },
-  }) as unknown as EngineStatus;
+  });
 
 const makeThread = (patch: Partial<Thread> = {}): Thread =>
-  ({
-    id: "t1", project_id: "p1", title: "Composer menu", engine: "claude", model: "claude-opus", cwd: "/r",
-    worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: null, created_at: "", updated_at: "",
-    lifecycle: { permission_mode: "supervised" }, ...patch,
-  }) as unknown as Thread;
+  makeTestThread({
+    id: "t1",
+    project_id: "p1",
+    title: "Composer menu",
+    engine: "claude",
+    model: "claude-opus",
+    cwd: "/r",
+    created_at: "",
+    updated_at: "",
+    ...patch,
+  });
 
 const catalog: EngineModels = {
   favorites: [], engine: "claude", source: "engine", checked_at: "fixture", error: null, fallback: false,
@@ -41,7 +47,7 @@ beforeEach(() => {
     approvals: { data: [], error: null, loading: false },
     engines: { data: [makeEngine()], error: null, loading: false },
     threads: { t1: makeThread() },
-    refreshThread: vi.fn(async () => undefined) as never,
+    refreshThread: vi.fn(async () => undefined),
   });
   useModelStore.setState({ byEngine: { claude: catalog }, loading: {}, errors: {} });
   vi.spyOn(api, "queue").mockResolvedValue([]);
@@ -78,8 +84,8 @@ describe("composer + menu", () => {
     expect(screen.getByRole("menuitem", { name: /^Model/ })).toHaveTextContent("Opus");
     expect(screen.getByRole("menuitem", { name: "Effort: Medium" })).toBeVisible();
     expect(screen.getByRole("menuitem", { name: "Permissions: Supervised" })).toBeVisible();
-    const chief = screen.getByRole("group", { name: "Chief of Staff and reply scope" });
-    expect(within(chief).getByRole("img", { name: "Chief of Staff" })).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Chief of Staff and reply scope" })).toBeNull();
+    expect(container.querySelector(".composer-plus-chief")).toBeNull();
     expect(screen.getByRole("menuitem", { name: /Stashed prompts/ })).toHaveTextContent("2");
   });
 
@@ -278,10 +284,11 @@ describe("composer + menu", () => {
     expect(counterexamples.counterexamplesApi).toHaveBeenCalledWith("p1");
   });
 
-  it("places the + menu upward inside the composer width, with no sideways overflow at narrow widths", () => {
+  it("places the + menu upward inside the composer width, with no sideways overflow at narrow widths, and hides trailing empty separators", () => {
     const css = readFileSync(join(process.cwd(), "src/features/thread/composer/composerBar.css"), "utf8");
     expect(css).toMatch(/\.composer-plus-menu\s*\{[^}]*position:\s*absolute;[^}]*left:\s*0;[^}]*bottom:\s*calc\(100% \+ 6px\);[^}]*width:\s*min\(296px, calc\(100% - 4px\)\);/s);
     expect(css).toMatch(/\.composer-plus-menu\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
+    expect(css).toMatch(/\.composer-plus-sep:last-child\s*\{\s*display:\s*none;\s*\}/);
     expect(css).toMatch(/@container \(max-width: 520px\)\s*\{\s*\.composer-plus-menu\s*\{\s*width:\s*min\(296px, calc\(100% - 8px\)\);\s*\}/s);
   });
 });

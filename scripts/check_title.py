@@ -55,7 +55,7 @@ def check(title: str, kind: str) -> list[str]:
     text = title.strip()
     if not text:
         return ["The title is empty."]
-    if not text[0].islower() and not text[0].isdigit() and text[0] != "!":
+    if text[0].isupper():
         problems.append(
             "The title starts with a capital letter; a sentence case title such as "
             "'Fix the composer' is not this form."

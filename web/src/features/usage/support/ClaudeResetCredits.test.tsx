@@ -3,19 +3,12 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClaudeResetCredits } from "./ClaudeResetCredits";
 import { LimitsView } from "../UsageLimits";
-import { engine, limitsOf } from "./fakeUsageServer";
+import { engine, jsonResponse, limitsOf } from "./fakeUsageServer";
 
 interface RecordedRequest {
   method: string;
   url: string;
   body: unknown;
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
 }
 
 describe("ClaudeResetCredits", () => {
@@ -142,5 +135,38 @@ describe("ClaudeResetCredits", () => {
 
     expect(await screen.findByText("Reset 5-hour window")).toBeVisible();
     expect(screen.getByText("Other providers").closest("details")).not.toHaveAttribute("open");
+  });
+
+  it("keeps redeem feedback visible even if the post-redeem reload fails", async () => {
+    let getCount = 0;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? "GET";
+      if (method === "GET" && url === "/api/engines/claude/reset-credits") {
+        getCount += 1;
+        if (getCount === 1) {
+          return Promise.resolve(
+            jsonResponse({
+              available_count: 1,
+              next_credit_id: "cedar_ember_5h",
+              options: [{ credit_id: "cedar_ember_5h", label: "Reset 5-hour window", description: "Reset current window.", available_count: 1 }],
+            }),
+          );
+        }
+        return Promise.reject(new Error("transient network failure"));
+      }
+      if (method === "POST" && url === "/api/engines/claude/reset-credits/redeem") {
+        return Promise.resolve(jsonResponse({ outcome: "reset", retryable: false, message: "Usage window reset." }));
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+
+    const user = userEvent.setup();
+    render(<ClaudeResetCredits />);
+    await user.click(await screen.findByRole("button", { name: "Redeem" }));
+    expect(await screen.findByText("Usage window reset.")).toBeVisible();
+    await waitFor(() => expect(getCount).toBe(2));
+    await waitFor(() => expect(screen.queryByText("Reset 5-hour window")).toBeNull());
+    expect(screen.getByText("Usage window reset.")).toBeVisible();
   });
 });

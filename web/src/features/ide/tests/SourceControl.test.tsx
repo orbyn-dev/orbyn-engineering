@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dataChanged } from "../../../api/shell";
@@ -175,7 +177,7 @@ describe("IDE-P10: DiffViewerPane (shared DiffPatch, line jump, stage-in-place, 
     expect(container.querySelector(".d2")).toHaveAttribute("data-layout", "split");
 
     // Click gutter line 3 ("const c = 4;") -> opens CodeEditor at exact line 3 (never opens chat comment form).
-    const gutterLine3 = container.querySelector<HTMLButtonElement>('.d2 .gut[aria-label="Comment on line 3"]');
+    const gutterLine3 = container.querySelector<HTMLButtonElement>('.d2 .gut[aria-label="Jump to line 3"]');
     expect(gutterLine3).not.toBeNull();
     fireEvent.click(gutterLine3!);
 
@@ -393,7 +395,7 @@ describe("IDE-P10: Native SourceControlTool (git init, branches, detached HEAD, 
     fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
 
     expect(screen.getByText("Not a Git repository")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Initialize Git repository" }));
+    fireEvent.click(screen.getByRole("button", { name: "Initialize Git" }));
 
     await waitFor(() => expect(scmMocks.initProjectGit).toHaveBeenCalledWith(projectId));
     expect(refreshCheckout).toHaveBeenCalledTimes(1);
@@ -551,5 +553,18 @@ describe("IDE-P10: Native SourceControlTool (git init, branches, detached HEAD, 
     fireEvent.click(screen.getByRole("button", { name: "Commit" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Pre-commit hook rejected lint");
     expect(textarea).toHaveValue("fix: keep me");
+  });
+
+  it("hides SCM badges on hover/focus with opaque row-action backing and keeps labels >= 11px without resize grip", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/features/ide/tools/sourceControl/sourceControl.css"), "utf8");
+    expect(css).not.toContain("--text-micro");
+    expect(css).toMatch(/\.ide-scm-commit-input\s*\{[^}]*resize:\s*none;/s);
+    expect(css).toMatch(/\.ide-scm-file-item:hover\s*\{\s*background:\s*var\(--color-rowHover\);/);
+    expect(css).toMatch(/\.ide-scm-file-item:hover > \.ide-scm-file-row:hover,\s*\.ide-scm-file-item\[data-current="true"\] > \.ide-scm-file-row:hover\s*\{\s*background:\s*transparent;/s);
+    expect(css).toMatch(/\.ide-scm-file-item:hover \.ide-scm-badge,\s*\.ide-scm-file-item:focus-within \.ide-scm-badge\s*\{\s*opacity:\s*0;/s);
+    expect(css).toMatch(/linear-gradient\(var\(--color-rowHover\), var\(--color-rowHover\)\), var\(--color-sidebar\)/);
+    expect(css).toMatch(/linear-gradient\(var\(--color-selected\), var\(--color-selected\)\), var\(--color-sidebar\)/);
+    expect(css).toMatch(/html\.window-translucent \.ide-scm-file-item:hover \.ide-scm-row-actions[\s\S]*?var\(--surface-vibrancy\)/);
+    expect(css).toMatch(/@media \(pointer: coarse\)[\s\S]*?\.ide-scm-file-item:hover \.ide-scm-badge[\s\S]*?opacity:\s*1;/);
   });
 });

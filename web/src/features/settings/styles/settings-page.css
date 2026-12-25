@@ -1,6 +1,5 @@
 /* Settings: a page in the frame, section list on the left, the open section on the right */
 .settings-page {
-  --settings-column: 760px;
   position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-w, 260px) minmax(0, 1fr);
@@ -152,50 +151,6 @@
   min-height: 0;
   background: var(--color-background);
 }
-.settings-narrow-bar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--color-border);
-  font-size: var(--text-nav);
-}
-.settings-narrow-bar strong {
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 550;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.settings-nav-toggle {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  /* The same 28 px control as the title bar buttons. */
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-7);
-  background: transparent;
-  color: var(--color-muted);
-  cursor: pointer;
-  transition:
-    background-color var(--m-fast) var(--m-io),
-    color var(--m-fast) var(--m-io);
-}
-.settings-nav-toggle:hover {
-  background: var(--color-rowHover);
-  color: var(--color-text);
-}
-.settings-nav-toggle:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.settings-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  background: var(--color-backdrop);
-}
 .settings-head {
   display: flex;
   align-items: baseline;
@@ -203,16 +158,14 @@
   gap: 12px;
   flex: none;
   width: 100%;
-  max-width: var(--settings-column);
-  margin-inline: auto;
-  padding: 8px 24px 6px;
+  max-width: none;
+  margin-inline: 0;
+  padding: 8px 32px 6px;
 }
-.shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
-  padding-right: 24px;
+.shell:has(> .titlebar[data-nav="shown"][data-bar="float"]) .settings-page .settings-head {
+  padding-right: max(32px, calc(var(--bar-end-w, 0px) + 14px + 12px));
 }
-/* The one page-title rule. Settings draws its title twice: the visible .settings-title span and the page's own
-   h1, which stays for the screen reader. Both are the page title, so both take this rule and a measuring tool
-   reads one size for the title whichever of them it lands on. */
+/* The one page-title rule: Settings renders a single h1.settings-title for the active section. */
 .settings-title,
 .settings-main > h1 {
   font-size: var(--text-page);
@@ -226,18 +179,15 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* Center against the same width as the header, before a classic scrollbar takes its share. */
-  padding-inline-start: max(0px, (100% - var(--settings-column)) / 2);
 }
 .settings-body {
   display: flex;
   flex-direction: column;
   gap: 0;
   width: 100%;
-  max-width: var(--settings-column);
+  max-width: none;
   /* Clear the bottom-right toast stack while the page is scrolled to its end. */
-  padding: 6px 24px 76px;
-  padding-bottom: 76px;
+  padding: 6px 32px 76px;
 }
 .settings-scope {
   padding: 2px 0 8px;
@@ -387,6 +337,9 @@ p.settings-scope {
   display: block;
   max-width: none;
 }
+.settings-main .setting-line-stacked .setting-line-control :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea) {
+  max-width: min(100%, 640px);
+}
 .setting-line-text {
   display: flex;
   flex: 1;
@@ -521,23 +474,12 @@ p.settings-scope {
   padding-block: 0;
   line-height: 1.35;
 }
-.settings-page .settings-crumbs {
-  max-width: var(--settings-column);
-}
-/* Give the provider table enough room for Version on wide displays. */
-@media (min-width: 1440px) {
-  .settings-page:has(.set-tbl.prov) {
-    --settings-column: 920px;
-  }
-}
-/* The wide side panel: every page under its group heading. At 640px and below the six group chips in settings-extras.css
-   take its place. */
-@media (min-width: 641px) {
-  /* At narrow widths the floating controls can cover the entire title or breadcrumb. */
+/* The wide side panel: flat list of the 8 top-level Settings sections. At 767px and below the horizontal
+   category strip in settings-extras.css takes its place. */
+@media (min-width: 768px) {
+  /* When navigation is hidden, drop Settings below the floating title bar so the title and body stay flush-left together. */
   .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .settings-main {
-    --settings-controls: max(var(--bar-lead), var(--bar-end-w, 0px) + 26px);
-    /* A centered column needs the larger control inset on both sides to share the bar. */
-    padding-top: clamp(0px, var(--settings-column) + 2 * var(--settings-controls) - 100%, var(--titlebar-h));
+    padding-top: var(--titlebar-h);
   }
   .settings-page[data-sidebar-collapsed="true"] {
     grid-template-columns: minmax(0, 1fr);
@@ -563,12 +505,7 @@ p.settings-scope {
   }
   .settings-page .settings-search {
     gap: 10px;
-    /* 9px and the 1px border line the icon up with the rows. */
-    padding: 0 9px;
-    border-color: var(--color-border);
-    border-radius: var(--radius-md);
   }
-  .settings-page .settings-search input { font-size: var(--text-nav); }
   .settings-group {
     padding: 12px 10px 4px;
     font-size: var(--text-meta);
@@ -576,14 +513,6 @@ p.settings-scope {
     line-height: 17px;
   }
   .settings-group-list:first-child > .settings-group { padding-top: 4px; }
-  .settings-nav a {
-    height: 32px;
-    min-height: 32px;
-    padding: 0 10px;
-    border-radius: var(--radius-7);
-    font-size: var(--text-nav);
-  }
-  .settings-nav a[aria-current="page"] { font-weight: 550; }
   /* The list clips what it scrolls, so the focus ring is drawn inside the row. */
   .settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 }

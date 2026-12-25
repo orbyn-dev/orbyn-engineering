@@ -2,15 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
 import { useUi } from "../product/state/ui";
+import { withTauriBridge, type TauriInvoke } from "../test-support";
 import { WindowMenu } from "./WindowMenu";
-
-type Invoke = (command: string, args?: Record<string, unknown>) => unknown;
-
-const withBridge = (invoke?: Invoke) => {
-  (window as unknown as { __TAURI_INTERNALS__?: { invoke: Invoke } }).__TAURI_INTERNALS__ = invoke
-    ? { invoke }
-    : undefined;
-};
 
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const named = (label: string) => new RegExp(`^${escape(label)}`);
@@ -18,19 +11,19 @@ const exact = (label: string) => new RegExp(`^${escape(label)}$`);
 
 type ExecDocument = Document & { execCommand?: (command: string) => boolean };
 
-let invoke: Mock<Invoke>;
+let invoke: Mock<TauriInvoke>;
 let exec: ReturnType<typeof vi.fn>;
 const originalExec = (document as ExecDocument).execCommand;
 
 beforeEach(() => {
   invoke = vi.fn();
-  withBridge(invoke);
+  withTauriBridge(invoke);
   exec = vi.fn();
   Object.defineProperty(document, "execCommand", { configurable: true, writable: true, value: exec });
 });
 
 afterEach(() => {
-  withBridge();
+  withTauriBridge();
   Object.defineProperty(document, "execCommand", { configurable: true, writable: true, value: originalExec });
   vi.restoreAllMocks();
 });

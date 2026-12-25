@@ -129,8 +129,7 @@ fn fallback_row(core: &Core) -> Result<InstancesRow> {
         &core.store,
         crate::agents::engines::instances::PREFERENCE,
         None,
-    )?
-    .clone();
+    )?;
     let instances = crate::agents::engines::instances::parse(&value)?;
     Ok(InstancesRow {
         revision: fallback_revision(&value),
@@ -178,7 +177,7 @@ pub(crate) async fn write_row(
             let mut values = BTreeMap::new();
             values.insert(
                 crate::agents::engines::instances::PREFERENCE.to_owned(),
-                value.clone(),
+                value,
             );
             core.set_preferences(None, &values)?;
             core.engines.instances_changed().await;
@@ -186,8 +185,7 @@ pub(crate) async fn write_row(
                 &core.store,
                 crate::agents::engines::instances::PREFERENCE,
                 None,
-            )?
-            .clone();
+            )?;
             Ok(fallback_revision(&value))
         }
         Err(error) => Err(error),

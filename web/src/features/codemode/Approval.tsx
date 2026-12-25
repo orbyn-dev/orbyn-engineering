@@ -158,13 +158,13 @@ export function ViaAlways({ approval }: { approval: Approval }) {
   return <p className="cm-always">Always allow covers {toolOfApproval(approval) ?? "this tool"}, not this script.</p>;
 }
 
-/** An answered approval: one quiet block with the tool, the answer, and what the script saw. */
 /** When the approval was decided, in the person's time format, or null when the service sent none. */
 export function useDecidedTime(approval: Approval): string | null {
   const format = useUi((state) => state.timestampFormat);
   return approval.decided_at ? clockTime(approval.decided_at, format) || null : null;
 }
 
+/** An answered approval: one quiet block with the tool, the answer, and what the script saw. */
 export function ViaDone({ approval, via }: { approval: Approval; via: ApprovalVia }) {
   const allowed = approval.state === "allowed";
   const time = useDecidedTime(approval);

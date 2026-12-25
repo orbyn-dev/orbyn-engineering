@@ -520,3 +520,28 @@ fn structural_schedule_validation_is_looser_than_rule_validation() {
         assert_eq!(spec.validate_schedule_steps(&steps), Err(expected));
     }
 }
+
+#[test]
+fn validation_rejects_untrimmed_item_and_step_keys() {
+    let mut padded_item = simple_spec();
+    padded_item.items[0].key = " old ".into();
+    assert_eq!(
+        padded_item.validate(),
+        Err(ScenarioError::ItemKey {
+            index: 0,
+            reason: "uses unsupported characters",
+        })
+    );
+
+    let mut padded_step = simple_spec();
+    padded_step.steps[1] = ScenarioStep::select(" old ");
+    assert_eq!(
+        padded_step.validate(),
+        Err(ScenarioError::StepKeyUnknown(" old ".into()))
+    );
+    assert_eq!(
+        simple_spec()
+            .validate_schedule_steps(&[ScenarioStep::open(), ScenarioStep::select(" old ")]),
+        Err(ScenarioError::StepKeyUnknown(" old ".into()))
+    );
+}

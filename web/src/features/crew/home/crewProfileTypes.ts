@@ -56,6 +56,8 @@ export interface CrewGlobalDefaults {
   autoSetupProjects: boolean;
   botAnimations: BotAnimMode;
   defaultFaceStyle: BotFaceStyle;
+  /** True once the user or backend explicitly set `defaultFaceStyle`, preventing legacy unversioned `baby_boss` migration from overwriting it. */
+  defaultFaceStyleExplicit?: boolean;
   maxParallelBots: number;
   turnLimit: number;
   worktreeCleanup: WorktreeCleanup;

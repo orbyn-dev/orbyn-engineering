@@ -6,7 +6,7 @@ import { useUi } from "../../../product/state/ui";
 import { HOSTILE, runPage, runningRunPage, taskDetail } from "./fixture";
 import { RunPage } from "./RunPage";
 import { RunTab } from "./RunTab";
-import { REVOKE_AFTER_MS } from "./download";
+import { REVOKE_AFTER_MS } from "../../../lib/download";
 import { SAVED_ON_DEVICE, WITHHELD } from "./runExport";
 
 const created: Blob[] = [];

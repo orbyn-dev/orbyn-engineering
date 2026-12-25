@@ -209,7 +209,6 @@ it("forwards effort, options, and conditional default sentinel only on Chief's e
     modeToggle: <span />,
     setupBanner: null,
     isBlockedFor: () => false,
-    preLaunchBlockReason: () => null,
     preflightCheck: async () => null,
     rememberForThread: () => {},
     routeChannelPost: async () => "admit" as const,

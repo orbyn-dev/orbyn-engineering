@@ -3,12 +3,12 @@
    themes stay native and WCAG-compliant. */
 
 .psr-page {
-  padding: 20px 24px 32px;
+  padding: 16px 32px 32px;
   color: var(--color-text);
   font-size: var(--text-body);
 }
 
-.shell:has(> .titlebar[data-bar="float"]) .psr-page {
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-bar="float"]) .psr-page {
   padding-top: calc(var(--titlebar-h) + 12px);
 }
 
@@ -17,8 +17,9 @@
   grid-template-columns: minmax(0, 1fr) 260px;
   gap: 16px;
   align-items: start;
-  max-width: 1200px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
 }
 
 .psr-finding-detail,

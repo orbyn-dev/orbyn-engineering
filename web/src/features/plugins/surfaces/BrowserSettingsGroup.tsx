@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { JsonValue } from "../../../api/types";
 import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
 import type { ScopedPreferenceRow } from "../../../generated/ScopedPreferenceRow";
@@ -9,7 +9,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { NativeButton, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { queryPreferences, updatePreferences } from "../api";
-import { SearchEngineRows } from "./BrowserSearchEngineRows";
+import { SearchEngineRows, SettingRow as Row } from "./BrowserSearchEngineRows";
 
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 3;
@@ -21,21 +21,6 @@ function overrideSummary(row: ScopedPreferenceRow): string | null {
   const extra = row.overrides.length - shown.length;
   const names = extra > 0 ? `${shown.join(", ")}, +${extra} more` : shown.join(", ");
   return `Overridden in ${row.overrides.length} ${row.overrides.length === 1 ? "project" : "projects"} (${names}).`;
-}
-
-function Row({ title, description, note, actions, children }: {
-  title: string; description: string; note?: string | null; actions?: ReactNode; children: ReactNode;
-}) {
-  return (
-    <div className="setting-line">
-      <div className="setting-line-text">
-        <span className="setting-line-title">{title}</span>
-        <span className="setting-line-desc">{description}</span>
-        {note || actions ? <div className="setting-line-meta">{note ? <span className="setting-line-note">{note}</span> : null}{actions}</div> : null}
-      </div>
-      <div className="setting-line-control">{children}</div>
-    </div>
-  );
 }
 
 function ZoomInput({ value, resetTick, disabled, onSave }: { value: unknown; resetTick: number; disabled: boolean; onSave(next: number): void }) {
@@ -68,7 +53,6 @@ export function BrowserSettingsGroup() {
     : ["preview_appearance", "preview_zoom", "enable_agent_browser_access"];
   const prefs = useAsync(`plugins-browser-prefs:${keys.join(",")}`, (signal) => queryPreferences({ scope: {}, keys }, signal), { keep: true });
   const linkTarget = useUi((state) => state.linkTarget);
-  const autoFloat = useUi((state) => state.autoFloatPreview);
   const setPrefs = useUi((state) => state.setPrefs);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [failedSave, setFailedSave] = useState<FailedSave | null>(null);
@@ -138,9 +122,6 @@ export function BrowserSettingsGroup() {
             <ToggleSwitch checked={macLinksRow.value === true} disabled={busy} label="Open links from other apps here" hideLabel onChange={(checked) => saveValue(macLinksRow, checked)} />
           </Row>
         ) : null}
-        <Row title="Float pages agents open" description="Float a page over the chat instead of replacing the panel">
-          <ToggleSwitch checked={autoFloat} label="Float pages agents open" hideLabel onChange={(checked) => setPrefs({ autoFloatPreview: checked })} />
-        </Row>
         {prefs.status === "ready" && agentBrowserRow ? (
           <Row
             title="Let agents use the browser"

@@ -47,6 +47,13 @@ pub(super) enum ReplayPlan {
         release: Arc<Notify>,
         after: u32,
     },
+    /// Emit `before` productive steps, wait, emit `after` more, then emit `text` and complete.
+    UsageBoundaryText {
+        before: u32,
+        release: Arc<Notify>,
+        after: u32,
+        text: String,
+    },
 }
 
 /// A scripted deterministic engine. No provider, process or network is started.
@@ -156,6 +163,26 @@ impl EngineDriver for ReplayDriver {
                         emitted.fetch_add(1, Ordering::SeqCst);
                     }
                     send_text(&events, "boundary", "finished continuously past step 20").await;
+                    let _ = events
+                        .send(EngineEvent::Finished(EngineOutcome::Completed))
+                        .await;
+                }
+                ReplayPlan::UsageBoundaryText {
+                    before,
+                    release,
+                    after,
+                    text,
+                } => {
+                    for n in 0..before {
+                        send_step(&events, "boundary", n).await;
+                        emitted.fetch_add(1, Ordering::SeqCst);
+                    }
+                    release.notified().await;
+                    for n in before..before + after {
+                        send_step(&events, "boundary", n).await;
+                        emitted.fetch_add(1, Ordering::SeqCst);
+                    }
+                    send_text(&events, "boundary", &text).await;
                     let _ = events
                         .send(EngineEvent::Finished(EngineOutcome::Completed))
                         .await;

@@ -39,7 +39,7 @@ function NotReportedRow({ label, note }: { label: string; note?: string }) {
   );
 }
 
-/** A quota window: bar with pace tick, percentage and reset time. Near the cap and at it stay in neutral ink (usage-claude-windows-near). */
+/** A quota window: bar with pace tick, percentage and reset time. Below 90% stays neutral ink; >= 90% shifts to amber and >= 100% shifts to red. */
 function WindowRow({
   name,
   used,
@@ -75,8 +75,9 @@ function WindowRow({
   const percent = Math.round(exactUsed);
   const reset = resetText(resets);
   const state = percent >= 100 ? "Limit reached" : percent >= 90 ? "Near the limit" : null;
+  const limitTone = percent >= 100 ? "danger" : percent >= 90 ? "warn" : undefined;
   return (
-    <div className="limit-win" role="group" aria-label={name}>
+    <div className="limit-win" data-limit-tone={limitTone} role="group" aria-label={name}>
       <div>
         <b>{name}</b>
         {reset ? <small>{reset.sub}</small> : null}
@@ -84,7 +85,7 @@ function WindowRow({
       <PaceBar name={name} percent={percent} usedPercent={exactUsed} windowMinutes={windowMinutes} resetsAt={resets} />
       <span className="limit-end">
         {reset ? <span className="limit-at">{reset.at}</span> : null}
-        {state ? <StatusPill tone="idle" label={state} /> : null}
+        {state ? <StatusPill tone={percent >= 100 ? "failed" : "waiting"} label={state} /> : null}
       </span>
     </div>
   );

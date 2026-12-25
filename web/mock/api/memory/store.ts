@@ -2,10 +2,7 @@ import type { MemoryEntry } from "../../../src/generated/MemoryEntry.ts";
 import type { MemoryList } from "../../../src/generated/MemoryList.ts";
 import type { MemoryScope } from "../../../src/generated/MemoryScope.ts";
 import { err, type MockResponse } from "../types.ts";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+import { isRecord } from "../harness/helpers.ts";
 
 function initialMemories(): MemoryEntry[] {
   return [

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use orbyn_contracts::{AgUiEvent, CustomEngine, EngineTier, PermissionMode};
 
-use super::{fast, standin_family, start};
+use super::{fast, pi_spec_in, raw_requests, standin_family, start, text_deltas as text};
 use crate::agents::driver::acp::AcpDriver;
 use crate::agents::driver::host::delta::DeltaMapper;
 use crate::agents::driver::host::{HostConfig, HostDriver, HostHub};
@@ -12,26 +12,12 @@ use crate::agents::driver::{EngineDriver, EngineEvent, EngineOutcome};
 
 /// A Pi run with no MCP endpoint in a writable run dir.
 fn spec(prompt: &str) -> crate::agents::driver::RunSpec {
-    let mut run = super::spec(prompt);
-    let dir = std::env::temp_dir().join(format!("orbyn-pi-spec-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    (run.run_dir, run.mcp_url) = (dir, None);
-    run
+    pi_spec_in(prompt, "orbyn-pi-spec")
 }
 
 fn inner() -> Arc<dyn EngineDriver> {
     let known = crate::agents::engines::known::known_engine("pi").expect("pi is a known engine");
     Arc::new(AcpDriver::known(known.as_custom(), known))
-}
-
-fn text(events: &[EngineEvent]) -> String {
-    events
-        .iter()
-        .filter_map(|event| match event {
-            EngineEvent::Agui(AgUiEvent::TextMessageContent { delta, .. }) => Some(delta.as_str()),
-            _ => None,
-        })
-        .collect()
 }
 
 #[tokio::test]
@@ -225,7 +211,7 @@ async fn a_session_file_that_moved_is_the_one_the_next_resume_names() {
 
 /// Pi offers Supervised, AutoEdits, and FullAccess without requiring a never-asks notice.
 #[tokio::test]
-async fn supervised_is_refused_with_the_reason_and_no_approvals_runs_through_the_host() {
+async fn pi_offers_all_modes_and_runs_through_the_host() {
     use orbyn_contracts::{CreateThread, RunState, UpdateThread};
 
     use crate::Core;
@@ -673,13 +659,6 @@ async fn run_pi_turn(core: &crate::Core, thread: &str, prompt: &str) -> orbyn_co
     })
     .await
     .unwrap_or_else(|| panic!("Pi run {} never ended", run.id))
-}
-
-fn raw_requests(rig: &super::Rig) -> Vec<serde_json::Value> {
-    rig.raw()
-        .lines()
-        .filter_map(|line| serde_json::from_str(line).ok())
-        .collect()
 }
 
 fn thread_custom_events(core: &crate::Core, thread: &str, name: &str) -> Vec<serde_json::Value> {

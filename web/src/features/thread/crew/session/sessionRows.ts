@@ -5,8 +5,12 @@ import type { SessionTask } from "../../../../generated/SessionTask";
 import type { SessionWorker } from "../../../../generated/SessionWorker";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
 import { hasRecordedEvidence } from "../../../crew";
-import { sessionDurableProgressOf, sessionStatsOf } from "./progress/sessionProgress";
-import type { SessionDurableProgress, SessionStatsView } from "./progress/sessionProgressTypes";
+import {
+  sessionDurableProgressOf,
+  sessionStatsOf,
+  type SessionDurableProgress,
+  type SessionStatsView,
+} from "./progress/sessionProgress";
 import {
   elapsedSince,
   formatElapsedMs,
@@ -69,7 +73,11 @@ function attemptForWorker(worker: SessionWorker, tasks: readonly SessionTask[]):
   if (!task) return null;
   const candidates = task.attempts
     .map((attempt, index) => ({ attempt, ordinal: index + 1 }))
-    .filter(({ attempt }) => attempt.bot_id === worker.bot_id || attempt.worker_thread_id === worker.worker_thread_id);
+    .filter(
+      ({ attempt }) =>
+        attempt.bot_id === worker.bot_id ||
+        Boolean(worker.worker_thread_id && attempt.worker_thread_id === worker.worker_thread_id),
+    );
   const live = candidates.find(({ attempt }) => !attempt.superseded);
   return live ?? candidates[candidates.length - 1] ?? null;
 }
@@ -309,13 +317,24 @@ export function jobSourceLabel(job: SessionJob, workers: readonly SessionWorker[
   return worker ? botName : "worker thread";
 }
 
+function jobDuration(job: SessionJob, now: number): string | null {
+  const seconds = toCount(job.elapsed_secs);
+  if (seconds !== null) return formatElapsedMs(seconds * 1000);
+  if (job.state === "running") return elapsedSince(job.started_at, now);
+  if (job.ended_at && job.started_at) {
+    const started = Date.parse(job.started_at);
+    const ended = Date.parse(job.ended_at);
+    if (!Number.isNaN(started) && !Number.isNaN(ended) && ended >= started) {
+      return formatElapsedMs(ended - started);
+    }
+  }
+  return null;
+}
+
 export function buildJobRows(jobs: readonly SessionJob[], workers: readonly SessionWorker[], tasks: readonly SessionTask[], now = Date.now()): JobRow[] {
   return jobs.map((job) => {
     const state = jobStateCopy(job.state);
-    const seconds = toCount(job.elapsed_secs);
-    const duration = seconds !== null
-      ? formatElapsedMs(seconds * 1000)
-      : elapsedSince(job.ended_at ?? null, now);
+    const duration = jobDuration(job, now);
     const sourceLabel = jobSourceLabel(job, workers, tasks);
     const exitCode = toCount(job.exit_code);
     const failureReason = job.failure_reason?.trim() || null;

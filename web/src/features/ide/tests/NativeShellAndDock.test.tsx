@@ -333,8 +333,15 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
     // Settings-over-Code resets TitleBar to code={false}.
     rerender(<TitleBar layout="wide" navShown={true} code={false} settings />);
     expect(container.querySelector(".titlebar")).not.toHaveAttribute("data-code");
+    expect(dragLayer).not.toHaveAttribute("data-hot");
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Atlas · feat/nav" })).toBeNull();
+
+    // Returning to Code restores data-hot on the drag layer and clears any stale Chat tooltip.
+    dragLayer.title = "Switch to Code";
+    rerender(<TitleBar layout="wide" navShown={false} code />);
+    expect(dragLayer).toHaveAttribute("data-hot");
+    expect(dragLayer.title).toBe("");
   });
 
   it("keeps live RouteView mounted across Chat -> Code -> Chat, toggles ideIntegrated, inherits Chat project/worktree, and gates FloatingVoicePill", async () => {
@@ -377,8 +384,8 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
     expect(screen.queryByTestId("floating-voice-pill")).toBeNull();
     expect(screen.getByTestId("voice-runtime")).toBeInTheDocument();
 
-    // Toggle docked Thread pane via button, Ctrl+Alt+B, and macOS Cmd+Option+B (event.key === "∫", code === "KeyB").
-    const threadToggle = screen.getByRole("button", { name: "Toggle Thread" });
+    // Toggle docked Chat pane via button, Ctrl+Alt+B, and macOS Cmd+Option+B (event.key === "∫", code === "KeyB").
+    const threadToggle = screen.getByRole("button", { name: "Toggle Chat" });
     expect(threadToggle).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(threadToggle);
     expect(threadToggle).toHaveAttribute("aria-pressed", "false");

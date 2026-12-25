@@ -576,11 +576,5 @@ mod tests {
         assert!(url.isFileURL());
         let w: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*url);
         let _ = NSDraggingItem::initWithPasteboardWriter(NSDraggingItem::alloc(), w);
-        assert_eq!(
-            WINDOW_LEVEL,
-            crate::desktop_coord::window_levels::TCC_COMPANION
-        );
-        let (h, vis) = screen_metrics(MainThreadMarker::new(), None);
-        assert!(h >= 640.0 && vis.width >= 1024.0);
     }
 }

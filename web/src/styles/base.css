@@ -151,7 +151,7 @@ summary:focus-visible,
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
-main:focus-visible,
+main[tabindex]:focus-visible,
 [role="log"]:focus-visible {
   outline-offset: -2px;
 }
@@ -191,12 +191,12 @@ select {
     .search-field,
     .term-search-field,
     .term-input-scope,
-    .ed-in,
     .model-search,
     .branch-find,
     .settings-search,
     .pulls-search,
     .palette-search,
+    .sign-in-key-field,
     .flf,
     .x2find,
     .fv-search,

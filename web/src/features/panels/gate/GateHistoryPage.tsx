@@ -19,8 +19,8 @@ const OUTCOME_LABEL: Record<GateHistoryOutcome, string> = {
   error: "Couldn’t run",
 };
 
-/** Standalone review gate run history (`t-gate-log`, Pass 551 / Pass 569). */
-export function GateHistoryPage() {
+/** Review gate run history (`t-gate-log`), homed inside Reviews (`#/pulls?tab=gate`). */
+export function GateHistoryPage({ embeddedInReviews = false }: { embeddedInReviews?: boolean }) {
   const { history, loading, error, reload } = useGateHistory();
   const [openLogs, setOpenLogs] = useState<Set<string>>(() => new Set());
 
@@ -43,12 +43,33 @@ export function GateHistoryPage() {
     <section className="page gate-hist-page" aria-label="Review gate">
       <header className="gate-hist-head">
         <div className="gate-hist-title">
-          <NarrowBack />
+          <NarrowBack to={embeddedInReviews ? { name: "pulls" } : undefined} />
           <h1 tabIndex={-1} data-page-title>
             Review gate
           </h1>
           {history?.periodLabel ? <span className="gate-hist-period">{history.periodLabel}</span> : null}
         </div>
+        {embeddedInReviews ? (
+          <div className="gate-hist-tabs" role="tablist" aria-label="Reviews sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              className="btn btn-quiet btn-small"
+              onClick={() => navigate({ name: "pulls" })}
+            >
+              Pull requests
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              className="btn btn-secondary btn-small"
+            >
+              Review gate
+            </button>
+          </div>
+        ) : null}
       </header>
 
       {loading && !history ? (
@@ -56,8 +77,10 @@ export function GateHistoryPage() {
       ) : error ? (
         <ErrorState title="Couldn’t load review gate history" failure={error} onRetry={reload} />
       ) : isEmpty ? (
-        <Empty title="No review gate runs yet">
-          <p>Review gate runs and overrides from your threads appear here.</p>
+        <Empty title="No review gate runs">
+          <Button small tone="primary" onClick={() => navigate({ name: "pulls" })}>
+            Open Reviews
+          </Button>
         </Empty>
       ) : (
         <>
@@ -159,8 +182,10 @@ export function GateHistoryPage() {
               })}
             </div>
           ) : (
-            <Empty title="No review gate runs yet">
-              <p>Review gate runs and overrides from your threads appear here.</p>
+            <Empty title="No review gate runs">
+              <Button small tone="primary" onClick={() => navigate({ name: "pulls" })}>
+                Open Reviews
+              </Button>
             </Empty>
           )}
         </>

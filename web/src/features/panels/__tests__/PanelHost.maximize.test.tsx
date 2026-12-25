@@ -49,6 +49,7 @@ describe("PanelHost visible maximize/restore button", () => {
     );
 
     const maxBtn = screen.getByRole("button", { name: "Maximise panel" });
+    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
     expect(maxBtn).toBeVisible();
     expect(maxBtn).toHaveAttribute("aria-pressed", "false");
     expect(maxBtn).toHaveAttribute("title", "Maximise panel");
@@ -72,6 +73,7 @@ describe("PanelHost visible maximize/restore button", () => {
       />,
     );
     const restoreBtn = screen.getByRole("button", { name: "Maximise panel" });
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Changes");
     expect(restoreBtn).toBeVisible();
     expect(restoreBtn).toHaveAttribute("aria-pressed", "true");
     expect(restoreBtn).toHaveAttribute("title", "Restore panel");
@@ -103,6 +105,7 @@ describe("PanelHost visible maximize/restore button", () => {
       />,
     );
     expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Changes");
     expect(screen.getByRole("button", { name: "Close side panel" })).toBeVisible();
   });
 });

@@ -210,3 +210,133 @@ fn repeated_design_frame_change_does_not_override_restore_or_dismissal() {
         AlwaysOnObservationStatus::Dismissed
     );
 }
+
+#[test]
+fn dependency_change_dedup_dismissal_and_bound_decisions() {
+    let (core, dir) = open_core();
+    let project_id = trusted_project(&core, &dir);
+
+    let decision = core
+        .crew_record_decision(
+            &project_id,
+            RecordDecisionRequest {
+                domain: "dependencies".into(),
+                setting_key: None,
+                title: "Pin serde major version".into(),
+                rule_summary: "Keep serde compatible with cargo manifest".into(),
+                choice_kind: "policy".into(),
+                rationale: None,
+                assumptions: None,
+                invalidation_conditions: None,
+                source_kind: None,
+                source_ref_id: None,
+                origin_revision: Some("rev-1".into()),
+                scopes: Some(vec![CrewDecisionScopeInput {
+                    scope_kind: DecisionScopeKind::RepoPath,
+                    scope_value: "Cargo.toml".into(),
+                }]),
+            },
+        )
+        .unwrap();
+
+    let path_feature = core
+        .register_feature_health(
+            &project_id,
+            RegisterFeatureHealthRequest {
+                feature_key: "cargo-build".into(),
+                title: "Cargo build".into(),
+                bound_decision_ids: vec![],
+                bound_check_ids: vec!["check-cargo".into()],
+                bound_paths: vec!["Cargo.toml".into()],
+                bound_design_frames: vec![],
+                verified_revision: Some("rev-1".into()),
+                watcher_enabled: Some(true),
+                evidence_uri: Some("artifact://cargo-rev1".into()),
+            },
+        )
+        .unwrap();
+    let decision_feature = core
+        .register_feature_health(
+            &project_id,
+            RegisterFeatureHealthRequest {
+                feature_key: "wire-compat".into(),
+                title: "Wire compatibility".into(),
+                bound_decision_ids: vec![decision.id.clone()],
+                bound_check_ids: vec!["check-wire".into()],
+                bound_paths: vec!["src/wire.rs".into()],
+                bound_design_frames: vec![],
+                verified_revision: Some("rev-1".into()),
+                watcher_enabled: Some(true),
+                evidence_uri: Some("artifact://wire-rev1".into()),
+            },
+        )
+        .unwrap();
+
+    // First dependency change challenges both the manifest-bound and decision-bound features.
+    let affected = core
+        .record_dependency_change(&project_id, "serde", Some("cargo"), "1.0.210")
+        .unwrap();
+    let affected_ids: Vec<&str> = affected.iter().map(|f| f.id.as_str()).collect();
+    assert!(
+        affected_ids.contains(&path_feature.id.as_str()),
+        "{affected_ids:?}"
+    );
+    assert!(
+        affected_ids.contains(&decision_feature.id.as_str()),
+        "decision-bound feature must be returned: {affected_ids:?}"
+    );
+    assert_eq!(
+        health(&core, &project_id, &path_feature.id),
+        FeatureHealthState::AtRisk
+    );
+    assert_eq!(
+        health(&core, &project_id, &decision_feature.id),
+        FeatureHealthState::AtRisk
+    );
+
+    // Restore both features.
+    for id in [&path_feature.id, &decision_feature.id] {
+        core.record_feature_revalidation(
+            &project_id,
+            id,
+            "rev-2",
+            true,
+            Some("artifact://restored"),
+        )
+        .unwrap();
+        assert_eq!(health(&core, &project_id, id), FeatureHealthState::Restored);
+    }
+
+    // Duplicate dependency change must NOT flip Restored features back to AtRisk.
+    assert!(
+        core.record_dependency_change(&project_id, "serde", Some("cargo"), "1.0.210")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        health(&core, &project_id, &path_feature.id),
+        FeatureHealthState::Restored
+    );
+    assert_eq!(
+        health(&core, &project_id, &decision_feature.id),
+        FeatureHealthState::Restored
+    );
+
+    // Dismissed observation must also stay ignored on retry.
+    let obs = only_observation(&core, &project_id);
+    core.crew_dismiss_always_on_observation(&project_id, &obs.id)
+        .unwrap();
+    assert!(
+        core.record_dependency_change(&project_id, "serde", Some("cargo"), "1.0.210")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        health(&core, &project_id, &path_feature.id),
+        FeatureHealthState::Restored
+    );
+    assert_eq!(
+        health(&core, &project_id, &decision_feature.id),
+        FeatureHealthState::Restored
+    );
+}

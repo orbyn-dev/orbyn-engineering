@@ -91,7 +91,7 @@ function knownCounts(source: Record<string, unknown> | null): { counts: Delegate
  * non-Chief threads do not grow a speculative section or footer.
  */
 export function delegatedWorkOf(view: unknown): DelegatedWorkStatus | null {
-  const root = asRecord(view as never);
+  const root = asRecord(view);
   if (!root) return null;
   const raw = root.delegated_work ?? root.delegatedWork ?? root.completion ?? root.work_status ?? null;
   if (raw === null || raw === undefined) return null;
@@ -110,9 +110,9 @@ export function delegatedWorkOf(view: unknown): DelegatedWorkStatus | null {
       at: null,
     };
   }
-  const body = asRecord(raw as never);
+  const body = asRecord(raw);
   if (!body) return null;
-  const countsSource = asRecord(body.counts as never) ?? body;
+  const countsSource = asRecord(body.counts) ?? body;
   const { counts, known } = knownCounts(countsSource);
   const explicit = normalizeState(body.state ?? body.status ?? body.completion_state);
   const allVerified = body.all_verified_complete === true || body.verified_complete === true;
@@ -132,7 +132,7 @@ export function delegatedWorkOf(view: unknown): DelegatedWorkStatus | null {
     : known ? counts
       : state === "open" ? counts
         : { runningWorkers: 0, waitingWorkers: 0, openTasks: 0, awaitingVerification: 0, blocked: 0, ready: 0, queuedDirectMessages: 0, runningJobs: 0 };
-  const reply = asRecord((body.reply ?? body.last_reply ?? body.reply_status) as never);
+  const reply = asRecord(body.reply ?? body.last_reply ?? body.reply_status);
   const replyFinishedRaw = reply?.finished ?? reply?.done ?? body.reply_finished ?? body.replyFinished;
   const replyFinished = typeof replyFinishedRaw === "boolean" ? replyFinishedRaw : null;
   return {
@@ -185,7 +185,11 @@ export function delegatedWorkReplyText(status: DelegatedWorkStatus): string {
   switch (status.state) {
     case "open": {
       const segments = delegatedWorkSegments(status.counts);
-      return segments.length > 0 ? "Last reply finished · Work still open — " + segments.join(" · ") : "Last reply finished · Work still open — counts not reported";
+      if (segments.length === 0) return "Last reply finished · Work still open — counts not reported";
+      const summary = segments.length > 3
+        ? `${segments.slice(0, 2).join(" · ")} · +${segments.length - 2} more`
+        : segments.join(" · ");
+      return "Last reply finished · Work still open — " + summary;
     }
     case "complete": return "Last reply finished · All delegated work finished and verified";
     case "none": return "Last reply finished · No delegated work";

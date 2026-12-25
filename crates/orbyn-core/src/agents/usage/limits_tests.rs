@@ -16,12 +16,12 @@ type ReadGate = (
 );
 type LookupGate = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
 
-struct FakeLimits {
+pub(super) struct FakeLimits {
     id: &'static str,
     family: &'static str,
-    failed: AtomicBool,
+    pub(super) failed: AtomicBool,
     /// An engine that answers the read without reporting a subscription.
-    absent: AtomicBool,
+    pub(super) absent: AtomicBool,
     calls: AtomicUsize,
     report: Mutex<Value>,
     gate: Mutex<Option<ReadGate>>,
@@ -29,16 +29,24 @@ struct FakeLimits {
 }
 
 impl FakeLimits {
-    fn new(id: &'static str, family: &'static str) -> Arc<Self> {
+    pub(super) fn new(id: &'static str, family: &'static str) -> Arc<Self> {
+        Self::with_report(
+            id,
+            family,
+            serde_json::json!({"rateLimits": {"primary": {
+                "usedPercent": 37.0, "windowDurationMins": 300
+            }}}),
+        )
+    }
+
+    pub(super) fn with_report(id: &'static str, family: &'static str, report: Value) -> Arc<Self> {
         Arc::new(Self {
             id,
             family,
             failed: AtomicBool::new(false),
             absent: AtomicBool::new(false),
             calls: AtomicUsize::new(0),
-            report: Mutex::new(serde_json::json!({"rateLimits": {"primary": {
-                "usedPercent": 37.0, "windowDurationMins": 300
-            }}})),
+            report: Mutex::new(report),
             gate: Mutex::new(None),
             lookup_gate: Mutex::new(None),
         })
@@ -106,7 +114,7 @@ impl EngineDriver for FakeLimits {
     }
 }
 
-fn core(dir: &TempDir) -> Core {
+pub(super) fn core(dir: &TempDir) -> Core {
     let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
     config.engines.lookup_latest = false;
     config.engines.known_engine_ids = Some(Vec::new());

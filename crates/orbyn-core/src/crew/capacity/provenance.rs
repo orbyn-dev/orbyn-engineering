@@ -563,14 +563,11 @@ impl Drop for Scratch {
     }
 }
 
-/// One lock per repository, so two merges recorded at once on it write the notes ref one after the other: each
-/// `git notes add` reads the ref, makes a commit on it and moves it, and two at once can lose a note or hit a ref lock.
-/// The key is the shared git directory (`--git-common-dir`), where the notes ref lives, so a repository and its linked
-/// worktrees share one lock. The map grows by one entry per repository this process records for.
+/// One lock per repository (`--git-common-dir`) so concurrent `git notes add` calls serialize.
+/// Weak entries are swept when idle so the map stays bounded.
 async fn note_lock(repo: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-    use std::sync::{Arc, LazyLock, Mutex};
-    static LOCKS: LazyLock<Mutex<HashMap<std::path::PathBuf, Arc<tokio::sync::Mutex<()>>>>> =
-        LazyLock::new(Mutex::default);
+    static LOCKS: std::sync::LazyLock<note_locks::NoteLockMap> =
+        std::sync::LazyLock::new(note_locks::NoteLockMap::new);
     let common = git(repo, &["rev-parse", "--git-common-dir"])
         .await
         .map(|out| std::path::PathBuf::from(text(&out)))
@@ -583,8 +580,7 @@ async fn note_lock(repo: &Path) -> std::sync::Arc<tokio::sync::Mutex<()>> {
         })
         .unwrap_or_else(|_| repo.to_path_buf());
     let key = std::fs::canonicalize(&common).unwrap_or(common);
-    let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
-    Arc::clone(locks.entry(key).or_default())
+    LOCKS.acquire(key)
 }
 
 /// The longest one `git notes add` may take while it holds the repository's lock, so one hung git cannot block every
@@ -669,6 +665,9 @@ pub async fn record_at_merge(
         note,
     })
 }
+
+#[path = "note_locks.rs"]
+mod note_locks;
 
 #[cfg(test)]
 #[path = "provenance_tests.rs"]

@@ -6,7 +6,10 @@ use orbyn_contracts::{EscapeCheckState, ResultState};
 use tokio_util::sync::CancellationToken;
 
 use super::super::check_proof;
-use super::{PROOF_SECONDS, SCRATCH_STALE_SECONDS, driving, escape_check_change, is_hex, starting};
+use super::{
+    DriveEntry, PROOF_SECONDS, SCRATCH_STALE_SECONDS, driving, escape_check_change, is_hex,
+    starting,
+};
 use crate::app::Core;
 use crate::crew::{MergeOperation, MergeRequest};
 use crate::error::{CoreError, Result};
@@ -102,10 +105,9 @@ impl Core {
             }
             Err(error) => tracing::warn!(%error, "the escape checks could not be read"),
         }
-        prune_scratch(
-            &self.proof_root(),
-            std::time::Duration::from_secs(SCRATCH_STALE_SECONDS),
-        );
+        let root = self.proof_root();
+        let older = std::time::Duration::from_secs(SCRATCH_STALE_SECONDS);
+        let _ = tokio::task::spawn_blocking(move || prune_scratch(&root, older)).await;
     }
 
     fn proof_root(&self) -> PathBuf {
@@ -125,21 +127,18 @@ impl Core {
 
     /// Takes a `writing` check whose task has ended to its end: the proof when the task passed, `failed` when it did not.
     async fn escape_check_drive(self: &Arc<Self>, escape_id: &str) {
-        let token = CancellationToken::new();
-        {
-            let mut busy = driving().lock().unwrap_or_else(|e| e.into_inner());
-            if busy.contains_key(escape_id) {
-                return;
+        let Some(mut token) = acquire_drive(escape_id) else {
+            return;
+        };
+        loop {
+            let outcome = self.escape_check_finish(escape_id, &token).await;
+            if let Err(error) = outcome {
+                tracing::warn!(%error, "an escape check could not be finished");
             }
-            busy.insert(escape_id.to_owned(), token.clone());
-        }
-        let outcome = self.escape_check_finish(escape_id, &token).await;
-        driving()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(escape_id);
-        if let Err(error) = outcome {
-            tracing::warn!(%error, "an escape check could not be finished");
+            let Some(next) = release_or_rerun_drive(escape_id) else {
+                break;
+            };
+            token = next;
         }
     }
 
@@ -189,21 +188,45 @@ impl Core {
         Ok(())
     }
 
+    pub(super) fn check_is_proven(&self, escape_id: &str, task_id: &str) -> Result<bool> {
+        Ok(self.store.crew_escape_check(escape_id)?.is_some_and(|c| {
+            c.state == EscapeCheckState::Proven && c.task_id.as_deref() == Some(task_id)
+        }))
+    }
+
+    /// Re-verifies that `escape_id` is still proven for `task_id` after queueing. Returns `true`
+    /// when proven, rejects the queued merge when definitely no longer proven, and fails open to
+    /// the reconcile tick on transient store errors.
+    pub(super) fn recheck_queued_escape_check(&self, escape_id: &str, task_id: &str) -> bool {
+        match self.check_is_proven(escape_id, task_id) {
+            Ok(true) => true,
+            Ok(false) => {
+                if matches!(self.store.merge_entry(task_id), Ok(Some(_)))
+                    && let Err(error) = self
+                        .crew_reject_merge(task_id, "The check is no longer proven for this task.")
+                {
+                    tracing::warn!(%error, "a withdrawn check's queued merge could not be turned down");
+                }
+                false
+            }
+            Err(error) => {
+                tracing::warn!(%error, "a check's state could not be re-read after queueing; leaving merge for reconcile");
+                false
+            }
+        }
+    }
+
     /// Queues a proven check like any change, through the merge queue's own entry, only while the check is still `proven` (a
     /// withdrawal that came first wins). A withdrawal that lands during the queueing turns the entry down again. A refusal is noted
     /// on the check, never retried here.
     async fn escape_check_queue(self: &Arc<Self>, check: &EscapeCheckRecord, task_id: &str) {
-        let proven = |core: &Self| {
-            core.store
-                .crew_escape_check(&check.escape_id)
-                .ok()
-                .flatten()
-                .is_some_and(|c| {
-                    c.state == EscapeCheckState::Proven && c.task_id.as_deref() == Some(task_id)
-                })
-        };
-        if !proven(self) {
-            return;
+        match self.check_is_proven(&check.escape_id, task_id) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::warn!(%error, "a check's state could not be read before queueing");
+                return;
+            }
         }
         let branch = self
             .store
@@ -228,13 +251,7 @@ impl Core {
                 error.public_message()
             ),
         };
-        if !proven(self) {
-            if matches!(self.store.merge_entry(task_id), Ok(Some(_)))
-                && let Err(error) =
-                    self.crew_reject_merge(task_id, "The check is no longer proven for this task.")
-            {
-                tracing::warn!(%error, "a withdrawn check's queued merge could not be turned down");
-            }
+        if !self.recheck_queued_escape_check(&check.escape_id, task_id) {
             return;
         }
         if let Err(error) =
@@ -382,9 +399,45 @@ impl Core {
             .await),
             Err(error) => Err(error),
         };
-        let _ = std::fs::remove_dir_all(&scratch);
+        let cleanup = scratch;
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(cleanup)).await;
         outcome
     }
+}
+
+/// Acquires exclusive drive ownership for `escape_id`, or marks the active driver to re-run
+/// immediately when another trigger (such as approval) arrives before cleanup completes.
+pub(super) fn acquire_drive(escape_id: &str) -> Option<CancellationToken> {
+    let mut busy = driving().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = busy.get_mut(escape_id) {
+        entry.rerun = true;
+        return None;
+    }
+    let token = CancellationToken::new();
+    busy.insert(
+        escape_id.to_owned(),
+        DriveEntry {
+            token: token.clone(),
+            rerun: false,
+        },
+    );
+    Some(token)
+}
+
+/// Releases drive ownership, or hands back a fresh token when another trigger arrived while the
+/// previous pass was finishing.
+pub(super) fn release_or_rerun_drive(escape_id: &str) -> Option<CancellationToken> {
+    let mut busy = driving().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = busy.get_mut(escape_id)
+        && entry.rerun
+    {
+        entry.rerun = false;
+        let next = CancellationToken::new();
+        entry.token = next.clone();
+        return Some(next);
+    }
+    busy.remove(escape_id);
+    None
 }
 
 /// What the proof step decided: an end, or a wait for a person's approval.

@@ -275,12 +275,26 @@ impl ChatCompletionsStreamParser {
                 chunks.push(ModelChunk::TextDelta(c.to_owned()));
             }
             if let Some(tcs) = delta.get("tool_calls").and_then(Value::as_array) {
-                for tc in tcs {
-                    let tc_idx =
-                        u32_field(tc, "index").ok_or_else(|| ProtocolError::InvalidToolCall {
-                            call_id: non_empty_str(tc.get("id")).unwrap_or("unknown").to_owned(),
-                            reason: "missing or non-integer tool call index".into(),
-                        })?;
+                for (pos, tc) in tcs.iter().enumerate() {
+                    let tc_idx = match tc.get("index") {
+                        None | Some(Value::Null)
+                            if tc.get("id").is_some() || tc.get("function").is_some() =>
+                        {
+                            self.infer_tool_call_index(
+                                choice_idx,
+                                pos,
+                                non_empty_str(tc.get("id")),
+                            )?
+                        }
+                        _ => u32_field(tc, "index").ok_or_else(|| {
+                            ProtocolError::InvalidToolCall {
+                                call_id: non_empty_str(tc.get("id"))
+                                    .unwrap_or("unknown")
+                                    .to_owned(),
+                                reason: "missing or non-integer tool call index".into(),
+                            }
+                        })?,
+                    };
                     let entry = self.tool_calls.entry((choice_idx, tc_idx)).or_default();
                     if let Some(id) = non_empty_str(tc.get("id")) {
                         if entry.id.is_empty() {
@@ -347,6 +361,44 @@ impl ChatCompletionsStreamParser {
         } else {
             Some(std::mem::take(&mut self.reasoning_content))
         }
+    }
+
+    fn infer_tool_call_index(
+        &self,
+        choice_idx: u32,
+        pos: usize,
+        id: Option<&str>,
+    ) -> Result<u32, ProtocolError> {
+        let range_err = || ProtocolError::InvalidToolCall {
+            call_id: id.unwrap_or("unknown").into(),
+            reason: "tool call index out of range".into(),
+        };
+        if let Some(cid) = id
+            && let Some(&(_, idx)) = self
+                .tool_calls
+                .iter()
+                .find(|((c, _), e)| *c == choice_idx && e.id == cid)
+                .map(|(k, _)| k)
+        {
+            return Ok(idx);
+        }
+        let pos_u32 = u32::try_from(pos).map_err(|_| range_err())?;
+        if let Some(cid) = id
+            && self
+                .tool_calls
+                .get(&(choice_idx, pos_u32))
+                .is_some_and(|e| !e.id.is_empty() && e.id != cid)
+        {
+            return self
+                .tool_calls
+                .keys()
+                .filter(|(c, _)| *c == choice_idx)
+                .map(|(_, i)| *i)
+                .max()
+                .and_then(|m| m.checked_add(1))
+                .ok_or_else(range_err);
+        }
+        Ok(pos_u32)
     }
 
     fn finalize(&mut self) -> Result<Vec<ModelChunk>, ProtocolError> {

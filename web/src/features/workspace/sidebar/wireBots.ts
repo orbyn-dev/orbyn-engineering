@@ -5,7 +5,6 @@ import type { DelegatedBotSummary as WireDelegatedBotSummary } from "../../../ge
 import type {
   BotFaceStyle,
   BotRole,
-  BotShape,
   BotState,
   BotStatusInput,
 } from "../../crew";
@@ -21,7 +20,7 @@ export interface DelegatedBotSummary {
   state: BotState;
   statusLabel: string;
   muted?: boolean;
-  shape?: BotShape;
+  shape?: BotFaceShape;
   color?: string;
 }
 
@@ -37,7 +36,7 @@ const WIRE_ROLE_MAP: Record<CrewBotRole, BotRole> = {
 
 export const mapWireBotRole = (role: CrewBotRole): BotRole => WIRE_ROLE_MAP[role] ?? "custom";
 
-const WIRE_SHAPE_MAP: Record<BotFaceShape, BotShape> = {
+const WIRE_SHAPE_MAP: Record<BotFaceShape, BotFaceShape> = {
   diamond: "diamond",
   hex: "hex",
   squircle: "squircle",
@@ -56,7 +55,7 @@ const WIRE_SHAPE_MAP: Record<BotFaceShape, BotShape> = {
   block: "block",
 };
 
-export const mapWireBotShape = (shape: BotFaceShape): BotShape => WIRE_SHAPE_MAP[shape] ?? "squircle";
+export const mapWireBotShape = (shape: BotFaceShape): BotFaceShape => WIRE_SHAPE_MAP[shape] ?? "squircle";
 
 const WIRE_SESSION_STATE_MAP: Record<BotSessionState, { state: BotState; muted: boolean } | null> = {
   executing: { state: "working", muted: false },
@@ -153,4 +152,18 @@ export function mapWireDelegatedBot(
     summary.color = wire.face_color.trim() || undefined;
   }
   return summary;
+}
+
+const BOT_PRIORITY: readonly string[] = ["waiting", "failed", "working", "compacting", "thinking", "idle"];
+
+/** Compact delegation summary shown in hover card and accessible details for active Crew bots or specialist roles. */
+export function delegatedSubtitle(bots: readonly DelegatedBotSummary[], skillProfile: string | null): string | null {
+  const active = bots.filter((bot) => bot.state !== "idle" || bot.statusLabel === "Queued");
+  if (active.length > 0) {
+    const primary = [...active].sort((a, b) => BOT_PRIORITY.indexOf(a.state) - BOT_PRIORITY.indexOf(b.state))[0]!;
+    const suffix = active.length > 1 ? ` +${active.length - 1}` : "";
+    return primary.statusLabel ? `${primary.name} · ${primary.statusLabel}${suffix}` : `${primary.name}${suffix}`;
+  }
+  const specialist = skillProfile?.trim() ?? "";
+  return specialist && !/^(?:default|chief|chief[_\s-]of[_\s-]staff)$/i.test(specialist) ? specialist : null;
 }

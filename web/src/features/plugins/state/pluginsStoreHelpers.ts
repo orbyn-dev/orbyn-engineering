@@ -9,13 +9,11 @@ import type {
   VoiceEngineKind,
 } from "../../../api/types";
 
+import { isRecord } from "../../../lib/storage";
+
 export const COMPUTER_USE_ID = "computer_use";
 export const SNAP_SHOT_ID = "snap_shot";
 export const STREAMING_VOICE_ID = "streaming_voice";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 export function normalizeComputerConfig(next: ComputerUseConfig): ComputerUseConfig {
   if (!next.enabled) return { ...next, mode: "off" };
@@ -63,6 +61,14 @@ export function applyVoiceOptimistic(
       config.live_provider === "openai_realtime"
     ) {
       next.live_provider = config.live_provider;
+    }
+    if (config.routing_mode === "fast_companion" || config.routing_mode === "direct_thread") {
+      next.routing_mode = config.routing_mode;
+    }
+    if (typeof config.fast_talker_model === "string") {
+      const trimmed = config.fast_talker_model.trim();
+      if (trimmed) next.fast_talker_model = trimmed;
+      else delete next.fast_talker_model;
     }
   }
   return next;

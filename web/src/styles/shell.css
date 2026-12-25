@@ -1,5 +1,6 @@
 /* The window: one title bar over the sidebar, and the main sheet beside it. */
 .shell {
+  --tbi-size: 28px;
   position: relative;
   display: grid;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
@@ -56,16 +57,16 @@
   pointer-events: none;
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) {
-  --bar-lead: calc(16px + 4 * 28px + 3 * 2px + 12px);
+  --bar-lead: calc(16px + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px);
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-lights]) {
-  --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px);
+  --bar-lead: calc(16px + var(--lights-w) + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px);
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-focus]) {
-  --bar-lead: calc(16px + 4 * 28px + 3 * 2px + 12px + 100px);
+  --bar-lead: calc(16px + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px + 100px);
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"][data-focus][data-lights]) {
-  --bar-lead: calc(16px + var(--lights-w) + 4 * 28px + 3 * 2px + 12px + 100px);
+  --bar-lead: calc(16px + var(--lights-w) + 4 * var(--tbi-size, 28px) + 3 * 2px + 12px + 100px);
 }
 .shell[data-nav="hidden"]:has(> .titlebar[data-bar="float"]) {
   grid-template-rows: minmax(0, 1fr);
@@ -117,6 +118,15 @@
   color: var(--color-muted);
   cursor: pointer;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .shell {
+    --tbi-size: 44px;
+  }
+  .tbi {
+    width: 44px;
+    height: 44px;
+  }
 }
 .tbi[aria-pressed="true"],
 .tbi:hover:not([data-dim]) {
@@ -344,12 +354,16 @@ html.window-translucent .shell[data-ide-integrated="true"]:not([data-settings="t
 .archive-history {
   box-sizing: border-box;
   overflow: auto;
-  width: min(100%, 840px);
-  margin-inline: auto;
-  padding: calc(var(--titlebar-h) + 12px) clamp(16px, 4vw, 40px) 40px;
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding: 16px 32px 32px;
+}
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) .archive-history {
+  padding-top: calc(var(--titlebar-h) + 12px);
 }
 .shell[data-layout="phone"] .archive-history {
-  padding-top: 20px;
+  padding: 16px 16px 32px;
 }
 .archive-history-head {
   display: flex;

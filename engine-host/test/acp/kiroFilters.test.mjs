@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeCloudConfigFilter, makeSteeringNoteFilter } from "../../src/families/kiroFilters.mjs";
+import { kiroOptions } from "./replayKiro.mjs";
 
 // The filters adapt T3 Code's provider-kiro adapter (MIT, Copyright (c) 2026 T3 Tools Inc., commit
 // 9168ca73d02003557725430b515b44e1551544af). The recorded sessions run them through the real
@@ -55,4 +56,10 @@ test("a chunk that is only note is dropped", () => {
   notes.apply("s", info("steering_injected"));
   notes.apply("s", chunk("x[STEERING steer-1: "));
   assert.deepEqual(notes.apply("s", chunk("all note")), []);
+});
+
+test("kiroOptions defaults to an empty list when options are omitted", () => {
+  const empty = kiroOptions();
+  assert.deepEqual(empty.state, []);
+  assert.equal(empty.current("mode"), undefined);
 });

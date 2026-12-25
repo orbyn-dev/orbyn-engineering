@@ -10,10 +10,21 @@ import { TRACKER_NAMES, type IssueListFailure, type IssueRef } from "../contract
 import { IssueGlyph } from "../list/IssueGlyph";
 import { FailedStrips } from "../list/IssueStates";
 import { useThreadIssues } from "../model/links";
-import { isTracker, notFoundWords, reasonOf, refKey, stateWord, trackerName } from "../model/model";
+import { isTracker, notFoundWords, reasonOf, refKey, stateWord } from "../model/model";
 import "../issues.css";
 
 const SEARCH_MS = 150;
+
+export function moveListboxOption(
+  container: HTMLElement | null,
+  event: KeyboardEvent<HTMLElement>,
+  step: number,
+): void {
+  const items = [...(container?.querySelectorAll<HTMLElement>("[role=option]") ?? [])];
+  const at = items.indexOf(event.currentTarget);
+  event.preventDefault();
+  items[Math.max(0, Math.min(items.length - 1, at + step))]?.focus();
+}
 
 /**
  * Link an issue to this thread, from the Details card. A search over the issues of every connected tracker, merged (a number, words
@@ -77,12 +88,7 @@ export function LinkIssueDialog({ thread, initialQuery = "", onClose }: { thread
       pending.current = false;
     }
   };
-  const move = (event: KeyboardEvent<HTMLElement>, step: number) => {
-    const items = [...(list.current?.querySelectorAll<HTMLElement>("[role=option]") ?? [])];
-    const at = items.indexOf(event.currentTarget);
-    event.preventDefault();
-    items[Math.max(0, Math.min(items.length - 1, at + step))]?.focus();
-  };
+  const move = (event: KeyboardEvent<HTMLElement>, step: number) => moveListboxOption(list.current, event, step);
 
   if (noTracker) {
     return (
@@ -150,7 +156,7 @@ export function LinkIssueDialog({ thread, initialQuery = "", onClose }: { thread
                 }}
               >
                 <span className="iss-dlg-line"><IssueGlyph state={option.state} /><span className="iss-key">{option.display_key}</span><b title={option.title}>{option.title}</b></span>
-                <span className="iss-quiet iss-dlg-sub">{trackerName(option.tracker)} · {option.scope}{option.state.category === "closed" ? ` · ${stateWord(option.state)}` : ""}</span>
+                <span className="iss-quiet iss-dlg-sub">{TRACKER_NAMES[option.tracker]} · {option.scope}{option.state.category === "closed" ? ` · ${stateWord(option.state)}` : ""}</span>
               </li>
             );
           })}

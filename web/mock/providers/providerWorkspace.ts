@@ -329,7 +329,6 @@ export const WORKSPACE_BINDING_SECRETS = [{ instance: "opencode_work", keys: ["O
 
 // ---------------------------------------------------------------- capability matrix (mirror of core declaration)
 
-const reasoning = (value: ReasoningControl): ReasoningControl => value;
 const values = (pairs: [string, string, boolean?][]): ModelOptionValue[] => pairs.map(([id, label, isDefault]) => level(id, label, isDefault === true));
 const enumControl = (optionId: string | undefined, label: string, pairs: [string, string, boolean?][], defaultId?: string): ReasoningControl => ({
   kind: "enumeration",
@@ -344,7 +343,7 @@ function matrixEntry(engineId: string, row: Omit<EngineControlMatrixEntry, "engi
 }
 
 const unknownRow = (engineId: string): EngineControlMatrixEntry => matrixEntry(engineId, {
-  reasoning: reasoning({ kind: "none", label: "", values: [] }),
+  reasoning: { kind: "none", label: "", values: [] },
   readback: "none",
   billing: "unknown",
   missing: ["reasoning", "service_tier", "model_readback"],
@@ -395,7 +394,7 @@ export function providerMatrix(engines: EngineStatus[]): EngineControlMatrix {
       missing: ["service_tier", "numeric_budget"],
     }, "1.5.31"),
     matrixEntry("opencode", {
-      reasoning: reasoning({ kind: "named_variant", option_id: "effort", label: "Variant", values: [] }),
+      reasoning: { kind: "named_variant", option_id: "effort", label: "Variant", values: [] },
       readback: "confirmed",
       billing: "unknown",
       missing: ["service_tier", "numeric_budget"],

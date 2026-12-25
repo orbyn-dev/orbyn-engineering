@@ -122,7 +122,6 @@ export function createMuseEvents({ ctx, pending, wakeGraceMs, onSubscription }) 
       pending.set(entry.requestId, entry);
       return emitAsk(session, entry);
     }
-    if (params.sessionId !== session.engineSessionId) return;
     const entry = { session, kind: "approval", native: params, requestId: `p-${++counter}`, answered: false };
     pending.set(entry.requestId, entry);
     emitAsk(session, entry);

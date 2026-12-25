@@ -10,7 +10,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 mod usage;
-mod usage_ledger;
+pub(crate) mod usage_ledger;
 #[cfg(test)]
 mod usage_ledger_tests;
 pub(crate) mod usage_query;
@@ -20,6 +20,7 @@ mod usage_totals;
 mod usage_totals_tests;
 mod writer_recovery;
 
+pub use crate::db::events_batch::{UsageLedgerWrite, UsageSnapshotWrite};
 pub use harness_receipts::{
     HarnessReceiptKey, HarnessReceiptState, MAX_HARNESS_RECEIPT_RESULT_BYTES, NewHarnessStepIntent,
     StoredHarnessStepReceipt,

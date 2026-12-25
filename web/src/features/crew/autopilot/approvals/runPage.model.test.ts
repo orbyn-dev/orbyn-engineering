@@ -10,11 +10,36 @@ import { runDetailView, runRow } from "./backgroundModel";
  * against each other on one run per state the page can meet; neither list of words is restated here.
  */
 const budget = { turns: 40, minutes: 60 };
-const crew = { id: "bg-1", project_id: "p-app", name: "Main build", template: "fix_failing_ci", trigger: { kind: "watch", command: "npm run build", every_hours: 1, on_failing: "template" }, budget, enabled: true, state: "idle", reviews_waiting: 0 } as unknown as BackgroundCrew;
+const crew: BackgroundCrew = {
+  id: "bg-1",
+  project_id: "p-app",
+  name: "Main build",
+  template: "fix_failing_ci",
+  trigger: { kind: "watch", command: "npm run build", every_hours: 1, on_failing: "template" },
+  budget,
+  daily: { runs: 0, turns: 0 },
+  enabled: true,
+  state: "idle",
+  reviews_waiting: 0,
+  daily_budget_reached: false,
+  created_at: "2026-11-07T14:00:00Z",
+  updated_at: "2026-11-07T14:48:00Z",
+};
 const NOW = new Date("2026-11-07T16:00:00Z");
-const base = { id: "r-1", crew_id: "bg-1", turns_spent: 12, minutes_spent: 6, budget, review_waiting: false, started_at: "2026-11-07T14:02:00Z", updated_at: "2026-11-07T14:48:00Z", ended_at: "2026-11-07T14:48:00Z" };
-const runOf = (over: Partial<BackgroundRun>): BackgroundRun => ({ ...base, state: "needs_review", ...over }) as unknown as BackgroundRun;
-const detailOf = (run: BackgroundRun): BackgroundRunDetail => ({ run, crew_id: "bg-1", name: "Main build", template: "fix_failing_ci" }) as unknown as BackgroundRunDetail;
+const base = {
+  id: "r-1",
+  crew_id: "bg-1",
+  turns_spent: 12,
+  minutes_spent: 6,
+  budget,
+  review_waiting: false,
+  daily_budget_reached: false,
+  started_at: "2026-11-07T14:02:00Z",
+  updated_at: "2026-11-07T14:48:00Z",
+  ended_at: "2026-11-07T14:48:00Z",
+};
+const runOf = (over: Partial<BackgroundRun>): BackgroundRun => ({ ...base, state: "needs_review", ...over });
+const detailOf = (run: BackgroundRun): BackgroundRunDetail => ({ run, crew_id: "bg-1", name: "Main build", template: "fix_failing_ci" });
 const fact = (run: BackgroundRun, label: string) => runDetailView(detailOf(run)).facts.find((one) => one.label === label)?.text;
 const tableState = (run: BackgroundRun) => {
   const row = runRow(run, crew, NOW);

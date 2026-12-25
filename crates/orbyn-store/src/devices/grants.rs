@@ -213,6 +213,21 @@ impl Store {
         })
     }
 
+    /// Revokes every grant for one device across all threads. Returns how many rows went.
+    pub fn revoke_grants_for_device(&self, device_id: &str, actor: &str) -> Result<usize> {
+        self.commit(|tx, _| {
+            let grants = grants_for_device(tx, device_id)?;
+            tx.execute(
+                "DELETE FROM agent_device_grants WHERE device_id = ?1",
+                [device_id],
+            )?;
+            for grant in &grants {
+                audit_revoke(tx, actor, grant)?;
+            }
+            Ok(grants.len())
+        })
+    }
+
     /// Revokes every device grant on this computer. Returns how many rows went.
     pub fn revoke_all_device_grants(&self, actor: &str) -> Result<usize> {
         self.commit(|tx, _| {
@@ -289,6 +304,15 @@ fn grants_for_thread(tx: &Transaction<'_>, thread_id: &str) -> Result<Vec<Device
          FROM agent_device_grants WHERE thread_id = ?1 ORDER BY device_id",
     )?;
     let rows = statement.query_map([thread_id], grant_row)?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+fn grants_for_device(tx: &Transaction<'_>, device_id: &str) -> Result<Vec<DeviceGrant>> {
+    let mut statement = tx.prepare(
+        "SELECT thread_id, device_id, agent, platform, name, granted_by, mode, granted_at, paused
+         FROM agent_device_grants WHERE device_id = ?1 ORDER BY thread_id",
+    )?;
+    let rows = statement.query_map([device_id], grant_row)?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 

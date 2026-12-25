@@ -164,9 +164,8 @@ fn launch_core(app: &AppHandle) {
             } => app_update::install(&messages, generation, release_id, operation),
             ServiceMessage::ShellAction { action } => menu::on_action(&messages, action),
             ServiceMessage::PreviewWindow { thread_id, tab_id } => {
-                let app = messages.clone();
-                let dispatch = app.clone();
-                if let Err(error) = app.run_on_main_thread(move || {
+                let dispatch = messages.clone();
+                if let Err(error) = messages.run_on_main_thread(move || {
                     if service_gen(&dispatch) != generation {
                         return;
                     }
@@ -178,7 +177,7 @@ fn launch_core(app: &AppHandle) {
                     }
                 }) {
                     tell_core(
-                        &app,
+                        &messages,
                         serde_json::json!({ "type": "shell_failed", "message": format!("Cannot open the preview window: {error}.") }),
                     );
                 }
@@ -398,12 +397,10 @@ pub(crate) fn tell_core(app: &AppHandle, message: serde_json::Value) {
 fn open_link(app: &AppHandle, url: String) {
     reveal(app);
     let waiting = app.state::<WaitingLinks>();
-    let mut waiting = waiting.0.lock().expect("link queue");
     let state = app.state::<Core>();
-    match state.0.try_lock().as_deref() {
-        Ok(Some(core)) => core.send(&serde_json::json!({ "type": "open_link", "url": url })),
-        _ => waiting.push(url),
-    }
+    links::deliver_or_queue_link(&waiting.0, &state.0, url, |core, url| {
+        core.send(&serde_json::json!({ "type": "open_link", "url": url }));
+    });
 }
 
 fn open_window(app: &AppHandle) -> tauri::Result<()> {

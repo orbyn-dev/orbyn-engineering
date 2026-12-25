@@ -3,12 +3,30 @@ import { checkSearchAddress, customSearchUrl, SEARCH_PREVIEW_WORDS } from "../..
 import { useUi } from "../../../product/state/ui";
 import { NativeSelect } from "../../../ui/native";
 
-function SettingRow({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+export function SettingRow({
+  title,
+  description,
+  note,
+  actions,
+  children,
+}: {
+  title: string;
+  description?: string;
+  note?: string | null;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div className="setting-line">
       <div className="setting-line-text">
         <span className="setting-line-title">{title}</span>
         {description ? <span className="setting-line-desc">{description}</span> : null}
+        {note || actions ? (
+          <div className="setting-line-meta">
+            {note ? <span className="setting-line-note">{note}</span> : null}
+            {actions}
+          </div>
+        ) : null}
       </div>
       <div className="setting-line-control">{children}</div>
     </div>

@@ -21,8 +21,8 @@ it("lists the open issues of every connected tracker, with the tabs counted befo
   render(<IssuesPage />);
   expect(await screen.findByRole("button", { name: "Login sends people back to /home" })).toBeVisible();
   expect(rows()).toHaveLength(6);
-  expect(screen.getByRole("button", { name: "Open · 6" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("button", { name: "Closed · 2" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Open 6" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Closed 2" })).toBeVisible();
   const first = rows()[0] as HTMLElement;
   expect(within(first).getByText("#412 · GitHub · opened by riley")).toBeVisible();
   expect(within(first).getByText("Open")).toBeVisible();
@@ -40,7 +40,7 @@ it("opens a row on the detail route", async () => {
 it("shows the closed tab with the closed word and the not planned word", async () => {
   setIssuesApi(createIssuesMock());
   render(<IssuesPage />);
-  fireEvent.click(await screen.findByRole("button", { name: "Closed · 2" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Closed 2" }));
   expect(await screen.findByText("Closed as not planned")).toBeVisible();
   expect(rows()).toHaveLength(2);
 });
@@ -357,7 +357,7 @@ it("adds when a closed issue was closed to the line under its title, from closed
   setIssuesApi(createIssuesMock());
   const user = userEvent.setup();
   render(<IssuesPage />);
-  await user.click(await screen.findByRole("button", { name: "Closed · 2" }));
+  await user.click(await screen.findByRole("button", { name: "Closed 2" }));
   const dated = (await screen.findByRole("button", { name: "Settings rows jump when a scope changes" })).closest("li")!;
   expect(within(dated).getByText(/opened by riley · closed 2 days ago/)).toBeVisible();
   const undated = screen.getByRole("button", { name: "Offer a dark favicon" }).closest("li")!;
@@ -545,4 +545,14 @@ it("opens the All trackers popover start-aligned rightward instead of leftward o
   expect(pop.style.left).toBe("272px");
   expect(pop.style.right).toBe("");
   expect(pop.style.transformOrigin).toBe("top left");
+});
+
+it("omits a leading ' on ' when the only connected tracker has no scope", async () => {
+  const mock = createIssuesMock({
+    trackers: [{ tracker: "linear", connected: true, scope: null }],
+    issues: [],
+  });
+  setIssuesApi(mock);
+  render(<IssuesPage />);
+  expect(await screen.findByText("Open issues from Linear show up here.")).toBeVisible();
 });

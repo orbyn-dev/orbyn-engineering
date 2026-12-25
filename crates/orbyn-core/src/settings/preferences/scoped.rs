@@ -1,7 +1,7 @@
 //! Scoped resolution and edit planning. Git and file observation happens before
 //! SQLite; transaction callbacks only compare snapshots and prepare owned writes.
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::PathBuf;
 
 use orbyn_contracts::{
     PreferenceEdit, PreferenceFileValue, PreferenceView, ProjectFileView, ProjectScopeCatalog,
@@ -10,12 +10,11 @@ use orbyn_contracts::{
 };
 use serde_json::{Value, json};
 
-use super::{
-    DEFINITIONS, Kind, check, definition, normalized, refuse_agent_device_access, setting_key,
-    writable,
-};
+use super::*;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
+use crate::project::project_file::{read_project_file, scripts_with_ids, validate_scripts};
+use crate::project::project_scopes::{fence_members, selected_members, visible_members};
 use crate::store::scoped_settings::{ServerSettingField, SettingWrite, SettingsSnapshot};
 use crate::util::sha256_hex;
 
@@ -24,23 +23,69 @@ const MAX_VALUE_BYTES: usize = 64 * 1024;
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 type Files = BTreeMap<String, ProjectFileView>;
 
+fn read_targets(targets: Vec<(String, PathBuf)>) -> Files {
+    targets
+        .into_iter()
+        .map(|(id, p)| (id, read_project_file(&p)))
+        .collect()
+}
+
+fn observe_targets<'a>(
+    snapshot: &SettingsSnapshot,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<(String, PathBuf)>> {
+    let mut out = Vec::new();
+    for id in ids {
+        let p = snapshot.projects.iter().find(|p| p.id == id);
+        let p = p.ok_or_else(|| CoreError::NotFound("project".into()))?;
+        out.push((id.to_owned(), p.path.clone().into()));
+    }
+    Ok(out)
+}
+
+async fn observe_files_async(snapshot: &SettingsSnapshot, ids: &[String]) -> Result<Files> {
+    let targets = observe_targets(snapshot, ids.iter().map(String::as_str))?;
+    tokio::task::spawn_blocking(move || read_targets(targets))
+        .await
+        .map_err(|e| CoreError::Internal(e.to_string()))
+}
+struct LimitWriter(usize);
+impl std::io::Write for LimitWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        if self.0 > MAX_RESPONSE_BYTES {
+            return Err(std::io::Error::other("limit"));
+        }
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn scoped_result(
+    snapshot: &SettingsSnapshot,
+    files: &Files,
+    catalog: ProjectScopeCatalog,
+    requested: &[String],
+) -> Result<ScopedPreferencesResult> {
+    let result = ScopedPreferencesResult {
+        rows: rows(snapshot, files, &catalog, requested)?,
+        catalog,
+    };
+    let mut w = LimitWriter(0);
+    serde_json::to_writer(&mut w, &result).map_err(|e| match w.0 > MAX_RESPONSE_BYTES {
+        true => CoreError::Invalid("This settings scope is too large.".into()),
+        false => e.into(),
+    })?;
+    Ok(result)
+}
+
 pub(super) fn observe_files<'a>(
     snapshot: &SettingsSnapshot,
     ids: impl IntoIterator<Item = &'a str>,
 ) -> Result<Files> {
-    ids.into_iter()
-        .map(|id| {
-            let project = snapshot
-                .projects
-                .iter()
-                .find(|project| project.id == id)
-                .ok_or_else(|| CoreError::NotFound("project".into()))?;
-            Ok((
-                id.to_owned(),
-                crate::project::project_file::read_project_file(Path::new(&project.path)),
-            ))
-        })
-        .collect()
+    Ok(read_targets(observe_targets(snapshot, ids)?))
 }
 
 pub(super) fn global_value(snapshot: &SettingsSnapshot, key: &str) -> Result<Option<Value>> {
@@ -165,14 +210,14 @@ pub(super) fn prepare_write(
         _ => None,
     };
     if let Some(field) = field {
-        let fallback = (definition(key).expect("fixed catalog key").default)();
-        let value = value
-            .cloned()
-            .unwrap_or(if key == "project_title_instructions" {
+        let def = definition(key).expect("fixed catalog key");
+        let value = value.cloned().unwrap_or_else(|| {
+            if key == "project_title_instructions" {
                 Value::Null
             } else {
-                fallback
-            });
+                (def.default)()
+            }
+        });
         writes.push(SettingWrite::ServerField { field, value });
         writes.push(SettingWrite::Global {
             key: setting_key(key),
@@ -259,13 +304,11 @@ fn script_value(
         .ok_or_else(|| CoreError::Invalid("The current actions are not a list.".into()))?;
     match edit {
         PreferenceEdit::AddProjectScript { script } => {
-            let normalized =
-                crate::project::project_file::validate_scripts(&serde_json::json!([script]))?;
+            let normalized = validate_scripts(&serde_json::json!([script]))?;
             scripts.push(serde_json::to_value(&normalized[0])?);
         }
         PreferenceEdit::UpdateProjectScript { name, script } => {
-            let normalized =
-                crate::project::project_file::validate_scripts(&Value::Array(scripts.clone()))?;
+            let normalized = validate_scripts(&Value::Array(scripts.clone()))?;
             let identity = normalized
                 .iter()
                 .find(|action| &action.name == name)
@@ -331,19 +374,18 @@ fn rows(
     catalog: &ProjectScopeCatalog,
     requested: &[String],
 ) -> Result<Vec<ScopedPreferenceRow>> {
-    let ids = crate::project::project_scopes::selected_members(catalog)?;
+    let ids = selected_members(catalog)?;
     // Bound repeated inherited values before cloning them across every member.
-    let global_bytes: usize = snapshot.globals.values().map(String::len).sum();
-    let override_bytes: usize = snapshot
+    let g: usize = snapshot.globals.values().map(String::len).sum();
+    let ov: usize = snapshot
         .overrides
         .values()
-        .flat_map(|own| own.values())
-        .map(String::len)
+        .flat_map(|o| o.values().map(String::len))
         .sum();
-    let estimate = global_bytes
+    let est = g
         .saturating_mul(ids.len().saturating_add(2))
-        .saturating_add(override_bytes.saturating_mul(2));
-    if estimate > MAX_RESPONSE_BYTES {
+        .saturating_add(ov.saturating_mul(2));
+    if est > MAX_RESPONSE_BYTES {
         return Err(CoreError::Invalid(
             "This settings scope is too large.".into(),
         ));
@@ -352,7 +394,7 @@ fn rows(
         .into_iter()
         .map(|view| (view.key.clone(), view))
         .collect();
-    let visible = crate::project::project_scopes::visible_members(catalog);
+    let visible = visible_members(catalog);
     let mut member_views = BTreeMap::new();
     for id in &ids {
         member_views.insert(id.clone(), resolved_views(snapshot, files, Some(id))?);
@@ -364,19 +406,19 @@ fn rows(
             let members = ids
                 .iter()
                 .map(|id| {
-                    let project = snapshot
+                    let p = snapshot
                         .projects
                         .iter()
-                        .find(|project| &project.id == id)
+                        .find(|p| &p.id == id)
                         .ok_or(CoreError::SettingsConflict)?;
                     let view = member_views[id]
                         .iter()
-                        .find(|view| &view.key == key)
+                        .find(|v| &v.key == key)
                         .expect("fixed catalog")
                         .clone();
                     Ok(ScopedPreferenceMember {
                         project_id: Some(id.clone()),
-                        name: Some(project.name.clone()),
+                        name: Some(p.name.clone()),
                         view,
                     })
                 })
@@ -408,7 +450,7 @@ fn rows(
                 value: if mixed {
                     Value::Null
                 } else if key == "default_project_scripts" {
-                    crate::project::project_file::scripts_with_ids(&value)?
+                    scripts_with_ids(&value)?
                 } else {
                     value
                 },
@@ -431,25 +473,11 @@ impl Core {
     ) -> Result<ScopedPreferencesResult> {
         let requested = keys(&query.keys)?;
         let catalog = self.project_scope_catalog(&query.scope).await?;
-        crate::project::project_scopes::selected_members(&catalog)?;
+        let ids = selected_members(&catalog)?;
         let snapshot = self.store.settings_snapshot()?;
-        crate::project::project_scopes::fence_members(
-            &snapshot.projects,
-            &catalog,
-            &self.workspace.root()?,
-        )?;
-        let ids = crate::project::project_scopes::selected_members(&catalog)?;
-        let files = observe_files(&snapshot, ids.iter().map(String::as_str))?;
-        let result = ScopedPreferencesResult {
-            rows: rows(&snapshot, &files, &catalog, &requested)?,
-            catalog,
-        };
-        if serde_json::to_vec(&result)?.len() > MAX_RESPONSE_BYTES {
-            return Err(CoreError::Invalid(
-                "This settings scope is too large.".into(),
-            ));
-        }
-        Ok(result)
+        fence_members(&snapshot.projects, &catalog, &self.workspace.root()?)?;
+        let files = observe_files_async(&snapshot, &ids).await?;
+        scoped_result(&snapshot, &files, catalog, &requested)
     }
 
     pub async fn change_scoped_preferences(
@@ -460,51 +488,34 @@ impl Core {
             return Err(CoreError::Invalid("Choose settings to change.".into()));
         }
         let requested = keys(&change.edits.keys().cloned().collect::<Vec<_>>())?;
-        if change.if_match.keys().collect::<BTreeSet<_>>()
-            != change.edits.keys().collect::<BTreeSet<_>>()
+        if change.if_match.len() != change.edits.len()
+            || !change.edits.keys().all(|k| change.if_match.contains_key(k))
         {
             return Err(CoreError::Invalid(
                 "Supply one revision for each edited setting.".into(),
             ));
         }
         let catalog = self.project_scope_catalog(&change.scope).await?;
-        let ids = crate::project::project_scopes::selected_members(&catalog)?;
+        let ids = selected_members(&catalog)?;
         if catalog.version != change.membership_version {
             return Err(CoreError::SettingsConflict);
         }
         let before = self.store.settings_snapshot()?;
-        let files = observe_files(&before, ids.iter().map(String::as_str))?;
+        let files = observe_files_async(&before, &ids).await?;
         let root = self.workspace.root()?;
         let targets: Vec<Option<&str>> = if ids.is_empty() {
             vec![None]
         } else {
             ids.iter().map(|id| Some(id.as_str())).collect()
         };
-        // Provider configuration validation is outside SQLite and precedes all writes.
         for (key, edit) in &change.edits {
-            let definition = writable(key)?;
-            if !ids.is_empty() && !definition.project {
-                return Err(CoreError::Invalid(format!("{key} is not set per project.")));
-            }
-            if let PreferenceEdit::Set { value } = edit {
-                if value.to_string().len() > MAX_VALUE_BYTES {
-                    return Err(CoreError::Invalid("Setting value is too large.".into()));
-                }
-                if key == "worktree_cleanup" {
-                    super::worktree_cleanup::validate_patch(value)?;
-                } else {
-                    check(definition, value)?;
-                }
-                refuse_agent_device_access(key, value)?;
-                if key == crate::agents::text_models::SETTING {
-                    for &scope in &targets {
-                        let merged = set_value(&before, &files, key, scope, value)?;
-                        crate::agents::text_models::check_offered(&self.engines, &merged)?;
-                    }
-                }
-                if key == crate::agents::engines::instances::PREFERENCE {
-                    self.engines
-                        .check_instances(&crate::agents::engines::instances::parse(value)?)?;
+            self.validate_scoped_edit(key, edit, !ids.is_empty())?;
+            if let PreferenceEdit::Set { value } = edit
+                && key == crate::agents::text_models::SETTING
+            {
+                for &scope in &targets {
+                    let merged = set_value(&before, &files, key, scope, value)?;
+                    crate::agents::text_models::check_offered(&self.engines, &merged)?;
                 }
             }
         }
@@ -516,13 +527,13 @@ impl Core {
             .then(|| self.engines.configuration_gate())
             .transpose()?;
         self.store.change_settings(|snapshot| {
-            crate::project::project_scopes::fence_members(&snapshot.projects, &catalog, &root)?;
+            fence_members(&snapshot.projects, &catalog, &root)?;
             for row in rows(snapshot, &files, &catalog, &requested)? {
                 if change.if_match.get(&row.key) != Some(&row.revision) {
                     return Err(CoreError::SettingsConflict);
                 }
             }
-            let visible = crate::project::project_scopes::visible_members(&catalog);
+            let visible = visible_members(&catalog);
             let mut writes = Vec::new();
             for (key, edit) in &change.edits {
                 match edit {
@@ -545,23 +556,20 @@ impl Core {
                             prepare_write(&mut writes, key, Some(id), None);
                         }
                     }
-                    PreferenceEdit::Set { value } => {
-                        for &scope in &targets {
-                            let merged = set_value(snapshot, &files, key, scope, value)?;
-                            prepare_write(&mut writes, key, scope, Some(&merged));
-                        }
-                    }
-                    PreferenceEdit::AddProjectScript { .. }
+                    PreferenceEdit::Set { .. }
+                    | PreferenceEdit::AddProjectScript { .. }
                     | PreferenceEdit::UpdateProjectScript { .. }
-                    | PreferenceEdit::RemoveProjectScript { .. } => {
-                        for &scope in &targets {
-                            let value = script_value(snapshot, &files, key, scope, edit)?;
-                            prepare_write(&mut writes, key, scope, Some(&value));
-                        }
-                    }
-                    PreferenceEdit::Inherit {} => {
-                        for &scope in &targets {
-                            prepare_write(&mut writes, key, scope, None);
+                    | PreferenceEdit::RemoveProjectScript { .. }
+                    | PreferenceEdit::Inherit {} => {
+                        for &s in &targets {
+                            let val = match edit {
+                                PreferenceEdit::Set { value } => {
+                                    Some(set_value(snapshot, &files, key, s, value)?)
+                                }
+                                PreferenceEdit::Inherit {} => None,
+                                _ => Some(script_value(snapshot, &files, key, s, edit)?),
+                            };
+                            prepare_write(&mut writes, key, s, val.as_ref());
                         }
                     }
                 }
@@ -584,45 +592,35 @@ impl Core {
             let mut server_growth = 0usize;
             for write in &writes {
                 match write {
-                    SettingWrite::Global { key, value } => match value {
-                        Some(value) => {
-                            global_sizes.insert(key.clone(), value.len());
-                        }
-                        None => {
+                    SettingWrite::Global { key, value } => {
+                        if let Some(v) = value {
+                            global_sizes.insert(key.clone(), v.len());
+                        } else {
                             global_sizes.remove(key);
                         }
-                    },
+                    }
                     SettingWrite::Project {
-                        project_id,
+                        project_id: pid,
                         key,
                         value,
                     } => {
-                        let target = (project_id.clone(), key.clone());
-                        match value {
-                            Some(value) => {
-                                project_sizes.insert(target, value.len());
-                            }
-                            None => {
-                                project_sizes.remove(&target);
-                            }
+                        let k = (pid.clone(), key.clone());
+                        if let Some(v) = value {
+                            project_sizes.insert(k, v.len());
+                        } else {
+                            project_sizes.remove(&k);
                         }
                     }
                     SettingWrite::ServerField { value, .. } => {
-                        server_growth = server_growth.saturating_add(value.to_string().len())
+                        server_growth = server_growth.saturating_add(value.to_string().len());
                     }
                 }
             }
-            let global_bytes = global_sizes
-                .values()
-                .fold(server_growth, |total, bytes| total.saturating_add(*bytes));
-            let project_bytes = project_sizes
-                .values()
-                .fold(0usize, |total, bytes| total.saturating_add(*bytes));
-            if global_bytes
-                .saturating_mul(ids.len().saturating_add(2))
-                .saturating_add(project_bytes.saturating_mul(3))
-                > MAX_RESPONSE_BYTES
-            {
+            let gv: usize = global_sizes.values().sum();
+            let g = gv.saturating_add(server_growth);
+            let p: usize = project_sizes.values().sum();
+            let mult = ids.len().saturating_add(2);
+            if g.saturating_mul(mult).saturating_add(p.saturating_mul(3)) > MAX_RESPONSE_BYTES {
                 return Err(CoreError::Invalid(
                     "This settings scope is too large.".into(),
                 ));
@@ -630,63 +628,51 @@ impl Core {
             Ok(((), writes))
         })?;
         drop(gate);
+        if let Some(PreferenceEdit::Set { value }) = change.edits.get(CREW_MIN_FREE_GB) {
+            self.audit_disk_floor(value)?;
+        }
         if ids.is_empty() && change.edits.contains_key("default_theme") {
             self.notify_environment_theme();
         }
         if change.edits.contains_key("prefer_saved_login") {
             self.apply_login_preference()?;
         }
-        self.scoped_preferences(&ScopedPreferencesQuery {
-            scope: change.scope.clone(),
-            keys: requested,
-        })
-        .await
+        let after = self.store.settings_snapshot()?;
+        fence_members(&after.projects, &catalog, &root)?;
+        scoped_result(&after, &files, catalog, &requested)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orbyn_contracts::ResolvedProjectSettingsScope;
+    use orbyn_contracts::ProjectGroupingMode::Separate;
+    use orbyn_contracts::ResolvedProjectSettingsScope::*;
     #[test]
     fn unknown_repository_grouping_cannot_partially_fan_out() {
-        let mut catalog: ProjectScopeCatalog = serde_json::from_value(json!({
-            "version":"fixture", "metadata_complete":false,
-            "groups":[{"key":"group", "label":"one", "members":[{
-                "project_id":"one","physical_key":"checkout","name":"one","path":"/one",
-                "grouping_mode":"repository","metadata_complete":false
-            }]}],
-            "selection":{"kind":"project_group","group_key":"group","project_ids":["one"]}
-        }))
-        .unwrap();
-        assert!(matches!(
-            crate::project::project_scopes::selected_members(&catalog),
-            Err(CoreError::SettingsScopeUnavailable)
-        ));
-        catalog.groups[0].members[0].metadata_complete = true;
-        assert_eq!(
-            crate::project::project_scopes::selected_members(&catalog).unwrap(),
-            vec!["one"]
-        );
-        catalog.groups[0].members[0].metadata_complete = false;
-        catalog.groups[0].members[0].grouping_mode = orbyn_contracts::ProjectGroupingMode::Separate;
-        assert_eq!(
-            crate::project::project_scopes::selected_members(&catalog).unwrap(),
-            vec!["one"]
-        );
-        catalog.selection = ResolvedProjectSettingsScope::Checkout {
+        let mut c: ProjectScopeCatalog = serde_json::from_value(json!({"version":"fixture","metadata_complete":false,"groups":[{"key":"group","label":"one","members":[{"project_id":"one","physical_key":"checkout","name":"one","path":"/one","grouping_mode":"repository","metadata_complete":false}]}],"selection":{"kind":"project_group","group_key":"group","project_ids":["one"]}})).unwrap();
+        let chk = selected_members;
+        assert!(matches!(chk(&c), Err(CoreError::SettingsScopeUnavailable)));
+        c.groups[0].members[0].metadata_complete = true;
+        assert_eq!(chk(&c).unwrap(), vec!["one"]);
+        c.groups[0].members[0].metadata_complete = false;
+        c.groups[0].members[0].grouping_mode = Separate;
+        assert_eq!(chk(&c).unwrap(), vec!["one"]);
+        c.selection = Checkout {
             group_key: "group".into(),
             project_id: "one".into(),
         };
-        assert_eq!(
-            crate::project::project_scopes::selected_members(&catalog).unwrap(),
-            vec!["one"]
-        );
-        catalog.selection = ResolvedProjectSettingsScope::AllProjects;
-        assert!(
-            crate::project::project_scopes::selected_members(&catalog)
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(chk(&c).unwrap(), vec!["one"]);
+        c.selection = AllProjects;
+        assert!(chk(&c).unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn limit_writer_and_observe_files_async_behave_off_worker_and_bound_size() {
+        let d = crate::testing::TempDir::new();
+        let mut cfg = crate::CoreConfig::new(d.path().into(), "http://127.0.0.1:1".into());
+        (cfg.engines.lookup_latest, cfg.engines.known_engine_ids) = (false, Some(Vec::new()));
+        let s = Core::open(cfg).unwrap().store.settings_snapshot().unwrap();
+        let f = observe_files_async(&s, &[]).await.unwrap();
+        let mut w = LimitWriter(MAX_RESPONSE_BYTES);
+        assert!(std::io::Write::write(&mut w, &[1]).is_err() && f.is_empty());
     }
 }

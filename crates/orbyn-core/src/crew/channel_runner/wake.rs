@@ -27,6 +27,13 @@ use crate::store::Store;
 static WAKE_SETTLE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Core {
+    fn lock_channel_runs(&self) -> std::sync::MutexGuard<'_, super::ChannelRunRegistry> {
+        self.crew
+            .channel_runs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Order 4 F1: enqueues a pre-observed CI-recheck wake. The caller already ran the gate probe
     /// and set the closed suppression decision on `observation`; this commits that exact
     /// observation once instead of probing a second time. Other edges keep `enqueue_for_lead_wake`.
@@ -53,14 +60,7 @@ impl Core {
             .wake_persist_lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let snapshot = {
-            let reg = self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.wake.snapshot()
-        };
+        let snapshot = self.lock_channel_runs().wake.snapshot();
         save_wake_snapshot(&self.store, &snapshot);
     }
 
@@ -138,14 +138,11 @@ impl Core {
                     "could not enqueue Chief of Staff auto-wake note; rolling back wake budget"
                 );
                 let keep_batch = !matches!(err, CoreError::ThreadArchived | CoreError::NotFound(_));
-                let mut reg = self
-                    .crew
-                    .channel_runs
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                reg.wake
-                    .rollback_failed_wake(parent_thread_id, ready, keep_batch);
-                drop(reg);
+                self.lock_channel_runs().wake.rollback_failed_wake(
+                    parent_thread_id,
+                    ready,
+                    keep_batch,
+                );
                 self.pause_current_goal(
                     parent_thread_id,
                     "The lead could not receive the worker results. Resume after checking the thread.",
@@ -167,10 +164,7 @@ impl Core {
             && let Ok(Some(goal)) = self.store.crew_goal(thread)
         {
             transition.ready = self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .lock_channel_runs()
                 .wake
                 .take_goal_progress(thread, &goal, cap);
         }
@@ -200,14 +194,10 @@ impl Core {
             self.crew.channels.notify_goal(parent_thread_id);
         }
         let cap = self.max_consecutive_wakes_for_project(project_id);
-        let mut transition = {
-            let mut reg = self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.wake.on_bot_settled(parent_thread_id, outcome, cap)
-        };
+        let mut transition =
+            self.lock_channel_runs()
+                .wake
+                .on_bot_settled(parent_thread_id, outcome, cap);
         self.release_ready_goal_work(parent_thread_id, &mut transition, cap);
         let no_wake = transition.changed && transition.ready.is_none();
         self.enqueue_cos_wake_if_ready(parent_thread_id, transition);
@@ -217,25 +207,23 @@ impl Core {
     }
 
     pub(super) fn crew_parent_run_ended(self: &Arc<Self>, thread_id: &str, run_id: &str) {
-        {
-            let mut reg = self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let is_bot_thread = self.is_channel_bot_thread(thread_id);
+        let has_bot_batch = {
+            let mut reg = self.lock_channel_runs();
             reg.cos_edited_files.remove(run_id);
-        }
-        if self.is_channel_bot_thread(thread_id) {
+            is_bot_thread && reg.wake.has_pending_batches(thread_id)
+        };
+        if is_bot_thread && !has_bot_batch {
             return;
         }
         let Ok(thread) = self.store.thread(thread_id) else {
             return;
         };
-        // Planning can finish without any tool call. The run's closing transaction
-        // records this failure, so explicitly refresh the goal inspector here.
-        if self.store.crew_goal(thread_id).is_ok_and(|goal| {
-            goal.is_some_and(|g| matches!(g.state.as_str(), "plan_failed" | "stopped"))
-        }) {
+        if !is_bot_thread
+            && self.store.crew_goal(thread_id).is_ok_and(|goal| {
+                goal.is_some_and(|g| matches!(g.state.as_str(), "plan_failed" | "stopped"))
+            })
+        {
             self.crew.channels.notify_goal(thread_id);
         }
         let _settle = WAKE_SETTLE_LOCK
@@ -243,19 +231,18 @@ impl Core {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let state = self.store.run(run_id).map_or(RunState::Failed, |r| r.state);
         let cap = self.max_consecutive_wakes_for_project(&thread.project_id);
-        let mut transition = {
-            let mut reg = self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.wake.on_parent_run_ended(thread_id, run_id, state, cap)
-        };
-        if state == RunState::Completed {
+        let mut transition = self
+            .lock_channel_runs()
+            .wake
+            .on_parent_run_ended(thread_id, run_id, state, cap);
+        if !is_bot_thread && state == RunState::Completed {
             self.release_ready_goal_work(thread_id, &mut transition, cap);
         }
         let had_wake = transition.ready.is_some();
         self.enqueue_cos_wake_if_ready(thread_id, transition);
+        if is_bot_thread {
+            return;
+        }
         if state != RunState::Completed {
             self.pause_current_goal(
                 thread_id,

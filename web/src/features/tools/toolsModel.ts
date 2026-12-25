@@ -1,5 +1,8 @@
 import type { EngineTools, ToolGroup } from "../../api/types";
 
+/** Service error code returned when an engine does not report its built-in tools. */
+export const NOT_REPORTED_CODE = "unsupported";
+
 /** Groups whose entries count toward "ready": Built-in tools and Skills are listed, not counted. */
 const COUNTED = new Set(["orbyn", "mcp", "connectors", "plugins"]);
 

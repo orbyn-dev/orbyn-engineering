@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { PluginDescriptor } from "../../../api/types";
 import { navigate, routeHref } from "../../../product/state/route";
 import { NarrowBack } from "../../../product/ui/states";
+import { Button } from "../../../ui/controls";
 import { ToggleSwitch } from "../../../ui/native";
 import { PluginBadge, iconForPlugin } from "./PluginBadge";
 
@@ -120,5 +121,23 @@ export function PluginDetailChrome({
         </div>
       </div>
     </>
+  );
+}
+
+export function PluginErrorBanner({
+  message,
+  onRetry,
+}: {
+  message?: string | null;
+  onRetry: () => void;
+}) {
+  if (!message) return null;
+  return (
+    <div className="plugins-banner plugins-banner-err" role="alert" data-plugins-error="detail">
+      <span>{message}</span>
+      <Button small onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
   );
 }

@@ -13,7 +13,6 @@ export const SELECTION_RECORD_VERSION = 2;
 
 const LEGACY_PROVIDER_ALIASES: Record<string, string> = {
   "claude sdk": "claude",
-  "claude": "claude",
   "deepseek harness": "deepseek",
   "dsh": "deepseek",
   "agy": "antigravity",

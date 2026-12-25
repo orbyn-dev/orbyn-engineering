@@ -10,6 +10,7 @@ import {
   groupedToolCalls,
   outlineOf,
   timelineOf,
+  trustedChildrenOf,
   type ToolChildRow,
 } from "./evidenceModel";
 import { ContextEvidenceView } from "./ContextEvidenceView";
@@ -22,13 +23,10 @@ import { skillEvidenceOf } from "./skillEvidence";
 import { skillInventoryOfEvents, type SkillInventoryChange } from "./planE/skillInventory";
 import { ContextAttemptsCompare, contextAttemptsOf } from "./planE/contextAttempts";
 import { RestoredContextSection, type RestoreSummary } from "../restoreContext/restoreContext";
-import { fallbackSkillEvidence, receiptBasisOfEvents } from "./planE/selectionBasis";
+import { receiptBasisOfEvents } from "./planE/selectionBasis";
 import {
-  trustedChildDuration,
-  trustedChildState,
   trustedGroupWarning,
   useTrustedToolGroups,
-  type ToolCallGroup,
   type TrustedToolGroupsState,
 } from "./toolGroups";
 import { QuestionList } from "../questions/QuestionList";
@@ -67,19 +65,6 @@ function ToolChildren({ children }: { children: readonly ToolChildRow[] }) {
       ))}
     </ul>
   );
-}
-
-function trustedChildrenOf(group: ToolCallGroup): ToolChildRow[] {
-  return group.children.map((child) => {
-    const state = trustedChildState(child.status);
-    return {
-      key: child.tool_call_id,
-      label: child.tool,
-      state: state.state,
-      stateLabel: state.label,
-      meta: trustedChildDuration(child.duration_ms),
-    };
-  });
 }
 
 function ToolsTab({
@@ -284,13 +269,7 @@ export function ExplainPanel({
     [sessionContext, rawContext],
   );
   const compactions = useMemo(() => compactionEntriesOf(evidenceEvents), [evidenceEvents]);
-  const skills = useMemo(() => {
-    const parsed = skillEvidenceOf(evidenceEvents, workerThreadId ?? "");
-    if (parsed.receipts.length > 0 || parsed.unavailable.length > 0) return parsed;
-    // W4's shared parser may still reject selection_basis/purpose keys; the fallback keeps the
-    // receipt rows (and their basis/purpose) visible until it lands. Parsed rows win once present.
-    return (fallbackSkillEvidence(evidenceEvents, workerThreadId) ?? parsed) as typeof parsed;
-  }, [evidenceEvents, workerThreadId]);
+  const skills = useMemo(() => skillEvidenceOf(evidenceEvents, workerThreadId ?? ""), [evidenceEvents, workerThreadId]);
   const skillInventory = useMemo(
     () => threadSkillInventory ?? skillInventoryOfEvents(evidenceEvents, workerThreadId),
     [threadSkillInventory, evidenceEvents, workerThreadId],

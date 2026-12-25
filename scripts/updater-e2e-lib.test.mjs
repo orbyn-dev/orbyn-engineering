@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
+import {
+  parseUpdaterE2eArgs,
+  readService,
+  startUpdateServer,
+  tracker,
+} from "./updater/e2e-common.mjs";
 import {
   executableName,
   isSignatureRejection,
@@ -188,4 +197,53 @@ test("silently incomplete restoration fails without printing profile values", as
   await assert.rejects(withRelaunchEnvironment(() => profile, next => {
     if (!next.ORBYN_TEST) profile = next;
   }, {}, async () => {}), { message: "Relaunch environment restoration failed" });
+});
+
+test("parseUpdaterE2eArgs parses --keep, --reuse and rejects unknown flags", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "orbyn-updater-args-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual(parseUpdaterE2eArgs([], "scripts/updater-e2e-macos.mjs"), { keep: false, reuse: null });
+  assert.deepEqual(parseUpdaterE2eArgs(["--keep", "--reuse", dir], "scripts/updater-e2e-macos.mjs"), {
+    keep: true,
+    reuse: realpathSync(dir),
+  });
+  let exitCode = null;
+  assert.throws(
+    () => parseUpdaterE2eArgs(["--bogus"], "scripts/updater-e2e-macos.mjs", { exit: (code) => { exitCode = code; } }),
+    /unknown argument: --bogus/,
+  );
+  assert.equal(exitCode, 2);
+});
+
+test("startUpdateServer serves latest.json and the configured archive over loopback", async (t) => {
+  const srv = await startUpdateServer({ port: 0, contentType: "application/gzip", log: false });
+  t.after(() => srv.close());
+  const base = `http://127.0.0.1:${srv.port}`;
+  assert.equal((await fetch(`${base}/latest.json`)).status, 503);
+  srv.setManifest({ version: "0.1.1" });
+  srv.setArchive(Buffer.from("archive-bytes"), "App.app.tar.gz");
+  const latest = await fetch(`${base}/latest.json`);
+  assert.equal(latest.status, 200);
+  assert.deepEqual(await latest.json(), { version: "0.1.1" });
+  assert.equal(srv.counts.latest, 1);
+  const archive = await fetch(`${base}/App.app.tar.gz`);
+  assert.equal(archive.status, 200);
+  assert.equal(archive.headers.get("content-type"), "application/gzip");
+  assert.equal(await archive.text(), "archive-bytes");
+  assert.equal((await fetch(`${base}/missing`)).status, 404);
+  assert.equal((await fetch(`${base}/latest.json`, { method: "POST" })).status, 405);
+});
+
+test("readService and tracker read service.json and format distinct phases", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "orbyn-updater-svc-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(readService({ ORBYN_DATA_DIR: dir }), null);
+  writeFileSync(join(dir, "service.json"), JSON.stringify({ url: "http://127.0.0.1:1234", token: "tok" }));
+  assert.deepEqual(readService({ ORBYN_DATA_DIR: dir }), { url: "http://127.0.0.1:1234", token: "tok" });
+  const track = tracker();
+  assert.equal(track.format(), "none observed");
+  track.observe({ phase: "idle" });
+  track.observe({ phase: "idle" });
+  track.observe({ phase: "downloading", failed_phase: "downloading" });
+  assert.equal(track.format(), "idle -> downloading (failed: downloading)");
 });

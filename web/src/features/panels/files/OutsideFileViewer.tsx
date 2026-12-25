@@ -5,7 +5,8 @@ import { useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
-import { FilePreview, previewKind } from "./FilePreview";
+import { FilePreview, previewKind } from "../../../product/filePreview";
+import { Markdown, Mermaid } from "../../content";
 import { formatBytes } from "../../../lib/format";
 
 /** A full path: `/…`, `C:\…`, `C:/…` or `\\…`. Only routing; the service decides. */
@@ -95,7 +96,12 @@ export function OutsideFileViewer({ threadId, path, onBack }: { threadId: string
           {mode === "preview" && kind === "html" ? (
             <IsolatedHtml text={file.content} />
           ) : mode === "preview" && kind ? (
-            <FilePreview kind={kind} text={file.content} />
+            <FilePreview
+              kind={kind}
+              text={file.content}
+              renderMarkdown={(md) => <Markdown text={md} />}
+              renderMermaid={(code) => <Mermaid code={code} />}
+            />
           ) : (
             <pre className="file-source" tabIndex={0} aria-label={`Source of ${file.path}`}>
               {file.content}

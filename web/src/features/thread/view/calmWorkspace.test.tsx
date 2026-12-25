@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import * as sse from "../../../api/sse";
-import type { EngineModels, EngineStatus, Project, QuestionRequest, Thread, WireThreadEvent } from "../../../api/types";
+import type { EngineModels, Project, QuestionRequest, Thread, WireThreadEvent } from "../../../api/types";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { useConnection } from "../../../product/state/connection";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useUi } from "../../../product/state/ui";
@@ -20,10 +21,10 @@ import { SidebarNav } from "../../workspace/sidebar/SidebarChrome";
 import { Composer } from "../composer/Composer";
 import { ROUTINE_PROMPT_TEMPLATE } from "../composer/menu/composerQuickActions";
 import { BotSessionPanel } from "../crew/BotSessionPanel";
-import type { DelegatedBotSummaryExt } from "../crew/botSessionTypes";
 import { clearBotTranscriptCacheForTest } from "../crew/useBotSessionTranscript";
 import { parseWorkerPrompt } from "../crew/drawer/workerPromptFormat";
 import { QuestionCard } from "../prompts/QuestionCard";
+import { makeTestEngine } from "../tests/threadFixtures";
 import { TopBar } from "./ThreadTopBar";
 
 const RAW_WORKER_PROMPT = [
@@ -44,7 +45,7 @@ const RAW_WORKER_PROMPT = [
   "</crew-worker-brief>",
 ].join("\n");
 
-const WORKER_BOT: DelegatedBotSummaryExt = {
+const WORKER_BOT: DelegatedBotSummary = {
   thread_id: "thread-main",
   bot_id: "builder",
   bot_name: "Builder",
@@ -99,17 +100,16 @@ const SAMPLE_PROJECT: Project = {
   created_at: "2026-12-20T00:00:00Z",
 };
 
-const SAMPLE_ENGINE = {
+const SAMPLE_ENGINE = makeTestEngine({
   id: "claude",
   name: "Claude",
-  installed: true,
   capabilities: {
     managed: true,
     permission_modes: ["supervised", "auto_edits", "auto", "full_access"],
     approvals: true,
     skill_delivery: [],
   },
-} as unknown as EngineStatus;
+});
 
 const SAMPLE_CATALOG: EngineModels = {
   favorites: [],
@@ -303,13 +303,12 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     }
   });
 
-  it("streamlines TopBar to 4 clean top-level slots and houses secondary actions in the overflow menu", async () => {
+  it("streamlines TopBar to 3 clean top-level slots, folds branch into Git, omits non-interactive Supervised pill, and declutters Focus View", async () => {
     const user = userEvent.setup();
-    const { container } = render(
+    const { container, rerender } = render(
       <TopBar
         thread={SAMPLE_THREAD}
         project={SAMPLE_PROJECT}
-        detailsShown={false}
         panelShown={false}
         onToggleDetails={() => undefined}
         onTogglePanel={() => undefined}
@@ -317,11 +316,12 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     );
 
     const header = container.querySelector<HTMLElement>("header.topbar")!;
-    expect(header).toHaveAttribute("data-topbar-budget", "4");
-    expect(header.querySelectorAll("[data-topbar-slot]")).toHaveLength(4);
+    expect(header).toHaveAttribute("data-topbar-budget", "3");
+    expect(header.querySelectorAll("[data-topbar-slot]")).toHaveLength(3);
     expect(within(header).getByText("Atlas")).toBeVisible();
-    expect(within(header).getByText("wt/notify-prefs")).toBeVisible();
-    expect(within(header).getByText("Supervised")).toBeVisible();
+    expect(within(header).getByRole("button", { name: "Git" })).toHaveTextContent("wt/notify-prefs");
+    expect(within(header).queryByText("Supervised")).toBeNull();
+    expect(header.querySelector(".topbar-access-pill")).toBeNull();
     expect(within(header).getByRole("button", { name: "Show side panel" })).toBeVisible();
     expect(within(header).queryByRole("button", { name: "Linked threads" })).toBeNull();
     expect(within(header).queryByRole("button", { name: "Screen-sharing privacy mode" })).toBeNull();
@@ -329,6 +329,25 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     await user.click(within(header).getByRole("button", { name: "Thread menu" }));
     expect(await screen.findByRole("menuitem", { name: "Linked threads" })).toBeVisible();
     expect(screen.getByRole("menuitemcheckbox", { name: /Screen-sharing privacy mode/i })).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    rerender(
+      <TopBar
+        thread={SAMPLE_THREAD}
+        project={SAMPLE_PROJECT}
+        panelShown={false}
+        focused
+        onToggleDetails={() => undefined}
+        onTogglePanel={() => undefined}
+      />,
+    );
+    expect(header).toHaveAttribute("data-topbar-budget", "2");
+    expect(within(header).queryByText("Atlas")).toBeNull();
+    expect(within(header).queryByRole("button", { name: "Git" })).toBeNull();
+    expect(within(header).getAllByRole("button").map((btn) => btn.getAttribute("aria-label"))).toEqual([
+      "Show side panel",
+      "Thread menu",
+    ]);
   });
 
   it("renders crisp [A]/[B]/[C] keycap badges on QuestionCard choices and supports letter-key selection", async () => {
@@ -458,7 +477,7 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     const noProj = render(<NoProjects />);
     expect(noProj.container.querySelector('[data-launchpad="warm"]')).not.toBeNull();
     expect(screen.queryByRole("region", { name: "Point and Chat tip" })).toBeNull();
-    expect(screen.getByRole("navigation", { name: "Recent projects" })).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "Recent projects" })).toBeNull();
     expect(screen.getByRole("button", { name: "Open folder" })).toBeVisible();
   });
 });

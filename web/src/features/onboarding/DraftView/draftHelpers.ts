@@ -4,7 +4,7 @@ import { ACCESS } from "../../../product/composer/access";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { worktreePurpose, type DraftSnapShot } from "../../../product/state/draftStore";
-import type { PermissionMode, Thread } from "../../../api/types";
+import type { CreateThread, PermissionMode, Thread } from "../../../api/types";
 import { isSnapShotSource, sourceBodyToSend, useSnapshot } from "../../snapshot";
 import { api, queryPreferences } from "../api";
 
@@ -45,6 +45,53 @@ export const branchNameSeed = (text: string): string => {
   const characters = Array.from(normalized);
   return characters.length <= 50 ? normalized : `${characters.slice(0, 50).join("")}...`;
 };
+
+/** Resolves the worktree purpose sent to `createThread` for foreground, background, or voice draft launches. */
+export function resolveDraftWorktreePurpose(
+  worktree: string | null,
+  reused: string | null,
+  seed: string,
+  unique = false,
+): string | null {
+  if (worktree === null) return null;
+  if (worktree === reused) return worktree;
+  return unique ? uniquePurpose(worktree) : slugify(worktree) || uniquePurpose(seed);
+}
+
+/** Builds a `createThread` payload with Chief-of-Staff default sentinels and worktree branch metadata. */
+export function buildDraftCreateThreadPayload(params: {
+  projectId: string | null;
+  engine: string;
+  model: string | null;
+  effort: string | null;
+  options: Record<string, string>;
+  modelDefaultsOverridden: boolean;
+  chief: { engine: string; model?: string | null; effort?: string | null } | null;
+  title: string | null;
+  purpose: string | null;
+  reused: string | null;
+  branchSeed: string;
+  baseBranch: string;
+}): CreateThread {
+  const newWorktree = params.purpose !== null && params.purpose !== params.reused;
+  const sameChiefEngine = params.engine === params.chief?.engine;
+  return {
+    ...(params.projectId ? { project_id: params.projectId } : {}),
+    engine: params.engine,
+    model: params.model ?? (params.modelDefaultsOverridden && params.chief?.model && sameChiefEngine ? "default" : null),
+    ...(params.effort !== null
+      ? { effort: params.effort }
+      : params.modelDefaultsOverridden && params.chief?.effort && sameChiefEngine
+        ? { effort: "" }
+        : {}),
+    ...(Object.keys(params.options).length ? { options: params.options } : {}),
+    title: params.title,
+    worktree: params.purpose,
+    ...(newWorktree ? { branch_name_seed: branchNameSeed(params.branchSeed) } : {}),
+    ...(newWorktree && params.baseBranch.trim() ? { base_branch: params.baseBranch.trim() } : {}),
+    skill_profile: null,
+  };
+}
 
 /** Uploads draft files and Snap Shots onto a thread, discarding failed Snap Shot captures. */
 export async function uploadDraftAttachments(

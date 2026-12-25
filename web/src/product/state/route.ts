@@ -25,9 +25,6 @@ export {
   type SourceControlTab,
 };
 
-/** Active pages inside a Settings page, keyed by parent section. Retired `#/settings/appearance/theme-editor` redirects to General. */
-export const SETTINGS_SUBPAGES = new Map<AnySettingsSection, readonly string[]>();
-export type SettingsSubPage = "theme-editor";
 export const PROVIDER_SUBVIEWS = ["add-provider", "registry"] as const;
 export type ProviderSubView = (typeof PROVIDER_SUBVIEWS)[number];
 
@@ -77,8 +74,6 @@ export type Route =
       providerView?: ProviderSubView;
       /** Selected provider detail view (`#/settings/providers?provider=claude`). */
       provider?: string;
-      /** A page inside the section (the Theme editor in Appearance). */
-      sub?: SettingsSubPage;
       /** A row on the page the address names (`#/settings/chat/search-engine`): the page's own row key, never a row id. Settings looks it up in its row list and ignores one it does not have. */
       row?: string;
       /** The page name an address carried that Settings does not have: General opens with a note. Never written back to an address. */
@@ -114,11 +109,11 @@ export type Route =
   | { name: "inspect" }
   | { name: "plugins"; plugin?: string }
   | { name: "security-review"; reportId?: string; findingId?: string }
-  /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, `repo` the project a sub-view or setup opens for, and `filter` narrows Activity (e.g. `reviewer`). */
-  | { name: "crew"; tab: CrewTab; goal?: string; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" }
+  /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, `repo` the project a sub-view or setup opens for, and `filter` narrows Activity (e.g. `reviewer` or `watches`). */
+  | { name: "crew"; tab: CrewTab; goal?: string; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" | "watches" }
   /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
   /** A pull request is a project's and a number's; `repo` names which of the project's repositories it is in, absent for the project's own. */
-  | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean; repo?: string }
+  | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean; repo?: string; tab?: "gate" }
   /** The issues of the connected trackers, or one issue by its tracker, scope and key (a key is unique only within a scope). Drawn only while the service reports issues. */
   | { name: "issues"; tracker?: string; scope?: string; key?: string };
 
@@ -165,17 +160,14 @@ export function canonicalCrewRoute(
     case "board":
     case "map":
     case "lanes":
+      return { name: "crew", tab: "activity", ...(validTask !== undefined ? { task: validTask } : {}) };
     case "background":
-      return {
-        name: "crew",
-        tab: "activity",
-        ...(validTask !== undefined ? { task: validTask } : {}),
-      };
+      return { name: "crew", tab: "activity", filter: "watches", ...(validTask !== undefined ? { task: validTask } : {}), ...(route.repo ? { repo: route.repo } : {}) };
     case "activity":
       return {
         name: "crew",
         tab: "activity",
-        ...(route.filter === "reviewer" ? { filter: "reviewer" } : {}),
+        ...(route.filter === "reviewer" || route.filter === "watches" ? { filter: route.filter } : {}),
         ...(route.view ? { view: route.view } : {}),
         ...(route.goal ? { goal: route.goal } : {}),
         ...(validTask !== undefined ? { task: validTask } : {}),
@@ -243,7 +235,7 @@ export function routeHref(route: Route): string {
           return canonical.repo ? `#/crew/setup?project=${enc(canonical.repo)}` : "#/crew/setup";
         case "activity": {
           const params = new URLSearchParams();
-          if (canonical.filter === "reviewer") params.set("filter", "reviewer");
+          if (canonical.filter === "reviewer" || canonical.filter === "watches") params.set("filter", canonical.filter);
           if (canonical.view !== undefined) params.set("view", canonical.view);
           if (canonical.task !== undefined) params.set("task", canonical.task);
           if (canonical.repo) params.set("project", canonical.repo);
@@ -255,6 +247,7 @@ export function routeHref(route: Route): string {
       }
     }
     case "pulls":
+      if (route.tab === "gate") return "#/pulls?tab=gate";
       if (route.project !== undefined && route.number !== undefined) {
         const query = [...(route.run ? ["run=1"] : []), ...(route.repo ? [`repo=${enc(route.repo)}`] : [])].join("&");
         return `#/pulls/${enc(route.project)}/${route.number}${query ? `?${query}` : ""}`;
@@ -267,7 +260,6 @@ export function routeHref(route: Route): string {
     case "settings": {
       const base = route.section ? `#/settings/${route.section}` : "#/settings";
       const path = route.section === "crew" && route.crewPage ? `${base}/${CREW_PAGE_PATH[route.crewPage]}`
-        : route.section && route.sub && SETTINGS_SUBPAGES.get(route.section)?.includes(route.sub) ? `${base}/${route.sub}`
         : route.section && route.section !== "crew" && route.row && ROW_KEY.test(route.row) ? `${base}/${route.row}` : base;
       const params = new URLSearchParams();
       if (route.section === "providers" && route.tab) params.set("tab", route.tab);
@@ -404,7 +396,7 @@ export function parseRoute(hash: string): Route {
         return {
           name: "crew",
           tab: "activity",
-          ...(filterParam === "reviewer" ? { filter: "reviewer" } : {}),
+          ...(filterParam === "reviewer" || filterParam === "watches" ? { filter: filterParam } : {}),
           ...(view ? { view } : {}),
           ...(goal ? { goal } : {}),
           ...(task !== undefined ? { task } : {}),
@@ -421,6 +413,7 @@ export function parseRoute(hash: string): Route {
       });
     }
     case "pulls": {
+      if (params.get("tab") === "gate") return { name: "pulls", tab: "gate" };
       const number = Number(second);
       if (first && Number.isInteger(number) && number > 0) return { name: "pulls", project: first, number, ...(params.get("run") === "1" ? { run: true } : {}), ...(params.get("repo") ? { repo: params.get("repo")! } : {}) };
       // `pulls/<project>/branch/<name>`: the branch that has no pull request yet.
@@ -442,15 +435,13 @@ export function parseRoute(hash: string): Route {
       const providerView = section === "providers" ? PROVIDER_SUBVIEWS.find((entry) => entry === params.get("view")) : undefined;
       const rawProvider = section === "providers" ? params.get("provider")?.trim() : undefined;
       const provider = !providerView && rawProvider ? rawProvider : undefined;
-      const sub = section && second ? SETTINGS_SUBPAGES.get(section)?.find((entry) => entry === second) : undefined;
-      const row = section && section !== "crew" && !sub && second && ROW_KEY.test(second) ? second : undefined;
+      const row = section && section !== "crew" && second && ROW_KEY.test(second) ? second : undefined;
       return {
         name: "settings",
         section,
         ...(tab ? { tab } : {}),
         ...(providerView ? { providerView } : {}),
         ...(provider ? { provider } : {}),
-        ...(sub ? { sub: sub as SettingsSubPage } : {}),
         ...(row ? { row } : {}),
         ...(first && !section ? { unknown: first } : {}),
         ...(selection ? { selection } : {}),

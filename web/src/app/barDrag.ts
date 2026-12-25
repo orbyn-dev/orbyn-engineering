@@ -58,6 +58,7 @@ export function attachBarDrag(
     const down = armed;
     armed = null;
     if (!down || event.button !== 0 || !invoke) return;
+    if (event.target !== layer) return;
     if (Math.hypot(event.clientX - down.x, event.clientY - down.y) <= DOUBLE_CLICK_PX) void invoke("plugin:window|internal_toggle_maximize");
   };
   document.addEventListener("mousedown", onDown, true);

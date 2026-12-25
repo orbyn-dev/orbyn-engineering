@@ -1,6 +1,7 @@
 /** Round-22 B2 Codex config-ownership fixtures and lock refusal, split out to keep workspaceConfig.ts under the cap. */
 import type { ProviderConfigView } from "../../src/generated/ProviderConfigView.ts";
 import { err, type MockResponse } from "../api/types.ts";
+import { CODEX_MANAGED_KEYS } from "./workspaceConfigPolicy.ts";
 
 export type OwnershipConfigView = ProviderConfigView & {
   shared?: boolean;
@@ -19,21 +20,16 @@ export const OWNERSHIP_NO_LOCAL = "No local Codex admin requirements lock these 
 export const OWNERSHIP_CLOUD = "Cloud-managed or macOS MDM requirements are not read by this service.";
 const OWNERSHIP_MANAGED = "Codex admin requirements set new-thread defaults: model `gpt-6-astra`, reasoning effort `high`; explicit profile values override them, so these keys stay editable.";
 const OWNERSHIP_LOCK = "Codex admin requirements";
-const BASE_NOTES = [
+export const BASE_NOTES = [
   "The active profile `work` overrides base values; an edit goes to whichever sets the key.",
   "Comments and unknown fields are preserved. Other Codex configuration, including environment variables, is not shown.",
 ];
 
-function baseCodex(id = "codex"): OwnershipConfigView {
+export function baseCodex(id = "codex"): OwnershipConfigView {
   return {
     engine: id, supported: true, shared: false, read_only: false, format: "toml", path: "~/.codex/config.toml",
     exists: true, generation: "sha256:codex-7f3a", active_profile: "work",
-    managed_keys: [
-      { key: "model", label: "Model", allowed: [], editable: true },
-      { key: "model_reasoning_effort", label: "Reasoning effort", allowed: [], editable: true },
-      { key: "approval_policy", label: "Approval policy", allowed: ["untrusted", "on-request", "never"], editable: true },
-      { key: "sandbox_mode", label: "Sandbox mode", allowed: ["read-only", "workspace-write", "danger-full-access"], editable: true },
-    ],
+    managed_keys: CODEX_MANAGED_KEYS.map((entry) => ({ ...entry })),
     values: [
       { key: "model", effective: "gpt-6-mini", effective_source: "harness_profile_named", orbyn_default: "gpt-6-astra", profile: "gpt-6-mini", profile_base: "gpt-6-astra", overridden: [{ value: "gpt-6-astra", source: "harness_profile" }] },
       { key: "model_reasoning_effort", effective: "medium", effective_source: "harness_profile", orbyn_default: "medium", profile: "medium", profile_base: "medium" },
@@ -127,19 +123,13 @@ export function policyStructuredCodexConfig(): OwnershipConfigView {
   };
 }
 
-const policyKeys = (): ProviderConfigView["managed_keys"] => [
-  { key: "model", label: "Model", allowed: [], editable: true },
-  { key: "model_reasoning_effort", label: "Reasoning effort", allowed: [], editable: true },
-  { key: "approval_policy", label: "Approval policy", allowed: ["untrusted", "on-request", "never"], editable: true },
-  { key: "sandbox_mode", label: "Sandbox mode", allowed: ["read-only", "workspace-write", "danger-full-access"], editable: true },
-];
-const unsetValues = (): ProviderConfigView["values"] => policyKeys().map((entry) => ({ key: entry.key, effective_source: "provider_default" as const }));
+const unsetValues = (): ProviderConfigView["values"] => CODEX_MANAGED_KEYS.map((entry) => ({ key: entry.key, effective_source: "provider_default" as const }));
 
 /** Round-27: readable empty Codex config — all four managed keys editable and unset; saving sets a value. */
 export function policyEmptyCodexConfig(): OwnershipConfigView {
   return {
     engine: "codex", supported: true, shared: false, shared_warning: null, read_only: false, locks_unknown: false, format: "toml", path: "~/.codex/config.toml",
-    exists: true, generation: "sha256:codex-empty", managed_keys: policyKeys(), values: unsetValues(), preserved_fields: 0, applies: "restart",
+    exists: true, generation: "sha256:codex-empty", managed_keys: CODEX_MANAGED_KEYS.map((entry) => ({ ...entry })), values: unsetValues(), preserved_fields: 0, applies: "restart",
     mcp: { servers: [], server_count: 0, editable: true, structured: false },
     notes: [...BASE_NOTES],
   };
@@ -175,13 +165,17 @@ export function mcpStructuredCodexConfig(): OwnershipConfigView {
   };
 }
 
+export function readOnlyRefusal(view: OwnershipConfigView): MockResponse | null {
+  if (view.read_only !== true) return null;
+  const reason = view.read_only_reason ?? "This profile is read-only; nothing was written.";
+  return err(409, view.locks_unknown ? "config_locks_unknown" : "config_read_only", reason.endsWith("Nothing was changed.") ? reason : `${reason} Nothing was changed.`);
+}
+
 /** Refuses edits a lock, unknown locks, a read-only view or shared fallback forbids; old Claude messages stay for old views. */
 export function lockedEdit(view: ProviderConfigView, wanted: Wanted): MockResponse | null {
   const own = view as OwnershipConfigView;
-  if (own.read_only === true) {
-    const reason = own.read_only_reason ?? "This profile is read-only; nothing was written.";
-    return err(409, own.locks_unknown ? "config_locks_unknown" : "config_read_only", reason.endsWith("Nothing was changed.") ? reason : `${reason} Nothing was changed.`);
-  }
+  const readOnly = readOnlyRefusal(own);
+  if (readOnly) return readOnly;
   if (view.locks_unknown && wanted.length > 0) {
     return err(409, "config_locks_unknown", "Claude managed policy settings exist but could not be read, so Orbyn cannot tell whether they lock these values. Nothing was changed.");
   }

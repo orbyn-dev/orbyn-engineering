@@ -261,7 +261,7 @@ impl ModelTransport for OpenAiResponsesTransport {
             ));
         }
         if !status.is_success() {
-            let err_msg = read_bounded_http_error(&mut response, &cancel, secret.as_ref()).await;
+            let err_msg = read_bounded_http_error(response, &cancel, secret.as_ref()).await;
             return Err(format!("responses HTTP error {status}: {err_msg}"));
         }
 
@@ -280,7 +280,12 @@ impl ModelTransport for OpenAiResponsesTransport {
             let Some(bytes) = next else { break };
             match parser.feed(&bytes) {
                 Ok(parsed) => {
-                    if !send_chunks(&chunks, &cancel, parsed).await {
+                    if !crate::agents::driver::harness::transport::send_chunks(
+                        &chunks, parsed, &cancel,
+                    )
+                    .await
+                    .unwrap_or(false)
+                    {
                         return Ok(());
                     }
                     if parser.is_terminal() {
@@ -296,7 +301,10 @@ impl ModelTransport for OpenAiResponsesTransport {
         if err.is_none() {
             match parser.finish() {
                 Ok(t) => {
-                    if !send_chunks(&chunks, &cancel, t).await {
+                    if !crate::agents::driver::harness::transport::send_chunks(&chunks, t, &cancel)
+                        .await
+                        .unwrap_or(false)
+                    {
                         return Ok(());
                     }
                 }
@@ -311,47 +319,20 @@ impl ModelTransport for OpenAiResponsesTransport {
     }
 }
 
-async fn send_chunks(
-    tx: &mpsc::Sender<ModelChunk>,
-    cancel: &CancellationToken,
-    items: Vec<ModelChunk>,
-) -> bool {
-    for chunk in items {
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return false,
-            sent = tx.send(chunk) => if sent.is_err() { return false; },
-        }
-    }
-    true
-}
-
 async fn read_bounded_http_error(
-    response: &mut reqwest::Response,
+    response: reqwest::Response,
     cancel: &CancellationToken,
     secret: Option<&RedactedSecret>,
 ) -> String {
-    let mut buf = Vec::new();
-    while buf.len() < MAX_HTTP_ERROR_BODY_BYTES {
-        let next = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => break,
-            res = response.chunk() => match res {
-                Ok(Some(c)) => c,
-                _ => break,
-            },
-        };
-        let take = next.len().min(MAX_HTTP_ERROR_BODY_BYTES - buf.len());
-        buf.extend_from_slice(&next[..take]);
-    }
-    let raw = serde_json::from_slice::<serde_json::Value>(&buf)
-        .ok()
-        .and_then(|v| {
-            v.pointer("/error/message")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| String::from_utf8_lossy(&buf).trim().to_owned());
+    let buf = crate::agents::driver::harness::transport::read_bounded_body_bytes(
+        response,
+        MAX_HTTP_ERROR_BODY_BYTES,
+        cancel,
+    )
+    .await
+    .unwrap_or_default();
+    let body = String::from_utf8_lossy(&buf);
+    let raw = crate::agents::driver::harness::transport::extract_error_message(&body);
     scrub_and_bound_error(&raw, secret)
 }
 

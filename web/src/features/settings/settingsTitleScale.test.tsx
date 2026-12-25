@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { installMockFetch } from "../../test-support";
 import { SkillsPage } from "../skills";
 import { SettingsPage } from "./SettingsPage";
+import { tokenPx } from "./tests/test-support";
 
 /**
  * One page-title scale (#1115): a Settings page title is the size of every other page's title. Settings renders its
@@ -31,8 +32,6 @@ const STYLESHEETS = Object.fromEntries(
     .map((file) => [relative(SRC, file).replaceAll("\\", "/"), readFileSync(file, "utf8")]),
 );
 
-const tokens = STYLESHEETS["styles/tokens.css"] ?? "";
-
 /**
  * The rule each page sizes its title with: the class Settings draws the visible title in, and the one the other pages draw
  * (a skill's h1, and the crumb title a thread and the onboarding draft share). A thread topbar's own h1 is left out: the
@@ -40,13 +39,6 @@ const tokens = STYLESHEETS["styles/tokens.css"] ?? "";
  */
 const SETTINGS_TITLE = ".settings-title";
 const PAGE_TITLE_HOOKS = [SETTINGS_TITLE, ".skills-heading h1", ".crumb-title"];
-
-/** A px token from tokens.css. */
-function tokenPx(name: string): number {
-  const found = new RegExp(`--${name}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(tokens)?.[1];
-  if (found === undefined) throw new Error(`--${name} is not a pixel token`);
-  return Number(found);
-}
 
 /** The px a declaration body asks for, following a var() through tokens.css. */
 function declaredPx(body: string): number | undefined {

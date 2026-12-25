@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { ApiFailure } from "../../../../api/client";
 import type { BackgroundCrew } from "../../../../generated/BackgroundCrew";
 import type { BackgroundRun } from "../../../../generated/BackgroundRun";
@@ -10,20 +10,45 @@ import { backgroundView } from "./backgroundModel";
 import { useBackground } from "./useBackground";
 
 const budget = { turns: 12, minutes: 9 };
-const crew = (state: BackgroundCrew["state"]) => ({ id: "c1", project_id: "p", name: "Fix CI", template: "fix_failing_ci", trigger: { kind: "ci_failure" }, budget, enabled: true, state, reviews_waiting: 0, created_at: "2026-11-01T10:00:00Z", updated_at: "2026-11-01T10:00:00Z" }) as unknown as BackgroundCrew;
-const run = (id: string, state: BackgroundRun["state"], at: string) => ({ id, crew_id: "c1", state, turns_spent: 1, minutes_spent: 1, budget, review_waiting: false, started_at: at, updated_at: at }) as BackgroundRun;
+const crew = (state: BackgroundCrew["state"]): BackgroundCrew => ({
+  id: "c1",
+  project_id: "p",
+  name: "Fix CI",
+  template: "fix_failing_ci",
+  trigger: { kind: "ci_failure" },
+  budget,
+  daily: { runs: 0, turns: 0 },
+  enabled: true,
+  state,
+  reviews_waiting: 0,
+  daily_budget_reached: false,
+  created_at: "2026-11-01T10:00:00Z",
+  updated_at: "2026-11-01T10:00:00Z",
+});
+const run = (id: string, state: BackgroundRun["state"], at: string): BackgroundRun => ({
+  id,
+  crew_id: "c1",
+  state,
+  turns_spent: 1,
+  minutes_spent: 1,
+  budget,
+  review_waiting: false,
+  daily_budget_reached: false,
+  started_at: at,
+  updated_at: at,
+});
 
 let crews: BackgroundCrew[];
 let runs: BackgroundRun[];
-let crewsRead: ReturnType<typeof vi.spyOn>;
-let runsRead: ReturnType<typeof vi.spyOn>;
+let crewsRead: MockInstance<typeof crewApi.backgroundCrews>;
+let runsRead: MockInstance<typeof crewApi.backgroundRuns>;
 beforeEach(() => {
   vi.useFakeTimers();
   forgetKept();
   crews = [crew("idle")];
   runs = [];
-  crewsRead = vi.spyOn(crewApi, "backgroundCrews").mockImplementation(async () => ({ crews, total: crews.length, next_offset: null }) as never);
-  runsRead = vi.spyOn(crewApi, "backgroundRuns").mockImplementation(async () => ({ runs, total: runs.length, next_offset: null }) as never);
+  crewsRead = vi.spyOn(crewApi, "backgroundCrews").mockImplementation(async () => ({ crews, total: crews.length, next_offset: null }));
+  runsRead = vi.spyOn(crewApi, "backgroundRuns").mockImplementation(async () => ({ runs, total: runs.length, next_offset: null }));
 });
 afterEach(() => {
   vi.restoreAllMocks();
@@ -58,7 +83,7 @@ describe("Background crews refresh", () => {
     expect(result.current.status).toBe("ready");
     expect(result.current.error).toBeNull();
     expect(result.current.data).toBe(before);
-    runsRead.mockImplementation(async () => ({ runs: [run("r2", "running", "2026-11-02T09:55:00Z")], total: 1, next_offset: null }) as never);
+    runsRead.mockImplementation(async () => ({ runs: [run("r2", "running", "2026-11-02T09:55:00Z")], total: 1, next_offset: null }));
     await tick();
     expect(result.current.data!.runs["c1"]).toHaveLength(1);
   });
@@ -68,7 +93,7 @@ describe("Background crews refresh", () => {
     await settle();
     const calls = crewsRead.mock.calls.length;
     let release: () => void = () => undefined;
-    crewsRead.mockImplementation(() => new Promise((resolve) => { release = () => resolve({ crews, total: 1, next_offset: null } as never); }));
+    crewsRead.mockImplementation(() => new Promise((resolve) => { release = () => resolve({ crews, total: 1, next_offset: null }); }));
     await tick();
     await tick();
     expect(crewsRead.mock.calls.length).toBe(calls + 1);
@@ -91,7 +116,7 @@ describe("Background crews refresh", () => {
     await settle();
     const waiting: ((name: string) => void)[] = [];
     crewsRead.mockImplementation(() => new Promise((resolve) => {
-      waiting.push((name) => resolve({ crews: [{ ...crew("idle"), name }], total: 1, next_offset: null } as never));
+      waiting.push((name) => resolve({ crews: [{ ...crew("idle"), name }], total: 1, next_offset: null }));
     }));
     await tick();
     expect(waiting).toHaveLength(1);

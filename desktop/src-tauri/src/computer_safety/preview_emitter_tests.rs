@@ -52,10 +52,10 @@ fn preview_tcc_cache_unavailable_exclusions_aspect_and_lifecycle() {
     let r = PREVIEW_MAIN_APP_SR_REASON;
     let acc = resolve_preview_capture_access;
     let un = A::Unavailable(Some(r.into()));
-    assert_eq!(acc(true, Some((true, true)), false), un);
-    assert_eq!(acc(true, Some((true, true)), true), A::Ready);
-    assert_eq!(acc(true, Some((true, false)), true), A::Unavailable(None));
-    assert_eq!(acc(true, None, true), A::Unavailable(None));
+    assert_eq!(acc(true, false), un);
+    assert_eq!(acc(true, true), A::Ready);
+    assert_eq!(acc(false, true), A::Unavailable(None));
+    assert_eq!(acc(false, false), A::Unavailable(None));
     let sf = FrontmostApp {
         bundle_id: Some("com.apple.Safari".into()),
         app_name: Some("Safari".into()),

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { readCrewThreadBotsSummarySafe } from "../../../api/endpoints/threads";
 import type { Thread } from "../../../api/types";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
@@ -6,6 +7,7 @@ import type { BotFaceStyle, BotRole, BotState } from "../../crew";
 import { CREW_MENTION_FALLBACK_RE, getBotSessionFocusStore, getCrewShell, loadCrewShell, readPersistedProfilesFallback, useBotSessionFocusedThreadId, useCrewShell, type CrewShell } from "../crewShell";
 import type { ThreadSections } from "./groups";
 import {
+  delegatedSubtitle,
   mapWireBotRole,
   mapWireBotSessionState,
   mapWireBotShape,
@@ -14,6 +16,7 @@ import {
 } from "./wireBots";
 
 export {
+  delegatedSubtitle,
   mapWireBotRole,
   mapWireBotSessionState,
   mapWireBotShape,
@@ -328,6 +331,19 @@ async function readLiveThreadBots(
 ): Promise<Map<string, ThreadBotsResponse>> {
   const responses = new Map<string, ThreadBotsResponse>();
   if (candidates.length === 0 || signal.aborted) return responses;
+  const summary = await readCrewThreadBotsSummarySafe(
+    candidates.map((candidate) => candidate.id),
+    signal,
+  );
+  if (signal.aborted) return responses;
+  if (summary.status === "ok") {
+    for (const candidate of candidates) {
+      const entry = summary.threads[candidate.id];
+      if (entry) responses.set(candidate.id, entry);
+    }
+    return responses;
+  }
+  if (summary.status !== "not_found") return responses;
   const readThreadBots = (getCrewShell() ?? (await loadCrewShell()))?.readCrewThreadBotsSafe;
   if (!readThreadBots || signal.aborted) return responses;
 
@@ -537,7 +553,9 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
         (snapshot) => {
           if (!controller.signal.aborted) setOverlayState({ scopeKey, snapshot });
         },
-        () => undefined,
+        (failure: unknown) => {
+          if (!controller.signal.aborted) console.warn("useThreadBots: adapter read failed", failure);
+        },
       );
       return () => controller.abort();
     }
@@ -568,7 +586,9 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
       }
       appendFlowCrewBots(byThread, crews, byId, parentIds);
       setOverlayState({ scopeKey, snapshot: { byThread, unconfiguredProjects } });
-    })().catch(() => undefined);
+    })().catch((failure: unknown) => {
+      if (!controller.signal.aborted) console.warn("useThreadBots: live bot load failed", failure);
+    });
     return () => controller.abort();
   }, [requestKey, scopeKey, crewPreview, adapter]);
 

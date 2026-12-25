@@ -296,13 +296,13 @@ fn add_landlock_path_rule(
     rule: &LandlockRule,
     abi: u32,
 ) -> std::result::Result<(), String> {
-    let c_path = CString::new(rule.path.as_os_str().as_bytes())
+    let mut raw_bytes = rule.path.as_os_str().as_bytes();
+    while raw_bytes.len() > 1 && raw_bytes.ends_with(b"/") {
+        raw_bytes = &raw_bytes[..raw_bytes.len() - 1];
+    }
+    let c_path = CString::new(raw_bytes)
         .map_err(|_| format!("invalid path with NUL byte: {}", rule.path.display()))?;
-    let flags = if rule.required {
-        libc::O_PATH | libc::O_CLOEXEC
-    } else {
-        libc::O_PATH | libc::O_CLOEXEC | libc::O_NOFOLLOW
-    };
+    let flags = libc::O_PATH | libc::O_CLOEXEC | libc::O_NOFOLLOW;
     // SAFETY: `c_path` is a valid NUL-terminated string.
     let raw_fd = unsafe { libc::open(c_path.as_ptr(), flags) };
     if raw_fd < 0 {
@@ -387,5 +387,68 @@ trait OwnedFdExt {
 impl OwnedFdExt for OwnedFd {
     fn as_fd(&self) -> BorrowedFd<'_> {
         std::os::fd::AsFd::as_fd(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbyn_util::testing::TempDir;
+
+    fn test_ruleset_fd() -> (OwnedFd, u32, bool) {
+        if let Some(abi) = probe_landlock_abi() {
+            let attr = LandlockRulesetAttr {
+                handled_access_fs: handled_access_fs(abi),
+                handled_access_net: 0,
+            };
+            let size = if abi >= 4 {
+                std::mem::size_of::<LandlockRulesetAttr>()
+            } else {
+                std::mem::size_of::<u64>()
+            };
+            // SAFETY: `attr` is initialized and `size` matches the kernel ABI struct size.
+            let raw = unsafe {
+                libc::syscall(
+                    libc::SYS_landlock_create_ruleset,
+                    &raw const attr,
+                    size,
+                    0usize,
+                )
+            };
+            assert!(raw >= 0, "landlock_create_ruleset failed");
+            // SAFETY: `raw >= 0` is a newly created valid file descriptor.
+            return (unsafe { OwnedFd::from_raw_fd(raw as i32) }, abi, true);
+        }
+        (std::fs::File::open("/dev/null").unwrap().into(), 1, false)
+    }
+
+    #[test]
+    fn add_landlock_path_rule_rejects_required_symlink_and_skips_optional_symlink() {
+        let dir = TempDir::new();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let target_dir = root.join("target");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        let symlink_path = root.join("link");
+        std::os::unix::fs::symlink(&target_dir, &symlink_path).unwrap();
+
+        let (ruleset, abi, has_landlock) = test_ruleset_fd();
+        let rule = |path, required| LandlockRule {
+            path,
+            access: Access::ReadOnly,
+            required,
+        };
+        let err = add_landlock_path_rule(ruleset.as_fd(), &rule(symlink_path.clone(), true), abi)
+            .expect_err("required symlink rule must fail closed");
+        assert!(err.contains("is a symlink"), "{err}");
+        let link_with_slash = PathBuf::from(format!("{}/", symlink_path.display()));
+        let err = add_landlock_path_rule(ruleset.as_fd(), &rule(link_with_slash, true), abi)
+            .expect_err("required trailing-slash symlink rule must fail closed");
+        assert!(err.contains("is a symlink"), "{err}");
+        add_landlock_path_rule(ruleset.as_fd(), &rule(symlink_path, false), abi)
+            .expect("optional symlink rule should be skipped");
+        if has_landlock {
+            add_landlock_path_rule(ruleset.as_fd(), &rule(target_dir, true), abi)
+                .expect("required directory rule should succeed");
+        }
     }
 }

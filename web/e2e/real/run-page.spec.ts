@@ -1,11 +1,8 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { FlowRunPage } from "../../src/generated/FlowRunPage";
 import type { FlowTaskArtifacts } from "../../src/generated/FlowTaskArtifacts";
-import { libraryReady, startService, type Service } from "./service";
+import { bootCrewWorkerProject, type CrewWorkerHarness } from "./crew/needsYouHarness";
+import type { Service } from "./service";
 
 /**
  * W11, real worker `plan` and diff on the Run/Artifacts APIs and the Crew Activity task drawer (`#/crew/activity?task=...`)
@@ -24,40 +21,18 @@ const WINDOW = { width: 1400, height: 960 };
 const PAGE_READY = 30_000;
 const OUTCOME = "Write note.txt, commit it and report it. [plan-item] [crew-worker:note.txt:the note is committed]";
 
-let scratch: string;
-let previousTmp: string | undefined;
+let harness: CrewWorkerHarness | undefined;
 let service: Service;
 let projectId: string;
 
-const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
-
 test.beforeAll(async () => {
-  previousTmp = process.env.TMPDIR;
-  process.env.TMPDIR = realpathSync(tmpdir());
-  scratch = mkdtempSync(join(tmpdir(), "orbyn-w11-runpage-"));
-  const checkout = join(scratch, "project");
-  mkdirSync(checkout);
-  git(checkout, "init", "-q", "-b", "main");
-  git(checkout, "config", "user.email", "test@example.com");
-  git(checkout, "config", "user.name", "Test");
-  git(checkout, "config", "commit.gpgsign", "false");
-  writeFileSync(join(checkout, "base.txt"), "base\n");
-  git(checkout, "add", ".");
-  git(checkout, "commit", "-q", "-m", "base");
-
-  service = await startService({ crewPreview: true, fakeEngines: true, env: { ORBYN_FAKE_CHECKOUT: checkout } });
-  await libraryReady(service);
-  mkdirSync(join(dirname(service.dataDir), "claude"), { recursive: true });
-  const project = await service.api<{ id: string }>("POST", "/api/projects/add", { path: checkout });
-  await service.api("POST", `/api/projects/${project.id}/trust`);
-  projectId = project.id;
+  harness = await bootCrewWorkerProject({ prefix: "orbyn-w11-runpage-" });
+  ({ service, projectId } = harness);
 });
 
 test.afterAll(async () => {
-  await service?.stop();
-  if (scratch) rmSync(scratch, { recursive: true, force: true });
-  if (previousTmp === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = previousTmp;
+  await harness?.stop();
+  harness = undefined;
 });
 
 async function startTaskWithPlan(): Promise<string> {

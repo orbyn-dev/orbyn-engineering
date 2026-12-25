@@ -461,7 +461,7 @@ describe("MemoryPage", () => {
       makeEntry({ id: "m-p2", title: "Other project fact", scope: "project", project_id: "p2", status: "approved" }),
     ]);
 
-    render(<ThreadMemoryButton projectId="p1" projectName="orbyn-engineering" />);
+    render(<ThreadMemoryButton projectId="p1" />);
     const button = screen.getByRole("button", { name: "Memory" });
     expect(button).not.toHaveAttribute("aria-haspopup");
     expect(calls).toHaveLength(0);

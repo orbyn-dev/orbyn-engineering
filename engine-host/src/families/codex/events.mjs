@@ -117,8 +117,19 @@ export function createCodexEvents({ ctx, sessions, processes, live, turnHistory,
     }, wakeGraceMs);
   };
 
+  const resetQuiet = (session, run) => {
+    clearTimeout(run.quiet);
+    run.quiet = setTimeout(() => {
+      if (session.run !== run || !run.held) return;
+      ctx.log({ type: "runQuiet", minutes: Math.round(quietMs / 60_000) });
+      stopAgents(session, "stopped");
+      finish(session, run, run.heldFrame);
+    }, quietMs);
+    run.quiet.unref?.();
+  };
+
   const settleTurn = (session, run, turn) => {
-    let usage = completeTurnUsage(run.usageState, turn.id);
+    let usage = turn?.id === undefined ? undefined : completeTurnUsage(run.usageState, turn.id);
     if (run.heldUsage) {
       usage = mergeUsage(run.heldUsage, usage);
       run.heldUsage = undefined;
@@ -129,14 +140,7 @@ export function createCodexEvents({ ctx, sessions, processes, live, turnHistory,
       run.held = true;
       run.heldFrame = frame;
       run.heldUsage = usage;
-      clearTimeout(run.quiet);
-      run.quiet = setTimeout(() => {
-        if (session.run !== run || !run.held) return;
-        ctx.log({ type: "runQuiet", minutes: Math.round(quietMs / 60_000) });
-        stopAgents(session, "stopped");
-        finish(session, run, frame);
-      }, quietMs);
-      run.quiet.unref?.();
+      resetQuiet(session, run);
       clearTimeout(run.holdLimit);
       run.holdLimit = setTimeout(() => {
         if (session.run !== run || !run.held) return;
@@ -239,17 +243,19 @@ export function createCodexEvents({ ctx, sessions, processes, live, turnHistory,
     const run = session.run;
     if (!run || run.done) return;
     if (run.held) {
-      if (turn.id === run.turnId) return; // a duplicate of the turn that put the run on hold
+      if (turn?.id !== undefined && turn.id === run.turnId) return; // a duplicate of the turn that put the run on hold
       // The follow-up turn the agents' result starts is the prompt's answer; adopt it even when
       // its turn/started was missed.
       run.held = false;
       run.heldFrame = undefined;
       clearTimeout(run.grace);
       clearTimeout(run.quiet);
-      run.turnId = turn.id;
-      beginTurnUsage(run.usageState, turn.id);
-      rememberTurn(session, turn.id);
-      emit(run, { type: "session", sendId: run.sendId, engineSessionId: session.engineSessionId, turnId: turn.id });
+      if (turn?.id !== undefined) {
+        run.turnId = turn.id;
+        beginTurnUsage(run.usageState, turn.id);
+        rememberTurn(session, turn.id);
+        emit(run, { type: "session", sendId: run.sendId, engineSessionId: session.engineSessionId, turnId: turn.id });
+      }
       settleTurn(session, run, turn);
       return;
     }
@@ -264,17 +270,6 @@ export function createCodexEvents({ ctx, sessions, processes, live, turnHistory,
       }
     }
     settleTurn(session, run, turn);
-  };
-
-  const resetQuiet = (session, run) => {
-    clearTimeout(run.quiet);
-    run.quiet = setTimeout(() => {
-      if (session.run !== run || !run.held) return;
-      ctx.log({ type: "runQuiet", minutes: Math.round(quietMs / 60_000) });
-      stopAgents(session, "stopped");
-      finish(session, run, run.heldFrame);
-    }, quietMs);
-    run.quiet.unref?.();
   };
 
   const lose = (session, cause) => {
@@ -331,14 +326,7 @@ export function createCodexEvents({ ctx, sessions, processes, live, turnHistory,
     }
     if (method === "thread/started") {
       const thread = params.thread ?? {};
-      if (thread.parentThreadId) {
-        const parent = sessionForThread(proc, thread.parentThreadId);
-        if (parent) {
-          mapThread(proc, thread.id, parent);
-          startAgent(parent, thread.id, { description: thread.agentRole ?? undefined });
-          session = parent;
-        }
-      } else if (session.engineSessionId === undefined) {
+      if (session.engineSessionId === undefined) {
         session.engineSessionId = thread.id;
         mapThread(proc, thread.id, session);
         if (session.run) emit(session.run, { type: "session", sendId: session.run.sendId, engineSessionId: thread.id });

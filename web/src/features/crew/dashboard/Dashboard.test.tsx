@@ -53,8 +53,18 @@ describe("one repository on the history read", () => {
     show();
     await screen.findByText("71%");
     const bars = screen.getAllByRole("img", { name: /Merges per week/ });
-    expect(bars.length).toBeGreaterThanOrEqual(3);
+    // One bar chart in Autonomy tile and one in Revert rate tile (no duplicate "Over time" Autonomy chart).
+    expect(bars).toHaveLength(2);
+    expect(screen.queryByRole("heading", { name: /Over time/ })).toBeNull();
     expect(bars[0]).toHaveAttribute("aria-label", expect.stringContaining("week 1: 3 merges, 2 needed nothing from you"));
+  });
+
+  it("hides the inner ProjectMenu and repo-local Needs you tile when embedded", async () => {
+    show({ hideProjectMenu: true, hideNeedsYou: true });
+    await screen.findByText("71%");
+    expect(screen.queryByRole("button", { name: /Project:/ })).toBeNull();
+    expect(document.querySelector('[data-tile="Needs you"]')).toBeNull();
+    expect(document.querySelector('[data-tile="Working"]')).not.toBeNull();
   });
 
   it("shows engine and area rows that add up, with a rate only from 10 merges", async () => {
@@ -158,6 +168,8 @@ describe("a repository with few or no merges", () => {
     expect(tile("Autonomy")).toHaveTextContent("3 of 5");
     expect(tile("Autonomy")).toHaveTextContent("5 merges · too few for a rate");
     expect(tile("Cycle time")).toHaveTextContent("55 minmedian");
+    expect(tile("Cycle time")).toHaveTextContent("5 merges · last 60 days");
+    expect(tile("Cycle time").textContent).not.toContain("a median needs at least");
     expect(tile("Revert rate")).toHaveTextContent("0 of 5");
     expect(tile("Revert rate")).toHaveTextContent("5 merges · too few for a rate");
     expect(tile("Autonomy").textContent).not.toContain("%");
@@ -261,9 +273,15 @@ describe("choosing the project and the period", () => {
   it("ignores a remembered choice that is nonsense or names a project that is gone", async () => {
     window.localStorage.setItem("orbyn.crew-dashboard", JSON.stringify({ project: "gone", days: 45 }));
     const client = createCrewDashboardMock();
-    render(<Dashboard projects={SAMPLE_PROJECTS} client={client} />);
+    const view = render(<Dashboard projects={SAMPLE_PROJECTS} client={client} />);
     await waitFor(() => expect(client.reads).toContain("history:orbyn-engineering:60"));
+    view.unmount();
+
     window.localStorage.setItem("orbyn.crew-dashboard", "{{{");
+    const afterBadJson = createCrewDashboardMock();
+    render(<Dashboard projects={SAMPLE_PROJECTS} client={afterBadJson} />);
+    await waitFor(() => expect(afterBadJson.reads).toContain("history:orbyn-engineering:60"));
+    expect(screen.getByRole("radio", { name: "60 days" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("survives browser storage that throws", async () => {

@@ -8,7 +8,7 @@ import { act, fireEvent, render, renderHook, screen } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import type { DelegatedBotSummary } from "../../../../../generated/DelegatedBotSummary";
-import { clearLiveHumanStopsForTest, liveHumanStopOf } from "../liveStop";
+import { clearLiveHumanStopsForTest, liveHumanStopOf } from "../../../../crew";
 import { useCrewStopQueue } from "../useCrewStopQueue";
 
 const continuous = (): CrewPolicyRead => ({ saved_policy: { mode: "continuous", version: 1 }, effective_policy: { mode: "continuous", version: 1 }, fallback: false, turn_budget: 20, chief_wake_ceiling: 20 });

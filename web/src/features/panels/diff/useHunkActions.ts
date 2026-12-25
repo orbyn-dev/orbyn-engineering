@@ -4,7 +4,7 @@ import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { readThreadFile, saveThreadFile, unstageThreadHunk } from "../api";
 import { checkoutPath } from "./openChanged";
-import { editedContent, revertedContent, type Hunk } from "./hunkModel";
+import { editedContent, revertedContent, type Hunk } from "../../../product/diff";
 
 /** The message above the file list when a hunk action did not happen, with the one button that mends it. */
 export interface HunkNotice {

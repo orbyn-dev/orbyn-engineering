@@ -71,7 +71,7 @@ export function useProjectRepoPulls({
     project: "",
     counts: {},
   });
-  const [loadedAt, setLoadedAt] = useState<number | null>(null);
+  const [loadedAtState, setLoadedAtState] = useState<{ scope: string; at: number | null }>({ scope: "", at: null });
   const [refreshing, setRefreshing] = useState(false);
 
   // Batches own the refresh indicator. Only a replacement read for the same
@@ -144,7 +144,7 @@ export function useProjectRepoPulls({
           counts: { ...(prev.project === pid ? prev.counts : {}), [repo.id]: openN },
         }));
       }
-      setLoadedAt(Date.now());
+      setLoadedAtState({ scope, at: Date.now() });
     } catch (error) {
       if (controller.signal.aborted || latest.current.scopeKey !== scope) return;
       const message = toFailure(error).message;
@@ -184,11 +184,13 @@ export function useProjectRepoPulls({
     setRefreshing(false);
     if (!active) {
       setBuckets({ scope: "", byRepo: {} });
+      setLoadedAtState({ scope: "", at: null });
       return;
     }
     const initial: Record<string, RepoPullBucket> = {};
     for (const repo of repos) initial[repo.id] = { status: "loading", pulls: [], error: null };
     setBuckets({ scope: scopeKey, byRepo: initial });
+    setLoadedAtState({ scope: scopeKey, at: null });
     void Promise.all(repos.map((repo) => loadRepo(repo, false, false, scopeKey)));
     return () => {
       abortAll();
@@ -283,10 +285,10 @@ export function useProjectRepoPulls({
       allFailed: loadingRepos === 0 && readyRepos === 0 && failedRepos.length > 0,
       loading: loadingRepos > 0 && readyRepos === 0,
       refreshing,
-      loadedAt,
+      loadedAt: loadedAtState.scope === scopeKey ? loadedAtState.at : null,
       reload,
       reloadNow,
       retryRepo,
     };
-  }, [active, asksOpen, buckets, loadedAt, openCountsState, projectId, refreshing, reload, reloadNow, repos, retryRepo, scopeKey, targetedRepos]);
+  }, [active, asksOpen, buckets, loadedAtState, openCountsState, projectId, refreshing, reload, reloadNow, repos, retryRepo, scopeKey, targetedRepos]);
 }

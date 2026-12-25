@@ -7,7 +7,7 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { CommandPalette } from "../../palette/CommandPalette";
 import { PALETTE_COMMAND_CONTRIBUTIONS, resolvePaletteCommandContributions } from "../../palette/contributions/paletteCommandContributions";
-import { SIDEBAR_WORK_CONTRIBUTIONS, SidebarWorkLinks, type SidebarWorkContributionProps } from "./sidebarWorkContributions";
+import { SidebarCrewLink, SIDEBAR_WORK_CONTRIBUTIONS, SidebarWorkLinks, type SidebarWorkContributionProps } from "./sidebarWorkContributions";
 
 let mock: MockApi;
 let pendingFetches = 0;
@@ -52,11 +52,28 @@ describe("sidebar work & palette contributions", () => {
     mock.reset("pulls");
     useConnection.setState({ crewPreview: true, remote: false });
     const route = { name: "crew", tab: "activity" } as const;
-    const contrib = render(<div className="sidebar-ws-list"><SidebarWorkLinks route={route} /></div>);
+    const contrib = render(
+      <>
+        <SidebarCrewLink route={route} />
+        <div className="sidebar-ws-list">
+          <SidebarWorkLinks route={route} />
+        </div>
+      </>,
+    );
     await waitFor(() => expect(screen.getByRole("link", { name: /^Reviews/ }).querySelector(".nav-count")).toHaveTextContent(/^1$/));
     await waitSettled();
     expect(screen.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
+    expect(SIDEBAR_WORK_CONTRIBUTIONS.some((entry) => entry.id === "work.crew")).toBe(false);
+    // No two adjacent sidebar links share #/crew/team.
+    const crewTeamLinks = contrib.container.querySelectorAll('a[href^="#/crew/team"]');
+    expect(crewTeamLinks).toHaveLength(1);
     contrib.unmount();
+
+    // Gate routes must NOT highlight Crew › Activity.
+    const gateView = render(<SidebarCrewLink route={{ name: "gate" }} />);
+    expect(screen.queryByRole("link", { name: "Activity" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Crew" })).not.toHaveAttribute("aria-current", "page");
+    gateView.unmount();
   });
 
   it("resolves palette optional contributions in deterministic order and preserves core entries", async () => {

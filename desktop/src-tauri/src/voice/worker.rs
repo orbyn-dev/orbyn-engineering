@@ -572,11 +572,7 @@ mod tests {
         let arbiter = Arc::new(AudioArbiter::new());
         let state = DesktopVoiceState::default();
         let (sid, _, _) = state
-            .begin_session(
-                VoiceEngineKind::OsNative,
-                VoiceEngineKind::OsNative,
-                Some(&arbiter),
-            )
+            .begin_session(VoiceEngineKind::OsNative, Some(&arbiter))
             .unwrap();
         let inner = Arc::clone(&state.inner);
         let arb_clone = Arc::clone(&arbiter);

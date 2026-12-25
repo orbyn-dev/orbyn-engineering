@@ -88,13 +88,13 @@ pub(super) fn board() -> CrewGoalPlan {
     }
 }
 
-/// A synthetic Chief plan of `entries` steps, with `done` completed and one in progress.
+/// A synthetic Chief plan of `entries` steps, with `done` completed and `active` in progress.
 pub(super) fn plan_with(entries: usize, done: usize, active: usize, label: &str) -> SessionPlan {
     let steps = (1..=entries)
         .map(|n| {
             let status = if n <= done {
                 "completed"
-            } else if active > 0 && n == done + 1 {
+            } else if n <= done.saturating_add(active) {
                 "in_progress"
             } else {
                 "pending"
@@ -235,4 +235,29 @@ pub(super) fn crew_child(w: &World, bot: &str) -> String {
         })
         .unwrap()
         .id
+}
+
+#[test]
+fn plan_with_marks_all_requested_active_steps_in_progress() {
+    let p = plan_with(6, 2, 3, "Step");
+    let statuses: Vec<Option<&str>> = p.steps.iter().map(|s| s.status.as_deref()).collect();
+    assert_eq!(
+        statuses,
+        vec![
+            Some("completed"),
+            Some("completed"),
+            Some("in_progress"),
+            Some("in_progress"),
+            Some("in_progress"),
+            Some("pending"),
+        ]
+    );
+    let zero = plan_with(3, 1, 0, "Step");
+    assert_eq!(
+        zero.steps
+            .iter()
+            .filter(|s| s.status.as_deref() == Some("in_progress"))
+            .count(),
+        0
+    );
 }

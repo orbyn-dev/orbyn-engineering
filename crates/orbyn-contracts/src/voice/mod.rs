@@ -60,6 +60,35 @@ pub enum LiveTalkerProvider {
 }
 }
 
+wire_enum! {
+#[derive(Default)]
+pub enum LiveTurnDetectionMode {
+    #[default]
+    SemanticVad,
+    ServerVad,
+}
+}
+
+wire_enum! {
+#[derive(Default)]
+pub enum LiveTurnEagerness {
+    Low,
+    #[default]
+    Auto,
+    Medium,
+    High,
+}
+}
+
+wire_enum! {
+#[derive(Default)]
+pub enum VoiceRoutingMode {
+    #[default]
+    FastCompanion,
+    DirectThread,
+}
+}
+
 wire! {
 pub struct VoiceConfig {
     pub enabled: bool,
@@ -84,6 +113,21 @@ pub struct VoiceConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub turn_end_silence_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub live_turn_detection: Option<LiveTurnDetectionMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub live_turn_eagerness: Option<LiveTurnEagerness>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub live_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub routing_mode: Option<VoiceRoutingMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fast_talker_model: Option<String>,
 }
 }
 
@@ -102,6 +146,11 @@ impl Default for VoiceConfig {
             locale: None,
             voice_name: None,
             turn_end_silence_ms: None,
+            live_turn_detection: None,
+            live_turn_eagerness: None,
+            live_model: None,
+            routing_mode: None,
+            fast_talker_model: None,
         }
     }
 }
@@ -128,6 +177,37 @@ impl VoiceConfig {
             VOICE_TURN_END_SILENCE_DEFAULT_MS,
             clamp_voice_turn_end_silence_ms,
         )
+    }
+
+    /// Returns the effective Live Talker turn detection mode (default `SemanticVad`).
+    pub fn effective_live_turn_detection(&self) -> LiveTurnDetectionMode {
+        self.live_turn_detection.unwrap_or_default()
+    }
+
+    /// Returns the effective Live Talker semantic-VAD eagerness (default `Auto`).
+    pub fn effective_live_turn_eagerness(&self) -> LiveTurnEagerness {
+        self.live_turn_eagerness.unwrap_or_default()
+    }
+
+    /// Returns the trimmed explicit Live Talker model override, or `None` when unset or blank.
+    pub fn effective_live_model(&self) -> Option<&str> {
+        self.live_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    }
+
+    /// Returns the effective voice routing mode (default `FastCompanion`).
+    pub fn effective_routing_mode(&self) -> VoiceRoutingMode {
+        self.routing_mode.unwrap_or_default()
+    }
+
+    /// Returns the trimmed explicit Fast Companion model override, or `None` when unset or blank.
+    pub fn effective_fast_talker_model(&self) -> Option<&str> {
+        self.fast_talker_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
     }
 }
 
@@ -241,6 +321,29 @@ mod tests {
         assert!(!cfg.include_active_window_default);
         assert_eq!(cfg.mode, VoiceInputMode::Dictation);
         assert_eq!(cfg.live_provider, LiveTalkerProvider::LocalHybrid);
+        assert_eq!(cfg.live_turn_detection, None);
+        assert_eq!(cfg.live_turn_eagerness, None);
+        assert_eq!(cfg.live_model, None);
+        assert_eq!(cfg.routing_mode, None);
+        assert_eq!(cfg.fast_talker_model, None);
+        assert_eq!(
+            cfg.effective_live_turn_detection(),
+            LiveTurnDetectionMode::SemanticVad
+        );
+        assert_eq!(cfg.effective_live_turn_eagerness(), LiveTurnEagerness::Auto);
+        assert_eq!(cfg.effective_live_model(), None);
+        assert_eq!(
+            cfg.effective_routing_mode(),
+            VoiceRoutingMode::FastCompanion
+        );
+        assert_eq!(cfg.effective_fast_talker_model(), None);
+
+        let encoded = serde_json::to_string(&cfg).unwrap();
+        assert!(!encoded.contains("live_turn_detection"));
+        assert!(!encoded.contains("live_turn_eagerness"));
+        assert!(!encoded.contains("live_model"));
+        assert!(!encoded.contains("routing_mode"));
+        assert!(!encoded.contains("fast_talker_model"));
     }
 
     #[test]
@@ -258,13 +361,43 @@ mod tests {
             locale: Some("en-GB".into()),
             voice_name: Some("Puck".into()),
             turn_end_silence_ms: Some(500),
+            live_turn_detection: Some(LiveTurnDetectionMode::ServerVad),
+            live_turn_eagerness: Some(LiveTurnEagerness::High),
+            live_model: Some("  gpt-realtime  ".into()),
+            routing_mode: Some(VoiceRoutingMode::DirectThread),
+            fast_talker_model: Some("  gpt-4o-mini  ".into()),
         };
         let encoded = serde_json::to_string(&cfg).unwrap();
+        assert!(encoded.contains(r#""live_turn_detection":"server_vad""#));
+        assert!(encoded.contains(r#""live_turn_eagerness":"high""#));
+        assert!(encoded.contains(r#""routing_mode":"direct_thread""#));
         let decoded: VoiceConfig = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, cfg);
         assert!((decoded.effective_tts_rate() - 1.25).abs() < f32::EPSILON);
         assert_eq!(decoded.effective_locale(), "en-GB");
         assert_eq!(decoded.effective_turn_end_silence_ms(), 500);
+        assert_eq!(
+            decoded.effective_live_turn_detection(),
+            LiveTurnDetectionMode::ServerVad
+        );
+        assert_eq!(
+            decoded.effective_live_turn_eagerness(),
+            LiveTurnEagerness::High
+        );
+        assert_eq!(decoded.effective_live_model(), Some("gpt-realtime"));
+        assert_eq!(
+            decoded.effective_routing_mode(),
+            VoiceRoutingMode::DirectThread
+        );
+        assert_eq!(decoded.effective_fast_talker_model(), Some("gpt-4o-mini"));
+
+        let blank_model = VoiceConfig {
+            live_model: Some("   ".into()),
+            fast_talker_model: Some("  \t ".into()),
+            ..VoiceConfig::default()
+        };
+        assert_eq!(blank_model.effective_live_model(), None);
+        assert_eq!(blank_model.effective_fast_talker_model(), None);
 
         assert!((clamp_voice_tts_rate(0.1) - 0.75).abs() < f32::EPSILON);
         assert!((clamp_voice_tts_rate(3.0) - 1.5).abs() < f32::EPSILON);
@@ -272,7 +405,7 @@ mod tests {
         assert_eq!(clamp_voice_turn_end_silence_ms(100), 400);
         assert_eq!(clamp_voice_turn_end_silence_ms(2_000), 900);
 
-        // Backward compatibility: stored VoiceConfig JSON without `mode` or `live_provider` defaults cleanly.
+        // Backward compatibility: stored VoiceConfig JSON without newer optional fields defaults cleanly.
         let legacy_json = r#"{
             "enabled": true,
             "engine": "os_native",
@@ -287,6 +420,52 @@ mod tests {
             legacy_decoded.live_provider,
             LiveTalkerProvider::LocalHybrid
         );
+        assert_eq!(legacy_decoded.live_turn_detection, None);
+        assert_eq!(legacy_decoded.live_turn_eagerness, None);
+        assert_eq!(legacy_decoded.live_model, None);
+        assert_eq!(
+            legacy_decoded.effective_live_turn_detection(),
+            LiveTurnDetectionMode::SemanticVad
+        );
+        assert_eq!(
+            legacy_decoded.effective_live_turn_eagerness(),
+            LiveTurnEagerness::Auto
+        );
+        assert_eq!(legacy_decoded.effective_live_model(), None);
+
+        // Pre-V4 JSON with mode/provider/tts fields but without V4 cloud live fields also decodes cleanly.
+        let pre_v4_json = r#"{
+            "enabled": true,
+            "engine": "builtin_sherpa",
+            "hotkey": "Option+Shift+Space",
+            "floating_pill": true,
+            "tts_replies": true,
+            "include_active_window_default": false,
+            "mode": "continuous",
+            "live_provider": "openai_realtime",
+            "tts_rate": 1.1,
+            "locale": "en-US",
+            "voice_name": "verse",
+            "turn_end_silence_ms": 600
+        }"#;
+        let pre_v4: VoiceConfig = serde_json::from_str(pre_v4_json).unwrap();
+        assert_eq!(pre_v4.live_provider, LiveTalkerProvider::OpenAiRealtime);
+        assert_eq!(
+            pre_v4.effective_live_turn_detection(),
+            LiveTurnDetectionMode::SemanticVad
+        );
+        assert_eq!(
+            pre_v4.effective_live_turn_eagerness(),
+            LiveTurnEagerness::Auto
+        );
+        assert_eq!(pre_v4.effective_live_model(), None);
+        assert_eq!(pre_v4.routing_mode, None);
+        assert_eq!(pre_v4.fast_talker_model, None);
+        assert_eq!(
+            pre_v4.effective_routing_mode(),
+            VoiceRoutingMode::FastCompanion
+        );
+        assert_eq!(pre_v4.effective_fast_talker_model(), None);
 
         let status = VoiceStatus {
             ready: true,
@@ -312,6 +491,45 @@ mod tests {
         let encoded = serde_json::to_string(&event).unwrap();
         let decoded: VoiceTranscriptEvent = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, event);
+    }
+
+    #[test]
+    fn live_turn_enums_wire_names_round_trip() {
+        for (mode, expected) in [
+            (LiveTurnDetectionMode::SemanticVad, r#""semantic_vad""#),
+            (LiveTurnDetectionMode::ServerVad, r#""server_vad""#),
+        ] {
+            assert_eq!(serde_json::to_string(&mode).unwrap(), expected);
+            assert_eq!(
+                serde_json::from_str::<LiveTurnDetectionMode>(expected).unwrap(),
+                mode
+            );
+        }
+        for (eagerness, expected) in [
+            (LiveTurnEagerness::Low, r#""low""#),
+            (LiveTurnEagerness::Auto, r#""auto""#),
+            (LiveTurnEagerness::Medium, r#""medium""#),
+            (LiveTurnEagerness::High, r#""high""#),
+        ] {
+            assert_eq!(serde_json::to_string(&eagerness).unwrap(), expected);
+            assert_eq!(
+                serde_json::from_str::<LiveTurnEagerness>(expected).unwrap(),
+                eagerness
+            );
+        }
+        for (mode, expected) in [
+            (VoiceRoutingMode::FastCompanion, r#""fast_companion""#),
+            (VoiceRoutingMode::DirectThread, r#""direct_thread""#),
+        ] {
+            assert_eq!(serde_json::to_string(&mode).unwrap(), expected);
+            assert_eq!(
+                serde_json::from_str::<VoiceRoutingMode>(expected).unwrap(),
+                mode
+            );
+        }
+        assert!(serde_json::from_str::<LiveTurnDetectionMode>(r#""unknown_vad""#).is_err());
+        assert!(serde_json::from_str::<LiveTurnEagerness>(r#""extreme""#).is_err());
+        assert!(serde_json::from_str::<VoiceRoutingMode>(r#""unknown_mode""#).is_err());
     }
 
     #[test]

@@ -9,6 +9,8 @@
  *   hashes do not cause false positives.
  */
 
+import { maskSecretToken, scanTokenPatterns, type TokenScanSpec } from "./secretScanCore";
+
 export type SecretKind =
   | "anthropic_key"
   | "openai_key"
@@ -36,33 +38,17 @@ export interface DetectedSecret {
   placeholder: string;
 }
 
-interface SecretPattern {
+interface SecretPattern extends TokenScanSpec {
   kind: SecretKind;
   label: string;
-  regex: RegExp;
-  checkBoundaries: boolean;
-  /** Optional stricter boundary characters (e.g. dots for JWT segments). */
-  beforeBoundary?: RegExp;
-  afterBoundary?: RegExp;
-  /** Optional span adjustment (e.g. keep "Bearer " prefix outside the redacted span). */
-  extractSpan?: (match: RegExpExecArray) => { start: number; end: number; raw: string };
   formatPreview: (raw: string) => string;
 }
 
-const IDENT_BEFORE = /[A-Za-z0-9_]/;
-const IDENT_AFTER = /[A-Za-z0-9_-]/;
 const JWT_BOUNDARY = /[A-Za-z0-9_.-]/;
 
 /** Masks a token as `<prefix>…<last4>`, never exposing the secret body. */
 export function formatSecretPreview(raw: string, prefixHint = ""): string {
-  const trimmed = raw.trim();
-  if (trimmed.length <= 8) return "…";
-  const suffix = trimmed.slice(-4);
-  const prefix =
-    prefixHint && trimmed.startsWith(prefixHint)
-      ? prefixHint
-      : trimmed.slice(0, Math.min(4, trimmed.length - 4));
-  return `${prefix}…${suffix}`;
+  return maskSecretToken(raw, prefixHint, "…");
 }
 
 /** Non-cryptographic FNV-1a 32-bit hash for stable dismissal fingerprints without retaining raw secrets. */
@@ -176,54 +162,14 @@ function maxExistingPlaceholderIndex(text: string, kind: SecretKind): number {
  * Returns findings ordered by start offset, with safe redacted previews and placeholders.
  */
 export function scanComposerSecrets(text: string): DetectedSecret[] {
-  if (!text || text.length < 15) return [];
-
-  const rawHits: Array<{
-    id: string;
-    kind: SecretKind;
-    label: string;
-    preview: string;
-    start: number;
-    end: number;
-  }> = [];
-  const occupied: Array<{ start: number; end: number }> = [];
-
-  for (const spec of PATTERNS) {
-    spec.regex.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = spec.regex.exec(text)) !== null) {
-      const span = spec.extractSpan
-        ? spec.extractSpan(match)
-        : { start: match.index, end: match.index + match[0].length, raw: match[0] };
-
-      if (spec.checkBoundaries) {
-        const boundaryStart = match.index;
-        const prevChar = boundaryStart > 0 ? text[boundaryStart - 1]! : "";
-        const nextChar = span.end < text.length ? text[span.end]! : "";
-        const beforePattern = spec.beforeBoundary ?? IDENT_BEFORE;
-        const afterPattern = spec.afterBoundary ?? IDENT_AFTER;
-        if ((prevChar && beforePattern.test(prevChar)) || (nextChar && afterPattern.test(nextChar))) {
-          continue;
-        }
-      }
-
-      if (occupied.some((taken) => span.start < taken.end && span.end > taken.start)) {
-        continue;
-      }
-
-      occupied.push({ start: span.start, end: span.end });
-      rawHits.push({
-        id: fingerprintSecret(spec.kind, span.raw),
-        kind: spec.kind,
-        label: spec.label,
-        preview: spec.formatPreview(span.raw),
-        start: span.start,
-        end: span.end,
-      });
-    }
-  }
-
-  rawHits.sort((a, b) => a.start - b.start);
+  const rawHits = scanTokenPatterns(text, PATTERNS, 15).map(({ spec, start, end, raw }) => ({
+    id: fingerprintSecret(spec.kind, raw),
+    kind: spec.kind,
+    label: spec.label,
+    preview: spec.formatPreview(raw),
+    start,
+    end,
+  }));
 
   const counters = new Map<SecretKind, number>();
   return rawHits.map((hit) => {

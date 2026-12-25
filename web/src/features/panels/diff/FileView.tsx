@@ -9,12 +9,20 @@ import { Button, IconButton } from "../../../ui/controls";
 import { ChangeLetter } from "../../workspace";
 import { readThreadFile } from "../api";
 import { checkoutPath, openChanged } from "./openChanged";
-import { FilePreview, previewKind } from "../files/FilePreview";
-import { Patch, type PatchActions } from "./DiffPatch";
-import { singleHunkPatch, type Hunk } from "./hunkModel";
+import { FilePreview, previewKind } from "../../../product/filePreview";
+import { Markdown } from "../../content";
 import { fileName } from "./ChangedFiles";
 import { MenuButton } from "./ChangesHeader";
-import { changeOf, isBinaryPatch, renameOf, type DiffLine } from "./diffModel";
+import {
+  Patch,
+  changeOf,
+  isBinaryPatch,
+  renameOf,
+  singleHunkPatch,
+  type DiffLine,
+  type Hunk,
+  type PatchActions,
+} from "../../../product/diff";
 
 const count = (value: number) => value.toLocaleString("en-US");
 
@@ -30,7 +38,7 @@ function Rendered({ threadId, cwd, path, repoId }: { threadId: string; cwd: stri
   if (!read.data || read.data.binary) return <p className="x2note t3">This file can't be shown rendered.</p>;
   return (
     <div className="md2">
-      <FilePreview kind="markdown" text={read.data.content} />
+      <FilePreview kind="markdown" text={read.data.content} renderMarkdown={(md) => <Markdown text={md} />} />
     </div>
   );
 }

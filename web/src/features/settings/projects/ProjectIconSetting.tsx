@@ -18,7 +18,6 @@ import { ProjectIconPicker } from "../../../product/ui/ProjectIconPicker";
 import { Presence } from "../../../ui/Presence";
 import { ProjectImagePicker, type ProjectImagePickerScope } from "./ProjectImagePicker";
 
-/** How the service names a copy of an image chosen outside the project. */
 const hasRevision = (member: ProjectScopeCheckout) => iconRevision(member.metadata_revision) !== null;
 // Display freshness never changes a dialog's frozen catalog write baseline.
 function iconRevision(value: unknown): bigint | null {
@@ -58,7 +57,7 @@ export function ProjectIconSetting({ query, catalog, members, projectName, disab
   const [menu, setMenu] = useState<{ x: number; y: number; trigger: HTMLElement } | null>(null);
   const closingByTrigger = useRef(false);
   const [saving, setSaving] = useState(false);
-  const [committed, setCommitted] = useState<{ source: ProjectScopeCatalog; projects: Project[] } | null>(null);
+  const [committed, setCommitted] = useState<Project[] | null>(null);
   const mounted = useRef(true);
   const pending = useRef(false);
   const putProject = useWorkspace((state) => state.putProject);
@@ -71,7 +70,7 @@ export function ProjectIconSetting({ query, catalog, members, projectName, disab
     setDialog((previous) => previous?.rebase && previous.reloadSource !== null && previous.reloadSource !== catalog
       ? { ...previous, baseline: observed(catalog, members), rebase: false, reloadSource: null } : previous);
   }, [catalog, members, writable]);
-  const candidates = [...(committed?.projects ?? []), ...(projects ?? [])];
+  const candidates = [...(committed ?? []), ...(projects ?? [])];
   const shown = members.map((member) => newestIconMetadata(member, candidates));
   const current = shown[0];
   const icon = current?.project_icon ?? null;
@@ -89,7 +88,7 @@ export function ProjectIconSetting({ query, catalog, members, projectName, disab
       const rows = await api.changeProjectIcon({ scope: query, membership_version: baseline.membership, expected_revisions: baseline.revisions, icon: next });
       if (mounted.current) {
         for (const project of rows) putProject(project);
-        setCommitted({ source: catalog, projects: rows });
+        setCommitted(rows);
         refresh = true;
       }
     } catch (error) {
@@ -113,7 +112,7 @@ export function ProjectIconSetting({ query, catalog, members, projectName, disab
       const rows = await api.chooseProjectImage({ scope: query, membership_version: baseline.membership, expected_revisions: baseline.revisions });
       if (rows && mounted.current) {
         for (const project of rows) { invalidateProjectImages(project.id); putProject(project); }
-        setCommitted({ source: catalog, projects: rows });
+        setCommitted(rows);
         refresh = true;
       }
     } catch (error) {
@@ -136,7 +135,7 @@ export function ProjectIconSetting({ query, catalog, members, projectName, disab
         expected_revisions: selection.baseline.revisions, path });
       if (mounted.current) {
         for (const project of rows) { invalidateProjectImages(project.id); putProject(project); }
-        setCommitted({ source: catalog, projects: rows });
+        setCommitted(rows);
         refresh = true;
       }
     } catch (error) {

@@ -329,7 +329,9 @@ pub(super) async fn drive_live_events(
                         }
                     }
                     LiveTalkerEvent::Closed => break,
-                    LiveTalkerEvent::Listening | LiveTalkerEvent::Muted { .. } => {}
+                    LiveTalkerEvent::Listening
+                    | LiveTalkerEvent::Muted { .. }
+                    | LiveTalkerEvent::TurnNotice { .. } => {}
                 }
             }
             Err(broadcast::error::RecvError::Lagged(_)) => continue,

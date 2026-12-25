@@ -3,7 +3,6 @@
  * ledger rows that read like the Crew designs' samples. The default scenario has Crew off, so every Crew route
  * answers 404 as the service does; scenarios named `crew` or `crew-<state>` turn it on: crew, crew-empty,
  * crew-many, crew-one-vendor, crew-tripwire, crew-injected, crew-per-crew, crew-first-run, crew-young.
- * Background crews have no route, so the mock has none either.
  *
  * Held commands: `crew-held` (approving once is the desktop app's native dialog, which a spec fakes in the page, so the route only
  * answers as the service does), `crew-held-expired` (the first hold has timed out when it is answered: 410), `crew-held-race` (it

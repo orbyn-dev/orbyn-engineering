@@ -4,7 +4,7 @@ import { ApiFailure } from "../../../api/client";
 import { useUi } from "../../../product/state/ui";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
-import { issuesApi, markNotOffered, useStateRefused } from "../api";
+import { issuesApi, markNotOffered, useRefused } from "../api";
 import type { IssueDetail, IssueState } from "../contract";
 import { routeAbsent } from "../model/edit";
 import { IssueGlyph } from "../list/IssueGlyph";
@@ -24,7 +24,7 @@ import { choiceLabel, reasonOf, sameState, stateWord } from "../model/model";
  */
 export function IssueStateButton({ issue, write, writing }: { issue: IssueDetail; write: IssueWriter; writing: boolean }) {
   const pushToast = useUi((state) => state.pushToast);
-  const refused = useStateRefused();
+  const refused = useRefused("state");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const busy = writing;
   // What the issue is in right now, not when the menu was drawn: a click on an item that is still leaving the screen after the

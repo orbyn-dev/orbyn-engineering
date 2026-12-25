@@ -1,5 +1,5 @@
 /** Round-27: Codex approval_policy/sandbox_mode editing in Config through the existing ownership flow (W6 Pass 636 ids). */
-const click = (role, name, more = {}) => ({ do: "click", role, name, ...more });
+import { click } from "../crewSessionFrames.mjs";
 const openConfig = [click("button", "Codex"), click("tab", "Config")];
 const edit = click("radio", "Edit supported profile");
 const wait = { do: "wait", ms: 700 };
@@ -30,7 +30,7 @@ export const providerCodexPolicyFrames = {
   "provider-codex-policy-empty": frame([...openConfig, edit, wait, hoverForm], { scenario: "providers-codex-policy-empty" }),
   "provider-codex-policy-missing": frame([...openConfig, edit, wait, hoverForm], { scenario: "providers-codex-policy-missing" }),
   "provider-codex-policy-narrow": narrow([...openConfig, edit, wait, hoverForm]),
-  "provider-codex-policy-validation-narrow": { ...narrow([...openConfig, edit, { do: "select", label: "Approval policy value", value: "never" }, click("button", "Preview changes"), wait, hoverAlert]), scenario: "providers-codex-policy-validation" },
+  "provider-codex-policy-validation-narrow": { ...narrow(validationSteps), scenario: "providers-codex-policy-validation" },
   "provider-codex-policy-preview-narrow": narrow([...previewSteps, hoverPreview]),
   "provider-codex-policy-applied-narrow": narrow(appliedSteps),
   "provider-codex-policy-restore-narrow": { ...narrow(restoreSteps), scenario: "providers-codex-policy-previous" },

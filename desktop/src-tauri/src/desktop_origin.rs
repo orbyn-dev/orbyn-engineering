@@ -580,21 +580,8 @@ mod tests {
     fn the_snapshot_commands_refuse_the_startup_and_preview_documents() {
         let service = Url::parse("http://127.0.0.1:30001/?token=test").unwrap();
         let product = application(&service);
-        let snapshot_commands = [
-            "snapshot_state",
-            "snapshot_configure",
-            "snapshot_capture",
-            "snapshot_take",
-            "snapshot_discard",
-            "snapshot_setup",
-        ];
-        for &command in &snapshot_commands {
-            assert!(is_product_caller("main", &product), "{command}");
-            assert!(
-                !is_product_caller("preview-thread-1", &product),
-                "{command} from a preview window"
-            );
-        }
+        assert!(is_product_caller("main", &product));
+        assert!(!is_product_caller("preview-thread-1", &product));
         for denied in [
             startup(),
             restarting(),
@@ -602,20 +589,10 @@ mod tests {
             Url::parse("http://127.0.0.1:30001/?token=test").unwrap(),
             Url::parse("https://example.com/index.html").unwrap(),
         ] {
-            for &command in &snapshot_commands {
-                assert!(
-                    !is_product_caller("main", &denied),
-                    "{command} from {denied}"
-                );
-            }
+            assert!(!is_product_caller("main", &denied), "from {denied}");
         }
         let preview = preview(&service, "thread-1", "tab_1").unwrap();
-        for &command in &snapshot_commands {
-            assert!(
-                !is_product_caller("preview-thread-1", &preview),
-                "{command} from a preview window"
-            );
-        }
+        assert!(!is_product_caller("preview-thread-1", &preview));
     }
 
     #[test]

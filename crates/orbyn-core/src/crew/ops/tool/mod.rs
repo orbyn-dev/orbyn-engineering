@@ -297,6 +297,7 @@ impl Core {
             tracing::warn!(%error, "could not record a tool call");
         }
         let answer = match tool {
+            ROUTE_TOOL => self.crew_route_tool(binding, args).await,
             START_TOOL => self.crew_start_tool(binding, args).await,
             DELEGATE_TOOL => self.crew_delegate_tool(binding, args).await,
             ACCEPT_STEP_TOOL => self.crew_accept_step_tool(binding, args),
@@ -323,7 +324,7 @@ impl Core {
                 self.crew_counterexample_tool(binding, counterexample, args)
                     .await
             }
-            _ => self.crew_route_tool(binding, args).await,
+            other => Err(CrewError::new(ErrorCode::UnknownTool, other)),
         };
         match answer {
             Ok(answer) => (answer.to_string(), false),
@@ -343,3 +344,40 @@ impl Core {
 }
 
 mod route;
+
+#[cfg(test)]
+mod tests {
+    use orbyn_contracts::PermissionMode;
+
+    use super::*;
+    use crate::app::CoreConfig;
+    use crate::governance::approvals::RunScope;
+
+    #[tokio::test]
+    async fn crew_tool_text_rejects_unknown_tool_instead_of_routing() {
+        let dir = crate::testing::TempDir::new();
+        let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        cfg.crew_preview = true;
+        let core = std::sync::Arc::new(Core::open(cfg).unwrap());
+        let binding = McpBinding {
+            scope: RunScope {
+                run_id: "r".into(),
+                thread_id: "th".into(),
+                project_id: "p".into(),
+                engine: "codex".into(),
+                family: "codex".into(),
+                mode: PermissionMode::FullAccess,
+                write_scope: None,
+            },
+            permission_prompt: false,
+            skills: Vec::new(),
+        };
+        let (body, is_err) = core
+            .crew_tool_text(&binding, "crew_nonexistent_tool", &json!({}))
+            .await;
+        assert!(is_err, "unknown tool must return error: {body}");
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed["code"], "unknown_tool", "{parsed}");
+        assert_eq!(parsed["message"], "crew_nonexistent_tool", "{parsed}");
+    }
+}

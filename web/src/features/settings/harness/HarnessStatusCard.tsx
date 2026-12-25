@@ -12,6 +12,8 @@ export interface HarnessStatusCardProps {
   loading: boolean;
   savingScope: boolean;
   offline: boolean;
+  /** When embedded inside Providers & Models, the canonical Default model control lives at the top of the page. */
+  hideDefaultModel?: boolean;
   onSelectDefaultModel(profileId: string, modelId: string): Promise<void>;
   onResetProjectOverride(): Promise<void>;
 }
@@ -80,6 +82,7 @@ export function HarnessStatusCard({
   loading,
   savingScope,
   offline,
+  hideDefaultModel = false,
   onSelectDefaultModel,
   onResetProjectOverride,
 }: HarnessStatusCardProps) {
@@ -89,6 +92,8 @@ export function HarnessStatusCard({
   const isProjectOverridden = Boolean(projectId && effective?.source_scope.kind === "project");
 
   const activeProfile = effective ? usableProfiles.find((p) => p.profile_id === effective.profile_id) : undefined;
+  const needsRecovery = effective !== null && !activeProfile;
+  const showDefaultSelector = !hideDefaultModel || needsRecovery;
   const activeModels = activeProfile ? getProfileModels(activeProfile) : [];
   const selectedValue =
     activeProfile && effective
@@ -119,6 +124,7 @@ export function HarnessStatusCard({
         <StatusPill tone={readiness.tone} label={readiness.label} />
       </div>
 
+      {showDefaultSelector ? (
       <div className="oh-default-row">
         <div className="oh-default-label-col">
           <label className="oh-field-label" htmlFor={selectId}>
@@ -174,6 +180,7 @@ export function HarnessStatusCard({
           ) : null}
         </div>
       </div>
+      ) : null}
 
       <div
         id="harness-coding-tools"

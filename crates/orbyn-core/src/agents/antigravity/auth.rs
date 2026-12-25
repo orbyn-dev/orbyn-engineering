@@ -9,12 +9,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::watch;
 
 use super::profile::{
     AntigravityAuthConfig, AntigravityAuthMethod, AntigravityProfile, DEFAULT_INSTANCE_ID,
-    build_acp_args, build_spawn_env, has_saved_token_file, resolve_instance_dirs,
+    build_acp_args, has_saved_token_file, resolve_instance_dirs,
 };
 use super::{acp_initialize_request, read_rpc_response, write_rpc_line};
 use crate::credentials::{CredentialError, Credentials, SpawnSecret, Status};
@@ -219,11 +219,7 @@ pub fn is_logout_prompt(text: &str, has_attachments: bool) -> bool {
 }
 
 fn config_setting_key(instance_id: &str) -> String {
-    let effective = if instance_id.trim().is_empty() {
-        DEFAULT_INSTANCE_ID
-    } else {
-        instance_id
-    };
+    let effective = super::effective_instance_id(instance_id);
     format!("antigravity.auth.{effective}")
 }
 
@@ -469,19 +465,11 @@ pub fn start_login_process(
 ) -> Result<AntigravityLoginSession> {
     let mut args = build_acp_args(&profile.gemini_home, None);
     args.push("--login".into());
-    let base_env: Vec<(String, String)> = std::env::vars().collect();
-    let clean_env = build_spawn_env(&profile, &base_env, method, None);
 
-    let mut cmd = Command::new(executable);
-    crate::host::child_env::for_engine(cmd.as_std_mut());
-    cmd.env_clear();
-    cmd.envs(clean_env);
-    cmd.args(&args)
-        .current_dir(&profile.gemini_home)
-        .stdin(Stdio::piped())
+    let mut cmd = super::build_isolated_command(executable, &profile, method, &args);
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|err| {
         CoreError::EngineUnavailable(format!("Could not start Antigravity sign-in: {err}"))
     })?;
@@ -540,19 +528,11 @@ pub async fn acp_logout(
     method: AntigravityAuthMethod,
 ) -> Result<()> {
     let args = build_acp_args(&profile.gemini_home, None);
-    let base_env: Vec<(String, String)> = std::env::vars().collect();
-    let clean_env = build_spawn_env(profile, &base_env, method, None);
 
-    let mut cmd = Command::new(executable);
-    crate::host::child_env::for_engine(cmd.as_std_mut());
-    cmd.env_clear();
-    cmd.envs(clean_env);
-    cmd.args(&args)
-        .current_dir(&profile.gemini_home)
-        .stdin(Stdio::piped())
+    let mut cmd = super::build_isolated_command(executable, profile, method, &args);
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+        .stderr(Stdio::null());
     let mut child = cmd.spawn().map_err(|err| {
         CoreError::EngineUnavailable(format!("Could not start Antigravity for sign-out: {err}"))
     })?;

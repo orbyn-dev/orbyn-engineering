@@ -86,6 +86,33 @@ describe("K7-a attempt comparison", () => {
     render(<ContextAttemptsCompare model={empty} />);
     expect(screen.getByText("No recorded context injection for this thread.")).toBeInTheDocument();
   });
+
+  it("syncs the Compare select and table when attempts grow from 1 to 2 while mounted", () => {
+    const one = contextAttemptsOf({
+      attempts: [{ attempt_id: "a1", at: "2026-12-16T10:01:00Z", source_count: 1 }],
+      history_complete: true,
+      attempts_omitted: 0,
+    });
+    const two = contextAttemptsOf({
+      attempts: [
+        { attempt_id: "a1", at: "2026-12-16T10:01:00Z", source_count: 1 },
+        { attempt_id: "a2", at: "2026-12-16T10:02:00Z", source_count: 2 },
+      ],
+      history_complete: true,
+      attempts_omitted: 0,
+    });
+    const { rerender } = render(<ContextAttemptsCompare model={one} />);
+    const right = screen.getByRole("combobox", { name: "Compare with" }) as HTMLSelectElement;
+    expect(right.disabled).toBe(true);
+    expect(right.value).toBe("");
+
+    rerender(<ContextAttemptsCompare model={two} />);
+    expect(right.disabled).toBe(false);
+    expect(right.value).toBe("0");
+    const table = screen.getByRole("table", { name: "Attempt comparison" });
+    expect(table).not.toHaveTextContent("No earlier attempt");
+    expect(within(table).getAllByRole("columnheader")[2]).toHaveTextContent("Attempt 1");
+  });
 });
 
 describe("K3-a selection basis and bounded purpose", () => {

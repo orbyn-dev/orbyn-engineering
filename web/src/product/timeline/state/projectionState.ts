@@ -3,6 +3,17 @@ import type { BackgroundTaskState, ChiefInternalTextItem, ChiefMessageMeta, RunS
 
 const MAX_SEEN_DEPTH = 64;
 
+export function jsonRecord(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+}
+
+export function readText(body: { [key in string]?: JsonValue }, key: string): string | null {
+  const value = body[key];
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 export const emptyLog: ThreadLog = {
   events: [],
   seen: new Set(),

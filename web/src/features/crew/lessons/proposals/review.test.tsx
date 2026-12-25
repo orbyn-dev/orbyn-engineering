@@ -50,11 +50,13 @@ describe("the proposed skill's review page", () => {
     expect(calls.some(({ url }) => url.includes("/api/crew/skill-proposals"))).toBe(false);
   });
 
-  it("draws nothing for a proposal that is already answered", async () => {
+  it("draws nothing for a proposal that is already answered without falsely marking it added", async () => {
     answers.proposals = { status: 200, body: { proposals: [proposal({ state: "approved", skill: { name: "redirect-checks" } })] } };
     const { container } = open();
     await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/skill-proposals?"))).toBe(true));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(takeSkillAdded()).toBeNull();
+    expect(useUi.getState().toasts.map((one) => one.text)).toContain("This proposal is not open any more.");
   });
 
   it("draws the whole text to edit, the proposal's facts and the two acts", async () => {

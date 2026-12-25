@@ -133,6 +133,7 @@ export function tabSlots(room: number, count: number, gap = 2, pitches?: TabSlot
   const ctrlPitch = addW + gap;
   const plain = Math.max(0, Math.floor((room - ctrlPitch) / tabPitch));
   if (count <= plain) return count;
+  if (moreW <= 0) return Math.max(1, plain);
   return Math.max(1, Math.floor((room - ctrlPitch - moreW - gap) / tabPitch));
 }
 

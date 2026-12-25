@@ -8,21 +8,10 @@ import { installMockFetch } from "../../test-support";
 import { useWorkspace } from "../../product/state/workspace";
 import { ApprovalCard } from "../thread/prompts/ApprovalCard";
 import { isRunId, runAnchorId, runIdOf } from "./model";
+import { makeCodeApproval } from "./tests/test-support";
 import { resetCodeRuns } from "./useCodeRun";
 
-const base: Approval = {
-  id: "a5",
-  thread_id: "t_9",
-  run_id: "r",
-  kind: "tool",
-  summary: "Use orbyn_thread_send",
-  detail: { tool: "orbyn_thread_send", thread_id: "t_52" },
-  state: "pending",
-  decided_by: null,
-  decided_at: null,
-  via: null,
-  created_at: "2026-11-21T10:00:42.000Z",
-};
+const base = makeCodeApproval({ thread_id: "t_9" });
 const withVia = (run: unknown): Approval => ({ ...base, via: { code_run: run, call: 5, script_sha256: null } } as unknown as Approval);
 
 let frames: FrameRequestCallback[] = [];

@@ -50,6 +50,47 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
     expect(screen.getByRole("button", { name: "Preview Sage" })).toBeVisible();
   });
 
+  it("saves voice routing mode and optional fast companion model override (and clears when blank)", async () => {
+    const user = userEvent.setup();
+    render(<PluginsPage plugin="streaming_voice" />);
+    expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+    await waitFor(() => expect(usePluginsStore.getState().overview).not.toBeNull());
+
+    // Default routing mode is Fast Voice Companion.
+    const routingBtn = screen.getByRole("button", { name: "Voice routing mode" });
+    expect(routingBtn).toHaveTextContent("Fast Voice Companion (Recommended)");
+    await user.click(routingBtn);
+    await user.click(screen.getByRole("option", { name: /Direct to Thread/ }));
+    await waitFor(() =>
+      expect(usePluginsStore.getState().overview?.voice.routing_mode).toBe("direct_thread"),
+    );
+
+    // Invalid fast companion model shows inline alert error and blocks save.
+    const modelInput = screen.getByLabelText("Fast companion model");
+    expect(modelInput).toHaveAttribute("placeholder", "Auto (fastest connected model)");
+    await user.type(modelInput, "gpt-4o-mini?key=leak");
+    await user.click(screen.getByRole("button", { name: "Save model" }));
+    expect(await screen.findByText(/Model ID/i)).toHaveAttribute("role", "alert");
+    expect(modelInput).toHaveAttribute("aria-invalid", "true");
+    expect(usePluginsStore.getState().overview?.voice.fast_talker_model).toBeUndefined();
+
+    // Valid fast companion model clears error and saves.
+    await user.clear(modelInput);
+    await user.type(modelInput, "  gpt-4o-mini  ");
+    await user.click(screen.getByRole("button", { name: "Save model" }));
+    await waitFor(() =>
+      expect(usePluginsStore.getState().overview?.voice.fast_talker_model).toBe("gpt-4o-mini"),
+    );
+    expect(screen.queryByText(/Model ID/i)).toBeNull();
+
+    // Clearing the model input omits fast_talker_model (undefined) on save.
+    await user.clear(modelInput);
+    await user.click(screen.getByRole("button", { name: "Save model" }));
+    await waitFor(() =>
+      expect(usePluginsStore.getState().overview?.voice.fast_talker_model).toBeUndefined(),
+    );
+  });
+
   it("shows honest Local · Unavailable when enabled without a ready recognizer and Local · Ready only when ready", async () => {
     const mock = installMockFetch();
     mock.handle("PUT", "/api/voice/config", {

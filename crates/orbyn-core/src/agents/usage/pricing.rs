@@ -336,17 +336,6 @@ pub(super) fn price_request(
     }
 }
 
-/// Compatibility helper for callers that only need the rate model of an alias-resolved model.
-pub(super) fn price_for(
-    settings: &ServerSettings,
-    engine: &str,
-    model: &str,
-    tier: &str,
-    day: &str,
-) -> Option<AppliedRate> {
-    select_rate(settings, engine, model, tier, day)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

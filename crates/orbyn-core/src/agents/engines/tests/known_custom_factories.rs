@@ -145,3 +145,21 @@ fn a_dsh_on_path_is_discovered_as_deepseek() {
     assert!(deepseek.found_in(&search));
     assert_eq!(deepseek.program_in(&search), "dsh");
 }
+
+#[test]
+fn custom_engine_still_wins_over_known_engine_with_executable_override() {
+    let dir = TempDir::new();
+    let legacy = mgr(&dir, KernelDriverSelector::Legacy, false);
+    save_ce(&legacy, "gemini", EngineTier::Terminal, "/bin/sh");
+    save_pref(
+        &legacy,
+        EXECUTABLE_OVERRIDES,
+        r#"{"gemini":"/custom/override/gemini"}"#.into(),
+    );
+    let driver = legacy.driver("gemini").unwrap();
+    assert_eq!(
+        driver.descriptor().tier,
+        EngineTier::Terminal,
+        "custom engine must win over known engine even when an executable override is set"
+    );
+}

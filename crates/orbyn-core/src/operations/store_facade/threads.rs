@@ -114,6 +114,15 @@ impl Core {
         self.store.events_after(thread_id, after, limit)
     }
 
+    pub fn thread_events_after_raw(
+        &self,
+        thread_id: &str,
+        after: i64,
+        limit: u32,
+    ) -> Result<Vec<crate::RawThreadEvent>> {
+        self.store.events_after_raw(thread_id, after, limit)
+    }
+
     pub fn thread_latest_seq(&self, thread_id: &str) -> Result<i64> {
         self.store.latest_seq(thread_id)
     }

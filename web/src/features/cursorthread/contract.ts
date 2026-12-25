@@ -7,8 +7,6 @@
  *
  * Nothing here can carry a secret: a notice is a flag and a date, and a refusal is a sentence and a code.
  */
-import type { PermissionMode } from "../../api/types";
-
 /** The run-start refusals the service answers with HTTP 409. The screens act on the `code`, never on the message. */
 export const MODE_REFUSED = "engine_mode_refused";
 export const NOTICE_REQUIRED = "engine_notice_required";
@@ -28,14 +26,6 @@ export interface NoticeState {
   project_id: string;
   acknowledged: boolean;
   acknowledged_at: string | null;
-}
-
-/** The body of an `engine_mode_refused` answer, beyond `code` and `message` (the web client keeps only those two). */
-export interface ModeRefusal {
-  engine: string;
-  thread_id: string;
-  mode: Extract<PermissionMode, "supervised" | "auto_edits">;
-  allowed: string[];
 }
 
 /** The extra fields of an `engine_notice_required` answer (the web client keeps only `code` and `message`). */

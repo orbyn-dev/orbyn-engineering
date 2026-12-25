@@ -53,12 +53,9 @@ export function makeThread(overrides: Partial<Thread> = {}): Thread {
   };
 }
 
-export function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
+import { jsonResponse } from "../../composer/support/composerTransport";
+
+export { jsonResponse };
 
 export function sseResponse(frames: string[], status = 200): Response {
   const stream = new ReadableStream<Uint8Array>({
@@ -243,11 +240,7 @@ export class FakeCrewServer {
       );
     }
 
-    // Profile hydration & secondary NeedsYou endpoints degrade gracefully on 404.
-    if (path.startsWith("/api/crew/")) {
-      return new Response(null, { status: 404 });
-    }
-
+    // Profile hydration, secondary NeedsYou endpoints, and unknown routes degrade gracefully on 404.
     return new Response(null, { status: 404 });
   }
 }

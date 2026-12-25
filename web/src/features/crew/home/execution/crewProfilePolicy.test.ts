@@ -5,7 +5,6 @@ import * as channel from "../crewChannelApi";
 import {
   continuousExecutionPolicy,
   effectiveChiefWakeCeiling,
-  effectiveExecutionMode,
   isSupportedExecutionPolicy,
   isUnsupportedExecutionPolicy,
 } from "./crewExecutionPolicy";
@@ -55,7 +54,6 @@ describe("Crew continuous-only execution policy and wake ceiling codec", () => {
     expect(parsed.executionPolicy).toEqual({ version: 1, mode: "continuous" });
     expect(parsed.chiefWakeCeiling).toBe(20);
     expect(isSupportedExecutionPolicy(parsed.executionPolicy)).toBe(true);
-    expect(effectiveExecutionMode(parsed.executionPolicy)).toBe("continuous");
   });
 
   it("upgrades legacy finite wire records cleanly to continuous and preserves wake ceiling fallback", () => {
@@ -66,14 +64,12 @@ describe("Crew continuous-only execution policy and wake ceiling codec", () => {
     });
     const upgraded = fromWireProjectProfile(legacyFiniteWire, GLOBAL);
     expect(upgraded.executionPolicy).toEqual({ version: 1, mode: "continuous" });
-    expect(effectiveExecutionMode(upgraded.executionPolicy)).toBe("continuous");
     expect(upgraded.useGlobalDefaults).toBe(true);
     expect(toWireProjectProfile(upgraded, GLOBAL).execution_policy).toEqual({ version: 1, mode: "continuous" });
 
     const parsed = fromWireProjectProfile(legacyWire(40), GLOBAL);
     expect(parsed.executionPolicy).toBeUndefined();
     expect(parsed.chiefWakeCeiling).toBeUndefined();
-    expect(effectiveExecutionMode(parsed.executionPolicy)).toBe("continuous");
     expect(effectiveChiefWakeCeiling(parsed, 40)).toBe(40);
     expect(toWireProjectProfile(parsed, GLOBAL).chief_wake_ceiling).toBe(40);
   });
@@ -83,7 +79,6 @@ describe("Crew continuous-only execution policy and wake ceiling codec", () => {
     const parsed = fromWireProjectProfile(wire, GLOBAL);
     expect(parsed.executionPolicy).toEqual(UNKNOWN_POLICY);
     expect(isUnsupportedExecutionPolicy(parsed.executionPolicy)).toBe(true);
-    expect(effectiveExecutionMode(parsed.executionPolicy)).toBe("continuous");
     expect(parsed.chiefWakeCeiling).toBe(31);
     const saved = toWireProjectProfile({ ...parsed, chiefWakeCeiling: 45, turnLimit: 60 }, GLOBAL);
     expect("execution_policy" in saved).toBe(false);

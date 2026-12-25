@@ -1,5 +1,6 @@
 import type { ClipboardEvent, KeyboardEvent, RefObject } from "react";
 import type { EngineStatus, Thread } from "../../../api/types";
+import { useDockedThreadHeader } from "../../../product/shell/dockedThreadHeader";
 import type { composerMarkup } from "./input/composerMarkup";
 
 /** The text area over its styled mirror. */
@@ -44,6 +45,8 @@ export function ComposerField({
   onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void;
   onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void;
 }) {
+  const docked = Boolean(useDockedThreadHeader()?.active);
+
   return (
     <div className="composer-field">
     {styled ? (
@@ -89,6 +92,8 @@ export function ComposerField({
           ? engine?.capabilities.decline_feedback
             ? "Type a reply to decline with feedback"
             : "Reply to decline and redirect"
+          : layout === "phone" || docked
+          ? "Ask anything…"
           : "Ask anything. @ files, $ skills, / commands"
       }
       data-autofocus={layout === "phone" ? undefined : true}

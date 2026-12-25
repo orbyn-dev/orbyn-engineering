@@ -6,6 +6,7 @@ import type { CrewRoleWorkspace } from "../../../generated/CrewRoleWorkspace";
 import type { CrewWorkspacesState } from "../../../generated/CrewWorkspacesState";
 import type { RoleGrantScope } from "../../../generated/RoleGrantScope";
 import type { WorkspaceRole } from "../../../generated/WorkspaceRole";
+import { formatLocaleTimestamp } from "./ReturnBriefingCard";
 import "./nextgen.css";
 
 export interface WorkspacesCardProps {
@@ -203,7 +204,7 @@ export function WorkspacesCard({
                       </td>
                       <td>
                         <span className={grant.scope === "deploy_preview" && !revoked ? "cng-amber-txt" : undefined}>
-                          {revoked ? "Revoked" : grant.expiresAt}
+                          {revoked ? "Revoked" : formatLocaleTimestamp(grant.expiresAt)}
                         </span>
                       </td>
                       <td>

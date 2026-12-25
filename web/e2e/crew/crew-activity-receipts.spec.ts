@@ -15,7 +15,7 @@ test("renders six inline receipts and opens each destination with Back to Activi
   for (const id of RECEIPTS) await expect(records.locator(`[data-record="${id}"]`)).toHaveAttribute("data-state", "ready");
   const copy: Array<[string, string]> = [
     ["while-away", "1 blocker · 1 challenged decision · 1 approval needed"], ["continuity", "Builder paused after a provider disconnect"],
-    ["workspace", "1 workspace · 1 grant · browser control idle"], ["always-on", "1 open observation · 1 runner lease"],
+    ["workspace", "1 workspace · 1 grant · browser control idle"], ["always-on", "1 open observation · 1 active runner"],
     ["compare", "No winner · Inconclusive"], ["feature-health", "1 at risk · 1 invalidated · 1 restored"],
   ];
   for (const [id, text] of copy) await expect(records.locator(`[data-record="${id}"]`)).toContainText(text);

@@ -198,6 +198,9 @@ export function ChiefMessageFooter({ meta, runId }: { meta: ChiefMessageMeta; ru
 /** Amber warning notice row (e.g. `crew.chief_empty_notice`). */
 export function ChiefWarnNotice({ item }: { item: NoticeItem }) {
   const threadId = useThreadOfTimeline();
+  const text = item.code === "crew.chief_empty_notice"
+    ? item.text.replace(/\s*Open Activity to inspect\.?$/i, "")
+    : item.text;
   return (
     <div
       className="notice-warn"
@@ -208,7 +211,7 @@ export function ChiefWarnNotice({ item }: { item: NoticeItem }) {
     >
       <span className="notice-warn-copy">
         <TriangleAlert size={14} aria-hidden />
-        <span>{item.text}</span>
+        <span>{text}</span>
       </span>
       {item.code === "crew.chief_empty_notice" ? (
         <span data-find-skip>

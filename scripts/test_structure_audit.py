@@ -133,6 +133,54 @@ class StructureAuditUnitTests(unittest.TestCase):
             self.assertEqual(main(["--root", str(root), "--write-baseline", str(baseline)]), 0)
             self.assertEqual(main(["--root", str(root), "--check", str(baseline)]), 0)
 
+    def test_write_baseline_preserves_omitted_flags_and_honors_explicit_overrides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            baseline = Path(tmp) / "structure-baseline.json"
+            init_repo(root, {
+                "src/a.rs": "x\n" * 520,
+                "gen/b.rs": "x\n" * 700,
+                "vendor/c.rs": "x\n" * 700,
+            })
+
+            self.assertEqual(
+                main(["--root", str(root), "--cap", "600", "--max-flat", "15", "--exclude", "gen/*", "--write-baseline", str(baseline)]),
+                0,
+            )
+            data = json.loads(baseline.read_text(encoding="utf-8"))
+            self.assertEqual((data["cap"], data["max_flat"], data["exclude"]), (600, 15, ["gen/*"]))
+
+            # Flag-less refresh preserves recorded baseline settings.
+            self.assertEqual(main(["--root", str(root), "--write-baseline", str(baseline)]), 0)
+            data = json.loads(baseline.read_text(encoding="utf-8"))
+            self.assertEqual((data["cap"], data["max_flat"], data["exclude"]), (600, 15, ["gen/*"]))
+
+            # Explicit flags override the existing baseline settings.
+            self.assertEqual(
+                main([
+                    "--root", str(root),
+                    "--cap", "500",
+                    "--max-flat", "10",
+                    "--exclude", "vendor/*",
+                    "--write-baseline", str(baseline),
+                    "--accept-regressions",
+                ]),
+                0,
+            )
+            data = json.loads(baseline.read_text(encoding="utf-8"))
+            self.assertEqual((data["cap"], data["max_flat"], data["exclude"]), (500, 10, ["vendor/*"]))
+            self.assertIn("src/a.rs", data["files"])
+            self.assertIn("gen/b.rs", data["files"])
+            self.assertNotIn("vendor/c.rs", data["files"])
+
+            # Overriding only --cap preserves the previously recorded --max-flat and --exclude.
+            self.assertEqual(
+                main(["--root", str(root), "--cap", "450", "--write-baseline", str(baseline), "--accept-regressions"]),
+                0,
+            )
+            data = json.loads(baseline.read_text(encoding="utf-8"))
+            self.assertEqual((data["cap"], data["max_flat"], data["exclude"]), (450, 10, ["vendor/*"]))
+
 
 if __name__ == "__main__":
     unittest.main()

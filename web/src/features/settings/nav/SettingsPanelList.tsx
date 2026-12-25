@@ -1,15 +1,14 @@
 import type { SettingsSection } from "../../../product/state/route";
 import { groups, sectionIcons } from "./settingsGroups";
 
-/** The calm 7-tab Settings side list: every top-level section is a single click away. */
-export function SettingsPanelList({ current, visible, labelOf, hrefOf, onOpen }: {
+/** The calm 8-tab Settings side list: every top-level section is a single click away. */
+export function SettingsPanelList({ current, labelOf, hrefOf, onOpen }: {
   current: SettingsSection;
-  visible(section: SettingsSection): boolean;
   labelOf(section: SettingsSection): string;
   hrefOf(section: SettingsSection): string;
   onOpen(section: SettingsSection): void;
 }) {
-  const sections = groups.flatMap((group) => group.sections).filter(visible);
+  const sections = groups.flatMap((group) => group.sections);
   return (
     <div className="settings-group-list" data-settings-tabs={sections.length}>
       {sections.map((section) => {

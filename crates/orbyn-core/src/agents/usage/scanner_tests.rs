@@ -2,7 +2,8 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
-use super::scan::{EngineProgress, Scan, ScanCache, jsonl_files, scan_root};
+use super::report::scan_outcome_entries;
+use super::scan::{EngineProgress, Scan, ScanCache, jsonl_files, scan_root_with_costs};
 use super::scanners::{Inference, day_of_micros};
 use super::*;
 
@@ -320,7 +321,7 @@ fn pi_scanner_reads_token_variants_skips_non_assistant_and_deduplicates_forks() 
 
     let progress = EngineProgress::default();
     let mut cache = ScanCache::default();
-    let (status, scanned, skipped, totals, _) = scan_root(
+    let outcome = scan_root_with_costs(
         Engine::Pi,
         dir.path(),
         &mut cache,
@@ -328,8 +329,9 @@ fn pi_scanner_reads_token_variants_skips_non_assistant_and_deduplicates_forks() 
         &progress,
         &mut || {},
     );
-    assert_eq!(status, "scanned");
-    assert_eq!((scanned, skipped), (2, 0));
+    assert_eq!(outcome.status, "scanned");
+    assert_eq!((outcome.scanned, outcome.skipped), (2, 0));
+    let totals = &outcome.totals;
     assert_eq!(
         totals.get(&(
             "2026-12-01".into(),
@@ -369,7 +371,6 @@ fn pi_scanner_reads_token_variants_skips_non_assistant_and_deduplicates_forks() 
 fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite_dedupe() {
     use orbyn_contracts::ModelPrice;
 
-    use super::scan::scan_root_with_costs;
     use super::scanners::scan_pi_records_with_stem;
     use super::summarize::{Entry, Source, summarize_entries};
 
@@ -506,46 +507,7 @@ fn pi_scanner_parses_all_record_types_response_model_provider_cost_and_composite
             ..ModelPrice::default()
         },
     ];
-    let mut entries: Vec<Entry> = Vec::new();
-    for (k @ (day, model, tier), tokens) in &outcome.totals {
-        if let Some(reported) = outcome.reported_costs.get(k) {
-            entries.push(Entry {
-                day: day.clone(),
-                model: model.clone(),
-                tier: tier.clone(),
-                tokens: reported.tokens,
-                reported_cost: Some(reported.cost),
-                ..Entry::default()
-            });
-            let uncosted = Tokens {
-                input: tokens.input.saturating_sub(reported.tokens.input),
-                output: tokens.output.saturating_sub(reported.tokens.output),
-                cache_read: tokens.cache_read.saturating_sub(reported.tokens.cache_read),
-                cache_write: tokens
-                    .cache_write
-                    .saturating_sub(reported.tokens.cache_write),
-            };
-            if uncosted.total() > 0 {
-                entries.push(Entry {
-                    day: day.clone(),
-                    model: model.clone(),
-                    tier: tier.clone(),
-                    tokens: uncosted,
-                    reported_cost: None,
-                    ..Entry::default()
-                });
-            }
-        } else {
-            entries.push(Entry {
-                day: day.clone(),
-                model: model.clone(),
-                tier: tier.clone(),
-                tokens: *tokens,
-                reported_cost: None,
-                ..Entry::default()
-            });
-        }
-    }
+    let mut entries = scan_outcome_entries(&outcome, None);
     // Also add an uncosted sonnet entry in the same (day, model, tier) bucket to verify mixed pricing.
     entries.push(Entry {
         day: "2026-12-10".into(),

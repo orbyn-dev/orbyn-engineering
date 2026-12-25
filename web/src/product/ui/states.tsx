@@ -5,7 +5,7 @@ import { NETWORK_ERROR } from "../../api/client";
 import { routeHref, type Route } from "../state/route";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { useWaited } from "../../lib/motion";
-import { Button } from "../../ui/controls";
+import { NativeButton } from "../../ui/native";
 import { Logo } from "./Logo";
 
 /** A static skeleton, drawn only if the wait outlasts 400 ms. The label is read at once. */
@@ -40,11 +40,15 @@ export function ErrorState({
   failure,
   onRetry,
   compact,
+  heading = "strong",
+  hint,
 }: {
   title: string;
   failure: ApiFailure;
   onRetry?: () => void;
   compact?: boolean;
+  heading?: "h1" | "h2" | "strong";
+  hint?: string;
 }) {
   const code = (failure.code ?? "").trim();
   const showDetails =
@@ -56,9 +60,15 @@ export function ErrorState({
     <div className={compact ? "error-state error-compact" : "error-state"} role="alert">
       <AlertTriangle size={16} aria-hidden />
       <div className="error-text">
-        <strong>{title}</strong>
+        {heading === "h1" ? (
+          <h1 className="error-title" data-page-title tabIndex={-1}>{title}</h1>
+        ) : heading === "h2" ? (
+          <h2 className="error-title">{title}</h2>
+        ) : (
+          <strong>{title}</strong>
+        )}
         <span>
-          {failure.code === NETWORK_ERROR ? "Check that the Orbyn service is running." : failure.message}
+          {hint ?? (failure.code === NETWORK_ERROR ? "Check that the Orbyn service is running." : failure.message)}
         </span>
         {showDetails ? (
           <details>
@@ -68,24 +78,37 @@ export function ErrorState({
         ) : null}
       </div>
       {onRetry ? (
-        <Button small onClick={onRetry}>
+        <NativeButton size="sm" onClick={onRetry}>
           Retry
-        </Button>
+        </NativeButton>
       ) : null}
     </div>
   );
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+export function Empty({
+  title,
+  heading = "p",
+  children,
+}: {
+  title: string;
+  heading?: "h1" | "h2" | "p";
+  children?: ReactNode;
+}) {
   return (
     <div className="empty">
-      <p className="empty-title">{title}</p>
+      {heading === "h1" ? (
+        <h1 className="empty-title" data-page-title tabIndex={-1}>{title}</h1>
+      ) : heading === "h2" ? (
+        <h2 className="empty-title">{title}</h2>
+      ) : (
+        <p className="empty-title">{title}</p>
+      )}
       {children}
     </div>
   );
 }
 
-/** Screen identity, plus the explicit way back on one-surface layouts. */
 /** In the phone layout a page has no sidebar beside it, so its topbar leads back to the thread list. */
 export function NarrowBack({ to }: { to?: Route }) {
   const layout = useLayoutWidth();

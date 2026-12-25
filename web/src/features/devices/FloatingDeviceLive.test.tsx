@@ -5,41 +5,16 @@ import { PIXEL_PNG } from "../../../mock/devices";
 import { useUi } from "../../product/state/ui";
 import { DevicesFloat } from "./FloatingDevice";
 import { setDevicesApi } from "./api";
-import type { ActionResult, ActionType, Device, DeviceAction, DeviceDetail, DeviceList, DevicesApi } from "./contract";
+import type { ActionResult, ActionType, Device, DeviceAction } from "./contract";
 import { setDevicesPlannedApi } from "./planned";
+import { PIXEL_DEVICE as DEVICE, flushLiveTimers as flush, installDeviceApi } from "./tests/test-support";
 
-const DEVICE: Device = { id: "android:Pixel_8_API_35", name: "Pixel 8", platform: "android", state: "booted", version: "15", foldable: false, orientation: "portrait" };
 const answer = (image: string = PIXEL_PNG): ActionResult => ({ ok: true, device: DEVICE, image });
 
 function install(options: { actions?: ActionType[]; act?: (action: DeviceAction) => Promise<ActionResult>; device?: Device } = {}) {
-  const device = options.device ?? DEVICE;
-  const calls: { at: number; action: DeviceAction }[] = [];
-  const answered: number[] = [];
-  const api: DevicesApi = {
-    list: async (): Promise<DeviceList> => ({ devices: [device], platforms: [] }),
-    detail: async (): Promise<DeviceDetail> => ({ ...device, actions: options.actions ?? ["screenshot", "frame", "power_off"] }),
-    act: async (_id, action) => {
-      calls.push({ at: Date.now(), action });
-      const result = await (options.act ? options.act(action) : Promise.resolve(answer()));
-      answered.push(Date.now());
-      return result;
-    },
-    tools: async () => ({ tools: [], checked_at: "2026-11-08T10:00:00Z" }),
-    installAgentDevice: async () => ({ state: "done" as const }),
-    start: async () => { throw new Error("not used"); },
-    restart: async () => { throw new Error("not used"); },
-  };
-  setDevicesApi(api);
+  const { timedCalls: calls, answered } = installDeviceApi({ ...options, image: PIXEL_PNG });
   return { calls, answered };
 }
-
-const flush = async (ms = 0) => {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-    for (let turn = 0; turn < 3; turn += 1) await vi.advanceTimersByTimeAsync(0);
-    await Promise.resolve();
-  });
-};
 
 const open = () => {
   useUi.setState({ devices: { open: [DEVICE.id], active: DEVICE.id, names: {}, float: { id: DEVICE.id, x: 50, y: 60, width: 360 } } });

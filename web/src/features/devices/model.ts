@@ -125,6 +125,9 @@ export function safeHref(url: unknown): string | null {
   return /^https?:\/\/[^\s<>"']+$/i.test(text) ? text : null;
 }
 
+/** One fraction of the screen: clamped to 0..1, a non-number is the middle. */
+export const fraction = (value: number): number => Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0.5));
+
 /** A count of bytes for an install line, when the client sent one. */
 export function installPercent(done: number, total: number): number {
   if (!Number.isFinite(done) || !Number.isFinite(total) || total <= 0) return 0;

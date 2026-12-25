@@ -1,14 +1,13 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DelegatedBotSummary } from "../../../../../generated/DelegatedBotSummary";
-import { resetPendingStopsForTests } from "../../../../crew";
+import { clearLiveHumanStopsForTest, resetPendingStopsForTests } from "../../../../crew";
 import { BotSessionPanel } from "../../BotSessionPanel";
 import { ThreadDelegationCard } from "../../ThreadDelegationCard";
 import * as sessionViewApi from "../../session/sessionViewApi";
 import { JobSection } from "../../session/JobSection";
 import type { JobRow } from "../../session/sessionRows";
 import * as sessionHook from "../../session/useThreadSessionView";
-import { clearLiveHumanStopsForTest } from "../liveStop";
 import { useBotStopDelivery, useCrewStopQueue } from "../useCrewStopQueue";
 
 const directPolicy = null;

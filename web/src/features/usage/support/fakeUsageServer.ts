@@ -56,14 +56,59 @@ export function report(tokens: number, model = "local-model"): UsageReport {
   };
 }
 
-export const engine = (id: string, name: string, over: Record<string, unknown> = {}) =>
-  ({ id, name, installed: true, auth: "logged_in", ...over }) as unknown as EngineStatus;
+const DEFAULT_CAPABILITIES: EngineStatus["capabilities"] = {
+  streaming: true,
+  approvals: true,
+  resume: true,
+  mcp: true,
+  sandbox: true,
+  managed: true,
+  skill_delivery: [],
+  goal_control: false,
+  decline_feedback: false,
+  permission_modes: [],
+  background_tasks: false,
+  stop_task: false,
+  steer: false,
+  fork: false,
+  revert: false,
+};
 
-export const codexWindow = (over: Record<string, unknown> = {}) =>
-  ({ id: "primary", label: "5 hours", used_percent: 85, window_minutes: 300, resets_at: null, ...over });
+export const engine = (id: string, name: string, over: Partial<EngineStatus> = {}): EngineStatus => ({
+  id,
+  name,
+  tier: "native",
+  capabilities: DEFAULT_CAPABILITIES,
+  installed: true,
+  path: null,
+  version: null,
+  auth: "logged_in",
+  installer: "unknown",
+  latest: null,
+  support: "tested",
+  update_command: null,
+  manual_hint: null,
+  sign_in_command: null,
+  updating: false,
+  problem: null,
+  ...over,
+});
 
-export const limitsOf = (engines: unknown[], unavailable: unknown[] = []) =>
-  ({ pooled: [], engines, unavailable }) as unknown as LimitsOverview;
+export const codexWindow = (
+  over: Partial<EngineLimits["windows"][number]> = {},
+): EngineLimits["windows"][number] => ({
+  id: "primary",
+  label: "5 hours",
+  used_percent: 85,
+  window_minutes: 300,
+  resets_at: null,
+  ...over,
+});
+
+export const limitsOf = (
+  engines: LimitsOverview["engines"],
+  unavailable: LimitsOverview["unavailable"] = [],
+): LimitsOverview => ({ pooled: [], engines, unavailable });
 
 export const codexLimits = (usedPercent = 37) =>
   limitsOf([{ engine: "codex", checked_at: "", limits: {}, plan: null, windows: [codexWindow({ used_percent: usedPercent })] }]);

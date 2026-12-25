@@ -1,5 +1,5 @@
 import { useNow } from "../../../lib/useNow";
-import { AlarmClock, Check, CircleCheck, Clock, GitBranch, Pin, PinOff, X } from "lucide-react";
+import { AlarmClock, Check, CircleCheck, Clock, GitBranch, Pin, PinOff, Users, X } from "lucide-react";
 import { memo, Suspense, lazy, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { EngineStatus, Project, Thread } from "../../../api/types";
@@ -13,9 +13,9 @@ import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import type { DropVerb, SidebarSection } from "./groups";
 import { createLongPress } from "./longPress";
 import { createSwipeReveal } from "./swipeReveal";
-import { threadRunState } from "./RunState";
+import { threadRunState } from "./groups";
 import { getBotSessionFocusStore, resolveConfiguredBotAvatarSafe, useCrewProfilesSafe, useCrewShell, type CrewShell } from "../crewShell";
-import { deriveChiefState, mapThreadToBotState, type DelegatedBotSummary } from "./threadBots";
+import { delegatedSubtitle, deriveChiefState, mapThreadToBotState, type DelegatedBotSummary } from "./threadBots";
 import { useThreadWaiting } from "../../../product/state/waitingThreads";
 import { warmThread } from "../../../product/state/threadLogs";
 
@@ -23,22 +23,6 @@ const LazyIssueMark = lazy(() => import("../../issues").then((module) => ({ defa
 
 const HOVER_DELAY_MS = 150;
 const EMPTY_BOTS: readonly DelegatedBotSummary[] = [];
-const BOT_STATE_PRIORITY: readonly string[] = ["waiting", "failed", "working", "compacting", "thinking", "idle"];
-
-/** Compact Line 2 subtitle shown only for active Crew delegation or a non-default specialist teammate. */
-function delegatedSubtitle(bots: readonly DelegatedBotSummary[], skillProfile: string | null): string | null {
-  const active = bots.filter((bot) => bot.state !== "idle" || bot.statusLabel === "Queued");
-  if (active.length > 0) {
-    const ordered = [...active].sort(
-      (a, b) => BOT_STATE_PRIORITY.indexOf(a.state) - BOT_STATE_PRIORITY.indexOf(b.state),
-    );
-    const primary = ordered[0]!;
-    const suffix = ordered.length > 1 ? ` +${ordered.length - 1}` : "";
-    return primary.statusLabel ? `${primary.name} · ${primary.statusLabel}${suffix}` : `${primary.name}${suffix}`;
-  }
-  const specialist = skillProfile?.trim() ?? "";
-  return specialist && !/^(?:default|chief|chief[_\s-]of[_\s-]staff)$/i.test(specialist) ? specialist : null;
-}
 
 
 const VERB_BADGE: Record<DropVerb, { label: string; icon: ReactNode }> = {
@@ -55,6 +39,8 @@ interface RowStatus {
   /** Why the person is needed, for lists that show only that: lower case, or null. */
   reason: "approval" | "question" | "limit" | "terminal" | null;
   running: boolean;
+  /** True when the trailing slot shows an active/error/attention dot rather than idle relative age. */
+  hasIndicator: boolean;
 }
 
 function LimitStatus({ reset }: { reset?: string | null }) {
@@ -79,6 +65,7 @@ function useRowStatus(thread: Thread): RowStatus {
       ),
       reason: "terminal",
       running: false,
+      hasIndicator: true,
     };
   }
   if (active) {
@@ -94,6 +81,7 @@ function useRowStatus(thread: Thread): RowStatus {
         ),
         reason: asking ? "question" : "approval",
         running: false,
+        hasIndicator: true,
       };
     }
     const label = active.state === "admitted" ? "Queued" : thread.goal ? "Goal" : "Working";
@@ -106,6 +94,7 @@ function useRowStatus(thread: Thread): RowStatus {
       ),
       reason: null,
       running: true,
+      hasIndicator: true,
     };
   }
   if (thread.lifecycle?.limit) {
@@ -113,6 +102,7 @@ function useRowStatus(thread: Thread): RowStatus {
       text: <LimitStatus reset={thread.lifecycle.limit.resets_at} />,
       reason: null,
       running: false,
+      hasIndicator: true,
     };
   }
   if (thread.last_run_state === "failed") {
@@ -125,6 +115,7 @@ function useRowStatus(thread: Thread): RowStatus {
       ),
       reason: null,
       running: false,
+      hasIndicator: true,
     };
   }
   return {
@@ -135,54 +126,27 @@ function useRowStatus(thread: Thread): RowStatus {
     ),
     reason: null,
     running: false,
+    hasIndicator: false,
   };
 }
 
 /** Details for a row, beside it, after a short delay. Pointer only. */
 function ThreadHoverCard({
-  thread,
-  projectName,
-  project,
-  branch,
-  engine,
-  engineName,
-  anchor,
+  thread, projectName, project, branch, engine, engineName, subtitle, anchor,
 }: {
-  thread: Thread;
-  projectName: string;
-  project?: Project;
-  branch: string | null;
-  engine?: EngineStatus | null;
-  engineName: string;
-  anchor: DOMRect;
+  thread: Thread; projectName: string; project?: Project; branch: string | null;
+  engine?: EngineStatus | null; engineName: string; subtitle?: string | null; anchor: DOMRect;
 }) {
   const state = threadRunState(thread);
   return createPortal(
     <div className="hover-card" role="tooltip" style={{ left: anchor.right + 4, top: anchor.top }}>
       <p className="hover-card-title">{thread.title}</p>
       <div className="hover-card-rows">
-        <div>
-          <ProjectBadge name={projectName} project={thread.scratch ? undefined : project} />
-          <span>{projectName}</span>
-        </div>
-        {branch ? (
-          <div>
-            <GitBranch size={12} aria-hidden />
-            <span>{branch}</span>
-          </div>
-        ) : null}
-        <div>
-          <ProviderLogo engine={engine ?? { id: thread.engine, name: engineName }} size={14} decorative />
-          <span>{thread.model ? `${engineName}, ${thread.model}` : engineName}</span>
-        </div>
-        {state ? (
-          <div>
-            <Clock size={12} aria-hidden />
-            <span>
-              {runStateLabels[state]}, {compactAge(thread.updated_at)}
-            </span>
-          </div>
-        ) : null}
+        <div><ProjectBadge name={projectName} project={thread.scratch ? undefined : project} /><span>{projectName}</span></div>
+        {branch ? <div><GitBranch size={12} aria-hidden /><span>{branch}</span></div> : null}
+        <div><ProviderLogo engine={engine ?? { id: thread.engine, name: engineName }} size={14} decorative /><span>{thread.model ? `${engineName}, ${thread.model}` : engineName}</span></div>
+        {subtitle ? <div><Users size={12} aria-hidden /><span>{subtitle}</span></div> : null}
+        {state ? <div><Clock size={12} aria-hidden /><span>{runStateLabels[state]}, {compactAge(thread.updated_at)}</span></div> : null}
       </div>
     </div>,
     document.body,
@@ -219,7 +183,6 @@ export const ThreadRow = memo(function ThreadRow({
   thread,
   section,
   selected,
-  compact: _compact,
   multiline,
   multiSelected,
   focusable,
@@ -231,6 +194,7 @@ export const ThreadRow = memo(function ThreadRow({
   verb,
   actions,
   jumpHint,
+  disambiguator = null,
   bots = EMPTY_BOTS,
 }: {
   /** A row under its project folder: indented, status at the right. */
@@ -241,10 +205,11 @@ export const ThreadRow = memo(function ThreadRow({
   ledger?: boolean;
   /** Shown while the jump modifier is held. */
   jumpHint?: number | null;
+  /** Inline timestamp disambiguator when multiple visible threads in the same group share a title. */
+  disambiguator?: string | null;
   thread: Thread;
   section: SidebarSection;
   selected: boolean;
-  compact: boolean;
   multiline: boolean;
   multiSelected: boolean;
   focusable: boolean;
@@ -284,10 +249,12 @@ export const ThreadRow = memo(function ThreadRow({
         ? "Delegated bot waiting"
         : "Delegated bot failed"
       : null;
+  const subtitle = delegatedSubtitle(bots, thread.skill_profile);
   const details = [
     projectName,
     branch,
     thread.model ? `${engineName}, ${thread.model}` : engineName,
+    subtitle,
     delegatedStatus,
   ]
     .filter(Boolean)
@@ -349,12 +316,10 @@ export const ThreadRow = memo(function ThreadRow({
               <time className="row-age" dateTime={lifecycle.snoozed_until}>
                 {compactAge(lifecycle.snoozed_until)}
               </time>
-            ) : (
-              ledger
-                ? status.reason
-                  ? <span className="row-status tone-warn">{status.reason}</span>
-                  : null
-                : status.text
+            ) : ledger ? (
+              status.reason ? <span className="row-status tone-warn">{status.reason}</span> : null
+            ) : disambiguator && !status.hasIndicator ? null : (
+              status.text
             )}
           </span>
           <span className="row-actions">
@@ -362,8 +327,8 @@ export const ThreadRow = memo(function ThreadRow({
               <button
                 type="button"
                 className="row-action"
-                aria-label="Wake thread now"
-                title="Wake thread now"
+                aria-label="Wake chat now"
+                title="Wake chat now"
                 onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                 onClick={(event) => {
                   event.preventDefault();
@@ -376,8 +341,8 @@ export const ThreadRow = memo(function ThreadRow({
               <button
                 type="button"
                 className="row-action"
-                aria-label="Un-settle thread"
-                title="Un-settle thread"
+                aria-label="Un-settle chat"
+                title="Un-settle chat"
                 onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                 onClick={(event) => {
                   event.preventDefault();
@@ -391,7 +356,7 @@ export const ThreadRow = memo(function ThreadRow({
                 <button
                   type="button"
                   className="row-action"
-                  aria-label="Snooze thread"
+                  aria-label="Snooze chat"
                   title="Snooze"
                   onClick={(event) => {
                     event.preventDefault();
@@ -403,7 +368,7 @@ export const ThreadRow = memo(function ThreadRow({
                 <button
                   type="button"
                   className="row-action"
-                  aria-label="Settle thread"
+                  aria-label="Settle chat"
                   title="Settle"
                   onPointerDown={(event) => actions.onActionPress(event, thread, section)}
                   onClick={(event) => {
@@ -426,7 +391,7 @@ export const ThreadRow = memo(function ThreadRow({
       type="button"
       className="row-woke"
       aria-label="Dismiss Woke"
-      title="This thread woke early. Dismiss"
+      title="This chat woke early. Dismiss"
       onClick={(event) => {
         event.preventDefault();
         actions.onDismissWoke(thread);
@@ -442,8 +407,8 @@ export const ThreadRow = memo(function ThreadRow({
     <button
       type="button"
       className="row-pin"
-      aria-label="Unpin thread"
-      title="Unpin thread"
+      aria-label="Unpin chat"
+      title="Unpin chat"
       onClick={(event) => {
         event.preventDefault();
         actions.onUnpin(thread);
@@ -454,7 +419,6 @@ export const ThreadRow = memo(function ThreadRow({
   ) : null;
 
   const title = <span className="thread-row-title">{thread.title}</span>;
-  const subtitle = delegatedSubtitle(bots, thread.skill_profile);
 
   return (
     <li
@@ -487,7 +451,6 @@ export const ThreadRow = memo(function ThreadRow({
         data-unread={unread || undefined}
         data-multiline={multiline || undefined}
         data-nested={nested || undefined}
-        data-has-subtitle={subtitle ? "true" : undefined}
         href={routeHref({ name: "thread", id: thread.id })}
         aria-current={selected ? "page" : undefined}
         tabIndex={focusable ? 0 : -1}
@@ -559,7 +522,7 @@ export const ThreadRow = memo(function ThreadRow({
         </span>
         <span className="thread-row-body">
           {title}
-          {subtitle ? <span className="thread-row-name">{subtitle}</span> : null}
+          {disambiguator ? <span className="thread-row-disambig">{disambiguator}</span> : null}
         </span>
         {wokeMark}
         {pinMark}
@@ -581,6 +544,7 @@ export const ThreadRow = memo(function ThreadRow({
           branch={branch}
           engine={engine}
           engineName={engineName}
+          subtitle={subtitle}
           anchor={hover}
         />
       ) : null}

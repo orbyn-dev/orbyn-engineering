@@ -6,18 +6,19 @@ import type { AutopilotSecondEngineNotice } from "../../../generated/AutopilotSe
 import type { AutopilotReviewItem } from "../../../generated/AutopilotReviewItem";
 import type { BackgroundCrew } from "../../../generated/BackgroundCrew";
 import type { BackgroundRun } from "../../../generated/BackgroundRun";
-import { modeName, plural } from "../autopilot/approvals/areas";
+import { plural } from "../../../lib/format";
+import { modeName } from "../autopilot/approvals/areas";
 import { stopOf } from "../autopilot/approvals/ledger";
 import type { ApprovalRow, Risk } from "../autopilot/approvals/model";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
 import { SECRET_WHY, type TerminalWait } from "../../../product/state/terminalWaits";
 import { whenLong } from "../autopilot/approvals/when";
 import { friendlyBotName, looksLikeInternalId } from "../home/crewFormat";
-import { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard } from "./lowDisk";
+import { couldNotStartItems, couldNotStartNeedsSummaryItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard } from "./lowDisk";
 import { type NeedsItem } from "./model";
 export { only, rank, viewOf } from "./rank";
 
-export { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard };
+export { couldNotStartItems, couldNotStartNeedsSummaryItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard };
 
 const time = (text: string | null | undefined) => {
   const at = text ? Date.parse(text) : Number.NaN;

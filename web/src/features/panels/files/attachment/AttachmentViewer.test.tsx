@@ -54,7 +54,8 @@ describe("AttachmentViewer via FileTab", () => {
     expect(container.querySelector(".files-viewer")).not.toHaveAttribute("data-editor");
 
     await user.click(screen.getByRole("radio", { name: "Source" }));
-    expect(await screen.findByRole("textbox", { name: "Read first.md" })).toHaveValue("# First");
+    expect(await screen.findByRole("region", { name: "Read first.md" })).toHaveTextContent("# First");
+    expect(container.querySelector("textarea")).toBeNull();
     expect(container.querySelector(".files-viewer")).toHaveAttribute("data-editor", "true");
 
     rerender(<AttachmentViewer attachmentId="att-2" name="second.md" mime="text/markdown" />);
@@ -93,7 +94,7 @@ describe("AttachmentViewer via FileTab", () => {
     expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
     expect(frame.getAttribute("srcdoc")).toContain("default-src 'none'");
     await user.click(screen.getByRole("radio", { name: "Source" }));
-    expect(await screen.findByText("<script>alert(1)</script><p>Hello</p>")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Read page.html" })).toHaveTextContent("<script>alert(1)</script><p>Hello</p>");
   });
 
   it("renders an image attachment and revokes its object URL on unmount", async () => {
@@ -148,6 +149,6 @@ describe("AttachmentViewer via FileTab", () => {
     );
     expect(await screen.findByText("Attachment gone.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("textbox", { name: "Read notes.txt" })).toHaveValue("recovered");
+    expect(await screen.findByRole("region", { name: "Read notes.txt" })).toHaveTextContent("recovered");
   });
 });

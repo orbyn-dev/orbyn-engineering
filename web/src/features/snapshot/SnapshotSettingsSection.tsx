@@ -7,8 +7,6 @@ import {
   BUILT_IN_EXCLUDED_APPS,
   MAX_EXCLUDED_APP_LENGTH,
   MAX_EXCLUDED_APPS,
-  SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE,
-  SNAPSHOT_SETUP_AVAILABLE,
   excludedAppProblem,
   shortcutKeys,
   shortcutText,
@@ -153,7 +151,6 @@ function ExclusionDialog({ onClose }: { onClose(): void }) {
 export function SnapshotSettingsSection() {
   const status = useSnapshot((state) => state.status);
   const state = useSnapshot((state) => state.state);
-  const waitingFor = useSnapshot((state) => state.waitingFor);
   const enabled = useUi((user) => user.snapshotEnabled);
   const shortcut = useUi((user) => user.snapshotShortcut);
   const includeAccessibility = useUi((user) => user.snapshotIncludeAccessibility);
@@ -169,7 +166,6 @@ export function SnapshotSettingsSection() {
   if (status !== "ready" || !state?.supported) return null;
   const mac = state.platform === "macos";
   const accessibilityMissing = includeAccessibility && !state.permissions.accessibility;
-  const waiting = waitingFor === "accessibility" && accessibilityMissing;
 
   const setEnabled = (next: boolean) => {
     setPrefs({ snapshotEnabled: next });
@@ -241,8 +237,6 @@ export function SnapshotSettingsSection() {
             <p className="banner snapshot-warn">
               Accessibility is not allowed for Orbyn, so no text is read. Captures still work without it. Turn
               Orbyn on under System Settings › Privacy & Security › Accessibility; Orbyn never grants it itself.
-              {waiting ? <span className="snapshot-waiting"><i className="spin" aria-label="Waiting" />Waiting</span> : null}
-              {SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE ? <NativeButton variant="primary" size="sm" onClick={() => void setupAction("allow_accessibility")}>Allow Accessibility</NativeButton> : null}
             </p>
           ) : null}
 
@@ -259,7 +253,7 @@ export function SnapshotSettingsSection() {
             <span className="snapshot-added-count">{excluded.length === 0 ? "None added" : `${excluded.length} added`}</span>
             <NativeButton variant="ghost" size="sm" onClick={() => setEditingExclusions(true)}>Edit list…</NativeButton>
           </Row>
-          {SNAPSHOT_SETUP_AVAILABLE ? <Setup state={state} onOpen={() => openSetup("all")} /> : null}
+          <Setup state={state} onOpen={() => openSetup("all")} />
         </>
       ) : null}
 

@@ -70,9 +70,19 @@
   flex: none;
   width: 14px;
 }
+.popup-menu .menu-value {
+  margin-left: auto;
+  padding-left: 14px;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
 .popup-menu .menu-chev {
   margin-left: auto;
   color: var(--color-muted);
+}
+.popup-menu .menu-value + .menu-chev {
+  margin-left: 0;
 }
 .popup-menu .menu-shortcut {
   margin-left: auto;
@@ -80,16 +90,6 @@
   color: var(--color-muted);
   font-family: var(--font-mono);
   font-size: var(--text-label);
-}
-/* A row that carries a label of its own, such as Crew views and its Planned pill: the pill sits where a shortcut would. */
-.popup-menu .menu-planned-row {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 9px;
-}
-.popup-menu .menu-planned-row .pill {
-  margin-left: auto;
 }
 .menu-separator {
   height: 1px;

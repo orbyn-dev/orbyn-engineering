@@ -66,8 +66,9 @@ it("lets a 404 through, because it is the older-service signal the drawer falls 
 });
 
 it("does not mistake another failure for the missing route", async () => {
+  vi.stubGlobal("fetch", answer(502, { code: "tool_failed", message: "The tool failed." }));
   const failure = await deviceToolsApi().read("ios:7C2D-0001").catch((error: unknown) => error);
-  expect(failure).toBeInstanceOf(Error);
+  expect(failure).toMatchObject({ status: 502, code: "tool_failed" });
   expect(toolsRouteMissing(failure)).toBe(false);
 });
 

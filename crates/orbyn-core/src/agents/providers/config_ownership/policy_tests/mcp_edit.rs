@@ -45,7 +45,7 @@ const SECRETS: &[&str] = &[
     "args =",
 ];
 
-fn codex_plan(dir: &TempDir) -> ProfilePlan {
+pub(super) fn codex_plan(dir: &TempDir) -> ProfilePlan {
     ProfilePlan {
         engine: "codex".into(),
         connection: None,
@@ -62,7 +62,7 @@ fn codex_plan(dir: &TempDir) -> ProfilePlan {
     }
 }
 
-fn codex_view(plan: &ProfilePlan) -> ProviderConfigView {
+pub(super) fn codex_view(plan: &ProfilePlan) -> ProviderConfigView {
     plan.preview(&ProviderConfigPreviewRequest {
         edits: Vec::new(),
         mcp_edits: Vec::new(),
@@ -72,7 +72,10 @@ fn codex_view(plan: &ProfilePlan) -> ProviderConfigView {
     .config
 }
 
-fn preview(plan: &ProfilePlan, mcp_edits: Vec<ConfigMcpEdit>) -> Result<ProviderConfigPreview> {
+pub(super) fn preview(
+    plan: &ProfilePlan,
+    mcp_edits: Vec<ConfigMcpEdit>,
+) -> Result<ProviderConfigPreview> {
     plan.preview(&ProviderConfigPreviewRequest {
         edits: Vec::new(),
         mcp_edits,
@@ -80,7 +83,7 @@ fn preview(plan: &ProfilePlan, mcp_edits: Vec<ConfigMcpEdit>) -> Result<Provider
     })
 }
 
-fn add(
+pub(super) fn add(
     name: &str,
     transport: ConfigMcpTransport,
     command: Option<&str>,
@@ -98,8 +101,7 @@ fn add(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn update(
+pub(super) fn update(
     name: &str,
     rename_to: Option<&str>,
     transport: Option<ConfigMcpTransport>,
@@ -118,7 +120,7 @@ fn update(
     }
 }
 
-fn remove(name: &str) -> ConfigMcpEdit {
+pub(super) fn remove(name: &str) -> ConfigMcpEdit {
     ConfigMcpEdit {
         action: ConfigMcpAction::Remove,
         name: name.into(),
@@ -130,7 +132,7 @@ fn remove(name: &str) -> ConfigMcpEdit {
     }
 }
 
-fn assert_no_secret(value: &impl serde::Serialize) {
+pub(super) fn assert_no_secret(value: &impl serde::Serialize) {
     let text = serde_json::to_string(value).unwrap();
     for secret in SECRETS {
         assert!(
@@ -477,4 +479,34 @@ fn mcp_preview_apply_restore_returns_prior_bytes_and_names_only_changes() {
     assert!(!restored.mcp_changes[0].connection_changed);
     assert_no_secret(&restored);
     assert_eq!(restored.config.mcp.as_ref().unwrap().server_count, 2);
+}
+
+#[test]
+fn claude_profile_rejects_mcp_edits_in_preview_and_write() {
+    let dir = TempDir::new();
+    let path = dir.path().join("settings.json");
+    std::fs::write(&path, "{\"model\": \"sonnet\"}\n").unwrap();
+    let claude = ProfilePlan {
+        engine: "claude".into(),
+        kind: AdapterKind::ClaudeJson,
+        path,
+        ..codex_plan(&dir)
+    };
+    let generation = codex_view(&claude).generation.unwrap();
+    let add_docs = add(
+        "docs",
+        ConfigMcpTransport::Stdio,
+        Some("mcp-docs"),
+        None,
+        None,
+    );
+    let preview_err = preview(&claude, vec![add_docs.clone()]).unwrap_err();
+    assert_eq!(preview_err.code(), "invalid_input");
+    assert!(preview_err.to_string().contains("MCP servers"));
+
+    let write_err = claude
+        .write_with_mcp(&[], &[remove("missing")], false, &generation)
+        .unwrap_err();
+    assert_eq!(write_err.code(), "invalid_input");
+    assert!(write_err.to_string().contains("MCP servers"));
 }

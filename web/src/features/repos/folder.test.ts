@@ -3,9 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 const shell = vi.hoisted(() => ({ attached: true }));
 vi.mock("../../api/shell", () => ({ inDesktopApp: () => shell.attached }));
 
+import { withTauriBridge as bridgeWith } from "../../test-support";
 import { canPickFolder, FolderPickFailure, pickFolder } from "./folder";
 
-const bridgeWith = (invoke?: (command: string) => unknown) => { (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = invoke ? { invoke } : undefined; };
 afterEach(() => { bridgeWith(); shell.attached = true; });
 
 it("cannot pick in a plain browser tab, or in a window with no bridge", () => {

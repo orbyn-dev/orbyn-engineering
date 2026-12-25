@@ -1,7 +1,9 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { listenBridgeEvent } from "../../../api/bridge";
 import { api } from "../../../api/client";
 import type { ComputerMode, ComputerUseConfig } from "../../../api/types";
+import { isRecord } from "../../../lib/storage";
 import {
   computerOverlayClear,
   computerSafetyConfigure,
@@ -11,7 +13,6 @@ import {
   hasComputerSafetyBridge,
   installDoubleEscListener,
   isComputerSafetyHelperOwned,
-  listenComputerEvent,
   setComputerSafetyHelperOwned,
   subscribeComputerSafetyHelperOwned,
 } from "./computerSafety";
@@ -19,6 +20,8 @@ import {
   COMPUTER_PREVIEW_THUMBNAIL_EVENT,
   COMPUTER_TCC_UPDATED_EVENT,
   parseTccStatus,
+  readOptionalString,
+  safePreviewDataUrl as safeThumbnailUrl,
   type TccCompanionStatus,
 } from "./computerTccBridge";
 import {
@@ -81,21 +84,6 @@ export interface ComputerControlState extends PreviewStateSlice {
   resume(): Promise<void>;
   stopPanic(fromShell?: boolean): Promise<void>;
   reset(): void;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readOptionalString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function safeThumbnailUrl(value: unknown): string | null {
-  const str = readOptionalString(value);
-  return str && str.startsWith("data:image/") ? str : null;
 }
 
 function computeVisible(
@@ -186,7 +174,7 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
       const keepPreview = config.enabled || pausedByHuman;
       const mode: ComputerMode = config.enabled
         ? config.mode
-        : pausedByHuman || activeAppName !== null
+        : pausedByHuman
           ? state.mode
           : "off";
       return {
@@ -479,10 +467,6 @@ export const useComputerControlStore = create<ComputerControlState>((set, get) =
   },
 }));
 
-export function resetComputerControlStore(): void {
-  useComputerControlStore.getState().reset();
-}
-
 export interface UseComputerControlOptions {
   disableTauriBridge?: boolean;
   disableConfigSync?: boolean;
@@ -542,13 +526,13 @@ export function useComputerControl(options: UseComputerControlOptions = {}): Com
     if (disableTauriBridge) return;
     const s = useComputerControlStore.getState();
     const off = [
-      listenComputerEvent(OVERLAY_MODE_EVENT, (p) => { const m = parseOverlayModePayload(p); if (m === "guide_only" || m === "controlled") s.applyOverlayMode(m); }),
-      listenComputerEvent(OVERLAY_COMMAND_EVENT, (p) => s.applyOverlayCommand(p)),
-      listenComputerEvent(COMPUTER_PAUSED_EVENT, (p) => void s.pause((isRecord(p) ? readOptionalString(p.message) : null) ?? DEFAULT_PAUSE_REASON)),
-      listenComputerEvent(COMPUTER_INTERRUPTED_EVENT, () => s.handleInterrupted()),
-      listenComputerEvent(COMPUTER_ABORTED_EVENT, () => void s.stopPanic(true)),
-      listenComputerEvent(COMPUTER_PREVIEW_THUMBNAIL_EVENT, (p) => s.applyPreviewThumbnail(p)),
-      listenComputerEvent(COMPUTER_TCC_UPDATED_EVENT, (p) => s.applyTccStatus(p)),
+      listenBridgeEvent(OVERLAY_MODE_EVENT, (p) => { const m = parseOverlayModePayload(p); if (m === "guide_only" || m === "controlled") s.applyOverlayMode(m); }),
+      listenBridgeEvent(OVERLAY_COMMAND_EVENT, (p) => s.applyOverlayCommand(p)),
+      listenBridgeEvent(COMPUTER_PAUSED_EVENT, (p) => void s.pause((isRecord(p) ? readOptionalString(p.message) : null) ?? DEFAULT_PAUSE_REASON)),
+      listenBridgeEvent(COMPUTER_INTERRUPTED_EVENT, () => s.handleInterrupted()),
+      listenBridgeEvent(COMPUTER_ABORTED_EVENT, () => void s.stopPanic(true)),
+      listenBridgeEvent(COMPUTER_PREVIEW_THUMBNAIL_EVENT, (p) => s.applyPreviewThumbnail(p)),
+      listenBridgeEvent(COMPUTER_TCC_UPDATED_EVENT, (p) => s.applyTccStatus(p)),
     ];
     return () => { for (const u of off) u(); };
   }, [disableTauriBridge]);

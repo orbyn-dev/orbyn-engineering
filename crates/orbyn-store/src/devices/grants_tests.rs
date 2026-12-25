@@ -100,6 +100,38 @@ fn device_grants_revoke_one_thread_device_or_all() {
 }
 
 #[test]
+fn revoke_grants_for_device_scopes_deletion_to_one_device_across_threads() {
+    let f = fixture();
+    let project = f.store.thread(&f.thread).unwrap().project_id;
+    let other = thread_in(&f.store, &project);
+    f.store
+        .insert_device_grant(&f.thread, "sim-a", "alpha")
+        .unwrap();
+    f.store
+        .insert_device_grant(&other, "sim-a", "beta")
+        .unwrap();
+    f.store
+        .insert_device_grant(&f.thread, "sim-b", "alpha")
+        .unwrap();
+    f.store
+        .insert_device_grant(&other, "sim-b", "beta")
+        .unwrap();
+
+    assert_eq!(
+        f.store.revoke_grants_for_device("sim-a", "tester").unwrap(),
+        2
+    );
+    assert!(f.store.device_grant(&f.thread, "sim-a").unwrap().is_none());
+    assert!(f.store.device_grant(&other, "sim-a").unwrap().is_none());
+    assert!(f.store.device_grant(&f.thread, "sim-b").unwrap().is_some());
+    assert!(f.store.device_grant(&other, "sim-b").unwrap().is_some());
+    assert_eq!(
+        f.store.revoke_grants_for_device("sim-a", "tester").unwrap(),
+        0
+    );
+}
+
+#[test]
 fn a_grant_keeps_the_live_facts_and_an_absent_device_loses_it() {
     let f = fixture();
     let project = f.store.thread(&f.thread).unwrap().project_id;

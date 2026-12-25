@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { Thread } from "../../api/types";
-import { parsePatch } from "../panels/diff/diffModel";
+import { parsePatch } from "../../product/diff";
 import { arrangeThreads } from "../workspace/sidebar/groups";
 import { touchesOf } from "./prompts/approvalDetail";
 import { percentLabel } from "./composer/view/ComposerExtras";

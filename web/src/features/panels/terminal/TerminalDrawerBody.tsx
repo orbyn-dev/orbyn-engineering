@@ -27,9 +27,6 @@ import type { ProjectScript } from "../../../generated/ProjectScript";
 import { runProjectAction } from "../../../product/composer/runProjectAction";
 import { ProjectActionIcon } from "../../../product/ui/ProjectActionIcon";
 
-export { TerminalBar, runningCount } from "./TerminalBar";
-export { formatTerminalCwd } from "./terminalCwd";
-
 const MAIN = "main";
 /** Panes one tab holds; each is a shell of its own. */
 export const MAX_PANES = 4;

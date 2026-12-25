@@ -16,7 +16,7 @@ import { openPanelTab, startProject, type Service } from "./service";
 let site: Server;
 let origin = "";
 
-const ITEMS = ["Hard reload", "Zoom in", "Zoom out", "Actual size", "Appearance", "Show device toolbar", "Float over chat", "Move to another panel", "Open in separate window", "Clear cookies", "Clear cache"];
+const ITEMS = ["Hard reload", "Zoom in", "Zoom out", "Actual size", "Appearance", "Show device toolbar", "Move to another panel", "Open in separate window", "Clear cookies", "Clear cache"];
 
 test.beforeAll(async () => {
   // The page repaints every 50 ms, so the service has a new frame to send for as long as the test runs.

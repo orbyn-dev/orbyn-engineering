@@ -13,7 +13,7 @@
 // Variant builds (base/A/B/combined) are person-configured with `--variants <path>`; see
 // docs/counterexamples.md. Without a valid variant map this runner observes only the current
 // tree and advertises supportsVariants:false, so the core refuses comparisons through it.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
@@ -21,13 +21,12 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { clearTimeout, setTimeout } from "node:timers";
 import { fileURLToPath } from "node:url";
-import { createProcessTree, removeTempDirectory } from "./runner-process.mjs";
+import { SLOTS, argValue, createProcessTree, removeTempDirectory, sha256, treeState, validBuilder } from "./runner-process.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const WEB = resolve(HERE, "../../..");
 const NAME = "orbyn-browser-runner";
 const VERSION = "0.2.0";
-const SLOTS = ["base", "a", "b", "combined"];
 const ALL_FIXTURES = [
   { fixture: "reviewsSwitchIdentity", version: "1", digest: "18374e65d693c93ddc12b80305a3aeaaa7b76b80e1fb0949a0cb9a169f201bb6" },
   { fixture: "issuesSwitchIdentity", version: "1", digest: "20afcb4564fb99d156a386dab89973fa74000ad32beef061637f70b715a110f6" },
@@ -56,15 +55,6 @@ const DIGEST_FILES = [
   "../../real/service.ts",
 ];
 
-function argValue(flag) {
-  const at = process.argv.indexOf(flag);
-  return at > 1 && at + 1 < process.argv.length ? process.argv[at + 1] : null;
-}
-
-function sha256(data) {
-  return createHash("sha256").update(data).digest("hex");
-}
-
 function fileDigest(path) {
   return sha256(readFileSync(path));
 }
@@ -85,20 +75,6 @@ function directoryDigest(dir) {
   return hash.digest("hex");
 }
 
-function git(root, args) {
-  const run = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
-  return run.status === 0 ? run.stdout.trim() : null;
-}
-
-function treeState(root) {
-  if (!existsSync(root)) return null;
-  const commit = git(root, ["rev-parse", "HEAD"]);
-  const tree = git(root, ["rev-parse", "HEAD^{tree}"]);
-  const status = git(root, ["status", "--porcelain"]);
-  if (!commit || !tree || status === null) return null;
-  return { commit, tree, treeDigest: sha256(`tree:${tree}\nstatus:${status}`), clean: status === "" };
-}
-
 function buildStamp(ui) {
   try {
     return JSON.parse(readFileSync(join(ui, ".counterexample-build.json"), "utf8"));
@@ -106,10 +82,6 @@ function buildStamp(ui) {
     return null;
   }
 }
-
-const validBuilder = (builder) =>
-  typeof builder === "string" && builder.trim().length > 0 && builder.length <= 200 &&
-  ![...builder].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
 
 function stampProblem(stamp, state) {
   if (!stamp || typeof stamp !== "object") return "missing";
@@ -226,12 +198,14 @@ function failure(error) {
     durationMs: 0,
   };
 }
-function answer(response) {
-  process.stdout.write(JSON.stringify(response));
+async function answer(response) {
+  await new Promise((resolve) => {
+    process.stdout.write(JSON.stringify(response), () => resolve());
+  });
   process.exit(0);
 }
 if (!request || !FIXTURES.some((one) => one.fixture === request.fixture)) {
-  answer(failure("The runner cannot observe this fixture."));
+  await answer(failure("The runner cannot observe this fixture."));
 }
 
 function inspectVariant(slot, variant) {
@@ -298,9 +272,9 @@ let variant = null;
 let variantTarget = null;
 if (request.variant) {
   const slot = request.variant.slot;
-  if (!SLOTS.includes(slot)) answer(failure("The runner cannot observe this variant slot."));
+  if (!SLOTS.includes(slot)) await answer(failure("The runner cannot observe this variant slot."));
   const inspected = inspectVariant(slot, request.variant);
-  if (inspected.error) answer(failure(inspected.error));
+  if (inspected.error) await answer(failure(inspected.error));
   variant = inspected.tree;
   variantTarget = {
     slot,
@@ -486,4 +460,4 @@ try {
   browserTree = null;
   await cleanupTemp();
 }
-answer(response);
+await answer(response);

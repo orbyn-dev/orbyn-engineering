@@ -1,40 +1,9 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MockApi } from "../../../../mock/api";
-import { useConnection } from "../../../product/state/connection";
-import { installMockFetch } from "../../../test-support";
-import { useWrites } from "../writes/store";
-import { NeedsYouInbox } from "./NeedsYouInbox";
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { openInboxRow, posts, setupNeedsYouTest } from "./tests/test-support";
 
-let mock: MockApi;
-beforeAll(async () => {
-  installMockFetch();
-  await import("../../../app/App");
-  // App's first import is the cold module graph of the whole app; under a full-suite run it passes the 10 s default hook timeout.
-}, 60_000);
-beforeEach(() => {
-  mock = installMockFetch();
-  useConnection.setState({ remote: false });
-  useWrites.setState({ ops: {} });
-  window.location.hash = "";
-  window.localStorage.clear();
-});
-
-const posts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST");
-
-async function open() {
-  mock.reset("crew-merge-gate-waiting");
-  const user = userEvent.setup();
-  render(<NeedsYouInbox />);
-  const list = await screen.findByRole("list", { name: "Needs you" });
-  const row = await waitFor(() => {
-    const found = within(list).queryAllByRole("listitem").find((one) => one.getAttribute("data-kind") === "merge");
-    expect(found).toBeDefined();
-    return found!;
-  });
-  return { user, list, row };
-}
+const ctx = setupNeedsYouTest();
+const open = () => openInboxRow(ctx.mock, "crew-merge-gate-waiting", "merge");
 
 // needs-one-source-inbox and needs-one-source-merge-gate-waiting: the field's twelfth kind is a Merges row.
 describe("a merge the queue holds for the person's release (merge_gate_waiting)", () => {

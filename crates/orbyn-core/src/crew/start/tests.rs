@@ -99,3 +99,97 @@ fn worker_prompt_respects_coauthor_attribution_project_overrides() {
         "{reenabled_prompt}"
     );
 }
+
+#[tokio::test]
+async fn launch_route_invalid_and_fix_failure_do_not_strand_task_or_leak_leases() {
+    use std::sync::Arc;
+
+    use orbyn_contracts::{LeaseState, RouteRole};
+
+    use crate::crew::tests::support::harness::{Turn, brief, key, world};
+    use crate::store::CrewFix;
+
+    let stamp_pair = |crew_id: &str| {
+        let stamper = Stamper {
+            crew_id: CrewId::new(crew_id).unwrap(),
+            engine: CrewToken::new("alpha").unwrap(),
+            member: CrewMember::new("lead-01").unwrap(),
+            now: CrewTimestamp::new("2026-11-12T09:00:00Z").unwrap(),
+        };
+        let b = stamper.brief(&brief(json!({}))).unwrap();
+        let k = stamper.answer_key(&key(), &b.id).unwrap();
+        (b, k)
+    };
+
+    // 1. RouteFailure::Invalid must move the created task out of `briefed` to `needs_person`.
+    let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let lead = w.core.store.thread(&w.lead).unwrap();
+    let (b1, k1) = stamp_pair(&w.lead);
+    let res = w
+        .core
+        .launch_crew_task(Launch {
+            lead: &lead,
+            now: CrewTimestamp::new("2026-11-12T09:00:00Z").unwrap(),
+            brief: b1,
+            key: k1,
+            role: Some(RouteRole::Builder),
+            lane: Some(CrewToken::new("code").unwrap()),
+            lane_keeps_lead: false,
+            author_engine: Some(CrewToken::new("alpha").unwrap()),
+            prefix: "w",
+            prompt: None,
+            links: Links::default(),
+        })
+        .await;
+    assert!(res.is_err(), "mismatched role/lane must return Invalid");
+    let tasks = w.core.store.crew_tasks_in_crew(&w.lead).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(
+        tasks[0].0.state, "needs_person",
+        "RouteFailure::Invalid must not leave task stranded in briefed"
+    );
+
+    // 2. Failure in add_crew_fix after lease grants must release leases and move to needs_person.
+    let w2 = world(true, Arc::new(|_, _| Turn::Hang)).await;
+    let lead2 = w2.core.store.thread(&w2.lead).unwrap();
+    let (b2, k2) = stamp_pair(&w2.lead);
+    rusqlite::Connection::open(w2.core.config.data_dir.join("orbyn.sqlite3"))
+        .unwrap()
+        .execute_batch("DROP TABLE crew_fixes")
+        .unwrap();
+    let res2 = w2
+        .core
+        .launch_crew_task(Launch {
+            lead: &lead2,
+            now: CrewTimestamp::new("2026-11-12T09:00:00Z").unwrap(),
+            brief: b2,
+            key: k2,
+            role: Some(RouteRole::Builder),
+            lane: None,
+            lane_keeps_lead: false,
+            author_engine: Some(CrewToken::new("alpha").unwrap()),
+            prefix: "w",
+            prompt: None,
+            links: Links {
+                fix: Some(CrewFix {
+                    finding_id: "f-1".into(),
+                    subject_id: "s-1".into(),
+                    fix_task_id: "t-fix".into(),
+                    fingerprint: "fp-1".into(),
+                }),
+                ..Links::default()
+            },
+        })
+        .await;
+    assert!(res2.is_err(), "dropped crew_fixes table must fail launch");
+    let tasks2 = w2.core.store.crew_tasks_in_crew(&w2.lead).unwrap();
+    assert_eq!(tasks2.len(), 1);
+    assert_eq!(tasks2[0].0.state, "needs_person");
+    let leases = w2.core.store.crew_leases(&tasks2[0].0.id).unwrap();
+    assert!(!leases.is_empty(), "expected granted leases to exist");
+    assert_eq!(
+        leases.last().map(|l| l.state),
+        Some(LeaseState::Released),
+        "granted leases must be released on add_crew_fix failure: {leases:?}"
+    );
+}

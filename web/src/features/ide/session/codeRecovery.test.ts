@@ -118,26 +118,6 @@ it("recovers tabs, cursors, selection, mode and drafts across two different ephe
   });
 });
 
-it("migrates and cleans up legacy v1 port-keyed entries in one shot", () => {
-  const id = rootKey(root);
-  const legacyModeKey = "orbyn.code.v1:" + JSON.stringify(["http://127.0.0.1:40001", "mode"]);
-  const legacyViewKey = "orbyn.code.v1:" + JSON.stringify(["http://127.0.0.1:40001", id]);
-  sessionStorage.setItem(legacyModeKey, JSON.stringify("ide"));
-  sessionStorage.setItem(legacyViewKey, JSON.stringify({
-    tabs: [{ path: "src/main.ts", text: "legacy draft", base: "r1" }],
-    active: "src/main.ts",
-    second: null,
-    width: 252,
-    tool: "Explorer",
-    terminal: false,
-  }));
-
-  expect(previousMode()).toBe("ide");
-  expect(previousView(id)?.tabs).toEqual([{ path: "src/main.ts", text: "legacy draft", base: "r1" }]);
-  expect(sessionStorage.getItem(legacyModeKey)).toBeNull();
-  expect(sessionStorage.getItem(legacyViewKey)).toBeNull();
-});
-
 it("preserves dotfiles and legitimate token/secret source files in clean and dirty tab recovery", () => {
   const paths = [
     ".gitignore",

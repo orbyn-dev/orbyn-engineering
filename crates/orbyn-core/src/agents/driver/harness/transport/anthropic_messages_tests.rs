@@ -57,7 +57,7 @@ fn turn_input() -> TurnInput {
     }
 }
 
-fn read_file_tool() -> ToolDefinition {
+pub(super) fn read_file_tool() -> ToolDefinition {
     ToolDefinition {
         name: "read_file".into(),
         description: "Read a file".into(),
@@ -65,7 +65,7 @@ fn read_file_tool() -> ToolDefinition {
     }
 }
 
-fn sse(frames: &[&str]) -> Resp {
+pub(super) fn sse(frames: &[&str]) -> Resp {
     Resp::Sse(
         frames
             .iter()

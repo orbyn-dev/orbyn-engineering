@@ -4,21 +4,21 @@
 import { render, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
-import type { Thread } from "../../../api/types";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { emptyLog } from "../../../product/timeline/projection";
 import type { ToolItem } from "../../../product/timeline/types";
 import { installMockFetch } from "../../../test-support";
+import { makeTestThread } from "../tests/threadFixtures";
 import { SideChatPanel } from "../view/SideChatPanel";
 
 vi.mock("../composer/Composer", () => ({
   Composer: ({ thread }: { thread: { id: string } }) => <div data-testid="composer">{`Composer for ${thread.id}`}</div>,
 }));
 
-const parent = { id: "t-main", project_id: "p", title: "Fix login redirect", engine: "claude", model: null, cwd: "/repo", worktree: null, active_run: null, last_run_state: null, scratch: false, created_at: "2026-11-01T00:00:00Z", lifecycle: { relation: null, parent_thread_id: null, permission_mode: "supervised" } } as unknown as Thread;
-const side = { ...parent, id: "t-side", title: "Side chat", created_at: "2026-11-02T00:00:00Z", lifecycle: { relation: "side", parent_thread_id: "t-main", permission_mode: "supervised" } } as unknown as Thread;
+const parent = makeTestThread({ id: "t-main", project_id: "p", title: "Fix login redirect", engine: "claude", cwd: "/repo", created_at: "2026-11-01T00:00:00Z" });
+const side = makeTestThread({ ...parent, id: "t-side", title: "Side chat", created_at: "2026-11-02T00:00:00Z", lifecycle: { relation: "side", parent_thread_id: "t-main", permission_mode: "supervised" } });
 
 const RG = 'rg -n "inside(" auth/ e2e/';
 const found = 'auth/redirect.ts:16:  return inside(next) ? next : "/"\nauth/next.ts:1:export function inside(next) {\ne2e/login.spec.ts:24:  expect(inside(page.url()))';

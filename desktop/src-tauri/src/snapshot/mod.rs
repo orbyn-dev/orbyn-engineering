@@ -11,9 +11,6 @@ mod exclusion;
 mod flow;
 #[cfg(target_os = "macos")]
 mod macos;
-// The both-Shift and modifier-pair rules; the native key tap that feeds them is not built, so only tests use them.
-#[cfg_attr(not(test), allow(dead_code))]
-mod modifier_gesture;
 mod overlay;
 mod pending;
 pub(crate) mod settings;
@@ -103,6 +100,9 @@ pub struct SnapShot {
     pub(crate) pending: Arc<Mutex<Pending>>,
     pub(crate) gate: Arc<Gate>,
     registration: Mutex<Registration>,
+    /// Lightweight mirror of `(registered, message)` never held across OS global-shortcut calls,
+    /// so main-thread `state()` reads stay deadlock-free and never fall back to `(false, None)`.
+    registration_view: Mutex<(bool, Option<String>)>,
     screen_recording_setup: Mutex<ScreenRecordingSetup>,
     reaper_sync: Arc<(Mutex<ReaperState>, Condvar)>,
     #[cfg(test)]
@@ -119,6 +119,7 @@ impl Default for SnapShot {
             pending: pending.clone(),
             gate: Arc::new(Gate::default()),
             registration: Mutex::new(Registration::default()),
+            registration_view: Mutex::new((false, None)),
             screen_recording_setup: Mutex::new(ScreenRecordingSetup::default()),
             reaper_sync: Arc::new((
                 Mutex::new(ReaperState {
@@ -216,10 +217,11 @@ impl SnapShot {
             Ok(settings) => settings.clone(),
             Err(_) => Settings::default(),
         };
-        let (registered, message) = match self.registration.try_lock() {
-            Ok(registration) => (registration.registered, registration.message.clone()),
-            Err(_) => (false, None),
-        };
+        let (registered, message) = self
+            .registration_view
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         state::compute(&settings, registered, message, &facts)
     }
 
@@ -295,6 +297,11 @@ impl SnapShot {
         let supported = platform::facts().supported;
         if let Ok(mut registration) = self.registration.lock() {
             shortcut::apply(app, &settings, &mut registration, supported);
+            let mut view = self
+                .registration_view
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *view = (registration.registered, registration.message.clone());
         }
     }
 
@@ -418,5 +425,30 @@ mod tests {
             "the expired capture is gone"
         );
         assert!(pending.take(&fresh).is_some(), "the fresh capture is kept");
+    }
+
+    #[test]
+    fn state_with_preserves_registered_state_while_registration_lock_is_contended() {
+        let snapshot = SnapShot::default();
+        {
+            let mut settings = snapshot.settings.lock().unwrap();
+            settings.snapshot_enabled = true;
+            *snapshot.registration_view.lock().unwrap() = (true, None);
+        }
+        // Hold `self.registration` to simulate an active OS global-shortcut registration call.
+        let _contended = snapshot.registration.lock().unwrap();
+        let state = snapshot.state_with(PlatformFacts {
+            supported: true,
+            platform: "macos",
+            message: None,
+            permissions: state::Permissions {
+                screen_recording: true,
+                accessibility: true,
+            },
+        });
+        assert!(
+            state.shortcut_registered,
+            "state_with must not drop to unregistered while registration lock is held"
+        );
     }
 }

@@ -49,7 +49,7 @@ export interface CodeReply {
   truncated?: boolean;
 }
 
-export type CallStatus = "running" | "waiting" | "done" | "failed" | "declined" | "expired" | "refused" | "interrupted" | "unknown";
+export type CallStatus = "running" | "waiting" | "done" | "failed" | "declined" | "interrupted" | "unknown";
 
 export interface CodeCall {
   index: number;

@@ -1,7 +1,8 @@
+import { plural as pluralOf } from "../../../lib/format";
 import { routeHref } from "../../../product/state/route";
 import { Loading } from "../../../product/ui/states";
 import type { AutopilotAreaEvent } from "../../../generated/AutopilotAreaEvent";
-import { modeName, plural as pluralOf, rowView, stamp } from "../autopilot/approvals/areas";
+import { modeName, rowView, stamp } from "../autopilot/approvals/areas";
 import type { DashboardClient } from "./contract";
 import { text } from "./model";
 import { useAreaTrail, type AreaTrail } from "./useDashboard";

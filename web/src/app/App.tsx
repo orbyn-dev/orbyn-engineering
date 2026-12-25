@@ -1,12 +1,18 @@
-import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from "react";
 import { bridge } from "../api/bridge";
-import { ApiFailure, api, setUnauthorizedHandler } from "../api/client";
+import { ApiFailure, NETWORK_ERROR, api, setUnauthorizedHandler } from "../api/client";
 import { followEnvironmentTheme } from "../api/environmentEvents";
+import { desktopServiceOrigin } from "../api/origin";
 import { followShell, readShellStatus } from "../api/shell";
+import { readToken } from "../api/token";
 import { adoptEnvironmentTheme } from "./environmentTheme";
+import { AWAKE, registerRefresh } from "../lib/dataRefresh";
 import { toFailure } from "../lib/useAsync";
 import { useUi, applyTheme } from "../product/state/ui";
+import { Logo } from "../product/ui/Logo";
+import { clearBootPrefetch, useWorkspace } from "../product/state/workspace";
 import { ErrorState, Splash } from "../product/ui/states";
+import { BootWindowChrome } from "./TitleBar";
 import { onShellEvent, ScreenBoundary, Shell } from "./shell";
 import { useConnection, watchConnection } from "../product/state/connection";
 import { migrateLegacyModelPrefsOnce } from "../product/state/modelStore";
@@ -14,17 +20,34 @@ import { migrateLegacyModelPrefsOnce } from "../product/state/modelStore";
 import { useIdeMode } from "../features/ide/ideModeStore";
 import { upgradeToast } from "../product/state/healthToasts";
 
-function DeferredHost({ load }: { load: () => Promise<ComponentType<Record<string, never>>> }) {
+export function DeferredHost({
+  label,
+  load,
+  onError,
+}: {
+  label: string;
+  load: () => Promise<ComponentType<Record<string, never>>>;
+  onError?: (error: unknown) => void;
+}) {
   const [Host, setHost] = useState<ComponentType<Record<string, never>> | null>(null);
   useEffect(() => {
     let live = true;
-    void load()
-      .then((Comp) => { if (live) setHost(() => Comp); })
-      .catch(() => undefined);
+    void load().then(
+      (Comp) => { if (live) setHost(() => Comp); },
+      (error: unknown) => {
+        if (!live) return;
+        console.error(`[DeferredHost] Failed to load ${label}:`, error);
+        onError?.(error);
+      },
+    );
     return () => { live = false; };
-  }, [load]);
+  }, [label, load, onError]);
   return Host ? <Host /> : null;
 }
+
+const onQuitGuardLoadError = () => {
+  useUi.getState().pushToast("Couldn't load the unsaved-changes guard. Reload if closing behaves unexpectedly.");
+};
 
 const loadCodeQuitGuard = () => import("./shell/quit/CodeQuitGuard").then((m) => m.CodeQuitGuard);
 const loadSnapshotRuntime = () => import("../features/snapshot").then((m) => m.SnapshotRuntime);
@@ -146,6 +169,10 @@ function LivePillHost() {
   );
 }
 
+function isAuxiliaryRoute(hash: string): boolean {
+  return Boolean(matchPreviewWindowRoute(hash) || launcherWindowRoute(hash) || isComputerOverlayRoute(hash));
+}
+
 /** A platform design screen (dev builds only) skips the boot and makes no request. */
 export function App() {
   const hash = useSyncExternalStore(subscribeHash, readHash);
@@ -156,23 +183,41 @@ export function App() {
     query?.addEventListener?.("change", sync);
     return () => query?.removeEventListener?.("change", sync);
   }, []);
+  const auxiliary = isAuxiliaryRoute(hash);
   if (__ORBYN_PREVIEWS__ && hash.startsWith("#/preview/")) {
-    return <DevPreviewHost hash={hash} fallback={<BootedApp />} />;
+    return <DevPreviewHost hash={hash} fallback={<BootedApp auxiliary={auxiliary} />} />;
   }
   if (isLivePillRoute(hash)) {
     return <LivePillHost />;
   }
   return <>
-    {bridge()?.invoke && !matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) && !isComputerOverlayRoute(hash) ? (
-      <DeferredHost load={loadCodeQuitGuard} />
+    {bridge()?.invoke && !auxiliary ? (
+      <DeferredHost label="CodeQuitGuard" load={loadCodeQuitGuard} onError={onQuitGuardLoadError} />
     ) : null}
-    <BootedApp />
+    <BootedApp auxiliary={auxiliary} />
   </>;
 }
 
-function BootedApp() {
+function isLoopbackHost(host: string): boolean {
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1" || host.endsWith(".localhost");
+}
+
+function canPreflightBoot(): boolean {
+  if (typeof window !== "undefined" && isAuxiliaryRoute(window.location.hash)) return false;
+  if (readToken() !== null || typeof bridge()?.invoke === "function") return true;
+  try {
+    if (desktopServiceOrigin(window.location) !== null) return true;
+  } catch {
+    return false;
+  }
+  return typeof window !== "undefined" && isLoopbackHost(window.location.hostname);
+}
+
+function BootedApp({ auxiliary }: { auxiliary: boolean }) {
   const [boot, setBoot] = useState<Boot>({ state: "loading" });
   const theme = useUi((state) => state.theme);
+  const preflightedRef = useRef(false);
+  const bootAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     applyTheme(theme);
@@ -184,8 +229,19 @@ function BootedApp() {
   }, [theme]);
 
   const start = useCallback(() => {
+    bootAbortRef.current?.abort();
+    clearBootPrefetch();
+    preflightedRef.current = false;
     const abort = new AbortController();
+    bootAbortRef.current = abort;
     setBoot({ state: "loading" });
+    const preflight = canPreflightBoot();
+    preflightedRef.current = preflight;
+    if (preflight) {
+      useWorkspace.getState().prefetchBoot(abort.signal);
+      void readShellStatus(abort.signal).catch(() => undefined);
+      void useIdeMode.getState().load(abort.signal);
+    }
     api.info(abort.signal).then(
       (info) => {
         adoptEnvironmentTheme(info.environment_theme);
@@ -197,29 +253,56 @@ function BootedApp() {
       (error: unknown) => {
         if (abort.signal.aborted) return;
         const failure = toFailure(error);
+        abort.abort();
+        clearBootPrefetch();
+        preflightedRef.current = false;
         setBoot(failure.status === 401 ? { state: "sign-in" } : { state: "failed", failure });
       },
     );
-    return () => abort.abort();
+    return () => {
+      bootAbortRef.current?.abort();
+      clearBootPrefetch();
+      preflightedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => setBoot({ state: "sign-in" }));
+    setUnauthorizedHandler(() => {
+      bootAbortRef.current?.abort();
+      clearBootPrefetch();
+      preflightedRef.current = false;
+      setBoot({ state: "sign-in" });
+    });
     return start();
   }, [start]);
 
   const ready = boot.state === "ready";
   useEffect(() => {
     if (!ready) return;
-    // The theme streams as it is set; a focus re-check covers a missed frame and Crew Preview switched by a restarted service. A re-check that fails turns the flag off.
-    const recheck = () => void api.info().then((info) => { adoptEnvironmentTheme(info.environment_theme); useConnection.setState({ crewPreview: info.crew_preview === true }); }, () => useConnection.setState({ crewPreview: false }));
-    const stopTheme = followEnvironmentTheme((theme) => adoptEnvironmentTheme(theme));
-    window.addEventListener("focus", recheck);
-    return () => {
-      window.removeEventListener("focus", recheck);
-      stopTheme();
-    };
+    return followEnvironmentTheme((theme) => adoptEnvironmentTheme(theme));
   }, [ready]);
+  useEffect(() => {
+    if (!ready) return;
+    // The theme streams as it is set; a focus re-check covers a missed frame and Crew Preview switched by a restarted service. A re-check that fails turns the flag off.
+    const recheck = () =>
+      void api.info().then(
+        (info) => {
+          adoptEnvironmentTheme(info.environment_theme);
+          useConnection.setState({ crewPreview: info.crew_preview === true });
+        },
+        () => useConnection.setState({ crewPreview: false }),
+      );
+    if (auxiliary) {
+      window.addEventListener("focus", recheck);
+      return () => window.removeEventListener("focus", recheck);
+    }
+    return registerRefresh(
+      (what) => what === AWAKE,
+      (heard) => {
+        if (heard.includes(AWAKE)) recheck();
+      },
+    );
+  }, [ready, auxiliary]);
   useEffect(() => {
     if (!ready) return;
     return watchConnection((signal) =>
@@ -235,8 +318,10 @@ function BootedApp() {
   }, [ready]);
   useEffect(() => {
     if (!ready) return;
-    void readShellStatus().catch(() => undefined);
-    void useIdeMode.getState().load();
+    if (!preflightedRef.current) {
+      void readShellStatus().catch(() => undefined);
+      void useIdeMode.getState().load();
+    }
     void migrateLegacyModelPrefsOnce().catch(() => undefined);
     const preview = matchPreviewWindowRoute(window.location.hash);
     const auxiliary = Boolean(preview || launcherWindowRoute(window.location.hash) || isComputerOverlayRoute(window.location.hash));
@@ -250,23 +335,48 @@ function BootedApp() {
   switch (boot.state) {
     case "loading":
       return (
-        <Splash label="Connecting to Orbyn" />
+        <>
+          <BootWindowChrome />
+          <Splash label="Connecting to Orbyn" />
+        </>
       );
     case "sign-in":
       // Sign-in is its own chunk, so the boot screen keeps the splash until its code arrives, and a chunk
       // that does not arrive is answered by the boundary rather than by a blank window.
       return (
-        <ScreenBoundary>
-          <Suspense fallback={<Splash label="Connecting to Orbyn" />}>
-            <SignIn onSignedIn={start} />
-          </Suspense>
-        </ScreenBoundary>
+        <>
+          <BootWindowChrome />
+          <ScreenBoundary>
+            <Suspense fallback={<Splash label="Connecting to Orbyn" />}>
+              <SignIn onSignedIn={start} />
+            </Suspense>
+          </ScreenBoundary>
+        </>
       );
     case "failed":
       return (
-        <main className="boot">
-          <ErrorState title="Can't reach Orbyn" failure={boot.failure} onRetry={start} />
-        </main>
+        <>
+          <BootWindowChrome />
+          <main className="standalone service-boot-failed">
+            <div className="standalone-card">
+              <span className="standalone-brand">
+                <Logo size={28} />
+                Orbyn Engineering
+              </span>
+              <ErrorState
+                heading="h1"
+                title="Can't reach Orbyn"
+                failure={boot.failure}
+                hint={
+                  boot.failure.code === "unavailable" || boot.failure.code === NETWORK_ERROR
+                    ? "Check that the Orbyn service is running and try again."
+                    : undefined
+                }
+                onRetry={start}
+              />
+            </div>
+          </main>
+        </>
       );
     case "ready": {
       if (isComputerOverlayRoute(window.location.hash)) {
@@ -279,14 +389,14 @@ function BootedApp() {
       }
       return (
         <>
-          <DeferredHost load={loadSnapshotRuntime} />
+          <DeferredHost label="SnapshotRuntime" load={loadSnapshotRuntime} />
           {preview ? (
             <Suspense fallback={null}>
               <PreviewWindow {...preview} />
             </Suspense>
           ) : (
             <>
-              <DeferredHost load={loadLauncherRuntime} />
+              <DeferredHost label="LauncherRuntime" load={loadLauncherRuntime} />
               <Shell />
             </>
           )}

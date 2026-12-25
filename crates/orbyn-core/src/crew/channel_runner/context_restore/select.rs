@@ -306,7 +306,7 @@ impl Core {
                 ));
             };
             let candidate = &record.candidate;
-            if !candidate.selectable || candidate.source_digest != item.source_digest {
+            if candidate.source_digest != item.source_digest {
                 return Err(refuse(
                     422,
                     "restore_item_unavailable",
@@ -318,6 +318,13 @@ impl Core {
                     422,
                     "restore_item_unavailable",
                     "A selected recorded item is too large to restore (over 4 KiB).",
+                ));
+            }
+            if !candidate.selectable {
+                return Err(refuse(
+                    422,
+                    "restore_item_unavailable",
+                    "A selected recorded item is no longer available. Refresh the candidates and select again.",
                 ));
             }
             let mut entry = json!({

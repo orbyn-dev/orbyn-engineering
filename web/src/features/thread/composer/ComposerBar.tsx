@@ -1,13 +1,14 @@
-import { ArrowUp, ListPlus, Plus, Square } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { ArrowUp, ChevronDown, ListPlus, Plus, Square } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { EngineStatus, ModelInfo, Thread } from "../../../api/types";
+import { isOrbynHarnessEngine, parseHarnessModel } from "../../../product/engines/harnessModel";
 import { isUnmanaged } from "../../../product/engines/unmanaged";
 import { UnmanagedLabel } from "../../../product/engines/UnmanagedLabel";
 import { shortModelName } from "../../../product/state/modelStore";
 import { useCommand } from "../../../product/shell/shortcuts";
 import type { StashedPrompt } from "../../../product/state/ui";
 import { Presence } from "../../../ui/Presence";
-import { resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { ComposerDictateButton, ComposerStartVoiceButton } from "../../voice";
 import { ComposerPlusMenu } from "./menu/ComposerPlusMenu";
 import { ContextMeter } from "./view/ComposerExtras";
@@ -87,15 +88,14 @@ export function ComposerBar({
 }) {
   const menuId = useId();
   const menuRef = useRef<HTMLDivElement>(null);
+  const modelButtonRef = useRef<HTMLButtonElement>(null);
   const stopButtonRef = useRef<HTMLButtonElement>(null);
   const stopFocusedRef = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [modelPicker, setModelPicker] = useState<{ anchor: DOMRect; trigger: HTMLElement } | null>(null);
-  const globalProfile = useCrewProfiles((state) => state.global);
-  const projectProfile = useCrewProfiles((state) => (thread.project_id ? state.projects[thread.project_id] : undefined));
-  const chiefAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, "chief_of_staff");
   const unmanaged = isUnmanaged(engine);
-  const raw = model?.label ?? thread.model;
+  const harnessParsed = isOrbynHarnessEngine(thread.engine) && model ? parseHarnessModel(model) : null;
+  const raw = harnessParsed ? harnessParsed.modelName : (model?.label ?? thread.model);
   const modelValue = toolbarModel(raw ? shortModelName(raw) : engineName);
   const stopDisabled = stopping || serviceDown;
   const showVoiceStart = !busy && !draft.trim() && !hasPendingAttachments && !pasteReviewBlocked;
@@ -116,7 +116,7 @@ export function ComposerBar({
   }, [busy, stopDisabled, fieldRef]);
 
   useCommand("modelPicker.toggle", () => {
-    const anchor = plus.current;
+    const anchor = modelButtonRef.current ?? plus.current;
     if (!anchor || busy || !engine || anchor.closest("[data-side-chat]")) return false;
     setMenuOpen(false);
     traits.close();
@@ -140,98 +140,120 @@ export function ComposerBar({
         aria-label="Attach files"
         onChange={(event) => upload(event.target.files)}
       />
-      <div
-        className="composer-pill"
-        style={{ "--composer-bot-accent": chiefAvatar.colorHex } as CSSProperties}
-      >
-        <button
-          ref={plus}
-          type="button"
-          className={menuOpen ? "composer-pill-btn open" : "composer-pill-btn"}
-          aria-label="Composer actions"
-          title="Composer actions"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          aria-controls={menuId}
-          onClick={() => {
-            if (modelPicker || traits.isOpen) {
-              setModelPicker(null);
-              traits.close();
-              setMenuOpen(false);
-              return;
-            }
-            setMenuOpen((open) => !open);
-          }}
-        >
-          <Plus size={16} aria-hidden />
-        </button>
+      <div className="composer-pill">
         {field}
-        <span className="composer-pill-actions">
-          {contextMeter ? <ContextMeter threadId={thread.id} disabled={busy} /> : null}
-          {onInsertTranscript ? (
-            <ComposerDictateButton
-              threadId={thread.id}
-              disabled={serviceDown}
-              onInsertTranscript={onInsertTranscript}
-            />
-          ) : null}
-          {busy ? (
-            <button
-              ref={stopButtonRef}
-              type="button"
-              className="send-btn stop-btn"
-              aria-label="Stop"
-              title={stopping ? "Stopping run…" : "Stop this run"}
-              aria-busy={stopping || undefined}
-              disabled={stopDisabled}
-              onFocus={() => {
-                stopFocusedRef.current = true;
-              }}
-              onBlur={(event) => {
-                if (event.relatedTarget !== null) {
-                  stopFocusedRef.current = false;
-                  return;
-                }
-                queueMicrotask(() => {
-                  const button = stopButtonRef.current;
-                  if (button && !button.disabled && document.activeElement !== button) {
-                    stopFocusedRef.current = false;
-                  }
-                });
-              }}
-              onClick={() => {
-                stopFocusedRef.current = false;
-                fieldRef.current?.focus({ preventScroll: true });
-                void stop();
-              }}
-            >
-              <Square size={12} fill="currentColor" aria-hidden />
-            </button>
-          ) : null}
-          {showVoiceStart ? (
-            <ComposerStartVoiceButton threadId={thread.id} disabled={serviceDown} />
-          ) : !busy || draft.trim() || canSend || pasteReviewBlocked ? (
-            <button
-              type="submit"
-              className={busy ? "send-btn queue-btn" : "send-btn"}
-              data-composer-action="send"
-              title={pasteReviewBlocked ? "Review keys before sending" : busy ? followUp : "Send"}
-              aria-label={
-                pasteReviewBlocked
-                  ? "Send blocked until keys reviewed"
-                  : serviceDown
-                    ? "Send, unavailable"
-                    : busy
-                      ? followUp
-                      : "Send"
+        <div className="composer-pill-row">
+          <button
+            ref={plus}
+            type="button"
+            className={menuOpen ? "composer-pill-btn open" : "composer-pill-btn"}
+            aria-label="Composer actions"
+            title="Composer actions"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-controls={menuId}
+            onClick={() => {
+              if (modelPicker || traits.isOpen) {
+                setModelPicker(null);
+                traits.close();
+                setMenuOpen(false);
+                return;
               }
-              aria-busy={sending || undefined}
-              disabled={!canSend || pasteReviewBlocked}
-            >
-              {busy && followUp === "Queue" ? <ListPlus size={17} aria-hidden /> : <ArrowUp size={16} aria-hidden />}
-            </button>
-          ) : null}
-        </span>
+              setMenuOpen((open) => !open);
+            }}
+          >
+            <Plus size={16} aria-hidden />
+          </button>
+          <button
+            ref={modelButtonRef}
+            type="button"
+            className="composer-control composer-model-chip"
+            data-model-trigger=""
+            aria-label={`Model: ${raw || modelValue}`}
+            title={raw && raw !== modelValue ? raw : undefined}
+            aria-haspopup="dialog"
+            aria-expanded={modelPicker?.trigger === modelButtonRef.current}
+            disabled={!engine || busy}
+            onClick={(event) => {
+              setMenuOpen(false);
+              openModel(event.currentTarget);
+            }}
+          >
+            {harnessParsed?.profileName ? (
+              <ProviderLogo provider={harnessParsed.brand} size={14} decorative />
+            ) : engine ? (
+              <ProviderLogo engine={engine} size={14} decorative />
+            ) : null}
+            <span>{modelValue}</span>
+            <ChevronDown size={12} aria-hidden />
+          </button>
+          <span className="composer-pill-actions">
+            {contextMeter ? <ContextMeter threadId={thread.id} disabled={busy} /> : null}
+            {onInsertTranscript ? (
+              <ComposerDictateButton
+                threadId={thread.id}
+                disabled={serviceDown}
+                onInsertTranscript={onInsertTranscript}
+              />
+            ) : null}
+            {busy ? (
+              <button
+                ref={stopButtonRef}
+                type="button"
+                className="send-btn stop-btn"
+                aria-label="Stop"
+                title={stopping ? "Stopping run…" : "Stop this run"}
+                aria-busy={stopping || undefined}
+                disabled={stopDisabled}
+                onFocus={() => {
+                  stopFocusedRef.current = true;
+                }}
+                onBlur={(event) => {
+                  if (event.relatedTarget !== null) {
+                    stopFocusedRef.current = false;
+                    return;
+                  }
+                  queueMicrotask(() => {
+                    const button = stopButtonRef.current;
+                    if (button && !button.disabled && document.activeElement !== button) {
+                      stopFocusedRef.current = false;
+                    }
+                  });
+                }}
+                onClick={() => {
+                  stopFocusedRef.current = false;
+                  fieldRef.current?.focus({ preventScroll: true });
+                  void stop();
+                }}
+              >
+                <Square size={12} fill="currentColor" aria-hidden />
+              </button>
+            ) : null}
+            {showVoiceStart ? (
+              <ComposerStartVoiceButton threadId={thread.id} disabled={serviceDown} />
+            ) : !busy || draft.trim() || canSend || pasteReviewBlocked ? (
+              <button
+                type="submit"
+                className={busy ? "send-btn queue-btn" : "send-btn"}
+                data-composer-action="send"
+                title={pasteReviewBlocked ? "Review keys before sending" : busy ? followUp : "Send"}
+                aria-label={
+                  pasteReviewBlocked
+                    ? "Send blocked until keys reviewed"
+                    : serviceDown
+                      ? "Send, unavailable"
+                      : busy
+                        ? followUp
+                        : "Send"
+                }
+                aria-busy={sending || undefined}
+                disabled={!canSend || pasteReviewBlocked}
+              >
+                {busy && followUp === "Queue" ? <ListPlus size={17} aria-hidden /> : <ArrowUp size={16} aria-hidden />}
+              </button>
+            ) : null}
+          </span>
+        </div>
       </div>
       <ComposerPlusMenu
         id={menuId}
@@ -244,7 +266,7 @@ export function ComposerBar({
         modelValue={modelValue}
         modelTitle={raw || modelValue}
         modelDisabled={!engine || busy}
-        modelOpen={modelPicker !== null}
+        modelOpen={modelPicker?.trigger === plus.current}
         modelNote={<UnmanagedLabel engine={engine} />}
         onOpenModel={openModel}
         effortLabel={effortShown ? effortLevel?.label ?? "Default" : null}

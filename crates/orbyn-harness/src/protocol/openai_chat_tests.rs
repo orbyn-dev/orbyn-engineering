@@ -254,16 +254,19 @@ fn parser_hardening_truncation_eof_bad_index_non_object_args_and_duplicate_ids()
             finish_reason: "eof".into()
         }
     );
-    // Missing tool_calls[].index fails closed.
-    assert!(matches!(
-        feed_events(&[
-            r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"c1","function":{"name":"read_file","arguments":"{}"}}]}}]}"#,
-            done_tc,
-            "data: [DONE]",
-        ])
-        .unwrap_err(),
-        ProtocolError::InvalidToolCall { .. }
-    ));
+    // Explicit non-integer tool_calls[].index and empty tool_calls items fail closed.
+    for bad_tc in [
+        r#"{"index":"0","id":"c1","function":{"name":"read_file","arguments":"{}"}}"#,
+        r#"{"index":true,"id":"c1","function":{"name":"read_file","arguments":"{}"}}"#,
+        r#"{}"#,
+    ] {
+        let frame =
+            format!(r#"data: {{"choices":[{{"index":0,"delta":{{"tool_calls":[{bad_tc}]}}}}]}}"#);
+        assert!(matches!(
+            feed_events(&[&frame, done_tc, "data: [DONE]"]).unwrap_err(),
+            ProtocolError::InvalidToolCall { .. }
+        ));
+    }
     // Non-object JSON arguments fail closed.
     assert!(matches!(
         feed_events(&[
@@ -340,4 +343,29 @@ fn parser_does_not_combine_different_call_ids_at_one_index() {
             ModelChunk::Complete,
         ]
     );
+}
+
+#[test]
+fn parser_accepts_gemini_openai_compat_tool_calls_omitting_index() {
+    let done = r#"data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#;
+    let f1 = r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_g1","type":"function","function":{"name":"delegate_task","arguments":"{\"prompt\":\"check tests\"}"}},{"id":"call_g2","type":"function","function":{"name":"task_status","arguments":"{}"}}]}}]}"#;
+    let (chunks, _) = feed_events(&[f1, done, "data: [DONE]"]).expect("omitted index parses");
+    let tp = |id: &str, name: &str, arguments| {
+        ModelChunk::ToolCall(ToolProposal {
+            call_id: id.into(),
+            name: name.into(),
+            arguments,
+        })
+    };
+    assert_eq!(
+        chunks,
+        vec![
+            tp("call_g1", "delegate_task", json!({"prompt": "check tests"})),
+            tp("call_g2", "task_status", json!({})),
+            ModelChunk::Complete,
+        ]
+    );
+    let f2 = r#"data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":null,"id":"call_g3","type":"function","function":{"name":"stop_task","arguments":"{}"}}]}}]}"#;
+    let (null_idx, _) = feed_events(&[f2, done, "data: [DONE]"]).expect("null index parses");
+    assert_eq!(null_idx[0], tp("call_g3", "stop_task", json!({})));
 }

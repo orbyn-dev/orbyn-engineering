@@ -1,47 +1,29 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { listenBridgeEvent } from "../../../api/bridge";
 import { api } from "../../../api/client";
 import { resetPluginsStore } from "../../plugins";
+import { installMockTauri } from "../tests/test-support";
 import { ComputerControlBar } from "./ComputerControlBar";
 import {
   DOUBLE_ESC_WINDOW_MS,
   isComputerSafetyHelperOwned,
   setComputerSafetyHelperOwned,
 } from "./computerSafety";
-import { resetComputerControlStore, useComputerControlStore } from "./useComputerControl";
-
-function installMockTauri() {
-  const invokeCalls: Array<{ command: string; args?: Record<string, unknown> }> = [];
-  (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
-    transformCallback: () => 1,
-    unregisterCallback: () => undefined,
-    invoke: async (command: string, args?: Record<string, unknown>) => {
-      if (command === "plugin:event|listen") return 10;
-      if (command === "plugin:event|unlisten") return undefined;
-      invokeCalls.push({ command, args });
-      return { ok: true };
-    },
-  };
-  return {
-    invokeCalls,
-    cleanup: () => {
-      delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-    },
-  };
-}
+import { useComputerControlStore } from "./useComputerControl";
 
 describe("useComputerControl cold-launch helper safety bootstrap", () => {
   beforeEach(() => {
     setComputerSafetyHelperOwned(false);
     resetPluginsStore();
-    resetComputerControlStore();
+    useComputerControlStore.getState().reset();
   });
 
   afterEach(() => {
     cleanup();
     setComputerSafetyHelperOwned(false);
     resetPluginsStore();
-    resetComputerControlStore();
+    useComputerControlStore.getState().reset();
     vi.useRealTimers();
     vi.restoreAllMocks();
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
@@ -177,5 +159,18 @@ describe("useComputerControl cold-launch helper safety bootstrap", () => {
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
     });
     expect(updateConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("listenBridgeEvent catches synchronous invoke throws and unregisters callbackId", async () => {
+    const unregisterCallback = vi.fn();
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      transformCallback: () => 42,
+      unregisterCallback,
+      invoke: () => { throw new Error("bridge unavailable"); },
+    };
+    const cleanup = listenBridgeEvent("computer:paused_by_human", () => undefined);
+    expect(typeof cleanup).toBe("function");
+    await vi.waitFor(() => expect(unregisterCallback).toHaveBeenCalledWith(42));
+    cleanup();
   });
 });

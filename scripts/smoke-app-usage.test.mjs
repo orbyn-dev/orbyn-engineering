@@ -78,3 +78,29 @@ test("an engine with no history shown as zeros fails", async () => {
   const { api, history } = service({ "GET /api/usage": () => usage(engine("claude", "scanned", 2, 5100, 510), engine("codex", "scanned", 0)) });
   await assert.rejects(checkUsage(api, history), /Codex is scanned, not no_history/);
 });
+
+test("missing or invalid scanned_at timestamps fail instead of passing via NaN", async () => {
+  const withScannedAt = (base, scannedAt) => () => {
+    const res = base();
+    return { ...res, body: { ...res.body, scanned_at: scannedAt } };
+  };
+  for (const [route, scannedAt] of [
+    ["GET /api/usage", "not-a-date"],
+    ["GET /api/usage?days=7", undefined],
+    ["GET /api/usage?days=7", "not-a-date"],
+    ["POST /api/usage/refresh?days=7", ""],
+    ["POST /api/usage/refresh?days=7", "invalid-iso"],
+  ]) {
+    const { api, history } = service({
+      [route]: withScannedAt(
+        () => (route === "GET /api/usage"
+          ? usage(engine("claude", "scanned", 2, 5100, 510))
+          : route === "GET /api/usage?days=7"
+            ? usage(engine("claude", "scanned", 2, 100, 10))
+            : usage(engine("claude", "scanned", 2, 140, 14))),
+        scannedAt,
+      ),
+    });
+    await assert.rejects(checkUsage(api, history), /scan time/i, `${route} scanned_at=${String(scannedAt)}`);
+  }
+});

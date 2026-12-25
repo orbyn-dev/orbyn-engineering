@@ -5,14 +5,25 @@
 }
 .composer-pill {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
   min-width: 0;
-  padding: 7px 8px;
 }
 .composer-pill .composer-field {
-  flex: 1;
+  flex: none;
+  width: 100%;
   min-width: 0;
+}
+.composer-pill-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 10px 8px;
+}
+.composer-pill-row .composer-model-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(220px, 100%);
 }
 .composer-pill-btn {
   display: inline-grid;
@@ -41,6 +52,7 @@
   align-items: center;
   gap: 8px;
   flex: none;
+  margin-left: auto;
 }
 .composer-pill .send-btn {
   width: 32px;
@@ -150,6 +162,9 @@
   margin: 5px 4px;
   background: var(--color-divider);
 }
+.composer-plus-sep:last-child {
+  display: none;
+}
 .composer-plus-chief {
   display: flex;
   align-items: center;
@@ -218,6 +233,25 @@
   }
 }
 @media (max-width: 640px), (pointer: coarse) {
+  .composer-pill-row {
+    padding: 4px 8px 6px;
+    gap: 6px;
+  }
+  .composer-pill-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .composer-pill-row .composer-model-chip,
+  .composer-bar .composer-control {
+    min-height: 44px;
+    height: auto;
+    padding-inline: 10px;
+  }
+  .composer-pill .send-btn,
+  .composer-bar .send-btn {
+    width: 44px;
+    height: 44px;
+  }
   .composer-plus-chief .crew-tseg-btn {
     min-height: 44px;
     padding-inline: 12px;

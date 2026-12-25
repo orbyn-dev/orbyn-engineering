@@ -8,15 +8,11 @@ import type { ThreadPostDecision } from "../../../generated/ThreadPostDecision";
 import { useConnection } from "../../../product/state/connection";
 import { botTabId, DRAFT_LAYOUT, RIGHT_TAB_IDS, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
+import { isCrewWakePrompt } from "../../../product/timeline/botResult";
 import * as crewFeature from "../../crew";
-import { isCrewWakePrompt, withLocalPrompts } from "../Transcript";
+import { withLocalPrompts } from "../Transcript";
 import { BotResultRow } from "./BotResultRow";
-import {
-  botDotClassOf,
-  botFaceStateOf,
-  botPillToneOf,
-  isDelegatedBotLive,
-} from "./botMapping";
+import { botDotClassOf, botFaceStateOf, botPillToneOf, isDelegatedBotLive } from "./botMapping";
 import { BotSessionPanel } from "./BotSessionPanel";
 import {
   FakeCrewServer,
@@ -458,7 +454,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     });
     let cosOutcome: ChannelRouteOutcome = "blocked";
     await act(async () => {
-      cosOutcome = await result.current.routeChannelPost("@Builder @everyone Proceed", true);
+      cosOutcome = await result.current.routeChannelPost("@Builder @everyone Proceed");
     });
     expect(cosOutcome).toBe("admit");
     expect(setError.count()).toBe(dispatchedCases.length);

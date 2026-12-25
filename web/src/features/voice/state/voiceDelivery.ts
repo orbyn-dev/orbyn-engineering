@@ -83,17 +83,6 @@ export class VoiceUtteranceTracker {
   }
 }
 
-export function sessionMatchesEvent(state: VoiceState, event: VoiceTranscriptEvent): boolean {
-  const incomingSessionId = event.session_id.trim();
-  if (state.activeSessionId && incomingSessionId && incomingSessionId !== state.activeSessionId) {
-    return false;
-  }
-  if (!state.activeSessionId && state.phase === "idle" && incomingSessionId) {
-    return false;
-  }
-  return true;
-}
-
 export function maybeStopTtsOnSpeechOnset(
   prev: VoiceState,
   event: VoiceTranscriptEvent,

@@ -417,9 +417,6 @@ export function createDirectMessages(host: DirectMessagesHost) {
     const promptError = checkPrompt(raw.text);
     if (promptError) return promptError;
     if (stored.status !== "queued") return notQueued(stored);
-    if (!stored.task_id) {
-      return taskBusy("This message is no longer waiting in the queue.");
-    }
     stored.prompt = raw.text as string;
     touch(stored, new Date().toISOString());
     const page = host.getThread(threadId);
@@ -434,9 +431,6 @@ export function createDirectMessages(host: DirectMessagesHost) {
       return response(stored, page, false);
     }
     if (stored.status !== "queued") return notQueued(stored);
-    if (!stored.task_id) {
-      return taskBusy("This message is no longer waiting in the queue.");
-    }
     stored.status = "declined";
     stored.reason = REMOVED_BEFORE_START;
     touch(stored, new Date().toISOString());

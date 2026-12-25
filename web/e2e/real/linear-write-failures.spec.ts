@@ -2,12 +2,20 @@ import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { startProject, type Service } from "./service";
 import {
+  linearOperationsSince,
+  linearWithOperation,
+  seedLinearIssue,
+  storedLinearIssue,
+  uniqueLabel as unique,
+  type LinearCommentAnswer as CommentAnswer,
+  type LinearIssueAnswer as IssueAnswer,
+} from "./service/trackers";
+import {
   LINEAR_STANDIN_TOKEN,
   STANDIN_WRITE_FAILURE_DETAIL,
   startLinearStandIn,
   type LinearIssueFixture,
   type LinearStandIn,
-  type RecordedRequest,
   type WriteFailureOptions,
 } from "./tracker-standin";
 
@@ -45,22 +53,6 @@ import {
 const SCOPE = "ENG";
 const VIEWER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const THUMBS_UP = "👍";
-
-interface IssueAnswer {
-  tracker: string;
-  scope: string;
-  key: string;
-  title: string;
-  comments: { id: string; body: string; author?: { login: string } | null; created_at: string }[];
-  reactions?: { content: string; count: number }[] | null;
-}
-
-interface CommentAnswer {
-  id: string;
-  body: string;
-  author?: { login: string } | null;
-  created_at: string;
-}
 
 interface Failed {
   status: number;
@@ -146,12 +138,9 @@ const CASES: FailureCase[] = [
 
 let service: Service;
 let linear: LinearStandIn;
-let counter = 0;
 
-const unique = (label: string) => `${label} ${Date.now().toString(36)}-${++counter}`;
-const since = (from: number): RecordedRequest[] => linear.requests.slice(from);
-const operationsSince = (from: number) => since(from).map((request) => request.operation);
-const withOperation = (from: number, operation: string) => since(from).filter((request) => request.operation === operation);
+const operationsSince = (from: number) => linearOperationsSince(linear, from);
+const withOperation = (from: number, operation: string) => linearWithOperation(linear, from, operation);
 
 /** The call must fail; the answer is the status and the `{ code, message }` body the service sent. */
 async function fail(method: string, path: string, body?: unknown): Promise<Failed> {
@@ -179,28 +168,9 @@ const reactBody = (key: string, on: boolean, extra: Record<string, unknown> = {}
   ...extra,
 });
 
-/** One fresh issue in the stand-in, numbered the way a create would number it, so no test depends on another's issues. */
-function seedIssue(options: { comments?: LinearIssueFixture["comments"]; reactions?: LinearIssueFixture["reactions"] } = {}): LinearIssueFixture {
-  const next = linear.state.issues.reduce((max, issue) => Math.max(max, Number(/-(\d+)$/.exec(issue.key)?.[1] ?? 0)), 0) + 1;
-  const issue: LinearIssueFixture = {
-    id: randomUUID(),
-    key: `${SCOPE}-${next}`,
-    title: unique("Seeded"),
-    body: "Seeded for a write failure test.",
-    state: "Todo",
-    labels: [],
-    assignee: null,
-    author: VIEWER,
-    createdAt: "2026-11-10T00:00:00Z",
-    updatedAt: "2026-11-10T00:00:00Z",
-    comments: options.comments ?? [],
-    reactions: options.reactions ?? [],
-  };
-  linear.state.issues.push(issue);
-  return issue;
-}
-
-const stored = (key: string) => linear.state.issues.find((issue) => issue.key === key);
+const seedIssue = (options: { comments?: LinearIssueFixture["comments"]; reactions?: LinearIssueFixture["reactions"] } = {}) =>
+  seedLinearIssue(linear, SCOPE, VIEWER, options);
+const stored = (key: string) => storedLinearIssue(linear, key);
 
 /** What the person is shown and what the stand-in saw must never carry the token or the tracker's own words. */
 function expectNoLeak(...answers: Failed[]): void {
