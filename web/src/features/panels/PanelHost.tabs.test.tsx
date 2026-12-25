@@ -804,7 +804,7 @@ describe("connection states in the panel", () => {
     panel({ maximized: true });
     await openTabMenu();
     expect(screen.getByRole("menuitem", { name: "Restore" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Maximise panel" })).not.toBeInTheDocument();
   });
 
   it("conn-service-down-files, conn-service-down-activity, conn-service-down-review: tells each tab what is waiting while the service is away, and leaves the Browser usable", () => {
