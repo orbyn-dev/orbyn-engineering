@@ -4,6 +4,7 @@
 //! Reads (`GET`, `Local`):
 //! - `GET /api/crew/settings`
 //! - `GET /api/crew/projects/{id}/profile`
+//! - `GET /api/crew/threads/bot-summary`
 //! - `GET /api/crew/threads/{id}/bots`
 //! - `GET /api/crew/threads/{id}/bots/{bot_id}/messages`
 //! - `GET /api/crew/threads/{id}/channel/stream`
@@ -39,6 +40,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, patch, post, put};
 use futures_util::{Stream, stream};
 use orbyn_contracts as wire;
+use orbyn_core::CoreError;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::http::{ApiJson, ApiResult, AppState};
@@ -49,6 +51,7 @@ pub fn reads() -> Router<AppState> {
     Router::new()
         .route("/api/crew/settings", get(get_settings))
         .route("/api/crew/projects/{id}/profile", get(get_project_profile))
+        .route("/api/crew/threads/bot-summary", get(get_thread_bot_summary))
         .route("/api/crew/threads/{id}/bots", get(get_thread_bots))
         .route(
             "/api/crew/threads/{id}/bots/{bot_id}/messages",
@@ -150,6 +153,29 @@ async fn probe_project_profile(
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(state.core.crew_probe_project_profile(&id).await?))
+}
+
+/// One bounded sidebar read. Channel snapshots omit goal and communication policy detail.
+async fn get_thread_bot_summary(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    state.core.crew_preview_state()?;
+    let ids = query
+        .get("ids")
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(raw).ok())
+        .filter(|ids| (1..=12).contains(&ids.len()) && ids.iter().all(|id| !id.trim().is_empty()))
+        .ok_or_else(|| CoreError::Invalid("ids must list 1 to 12 thread IDs".into()))?;
+    let mut summaries = Vec::with_capacity(ids.len());
+    for id in ids {
+        match state.core.crew_thread_channel_snapshot(&id) {
+            Ok(snapshot) => summaries.push(snapshot),
+            // A stale sidebar row should not hide the other threads' bots.
+            Err(CoreError::NotFound(_)) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(Json(summaries))
 }
 
 async fn get_thread_bots(

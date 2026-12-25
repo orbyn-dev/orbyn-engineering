@@ -292,6 +292,26 @@ async fn profile_probe_save_and_thread_channel_routing() {
 }
 
 #[tokio::test]
+async fn sidebar_bot_summary_is_bounded_and_preserves_thread_order() {
+    let served = serve(false).await;
+    let path = "/api/crew/threads/bot-summary?ids=";
+    let url = format!("{path}%5B%22th-2%22%2C%22th-1%22%5D");
+    let (status, body) = served.call("GET", &url, None, false).await;
+    assert_eq!(status, 200, "{body:?}");
+    assert_eq!(body[0]["thread_id"], "th-2");
+    assert_eq!(body[1]["thread_id"], "th-1");
+    assert_eq!(body[1]["state"], "setup_gate");
+    assert_eq!(body[1]["bots"], json!([]));
+    let overflow = ["%22th%22"; 13].join("%2C");
+    for ids in ["invalid", "%5B%5D", &format!("%5B{overflow}%5D")] {
+        let (status, _) = served
+            .call("GET", &format!("{path}{ids}"), None, false)
+            .await;
+        assert_eq!(status, 400);
+    }
+}
+
+#[tokio::test]
 async fn channel_sse_stream_emits_initial_snapshot_with_timestamp_and_live_update() {
     use futures_util::StreamExt;
 
