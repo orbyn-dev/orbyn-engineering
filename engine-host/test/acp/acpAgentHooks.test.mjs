@@ -4,12 +4,11 @@ import { acpAgentArgs } from "../../src/families/acp.mjs";
 import {
   acpAgentHooks,
   isFxToolCallCancelled,
-  KIRO_ACP_ARGS,
   KIRO_COMPACT_METHOD,
 } from "../../src/families/acpAgents.mjs";
 import { boot } from "./replayAcp.mjs";
 import { kiroAgent, openKiro } from "./replayKiro.mjs";
-import { handshake, settle } from "../support/harness.mjs";
+import { handshake } from "../support/harness.mjs";
 
 const WORKSPACE = "/work";
 
