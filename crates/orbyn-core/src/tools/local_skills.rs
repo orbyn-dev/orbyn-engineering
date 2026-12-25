@@ -225,17 +225,17 @@ impl LocalSkills {
     pub fn read(&self, name: &str, file: Option<&str>) -> Result<String> {
         let directory = self.skill_dir(name)?;
         let relative = Path::new(file.unwrap_or(SKILL_FILE));
-        if !relative
-            .components()
-            .all(|part| matches!(part, Component::Normal(_)))
-        {
-            return Err(CoreError::NotFound("skill file".into()));
-        }
-        let path = canonicalize(&directory.join(relative))
-            .map_err(|_| CoreError::NotFound("skill file".into()))?;
-        if !path.starts_with(&directory) {
-            return Err(CoreError::NotFound("skill file".into()));
-        }
+        let valid = !relative.as_os_str().is_empty()
+            && relative
+                .components()
+                .all(|p| matches!(p, Component::Normal(_)));
+        let path = valid
+            .then(|| canonicalize(&directory.join(relative)).ok())
+            .flatten()
+            .filter(|p| {
+                p.starts_with(&directory) && std::fs::metadata(p).is_ok_and(|m| m.is_file())
+            })
+            .ok_or_else(|| CoreError::NotFound("skill file".into()))?;
         // The skill file itself is capped however it is named, `None` or an explicit
         // spelling; compare the canonical target so a case-insensitive filesystem cannot
         // read `SKILL.md` through `skill.md` uncapped. A referenced file may be larger.
