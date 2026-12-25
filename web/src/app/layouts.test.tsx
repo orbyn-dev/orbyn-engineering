@@ -53,13 +53,13 @@ describe("layouts by window width", () => {
     expect(screen.queryByRole("button", { name: "Focus view" })).toBeNull();
     expect(sidebar()).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Search chats" }));
-    await user.click(await screen.findByRole("button", { name: /^Focus view/ }));
+    await user.click(await screen.findByRole("option", { name: /^Focus view/ }));
     expect(sidebar()).toBeNull();
     await waitFor(() => expect(panel()).toBeNull());
     expect(useUi.getState().sidebarCollapsed).toBe(false);
     expect(useUi.getState().panelOpen).toBe(true);
     await user.keyboard("{Control>}k{/Control}");
-    await user.click(await screen.findByRole("button", { name: /^Exit Focus view/ }));
+    await user.click(await screen.findByRole("option", { name: /^Exit Focus view/ }));
     expect(sidebar()).toBeVisible();
     expect(panel()).toBeVisible();
     expect(useUi.getState().panelTab).toBe(tab);

@@ -51,7 +51,7 @@ test("a Word document and a spreadsheet open in the viewer", async ({ page }) =>
     await page.keyboard.press("ControlOrMeta+p");
     const palette = page.getByRole("dialog", { name: "Command palette" });
     await palette.getByRole("combobox", { name: "Search" }).fill(name);
-    await palette.getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
+    await palette.getByRole("option", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
   };
 
   // A .docx reads as text, and the view toggle is offered.
