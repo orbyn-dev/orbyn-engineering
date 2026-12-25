@@ -9,6 +9,7 @@ pub mod playback;
 pub mod router;
 pub mod session;
 pub mod tts;
+pub mod tts_neural;
 pub mod turn_detector;
 pub mod types;
 pub mod vad;
@@ -42,6 +43,7 @@ pub use session::{StepOutcome, VoiceSession};
 pub use tts::{
     TTS_RATE_DEFAULT, TTS_RATE_MAX, TTS_RATE_MIN, TtsEngine, clamp_tts_rate, normalize_locale_hint,
 };
+pub use tts_neural::{FallbackTtsEngine, LocalNeuralTtsEngine, NeuralTtsSynthesizer};
 pub use turn_detector::{
     AdaptiveBargeInConfig, AdaptiveBargeInGate, BargeInAction, HeuristicTurnDetector, TurnContext,
     TurnDecision, TurnDetector, is_passive_backchannel, should_interrupt_on_partial,
