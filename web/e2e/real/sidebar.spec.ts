@@ -199,14 +199,13 @@ test("the composer picks model and effort and sets access", async ({ page }) => 
   await expect(trigger).toContainText(label === "Default" ? "Default model" : label.replace(/^(gpt-|claude[ -])/i, ""));
 
   const effort = page.getByRole("menuitem", { name: /^Effort:/ });
-  if (await effort.isVisible()) {
-    await effort.click();
-    const value = page.getByRole("menuitemradio").first();
-    const name = (await value.locator("span").first().innerText()).trim();
-    await value.click();
-    await expect(page.getByRole("menuitem", { name: new RegExp(`^Effort: ${name}`) })).toBeVisible();
-    expect((await thread(id)).effort).not.toBeNull();
-  }
+  await expect(effort).toBeVisible();
+  await effort.click();
+  const value = page.getByRole("menuitemradio").first();
+  const name = (await value.locator("span").first().innerText()).trim();
+  await value.click();
+  await expect(page.getByRole("menuitem", { name: new RegExp(`^Effort: ${name}`) })).toBeVisible();
+  await expect.poll(async () => (await thread(id)).effort).not.toBeNull();
 
   await page.getByRole("menuitem", { name: "Permissions: Full access", exact: true }).click();
   await expect(page.getByText("Runs all commands without restrictions.")).toBeVisible();

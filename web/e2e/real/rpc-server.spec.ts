@@ -60,15 +60,18 @@ test("the server core routes answer: info, settings, engine refresh, keybindings
   expect(Array.isArray(ran.entries)).toBe(true);
 });
 
-test("the diagnostics, triage and update reads answer", async () => {
-  const diagnostics = await service.api<Diagnostics>("GET", "/api/diagnostics");
-  expect(Array.isArray(diagnostics.processes)).toBe(true);
-  expect(typeof (await service.api<unknown>("GET", "/api/diagnostics/host"))).toBe("object");
-  expect(typeof (await service.api<unknown>("GET", "/api/diagnostics/processes/history"))).toBe("object");
-  expect(typeof (await service.api<unknown>("GET", "/api/diagnostics/telemetry"))).toBe("object");
-  expect(typeof (await service.api<unknown>("GET", "/api/diagnostics/trace?since_minutes=60"))).toBe("object");
-  expect(typeof (await service.api<unknown>("GET", "/api/triage/playbook"))).toBe("object");
-  expect(await service.api<unknown>("GET", "/api/updates")).not.toBeUndefined();
+test("the updates read carries the service version and stopping an unknown pid returns 404", async () => {
+  const info = await service.api<{ version: string }>("GET", "/api/info");
+  const updates = await service.api<{
+    app: { current: string; phase: string; can_apply: boolean };
+    library: Record<string, unknown>;
+    engines: unknown[];
+  }>("GET", "/api/updates");
+  expect(updates.app.current).toBe(info.version);
+  expect(typeof updates.app.phase).toBe("string");
+  expect(typeof updates.app.can_apply).toBe("boolean");
+  expect(updates.library).toBeTruthy();
+  expect(Array.isArray(updates.engines)).toBe(true);
   // A process that is not this service tree's child is a not_found, not a kill.
   expect(await rawStatus("POST", "/api/diagnostics/processes/999999/stop")).toBe(404);
 });

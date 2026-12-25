@@ -210,9 +210,33 @@ test("scheduled tasks: create, pause, run and delete through the form", async ({
 });
 
 test("the keybindings page rebinds and the new key runs", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto(`${service.page}#/settings/keybindings`);
-  await expect(page.getByText("Toggle sidebar", { exact: true })).toBeVisible();
+  const toggleRow = page.getByRole("row").filter({ has: page.getByText("Toggle sidebar", { exact: true }) });
+  await expect(toggleRow).toBeVisible();
   await expect(page.getByText(/Couldn't/)).toHaveCount(0);
+
+  try {
+    await page.getByRole("button", { name: "Change shortcut for Toggle sidebar" }).click();
+    await expect(toggleRow.getByRole("button", { name: "Press keys…" })).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+Shift+y");
+    await expect(toggleRow.getByText("Custom", { exact: true })).toBeVisible();
+    await expect
+      .poll(async () => {
+        const view = await service.api<{ rules: { command: string; key: string; custom?: boolean }[] }>("GET", "/api/keybindings");
+        return view.rules.find((entry) => entry.command === "sidebar.toggle")?.key;
+      })
+      .toBe("mod+shift+y");
+
+    await page.goto(service.page);
+    await expect(page.locator(".sidebar-scroll")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Shift+y");
+    await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Shift+y");
+    await expect(page.getByRole("button", { name: "Show sidebar" })).toHaveCount(0);
+  } finally {
+    await service.api("POST", "/api/keybindings/reset", { command: "sidebar.toggle", when: null });
+  }
 });
 
 test("project defaults, scripts and the worktree settings save", async ({ page }) => {

@@ -130,14 +130,23 @@ for (const kind of KINDS) {
       await expect(chip(page)).toContainText("#1");
       await expect(page.getByRole("img", { name: "Issue #1, open" })).toBeVisible();
 
-      // The issue page's Linked threads card lists this thread.
-      const title = (await service.api<{ title: string }>("GET", `/api/threads/${threadId}`)).title;
+      // The issue page's Linked threads card lists this thread by its settled title.
+      let title = "";
+      await expect
+        .poll(
+          async () => {
+            title = (await service.api<{ title: string }>("GET", `/api/threads/${threadId}`)).title;
+            return title;
+          },
+          { timeout: 15_000, message: "the first message names the thread" },
+        )
+        .not.toBe("New thread");
       await page.goto(`${service.page}${issuePage}`);
       await expect(page.getByRole("heading", { name: kind.title, exact: true })).toBeVisible();
       await expect(page.locator(".page-sub")).toContainText(`#1 · ${kind.label} · ${SCOPE}`);
       const linked = page.getByRole("group", { name: "Linked threads" });
       await expect(linked.locator(`a[href="#/threads/${threadId}"]`)).toBeVisible();
-      if (title !== "New thread") await expect(linked).toContainText(title);
+      await expect(linked).toContainText(title);
 
       // Unlink from the Details row: one remove write, the chip goes, and the issue page lists no thread.
       await page.goto(`${service.page}#/threads/${threadId}`);
