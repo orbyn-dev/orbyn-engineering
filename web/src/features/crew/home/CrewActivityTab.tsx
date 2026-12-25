@@ -465,7 +465,6 @@ function CrewActivityContent({
       {project?.is_git && (filter === "all" || filter === "reviewer") ? (
         <SemReviewCertificate
           projectId={project.id}
-          animated={animated}
           icon={<BotFace role="reviewer" faceStyle={reviewerAvatar.faceStyle} shape={reviewerAvatar.silhouetteShape} color={reviewerAvatar.color} sunglasses={reviewerAvatar.sunglasses} phaseSeed="reviewer" size={24} halo animated={animated} />}
         />
       ) : null}

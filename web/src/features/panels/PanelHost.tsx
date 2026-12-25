@@ -112,7 +112,7 @@ export function PanelHost({
   const tab: RightTab | null = chosen && rowIds.includes(chosen) ? chosen : (rowIds[0] ?? null);
   const toggle = useUi((state) => state.togglePanel);
   const closeTab = useUi((state) => state.closePanelTab);
-  const reopenTab = useUi((state) => state.reopenPanelTab);
+  const reopenTab = useUi((state) => state.openPanelTab);
   const moveTab = useUi((state) => state.movePanelTab);
   const closeOthers = useUi((state) => state.closeOtherPanelTabs);
   const closeAll = useUi((state) => state.closeAllPanelTabs);
