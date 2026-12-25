@@ -183,7 +183,7 @@ export function FilePicker({
       footer={
         <>
           <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
-          <span><kbd>Enter</kbd> Open</span>
+          <span><kbd>Enter</kbd> {commands ? "Run" : "Open"}</span>
           <span><kbd>Esc</kbd> Close</span>
         </>
       }

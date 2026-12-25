@@ -1,5 +1,6 @@
-import { useLayoutEffect, useState, type ClipboardEvent, type KeyboardEvent, type RefObject } from "react";
+import type { ClipboardEvent, KeyboardEvent, RefObject } from "react";
 import type { EngineStatus, Thread } from "../../../api/types";
+import { useDockedThreadHeader } from "../../../product/shell/dockedThreadHeader";
 import type { composerMarkup } from "./input/composerMarkup";
 
 /** The text area over its styled mirror. */
@@ -44,22 +45,7 @@ export function ComposerField({
   onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void;
   onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void;
 }) {
-  const [docked, setDocked] = useState(false);
-
-  useLayoutEffect(() => {
-    const el = field.current;
-    if (!el?.closest(".ide-thread-pane")) {
-      setDocked(false);
-      return;
-    }
-    const stage = el.closest(".ide-stage");
-    const sync = () => setDocked(stage ? stage.getAttribute("data-ide-active") === "true" : true);
-    sync();
-    if (!stage) return;
-    const observer = new MutationObserver(sync);
-    observer.observe(stage, { attributes: true, attributeFilter: ["data-ide-active"] });
-    return () => observer.disconnect();
-  }, [field]);
+  const docked = Boolean(useDockedThreadHeader()?.active);
 
   return (
     <div className="composer-field">
