@@ -309,21 +309,21 @@ impl TtsEngine for OsNativeTts {
                 .handle
                 .lock()
                 .map_err(|_| VoiceError::Tts("TTS state lock poisoned".to_string()))?;
-            if guard.is_none() {
-                let created = macos_ffi::MacosTtsHandle::create(
-                    std::sync::Arc::clone(&self.speaking),
-                    std::sync::Arc::clone(&self.paused),
-                    self.completion_tx.clone(),
-                )
-                .ok_or_else(|| VoiceError::RuntimeUnavailable {
-                    engine: "os_native_tts".to_string(),
-                    detail: "AVSpeechSynthesizer could not be initialized".to_string(),
-                })?;
-                *guard = Some(created);
-            }
-            let handle = guard
-                .as_ref()
-                .ok_or_else(|| VoiceError::Tts("TTS synthesizer unavailable".to_string()))?;
+            let handle = match *guard {
+                Some(ref existing) => existing,
+                None => {
+                    let created = macos_ffi::MacosTtsHandle::create(
+                        std::sync::Arc::clone(&self.speaking),
+                        std::sync::Arc::clone(&self.paused),
+                        self.completion_tx.clone(),
+                    )
+                    .ok_or_else(|| VoiceError::RuntimeUnavailable {
+                        engine: "os_native_tts".to_string(),
+                        detail: "AVSpeechSynthesizer could not be initialized".to_string(),
+                    })?;
+                    guard.insert(created)
+                }
+            };
             self.paused.store(false, Ordering::Release);
             self.speaking.store(true, Ordering::Release);
             if !handle.speak(trimmed, locale, voice_name, rate) {

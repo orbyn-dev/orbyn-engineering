@@ -182,9 +182,7 @@ pub fn f32_to_pcm16_le_bytes(samples: &[f32]) -> Vec<u8> {
 
 /// OS-native speech recognition backend (zero external model footprint).
 ///
-/// - macOS: `SFSpeechRecognizer` streaming bridge via bundled `orbyn-macos-speech`
-///   helper or staged Swift `Speech.framework` script reading 16 kHz mono PCM16 on
-///   stdin and writing JSON lines on stdout.
+/// - macOS: in-process `SFSpeechRecognizer` streaming via Objective-C FFI (`macos_speech_bridge.m`).
 /// - Windows / Linux / other platforms: reports unavailable with an actionable error.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct OsNativeBackend;
