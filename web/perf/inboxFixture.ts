@@ -75,11 +75,13 @@ export interface InboxChatRoundTripReport {
 
 export interface InboxChatWarmReport {
   warmup: number;
+  /** Pointerdown to the first frame without the Inbox row, a proxy for visible feedback. */
+  row_hidden_ms: Stats & { raw: number[] };
   open_chat: { page_ms: Stats; wall_ms: Stats; raw: { page_ms: number[]; wall_ms: number[] } };
   back_to_inbox: { page_ms: Stats; wall_ms: Stats; raw: { page_ms: number[]; wall_ms: number[] } };
 }
 
-const mean = (journeys: Journey[], key: keyof Journey): Stats => stats(journeys.map((j) => j[key]));
+const mean = (journeys: Journey[], key: "page_ms" | "wall_ms"): Stats => stats(journeys.map((j) => j[key]));
 const raw = (journeys: Journey[]) => ({ page_ms: journeys.map((j) => j.page_ms), wall_ms: journeys.map((j) => j.wall_ms) });
 
 /**
@@ -226,7 +228,7 @@ export async function verifyInboxChatRoundTrip(
   const firstOpen = await journey(
     page,
     () => openBtn.click({ timeout: 15_000 }),
-    { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id },
+    { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id, feedbackSelector: `li[data-request-id="${seed.row_id}"]` },
     30_000,
   );
   const firstHash = await page.evaluate(() => window.location.hash);
@@ -303,7 +305,7 @@ export async function verifyInboxChatRoundTrip(
   const inboxToChat = await journey(
     page,
     () => openBtn.click({ timeout: 15_000 }),
-    { selectors: [".transcript", "form.composer textarea"], urlIncludes: seed.thread_id },
+    { selectors: [".transcript", "form.composer textarea"], urlIncludes: seed.thread_id, feedbackSelector: `li[data-request-id="${seed.row_id}"]` },
     30_000,
   );
   await quietFrames(page, 250);
@@ -396,7 +398,7 @@ export async function measureInboxChatWarm(
   await expect(row).toBeVisible({ timeout: 30_000 });
   const openBtn = row.getByRole("button", { name: /^Open thread\b/ });
   const inboxNav = page.locator("a.nav-row").filter({ hasText: /^Inbox/ }).first();
-  const toChatTarget = { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id };
+  const toChatTarget = { selectors: [".transcript"], anyText: ["Reply 24"], urlIncludes: seed.thread_id, feedbackSelector: `li[data-request-id="${seed.row_id}"]` };
   const toInboxTarget = { selectors: [".ny-root", `li[data-request-id="${seed.row_id}"]`], hashEquals: "#/crew/inbox" };
 
   for (let i = 0; i < warmupCount; i++) {
@@ -409,8 +411,10 @@ export async function measureInboxChatWarm(
     toChat.push(await journey(page, () => openBtn.click({ timeout: 15_000 }), toChatTarget, 30_000));
     toInbox.push(await journey(page, () => inboxNav.click({ timeout: 15_000 }), toInboxTarget, 30_000));
   }
+  const feedback = toChat.map((sample) => sample.feedback_ms!);
   return {
     warmup: warmupCount,
+    row_hidden_ms: { ...stats(feedback), raw: feedback },
     open_chat: { page_ms: mean(toChat, "page_ms"), wall_ms: mean(toChat, "wall_ms"), raw: raw(toChat) },
     back_to_inbox: { page_ms: mean(toInbox, "page_ms"), wall_ms: mean(toInbox, "wall_ms"), raw: raw(toInbox) },
   };

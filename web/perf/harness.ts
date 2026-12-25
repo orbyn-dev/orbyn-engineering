@@ -21,6 +21,8 @@ export type Target = {
   anyText?: string[];
   /** The selector must be absent instead of present. */
   hiddenSelector?: string;
+  /** Measure disappearance of an initially visible control separately from destination readiness. */
+  feedbackSelector?: string;
   /** The hash must include this fragment (e.g. the target thread id). */
   urlIncludes?: string;
   /** The hash must equal this value (e.g. "#/" for home). */
@@ -29,7 +31,8 @@ export type Target = {
   pointer?: boolean;
 };
 
-export type Journey = { page_ms: number; wall_ms: number };
+export type Journey = { page_ms: number; wall_ms: number; feedback_ms?: number };
+type PageJourney = { start: number; end: number; feedback?: number; done: boolean };
 
 /**
  * Measures a user gesture to a visible (or hidden) sentinel on the page itself, with Node wall time only
@@ -38,10 +41,18 @@ export type Journey = { page_ms: number; wall_ms: number };
  */
 export async function journey(page: Page, action: () => Promise<void>, target: Target, timeout = 30_000): Promise<Journey> {
   const pointer = target.pointer ?? true;
-  await page.evaluate(({ target, pointer }) => {
-    const w = window as unknown as { __journey?: { start: number; end: number; done: boolean } };
-    w.__journey = { start: 0, end: 0, done: false };
-    const markStart = () => { if (!w.__journey!.start) w.__journey!.start = performance.now(); };
+  await page.evaluate(({ target, pointer, timeout }) => {
+    const w = window as unknown as { __journey?: PageJourney };
+    const visible = (selector: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>(selector)).find(
+        (element) => !element.closest("[inert]") && element.checkVisibility({ visibilityProperty: true }),
+      );
+    if (target.feedbackSelector && !visible(target.feedbackSelector)) {
+      throw new Error("Feedback control must be visible before the journey");
+    }
+    const current: PageJourney = { start: 0, end: 0, done: false };
+    w.__journey = current;
+    const markStart = () => { current.start = performance.now(); };
     if (!pointer) markStart();
     else document.addEventListener("pointerdown", markStart, { capture: true, once: true });
     const matches = () => {
@@ -49,11 +60,7 @@ export async function journey(page: Page, action: () => Promise<void>, target: T
       if (target.hashEquals !== undefined && window.location.hash !== target.hashEquals) return false;
       if (target.urlIncludes && !window.location.hash.includes(target.urlIncludes)) return false;
       const selectors = target.selectors ?? [];
-      const roots = selectors.map((selector) =>
-        Array.from(document.querySelectorAll<HTMLElement>(selector)).find(
-          (element) => !element.closest("[inert]") && element.checkVisibility({ visibilityProperty: true }),
-        ),
-      );
+      const roots = selectors.map(visible);
       if (roots.some((root) => !root)) return false;
       if (target.anyText?.length) {
         const content = (roots[0] ?? document.body).innerText;
@@ -61,27 +68,33 @@ export async function journey(page: Page, action: () => Promise<void>, target: T
       }
       return selectors.length > 0 || Boolean(target.anyText?.length) || target.urlIncludes !== undefined || target.hashEquals !== undefined;
     };
-    const started = performance.now();
+    const armed = performance.now();
     const check = () => {
-      if (!w.__journey!.start) { requestAnimationFrame(check); return; }
-      if (matches()) {
-        requestAnimationFrame(() => { w.__journey!.end = performance.now(); w.__journey!.done = true; });
-        return;
+      if (w.__journey !== current || performance.now() - (current.start || armed) > timeout) return;
+      if (current.start) {
+        if (target.feedbackSelector && current.feedback === undefined && !visible(target.feedbackSelector)) {
+          current.feedback = performance.now();
+        }
+        if (matches()) {
+          requestAnimationFrame(() => { current.end = performance.now(); current.done = true; });
+          return;
+        }
       }
-      if (performance.now() - started > 30_000) return;
       requestAnimationFrame(check);
     };
     requestAnimationFrame(check);
-  }, { target, pointer });
+  }, { target, pointer, timeout });
   const wallStart = now();
   await action();
-  await page.waitForFunction(() => (window as unknown as { __journey?: { done: boolean } }).__journey?.done === true, null, { timeout });
+  await page.waitForFunction(() => (window as unknown as { __journey?: PageJourney }).__journey?.done, null, { timeout });
   const wall_ms = now() - wallStart;
-  const page_ms = await page.evaluate(() => {
-    const j = (window as unknown as { __journey: { start: number; end: number } }).__journey;
-    return Math.max(0, j.end - j.start);
-  });
-  return { page_ms: round(page_ms), wall_ms: round(wall_ms) };
+  const { start, end, feedback } = await page.evaluate(() => (window as unknown as { __journey: PageJourney }).__journey);
+  if (target.feedbackSelector && feedback === undefined) throw new Error("Destination appeared before the feedback control disappeared");
+  return {
+    page_ms: round(end - start),
+    wall_ms: round(wall_ms),
+    ...(feedback === undefined ? {} : { feedback_ms: round(feedback - start) }),
+  };
 }
 
 /** Resolves after a fixed quiet window measured by animation frames (no test `waitForTimeout`). */

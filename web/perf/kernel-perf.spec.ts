@@ -31,6 +31,8 @@ if (!MODES.includes(MODE)) throw new Error(`PERF_MODE must be one of ${MODES.joi
 const selectionEnv: Record<string, string> = MODE === "legacy" ? { ORBYN_KERNEL_READS: "legacy" } : MODE === "registered" ? { ORBYN_KERNEL_READS: "crew.briefing.read.v1,thread.plan.read.v1" } : {};
 const OUT = process.env.PERF_OUT ?? `perf-kernel-${MODE}.json`;
 const COLD = Number(process.env.PERF_COLD ?? 30);
+// Optional because every sample launches a new browser. The daemon and the seeded thread stay warm.
+const INBOX_COLD = Number(process.env.PERF_INBOX_COLD ?? 0);
 const WARM = Number(process.env.PERF_WARM ?? 100);
 const ACT = Number(process.env.PERF_ACT ?? 100);
 const LONG_TURNS = Number(process.env.PERF_TURNS ?? 100);
@@ -165,7 +167,7 @@ async function backHome(page: Page): Promise<Journey> {
   return journey(page, () => page.goBack().then(() => undefined), { selectors: [".home-stack"], pointer: false }, 30_000);
 }
 
-const mean = (journeys: Journey[], key: keyof Journey): Stats => stats(journeys.map((j) => j[key]));
+const mean = (journeys: Journey[], key: "page_ms" | "wall_ms"): Stats => stats(journeys.map((j) => j[key]));
 const raw = (journeys: Journey[]) => ({ page_ms: journeys.map((j) => j.page_ms), wall_ms: journeys.map((j) => j.wall_ms) });
 
 test.beforeAll(async () => {
@@ -446,6 +448,25 @@ test("Crew Inbox <-> chat round-trip: state preservation, request dedup and timi
     roundTrip = await verifyInboxChatRoundTrip(verifyCtx.page, service.page, inboxThreadSeed);
   } finally {
     await verifyCtx.browser.close();
+  }
+  if (INBOX_COLD > 0) {
+    const replies: number[] = [];
+    const feedback: number[] = [];
+    for (let i = 0; i < INBOX_COLD; i++) {
+      const { browser, page } = await fresh();
+      try {
+        const sample = await measureInboxChatWarm(page, service.page, inboxThreadSeed, 1, 0);
+        replies.push(...sample.open_chat.raw.page_ms);
+        feedback.push(...sample.row_hidden_ms.raw);
+      } finally {
+        await browser.close();
+      }
+    }
+    report.crew_inbox_fresh = {
+      label: "First Open thread in fresh Chromium against the same warm daemon. Row disappearance is a feedback proxy.",
+      reply_ms: { ...stats(replies), raw: replies },
+      row_hidden_ms: { ...stats(feedback), raw: feedback },
+    };
   }
   const warmCtx = await fresh();
   try {
