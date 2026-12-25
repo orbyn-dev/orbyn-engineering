@@ -407,8 +407,8 @@ it("syncs live two-way agent locks, names the blocking thread with View thread, 
   expect(editor).toHaveAttribute("readonly");
   expect(screen.getByRole("button", { name: "New file" })).toBeDisabled();
 
-  // Clicking View thread navigates to the blocking thread and switches to Chat mode.
-  fireEvent.click(screen.getByRole("button", { name: "View thread" }));
+  // Clicking View chat navigates to the blocking chat and switches to Chat mode.
+  fireEvent.click(screen.getByRole("button", { name: "View chat" }));
   expect(window.location.hash).toBe("#/threads/t-9");
   expect(useIdeMode.getState().localMode).toBe("ade");
 

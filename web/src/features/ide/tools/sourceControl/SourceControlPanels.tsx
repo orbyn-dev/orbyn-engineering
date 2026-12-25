@@ -80,14 +80,12 @@ export function NonGitEmptyState({
       <div className="ide-scm-empty-state">
         <GitBranch size={24} strokeWidth={1.5} className="ide-scm-empty-icon" aria-hidden="true" />
         <h4>{isSubfolder ? "Subfolder checkout" : "Not a Git repository"}</h4>
-        <p>
-          {initNote ?? "Initialize a Git repository here to inspect diffs, stage files, and commit changes."}
-        </p>
+        {initNote && <p>{initNote}</p>}
         {error && <p className="ide-scm-inline-error" role="alert">{error}</p>}
         {syncNotice && <p className="ide-scm-notice" role="status">{syncNotice}</p>}
         {!isSubfolder && (
           <Button small tone="primary" busy={initBusy} disabled={initDisabled} onClick={onInitGit}>
-            Initialize Git repository
+            Initialize Git
           </Button>
         )}
       </div>

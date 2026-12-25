@@ -124,8 +124,8 @@ export function TopBar({
         />
         {isDockedIde && !dockedNarrow ? (
           <IconButton
-            label="Hide Thread pane"
-            title="Hide Thread pane"
+            label="Hide Chat pane"
+            title="Hide Chat pane"
             onClick={() => dockedHeader?.onClose()}
           >
             <X size={14} aria-hidden />

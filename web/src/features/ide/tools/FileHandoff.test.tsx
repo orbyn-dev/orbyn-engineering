@@ -77,7 +77,7 @@ it("offers the file through the keyboard menu and drops only its own drag on Cha
   render(<Host />);
   const file = await screen.findByRole("button", { name: "a.ts" });
   fireEvent.keyDown(file, { key: "F10", shiftKey: true });
-  expect(screen.getByRole("menuitem", { name: "Open in an outside editor" })).toBeEnabled();
+  expect(screen.getByRole("menuitem", { name: "Open in editor" })).toBeEnabled();
   expect(screen.getByRole("menuitem", { name: "Add to Chat" })).toBeEnabled();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   const values = new Map<string, string>();

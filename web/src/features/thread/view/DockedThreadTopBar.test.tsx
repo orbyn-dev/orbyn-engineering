@@ -106,7 +106,7 @@ describe("Docked ThreadTopBar and useDockedThreadHeaderValue (#4843)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fix with Orbyn" }));
     expect(onFix).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Hide Thread pane" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide Chat pane" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -136,7 +136,7 @@ describe("Docked ThreadTopBar and useDockedThreadHeaderValue (#4843)", () => {
     );
 
     expect(screen.queryByRole("button", { name: "Fix with Orbyn" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Hide Thread pane" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Hide Chat pane" })).toBeNull();
   });
 
   it("enforces archived/project-mismatch guards in useDockedThreadHeaderValue and gates Shell drop hint", () => {

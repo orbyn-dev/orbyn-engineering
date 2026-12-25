@@ -518,7 +518,7 @@ export function Shell() {
                 >
                   <PaneSplitter
                     orientation="vertical"
-                    label="Resize docked thread"
+                    label="Resize docked chat"
                     onDelta={(delta) => setThreadDockWidth((prev) => clampThreadDockWidth(prev - delta))}
                     onResizeEnd={() => writeStoredThreadDockWidth(threadDockWidthRef.current)}
                   />

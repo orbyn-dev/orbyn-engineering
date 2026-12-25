@@ -23,13 +23,13 @@ export function useDockedThreadHeaderValue({
     const projectMatches = !ideProjectId || !dockedThread || dockedThread.project_id === ideProjectId;
     const canFix = Boolean(ideActiveFile && threadUsable && projectMatches);
     const fixTitle = !dockedThread
-      ? "Open a thread in this pane to attach code"
+      ? "Open a chat in this pane to attach code"
       : threadArchived
-        ? "Archived threads can’t receive code"
+        ? "Archived chats can’t receive code"
         : !threadUsable
-          ? "This thread can’t receive code"
+          ? "This chat can’t receive code"
           : !projectMatches
-            ? "Open a thread in this project to attach code"
+            ? "Open a chat in this project to attach code"
             : !ideActiveFile
               ? "Open a file in Code first"
               : `Fix with Orbyn (${formatFileContextLabel(ideActiveFile) ?? ideActiveFile.path})`;
