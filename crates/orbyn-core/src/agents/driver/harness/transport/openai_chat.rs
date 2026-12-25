@@ -234,36 +234,7 @@ impl OpenAiChatTransport {
 
         self.set_last_usage(None);
         self.remove_reasoning_continuation(&input.run_id);
-        let response = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(TransportError::Cancelled),
-            res = req.send() => res.map_err(|e| {
-                TransportError::RequestFailed(scrub_error_text(&e.to_string(), secret.as_ref()))
-            })?,
-        };
-
-        let status = response.status();
-        if status.is_redirection() {
-            drop(secret);
-            return Err(TransportError::RedirectRejected {
-                status: status.as_u16(),
-            });
-        }
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            let retry_after_secs = parse_retry_after(response.headers());
-            drop(secret);
-            return Err(TransportError::RateLimited { retry_after_secs });
-        }
-        if !status.is_success() {
-            let body = read_bounded_body(response, &cancel).await?;
-            let message = extract_and_scrub_error(&body, secret.as_ref());
-            drop(secret);
-            return Err(TransportError::HttpStatus {
-                status: status.as_u16(),
-                message,
-            });
-        }
-        drop(secret);
+        let response = send_and_check_status(req, secret, &cancel).await?;
 
         let mut parser = ChatCompletionsStreamParser::new();
         let mut stream = response.bytes_stream();
@@ -321,7 +292,45 @@ impl ModelTransport for OpenAiChatTransport {
     }
 }
 
-pub(super) async fn send_chunks(
+pub(super) async fn send_and_check_status(
+    req: reqwest::RequestBuilder,
+    secret: Option<RedactedSecret>,
+    cancel: &CancellationToken,
+) -> Result<reqwest::Response, TransportError> {
+    let response = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(TransportError::Cancelled),
+        res = req.send() => res.map_err(|e| {
+            TransportError::RequestFailed(scrub_error_text(&e.to_string(), secret.as_ref()))
+        })?,
+    };
+
+    let status = response.status();
+    if status.is_redirection() {
+        drop(secret);
+        return Err(TransportError::RedirectRejected {
+            status: status.as_u16(),
+        });
+    }
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        let retry_after_secs = parse_retry_after(response.headers());
+        drop(secret);
+        return Err(TransportError::RateLimited { retry_after_secs });
+    }
+    if !status.is_success() {
+        let body = read_bounded_body(response, cancel).await?;
+        let message = extract_and_scrub_error(&body, secret.as_ref());
+        drop(secret);
+        return Err(TransportError::HttpStatus {
+            status: status.as_u16(),
+            message,
+        });
+    }
+    drop(secret);
+    Ok(response)
+}
+
+pub(in crate::agents::driver::harness) async fn send_chunks(
     tx: &mpsc::Sender<ModelChunk>,
     items: Vec<ModelChunk>,
     cancel: &CancellationToken,
@@ -346,36 +355,47 @@ pub(super) fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<
         .ok()
 }
 
-pub(super) async fn read_bounded_body(
+pub(in crate::agents::driver::harness) async fn read_bounded_body_bytes(
     response: reqwest::Response,
+    max_bytes: usize,
     cancel: &CancellationToken,
-) -> Result<String, TransportError> {
+) -> Result<Vec<u8>, TransportError> {
     let mut stream = response.bytes_stream();
     let mut buf = Vec::new();
-    while buf.len() < MAX_ERROR_BODY_BYTES {
+    while buf.len() < max_bytes {
         let next = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(TransportError::Cancelled),
             item = stream.next() => item,
         };
         let Some(Ok(chunk)) = next else { break };
-        let take = chunk
-            .len()
-            .min(MAX_ERROR_BODY_BYTES.saturating_sub(buf.len()));
+        let take = chunk.len().min(max_bytes.saturating_sub(buf.len()));
         buf.extend_from_slice(&chunk[..take]);
     }
+    Ok(buf)
+}
+
+pub(super) async fn read_bounded_body(
+    response: reqwest::Response,
+    cancel: &CancellationToken,
+) -> Result<String, TransportError> {
+    let buf = read_bounded_body_bytes(response, MAX_ERROR_BODY_BYTES, cancel).await?;
     Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
-pub(super) fn extract_and_scrub_error(body: &str, secret: Option<&RedactedSecret>) -> String {
-    let raw = serde_json::from_str::<serde_json::Value>(body)
+pub(in crate::agents::driver::harness) fn extract_error_message(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
         .ok()
         .and_then(|v| {
             v.pointer("/error/message")
                 .and_then(|m| m.as_str())
                 .map(str::to_owned)
         })
-        .unwrap_or_else(|| body.trim().to_owned());
+        .unwrap_or_else(|| body.trim().to_owned())
+}
+
+pub(super) fn extract_and_scrub_error(body: &str, secret: Option<&RedactedSecret>) -> String {
+    let raw = extract_error_message(body);
     if raw.is_empty() {
         return "upstream request failed".into();
     }
