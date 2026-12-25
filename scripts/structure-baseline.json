@@ -100,7 +100,7 @@
     "crates/orbyn-core/src/crew/tests/escapes/escape_check/more.rs": 818,
     "crates/orbyn-core/src/crew/tests/escapes/scan.rs": 992,
     "crates/orbyn-core/src/crew/tests/flow/artifacts.rs": 669,
-    "crates/orbyn-core/src/crew/tests/flow/board.rs": 736,
+    "crates/orbyn-core/src/crew/tests/flow/board.rs": 735,
     "crates/orbyn-core/src/crew/tests/flow/dashboard.rs": 1015,
     "crates/orbyn-core/src/crew/tests/flow/map.rs": 1063,
     "crates/orbyn-core/src/crew/tests/flow/reads.rs": 741,
