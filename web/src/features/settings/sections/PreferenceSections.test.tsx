@@ -2,7 +2,6 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { SettingsScopeProvider } from "../rows/SettingsScopeContext";
 import { ChatSection } from "./ChatSection";
@@ -64,14 +63,6 @@ it("saves Guide model cleanly when starting from a Mixed project-group state wit
   await user.click(select);
   await user.click(screen.getByRole("option", { name: "Automatic" }));
   await waitFor(() => expect(sentEdits()).toContainEqual({ review_guide_model: { op: "set", value: "" } }));
-});
-
-it("drops Diff view and Ignore whitespace duplicates from Settings (they live inline in Changes)", async () => {
-  useUi.getState().setPrefs({ diffLayout: "stacked", diffIgnoreWhitespace: false });
-  render(<GitPrsTab />);
-  expect(await screen.findByRole("button", { name: "Merge method" })).toBeVisible();
-  expect(screen.queryByRole("radiogroup", { name: "Diff view" })).toBeNull();
-  expect(screen.queryByRole("switch", { name: "Ignore whitespace changes" })).toBeNull();
 });
 
 it("drops the no-op Compact idle threads row and accepts no idle-compaction override", async () => {

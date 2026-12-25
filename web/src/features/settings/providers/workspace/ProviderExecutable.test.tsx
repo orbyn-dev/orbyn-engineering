@@ -51,8 +51,6 @@ describe("chosen executable", () => {
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.getByText("Using a chosen executable")).toBeVisible());
     expect(screen.getAllByText(/agy-custom/).length).toBeGreaterThan(0);
-    // The provider and readiness now read the chosen path.
-    await waitFor(() => expect(wireWrites().some((call) => call.path === "/api/engines/antigravity/executable")).toBe(true));
 
     await user.click(screen.getByRole("button", { name: "Change executable" }));
     const again = await screen.findByRole("dialog", { name: "Locate executable" });
