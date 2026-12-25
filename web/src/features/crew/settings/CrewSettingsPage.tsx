@@ -230,7 +230,7 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
               Reset to global defaults
             </NativeButton>
           ) : (
-            <span className="crew-scope-helper">{isProjectScope ? `Saved for ${selectedProject?.name ?? ""} only` : "Choose a specific project to edit a per-project override"}</span>
+            <span className="crew-scope-helper">{isProjectScope ? `Saved for ${selectedProject.name} only` : "Choose a specific project to edit a per-project override"}</span>
           )}
         </div>
         {reads.globalReady && !isProjectScope && <CrewSaveFeedback projectId={null} label="All projects" />}
