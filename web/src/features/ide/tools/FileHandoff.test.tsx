@@ -143,7 +143,7 @@ it("allows Chat and outside-editor handoff on a secondary-repo main checkout", a
   expect(result.current.target).toBe("t");
   expect(result.current.canOpenOutside).toBe(true);
   await act(async () => {
-    await result.current.sendSelectionToChat("src/index.ts", { line: 4, end: 8, text: "export const x = 1;" });
+    await result.current.attach("src/index.ts", { line: 4, end: 8, text: "export const x = 1;" });
   });
   expect(useComposerChips.getState().chips.t?.[0]).toMatchObject({
     kind: "file",

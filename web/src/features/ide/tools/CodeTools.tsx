@@ -14,7 +14,6 @@ import { ExplorerTree, type InlineTreeOp } from "./explorer/ExplorerTree";
 import { remapRenamedPaths } from "./explorer/explorerRename";
 import { moveTreeFocus } from "./moveTreeFocus";
 import { SearchPanel } from "./search/SearchPanel";
-import { SourceControlTool } from "./sourceControl/SourceControlTool";
 import type { DiffScope } from "./sourceControl/sourceControlApi";
 import { useExplorerDrag } from "./useExplorerDrag";
 import { useExplorerMenu } from "./useExplorerMenu";
@@ -431,8 +430,4 @@ export function useMatches(session: CodeSession, query: string, content: boolean
 
 export function SearchTool({ session, locked, reveal, searchFocusTick }: ToolProps) {
   return <SearchPanel session={session} locked={locked} reveal={reveal} focusTick={searchFocusTick} />;
-}
-
-export function GitTool(props: ToolProps) {
-  return <SourceControlTool {...props} />;
 }

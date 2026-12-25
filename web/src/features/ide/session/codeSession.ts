@@ -18,7 +18,7 @@ import { checkoutApi, type CodeRoot } from "../api";
 import {
   applyStagedBufferToFile,
   clearStagedBufferForRoot,
-  hasAnyExternalDirtyBuffers,
+  hasExternalDirtyBuffers,
   hasStagedBufferForRoot,
   resolveDirectoryOpen,
   resolveStagedOnDirtyDoc,
@@ -496,7 +496,7 @@ export function activeSessionCount() {
 }
 
 export function hasUnsavedCode() {
-  return !reconnectHandoffActive && (pendingCodeChanges().length > 0 || hasAnyExternalDirtyBuffers());
+  return !reconnectHandoffActive && (pendingCodeChanges().length > 0 || hasExternalDirtyBuffers());
 }
 
 if (typeof window !== "undefined") {
