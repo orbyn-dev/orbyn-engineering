@@ -40,8 +40,6 @@ function remember(tracker: TrackerKind | null): void {
   } catch { /* the choice just is not kept */ }
 }
 
-const sentence = (parts: string[]) => parts.join(" ");
-
 /** What a query cannot find, in words: "Nothing in open issues matches “keyboard” with the label perf." */
 function noMatchWords(query: IssueQuery): string {
   const where = query.state === "all" ? "these issues" : `${query.state} issues`;
@@ -50,7 +48,7 @@ function noMatchWords(query: IssueQuery): string {
     ...(query.labels.length > 0 ? [`${query.text ? "with the" : "the"} ${query.labels.length === 1 ? "label" : "labels"} ${query.labels.join(" and ")}`] : []),
     ...(query.assignee === "me" ? ["assigned to you"] : query.assignee === "none" ? ["with no assignee"] : []),
   ];
-  return `Nothing in ${where} matches ${sentence(parts)}.`;
+  return `Nothing in ${where} matches ${parts.join(" ")}.`;
 }
 
 interface QueuePlace {
@@ -245,7 +243,6 @@ function IssuesList({ trackers, place, wide, detail }: {
         labels={seen.current}
         shown={read.status === "ready" ? issues.length : null}
         phone={phone}
-        loading={loading}
       />
       <div data-queue className="iss-table" aria-busy={loading || undefined}>
         {picked && !picked.connected ? (

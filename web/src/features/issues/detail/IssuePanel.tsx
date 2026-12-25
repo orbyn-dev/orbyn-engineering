@@ -5,9 +5,8 @@ import { useWaited } from "../../../lib/motion";
 import { useAsync } from "../../../lib/useAsync";
 import { ApiFailure } from "../../../api/client";
 import { routeHref } from "../../../product/state/route";
-import { Button } from "../../../ui/controls";
 import { issuesApi, useApiVersion } from "../api";
-import { Body } from "./IssueDetail";
+import { Body, IssueLoadError } from "./IssueDetail";
 import { IssueGlyph } from "../list/IssueGlyph";
 import { Person } from "../list/IssuePerson";
 import { isIssueKey, isTracker, stateWord, trackerName } from "../model/model";
@@ -31,10 +30,7 @@ export function IssuePanel({ tracker, scope, issueKey }: { tracker: string; scop
   if (read.status === "error") {
     return (
       <div className="iss-panel">
-        <div className="iss-block" role="alert">
-          {read.error.status === 404 ? <h2>{`No issue ${display} on ${isTracker(tracker) ? trackerName(tracker) : "that tracker"}.`}</h2> : <><h2>Couldn’t load this issue</h2><p>Nothing changed.</p></>}
-          {read.error.status === 404 ? null : <div className="iss-block-actions"><Button tone="primary" onClick={() => void read.reload()}>Retry</Button></div>}
-        </div>
+        <IssueLoadError error={read.error} display={display} tracker={tracker} onRetry={() => void read.reload()} />
       </div>
     );
   }

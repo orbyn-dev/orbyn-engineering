@@ -15,6 +15,17 @@ import "../issues.css";
 
 const SEARCH_MS = 150;
 
+export function moveListboxOption(
+  container: HTMLElement | null,
+  event: KeyboardEvent<HTMLElement>,
+  step: number,
+): void {
+  const items = [...(container?.querySelectorAll<HTMLElement>("[role=option]") ?? [])];
+  const at = items.indexOf(event.currentTarget);
+  event.preventDefault();
+  items[Math.max(0, Math.min(items.length - 1, at + step))]?.focus();
+}
+
 /**
  * Link an issue to this thread, from the Details card. A search over the issues of every connected tracker, merged (a number, words
  * or a pasted issue link), the latest issues at first. An issue this thread already has is not offered. Choosing a row writes nothing;
@@ -77,12 +88,7 @@ export function LinkIssueDialog({ thread, initialQuery = "", onClose }: { thread
       pending.current = false;
     }
   };
-  const move = (event: KeyboardEvent<HTMLElement>, step: number) => {
-    const items = [...(list.current?.querySelectorAll<HTMLElement>("[role=option]") ?? [])];
-    const at = items.indexOf(event.currentTarget);
-    event.preventDefault();
-    items[Math.max(0, Math.min(items.length - 1, at + step))]?.focus();
-  };
+  const move = (event: KeyboardEvent<HTMLElement>, step: number) => moveListboxOption(list.current, event, step);
 
   if (noTracker) {
     return (

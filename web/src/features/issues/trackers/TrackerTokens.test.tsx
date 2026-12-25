@@ -216,7 +216,10 @@ it("an address that does not answer says so in the dialog, saves nothing and ask
 });
 
 const echoes = (make: (token: string) => string) => async () => {
-  const api = { ...createIssuesMock({ trackers: none }), connect: async (_: string, input: { token?: string }) => { throw new ApiFailure("bad", make(input.token ?? ""), 400); } } as unknown as IssuesApi;
+  const api: IssuesApi = {
+    ...createIssuesMock({ trackers: none }),
+    connect: async (_tracker, input) => { throw new ApiFailure("bad", make(input.token ?? ""), 400); },
+  };
   setIssuesApi(api);
   const user = userEvent.setup();
   render(<IssueTrackersSettings />);
