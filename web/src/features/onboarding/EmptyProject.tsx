@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { redirect, routeHref } from "../../product/state/route";
 import { useWorkspace, useVisibleProjects } from "../../product/state/workspace";
-import { ErrorState, Loading } from "../../product/ui/states";
+import { Empty, ErrorState, Loading } from "../../product/ui/states";
+import { LinkButton } from "../../ui/controls";
 import "./onboarding.css";
 
 /** Legacy project links resolve into a draft or a trust request, without creating a thread. */
@@ -19,8 +20,8 @@ export function EmptyProject({ projectId }: { projectId: string }) {
 
   if (!projects) {
     return loaded.error ? (
-      <div className="empty-project">
-        <ErrorState title="Couldn't load this project" failure={loaded.error} onRetry={() => void refreshProjects()} />
+      <div className="page page-centered">
+        <ErrorState heading="h1" title="Couldn't load this project" failure={loaded.error} onRetry={() => void refreshProjects()} />
       </div>
     ) : (
       <Loading label="Loading project" rows={3} />
@@ -28,22 +29,19 @@ export function EmptyProject({ projectId }: { projectId: string }) {
   }
   if (!project) {
     return (
-      <div className="empty-project">
-        <h1 tabIndex={-1} data-page-title>
-          Project not found
-        </h1>
-        <p>It may have been removed.</p>
-        <a className="back-link" href={routeHref({ name: "home" })}>
-          Go to threads
-        </a>
+      <div className="page page-centered">
+        <Empty heading="h1" title="Project not found">
+          <p>It may have been removed.</p>
+          <LinkButton href={routeHref({ name: "home" })}>Back to workspace</LinkButton>
+        </Empty>
       </div>
     );
   }
   if (!project.trusted) return null;
   if (list?.data == null) {
     return list?.error ? (
-      <div className="empty-project">
-        <ErrorState title="Couldn't load this project's threads" failure={list.error} onRetry={() => void refreshThreads(projectId)} />
+      <div className="page page-centered">
+        <ErrorState heading="h1" title="Couldn't load this project's threads" failure={list.error} onRetry={() => void refreshThreads(projectId)} />
       </div>
     ) : (
       <Loading label="Loading project" rows={3} />
