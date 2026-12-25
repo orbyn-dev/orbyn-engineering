@@ -8,7 +8,6 @@ use orbyn_contracts::{
 };
 use orbyn_util::error::{CoreError, Result};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 /// The work items one listing page asks for, and the ids one `/workitems?ids=` read may name.
 pub(super) const PAGE_LIMIT: usize = 50;
@@ -55,38 +54,8 @@ pub(super) fn id_batches(ids: &[u64]) -> Vec<&[u64]> {
 
 /// What binds a cursor to its scope and filters: a cursor made for other ones does not verify.
 pub(super) fn cursor_tag(scope: &str, query: &IssueQuery, offset: u32) -> String {
-    let state = match query.state {
-        StateFilter::Open => "open",
-        StateFilter::Closed => "closed",
-        StateFilter::All => "all",
-    };
-    let labels = query.labels.join("\u{1f}");
-    let assignee = format!("{:?}", query.assignee);
-    let limit = query.limit.to_string();
     let offset = offset.to_string();
-    // The order is part of the filter: a cursor issued for one order is not accepted for another.
-    let sort = format!("{:?}", query.sort);
-    let parts: [&str; 9] = [
-        "azure-cursor",
-        scope,
-        state,
-        &labels,
-        &assignee,
-        &query.text,
-        &sort,
-        &limit,
-        &offset,
-    ];
-    let mut hash = Sha256::new();
-    for part in parts {
-        hash.update(part.as_bytes());
-        hash.update([0]);
-    }
-    hash.finalize()
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::shared::cursor_tag("azure-cursor", scope, query, Some(&offset))
 }
 
 pub(super) fn cursor_for(scope: &str, query: &IssueQuery, offset: u32) -> String {

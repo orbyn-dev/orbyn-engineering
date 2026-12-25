@@ -9,7 +9,6 @@ use orbyn_contracts::{
 use orbyn_util::error::{CoreError, Result};
 use reqwest::Url;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 /// The one Linear origin. The API endpoint is `{host}/graphql`.
 pub(super) const LINEAR_HOST: &str = "https://api.linear.app";
@@ -151,36 +150,7 @@ pub(super) fn check_filters(query: &IssueQuery) -> Result<()> {
 
 /// What binds a cursor to its team and filters: a cursor made for other ones does not verify.
 pub(super) fn cursor_tag(scope: &str, query: &IssueQuery) -> String {
-    let state = match query.state {
-        StateFilter::Open => "open",
-        StateFilter::Closed => "closed",
-        StateFilter::All => "all",
-    };
-    let labels = query.labels.join("\u{1f}");
-    let assignee = format!("{:?}", query.assignee);
-    let limit = query.limit.to_string();
-    // The order is part of the filter: a cursor issued for one order is not accepted for another.
-    let sort = format!("{:?}", query.sort);
-    let parts: [&str; 8] = [
-        "linear-cursor",
-        scope,
-        state,
-        &labels,
-        &assignee,
-        &query.text,
-        &sort,
-        &limit,
-    ];
-    let mut hash = Sha256::new();
-    for part in parts {
-        hash.update(part.as_bytes());
-        hash.update([0]);
-    }
-    hash.finalize()
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::shared::cursor_tag("linear-cursor", scope, query, None)
 }
 
 /// Linear's `endCursor` with the tag for this team and filter. A cursor too long for `query.rs` is not emitted.
