@@ -169,7 +169,6 @@ describe("rendered UI jargon & Finite regression", () => {
     const row = buildWorkerRows([sw], [], Date.parse("2026-12-14T10:50:00Z"))[0]!;
     const activityRows = buildActivityRunRows("p-app", [{
       threadId: "t-1",
-      policy: continuous(),
       goal: { state: "paused", summary: "Paused for review." } as never,
       workers: [sw],
     }]);

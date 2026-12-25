@@ -6,7 +6,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { IconButton } from "../../../ui/controls";
 import { Menu, type MenuItem } from "../../../ui/Menu";
-import { BotFace, botAllStopKey, botStopKey, formatCrewModelLabel, resolveConfiguredBotAvatar, resolveEffectiveRoles, toWireProvider, useCrewProfiles, usePendingStop } from "../../crew";
+import { BotFace, botAllStopKey, botStopKey, clearLiveHumanStop, formatCrewModelLabel, resolveConfiguredBotAvatar, resolveEffectiveRoles, toWireProvider, useCrewProfiles, usePendingStop } from "../../crew";
 import { addToChiefDraft } from "./direct/chiefDraft";
 import { quoteReplyToBot } from "./direct/directQuote";
 import { DirectComposer } from "./direct/DirectComposer";
@@ -41,7 +41,6 @@ import {
 } from "./botSessionTypes";
 import { useBotSessionTranscript } from "./useBotSessionTranscript";
 import { DirectStopNotice } from "./continuity/DirectStopNotice";
-import { clearLiveHumanStop } from "./continuity/liveStop";
 import "./crewThread.css";
 import "./drawer/workerDrawer.css";
 

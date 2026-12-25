@@ -3,8 +3,7 @@ import type { CrewPolicyRead } from "../../../../generated/CrewPolicyRead";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import { isDelegatedBotLive } from "../botMapping";
 import type { StopRequest } from "./StopTaskDialog";
-import { botAllStopKey, botStopKey, isPendingStop, runPendingStop, shouldConfirmStop } from "../../../crew";
-import { markAllLiveHumanStops, markLiveHumanStop } from "./liveStop";
+import { botAllStopKey, botStopKey, isPendingStop, markAllLiveHumanStops, markLiveHumanStop, runPendingStop, shouldConfirmStop } from "../../../crew";
 
 // Lock only actual writes. Opening or cancelling a confirmation never occupies a slot.
 export function useBotStopDelivery() {

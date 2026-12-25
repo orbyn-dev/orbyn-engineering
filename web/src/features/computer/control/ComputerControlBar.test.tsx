@@ -9,14 +9,13 @@ import {
   COMPUTER_CONTROL_EVENTS,
   COMPUTER_INTERRUPTED_EVENT,
   COMPUTER_PAUSED_EVENT,
-  resetComputerControlStore,
   useComputerControlStore,
 } from "./useComputerControl";
 
 describe("ComputerControlBar", () => {
   beforeEach(() => {
     resetPluginsStore();
-    resetComputerControlStore();
+    useComputerControlStore.getState().reset();
     vi.spyOn(api, "computerConfig").mockResolvedValue({
       enabled: false,
       mode: "off",
@@ -28,7 +27,7 @@ describe("ComputerControlBar", () => {
   afterEach(() => {
     cleanup();
     resetPluginsStore();
-    resetComputerControlStore();
+    useComputerControlStore.getState().reset();
     vi.restoreAllMocks();
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });

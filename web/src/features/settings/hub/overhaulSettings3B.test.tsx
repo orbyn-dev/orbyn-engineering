@@ -5,7 +5,7 @@ import { canonicalSettingsSection, parseRoute } from "../../../product/state/rou
 import { defaultPrefs, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
-import { resetComputerControlStore } from "../../computer";
+import { useComputerControlStore } from "../../computer";
 import { BotFace, resolveConfiguredBotAvatar, useCrewProfiles } from "../../crew";
 import { fromWireGlobalSettings, fromWireProjectProfile, toWireGlobalSettings, toWireProjectProfile } from "../../crew/home/crewProfileCodec";
 import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL } from "../../crew/home/crewProfileModel";
@@ -26,7 +26,7 @@ beforeEach(() => {
   delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   localStorage.clear(); useLiveVoiceCallStore.getState().reset();
   resetPluginsStore();
-  resetComputerControlStore();
+  useComputerControlStore.getState().reset();
   installMockFetch();
   window.location.hash = "";
   Element.prototype.scrollIntoView = vi.fn();
@@ -41,7 +41,7 @@ afterEach(() => {
   resetSnapshotRuntimeForTests();
   installSnapshotTransport(null);
   resetPluginsStore();
-  resetComputerControlStore();
+  useComputerControlStore.getState().reset();
   vi.restoreAllMocks();
 });
 

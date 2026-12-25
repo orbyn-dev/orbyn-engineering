@@ -10,20 +10,20 @@ import {
   isComputerSafetyHelperOwned,
   setComputerSafetyHelperOwned,
 } from "./computerSafety";
-import { resetComputerControlStore, useComputerControlStore } from "./useComputerControl";
+import { useComputerControlStore } from "./useComputerControl";
 
 describe("useComputerControl cold-launch helper safety bootstrap", () => {
   beforeEach(() => {
     setComputerSafetyHelperOwned(false);
     resetPluginsStore();
-    resetComputerControlStore();
+    useComputerControlStore.getState().reset();
   });
 
   afterEach(() => {
     cleanup();
     setComputerSafetyHelperOwned(false);
     resetPluginsStore();
-    resetComputerControlStore();
+    useComputerControlStore.getState().reset();
     vi.useRealTimers();
     vi.restoreAllMocks();
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
