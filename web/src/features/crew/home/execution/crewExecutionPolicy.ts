@@ -22,11 +22,6 @@ export function isUnsupportedExecutionPolicy(policy: CrewExecutionPolicy | null 
   return policy != null && !isSupportedExecutionPolicy(policy);
 }
 
-/** Execution is always continuous. */
-export function effectiveExecutionMode(_policy?: CrewExecutionPolicy | null): "continuous" {
-  return "continuous";
-}
-
 /** Positive saved ceiling, else the saved turn limit (or the supplied fallback), else 20. */
 export function effectiveChiefWakeCeiling(
   profile: { chiefWakeCeiling?: number | null; turnLimit?: number } | null | undefined,

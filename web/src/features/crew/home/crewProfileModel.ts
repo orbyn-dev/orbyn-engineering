@@ -34,23 +34,20 @@ export interface CrewModelOption {
   unrecognized?: boolean;
 }
 
-export const PROVIDER_MODELS: Record<string, readonly string[]> = {
-  "Claude SDK": [],
-  Codex: [],
-  OpenCode: [],
-  Antigravity: [],
-  DeepSeek: [],
-  "Orbyn Harness": [],
-};
-
-export const CREW_PROVIDERS: readonly string[] = Object.keys(PROVIDER_MODELS);
+export const CREW_PROVIDERS: readonly string[] = [
+  "Claude SDK",
+  "Codex",
+  "OpenCode",
+  "Antigravity",
+  "DeepSeek",
+  "Orbyn Harness",
+];
 
 export function defaultModelForProvider(liveModels?: readonly ModelInfo[]): string {
   return (liveModels?.find((m) => m.is_default) ?? liveModels?.[0])?.id ?? DEFAULT_CREW_MODEL;
 }
 
 export function modelOptionsForProvider(
-  _provider: string,
   currentModel?: string,
   liveModels?: readonly ModelInfo[],
 ): CrewModelOption[] {
@@ -80,11 +77,10 @@ export function modelOptionsForProvider(
 }
 
 export function modelsForProvider(
-  provider: string,
   currentModel?: string,
   liveModels?: readonly ModelInfo[],
 ): string[] {
-  return modelOptionsForProvider(provider, currentModel, liveModels).map((o) => o.value);
+  return modelOptionsForProvider(currentModel, liveModels).map((o) => o.value);
 }
 
 export function formatCrewModelLabel(

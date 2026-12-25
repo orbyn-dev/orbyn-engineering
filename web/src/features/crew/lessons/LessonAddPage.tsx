@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { toFailure } from "../../../lib/useAsync";
-import { Empty, ErrorState, Loading } from "../../../product/ui/states";
-import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { ErrorState, Loading } from "../../../product/ui/states";
 import { navigate } from "../../../product/state/route";
-import { useCrewFlag } from "../flow/live/useCrewFlag";
 import { Frame } from "../shared/Frame";
 import { lessonsApi } from "./api";
+import { LessonProjectGate } from "./LessonCardPage";
 import { useLessons } from "./useLessons";
 import { MAX_TEXT } from "./model";
 import { markAdded } from "./saved";
@@ -31,30 +30,12 @@ import "./lessons.css";
  * Saving is a Person write and only the person's click sends it; a saved lesson opens its card, which says "Saved." once.
  */
 export function LessonAddPage({ repo }: { repo?: string }) {
-  const on = useCrewFlag();
-  const projects = useVisibleProjects();
-  const failure = useWorkspace((state) => state.projects.error);
-  const refresh = useWorkspace((state) => state.refreshProjects);
-  useEffect(() => {
-    if (on) void refresh();
-  }, [on, refresh]);
-  if (!on) return null;
-  if (projects === null)
-    return (
-      <Frame sheet live>
-        {failure ? (
-          <>
-            <BackToLessons repo={repo ?? ""} />
-            <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} />
-          </>
-        ) : <Loading label="Reading projects" rows={2} />}
-      </Frame>
-    );
-  // A named repository must be one the person sees; only an address that names none falls back to the first project.
-  const named = repo !== undefined && repo !== "";
-  const project = named ? projects.find((entry) => entry.id === repo) : projects[0];
-  if (!project) return named ? null : <Frame sheet live><Empty title="No project to show" /></Frame>;
-  return <GatedAdd key={project.id} repo={project.id} name={project.name} />;
+  return (
+    <LessonProjectGate
+      repo={repo}
+      render={(project) => <GatedAdd key={project.id} repo={project.id} name={project.name} />}
+    />
+  );
 }
 
 /** The form is drawn once the repository's lessons read answered 200: a service without the lessons routes answers 404, and nothing is drawn. */

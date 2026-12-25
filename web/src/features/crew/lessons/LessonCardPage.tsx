@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { useCrewFlag } from "../flow/live/useCrewFlag";
@@ -8,14 +8,19 @@ import { LessonCard } from "./LessonCard";
 import { BackToLessons } from "./LessonParts";
 
 /**
- * One lesson's card on the real route, opened from a row of the list (Settings › Crew › Lessons). Nothing is drawn, and no
- * lesson route is read, while the service's Crew Preview is off, the route names no lesson, an id is not one the service
- * accepts, or the route names a repository the project list does not show: the contract answers 404 for an unknown
- * repository, so a stale link draws nothing rather than silently opening another repository's lessons. The page reads the
- * project list itself, because a Preview hash can open before the app shell loads the workspace; the card's own read then
- * answers 404 not_found from a service without the lessons routes, and the card draws nothing at all.
+ * Shared Crew-flag + visible-project gate for lesson detail and add pages: draws nothing while
+ * Crew Preview is off or the named repository is not visible, and renders loading/error/empty
+ * states before handing the resolved project to `render`.
  */
-export function LessonCardPage({ id, repo }: { id?: string; repo?: string }) {
+export function LessonProjectGate({
+  repo,
+  ready = true,
+  render,
+}: {
+  repo?: string;
+  ready?: boolean;
+  render(project: { id: string; name: string }): ReactNode;
+}) {
   const on = useCrewFlag();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
@@ -23,11 +28,7 @@ export function LessonCardPage({ id, repo }: { id?: string; repo?: string }) {
   useEffect(() => {
     if (on) void refresh();
   }, [on, refresh]);
-  if (!on) return null;
-  // No id, or one the service refuses: nothing is drawn, and nothing is waited for.
-  if (!id) return null;
-  // The service refuses an id outside its own shape, and the client throws on it: nothing is drawn, and nothing is read.
-  if (!validLessonId(id)) return null;
+  if (!on || !ready) return null;
   if (projects === null)
     return (
       <Frame sheet live>
@@ -43,5 +44,23 @@ export function LessonCardPage({ id, repo }: { id?: string; repo?: string }) {
   const named = repo !== undefined && repo !== "";
   const project = named ? projects.find((entry) => entry.id === repo) : projects[0];
   if (!project) return named ? null : <Frame sheet live><Empty title="No project to show" /></Frame>;
-  return <LessonCard key={`${project.id}:${id}`} id={id} repo={project.id} name={project.name} />;
+  return <>{render(project)}</>;
+}
+
+/**
+ * One lesson's card on the real route, opened from a row of the list (Settings › Crew › Lessons). Nothing is drawn, and no
+ * lesson route is read, while the service's Crew Preview is off, the route names no lesson, an id is not one the service
+ * accepts, or the route names a repository the project list does not show: the contract answers 404 for an unknown
+ * repository, so a stale link draws nothing rather than silently opening another repository's lessons. The page reads the
+ * project list itself, because a Preview hash can open before the app shell loads the workspace; the card's own read then
+ * answers 404 not_found from a service without the lessons routes, and the card draws nothing at all.
+ */
+export function LessonCardPage({ id, repo }: { id?: string; repo?: string }) {
+  return (
+    <LessonProjectGate
+      repo={repo}
+      ready={Boolean(id && validLessonId(id))}
+      render={(project) => <LessonCard key={`${project.id}:${id}`} id={id!} repo={project.id} name={project.name} />}
+    />
+  );
 }
