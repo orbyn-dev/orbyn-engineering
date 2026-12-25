@@ -1,9 +1,13 @@
 //! The QuickJS executor: `rquickjs` with a memory limit, a stack limit and an interrupt hook.
 
+#[path = "quickjs_clock.rs"]
+mod clock;
+
 use crate::{
     CodeExecutor, ErrorKind, Limits, Run, RunError, RunSeed, Step, ToolFailure, ToolHost, strip,
 };
 use async_trait::async_trait;
+use clock::{Clock, PausedFuture, PollClockGuard, ScriptClockGuard};
 use rquickjs::allocator::{Allocator, RustAllocator};
 use rquickjs::prelude::Async;
 use rquickjs::{AsyncContext, AsyncRuntime, CatchResultExt, Ctx, Function, Promise};
@@ -15,18 +19,12 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::Semaphore;
 
 const PRELUDE: &str = include_str!("prelude.js");
 
 pub struct QuickJsExecutor;
-
-/// Script CPU time: the time JavaScript has been running, not the time spent waiting on a tool.
-struct Clock {
-    used: Duration,
-    since: Option<Instant>,
-}
 
 #[derive(Default)]
 struct Logs {
@@ -47,15 +45,12 @@ struct Shared {
 }
 
 impl Shared {
-    fn pause_clock(&self) {
-        let mut clock = self.clock.lock().expect("clock");
-        if let Some(since) = clock.since.take() {
-            clock.used += since.elapsed();
-        }
+    fn begin_poll(&self) -> PollClockGuard<'_> {
+        clock::begin_poll(&self.clock)
     }
 
-    fn resume_clock(&self) {
-        self.clock.lock().expect("clock").since = Some(Instant::now());
+    fn resume_script(&self) -> ScriptClockGuard<'_> {
+        clock::resume_script(&self.clock)
     }
 
     /// Whether the heap is what holds the script: the allocator refused a request and no tool call
@@ -262,6 +257,7 @@ impl Future for Watched<'_> {
         let forward = Arc::new(Forward::new(cx.waker().clone()));
         let waker = Waker::from(forward.clone());
         let mut context = Context::from_waker(&waker);
+        let _poll_clock = this.shared.begin_poll();
         match this.job.as_mut().poll(&mut context) {
             Poll::Ready(step) => Poll::Ready(Waiting::Done(step)),
             Poll::Pending if !forward.woken() && this.shared.heap_stalled() => {
@@ -299,7 +295,11 @@ impl QuickJsRun {
         let woken = Arc::new(Woken::default());
         let waker = Waker::from(woken.clone());
         let mut context = Context::from_waker(&waker);
-        match self.job.as_mut().poll(&mut context) {
+        let poll = {
+            let _poll_clock = self.shared.begin_poll();
+            self.job.as_mut().poll(&mut context)
+        };
+        match poll {
             Poll::Ready(step) => Some(self.finish(step)),
             Poll::Pending if !woken.woken() && self.shared.heap_stalled() => Some(self.heap_step()),
             Poll::Pending => None,
@@ -385,10 +385,7 @@ impl CodeExecutor for QuickJsExecutor {
             code: None,
         };
         let shared = Arc::new(Shared {
-            clock: Mutex::new(Clock {
-                used: Duration::ZERO,
-                since: None,
-            }),
+            clock: Mutex::new(Clock::new()),
             cpu_hit: AtomicBool::new(false),
             heap_hit: AtomicBool::new(false),
             in_flight: AtomicUsize::new(0),
@@ -402,9 +399,7 @@ impl CodeExecutor for QuickJsExecutor {
         let cpu = limits.cpu;
         runtime
             .set_interrupt_handler(Some(Box::new(move || {
-                let clock = watched.clock.lock().expect("clock");
-                let running = clock.since.map_or(Duration::ZERO, |since| since.elapsed());
-                let over = clock.used + running > cpu;
+                let over = watched.clock.lock().expect("clock").elapsed_total() > cpu;
                 if over {
                     watched.cpu_hit.store(true, Ordering::SeqCst);
                 }
@@ -505,7 +500,7 @@ async fn execute<'js>(
     ctx.eval::<(), _>(PRELUDE)
         .map_err(|e| internal(&e.to_string()))?;
 
-    shared.resume_clock();
+    let script_clock = shared.resume_script();
     let source = format!(
         "{js}\n;const __v = await __orbyn_main();\nglobalThis.__out = JSON.stringify(__v === undefined ? null : __v);"
     );
@@ -514,7 +509,7 @@ async fn execute<'js>(
         Err(caught) => return Err(classify(&caught, shared)),
     };
     let settled = promise.into_future::<rquickjs::Value>().await.catch(ctx);
-    shared.pause_clock();
+    drop(script_clock);
     match settled {
         Ok(_) => {
             let text: String = globals.get("__out").map_err(|e| internal(&e.to_string()))?;
@@ -524,9 +519,8 @@ async fn execute<'js>(
             // Reading the exception's properties runs the script's own getters, so the clock stays
             // running while it is inspected: the work a getter hides is still the script's CPU, and
             // the interrupt hook ends it, with `classify` reading that `cpu_hit` before anything else.
-            shared.resume_clock();
+            let _script_clock = shared.resume_script();
             let error = classify_caught(ctx, &caught, shared);
-            shared.pause_clock();
             Err(error)
         }
     }
@@ -684,11 +678,17 @@ async fn host_call(
     let Ok(args) = serde_json::from_str::<Value>(&args) else {
         return failure("invalid", "The arguments are not JSON.".into()).to_string();
     };
-    shared.pause_clock();
-    let permit = permits.acquire().await;
-    let reply = host.call(&name, args).await;
+    let permit = PausedFuture {
+        clock: &shared.clock,
+        inner: std::pin::pin!(permits.acquire()),
+    }
+    .await;
+    let reply = PausedFuture {
+        clock: &shared.clock,
+        inner: std::pin::pin!(host.call(&name, args)),
+    }
+    .await;
     drop(permit);
-    shared.resume_clock();
     match reply {
         Ok(value) => json!({ "ok": value }).to_string(),
         Err(ToolFailure { code, message }) => failure(&code, message).to_string(),
