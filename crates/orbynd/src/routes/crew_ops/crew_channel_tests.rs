@@ -300,7 +300,7 @@ async fn sidebar_bot_summary_is_bounded_and_preserves_thread_order() {
     assert_eq!(status, 200, "{body:?}");
     assert_eq!(body[0]["thread_id"], "th-2");
     assert_eq!(body[1]["thread_id"], "th-1");
-    assert_eq!(body[1]["state"], "setup_gate");
+    assert_eq!(body[1]["state"], "idle");
     assert_eq!(body[1]["bots"], json!([]));
     let overflow = ["%22th%22"; 13].join("%2C");
     for ids in ["invalid", "%5B%5D", &format!("%5B{overflow}%5D")] {
