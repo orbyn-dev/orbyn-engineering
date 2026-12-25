@@ -1,4 +1,5 @@
 import { Check } from "lucide-react";
+import "../../styles/pages.css";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { toFailure } from "../../lib/useAsync";
