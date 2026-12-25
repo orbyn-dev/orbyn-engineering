@@ -12,10 +12,9 @@ use orbyn_contracts::LiveTalkerProvider;
 use orbyn_voice::asr::os_native::{TaskRestartPolicy, is_recoverable_no_speech_error};
 use orbyn_voice::{
     AdaptiveBargeInGate, AdaptiveSpeechVad, AecMode, AsrStream, AudioSource, BargeInAction,
-    HeuristicTurnDetector, LiveTurnEagerness, TURN_END_SILENCE_DEFAULT_MS, TurnContext,
-    TurnDetector, VadDetector, VoiceEngine, VoiceEngineKind, VoiceResult,
-    clamp_turn_end_silence_ms, f32_to_pcm16_le, open_default_live_input, resample_mono,
-    resolve_voice_engine,
+    LiveTurnEagerness, TURN_END_SILENCE_DEFAULT_MS, VadDetector, VoiceEngine, VoiceEngineKind,
+    VoiceResult, clamp_turn_end_silence_ms, f32_to_pcm16_le, open_default_live_input,
+    resample_mono, resolve_voice_engine,
 };
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
@@ -23,6 +22,7 @@ use tauri::{AppHandle, Manager};
 pub(super) use super::live_transport::{
     DaemonEndpoint, HttpDaemonTransport, LiveDaemonTransport, PostOutcome,
 };
+use super::turn_engine::{LiveTurnEngine, TurnBuf};
 pub(super) use super::types::{ActiveLiveCapture, LiveCaptureRuntime};
 use super::types::{DesktopLiveCaptureOptions, DesktopLiveCaptureStartResult};
 use super::worker::build_engine;
@@ -185,19 +185,6 @@ fn apply_barge_action(
     tx.post_json(path, "{}") == PostOutcome::SessionEnded
 }
 
-#[derive(Default)]
-struct TurnBuf(bool, Option<u64>, String, String, Option<Instant>);
-impl TurnBuf {
-    fn clear(&mut self, vad: &mut AdaptiveSpeechVad, keep_speech: bool) {
-        (self.0, self.1, self.4) = (keep_speech, None, None);
-        self.2.clear();
-        self.3.clear();
-        if !keep_speech {
-            vad.reset();
-        }
-    }
-}
-
 pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
     let aec = if p.source.has_hardware_aec() {
         AecMode::HardwareVoiceProcessing
@@ -210,7 +197,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         Duration::from_millis(120)
     };
     let base_ms = clamp_turn_end_silence_ms(p.turn_end_silence_ms);
-    let detector = HeuristicTurnDetector::new();
+    let mut turn_engine = LiveTurnEngine::for_live_loop(p.fast_for_test);
     let mut gate = AdaptiveBargeInGate::default();
     let mut vad = AdaptiveSpeechVad::with_turn_end_silence(0.025, base_ms);
     let (mut was_muted, mut fatal) = (false, false);
@@ -236,7 +223,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
                 let resume_on_mute = gate.is_tentatively_paused();
                 gate.reset();
                 p.assistant_speaking.store(false, Ordering::Release);
-                tb.clear(&mut vad, false);
+                tb.clear(&mut vad, &mut turn_engine, false);
                 if let Some(mut s) = stream.take() {
                     s.cancel();
                 }
@@ -281,7 +268,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
                 break;
             }
             if act == BargeInAction::ResumeTtsFalseInterrupt {
-                tb.clear(&mut vad, false);
+                tb.clear(&mut vad, &mut turn_engine, false);
                 if p.provider == LiveTalkerProvider::LocalHybrid {
                     if let Some(mut s) = stream.take() {
                         s.cancel();
@@ -328,7 +315,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
 
         if let Some(since) = tb.1 {
             if frame.timestamp_ms.saturating_sub(since) >= p.grace_ms {
-                tb.clear(&mut vad, aec_speech);
+                tb.clear(&mut vad, &mut turn_engine, aec_speech);
                 if !commit_turn_and_reopen(
                     &mut stream,
                     asr_eng.as_deref(),
@@ -343,6 +330,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
             }
         }
 
+        turn_engine.push_audio(&frame.samples);
         if let Some(active) = stream.as_mut() {
             match active.push_audio(&frame.samples, frame.timestamp_ms) {
                 Ok(Some(partial)) => {
@@ -374,7 +362,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
                     if let Some(mut failed) = stream.take() {
                         failed.cancel();
                     }
-                    tb.clear(&mut vad, false);
+                    tb.clear(&mut vad, &mut turn_engine, false);
                     let Some(cd) = error_cooldown(&mut policy, &err.to_string()) else {
                         fatal = true;
                         break;
@@ -394,29 +382,31 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
             }
         }
 
-        if !aec_speech && tb.0 && tb.1.is_none() && !gate.is_tentatively_paused() {
-            let ctx = TurnContext {
-                transcript: &tb.2,
-                silence_ms: dec.silence_ms,
-                eagerness: p.turn_eagerness,
-                base_silence_ms: base_ms,
-                energy_slope: dec.energy_slope,
-            };
-            if detector.evaluate(&ctx).is_finished() {
-                if p.grace_ms == 0 {
-                    tb.clear(&mut vad, false);
-                    if !commit_turn_and_reopen(
-                        &mut stream,
-                        asr_eng.as_deref(),
-                        &p,
-                        &mut policy,
-                        &mut fatal,
-                    ) {
-                        break;
-                    }
-                } else {
-                    tb.1 = Some(frame.timestamp_ms);
+        if !aec_speech
+            && tb.0
+            && tb.1.is_none()
+            && !gate.is_tentatively_paused()
+            && turn_engine.is_finished(
+                &tb.2,
+                dec.silence_ms,
+                p.turn_eagerness,
+                base_ms,
+                dec.energy_slope,
+            )
+        {
+            if p.grace_ms == 0 {
+                tb.clear(&mut vad, &mut turn_engine, false);
+                if !commit_turn_and_reopen(
+                    &mut stream,
+                    asr_eng.as_deref(),
+                    &p,
+                    &mut policy,
+                    &mut fatal,
+                ) {
+                    break;
                 }
+            } else {
+                tb.1 = Some(frame.timestamp_ms);
             }
         }
     }

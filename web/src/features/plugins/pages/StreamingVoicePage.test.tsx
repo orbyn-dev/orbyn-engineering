@@ -151,4 +151,35 @@ describe("StreamingVoicePage full-duplex live voice settings", () => {
       if (origPlatform) Object.defineProperty(window.navigator, "platform", origPlatform);
     }
   });
+
+  it("renders Optional local voice packs, downloads Smart Turn v3, and surfaces download errors", async () => {
+    const user = userEvent.setup();
+    render(<PluginsPage plugin="streaming_voice" />);
+
+    expect(await screen.findByRole("heading", { name: "Optional local voice packs" })).toBeVisible();
+    expect(await screen.findByText("Smart Turn v3 (~9 MB)")).toBeVisible();
+    expect(screen.getByText("Turn detector: Heuristic")).toBeVisible();
+
+    const downloadBtn = screen.getByRole("button", { name: "Download Smart Turn v3 (~9 MB)" });
+    await user.click(downloadBtn);
+
+    expect(await screen.findByText("Turn detector: Smart Turn v3")).toBeVisible();
+    expect(await screen.findByText("Installed")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Download Smart Turn v3 (~9 MB)" })).toBeNull();
+
+    // Download failure surfaces inline alert without losing pack list.
+    cleanup();
+    resetPluginsStore();
+    useLiveVoiceCallStore.getState().reset();
+    installMockFetch();
+    const { api } = await import("../../../api/client");
+    vi.spyOn(api, "downloadVoiceModel").mockRejectedValueOnce(new Error("Checksum mismatch"));
+
+    render(<PluginsPage plugin="streaming_voice" />);
+    const retryBtn = await screen.findByRole("button", { name: "Download Smart Turn v3 (~9 MB)" });
+    await user.click(retryBtn);
+    const errText = await screen.findByText("Checksum mismatch");
+    expect(errText).toBeVisible();
+    expect(errText.closest('[role="alert"]')).not.toBeNull();
+  });
 });

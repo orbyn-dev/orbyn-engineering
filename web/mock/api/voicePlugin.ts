@@ -4,6 +4,9 @@ import type {
   VoiceCatalogResponse,
   VoiceConfig,
   VoiceEngineKind,
+  VoiceModelDownloadResponse,
+  VoiceModelPackStatus,
+  VoiceModelPacksResponse,
   VoicePreviewResponse,
   VoiceStatus,
   VoiceStopResponse,
@@ -27,6 +30,13 @@ const MOCK_VOICE_CATALOG: readonly VoiceCatalogPreset[] = [
   { id: "atlas", name: "Atlas", tagline: "Low & focused", provider: "all", default_bot: "Reviewer" },
   { id: "nova", name: "Nova", tagline: "Neutral studio", provider: "all", default_bot: null },
   { id: "cove", name: "Cove", tagline: "Light & fast", provider: "all", default_bot: null },
+];
+
+const MOCK_VOICE_MODEL_PACKS: readonly Omit<VoiceModelPackStatus, "installed">[] = [
+  { id: "silero-vad-v5", name: "Silero VAD v5", description: "Lightweight neural voice activity detector (~2.3 MB).", approx_size_mb: 2, required: true, default: true, size_bytes: 2327524 },
+  { id: "sherpa-zipformer-en-int8", name: "Sherpa-ONNX Streaming Zipformer English (int8)", description: "Default offline streaming English transducer model (~73 MB int8).", approx_size_mb: 73, required: true, default: true, size_bytes: 72654782 },
+  { id: "sherpa-zipformer-bilingual-zh-en-int8", name: "Sherpa-ONNX Streaming Zipformer Bilingual ZH+EN (int8)", description: "Optional offline streaming Chinese + English bilingual transducer model.", approx_size_mb: 190, required: false, default: false, size_bytes: 199056205 },
+  { id: "smart-turn-v3-int8", name: "Smart Turn v3 Semantic Turn Detector (int8)", description: "Optional local acoustic + semantic end-of-turn detector (~9 MB int8 ONNX).", approx_size_mb: 9, required: false, default: false, size_bytes: 8679182 },
 ];
 
 export type VoiceStreamFrame =
@@ -76,6 +86,7 @@ export function createVoicePluginMock(
   let liveScreenFrames = false;
   let liveMuted = false;
   let liveSeq = 0;
+  const installedPacks = new Set<string>();
   const voiceSubscribers = new Set<(frame: VoiceStreamFrame) => void>();
   const liveSubscribers = new Set<(frame: LiveVoiceStreamFrame) => void>();
 
@@ -154,6 +165,7 @@ export function createVoicePluginMock(
     liveScreenFrames = false;
     liveMuted = false;
     liveSeq = 0;
+    installedPacks.clear();
   }
 
   function handleStart(body: unknown): MockResponse {
@@ -271,6 +283,42 @@ export function createVoicePluginMock(
     return { status: 200, body: response };
   }
 
+  function modelsSnapshot(): VoiceModelPacksResponse {
+    const packs: VoiceModelPackStatus[] = MOCK_VOICE_MODEL_PACKS.map((pack) => ({
+      ...pack,
+      installed: installedPacks.has(pack.id),
+    }));
+    return {
+      packs,
+      active_turn_detector: installedPacks.has("smart-turn-v3-int8")
+        ? "smart_turn_v3_onnx"
+        : "heuristic",
+      models_dir: "~/.orbyn/models/voice",
+    };
+  }
+
+  function handleModelsDownload(body: unknown): MockResponse {
+    if (!isRecord(body) || typeof body.pack_id !== "string" || !body.pack_id.trim()) {
+      return err(400, "invalid_input", "pack_id is required.");
+    }
+    const packId = body.pack_id.trim();
+    const pack = MOCK_VOICE_MODEL_PACKS.find((item) => item.id === packId);
+    if (!pack) {
+      return err(400, "invalid_input", `Unknown voice model pack '${packId}'.`);
+    }
+    installedPacks.add(pack.id);
+    const snapshot = modelsSnapshot();
+    const response: VoiceModelDownloadResponse = {
+      ok: true,
+      pack_id: pack.id,
+      installed: true,
+      bytes_downloaded: pack.size_bytes,
+      active_turn_detector: snapshot.active_turn_detector,
+      packs: snapshot.packs,
+    };
+    return { status: 200, body: response };
+  }
+
   function handleRoute(method: string, seg: string[], body: unknown): MockResponse | null {
     if (method === "GET" && seg[2] === "status" && seg.length === 3) return { status: 200, body: voiceSnapshot() };
     if (method === "POST" && seg[2] === "start" && seg.length === 3) return handleStart(body);
@@ -278,6 +326,10 @@ export function createVoicePluginMock(
     if (method === "POST" && seg[2] === "tts" && seg[3] === "stop" && seg.length === 4) return { status: 200, body: { stopped: true } };
     if (method === "GET" && seg[2] === "catalog" && seg.length === 3) return handleCatalog();
     if (method === "POST" && seg[2] === "preview" && seg.length === 3) return handlePreview(body);
+    if (method === "GET" && seg[2] === "models" && seg.length === 3) return { status: 200, body: modelsSnapshot() };
+    if (method === "POST" && seg[2] === "models" && seg[3] === "download" && seg.length === 4) {
+      return handleModelsDownload(body);
+    }
     if (seg[2] === "live" && seg.length === 4) return handleLive(method, seg[3], body);
     return null;
   }

@@ -180,6 +180,18 @@ export interface VoicePreviewResponse {
   error?: string | null;
 }
 
+export interface VoiceModelPackStatus {
+  id: string; name: string; description: string; approx_size_mb: number;
+  required: boolean; default?: boolean; installed: boolean; size_bytes: number;
+}
+export interface VoiceModelPacksResponse {
+  packs: VoiceModelPackStatus[]; active_turn_detector: "smart_turn_v3_onnx" | "heuristic" | string; models_dir?: string;
+}
+export interface VoiceModelDownloadResponse {
+  ok: boolean; pack_id: string; installed: boolean; bytes_downloaded: number;
+  active_turn_detector: "smart_turn_v3_onnx" | "heuristic" | string; packs: VoiceModelPackStatus[];
+}
+
 export interface VoiceStreamHandlers {
   onStatus?: (status: VoiceStatus) => void;
   onTranscript?: (event: VoiceTranscriptEvent) => void;
@@ -450,6 +462,11 @@ export const voiceEndpoints = {
   /** Plays or synthesizes a short 1-click voice preset preview. */
   voicePreview: (body: VoicePreviewRequest) =>
     request<VoicePreviewResponse>("POST", "/api/voice/preview", body),
+
+  voiceModels: (signal?: AbortSignal) =>
+    request<VoiceModelPacksResponse>("GET", "/api/voice/models", undefined, signal),
+  downloadVoiceModel: (packId: string) =>
+    request<VoiceModelDownloadResponse>("POST", "/api/voice/models/download", { pack_id: packId }),
 
   /** Subscribes to the Streaming Voice status and transcript SSE stream. */
   subscribeVoiceStream,

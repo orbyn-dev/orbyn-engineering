@@ -24,6 +24,9 @@ pub const SHERPA_EN_PACK_ID: &str = "sherpa-zipformer-en-int8";
 /// Pack identifier for the optional ZH+EN bilingual streaming Zipformer int8 model.
 pub const SHERPA_BILINGUAL_PACK_ID: &str = "sherpa-zipformer-bilingual-zh-en-int8";
 
+/// Pack identifier for the optional Pipecat Smart Turn v3 int8 acoustic+semantic turn detector.
+pub const SMART_TURN_V3_PACK_ID: &str = "smart-turn-v3-int8";
+
 const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 const SHA256_READ_BUFFER_BYTES: usize = 64 * 1024;
 
@@ -189,6 +192,11 @@ impl VoiceModelManifest {
     /// Parses and validates the embedded `scripts/voice-models-manifest.json`.
     pub fn load_embedded() -> VoiceResult<Self> {
         Self::from_str_json(EMBEDDED_MANIFEST_JSON)
+    }
+
+    /// Alias for [`Self::load_embedded`].
+    pub fn embedded() -> VoiceResult<Self> {
+        Self::load_embedded()
     }
 
     /// Parses and validates a voice model manifest from JSON text.
@@ -363,7 +371,7 @@ fn is_valid_sha256_hex(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn validate_relative_path(rel: &str) -> VoiceResult<()> {
+pub fn validate_relative_path(rel: &str) -> VoiceResult<()> {
     if rel.trim().is_empty() {
         return Err(VoiceError::Manifest(
             "file relative_path must not be empty".to_string(),
@@ -422,31 +430,24 @@ mod tests {
     fn embedded_manifest_parses_and_has_valid_packs() {
         let manifest = VoiceModelManifest::load_embedded().expect("embedded manifest should parse");
         assert_eq!(manifest.schema_version, 1);
-        assert_eq!(manifest.packs.len(), 3);
-
+        assert_eq!(manifest.packs.len(), 4);
         let vad = manifest.pack(SILERO_VAD_PACK_ID).expect("silero-vad-v5");
-        assert!(vad.required && vad.default);
-        assert_eq!(vad.files.len(), 1);
-
-        let en = manifest
-            .pack(SHERPA_EN_PACK_ID)
-            .expect("sherpa-zipformer-en-int8");
-        assert!(en.required && en.default);
-        assert_eq!(en.files.len(), 4);
-
-        let bilingual = manifest
-            .pack(SHERPA_BILINGUAL_PACK_ID)
-            .expect("sherpa-zipformer-bilingual-zh-en-int8");
-        assert!(!bilingual.required && !bilingual.default);
-        assert_eq!(bilingual.files.len(), 4);
-
+        assert!(vad.required && vad.default && vad.files.len() == 1);
+        let en = manifest.pack(SHERPA_EN_PACK_ID).expect("sherpa-en");
+        assert!(en.required && en.default && en.files.len() == 4);
+        let bi = manifest.pack(SHERPA_BILINGUAL_PACK_ID).expect("sherpa-bi");
+        assert!(!bi.required && !bi.default && bi.files.len() == 4);
+        let st = manifest.pack(SMART_TURN_V3_PACK_ID).expect("smart-turn-v3");
+        assert!(!st.required && !st.default && st.approx_size_mb == 9 && st.files.len() == 1);
+        assert_eq!(st.files[0].role, "turn_detector");
+        assert_eq!(st.files[0].size_bytes, 8_679_182);
+        assert_eq!(
+            st.files[0].sha256,
+            "2bb026316b14a660486a75b1733cd3fbab8c2fd0314dc9af7be49f8cca967e4f"
+        );
         for pack in &manifest.packs {
             for file in &pack.files {
-                assert!(
-                    is_valid_sha256_hex(&file.sha256),
-                    "invalid sha256 for {}",
-                    file.relative_path
-                );
+                assert!(is_valid_sha256_hex(&file.sha256), "{}", file.relative_path);
             }
         }
     }

@@ -16,6 +16,7 @@ mod live_security_tests;
 #[cfg(test)]
 mod live_tests;
 mod live_tools;
+mod model_packs;
 #[cfg(test)]
 mod settling_tests;
 #[cfg(test)]
@@ -29,6 +30,10 @@ pub(crate) use driver::{bind_approval_announcements, maybe_speak_completed_run};
 pub(super) use hotkey::validate_voice_hotkey;
 pub use live::LiveTalkerController;
 pub use live_tools::{build_live_config, build_talker_tools};
+pub use model_packs::{
+    VoiceModelDownloadRequest, VoiceModelDownloadResponse, VoiceModelPackStatus,
+    VoiceModelPacksResponse,
+};
 pub use orbyn_voice::live::{LiveTalkerEvent, VoiceTurnNoticeKind};
 pub use turn_arbitration::{PriorVoiceTurn, VoiceTurnOutcome};
 pub use types::{
