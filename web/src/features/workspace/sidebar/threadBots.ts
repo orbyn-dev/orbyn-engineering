@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { readCrewThreadBotsSummarySafe } from "../../../api/endpoints/threads";
 import type { Thread } from "../../../api/types";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
@@ -6,6 +7,7 @@ import type { BotFaceStyle, BotRole, BotState } from "../../crew";
 import { CREW_MENTION_FALLBACK_RE, getBotSessionFocusStore, getCrewShell, loadCrewShell, readPersistedProfilesFallback, useBotSessionFocusedThreadId, useCrewShell, type CrewShell } from "../crewShell";
 import type { ThreadSections } from "./groups";
 import {
+  delegatedSubtitle,
   mapWireBotRole,
   mapWireBotSessionState,
   mapWireBotShape,
@@ -14,6 +16,7 @@ import {
 } from "./wireBots";
 
 export {
+  delegatedSubtitle,
   mapWireBotRole,
   mapWireBotSessionState,
   mapWireBotShape,
@@ -328,6 +331,19 @@ async function readLiveThreadBots(
 ): Promise<Map<string, ThreadBotsResponse>> {
   const responses = new Map<string, ThreadBotsResponse>();
   if (candidates.length === 0 || signal.aborted) return responses;
+  const summary = await readCrewThreadBotsSummarySafe(
+    candidates.map((candidate) => candidate.id),
+    signal,
+  );
+  if (signal.aborted) return responses;
+  if (summary.status === "ok") {
+    for (const candidate of candidates) {
+      const entry = summary.threads[candidate.id];
+      if (entry) responses.set(candidate.id, entry);
+    }
+    return responses;
+  }
+  if (summary.status !== "not_found") return responses;
   const readThreadBots = (getCrewShell() ?? (await loadCrewShell()))?.readCrewThreadBotsSafe;
   if (!readThreadBots || signal.aborted) return responses;
 
@@ -577,18 +593,4 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
     const overlay = overlayState?.scopeKey === scopeKey ? overlayState.snapshot : EMPTY_SNAPSHOT;
     return mergeSnapshots(syncSnapshot, overlay, validParents);
   }, [adapter, crewPreview, overlayState, scopeKey, syncSnapshot, validParents]);
-}
-
-const BOT_PRIORITY: readonly string[] = ["waiting", "failed", "working", "compacting", "thinking", "idle"];
-
-/** Compact delegation summary shown in hover card and accessible details for active Crew bots or specialist roles. */
-export function delegatedSubtitle(bots: readonly DelegatedBotSummary[], skillProfile: string | null): string | null {
-  const active = bots.filter((bot) => bot.state !== "idle" || bot.statusLabel === "Queued");
-  if (active.length > 0) {
-    const primary = [...active].sort((a, b) => BOT_PRIORITY.indexOf(a.state) - BOT_PRIORITY.indexOf(b.state))[0]!;
-    const suffix = active.length > 1 ? ` +${active.length - 1}` : "";
-    return primary.statusLabel ? `${primary.name} · ${primary.statusLabel}${suffix}` : `${primary.name}${suffix}`;
-  }
-  const specialist = skillProfile?.trim() ?? "";
-  return specialist && !/^(?:default|chief|chief[_\s-]of[_\s-]staff)$/i.test(specialist) ? specialist : null;
 }
