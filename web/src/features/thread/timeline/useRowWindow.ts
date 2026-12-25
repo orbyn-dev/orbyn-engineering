@@ -46,6 +46,7 @@ function unit(element: HTMLElement): { top: number; height: number } {
  * mount or resize, and the row at the top of the view stays where it is while that happens.
  */
 export function useRowWindow({
+  active,
   threadId,
   entries,
   scroller,
@@ -57,6 +58,7 @@ export function useRowWindow({
   onUnpin,
 }: {
   threadId: string;
+  active: boolean;
   entries: readonly TimelineEntry[];
   scroller: RefObject<HTMLDivElement | null>;
   /** True while the view follows the end of the thread. */
@@ -85,7 +87,11 @@ export function useRowWindow({
   });
 
   const top = following ? Math.max(0, totalHeight(offsets) - view.height) : view.top;
-  const range = useMemo(() => visibleRange(offsets, top, view.height), [offsets, top, view.height]);
+  // At the end of an idle conversation, only keep a short lead-in above the viewport. Restore
+  // the full buffer for streaming commits and when reading older messages. Selections,
+  // find targets and focused rows are always included by planRows below.
+  const overscan = following && !active ? 3 * QUANTUM : undefined;
+  const range = useMemo(() => visibleRange(offsets, top, view.height, overscan), [offsets, top, view.height, overscan]);
   const heldRows = useMemo(() => {
     const rows = held.map((key) => indexByKey.get(key)).filter((at): at is number => at !== undefined);
     const goalRow = target === null ? undefined : indexByKey.get(target);

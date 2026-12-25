@@ -147,6 +147,16 @@ afterEach(() => {
 });
 
 describe("Transcript windowing", () => {
+  it("uses a shorter buffer at rest and restores the full window while reading", () => {
+    load("t-buffer", turns(500));
+    render(<Transcript threadId="t-buffer" active={false} />);
+    const atEnd = mountedRows();
+    expect(atEnd).toBeLessThan(12);
+    scrollTo(0);
+    expect(mountedRows()).toBeGreaterThan(atEnd);
+    expect(screen.getByText("Question 0")).toBeInTheDocument();
+  });
+
   it("keeps the full scroll height with fewer than 40 mounted rows across 10,000 messages", () => {
     const items = turns(5_000);
     load("t-window", items);

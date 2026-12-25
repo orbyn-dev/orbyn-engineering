@@ -208,7 +208,7 @@ export function Transcript({
   const unpin = useCallback(() => setPinned(false), [setPinned]);
 
   const held = useHeldRows(scroller, indexByKey, entryKeys);
-  const win = useRowWindow({ threadId, entries, scroller, pinned, following, indexByKey, held, restore, onUnpin: unpin });
+  const win = useRowWindow({ threadId, active, entries, scroller, pinned, following, indexByKey, held, restore, onUnpin: unpin });
   const { scrollToIndex, offsetOfRow, onScroll: windowScrolled, restoreAnchor, targeting } = win;
 
   const { stickToEnd } = win;
