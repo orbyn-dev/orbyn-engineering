@@ -38,9 +38,13 @@ const INTERACTIVE =
  * would swallow clicks on the page's buttons beneath. The drag layer therefore takes the
  * pointer only while nothing interactive is under it.
  */
-function useDragStrip(layer: React.RefObject<HTMLDivElement | null>, enabled: boolean) {
+function useDragStrip(layer: React.RefObject<HTMLDivElement | null>, enabled: boolean, keepHot = false) {
   useEffect(() => {
-    if (!enabled) { layer.current?.removeAttribute("data-hot"); return; }
+    if (!enabled) {
+      if (keepHot) layer.current?.setAttribute("data-hot", "");
+      else layer.current?.removeAttribute("data-hot");
+      return;
+    }
     const clearHot = (node: HTMLDivElement) => {
       if (node.hasAttribute("data-hot")) node.removeAttribute("data-hot");
       if (node.title !== "") node.title = "";
@@ -72,7 +76,7 @@ function useDragStrip(layer: React.RefObject<HTMLDivElement | null>, enabled: bo
     };
     document.addEventListener("pointermove", onMove, { passive: true });
     return () => document.removeEventListener("pointermove", onMove);
-  }, [layer, enabled]);
+  }, [layer, enabled, keepHot]);
 }
 
 /**
@@ -217,7 +221,7 @@ export function TitleBar({ layout, navShown, drawerNav, drawerOpen = false, code
 
   const trail = useNavHistory();
   const dragLayer = useRef<HTMLDivElement>(null);
-  useDragStrip(dragLayer, Boolean(frame && !code));
+  useDragStrip(dragLayer, Boolean(frame && !code), Boolean(frame && code));
   // The integrated bar drags the window where the system bar is gone: macOS traffic lights and Windows controls.
   useEffect(() => (frame && dragLayer.current ? attachBarDrag(dragLayer.current) : undefined), [frame]);
   // Native desktop windows apply macOS Effect::Sidebar vibrancy or Windows Mica/Acrylic behind the webview.

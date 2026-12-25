@@ -479,7 +479,7 @@ describe("Phase 2A Calm Core Workspace & Clean Worker Drawer (#4637)", () => {
     const noProj = render(<NoProjects />);
     expect(noProj.container.querySelector('[data-launchpad="warm"]')).not.toBeNull();
     expect(screen.queryByRole("region", { name: "Point and Chat tip" })).toBeNull();
-    expect(screen.getByRole("navigation", { name: "Recent projects" })).toBeVisible();
+    expect(screen.queryByRole("navigation", { name: "Recent projects" })).toBeNull();
     expect(screen.getByRole("button", { name: "Open folder" })).toBeVisible();
   });
 });

@@ -333,8 +333,13 @@ describe("IDE-P08 unified native topbar and docked live thread", () => {
     // Settings-over-Code resets TitleBar to code={false}.
     rerender(<TitleBar layout="wide" navShown={true} code={false} settings />);
     expect(container.querySelector(".titlebar")).not.toHaveAttribute("data-code");
+    expect(dragLayer).not.toHaveAttribute("data-hot");
     expect(screen.getByRole("button", { name: "Hide sidebar" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Atlas · feat/nav" })).toBeNull();
+
+    // Returning to Code restores data-hot on the drag layer.
+    rerender(<TitleBar layout="wide" navShown={false} code />);
+    expect(dragLayer).toHaveAttribute("data-hot");
   });
 
   it("keeps live RouteView mounted across Chat -> Code -> Chat, toggles ideIntegrated, inherits Chat project/worktree, and gates FloatingVoicePill", async () => {

@@ -161,8 +161,15 @@ describe("PluginsPage Hub", () => {
       screen.getByText(/Guide only annotates, Controlled dispatches consented actions/i),
     ).toBeVisible();
     const safetySection = screen.getByRole("region", { name: "Safety and interrupts" });
-    expect(within(safetySection).getByRole("switch", { name: "Auto-pause on pointer movement" })).toBeInTheDocument();
-    expect(within(safetySection).getByRole("switch", { name: "Double-Esc panic abort" })).toBeInTheDocument();
+    expect(within(safetySection).queryByRole("switch")).toBeNull();
+    expect(within(safetySection).getByText("Auto-pause on pointer movement")).toBeVisible();
+    expect(within(safetySection).getByText("Double-Esc panic abort")).toBeVisible();
+    expect(within(safetySection).getAllByText("On")).toHaveLength(2);
+    expect(
+      within(safetySection).getByRole("link", {
+        name: "Manage safety & panic abort in Settings › Permissions & Safety",
+      }),
+    ).toHaveAttribute("href", "#/settings/safety");
     expect(within(safetySection).queryByText("Unavailable")).toBeNull();
   });
 
