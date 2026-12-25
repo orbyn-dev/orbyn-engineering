@@ -375,7 +375,7 @@ it("usage-claude-windows-near, usage-claude-windows-reached: shows a Codex windo
     expect(week).toHaveTextContent(/Resets (Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{1,2} [A-Z][a-z]{2}/);
     expect(screen.getAllByText("Not reported")).toHaveLength(1);
     const css = (await import("node:fs")).readFileSync("src/features/usage/usage.css", "utf8");
-    expect(css.slice(css.indexOf("/* Limits: a group per engine"), css.indexOf("@media (max-width: 899px)"))).toMatch(/data-limit-tone="warn"[^\n]*--color-amberSolid/);
+    expect(css.slice(css.indexOf("/* Limits: a group per engine"), css.indexOf("@media (max-width: 599px)"))).toMatch(/data-limit-tone="warn"[^\n]*--color-amberSolid/);
   } finally {
     vi.useRealTimers();
   }
