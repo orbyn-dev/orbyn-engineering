@@ -533,7 +533,7 @@ p.settings-scope {
 }
 /* The wide side panel: every page under its group heading. At 640px and below the six group chips in settings-extras.css
    take its place. */
-@media (min-width: 641px) {
+@media (min-width: 768px) {
   /* When navigation is hidden, drop Settings below the floating title bar so the title and body stay flush-left together. */
   .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .settings-main {
     padding-top: var(--titlebar-h);

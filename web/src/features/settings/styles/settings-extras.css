@@ -28,7 +28,7 @@
   color: var(--color-muted);
 }
 
-@media (min-width: 641px) and (max-width: 899px) {
+@media (min-width: 768px) and (max-width: 899px) {
   .settings-head {
     padding: 8px 20px 6px;
   }
@@ -40,9 +40,90 @@
   }
 }
 
-/* Settings · 640px narrow (settings-sidebar-narrow, Pass 643): the synced sidebar becomes the 260px drawer over a scrim,
+/* Settings · <= 767px narrow: additive horizontal category strip prep alongside legacy drawer rules. */
+.settings-narrow-header {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-background);
+}
+.settings-narrow-strip-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  min-width: 0;
+}
+.settings-narrow-back,
+.settings-narrow-search-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--hit);
+  height: var(--hit);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-7);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.settings-narrow-back:hover,
+.settings-narrow-search-btn:hover { background: var(--color-rowHover); color: var(--color-text); }
+.settings-narrow-back:focus-visible,
+.settings-narrow-search-btn:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.settings-nav-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 4px;
+  scroll-padding-inline-end: 28px;
+  scrollbar-width: none;
+}
+.settings-nav-strip::-webkit-scrollbar { display: none; }
+.settings-nav-strip[data-scroll-right="true"] {
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to right, black calc(100% - 24px), transparent 100%);
+}
+.settings-nav-strip .settings-group-list {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  padding-right: 24px;
+}
+.settings-nav-strip a {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-7);
+  color: var(--color-textSoft);
+  font-size: var(--text-nav);
+  text-decoration: none;
+  white-space: nowrap;
+  scroll-margin-inline: 4px;
+  transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
+}
+.settings-nav-strip a > svg { flex-shrink: 0; color: var(--color-muted); }
+.settings-nav-strip a:hover { background: var(--color-rowHover); }
+.settings-nav-strip a[aria-current="page"] { background: var(--color-selected); color: var(--color-text); font-weight: 550; }
+.settings-nav-strip a[aria-current="page"] > svg { color: var(--color-text); }
+.settings-nav-strip a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.settings-narrow-search-panel { padding: 0 16px 8px; }
+.settings-narrow-search-panel .settings-search-wrap { margin: 0; }
+
+/* Settings · 767px narrow (settings-sidebar-narrow, Pass 643): the synced sidebar becomes the 260px drawer over a scrim,
    opened from the work area's Open Settings navigation bar. */
-@media (max-width: 640px) {
+@media (max-width: 767px) {
   .settings-page {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
@@ -104,8 +185,31 @@
   .settings-body {
     padding: 6px 16px 76px;
   }
+  .settings-crumbs-back {
+    padding: 12px 16px 0;
+  }
   .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
     padding-right: 16px;
+  }
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .settings-main .btn,
+  .settings-scope .btn,
+  .settings-crumbs-back a,
+  .settings-clear-search {
+    min-height: var(--hit);
+  }
+  .settings-clear-search {
+    min-width: var(--hit);
+  }
+  .settings-narrow-search-panel .settings-search {
+    height: auto;
+    min-height: var(--hit);
+  }
+  .settings-narrow-search-panel .settings-search input {
+    height: auto;
+    min-height: 36px;
   }
 }
 

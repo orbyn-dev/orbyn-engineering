@@ -46,7 +46,7 @@ describe("the Settings breadcrumb (K55)", () => {
     expect(window.location.hash).toBe("#/settings/general");
   });
 
-  it("swaps the breadcrumb for a back link on a sub-page at <= 640 px, and keeps the full breadcrumb at >= 641 px", async () => {
+  it("swaps the breadcrumb for a back link on a sub-page at <= 767 px, and keeps the full breadcrumb at >= 768 px", async () => {
     const original = globalThis.ResizeObserver;
     const observeWidth = (width: number) => {
       class Measured {
@@ -58,7 +58,7 @@ describe("the Settings breadcrumb (K55)", () => {
       vi.stubGlobal("ResizeObserver", Measured);
     };
     try {
-      for (const width of [375, 599, 640]) {
+      for (const width of [375, 599, 640, 767]) {
         observeWidth(width);
         const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
         const back = await screen.findByRole("link", { name: "Back to General" });
@@ -66,7 +66,7 @@ describe("the Settings breadcrumb (K55)", () => {
         expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
         unmount();
       }
-      for (const width of [641, 768]) {
+      for (const width of [768, 900]) {
         observeWidth(width);
         const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
         const nav = await screen.findByRole("navigation", { name: "Breadcrumb" });

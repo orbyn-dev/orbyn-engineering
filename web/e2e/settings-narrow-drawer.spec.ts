@@ -9,7 +9,7 @@ const openSettings = async (page: Page, width: number, hash = "#/settings/genera
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
 };
 
-for (const width of [320, 375, 390, 640]) {
+for (const width of [320, 375, 390, 640, 767]) {
   test(`settings narrow drawer opens over a scrim and closes with Escape, the scrim or a page choice at ${width}px`, async ({ page }) => {
     await openSettings(page, width);
     const bar = page.locator(".settings-narrow-bar");
@@ -100,8 +100,8 @@ test("settings narrow drawer search stays inside the drawer and fits the window"
   await expect(page.getByRole("button", { name: "Open Settings navigation" })).toBeFocused();
 });
 
-test("resizing past 640 px turns the drawer back into the docked sidebar", async ({ page }) => {
-  await openSettings(page, 640);
+test("resizing past 767 px turns the drawer back into the docked sidebar", async ({ page }) => {
+  await openSettings(page, 767);
   await page.getByRole("button", { name: "Open Settings navigation" }).click();
   await expect(page.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
   await page.setViewportSize({ width: 768, height: 768 });

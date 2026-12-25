@@ -139,15 +139,15 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
     expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
   });
 
-  it("shows the narrow bar and hides the sidebar at <= 640 px, and keeps the sidebar + breadcrumb from 641 px", async () => {
+  it("shows the narrow bar and hides the sidebar at <= 767 px, and keeps the sidebar + breadcrumb from 768 px", async () => {
     const pages = readCss("features/settings/styles/settings-extras.css");
-    expect(pages).toContain("@media (max-width: 640px)");
+    expect(pages).toContain("@media (max-width: 767px)");
     expect(pages).not.toMatch(/@media\s*\(max-width:\s*599px\)/);
 
-    for (const width of [641, 768]) {
+    for (const width of [768, 900]) {
       setViewportWidth(width);
       observeWidth(width);
-      expect(window.matchMedia("(max-width: 640px)").matches).toBe(false);
+      expect(window.matchMedia("(max-width: 767px)").matches).toBe(false);
       const { unmount } = render(<SettingsPage section="general" sub="theme-editor" onClose={() => undefined} />);
       const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
       expect(within(crumbs).getByRole("link", { name: "Settings" })).toBeVisible();
@@ -159,10 +159,10 @@ describe("the narrow settings navigation drawer (settings-sidebar-narrow)", () =
       unmount();
     }
 
-    for (const width of [600, 640]) {
+    for (const width of [600, 640, 767]) {
       setViewportWidth(width);
       observeWidth(width);
-      expect(window.matchMedia("(max-width: 640px)").matches).toBe(true);
+      expect(window.matchMedia("(max-width: 767px)").matches).toBe(true);
       const { unmount } = render(<SettingsPage section="general" sub="theme-editor" onClose={() => undefined} />);
       expect(await screen.findByRole("link", { name: "Back to General" })).toBeVisible();
       expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();

@@ -160,7 +160,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
   const phone = layout === "phone";
   const small = layout === "small";
   const useDrawer = drawerNav ?? (small || phone);
-  const settingsWide = useMediaQuery("(min-width: 641px)");
+  const settingsWide = useMediaQuery("(min-width: 768px)");
   const narrowIde = useMediaQuery("(max-width: 720px)");
   const frame = useWindowFrame();
   const lights = frame === "lights";
