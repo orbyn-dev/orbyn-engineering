@@ -15,6 +15,7 @@ use orbyn_voice::playback::{
     open_default_output_sink,
 };
 use orbyn_voice::tts::TtsEngine;
+use orbyn_voice::turn_detector::should_interrupt_on_partial;
 use orbyn_voice::vad::{AdaptiveSpeechVad, AecMode};
 use serde_json::json;
 use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc};
@@ -252,7 +253,7 @@ pub(super) async fn drive_live_events(
                             ) {
                                 cancel_active_runs(&core_arc, tid);
                             }
-                        } else if !is_final && !text.trim().is_empty() {
+                        } else if !is_final && should_interrupt_on_partial(&text, 2) {
                             if tts.is_speaking() {
                                 if let Some(ref router) = hybrid_router {
                                     router.cancel_active_turn();

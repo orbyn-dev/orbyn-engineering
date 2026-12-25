@@ -13,6 +13,7 @@ use crate::audio::resample_to_16k_mono;
 use crate::error::{VoiceError, VoiceResult};
 use crate::models::ModelDirResolver;
 use crate::tts::{TtsEngine, clamp_tts_rate, normalize_locale_hint};
+use crate::turn_detector::should_interrupt_on_partial;
 use crate::types::{FinalTranscript, TARGET_SAMPLE_RATE_HZ};
 use crate::vad::{AecMode, SileroVad, TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms};
 
@@ -144,7 +145,10 @@ impl LocalHybridBackend {
             return Ok(());
         }
 
-        let was_speaking = self.refresh_speaking_state(Instant::now())
+        let stop_hit = is_stop_phrase(trimmed);
+        let should_barge = is_final || should_interrupt_on_partial(trimmed, 2);
+        let was_speaking = should_barge
+            && self.refresh_speaking_state(Instant::now())
             && self.assistant_speaking.swap(false, Ordering::SeqCst);
         if was_speaking {
             self.mark_assistant_finished();
@@ -157,7 +161,7 @@ impl LocalHybridBackend {
             is_final,
         });
 
-        if is_final && is_stop_phrase(trimmed) {
+        if is_final && stop_hit {
             let _ = self.tts.stop();
             self.assistant_speaking.store(false, Ordering::SeqCst);
             let _ = self.events_tx.send(LiveTalkerEvent::StoppedByVoice);
