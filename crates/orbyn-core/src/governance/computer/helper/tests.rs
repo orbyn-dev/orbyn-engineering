@@ -366,7 +366,7 @@ async fn gateway_interrupts_and_core_permissions_use_helper_as_single_owner() {
     };
     core.set_computer_use_config(enabled.clone()).unwrap();
     core.store.add_rule(&allow, "person").unwrap();
-    core.computer.sync_safety_monitor(&enabled).await;
+    core.computer.sync_safety_monitor_from_store().await;
     h.driver
         .safety_start(true, true, Some((100.0, 100.0)))
         .await
@@ -408,7 +408,7 @@ async fn gateway_interrupts_and_core_permissions_use_helper_as_single_owner() {
     );
 
     core.set_computer_use_config(enabled.clone()).unwrap();
-    core.computer.sync_safety_monitor(&enabled).await;
+    core.computer.sync_safety_monitor_from_store().await;
     let mut rx = core.computer.subscribe_interrupts();
     assert!(h.safety.inject_key_press(53, true, 2_000).is_none());
     assert!(h.safety.inject_key_press(53, true, 2_150).is_some());
