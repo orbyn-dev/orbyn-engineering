@@ -3,7 +3,6 @@ import type { BotFaceStyle } from "../../../generated/BotFaceStyle";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 
 export type ThemeChoice = "system" | "light" | "dark";
-/** How the workspace is arranged: by project, by what needs you, or as one reading column. */
 /** What a toast leads with: a thread needs you, finished or failed, or a copy was made. Others are text only. */
 export type ToastKind = "needs" | "done" | "failed" | "copied";
 /** A button on a toast, such as View. Using it closes the toast. */
@@ -204,7 +203,6 @@ export interface Prefs {
   detailsHidden: string[];
   /** Moves working threads, and ones waiting on delegated work, to their own shelf. */
   workingSection: boolean;
-  /** Provider updates already dismissed, as `engine:version`. */
   /** The environment theme's `set_at` this viewer last applied; 0 is never. */
   environmentThemeAppliedAt: number;
   /** How the sidebar marks this environment's build: channel artwork, a version pill or nothing. */

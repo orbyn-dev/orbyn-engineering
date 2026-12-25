@@ -74,7 +74,6 @@ interface UiState extends Prefs {
   /** Closes the notice; with `undo`, also turns project folders back off. */
   closeFoldersNotice(undo: boolean): void;
   setTheme(theme: ThemeChoice): void;
-  /** Opens `tab`, or closes its surface if `tab` is already showing. */
   /** A file the Files surface should open next, with the line to reveal and the repository of a multi-repository thread it is in. */
   fileReveal: ThreadNavigationOrigin & { path: string; line: number | null; nonce: number; repoId?: string } | null;
   revealFile(path: string, line: number | null, origin: ThreadNavigationOrigin, repoId?: string): void;

@@ -1,10 +1,6 @@
 import type { ActionKind, Approval, ApprovalState, JsonValue } from "../../api/types";
+import { jsonRecord as record } from "./state/projectionState";
 import type { DiffSummaryItem, PlanStep } from "./types";
-
-function record(value: JsonValue | undefined): { [key in string]?: JsonValue } | null {
-  if (value === undefined) return null;
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
-}
 
 const ACTION_KINDS: readonly string[] = ["command", "file_change", "tool", "computer", "browser", "network"] satisfies ActionKind[];
 const APPROVAL_STATES: readonly string[] = ["pending", "allowed", "denied", "expired"] satisfies ApprovalState[];
