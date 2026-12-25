@@ -286,6 +286,7 @@ fn save_handle_is_private_before_its_first_write() {
     let dir = crate::testing::TempDir::new();
     let parent = std::fs::File::open(dir.path()).unwrap();
     let temp = Location {
+        rel: String::new(),
         path: dir.path().join(".orbyn-save-test"),
         parents: vec![(dir.path().to_path_buf(), parent)],
     };
@@ -307,6 +308,7 @@ fn move_via_temp_rolls_back_when_second_step_fails() {
     std::fs::write(&dst_path, "existing-data").unwrap();
 
     let loc = |path: std::path::PathBuf| Location {
+        rel: String::new(),
         path,
         parents: vec![(root.clone(), guard.write_dir(&root).unwrap())],
     };
