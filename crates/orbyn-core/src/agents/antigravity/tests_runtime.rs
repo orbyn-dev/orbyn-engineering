@@ -432,3 +432,129 @@ done
             .expect("start_login_process must strip Orbyn secrets from spawned child");
     }
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn download_and_install_offload_blocking_fs_off_tokio_worker() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let worker_tid = std::thread::current().id();
+    let dir = TempDir::new();
+    let script_body = concat!(
+        "#!/bin/sh\n",
+        "while IFS= read -r line; do\n",
+        "  case \"$line\" in\n",
+        "    *'\"method\":\"initialize\"'*) printf '%s\\n' ",
+        "'{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":2,",
+        "\"agentInfo\":{\"name\":\"Antigravity ACP Server\",\"version\":\"1.9.0\"},",
+        "\"agentCapabilities\":{\"loadSession\":true,\"sessionCapabilities\":{\"resume\":{}},\"auth\":{\"logout\":true}},",
+        "\"authMethods\":[{\"id\":\"oauth-personal\"}]}}'; exit 0;;\n",
+        "  esac\n",
+        "done\n"
+    );
+    let tar_path = dir.path().join("asset.tar.gz");
+    let exe_name = super::runtime::cli_executable_name();
+    write_tar_gz(
+        &tar_path,
+        &[(exe_name, tar::EntryType::Regular, script_body.as_bytes())],
+    );
+    let tar_bytes = std::fs::read(&tar_path).unwrap();
+    let sha512 = crate::util::hex(&Sha512::digest(&tar_bytes));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let served = tar_bytes.clone();
+    let server = tokio::spawn(async move {
+        for _ in 0..2 {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut req = [0u8; 1024];
+            let _ = stream.read(&mut req).await;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                served.len()
+            );
+            stream.write_all(header.as_bytes()).await.unwrap();
+            stream.write_all(&served).await.unwrap();
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    let asset = super::runtime::AntigravityCliReleaseAsset {
+        version: "1.9.0".into(),
+        url: format!("http://{addr}/asset.tar.gz"),
+        sha512,
+        format: AssetFormat::TarGz,
+        executable_name: exe_name.to_owned(),
+    };
+    let http = reqwest::Client::new();
+
+    // S015-F004: download_verified_asset offloads file writes + sync_all off the worker thread.
+    let _ = super::runtime_install::take_blocking_io_threads();
+    let dl_dest = dir.path().join("downloaded.tar.gz");
+    let written = super::runtime_install::download_verified_asset(&http, &asset, &dl_dest)
+        .await
+        .expect("download_verified_asset");
+    assert_eq!(written, tar_bytes.len() as u64);
+    let (dl_tid, _) = super::runtime_install::take_blocking_io_threads();
+    assert!(dl_tid.is_some(), "download writer should execute");
+    assert_ne!(
+        dl_tid,
+        Some(worker_tid),
+        "download_verified_asset must offload file I/O off the Tokio worker thread"
+    );
+
+    // S015-F005: install_asset offloads extraction/copy off the worker thread.
+    #[cfg(unix)]
+    {
+        let installed = super::runtime_install::install_asset(dir.path(), &http, &asset)
+            .await
+            .expect("install_asset");
+        assert_eq!(installed.version.as_deref(), Some("1.9.0"));
+        let (install_dl_tid, unpack_tid) = super::runtime_install::take_blocking_io_threads();
+        assert!(
+            install_dl_tid.is_some(),
+            "install download writer should execute"
+        );
+        assert_ne!(install_dl_tid, Some(worker_tid));
+        assert!(unpack_tid.is_some(), "unpack should execute");
+        assert_ne!(
+            unpack_tid,
+            Some(worker_tid),
+            "install_asset must offload extraction/copy off the Tokio worker thread"
+        );
+        remove_managed(dir.path()).unwrap();
+    }
+    server.abort();
+
+    // Stream error joins the blocking writer before returning so callers can remove staging safely.
+    let err_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let err_addr = err_listener.local_addr().unwrap();
+    let err_server = tokio::spawn(async move {
+        if let Ok((mut stream, _)) = err_listener.accept().await {
+            let mut req = [0u8; 1024];
+            let _ = stream.read(&mut req).await;
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\npartial",
+                )
+                .await;
+            let _ = stream.shutdown().await;
+        }
+    });
+    let err_asset = super::runtime::AntigravityCliReleaseAsset {
+        url: format!("http://{err_addr}/truncated.tar.gz"),
+        ..asset
+    };
+    let truncated_dest = dir.path().join("truncated.tar.gz");
+    let _ = super::runtime_install::take_blocking_io_threads();
+    let err = super::runtime_install::download_verified_asset(&http, &err_asset, &truncated_dest)
+        .await
+        .expect_err("truncated response must return stream error");
+    assert!(matches!(err, crate::error::CoreError::EngineUnavailable(_)));
+    let (err_dl_tid, _) = super::runtime_install::take_blocking_io_threads();
+    assert!(err_dl_tid.is_some());
+    assert_ne!(err_dl_tid, Some(worker_tid));
+    std::fs::remove_file(&truncated_dest).expect("writer must be joined before returning error");
+    err_server.abort();
+}
