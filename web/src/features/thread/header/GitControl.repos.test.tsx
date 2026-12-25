@@ -7,6 +7,7 @@ import type { Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { chooseRepo, setReposApi, type ThreadRepo } from "../../repos";
 import { BranchRow, GitActions } from "./GitControl";
+import { readyIdentity } from "./gitControlFixture";
 
 // F70: the header Git menu and the branch picker act on the repository the person chose. `repo_id` is a query on the read and a body
 // field on the writes (api/client.test.ts holds the wire); here every call is checked for the repo_id it was handed.
@@ -53,6 +54,9 @@ it("an ordinary thread (404 on the repositories) has no chooser and sends no rep
 
 it("a multi-repository thread defaults to the primary and sends no repo_id for it, then the chosen repository's id", async () => {
   const user = userEvent.setup();
+  const identity = vi.spyOn(api, "projectForgeIdentity").mockResolvedValue({
+    ...readyIdentity, repository: "team/orbyn-planner", rule_target: "team/orbyn-planner",
+  });
   setReposApi(createReposMock({ threads: { t: repos } }));
   const { branches, action } = spies();
   render(<GitActions thread={thread} />);
@@ -73,7 +77,10 @@ it("a multi-repository thread defaults to the primary and sends no repo_id for i
   await user.click(screen.getByRole("button", { name: "Git" }));
   await waitFor(() => expect(branches.mock.calls.some((call) => call[2] === "planner")).toBe(true));
   await user.click(screen.getByRole("menuitem", { name: "Push" }));
-  await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Push" }));
+  const submit = within(screen.getByRole("dialog")).getByRole("button", { name: "Push" });
+  await waitFor(() => expect(submit).toBeEnabled());
+  expect(identity).toHaveBeenCalledWith("p", "planner", expect.any(AbortSignal));
+  await user.click(submit);
   await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
   expect(action.mock.calls[1]![1]).toEqual({ push: true, repo_id: "planner" });
   // The dialog says which repository it acts on, and the pull request base list is that repository's.

@@ -7,6 +7,7 @@ import type { Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { chooseRepo, setReposApi } from "../../repos";
 import { BranchRow, GitActions } from "./GitControl";
+import { readyIdentity } from "./gitControlFixture";
 
 const thread: Thread = { id: "writing", project_id: "project", title: "Task", engine: "claude", model: "chosen",
   cwd: "/checkout", worktree: null, skill_profile: null, active_run: null, last_run_state: null,
@@ -37,24 +38,40 @@ it("opening, typing and cancelling never start generation or Git effects", async
 });
 
 it("blank text requests generation only on the explicit action and leaves manual recovery", async () => {
+  vi.spyOn(api, "projectForgeIdentity").mockResolvedValue(readyIdentity);
   const { user, action, dialog } = await open("Commit, push and create pull request");
+  const submit = dialog.getByRole("button", { name: "Commit, push and create pull request" });
+  await waitFor(() => expect(submit).toBeEnabled());
   expect(dialog.getByText(/Leave blank to auto-generate/)).toBeVisible();
-  await user.click(dialog.getByRole("button", { name: "Commit, push and create pull request" }));
+  await user.click(submit);
   expect(action).toHaveBeenCalledExactlyOnceWith("writing", { commit_message: "", push: true, pull_request: { title: "", body: "" } });
   expect(await dialog.findByRole("alert")).toHaveTextContent("Generation unavailable");
   await user.type(dialog.getByLabelText("Commit message"), "  keep my text  ");
   await user.type(dialog.getByLabelText("Pull request title"), "Manual title");
   await user.type(dialog.getByLabelText("Description"), "Manual body");
-  await user.click(dialog.getByRole("button", { name: "Commit, push and create pull request" }));
+  await user.click(submit);
   expect(action).toHaveBeenLastCalledWith("writing", { commit_message: "  keep my text  ", push: true,
     pull_request: { title: "Manual title", body: "Manual body" } });
 });
 
 it("push-only sends no request for generated content", async () => {
+  vi.spyOn(api, "projectForgeIdentity").mockResolvedValue(readyIdentity);
   const { user, action, dialog } = await open("Push");
+  const submit = dialog.getByRole("button", { name: "Push" });
+  await waitFor(() => expect(submit).toBeEnabled());
   expect(dialog.queryByText(/auto-generate/)).toBeNull();
-  await user.click(dialog.getByRole("button", { name: "Push" }));
+  await user.click(submit);
   expect(action).toHaveBeenCalledExactlyOnceWith("writing", { push: true });
+});
+
+it("keeps Push disabled when account verification fails", async () => {
+  vi.spyOn(api, "projectForgeIdentity").mockRejectedValue(new ApiFailure("unavailable", "Account unavailable.", 503));
+  const { user, action, dialog } = await open("Push");
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Account unavailable.");
+  const submit = dialog.getByRole("button", { name: "Push" });
+  expect(submit).toBeDisabled();
+  await user.click(submit);
+  expect(action).not.toHaveBeenCalled();
 });
 
 it("a generation fallback shows its notice with the result", async () => {
