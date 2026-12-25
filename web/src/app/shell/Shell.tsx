@@ -63,6 +63,9 @@ import { useGlobalKeys } from "./keys";
 import { BackgroundAnnouncer, useThreadNotifications } from "./notifications";
 import { useRailFocus } from "./navigation/railFocus";
 import { RecentThreadSwitcher } from "./navigation/RecentThreadSwitcher";
+import { DockedThreadHeaderContext } from "../../product/shell/dockedThreadHeader";
+// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
+import { useDockedThreadHeaderValue } from "../../features/ide/chrome/useDockedThreadHeaderValue";
 import { useFocusView } from "../../product/shell/focusView";
 import { useCommand } from "../../product/shell/shortcuts";
 import { useRouteFocus, useToastClearance } from "./focus";
@@ -384,6 +387,9 @@ export function Shell() {
     else chrome?.openEditor();
   };
 
+  const dockedThreadId = underneath.name === "thread" ? underneath.id : null;
+  const dockedHeaderValue = useDockedThreadHeaderValue({ integratedIde, dockedThreadId, narrowIde });
+
   if (nativeCode) {
     return (
       <Suspense fallback={null}>
@@ -391,7 +397,6 @@ export function Shell() {
       </Suspense>
     );
   }
-  const dockedThreadId = underneath.name === "thread" ? underneath.id : null;
   const threadPaneHidden = integratedIde && (narrowIde ? activeNarrowTab !== "thread" : !threadDockOpen);
   const workspacePaneHidden = integratedIde && narrowIde && activeNarrowTab === "thread";
   const shellContent = (
@@ -531,7 +536,7 @@ export function Shell() {
                 onDragOver={integratedIde ? chatDrop : undefined}
                 onDrop={integratedIde ? chatDrop : undefined}
               >
-                {integratedIde ? (
+                {integratedIde && dockedThreadId === null ? (
                   <Suspense fallback={null}>
                     <LazyDockedThreadBar
                       threadId={dockedThreadId}
@@ -540,12 +545,19 @@ export function Shell() {
                     />
                   </Suspense>
                 ) : null}
+                {integratedIde && dockedThreadId !== null && dropHint.active ? (
+                  <div className="ide-dock-drop-hint" role="status">
+                    {dropHint.label}
+                  </div>
+                ) : null}
                 <div className="ide-thread-body">
-                  <RouteView
-                    route={underneath}
-                    needsProject={needsProject}
-                    onScreen={integratedIde ? ignoreRouteScreen : setScreenOnPage}
-                  />
+                  <DockedThreadHeaderContext.Provider value={dockedHeaderValue}>
+                    <RouteView
+                      route={underneath}
+                      needsProject={needsProject}
+                      onScreen={integratedIde ? ignoreRouteScreen : setScreenOnPage}
+                    />
+                  </DockedThreadHeaderContext.Provider>
                 </div>
               </div>
             </div>
