@@ -6,22 +6,20 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, broadcast};
-use tokio::task::JoinHandle;
+use tokio::sync::broadcast;
 
 use crate::error::{VoiceError, VoiceResult};
 
+use super::transport::CloudLiveSession;
 use super::{
-    LIVE_EVENT_CHANNEL_CAPACITY, LiveFrameSession, LiveFrameTransport, LiveTalkerBackend,
-    LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, LiveTurnDetectionMode, SecretApiKey,
-    TungsteniteWsTransport, is_stop_phrase, redact_secret, validate_live_model_id,
-    validate_live_ws_url,
+    LiveFrameTransport, LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider,
+    LiveTurnDetectionMode, SecretApiKey, TungsteniteWsTransport, is_stop_phrase,
+    validate_live_model_id, validate_live_ws_url,
 };
 
 /// Default OpenAI Realtime WebSocket endpoint base URL.
@@ -348,29 +346,20 @@ pub fn parse_server_event(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
     Ok(events)
 }
 
-struct OpenAiSessionHandle {
-    session: Box<dyn LiveFrameSession>,
-    screen_frames_enabled: bool,
-    reader_task: JoinHandle<()>,
-    closed_emitted: Arc<AtomicBool>,
-}
-
 /// OpenAI Realtime full-duplex talker backend.
 pub struct OpenAiRealtimeBackend {
-    api_key: SecretApiKey,
     base_url: String,
     model_override: Option<String>,
     endpoint_url: String,
     transport: Arc<dyn LiveFrameTransport>,
-    events_tx: broadcast::Sender<LiveTalkerEvent>,
-    active: Arc<Mutex<Option<OpenAiSessionHandle>>>,
+    session: CloudLiveSession,
 }
 
 impl fmt::Debug for OpenAiRealtimeBackend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OpenAiRealtimeBackend")
             .field("endpoint_url", &self.endpoint_url)
-            .field("api_key", &self.api_key)
+            .field("api_key", self.session.api_key())
             .finish_non_exhaustive()
     }
 }
@@ -388,7 +377,6 @@ impl OpenAiRealtimeBackend {
         model: Option<&str>,
         transport: Arc<dyn LiveFrameTransport>,
     ) -> Self {
-        let (events_tx, _) = broadcast::channel(LIVE_EVENT_CHANNEL_CAPACITY);
         let base_url = endpoint_url
             .map(str::trim)
             .filter(|value| !value.is_empty())
@@ -401,57 +389,17 @@ impl OpenAiRealtimeBackend {
         let endpoint_url = build_endpoint_url(Some(&base_url), model_override.as_deref())
             .unwrap_or_else(|_| base_url.clone());
         Self {
-            api_key,
             base_url,
             model_override,
             endpoint_url,
             transport,
-            events_tx,
-            active: Arc::new(Mutex::new(None)),
+            session: CloudLiveSession::new("openai_realtime", "OpenAI Realtime", api_key),
         }
     }
 
     /// Returns the configured endpoint URL (never contains the API key).
     pub fn endpoint_url(&self) -> &str {
         &self.endpoint_url
-    }
-
-    async fn send_json(&self, payload: Value) -> VoiceResult<()> {
-        self.send_json_sequence(&[payload]).await
-    }
-
-    async fn send_json_sequence(&self, payloads: &[Value]) -> VoiceResult<()> {
-        let serialized: Vec<String> = payloads
-            .iter()
-            .map(|payload| {
-                serde_json::to_string(payload).map_err(|err| {
-                    VoiceError::Audio(format!("failed to encode OpenAI Realtime frame: {err}"))
-                })
-            })
-            .collect::<VoiceResult<_>>()?;
-        let guard = self.active.lock().await;
-        let handle = guard
-            .as_ref()
-            .ok_or_else(|| VoiceError::RuntimeUnavailable {
-                engine: "openai_realtime".to_owned(),
-                detail: "OpenAI Realtime session is not connected".to_owned(),
-            })?;
-        for frame in serialized {
-            handle
-                .session
-                .send_text_frame(frame)
-                .await
-                .map_err(|err| self.scrub_error(err))?;
-        }
-        Ok(())
-    }
-
-    fn scrub_error(&self, err: VoiceError) -> VoiceError {
-        let scrubbed = redact_secret(&err.to_string(), &self.api_key);
-        VoiceError::RuntimeUnavailable {
-            engine: "openai_realtime".to_owned(),
-            detail: scrubbed,
-        }
     }
 }
 
@@ -472,14 +420,14 @@ impl LiveTalkerBackend for OpenAiRealtimeBackend {
             .filter(|value| !value.is_empty())
             .or(self.model_override.as_deref());
         let validated_url = build_endpoint_url(Some(&self.base_url), effective_model)
-            .map_err(|err| self.scrub_error(err))?;
+            .map_err(|err| self.session.scrub_error(err))?;
         self.endpoint_url = validated_url.clone();
-        let headers = build_auth_headers(&self.api_key);
-        let (session, mut inbound_rx) = self
+        let headers = build_auth_headers(self.session.api_key());
+        let (session, inbound_rx) = self
             .transport
             .connect(&validated_url, headers)
             .await
-            .map_err(|err| self.scrub_error(err))?;
+            .map_err(|err| self.session.scrub_error(err))?;
 
         let update_json =
             serde_json::to_string(&encode_session_update(&config)).map_err(|err| {
@@ -488,100 +436,54 @@ impl LiveTalkerBackend for OpenAiRealtimeBackend {
         session
             .send_text_frame(update_json)
             .await
-            .map_err(|err| self.scrub_error(err))?;
+            .map_err(|err| self.session.scrub_error(err))?;
 
-        let rx = self.events_tx.subscribe();
-        let events_tx = self.events_tx.clone();
-        let api_key = self.api_key.clone();
-        let closed_emitted = Arc::new(AtomicBool::new(false));
-        let reader_closed = Arc::clone(&closed_emitted);
-        let reader_task = tokio::spawn(async move {
-            while let Some(raw) = inbound_rx.recv().await {
-                match parse_server_event(&raw) {
-                    Ok(parsed) => {
-                        for event in parsed {
-                            let safe_event = match event {
-                                LiveTalkerEvent::Error { message } => LiveTalkerEvent::Error {
-                                    message: redact_secret(&message, &api_key),
-                                },
-                                other => other,
-                            };
-                            let _ = events_tx.send(safe_event);
-                        }
-                    }
-                    Err(err) => {
-                        let _ = events_tx.send(LiveTalkerEvent::Error {
-                            message: redact_secret(&err.to_string(), &api_key),
-                        });
-                    }
-                }
-            }
-            if !reader_closed.swap(true, Ordering::SeqCst) {
-                let _ = events_tx.send(LiveTalkerEvent::Closed);
-            }
-        });
-
-        let previous = self.active.lock().await.replace(OpenAiSessionHandle {
-            session,
-            screen_frames_enabled: config.enable_screen_frames,
-            reader_task,
-            closed_emitted,
-        });
-        if let Some(old) = previous {
-            old.closed_emitted.store(true, Ordering::SeqCst);
-            old.reader_task.abort();
-            let _ = old.session.close().await;
-        }
+        let rx = self
+            .session
+            .activate(
+                session,
+                inbound_rx,
+                config.enable_screen_frames,
+                parse_server_event,
+            )
+            .await;
 
         Ok(rx)
     }
 
     async fn send_audio_pcm16(&self, pcm16_le: &[u8], _sample_rate_hz: u32) -> VoiceResult<()> {
-        self.send_json(encode_audio_append(pcm16_le)).await
+        self.session.send_json(encode_audio_append(pcm16_le)).await
     }
 
     async fn send_screen_frame_jpeg(&self, jpeg_bytes: &[u8]) -> VoiceResult<()> {
-        let allowed = self
-            .active
-            .lock()
+        self.session.ensure_screen_frames_enabled().await?;
+        self.session
+            .send_json(encode_screen_frame_item(jpeg_bytes))
             .await
-            .as_ref()
-            .is_some_and(|handle| handle.screen_frames_enabled);
-        if !allowed {
-            return Err(VoiceError::Audio(
-                "screen frames are disabled unless Computer Use is also enabled".to_owned(),
-            ));
-        }
-        self.send_json(encode_screen_frame_item(jpeg_bytes)).await
     }
 
     async fn send_text(&self, text: &str) -> VoiceResult<()> {
-        self.send_json_sequence(&[encode_user_text_item(text), encode_response_create()])
+        self.session
+            .send_json_sequence(&[encode_user_text_item(text), encode_response_create()])
             .await
     }
 
     async fn send_tool_result(&self, call_id: &str, _name: &str, result: Value) -> VoiceResult<()> {
-        self.send_json_sequence(&[
-            encode_tool_result_item(call_id, &result),
-            encode_response_create(),
-        ])
-        .await
+        self.session
+            .send_json_sequence(&[
+                encode_tool_result_item(call_id, &result),
+                encode_response_create(),
+            ])
+            .await
     }
 
     async fn interrupt_playback(&self) -> VoiceResult<()> {
-        self.send_json(encode_response_cancel()).await?;
-        let _ = self.events_tx.send(LiveTalkerEvent::BargedIn);
+        self.session.send_json(encode_response_cancel()).await?;
+        self.session.emit_event(LiveTalkerEvent::BargedIn);
         Ok(())
     }
 
     async fn close(&mut self) -> VoiceResult<()> {
-        if let Some(handle) = self.active.lock().await.take() {
-            handle.reader_task.abort();
-            let _ = handle.session.close().await;
-            if !handle.closed_emitted.swap(true, Ordering::SeqCst) {
-                let _ = self.events_tx.send(LiveTalkerEvent::Closed);
-            }
-        }
-        Ok(())
+        self.session.close().await
     }
 }

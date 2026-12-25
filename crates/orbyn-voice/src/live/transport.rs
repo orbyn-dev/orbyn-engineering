@@ -1,17 +1,21 @@
 //! WebSocket/frame transport boundary, URL security validation, and lifecycle-managed
 //! `tokio-tungstenite` sessions for cloud Live Talker backends.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
-use tokio::sync::mpsc;
+use serde_json::Value;
+use tokio::sync::{Mutex as AsyncMutex, broadcast, mpsc};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
 
 use crate::error::{VoiceError, VoiceResult};
+
+use super::{LIVE_EVENT_CHANNEL_CAPACITY, LiveTalkerEvent, SecretApiKey, redact_secret};
 
 /// Validates a Live Talker WebSocket endpoint URL:
 /// - Rejects any `?key=` / `&key=` query parameter so API keys never enter URLs or logs.
@@ -258,6 +262,164 @@ impl LiveFrameTransport for TungsteniteWsTransport {
     }
 }
 
+struct ActiveCloudHandle {
+    session: Box<dyn LiveFrameSession>,
+    screen_frames_enabled: bool,
+    reader_task: JoinHandle<()>,
+    closed_emitted: Arc<AtomicBool>,
+}
+
+/// Shared lifecycle, JSON framing, secret redaction, and single-`Closed` broadcast manager for
+/// WebSocket-backed cloud Live Talker backends (`GeminiLiveBackend`, `OpenAiRealtimeBackend`).
+pub(super) struct CloudLiveSession {
+    engine: &'static str,
+    label: &'static str,
+    api_key: SecretApiKey,
+    events_tx: broadcast::Sender<LiveTalkerEvent>,
+    active: Arc<AsyncMutex<Option<ActiveCloudHandle>>>,
+}
+
+impl CloudLiveSession {
+    pub(super) fn new(engine: &'static str, label: &'static str, api_key: SecretApiKey) -> Self {
+        let (events_tx, _) = broadcast::channel(LIVE_EVENT_CHANNEL_CAPACITY);
+        Self {
+            engine,
+            label,
+            api_key,
+            events_tx,
+            active: Arc::new(AsyncMutex::new(None)),
+        }
+    }
+
+    pub(super) fn api_key(&self) -> &SecretApiKey {
+        &self.api_key
+    }
+
+    pub(super) fn emit_event(&self, event: LiveTalkerEvent) {
+        let _ = self.events_tx.send(event);
+    }
+
+    pub(super) fn scrub_error(&self, err: VoiceError) -> VoiceError {
+        let scrubbed = redact_secret(&err.to_string(), &self.api_key);
+        VoiceError::RuntimeUnavailable {
+            engine: self.engine.to_owned(),
+            detail: scrubbed,
+        }
+    }
+
+    pub(super) async fn activate<F>(
+        &self,
+        session: Box<dyn LiveFrameSession>,
+        mut inbound_rx: mpsc::UnboundedReceiver<String>,
+        screen_frames_enabled: bool,
+        mut parse_frame: F,
+    ) -> broadcast::Receiver<LiveTalkerEvent>
+    where
+        F: FnMut(&str) -> VoiceResult<Vec<LiveTalkerEvent>> + Send + 'static,
+    {
+        let rx = self.events_tx.subscribe();
+        let events_tx = self.events_tx.clone();
+        let api_key = self.api_key.clone();
+        let closed_emitted = Arc::new(AtomicBool::new(false));
+        let reader_closed = Arc::clone(&closed_emitted);
+        let reader_task = tokio::spawn(async move {
+            while let Some(raw) = inbound_rx.recv().await {
+                match parse_frame(&raw) {
+                    Ok(parsed) => {
+                        for event in parsed {
+                            let safe_event = match event {
+                                LiveTalkerEvent::Error { message } => LiveTalkerEvent::Error {
+                                    message: redact_secret(&message, &api_key),
+                                },
+                                other => other,
+                            };
+                            let _ = events_tx.send(safe_event);
+                        }
+                    }
+                    Err(err) => {
+                        let _ = events_tx.send(LiveTalkerEvent::Error {
+                            message: redact_secret(&err.to_string(), &api_key),
+                        });
+                    }
+                }
+            }
+            if !reader_closed.swap(true, Ordering::SeqCst) {
+                let _ = events_tx.send(LiveTalkerEvent::Closed);
+            }
+        });
+
+        let previous = self.active.lock().await.replace(ActiveCloudHandle {
+            session,
+            screen_frames_enabled,
+            reader_task,
+            closed_emitted,
+        });
+        if let Some(old) = previous {
+            old.closed_emitted.store(true, Ordering::SeqCst);
+            old.reader_task.abort();
+            let _ = old.session.close().await;
+        }
+
+        rx
+    }
+
+    pub(super) async fn ensure_screen_frames_enabled(&self) -> VoiceResult<()> {
+        let allowed = self
+            .active
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|handle| handle.screen_frames_enabled);
+        if !allowed {
+            return Err(VoiceError::Audio(
+                "screen frames are disabled unless Computer Use is also enabled".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn send_json(&self, payload: Value) -> VoiceResult<()> {
+        self.send_json_sequence(&[payload]).await
+    }
+
+    pub(super) async fn send_json_sequence(&self, payloads: &[Value]) -> VoiceResult<()> {
+        let serialized: Vec<String> = payloads
+            .iter()
+            .map(|payload| {
+                serde_json::to_string(payload).map_err(|err| {
+                    VoiceError::Audio(format!("failed to encode {} frame: {err}", self.label))
+                })
+            })
+            .collect::<VoiceResult<_>>()?;
+        let guard = self.active.lock().await;
+        let handle = guard
+            .as_ref()
+            .ok_or_else(|| VoiceError::RuntimeUnavailable {
+                engine: self.engine.to_owned(),
+                detail: format!("{} session is not connected", self.label),
+            })?;
+        for frame in serialized {
+            handle
+                .session
+                .send_text_frame(frame)
+                .await
+                .map_err(|err| self.scrub_error(err))?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn close(&self) -> VoiceResult<()> {
+        if let Some(handle) = self.active.lock().await.take() {
+            handle.reader_task.abort();
+            let _ = handle.session.close().await;
+            if !handle.closed_emitted.swap(true, Ordering::SeqCst) {
+                let _ = self.events_tx.send(LiveTalkerEvent::Closed);
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::validate_live_ws_url;
@@ -326,5 +488,76 @@ mod tests {
             matches!(frame, Some(Ok(Message::Close(_)))),
             "expected graceful WebSocket Close frame, got {frame:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn cloud_live_session_enforces_disconnected_errors_redaction_and_single_closed() {
+        use super::{CloudLiveSession, LiveFrameSession};
+        use crate::error::{VoiceError, VoiceResult};
+        use crate::live::{LiveTalkerEvent, SecretApiKey};
+        use async_trait::async_trait;
+        use serde_json::json;
+        use tokio::sync::mpsc;
+
+        struct NoopSession;
+
+        #[async_trait]
+        impl LiveFrameSession for NoopSession {
+            async fn send_text_frame(&self, _payload: String) -> VoiceResult<()> {
+                Ok(())
+            }
+            async fn close(&self) -> VoiceResult<()> {
+                Ok(())
+            }
+        }
+
+        let raw_key = "sk-cloud-session-secret-4940";
+        let key = SecretApiKey::new(raw_key).expect("key");
+        let cloud = CloudLiveSession::new("test_cloud", "Test Cloud", key);
+
+        // Disconnected send and screen-frame gate fail with expected error variants.
+        assert!(matches!(
+            cloud.send_json(json!({"ping": true})).await,
+            Err(VoiceError::RuntimeUnavailable { engine, detail })
+                if engine == "test_cloud" && detail.contains("not connected")
+        ));
+        assert!(matches!(
+            cloud.ensure_screen_frames_enabled().await,
+            Err(VoiceError::Audio(_))
+        ));
+
+        let (inbound_tx, inbound_rx) = mpsc::unbounded_channel();
+        let mut rx = cloud
+            .activate(Box::new(NoopSession), inbound_rx, true, |raw| {
+                Err(VoiceError::Asr(format!("bad frame carrying {raw}")))
+            })
+            .await;
+
+        cloud
+            .ensure_screen_frames_enabled()
+            .await
+            .expect("screen frames enabled");
+        cloud
+            .send_json(json!({"ok": 1}))
+            .await
+            .expect("connected send");
+
+        // Parse error containing secret MUST be redacted before broadcast.
+        inbound_tx
+            .send(format!("leak={raw_key}"))
+            .expect("send malformed frame");
+        match rx.recv().await.expect("error event") {
+            LiveTalkerEvent::Error { message } => {
+                assert!(!message.contains(raw_key));
+                assert!(message.contains("[REDACTED]"));
+            }
+            other => panic!("expected redacted Error event, got {other:?}"),
+        }
+
+        // Dropping inbound stream emits Closed once; subsequent close() must not duplicate it.
+        drop(inbound_tx);
+        assert_eq!(rx.recv().await.expect("closed"), LiveTalkerEvent::Closed);
+        cloud.close().await.expect("close");
+        assert!(rx.try_recv().is_err());
     }
 }
