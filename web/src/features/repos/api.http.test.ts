@@ -6,13 +6,13 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const row = { id: "r1", name: "r1", path: "/r1", is_git: true, trusted: false, branch: "main", branches: ["main"], has_remote: false, primary: false, clone: null };
 afterEach(() => { setReposApi(null); vi.unstubAllGlobals(); });
 const stub = (...answers: Response[]) => {
-  const fetching = vi.fn(async () => answers.shift() ?? json(row));
+  const fetching = vi.fn(async (_url: string, _init?: RequestInit) => answers.shift() ?? json(row));
   vi.stubGlobal("fetch", fetching);
   return fetching;
 };
 const call = (fetching: ReturnType<typeof stub>, index = 0) => {
-  const [url, init] = fetching.mock.calls[index] as unknown as [string, RequestInit];
-  return { method: init.method, path: url.replace(/^.*?(?=\/api)/, ""), body: init.body === undefined ? undefined : JSON.parse(String(init.body)), key: new Headers(init.headers).get(PERSON_HEADER) };
+  const [url, init] = fetching.mock.calls[index]!;
+  return { method: init?.method, path: url.replace(/^.*?(?=\/api)/, ""), body: init?.body === undefined ? undefined : JSON.parse(String(init.body)), key: new Headers(init?.headers).get(PERSON_HEADER) };
 };
 
 it("answers null, with no error, when the list is 404, and then asks for no thread's repositories", async () => {

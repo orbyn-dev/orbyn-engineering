@@ -15,3 +15,8 @@ export function writeJson(key: string, value: unknown): void {
     // The preference lasts for this session only.
   }
 }
+
+/** True when `value` is a non-null, non-array plain object record. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

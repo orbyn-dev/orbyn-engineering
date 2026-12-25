@@ -1,4 +1,5 @@
 import { bridge } from "../../api/bridge";
+import { isRecord } from "../../lib/storage";
 import type { LivePillApprovalDecision, LivePillMode, LivePillSnapshot } from "./livePillModel";
 
 export const LIVE_PILL_STATE_EVENT = "live-pill://state";
@@ -50,10 +51,6 @@ export type LivePillActionPayload =
 function getBridge(): TauriEventBridge | undefined {
   if (typeof window === "undefined") return undefined;
   return bridge() as TauriEventBridge | undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function unwrapEventPayload(message: unknown): unknown {
