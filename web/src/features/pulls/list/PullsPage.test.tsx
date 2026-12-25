@@ -61,11 +61,23 @@ it("keeps the desktop Filters popover at 700 px; only a phone gets the sheet", (
   expect(screen.getByRole("combobox", { name: "Search people" })).toBeInTheDocument();
 });
 
-const entry = (number: number) => ({
+const entry = (number: number): PullList["pulls"][number] => ({
   project_id: "p",
-  project_name: "p",
-  pull: { number, title: `Pull ${number}`, url: `https://github.com/o/r/pull/${number}`, state: "open", draft: false, labels: [] },
-}) as unknown as PullList["pulls"][number];
+  pull: {
+    number,
+    title: `Pull ${number}`,
+    url: `https://github.com/o/r/pull/${number}`,
+    state: "open",
+    head: `feat/${number}`,
+    base: "main",
+    author: "riley",
+    draft: false,
+    updated_at: null,
+    labels: [],
+    review_state: null,
+    checks_state: null,
+  },
+});
 
 it("reads again in the background when the service says pull requests changed, with no loading state", async () => {
   forgetKept();

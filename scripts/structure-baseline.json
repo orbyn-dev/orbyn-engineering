@@ -278,7 +278,7 @@
     "web/src/features/panels/diff/DiffPanel.test.tsx": 1056,
     "web/src/features/panels/terminal/TerminalDrawerBody.test.tsx": 932,
     "web/src/features/panels/terminal/blocks/CommandBlocks.test.tsx": 664,
-    "web/src/features/pulls/detail/PullCode.test.tsx": 677,
+    "web/src/features/pulls/detail/PullCode.test.tsx": 674,
     "web/src/features/pulls/detail/PullDetail.test.tsx": 1116,
     "web/src/features/pulls/pulls.css": 1450,
     "web/src/features/pulls/pullsToolbar.css": 763,

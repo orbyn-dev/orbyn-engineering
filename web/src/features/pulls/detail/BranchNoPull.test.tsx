@@ -20,7 +20,23 @@ const done = (...phases: GitActionResult["phases"]): GitActionResult => ({ phase
 
 beforeEach(() => {
   // No thread works on this branch: everything on the page comes from the branch itself.
-  useWorkspace.setState({ threads: {}, projects: { data: [{ id: "p", name: "orbyn-engineering" }], error: null, loading: false } } as never);
+  useWorkspace.setState({
+    threads: {},
+    projects: {
+      loading: false,
+      data: [{
+        id: "p",
+        name: "orbyn-engineering",
+        path: "/p",
+        trusted: true,
+        is_git: true,
+        created_at: "2026-01-01T00:00:00Z",
+        managed: false,
+        scratch: false,
+      }],
+      error: null,
+    },
+  });
 });
 afterEach(() => {
   cleanup();

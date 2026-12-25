@@ -146,17 +146,17 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
 
   async function mergeables(thread: HeldThread, pulls: PullRequest[], known: Record<string, string | null>, fresh: boolean, quiet: boolean) {
     const wanted = pulls.filter(couldBeReady);
-    const asked = wanted.filter((pull) => fresh || !(outer(pull.number) in known)).slice(0, MAX_MERGEABLE_READS);
+    const asked = wanted.filter((pull) => fresh || !(String(pull.number) in known)).slice(0, MAX_MERGEABLE_READS);
     const entries = await Promise.all(
       asked.map((pull) =>
         (quiet ? asBackground(() => pullsApi.detail(thread.project_id, pull.number)) : pullsApi.detail(thread.project_id, pull.number)).then(
-          (detail) => [outer(pull.number), detail.mergeable] as const,
-          () => [outer(pull.number), null] as const,
+          (detail) => [String(pull.number), detail.mergeable] as const,
+          () => [String(pull.number), null] as const,
         ),
       ),
     );
     return {
-      ...Object.fromEntries(wanted.filter((pull) => outer(pull.number) in known).map((pull) => [outer(pull.number), known[outer(pull.number)] ?? null])),
+      ...Object.fromEntries(wanted.filter((pull) => String(pull.number) in known).map((pull) => [String(pull.number), known[String(pull.number)] ?? null])),
       ...Object.fromEntries(entries),
     };
   }
@@ -330,11 +330,6 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
     },
   };
 });
-
-/** `Record` keys are strings; the primary repository keeps the bare number so a thread in one repository is unchanged. */
-function outer(number: number): string {
-  return String(number);
-}
 
 /** The entry a consumer renders for one thread, including an empty one before the first read. */
 export function useThreadPullEntry(threadId: string): ThreadPullsEntry {
