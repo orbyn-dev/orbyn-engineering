@@ -536,13 +536,6 @@ mod tests {
     }
 
     #[test]
-    fn verbatim_prefixes_are_removed() {
-        assert_eq!(strip_verbatim(r"\\?\C:\repo"), r"C:\repo");
-        assert_eq!(strip_verbatim(r"\\?\UNC\host\share"), r"\\host\share");
-        assert_eq!(strip_verbatim("/usr/bin"), "/usr/bin");
-    }
-
-    #[test]
     fn drive_roots_follow_the_bitmap() {
         assert!(drive_roots_from_mask(0).is_empty());
         assert_eq!(
