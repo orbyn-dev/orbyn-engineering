@@ -66,9 +66,7 @@ pub struct SafetyStateMachine {
     last_esc_ms: Option<u64>,
     pointer_pause: bool,
     double_esc_abort: bool,
-    pause_on_external_key: bool,
     synthetic_pointers: VecDeque<(PointerPos, u64)>,
-    synthetic_keys: VecDeque<(u16, u64)>,
 }
 
 impl Default for SafetyStateMachine {
@@ -85,9 +83,7 @@ impl SafetyStateMachine {
             last_esc_ms: None,
             pointer_pause: true,
             double_esc_abort: true,
-            pause_on_external_key: true,
             synthetic_pointers: VecDeque::new(),
-            synthetic_keys: VecDeque::new(),
         }
     }
 
@@ -113,7 +109,6 @@ impl SafetyStateMachine {
         self.anchor = initial_anchor.filter(PointerPos::is_valid);
         self.last_esc_ms = None;
         self.synthetic_pointers.clear();
-        self.synthetic_keys.clear();
         self.status()
     }
 
@@ -139,7 +134,6 @@ impl SafetyStateMachine {
         self.anchor = None;
         self.last_esc_ms = None;
         self.synthetic_pointers.clear();
-        self.synthetic_keys.clear();
         self.status()
     }
 
@@ -147,12 +141,7 @@ impl SafetyStateMachine {
         self.phase = Phase::Aborted;
         self.last_esc_ms = None;
         self.synthetic_pointers.clear();
-        self.synthetic_keys.clear();
         (HelperEvent::AbortedByEsc, self.status())
-    }
-
-    pub fn set_pause_on_external_key(&mut self, enabled: bool) {
-        self.pause_on_external_key = enabled;
     }
 
     pub fn record_synthetic_pointer(&mut self, pos: PointerPos, at_ms: u64) {
@@ -171,14 +160,6 @@ impl SafetyStateMachine {
         if self.phase == Phase::Running && pos.is_valid() {
             self.anchor = Some(pos);
         }
-    }
-
-    pub fn record_synthetic_key(&mut self, key_code: u16, at_ms: u64) {
-        self.prune_synthetic(at_ms);
-        if self.synthetic_keys.len() >= MAX_SYNTHETIC_QUEUE {
-            self.synthetic_keys.pop_front();
-        }
-        self.synthetic_keys.push_back((key_code, at_ms));
     }
 
     pub fn on_pointer_move(&mut self, pos: PointerPos, at_ms: u64) -> Option<HelperEvent> {
@@ -228,7 +209,6 @@ impl SafetyStateMachine {
             self.phase = Phase::Aborted;
             self.last_esc_ms = None;
             self.synthetic_pointers.clear();
-            self.synthetic_keys.clear();
             return Some(HelperEvent::AbortedByEsc);
         }
         self.last_esc_ms = Some(at_ms);
@@ -237,7 +217,7 @@ impl SafetyStateMachine {
 
     pub fn on_key_press(
         &mut self,
-        key_code: u16,
+        _key_code: u16,
         is_escape: bool,
         at_ms: u64,
     ) -> Option<HelperEvent> {
@@ -247,36 +227,17 @@ impl SafetyStateMachine {
         if self.phase != Phase::Running {
             return None;
         }
-        self.prune_synthetic(at_ms);
-        if let Some(idx) = self
-            .synthetic_keys
-            .iter()
-            .position(|(code, _)| *code == key_code)
-        {
-            self.synthetic_keys.remove(idx);
-            return None;
-        }
-        if self.pause_on_external_key {
-            self.phase = Phase::PausedByHuman;
-            return Some(HelperEvent::PausedByHuman {
-                reason: PAUSED_BY_HUMAN_MESSAGE.to_owned(),
-                delta_px: None,
-            });
-        }
-        None
+        self.phase = Phase::PausedByHuman;
+        Some(HelperEvent::PausedByHuman {
+            reason: PAUSED_BY_HUMAN_MESSAGE.to_owned(),
+            delta_px: None,
+        })
     }
 
     fn prune_synthetic(&mut self, now_ms: u64) {
         while let Some(&(_, ts)) = self.synthetic_pointers.front() {
             if now_ms.saturating_sub(ts) > SYNTHETIC_SUPPRESSION_WINDOW_MS {
                 self.synthetic_pointers.pop_front();
-            } else {
-                break;
-            }
-        }
-        while let Some(&(_, ts)) = self.synthetic_keys.front() {
-            if now_ms.saturating_sub(ts) > SYNTHETIC_SUPPRESSION_WINDOW_MS {
-                self.synthetic_keys.pop_front();
             } else {
                 break;
             }

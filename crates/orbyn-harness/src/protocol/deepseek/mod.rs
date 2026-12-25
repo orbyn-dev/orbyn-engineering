@@ -49,10 +49,6 @@ impl DeepSeekRouteKind {
         }
     }
 
-    pub const fn feature_matrix(self) -> DeepSeekFeatureMatrix {
-        DeepSeekFeatureMatrix::for_route(self)
-    }
-
     pub fn validate_plan(self, plan: &AdmittedProviderPlan) -> Result<(), DeepSeekError> {
         let expected = self.expected_protocol();
         if plan.protocol != expected {

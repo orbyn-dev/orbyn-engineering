@@ -18,8 +18,7 @@ pub use helper_protocol::{
     ComputerErrorDetail, FrameReadError, HELPER_PROTOCOL_VERSION, HelperErrorKind, HelperEvent,
     HelperHealth, HelperPayload, HelperPermissionPane, HelperPermissionsStatus, HelperRequest,
     HelperRequestEnvelope, HelperResponseEnvelope, HelperResult, HelperSafetyStatus,
-    HelperWireMessage, MAX_HELPER_FRAME_BYTES, constant_time_eq, encode_ndjson_line,
-    read_bounded_line,
+    MAX_HELPER_FRAME_BYTES, constant_time_eq, encode_ndjson_line, read_bounded_line,
 };
 pub use stream::{
     CapturedFrame, FrameGate, FrameRing, StreamConfig, StreamStats, is_excluded_overlay_window,
