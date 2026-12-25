@@ -273,6 +273,21 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/voice/live/tts-pause",
+        "tentatively pausing live talker TTS playback during adaptive barge-in detection",
+    ),
+    (
+        "POST",
+        "/api/voice/live/tts-resume",
+        "resuming tentatively paused live talker TTS playback after a false-interrupt backchannel",
+    ),
+    (
+        "POST",
+        "/api/voice/models/download",
+        "downloading a local voice model pack writes verified files into the user's models directory",
+    ),
+    (
+        "POST",
         "/api/voice/preview",
         "previewing a voice plays a spoken sample through local speakers",
     ),

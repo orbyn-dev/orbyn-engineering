@@ -43,8 +43,9 @@ pub use tts::{
 };
 pub use tts_neural::{FallbackTtsEngine, LocalNeuralTtsEngine, NeuralTtsSynthesizer};
 pub use turn_detector::{
-    AdaptiveBargeInConfig, AdaptiveBargeInGate, BargeInAction, HeuristicTurnDetector, TurnContext,
-    TurnDecision, TurnDetector, is_passive_backchannel, should_interrupt_on_partial,
+    AdaptiveBargeInConfig, AdaptiveBargeInGate, AudioRingBuffer8s, BargeInAction,
+    HeuristicTurnDetector, HybridTurnDetector, SmartTurnModel, TurnContext, TurnDecision,
+    TurnDetector, is_passive_backchannel, should_interrupt_on_partial,
 };
 pub use types::{
     ActiveWindowContext, AsrCapabilities, AudioFrame, CHUNK_DURATION_MS, CHUNK_SAMPLES,

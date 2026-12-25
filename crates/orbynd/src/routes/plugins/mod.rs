@@ -2,6 +2,7 @@
 
 mod voice;
 mod voice_live;
+mod voice_models;
 pub(super) use voice::voice_frames;
 
 use axum::Json;
@@ -49,6 +50,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/voice/status", get(voice_status))
         .route("/api/voice/catalog", get(voice::voice_catalog))
         .route("/api/voice/preview", post(voice::voice_preview))
+        .route("/api/voice/models", get(voice_models::voice_models))
+        .route(
+            "/api/voice/models/download",
+            post(voice_models::voice_models_download),
+        )
         .route("/api/voice/stream", get(voice::voice_stream))
         .route("/api/voice/start", post(voice::voice_start))
         .route("/api/voice/stop", post(voice::voice_stop))

@@ -15,6 +15,7 @@ import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { usePluginsStore } from "../state/pluginsStore";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { VoiceModelPacksSection } from "./VoiceModelPacksSection";
 
 const DEFAULT_VOICE: VoiceConfig = {
   enabled: false,
@@ -485,6 +486,8 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
 
         <VoicePickerContent title="Curated voices" voiceEnabled={voice.enabled} />
       </section>
+
+      <VoiceModelPacksSection />
 
       <section className="plugins-detail-card" aria-label="Shortcut and behavior">
         <h2>Shortcut &amp; capture behavior</h2>

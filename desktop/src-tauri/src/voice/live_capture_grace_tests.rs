@@ -170,6 +170,7 @@ fn openai_resamples_16k_to_24k_smoothly_while_gemini_keeps_native_rate() {
         stop: Arc::new(StopSignal::default()),
         muted: Arc::new(AtomicBool::new(false)),
         assistant_speaking: Arc::new(AtomicBool::new(false)),
+        app_resources_dir: None,
         fast_for_test: true,
     });
     assert!(
@@ -228,6 +229,7 @@ fn run_hybrid(
         stop: Arc::new(StopSignal::default()),
         muted,
         assistant_speaking: Arc::clone(&speaking),
+        app_resources_dir: None,
         fast_for_test: true,
     });
     (
