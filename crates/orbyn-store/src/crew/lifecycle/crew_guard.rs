@@ -2,10 +2,12 @@
 //! note; this layer keeps the rules that must hold whatever the caller does: at most [`ENTRIES_MAX`] entries, no duplicate, and an
 //! audit row written in the same transaction, before the change (rule 6).
 
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{OptionalExtension, Row, params};
 use serde_json::{Value, json};
 
-use super::{AuditRecord, Store, insert_audit};
+use super::Store;
+use super::crew_rerun::audit;
+use crate::db::wire_name;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
 use orbyn_contracts::{GuardList, GuardTarget, GuardTargetKind};
@@ -28,30 +30,6 @@ fn target(row: &Row<'_>) -> rusqlite::Result<GuardTarget> {
         note: row.get("note")?,
         added_at: row.get("added_at")?,
     })
-}
-
-fn audit(tx: &Transaction<'_>, action: &str, id: &str, detail: Value) -> Result<()> {
-    insert_audit(
-        tx,
-        &AuditRecord {
-            actor: "user".to_owned(),
-            action: action.to_owned(),
-            target: id.to_owned(),
-            decision: None,
-            source: "user".to_owned(),
-            thread_id: None,
-            run_id: None,
-            detail,
-        },
-    )?;
-    Ok(())
-}
-
-fn name<T: serde::Serialize>(value: &T) -> String {
-    serde_json::to_value(value)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default()
 }
 
 impl Store {
@@ -86,7 +64,7 @@ impl Store {
         note: Option<&str>,
     ) -> Result<GuardTarget> {
         let id = format!("gt-{}", new_id());
-        let (list_name, kind_name) = (name(&list), name(&kind));
+        let (list_name, kind_name) = (wire_name(list)?, wire_name(kind)?);
         self.commit(|tx, _| {
             let held: u32 =
                 tx.query_row("SELECT COUNT(*) FROM crew_guard_targets", [], |row| {
@@ -107,6 +85,7 @@ impl Store {
             }
             audit(
                 tx,
+                "user",
                 "crew.guard.add",
                 &id,
                 json!({ "list": list_name, "pattern": pattern, "kind": kind_name, "note": note }),
@@ -137,12 +116,13 @@ impl Store {
                 .ok_or_else(|| CoreError::NotFound("guard target".into()))?;
             audit(
                 tx,
+                "user",
                 "crew.guard.remove",
                 id,
                 json!({
-                    "list": name(&found.list),
+                    "list": wire_name(found.list)?,
                     "pattern": found.pattern,
-                    "kind": name(&found.kind),
+                    "kind": wire_name(found.kind)?,
                 }),
             )?;
             tx.execute("DELETE FROM crew_guard_targets WHERE id = ?1", [id])?;

@@ -34,8 +34,7 @@ pub fn crew_workflow_revision(name: &str, steps: &[CrewWorkflowStep]) -> String 
     out
 }
 
-#[allow(clippy::too_many_arguments)]
-fn parse_workflow(
+struct WorkflowRow {
     id: String,
     project_id: String,
     name: String,
@@ -44,25 +43,43 @@ fn parse_workflow(
     updated_at: String,
     version: i64,
     revision: String,
-) -> Result<CrewWorkflow> {
-    let steps: Vec<CrewWorkflowStep> = serde_json::from_str(&steps).map_err(|error| {
+}
+
+fn read_workflow_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorkflowRow> {
+    Ok(WorkflowRow {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        name: row.get(2)?,
+        steps: row.get(3)?,
+        created_at: row.get(4)?,
+        updated_at: row.get(5)?,
+        version: row.get(6)?,
+        revision: row.get(7)?,
+    })
+}
+
+fn parse_workflow(raw: WorkflowRow) -> Result<CrewWorkflow> {
+    let steps: Vec<CrewWorkflowStep> = serde_json::from_str(&raw.steps).map_err(|error| {
         CoreError::Internal(format!("a saved workflow's steps do not read: {error}"))
     })?;
-    let version = u32::try_from(version).ok().filter(|&v| v >= 1).unwrap_or(1);
-    let revision = if revision.trim().is_empty() {
-        crew_workflow_revision(&name, &steps)
+    let version = u32::try_from(raw.version)
+        .ok()
+        .filter(|&v| v >= 1)
+        .unwrap_or(1);
+    let revision = if raw.revision.trim().is_empty() {
+        crew_workflow_revision(&raw.name, &steps)
     } else {
-        revision
+        raw.revision
     };
     Ok(CrewWorkflow {
-        id,
-        project_id,
-        name,
+        id: raw.id,
+        project_id: raw.project_id,
+        name: raw.name,
         version,
         revision,
         steps,
-        created_at,
-        updated_at,
+        created_at: raw.created_at,
+        updated_at: raw.updated_at,
     })
 }
 
@@ -83,24 +100,10 @@ impl Store {
             "SELECT id, project_id, name, steps, created_at, updated_at, version, revision
              FROM crew_workflows WHERE project_id = ?1 ORDER BY name COLLATE NOCASE ASC, id ASC",
         )?;
-        let rows = statement.query_map([project_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, i64>(6)?,
-                row.get::<_, String>(7)?,
-            ))
-        })?;
+        let rows = statement.query_map([project_id], read_workflow_row)?;
         let mut workflows = Vec::new();
         for row in rows {
-            let (id, project, name, steps, created, updated, version, revision) = row?;
-            workflows.push(parse_workflow(
-                id, project, name, steps, created, updated, version, revision,
-            )?);
+            workflows.push(parse_workflow(row?)?);
         }
         Ok(workflows)
     }
@@ -113,26 +116,13 @@ impl Store {
                 "SELECT id, project_id, name, steps, created_at, updated_at, version, revision
                  FROM crew_workflows WHERE project_id = ?1 AND id = ?2",
                 params![project_id, workflow_id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, i64>(6)?,
-                        row.get::<_, String>(7)?,
-                    ))
-                },
+                read_workflow_row,
             )
             .optional()?;
-        let Some((id, project, name, steps, created, updated, version, revision)) = raw else {
+        let Some(raw) = raw else {
             return Err(CoreError::NotFound(format!("workflow {workflow_id}")));
         };
-        parse_workflow(
-            id, project, name, steps, created, updated, version, revision,
-        )
+        parse_workflow(raw)
     }
 
     /// Inserts one workflow. The caller has already validated the template, the count cap and the
