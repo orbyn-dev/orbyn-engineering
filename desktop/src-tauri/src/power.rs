@@ -12,7 +12,9 @@ mod ffi;
 mod macos;
 
 #[cfg(target_os = "macos")]
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "macos")]
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 #[cfg(target_os = "macos")]
 use std::thread::JoinHandle;
 #[cfg(target_os = "macos")]
@@ -127,66 +129,75 @@ impl Drop for PowerMonitorHandle {
 }
 
 #[cfg(target_os = "macos")]
-struct StartupSync {
-    stop_signal: Arc<(Mutex<bool>, Condvar)>,
-    thread: Option<JoinHandle<()>>,
+static CORE_READY: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// Wakes any startup power sync waiting for `Core` to publish its loopback URL.
+pub(crate) fn notify_core_ready() {
+    #[cfg(target_os = "macos")]
+    {
+        *CORE_READY.0.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        CORE_READY.1.notify_all();
+    }
 }
 
 #[cfg(target_os = "macos")]
+fn wait_core_ready(
+    sig: &(Mutex<u64>, Condvar),
+    seen: u64,
+    stopped: &AtomicBool,
+    max: Duration,
+    ready: impl Fn() -> bool,
+) -> bool {
+    let deadline = Instant::now() + max;
+    let mut g = sig.0.lock().unwrap_or_else(PoisonError::into_inner);
+    while !stopped.load(Ordering::Acquire) {
+        if *g != seen || ready() {
+            return true;
+        }
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            return false;
+        }
+        g = sig
+            .1
+            .wait_timeout(g, rem)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+struct StartupSync(Arc<AtomicBool>, Option<JoinHandle<()>>);
+
+#[cfg(target_os = "macos")]
 impl StartupSync {
-    /// `power::start` is called right before `launch_core`, so `Core` may still be `None` for
-    /// a few hundred milliseconds on startup. This one-shot helper waits until `Core` is ready
-    /// (bounded to 10s, interruptible on shutdown), delivers the latest snapshot once, and exits.
     fn spawn(app: AppHandle, latest: Arc<Mutex<PowerSnapshot>>) -> Self {
-        let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));
-        let worker_signal = Arc::clone(&stop_signal);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let ws = Arc::clone(&stopped);
+        let seen = *CORE_READY.0.lock().unwrap_or_else(PoisonError::into_inner);
         let thread = std::thread::Builder::new()
             .name("orbyn-power-initial-sync".into())
             .spawn(move || {
-                const CHECK_INTERVAL: Duration = Duration::from_millis(250);
-                const MAX_WAIT: Duration = Duration::from_secs(10);
-                let deadline = Instant::now() + MAX_WAIT;
-                let (lock, cvar) = &*worker_signal;
-                let mut stopped = match lock.lock() {
-                    Ok(guard) => guard,
-                    Err(poisoned) => poisoned.into_inner(),
-                };
-                while !*stopped && Instant::now() < deadline {
-                    if crate::core_app_url(&app).is_some() {
-                        let snapshot = match latest.lock() {
-                            Ok(guard) => *guard,
-                            Err(poisoned) => *poisoned.into_inner(),
-                        };
-                        crate::tell_core(&app, snapshot.to_json());
-                        break;
-                    }
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    let wait = remaining.min(CHECK_INTERVAL);
-                    stopped = match cvar.wait_timeout(stopped, wait) {
-                        Ok((guard, _)) => guard,
-                        Err(poisoned) => poisoned.into_inner().0,
-                    };
+                if wait_core_ready(&CORE_READY, seen, &ws, Duration::from_secs(10), || {
+                    crate::core_app_url(&app).is_some()
+                }) {
+                    crate::tell_core(
+                        &app,
+                        (*latest.lock().unwrap_or_else(PoisonError::into_inner)).to_json(),
+                    );
                 }
             })
             .ok();
-        Self {
-            stop_signal,
-            thread,
-        }
+        Self(stopped, thread)
     }
 
     fn stop(mut self) {
-        let (lock, cvar) = &*self.stop_signal;
-        {
-            let mut stopped = match lock.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            *stopped = true;
-            cvar.notify_all();
-        }
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
+        self.0.store(true, Ordering::Release);
+        drop(CORE_READY.0.lock().unwrap_or_else(PoisonError::into_inner));
+        CORE_READY.1.notify_all();
+        if let Some(h) = self.1.take() {
+            let _ = h.join();
         }
     }
 }
@@ -361,6 +372,29 @@ mod tests {
         for _ in 0..5 {
             let monitor = macos::MacosMonitor::start(Arc::new(|_| {}));
             drop(monitor);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn startup_sync_wakes_on_condvar_and_stops_cleanly() {
+        let sig = Arc::new((Mutex::new(0u64), Condvar::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        for notify in [true, false] {
+            let (s, st, seen) = (Arc::clone(&sig), Arc::clone(&stop), *sig.0.lock().unwrap());
+            let h = std::thread::spawn(move || {
+                wait_core_ready(&s, seen, &st, Duration::from_secs(10), || false)
+            });
+            let t0 = Instant::now();
+            if notify {
+                *sig.0.lock().unwrap() += 1;
+            } else {
+                stop.store(true, Ordering::Release);
+                drop(sig.0.lock().unwrap());
+            }
+            sig.1.notify_all();
+            assert_eq!(h.join().unwrap(), notify);
+            assert!(t0.elapsed() < Duration::from_secs(2));
         }
     }
 }

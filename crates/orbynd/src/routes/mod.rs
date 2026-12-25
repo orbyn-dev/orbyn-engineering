@@ -119,7 +119,7 @@ mod media;
 mod memory;
 mod plugins;
 #[path = "system/precompressed.rs"]
-mod precompressed;
+pub(crate) mod precompressed;
 #[path = "devices/preview.rs"]
 mod preview;
 #[path = "account/profiles.rs"]
@@ -168,7 +168,7 @@ mod text_generators;
 mod threads;
 mod tools;
 #[path = "system/ui.rs"]
-mod ui;
+pub(crate) mod ui;
 #[path = "system/updates.rs"]
 mod updates;
 #[path = "engines/usage.rs"]
@@ -458,6 +458,9 @@ pub fn router(state: AppState) -> Router {
         .merge(agent_mcp::routes())
         .merge(agent_device::agent_routes())
         .fallback(ui::serve)
+        .layer(axum::middleware::from_fn(
+            crate::http::compression::compress_json,
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(from_fn_with_state(access, access::guard_origin))
         .with_state(state)

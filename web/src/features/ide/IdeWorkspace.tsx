@@ -1,4 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import "../../styles/thread-panels.css";
+import "../../styles/panels/panel-surface.css";
+import "../../styles/rich-content.css";
+import "../../styles/toolcalls.css";
+import "../../styles/panelTabs.css";
+import "../../styles/panelStrip.css";
+import "../../styles/review.css";
+import "../../styles/explorer.css";
+import "../../styles/editor.css";
+import "../../styles/pages.css";
 import { FolderOpen, RotateCw, X } from "lucide-react";
 import { api } from "../../api/client";
 import { canSendPersonKey } from "../../api/personKey";

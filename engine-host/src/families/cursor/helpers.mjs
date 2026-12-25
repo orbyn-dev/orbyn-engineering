@@ -7,8 +7,10 @@ import { lstat, readdir, readFile as fsReadFile, realpath, stat } from "node:fs/
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { createTtlCache } from "../shared.mjs";
 
 const execFileAsync = promisify(execFile);
+const GIT_ROOT_TTL_MS = 30_000;
 
 const MAX_ATTACHMENTS = 100;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -268,21 +270,36 @@ function needsWorkspaceExpansion(server) {
   return false;
 }
 
-async function resolveGitRoot(cwd) {
-  try {
-    const { stdout } = await execFileAsync("git", ["rev-parse", "--show-toplevel"], { cwd, timeout: 2000 });
-    const trimmed = stdout.trim();
-    return trimmed || cwd;
-  } catch {
-    return cwd;
-  }
+/** Bounded short-TTL `git rev-parse --show-toplevel` resolver; never caches errors. */
+export function createGitRootResolver({ ttlMs = GIT_ROOT_TTL_MS, maxEntries = 64, now = Date.now, execFileImpl = execFileAsync } = {}) {
+  const cache = createTtlCache({ ttlMs, maxEntries, now });
+  const resolveGitRoot = async (cwd) => {
+    const res = await cache.get(
+      cwd,
+      async () => {
+        try {
+          const { stdout } = await execFileImpl("git", ["rev-parse", "--show-toplevel"], { cwd, timeout: 2000 });
+          const trimmed = stdout.trim();
+          return { root: trimmed || cwd, ok: trimmed !== "" };
+        } catch {
+          return { root: cwd, ok: false };
+        }
+      },
+      { shouldCache: (entry) => entry.ok },
+    );
+    return res.root;
+  };
+  resolveGitRoot.clear = () => cache.clear();
+  return resolveGitRoot;
 }
+
+const defaultGitRoot = createGitRootResolver();
 
 /**
  * Expands `${workspaceFolder}` / `${userHome}` in `.cursor/mcp.json`.
  * Project `.cursor/mcp.json` is ONLY read when `includeProject === true` (Full access).
  */
-export async function loadWorkspaceMcpServers({ cwd, env = process.env, includeProject = false, homeDir } = {}) {
+export async function loadWorkspaceMcpServers({ cwd, env = process.env, includeProject = false, homeDir, resolveGitRoot = defaultGitRoot } = {}) {
   if (!cwd) return {};
   const projectRoot = await resolveGitRoot(cwd);
   const userHome = homeDir ?? env.HOME?.trim() ?? env.USERPROFILE?.trim() ?? homedir();

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-/** Settings · 640px narrow (settings-sidebar-narrow, Pass 643): the synced 260px Settings sidebar is a drawer over a
+/** Settings · 640px narrow (settings-sidebar-narrow, Pass 643): the synced 224px Settings sidebar is a drawer over a
  * scrim, opened from the work area's Open Settings navigation bar. */
 const openSettings = async (page: Page, width: number, hash = "#/settings/general") => {
   await page.setViewportSize({ width, height: 768 });
@@ -52,7 +52,7 @@ for (const width of [320, 375, 390, 640]) {
       };
     });
     expect(drawn.x).toBe(0);
-    expect(Math.round(drawn.width)).toBe(260);
+    expect(Math.round(drawn.width)).toBe(224);
     expect(drawn.width).toBeLessThanOrEqual(width * 0.82 + 1);
     expect(Math.round(drawn.bottom - drawn.top)).toBeGreaterThanOrEqual(drawn.viewportHeight - 45);
     expect(drawn.rows).toEqual([32]);
@@ -212,5 +212,5 @@ test("the wide panel draws its rows at the designed sizes, and keeps the open pa
       count: links.length,
     };
   });
-  expect(drawn).toEqual({ panel: 260, rows: ['{"height":32,"font":"13px"}'], clipped: [], icon: 16, count: 8 });
+  expect(drawn).toEqual({ panel: 224, rows: ['{"height":32,"font":"13px"}'], clipped: [], icon: 16, count: 8 });
 });

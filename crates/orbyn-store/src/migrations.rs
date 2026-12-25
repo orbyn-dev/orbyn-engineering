@@ -186,6 +186,7 @@ pub const MIGRATIONS: &[(i64, &str)] = &[
     (160, sql!("threads/handoffs/context_handoffs.sql")),
     (161, sql!("vault/vault_items.sql")),
     (162, sql!("threads/chief_comms/runs_chief_comms.sql")),
+    (163, sql!("perf_indexes.sql")),
 ];
 // Keep the latest twenty redacted install, update and removal results per engine.
 const ENGINE_INSTALLS: &str = r#"
@@ -205,9 +206,8 @@ CREATE TABLE engine_installs (
 );
 CREATE INDEX engine_installs_by_engine ON engine_installs (engine, finished_at DESC);
 "#;
-// Account settings sync per zone: cursor, capture switch, local zone record with field stamps,
-// pending outbox, lost offline edits, and skipped settings. Non-secret: no key, token or password
-// is stored here, and nothing is written until the person's account is on.
+// Account settings sync per zone: cursor, capture switch, field stamps, outbox, conflicts,
+// and skipped settings. Non-secret, and nothing is written until the person's account is on.
 const ACCOUNT_SYNC: &str = r#"
 CREATE TABLE account_sync (
     zone TEXT PRIMARY KEY,

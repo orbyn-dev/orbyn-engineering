@@ -2,8 +2,10 @@
 
 pub mod access;
 mod activity;
+pub mod compression;
 mod detached;
 mod error;
+pub mod etag;
 mod json;
 pub mod mux;
 mod query;

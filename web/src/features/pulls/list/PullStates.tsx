@@ -134,28 +134,56 @@ export const SignedOut = ({ forge, onSignIn, onLater }: { forge: string; onSignI
 const clock = (at: Date | null) =>
   at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : null;
 
+const PAUSED_LABELS: Record<string, { text: string; plural: boolean }> = {
+  comment_count: { text: "comment counts", plural: true },
+  approval_count: { text: "approval counts", plural: true },
+  viewer_review_state: { text: "your review status", plural: false },
+  created_at: { text: "creation times", plural: true },
+  mergeable: { text: "merge status", plural: false },
+};
+
+function pausedSummary(paused?: readonly string[]): { subject: string; plural: boolean } {
+  if (!paused || paused.length === 0 || paused.includes("requested_reviewers")) {
+    return { subject: "the reviewer and check filters", plural: true };
+  }
+  const labels = [...new Set(paused.map((field) => PAUSED_LABELS[field]?.text).filter((value): value is string => Boolean(value)))];
+  if (labels.length === 0) return { subject: "some pull request details", plural: true };
+  if (labels.length === 1) {
+    const match = Object.values(PAUSED_LABELS).find((entry) => entry.text === labels[0]);
+    return { subject: labels[0]!, plural: match?.plural ?? true };
+  }
+  const subject = labels.length === 2 ? `${labels[0]} and ${labels[1]}` : `${labels.slice(0, -1).join(", ")}, and ${labels.at(-1)}`;
+  return { subject, plural: true };
+}
+
 /**
  * The forge is limiting requests: neutral, with no Retry, because the next check is automatic. The time is an
  * estimate; when it passes and the forge still limits, the banner says so and gives the next check.
  */
 export const RateLimitBanner = ({
   forge,
+  paused,
   resumeAt,
   still,
   nextCheckAt,
 }: {
   forge: string;
+  paused?: readonly string[];
   resumeAt: string | null;
   still: boolean;
   nextCheckAt: number | null;
 }) => {
   const resume = clock(resumeAt ? new Date(resumeAt) : null);
   const next = clock(resumeAt || still ? (nextCheckAt === null ? null : new Date(nextCheckAt)) : null);
+  const { subject, plural } = pausedSummary(paused);
+  const pronoun = plural ? "They resume" : "It resumes";
+  const verb = plural ? "are" : "is";
+  const stayVerb = plural ? "stay" : "stays";
   return (
     <PullsBanner live icon={<Clock size={14} aria-hidden />} actions={null}>
       {still
-        ? `${forge} is still limiting requests, so the reviewer and check filters stay paused. Still limited. ${next ? `Checking again at ${next}.` : "Checking again soon."}`
-        : `${forge} is limiting requests, so the reviewer and check filters are paused. ${resume ? `They resume at ${resume}.` : "They resume soon."}`}
+        ? `${forge} is still limiting requests, so ${subject} ${stayVerb} paused. Still limited. ${next ? `Checking again at ${next}.` : "Checking again soon."}`
+        : `${forge} is limiting requests, so ${subject} ${verb} paused. ${resume ? `${pronoun} at ${resume}.` : `${pronoun} soon.`}`}
     </PullsBanner>
   );
 };

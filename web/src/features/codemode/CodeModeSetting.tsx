@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import "../../styles/pages.css";
 import "./codemode.css";
 import type { EngineStatus } from "../../api/types";
 import { toFailure } from "../../lib/useAsync";

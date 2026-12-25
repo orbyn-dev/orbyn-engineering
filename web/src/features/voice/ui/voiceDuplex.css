@@ -252,6 +252,13 @@
 .voice-provider-link { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; color: var(--color-blue); font-weight: 500; text-decoration: none; }
 .voice-provider-link:hover { text-decoration: underline; }
 
+@media (max-width: 640px), (pointer: coarse) {
+  .dictate-mic-btn,
+  :is(.composer-pill, .composer-bar) .voice-start-btn {
+    width: 44px;
+    height: 44px;
+  }
+}
 @media (max-width: 520px) { .vp-grid { grid-template-columns: minmax(0, 1fr); } .lvo-body { align-items: flex-start; } .lvo-controls { justify-content: flex-start; } }
 @media (prefers-reduced-motion: reduce) {
   .dictate-mic-btn, .dictate-tooltip, :is(.composer-pill, .composer-bar) .voice-start-btn, .lvo-btn, .vp-card, .vp-preview-btn, .dictate-levels i, .lvo-wave i { transition: none; }

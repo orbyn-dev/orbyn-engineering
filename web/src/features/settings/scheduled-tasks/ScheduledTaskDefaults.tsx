@@ -21,7 +21,7 @@ export function ScheduledTaskDefaults() {
             checked={notify}
             onChange={(checked) => setPrefs({ taskRunNotifications: checked })}
             label={title}
-            className="setting-toggle-bare"
+            hideLabel
           />
         </SettingRow>
       </SettingGroup>

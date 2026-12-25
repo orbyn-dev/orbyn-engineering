@@ -119,6 +119,18 @@ impl Core {
         if stop.is_cancelled() {
             return Ok(());
         }
+        let stagger = if cfg!(test) {
+            Duration::ZERO
+        } else {
+            (every / 2).min(Duration::from_secs(20))
+        };
+        if !stagger.is_zero() {
+            tokio::select! {
+                biased;
+                _ = stop.cancelled() => return Ok(()),
+                () = tokio::time::sleep(stagger) => {}
+            }
+        }
         let mut rotation = 0usize;
         self.crew_background_listeners_pass(crate::util::unix_now(), rotation, &stop)
             .await?;

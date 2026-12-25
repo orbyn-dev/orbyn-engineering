@@ -2,11 +2,18 @@ import { ChevronLeft, ChevronRight, Minimize2, PanelLeft, Search } from "lucide-
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { inDesktopApp, onShellChange, readShellStatus } from "../api/shell";
-import { SyncTitleButton, useSignedInAccount } from "../features/account";
-import { IdeModeSwitch, useIdeMode } from "../features/ide";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling AccountSection/SignUp into initial boot
+import { SyncTitleButton, useSignedInAccount } from "../features/account/SyncLine";
+// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
+import { IdeModeSwitch } from "../features/ide/IdeModeSwitch";
+// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
+import { useIdeMode } from "../features/ide/ideModeStore";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
 import { CodeTopBar } from "../features/ide/chrome/CodeTopBar";
-import { attentionRank, EnvironmentIdentity } from "../features/workspace";
+// eslint-disable-next-line architecture/boundaries -- shell subpath avoids pulling the full workspace barrel into initial boot
+import { EnvironmentIdentity } from "../features/workspace/app-chrome/EnvironmentIdentity";
+// eslint-disable-next-line architecture/boundaries -- shell subpath avoids pulling the full workspace barrel into initial boot
+import { attentionRank } from "../features/workspace/sidebar/groups";
 import { useAsync } from "../lib/useAsync";
 import { commandShortcut, formatShortcut, useCommand } from "../product/shell/shortcuts";
 import { toggleSidebarDrawer } from "../product/shell/sidebarDrawer";

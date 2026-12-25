@@ -2,24 +2,14 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import type { Thread } from "../../../api/types";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
-import {
-  parseCrewSubagentMention,
-  readCrewFlowCrewsSafe,
-  readCrewThreadBotsSafe,
-  resolveConfiguredFaceStyle,
-  resolveCrewSubagentBot,
-  resolveEffectiveRoles,
-  useBotSessionFocus,
-  useCrewProfiles,
-  type BotRole,
-  type BotState,
-} from "../../crew";
+import type { BotFaceStyle, BotRole, BotState } from "../../crew";
+import { CREW_MENTION_FALLBACK_RE, getBotSessionFocusStore, getCrewShell, loadCrewShell, readPersistedProfilesFallback, useBotSessionFocusedThreadId, useCrewShell, type CrewShell } from "../crewShell";
 import type { ThreadSections } from "./groups";
 import {
   mapWireBotRole,
   mapWireBotSessionState,
   mapWireBotShape,
-  mapWireDelegatedBot,
+  mapWireDelegatedBot as mapWireDelegatedBotBase,
   type DelegatedBotSummary,
 } from "./wireBots";
 
@@ -27,9 +17,14 @@ export {
   mapWireBotRole,
   mapWireBotSessionState,
   mapWireBotShape,
-  mapWireDelegatedBot,
   type DelegatedBotSummary,
 };
+
+export const mapWireDelegatedBot = (
+  parentThreadId: string,
+  wire: Parameters<typeof mapWireDelegatedBotBase>[1],
+  crew: Parameters<typeof mapWireDelegatedBotBase>[2] = getCrewShell(),
+): DelegatedBotSummary | null => mapWireDelegatedBotBase(parentThreadId, wire, crew);
 
 export interface ThreadBotsSnapshot {
   byThread: ReadonlyMap<string, readonly DelegatedBotSummary[]>;
@@ -127,10 +122,14 @@ export function isNestedSubagentThread(thread: Thread, threadIds: ReadonlySet<st
 }
 
 export function isCrewSubagentThread(thread: Thread): boolean {
+  const shell = getCrewShell();
+  const mention = shell
+    ? shell.parseCrewSubagentMention(thread.title)
+    : CREW_MENTION_FALLBACK_RE.exec(thread.title.trim())?.[1] ?? null;
   return (
     thread.lifecycle?.relation === "subagent" &&
     Boolean(thread.lifecycle?.parent_thread_id) &&
-    parseCrewSubagentMention(thread.title) !== null
+    mention !== null
   );
 }
 
@@ -233,17 +232,26 @@ function isNewerSubagent(candidate: Thread, existing: Thread): boolean {
   return candidate.updated_at > existing.updated_at;
 }
 
-function buildSubagentSnapshot(threads: readonly Thread[]): ThreadBotsSnapshot {
+function buildSubagentSnapshot(threads: readonly Thread[], shell: CrewShell | null = getCrewShell()): ThreadBotsSnapshot {
   const parentIds = attachableParentIdsOf(threads);
   const byThread = new Map<string, DelegatedBotSummary[]>();
   const crewByKey = new Map<string, { thread: Thread; index: number }>();
-  const profiles = useCrewProfiles.getState();
+  const profiles = shell ? shell.useCrewProfiles.getState() : readPersistedProfilesFallback();
   for (const thread of threads) {
     if (!isNestedSubagentThread(thread, parentIds)) continue;
     const parentId = thread.lifecycle!.parent_thread_id!;
-    const projectProfile = profiles.projects[thread.project_id];
-    const roster = resolveEffectiveRoles(profiles.global, projectProfile);
-    const resolved = resolveCrewSubagentBot(thread.title, roster);
+    const projectProfile = profiles?.projects?.[thread.project_id];
+    const resolved = shell && profiles?.global
+      ? shell.resolveCrewSubagentBot(thread.title, shell.resolveEffectiveRoles(profiles.global, projectProfile))
+      : (() => {
+          const rawToken = CREW_MENTION_FALLBACK_RE.exec(thread.title.trim())?.[1];
+          if (!rawToken) return null;
+          const token = rawToken.toLowerCase();
+          const roles = (projectProfile && !projectProfile.useGlobalDefaults ? projectProfile.roles : profiles?.global?.roles) ?? [];
+          const hit = roles.find((r) => r.id.toLowerCase() === token || r.name.toLowerCase() === token);
+          const role = inferBotRole(hit?.role ?? token);
+          return { botId: hit?.id ?? token, rawToken, botName: hit?.name ?? rawToken, role, recognized: Boolean(hit), isChief: token === "chief" };
+        })();
     if (resolved?.isChief) continue;
     const role = resolved ? resolved.role : inferBotRole(thread.title || thread.skill_profile || "");
     const name = resolved ? resolved.botName : thread.title || role;
@@ -251,7 +259,13 @@ function buildSubagentSnapshot(threads: readonly Thread[]): ThreadBotsSnapshot {
     if (isChiefOfStaffBot({ role, id, name })) continue;
     const state = mapThreadToBotState(thread);
     const status = statusFromThread(thread, role, state);
-    const faceStyle = resolveConfiguredFaceStyle(profiles.global, projectProfile, role, id);
+    const faceStyle: BotFaceStyle = shell && profiles?.global
+      ? shell.resolveConfiguredFaceStyle(profiles.global, projectProfile, role, id)
+      : (() => {
+          const roles = (projectProfile && !projectProfile.useGlobalDefaults ? projectProfile.roles : profiles?.global?.roles) ?? [];
+          const hit = roles.find((r) => r.id === id);
+          return hit?.faceStyle ?? profiles?.global?.defaultFaceStyle ?? "mochi";
+        })();
     const entry: DelegatedBotSummary = {
       id,
       parentThreadId: parentId,
@@ -314,6 +328,8 @@ async function readLiveThreadBots(
 ): Promise<Map<string, ThreadBotsResponse>> {
   const responses = new Map<string, ThreadBotsResponse>();
   if (candidates.length === 0 || signal.aborted) return responses;
+  const readThreadBots = (getCrewShell() ?? (await loadCrewShell()))?.readCrewThreadBotsSafe;
+  if (!readThreadBots || signal.aborted) return responses;
 
   let cursor = 0;
   const workerCount = Math.min(LIVE_BOT_READ_CONCURRENCY, candidates.length);
@@ -322,7 +338,7 @@ async function readLiveThreadBots(
       const index = cursor++;
       if (index >= candidates.length) return;
       const candidate = candidates[index]!;
-      const result = await readCrewThreadBotsSafe(candidate.id, signal);
+      const result = await readThreadBots(candidate.id, signal);
       if (signal.aborted) return;
       if (result.status === "ok") responses.set(candidate.id, result.data);
     }
@@ -472,20 +488,21 @@ function mergeSnapshots(
 }
 
 export function useSyncFocusedBot(threads: Record<string, Thread>, threadsLoaded: boolean): void {
-  const focusedThreadId = useBotSessionFocus((state) => state.focused?.threadId ?? null);
+  const focusedThreadId = useBotSessionFocusedThreadId();
   useEffect(() => {
     if (threadsLoaded && focusedThreadId && !threads[focusedThreadId]) {
-      useBotSessionFocus.getState().clear();
+      getBotSessionFocusStore().getState().clear();
     }
   }, [threads, threadsLoaded, focusedThreadId]);
 }
 
 export function useThreadBots(threads: readonly Thread[], crewPreview: boolean): ThreadBotsSnapshot {
   const revision = useSyncExternalStore(subscribeAdapter, () => adapterRevision, () => adapterRevision);
+  const crew = useCrewShell();
   const adapter = getThreadBotsAdapter();
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
-  const syncSnapshot = useMemo(() => buildSubagentSnapshot(threads), [threads]);
+  const syncSnapshot = useMemo(() => buildSubagentSnapshot(threads, crew), [threads, crew]);
   const validParents = useMemo(() => attachableParentIdsOf(threads), [threads]);
   const [overlayState, setOverlayState] = useState<{ scopeKey: string; snapshot: ThreadBotsSnapshot } | null>(null);
 
@@ -504,7 +521,8 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
       .join("\n");
     return `${candidateIds}\n---\n${rows}`;
   }, [threads]);
-  const scopeKey = `${revision}:${crewPreview ? 1 : 0}`;
+  const crewReady = crew ? 1 : 0;
+  const scopeKey = `${revision}:${crewReady}:${crewPreview ? 1 : 0}`;
   const requestKey = `${scopeKey}:${threadsKey}`;
 
   useEffect(() => {
@@ -527,29 +545,30 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
     const parentIds = visibleParentIdsOf(currentThreads);
     const byId = new Map(currentThreads.map((t) => [t.id, t]));
     const candidates = selectCandidateParentThreads(currentThreads, parentIds);
-    Promise.all([
-      readLiveThreadBots(candidates, controller.signal),
-      readCrewFlowCrewsSafe(controller.signal),
-    ]).then(
-      ([liveResponses, crews]) => {
-        if (controller.signal.aborted) return;
-        const byThread = new Map<string, DelegatedBotSummary[]>();
-        const unconfiguredProjects = new Set<string>();
-        for (const [parentId, resp] of liveResponses) {
-          if (resp.state === "setup_gate") {
-            const parent = byId.get(parentId);
-            if (parent?.project_id) unconfiguredProjects.add(parent.project_id);
-          }
-          for (const wire of resp.bots) {
-            const mapped = mapWireDelegatedBot(parentId, wire);
-            if (mapped) appendUniqueBot(byThread, parentId, mapped);
-          }
+    void (async () => {
+      const shell = getCrewShell() ?? (await loadCrewShell());
+      if (controller.signal.aborted) return;
+      const [liveResponses, crews] = await Promise.all([
+        readLiveThreadBots(candidates, controller.signal),
+        shell?.readCrewFlowCrewsSafe ? shell.readCrewFlowCrewsSafe(controller.signal) : Promise.resolve([]),
+      ]);
+      if (controller.signal.aborted) return;
+      const resolvedShell = getCrewShell() ?? shell;
+      const byThread = new Map<string, DelegatedBotSummary[]>();
+      const unconfiguredProjects = new Set<string>();
+      for (const [parentId, resp] of liveResponses) {
+        if (resp.state === "setup_gate") {
+          const parent = byId.get(parentId);
+          if (parent?.project_id) unconfiguredProjects.add(parent.project_id);
         }
-        appendFlowCrewBots(byThread, crews, byId, parentIds);
-        setOverlayState({ scopeKey, snapshot: { byThread, unconfiguredProjects } });
-      },
-      () => undefined,
-    );
+        for (const wire of resp.bots) {
+          const mapped = mapWireDelegatedBot(parentId, wire, resolvedShell);
+          if (mapped) appendUniqueBot(byThread, parentId, mapped);
+        }
+      }
+      appendFlowCrewBots(byThread, crews, byId, parentIds);
+      setOverlayState({ scopeKey, snapshot: { byThread, unconfiguredProjects } });
+    })().catch(() => undefined);
     return () => controller.abort();
   }, [requestKey, scopeKey, crewPreview, adapter]);
 
@@ -558,4 +577,18 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
     const overlay = overlayState?.scopeKey === scopeKey ? overlayState.snapshot : EMPTY_SNAPSHOT;
     return mergeSnapshots(syncSnapshot, overlay, validParents);
   }, [adapter, crewPreview, overlayState, scopeKey, syncSnapshot, validParents]);
+}
+
+const BOT_PRIORITY: readonly string[] = ["waiting", "failed", "working", "compacting", "thinking", "idle"];
+
+/** Compact delegation summary shown in hover card and accessible details for active Crew bots or specialist roles. */
+export function delegatedSubtitle(bots: readonly DelegatedBotSummary[], skillProfile: string | null): string | null {
+  const active = bots.filter((bot) => bot.state !== "idle" || bot.statusLabel === "Queued");
+  if (active.length > 0) {
+    const primary = [...active].sort((a, b) => BOT_PRIORITY.indexOf(a.state) - BOT_PRIORITY.indexOf(b.state))[0]!;
+    const suffix = active.length > 1 ? ` +${active.length - 1}` : "";
+    return primary.statusLabel ? `${primary.name} · ${primary.statusLabel}${suffix}` : `${primary.name}${suffix}`;
+  }
+  const specialist = skillProfile?.trim() ?? "";
+  return specialist && !/^(?:default|chief|chief[_\s-]of[_\s-]staff)$/i.test(specialist) ? specialist : null;
 }

@@ -171,7 +171,7 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
             onChange={(checked) => void inUse.set(engine.id, checked)}
             label={`Use ${engine.name}`}
             disabled={inUse.blocked || setup !== null}
-            className="setting-toggle-bare"
+            hideLabel
           />
         ) : "—"}
       </td>

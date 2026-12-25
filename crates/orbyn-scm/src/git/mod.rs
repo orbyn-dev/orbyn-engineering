@@ -5,6 +5,7 @@
 mod checkout;
 mod diff_parse;
 mod exec;
+mod hardening_cache;
 mod restore;
 mod snapshot;
 mod unstage;

@@ -21,8 +21,8 @@ pub(in crate::crew) const WATCH_CHECKS_PER_PASS: usize = 3;
 
 impl Core {
     /// The file triggers that have no crew (decision 5): nothing starts, nothing is adopted, and the most one earns is
-    /// one diagnostic line that no screen shows. Only projects that already hold a background crew are read: a project
-    /// with no crew is never observed, so its file starts nothing on its own. The file is read from the project's
+    /// one diagnostic line that no screen shows. Only projects that already hold an enabled background crew are read: a project
+    /// with no enabled crew is never observed, so its file starts nothing on its own. The file is read from the project's
     /// committed HEAD, its names are parser-checked data, and they never leave this diagnostic.
     pub(super) async fn crew_background_file_tick(self: &Arc<Self>) {
         let projects = self.store.list_projects().unwrap_or_else(|error| {
@@ -30,11 +30,15 @@ impl Core {
             Vec::new()
         });
         for project in projects {
-            if !self
+            let (crews, _) = self
                 .store
-                .background_crews_page(Some(&project.id), 1, 0)
-                .is_ok_and(|(_, total)| total > 0)
-            {
+                .background_crews_page(
+                    Some(&project.id),
+                    crate::store::BACKGROUND_PER_PROJECT_MAX,
+                    0,
+                )
+                .unwrap_or((Vec::new(), 0));
+            if !crews.iter().any(|crew| crew.enabled) {
                 continue;
             }
             let root = Path::new(&project.path);
@@ -48,14 +52,6 @@ impl Core {
                 // parser's to report, not this listener's.
                 Err(_) => continue,
             };
-            let (crews, _) = self
-                .store
-                .background_crews_page(
-                    Some(&project.id),
-                    crate::store::BACKGROUND_PER_PROJECT_MAX,
-                    0,
-                )
-                .unwrap_or((Vec::new(), 0));
             for def in defs {
                 if !crews.iter().any(|crew| matches(&def, crew)) {
                     tracing::debug!(

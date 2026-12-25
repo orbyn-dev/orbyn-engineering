@@ -1,4 +1,15 @@
 // Front door of the Crew feature: the only module outside crew imports from it.
+import "../../styles/thread-ask.css";
+import "../../styles/thread-panels.css";
+import "../../styles/panels/panel-surface.css";
+import "../../styles/model-picker.css";
+import "../../styles/diff.css";
+import "../../styles/toolcalls.css";
+import "../../styles/detailsCard.css";
+import "../../styles/panelTabs.css";
+import "../../styles/panelStrip.css";
+import "../../styles/review.css";
+import "../../styles/pages.css";
 export { CrewPreview, crewPreviewRoute } from "./previews";
 export { askCloseLead, type CloseOutcome } from "./lead/closeLead";
 export { CloseLeadDialog } from "./lead/CloseLeadDialog";

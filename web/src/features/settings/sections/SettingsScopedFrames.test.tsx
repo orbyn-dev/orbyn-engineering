@@ -225,7 +225,7 @@ it("s-x-projects-general: a project's Default model, Effort and options and Fall
   expect(screen.queryByText("Workspace")).toBeNull();
 });
 
-it("s-projects-all: All projects renders a clickable list of workspace projects, Base directory, and one inheritance icon per model row", async () => {
+it("s-projects-all: All projects renders a clickable list of workspace projects, Base directory, and no stray inheritance icons when nothing is overridden", async () => {
   const user = userEvent.setup();
   render(<SettingsScopeProvider section="projects"><ProjectsSection /></SettingsScopeProvider>);
   const projectsGroup = await screen.findByRole("heading", { level: 2, name: "Projects" });
@@ -235,9 +235,9 @@ it("s-projects-all: All projects renders a clickable list of workspace projects,
   const manageButtons = await screen.findAllByRole("button", { name: /^Manage / });
   // Project management and model defaults load independently.
   const defaultModelRow = (await screen.findByText("Default model")).closest(".setting-line") as HTMLElement;
-  expect(defaultModelRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(1);
+  expect(defaultModelRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(0);
   const effortRow = (await screen.findByText("Effort and options")).closest(".setting-line") as HTMLElement;
-  expect(effortRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(1);
+  expect(effortRow.querySelectorAll(".setting-inheritance-actions .icon-btn")).toHaveLength(0);
   await user.click(manageButtons[0]!);
   expect(await screen.findByText("Project icon")).toBeVisible();
 });

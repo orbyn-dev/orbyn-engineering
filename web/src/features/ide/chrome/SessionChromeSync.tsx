@@ -280,9 +280,12 @@ export function SessionChromeSync({
 
   return (
     <>
-      <div
+      <button
+        type="button"
         className="code-narrow-scrim"
-        aria-hidden
+        tabIndex={-1}
+        aria-label="Dismiss pane"
+        style={{ border: 0, padding: 0 }}
         onClick={dismissDrawer}
       />
       <button

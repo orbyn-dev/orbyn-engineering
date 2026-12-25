@@ -267,3 +267,64 @@ it("requires a fresh review after an inherited reset conflicts", async () => {
   await user.click(screen.getByRole("button", { name: "Cancel" }));
   expect(saves()).toHaveLength(1);
 });
+
+it("hides provenance triggers on All projects when there are no overrides or mixed values, and keeps them when overrides exist", async () => {
+  const provenanceButtons = (root: HTMLElement) =>
+    root.querySelectorAll('.setting-inheritance-actions button[aria-haspopup="dialog"]');
+  const held = holds(checkout);
+  mock.handle("PUT", "/api/settings/preferences", {
+    scope: checkout,
+    membership_version: held.version,
+    if_match: held.revisions,
+    edits: every({ op: "inherit" }),
+  });
+  const first = render(<ProjectModelDefaults query={{}} />);
+  expect(await screen.findByRole("button", { name: "Automatic" })).toBeVisible();
+  expect(provenanceButtons(first.container)).toHaveLength(0);
+  expect(screen.queryByRole("button", { name: "Reset all" })).toBeNull();
+  first.unmount();
+
+  seedPreference(mock, "default_engine", "codex");
+  seedPreference(mock, "default_model", "old");
+  const second = render(<ProjectModelDefaults query={{}} />);
+  expect(await screen.findByRole("button", { name: "old" })).toBeVisible();
+  expect(provenanceButtons(second.container)).toHaveLength(0);
+  second.unmount();
+
+  saveFor("p-app", { default_engine: "codex", default_model: "chosen" });
+  const third = render(<ProjectModelDefaults query={{}} />);
+  await screen.findByRole("button", { name: "Reset all" });
+  expect(provenanceButtons(third.container)).toHaveLength(1);
+});
+
+it("omits the Effort and options provenance trigger on a single project when no model is chosen and effort/options have no overrides", async () => {
+  const provenanceButtons = (root: HTMLElement) =>
+    root.querySelectorAll('.setting-inheritance-actions button[aria-haspopup="dialog"]');
+  const held = holds(checkout);
+  mock.handle("PUT", "/api/settings/preferences", {
+    scope: checkout,
+    membership_version: held.version,
+    if_match: held.revisions,
+    edits: every({ op: "inherit" }),
+  });
+  const first = render(<ProjectModelDefaults query={checkout} />);
+  expect(await screen.findByText("Choose a model to set its effort and options.")).toBeVisible();
+  expect(provenanceButtons(first.container)).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Default" })).toBeVisible();
+  first.unmount();
+
+  saveFor("p-app", { default_engine: "codex", default_model: "old" });
+  const second = render(<ProjectModelDefaults query={checkout} />);
+  expect(await screen.findByRole("button", { name: "Default Effort" })).toBeVisible();
+  expect(provenanceButtons(second.container)).toHaveLength(2);
+});
+
+it("ignores sibling project overrides when checking Effort and options provenance on an unoverridden single project", async () => {
+  const provenanceButtons = (root: HTMLElement) =>
+    root.querySelectorAll('.setting-inheritance-actions button[aria-haspopup="dialog"]');
+  saveFor("p-app", { default_engine: "codex", default_model: "old", default_effort: "high", default_model_options: { service_tier: "fast" } });
+  const { container } = render(<ProjectModelDefaults query={checkoutOf("p-site")} />);
+  expect(await screen.findByText("Choose a model to set its effort and options.")).toBeVisible();
+  expect(provenanceButtons(container)).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Default" })).toBeVisible();
+});

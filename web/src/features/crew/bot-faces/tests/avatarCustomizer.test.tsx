@@ -276,8 +276,13 @@ describe("BotAvatarPicker persistence and cross-surface propagation", () => {
     expect(live.querySelector(".studio-live-line")?.getAttribute("style")).toContain("--studio-live-dot-color: #C2410C");
     expect(live.querySelector(".studio-live-face .bf-root")).toHaveAttribute("data-shape", "sprout");
 
-    const { container: composer } = render(
+    const { container: nonCrewComposer } = render(
       <ComposerActionContributions props={{ threadId: "t-1", projectId: "p-1", busy: false, serviceDown: false, snapshotButton: null, crewModeToggle: null, crewActions: null }} />,
+    );
+    expect(nonCrewComposer.querySelector(".composer-plus-chief")).toBeNull();
+
+    const { container: composer } = render(
+      <ComposerActionContributions props={{ threadId: "t-1", projectId: "p-1", busy: false, serviceDown: false, snapshotButton: null, crewModeToggle: <button type="button">Team</button>, crewActions: null }} />,
     );
     expect(composer.querySelector(".composer-plus-chief")?.getAttribute("style")).toContain("--composer-bot-accent: #0F766E");
     expect(composer.querySelector(".composer-chief .bf-root")).toHaveAttribute("data-shape", "clover");

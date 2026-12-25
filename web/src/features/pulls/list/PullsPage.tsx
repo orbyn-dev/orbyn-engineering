@@ -1,6 +1,7 @@
 import { RefreshCw, Search, X } from "lucide-react";
 import "../pulls.css";
 import "../pullsWorkspace.css";
+import "../styles/pulls-pages.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agoWords, relativeTime } from "../../../lib/format";
 import { useQueuePlace, useQueuePreview, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";
@@ -140,6 +141,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   const detailsFailed = blocked && details.status === "failed" && !rateLimited;
   const paused = blocked && rateLimited;
   const filterWaiting = blocked && !detailsFailed && !paused;
+  const anyRateLimited = details.paused.length > 0;
   // Without a creation time the number orders by date, which only means something inside one repository.
   const oneRepo =
     has.createdAt ||
@@ -338,14 +340,12 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
       </div>
     );
   }
-  // A plain Reviews address previews the first match without adding a history entry.
-  // Direct links keep their exact repository even when the list is still arriving.
+  // A plain Reviews address previews the first match without adding a history entry; direct links keep their repo.
   const split = threeCol && (!table || open);
   const first = split && scopeReady && !signedOut ? preview : undefined;
   const selected = addressed ?? (first ? { project: first.project_id, number: first.pull.number, repo: first.repo_id } : null);
-  if (selected || !table) {
-    return (
-      <ReviewWorkspace
+  if (selected || !table) return (
+    <ReviewWorkspace
         wide={threeCol} selected={selected} run={openOnRun}
         onOpen={(number) => { if (selected) setSelected({ ...selected, number }); }}
         signedOut={signedOut} forge={forgeLabel} checking={forges.status === "loading"}
@@ -357,10 +357,10 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
         openCount={signedOut ? null : count((pull) => pull.state === "open")}
         draftCount={signedOut ? null : count((pull) => pull.state === "open" && pull.draft)}
         loading={loading || !scopeReady} onRetry={failure || unreachable ? refreshByPerson : undefined}
+        paused={details.paused} resumeAt={details.resumeAt} stillLimited={details.stillLimited} nextCheckAt={details.nextCheckAt}
         projectName={nameOf} onSelect={(entry) => openRow(entry)}
-      />
-    );
-  }
+    />
+  );
 
   return (
     <div className="pulls-page">
@@ -449,7 +449,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
               </button>
             </p>
           ) : null}
-          {paused ? <RateLimitBanner forge={forgeLabel} resumeAt={details.resumeAt} still={details.stillLimited} nextCheckAt={details.nextCheckAt} /> : null}
+          {anyRateLimited ? <RateLimitBanner forge={forgeLabel} paused={details.paused} resumeAt={details.resumeAt} still={details.stillLimited} nextCheckAt={details.nextCheckAt} /> : null}
           {partialRepoFailed.map((repo) => (
             <RepoReadFailedBanner
               key={repo.id}

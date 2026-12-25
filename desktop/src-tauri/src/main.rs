@@ -134,15 +134,17 @@ fn launch_core(app: &AppHandle) {
     let Some(generation) = app_update::prepare_service(app) else {
         return;
     };
-    if let Err(error) = close_preview_windows(app)
-        .and_then(|()| quick_launcher::destroy_overlay_windows(app))
-        .and_then(|()| live_pill::destroy_window(app))
+    if let Some(previous) = app.state::<Core>().0.lock().expect("core slot").take() {
+        previous.stop();
+    }
+    let has_secondary = app.webview_windows().keys().any(|k| k != "main");
+    if has_secondary
+        && let Err(error) = close_preview_windows(app)
+            .and_then(|()| quick_launcher::destroy_overlay_windows(app))
+            .and_then(|()| live_pill::destroy_window(app))
     {
         show_failure(app, &error, false);
         return;
-    }
-    if let Some(previous) = app.state::<Core>().0.lock().expect("core slot").take() {
-        previous.stop();
     }
     let watcher = app.clone();
     let messages = app.clone();
@@ -292,6 +294,7 @@ fn launch_core(app: &AppHandle) {
             if let Some(core) = superseded {
                 return core.stop();
             }
+            power::notify_core_ready();
             if let Some(window) = main_window(app) {
                 window_actions::quit::replace_document(
                     app,
@@ -628,10 +631,7 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             WindowEvent::ThemeChanged(theme) if window.label() == "main" => sync_tray(window.app_handle(), *theme),
             // A permission is granted in System Settings, away from this window.
-            WindowEvent::Focused(true) if window.label() == "main" => {
-                let app = window.app_handle().clone();
-                tauri::async_runtime::spawn_blocking(move || computer_safety::on_focus(&app));
-            }
+            WindowEvent::Focused(true) if window.label() == "main" => computer_safety::on_focus(window.app_handle()),
             WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) if window.label() == "main" => window_actions::drop::dispatch(window.app_handle(), paths),
             _ => {}
         })

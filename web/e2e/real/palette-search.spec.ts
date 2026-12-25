@@ -87,7 +87,7 @@ test("the pull-request group says it is reading while the forge answers", async 
   } finally {
     release();
   }
-  await expect(dialog.getByRole("button", { name: /Fix the login/ })).toBeVisible({ timeout: 20_000 });
+  await expect(dialog.getByRole("option", { name: /Fix the login/ })).toBeVisible({ timeout: 20_000 });
   await expect(dialog.getByText("Looking for pull requests…")).toHaveCount(0);
 });
 
@@ -97,15 +97,15 @@ test("a thread is found by title, project and branch, and a picked thread ranks 
   // Title, and the Threads group it sits in.
   const dialog = await search(page, "Palette evidence");
   await expect(dialog.getByText("Chats", { exact: true })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: /Palette evidence thread/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /Palette evidence thread/ })).toBeVisible();
 
   // The project name finds the thread (its extra search words carry the project and the branch).
   await query(dialog).fill("my-repo");
-  await expect(dialog.getByRole("button", { name: /Palette evidence thread/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /Palette evidence thread/ })).toBeVisible();
 
   // The worktree branch finds the other thread.
   await query(dialog).fill(branch);
-  await expect(dialog.getByRole("button", { name: /Branch evidence thread/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /Branch evidence thread/ })).toBeVisible();
 
   // Picking a thread is remembered: for a query both threads match, the picked one is then ranked first. Pick the one that is
   // NOT first now, so the ranking can only have moved because of the pick.
@@ -115,7 +115,7 @@ test("a thread is found by title, project and branch, and a picked thread ranks 
   const firstBefore = await matches.first().innerText();
   const pickPalette = !firstBefore.includes("Palette evidence thread");
   const picked = pickPalette ? "Palette evidence thread" : "Branch evidence thread";
-  await dialog.getByRole("button", { name: new RegExp(picked) }).click();
+  await dialog.getByRole("option", { name: new RegExp(picked) }).click();
   await expect(page).toHaveURL(new RegExp(pickPalette ? titleThread : branchThread));
   const again = await search(page, "evidence thread");
   await expect(again.locator("button").filter({ hasText: "evidence thread" }).first()).toContainText(picked);
@@ -130,17 +130,17 @@ test("open pull requests are found by title, head branch and project", async ({ 
 
   // The Pull requests group, with the number in the row.
   const dialog = await search(page, "Fix the login");
-  const pull = dialog.getByRole("button", { name: /Fix the login/ });
+  const pull = dialog.getByRole("option", { name: /Fix the login/ });
   await expect(pull).toBeVisible({ timeout: 20_000 });
   await expect(pull).toContainText("#42");
   await expect(dialog.getByText("Pull requests", { exact: true })).toBeVisible();
 
   // The head branch, and the project the pull request belongs to.
   await query(dialog).fill("fix/login");
-  await expect(dialog.getByRole("button", { name: /Fix the login/ })).toBeVisible();
-  await expect(dialog.getByRole("button", { name: /Tidy the docs/ })).toHaveCount(0);
+  await expect(dialog.getByRole("option", { name: /Fix the login/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /Tidy the docs/ })).toHaveCount(0);
   await query(dialog).fill("my-repo");
-  await expect(dialog.getByRole("button", { name: /Fix the login/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /Fix the login/ })).toBeVisible();
 });
 
 test("an unreadable forge is named by the service, and Retry reads the list again", async ({ page }) => {
@@ -174,7 +174,7 @@ test("an unreadable forge is named by the service, and Retry reads the list agai
     await expect(note).toBeVisible({ timeout: 20_000 });
     await expect(dialog.getByText("Pull requests", { exact: true })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
-    await expect(dialog.getByRole("button", { name: /Fix the login/ })).toHaveCount(0);
+    await expect(dialog.getByRole("option", { name: /Fix the login/ })).toHaveCount(0);
 
     // Recover the forge; Retry is the person's own re-read, so the note gives way to the rows it finds.
     service.ghEdit(0, { pullListError: undefined });
@@ -187,7 +187,7 @@ test("an unreadable forge is named by the service, and Retry reads the list agai
     await dialog.getByRole("button", { name: "Retry", exact: true }).click();
     expect((await reread).status()).toBe(200);
     await expect(note).toHaveCount(0);
-    await expect(dialog.getByRole("button", { name: /Fix the login/ })).toBeVisible({ timeout: 20_000 });
+    await expect(dialog.getByRole("option", { name: /Fix the login/ })).toBeVisible({ timeout: 20_000 });
     // The stand-in was asked again, so the rows come from a real read and not from anything the page kept.
     expect(lists()).toBeGreaterThan(asked);
 

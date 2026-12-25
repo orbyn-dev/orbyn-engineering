@@ -312,11 +312,11 @@ export function AppearanceSection() {
             disabled={osReduced}
             onChange={(checked) => setPanelMs(checked ? 0 : previousAnimatedMs.current)}
             label={motionTitle}
-            className="setting-toggle-bare"
+            hideLabel
           />
         </SettingRow>
         <SettingRow title={wrapTitle}>
-          <ToggleSwitch className="setting-toggle-bare" label={wrapTitle} checked={multiline} onChange={(checked) => setPrefs({ multilineRows: checked })} />
+          <ToggleSwitch hideLabel label={wrapTitle} checked={multiline} onChange={(checked) => setPrefs({ multilineRows: checked })} />
         </SettingRow>
       </SettingGroup>
       <AdvancedGroup id="appearance-more" label="Fonts & code size" summary="Interface font, code font, and chat, code & terminal sizes">

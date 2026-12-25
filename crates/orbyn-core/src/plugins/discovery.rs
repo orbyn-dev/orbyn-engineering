@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use orbyn_contracts::{PluginDescriptor, PluginGroup};
 use serde::Deserialize;
@@ -40,12 +41,58 @@ struct ManifestMeta {
     disabled: Option<bool>,
 }
 
+type PluginCacheKey = (Option<PathBuf>, Option<PathBuf>);
+static PLUGIN_CACHE: super::cache::SwrCache<PluginCacheKey, BTreeMap<String, PluginDescriptor>> =
+    super::cache::SwrCache::new(Duration::from_secs(30), 16);
+
+fn root_stamps((profile, home): &PluginCacheKey) -> Vec<Option<super::cache::PathStamp>> {
+    let p_paths = profile
+        .iter()
+        .flat_map(|p| [p.join("config/config.json"), p.join("config/plugins")]);
+    let h_paths = home.iter().flat_map(|h| {
+        [
+            ".gemini/config/config.json",
+            ".gemini/config/plugins",
+            ".claude/settings.json",
+            ".claude/plugins",
+            ".claude/plugins/installed_plugins.json",
+            ".claude.json",
+            ".codex/config.toml",
+        ]
+        .map(|rel| h.join(rel))
+    });
+    super::cache::mtimes(p_paths.chain(h_paths))
+}
+
+fn scan_fs((profile, home): &PluginCacheKey) -> BTreeMap<String, PluginDescriptor> {
+    let mut budget = MAX_SCAN_BYTES;
+    let mut found = BTreeMap::new();
+    if let Some(p) = profile {
+        discover_antigravity_dir(&p.join("config"), &mut budget, &mut found);
+    }
+    if let Some(h) = home {
+        discover_antigravity_dir(&h.join(".gemini/config"), &mut budget, &mut found);
+        discover_claude_plugins(h, &mut budget, &mut found);
+        discover_claude_mcp_servers(h, &mut budget, &mut found);
+        discover_codex_mcp_servers(h, &mut budget, &mut found);
+    }
+    found
+}
+
+pub(super) fn invalidate_cache() {
+    PLUGIN_CACHE.invalidate();
+}
+
 /// Discovers installed external plugins and configured issue tracker connectors for [`Core`].
 pub(super) fn discover_installed_plugins(core: &Core) -> Vec<PluginDescriptor> {
     let profile_dir = resolve_instance_dirs(&core.config.data_dir, DEFAULT_INSTANCE_ID).profile;
-    let user_home = production_user_home();
-    let trackers = collect_connector_trackers(core);
-    discover_from_roots(Some(&profile_dir), user_home.as_deref(), &trackers)
+    let mut found = PLUGIN_CACHE.get_or_scan(
+        (Some(profile_dir), production_user_home()),
+        root_stamps,
+        scan_fs,
+    );
+    discover_connectors(&collect_connector_trackers(core), &mut found);
+    found.into_values().collect()
 }
 
 #[cfg(not(test))]
@@ -60,41 +107,40 @@ fn production_user_home() -> Option<PathBuf> {
 fn collect_connector_trackers(core: &Core) -> Vec<TrackerConnection> {
     let mut trackers = core.store.tracker_connections().unwrap_or_default();
     let mut seen: HashSet<_> = trackers.iter().map(|conn| conn.tracker).collect();
-    for project in core.store.list_projects().unwrap_or_default() {
-        if let Ok(Some(binding)) = core.store.project_issue_tracker(&project.id)
-            && let Some(kind) = tracker_of(&binding.tracker)
-            && seen.insert(kind)
-        {
-            trackers.push(TrackerConnection {
-                tracker: kind,
-                host: None,
-                scopes: vec![binding.scope],
-            });
+    if let Ok(mut stmt) = core.store.reader().prepare(
+        "SELECT pit.tracker, pit.scope FROM project_issue_trackers pit \
+         JOIN projects p ON p.id = pit.project_id WHERE p.scratch = 0 \
+         ORDER BY p.created_at DESC, pit.project_id",
+    ) && let Ok(rows) = stmt.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) {
+        for (tracker, scope) in rows.flatten() {
+            if let Some(kind) = tracker_of(&tracker)
+                && seen.insert(kind)
+            {
+                trackers.push(TrackerConnection {
+                    tracker: kind,
+                    host: None,
+                    scopes: vec![scope],
+                });
+            }
         }
     }
     trackers
 }
 
 /// Deterministic, read-only discovery helper parameterized by explicit root directories.
+#[cfg(test)]
 pub(super) fn discover_from_roots(
     profile_dir: Option<&Path>,
     user_home: Option<&Path>,
     trackers: &[TrackerConnection],
 ) -> Vec<PluginDescriptor> {
-    let mut budget = MAX_SCAN_BYTES;
-    let mut found: BTreeMap<String, PluginDescriptor> = BTreeMap::new();
-
-    if let Some(profile) = profile_dir {
-        discover_antigravity_dir(&profile.join("config"), &mut budget, &mut found);
-    }
-    if let Some(home) = user_home {
-        discover_antigravity_dir(&home.join(".gemini/config"), &mut budget, &mut found);
-        discover_claude_plugins(home, &mut budget, &mut found);
-        discover_claude_mcp_servers(home, &mut budget, &mut found);
-        discover_codex_mcp_servers(home, &mut budget, &mut found);
-    }
+    let mut found = scan_fs(&(
+        profile_dir.map(Path::to_path_buf),
+        user_home.map(Path::to_path_buf),
+    ));
     discover_connectors(trackers, &mut found);
-
     found.into_values().collect()
 }
 

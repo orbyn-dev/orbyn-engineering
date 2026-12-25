@@ -1,4 +1,8 @@
 import { AlertTriangle } from "lucide-react";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
+import "../../../styles/panelStrip.css";
+import "../../../styles/pages.css";
 import { useEffect, useState } from "react";
 import { navigate } from "../../../product/state/route";
 import { copyText } from "../../../product/ui/copyText";

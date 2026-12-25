@@ -19,14 +19,15 @@
 //!
 //! Slice 3 adds a person's writes on top of the store: `rev` refuses a write made from a screen that changed, `deleted_at`
 //! is the 10 s Undo, and `crew_lessons_forgotten` keeps a purged lesson's fingerprint so it is never written again. A
-//! soft-deleted row is hidden from every public read except the undo's own; every public lesson read or write first
-//! purges the rows whose undo window ended, each with its own `crew.lesson.purge` audit row in the same transaction.
+//! soft-deleted row is hidden from every public read except the undo's own (which filters expired Undo rows out);
+//! every lesson write path and `purge_expired_crew_lessons` purge rows whose undo window ended, each with its own
+//! `crew.lesson.purge` audit row in the same transaction.
 //!
 //! KC9 adds the two grouping columns: `check_kind` is a fingerprint lesson's sorted, deduped failing kinds joined with
 //! `+`, and `path_class` is the path area of a fingerprint failure or an escape; both are set once at write time and a
 //! person lesson has neither. `store::crew_skill_proposals` reads them to group three or more active lessons.
 
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -179,17 +180,13 @@ fn purge_before() -> String {
     format_unix(unix_now() - UNDO_SECS)
 }
 
-fn read_lesson(
-    tx: &Transaction<'_>,
-    id: &str,
-    including_deleted: bool,
-) -> Result<Option<CrewLesson>> {
+fn read_lesson(conn: &Connection, id: &str, including_deleted: bool) -> Result<Option<CrewLesson>> {
     let sql = if including_deleted {
         "SELECT * FROM crew_lessons WHERE id = ?1"
     } else {
         "SELECT * FROM crew_lessons WHERE id = ?1 AND deleted_at IS NULL"
     };
-    Ok(tx.query_row(sql, [id], lesson_row).optional()?)
+    Ok(conn.query_row(sql, [id], lesson_row).optional()?)
 }
 
 fn require_live(tx: &Transaction<'_>, id: &str) -> Result<CrewLesson> {
@@ -246,20 +243,18 @@ fn visible_count(tx: &Transaction<'_>, scope: &str, project: Option<&str>) -> Re
 
 impl Store {
     /// Every lesson of one scope, newest first, hidden ones included. A repository lesson takes its project id;
-    /// a global one takes none. A soft-deleted lesson is hidden, and an expired Undo is purged first.
+    /// a global one takes none. Soft-deleted lessons stay hidden.
     pub fn crew_lessons(&self, scope: &str, project: Option<&str>) -> Result<Vec<CrewLesson>> {
-        self.commit(|tx, _| {
-            purge_deleted(tx, &purge_before())?;
-            let mut statement = tx.prepare(
-                "SELECT * FROM crew_lessons
-                 WHERE scope = ?1 AND project_id IS ?2 AND deleted_at IS NULL
-                 ORDER BY created_at DESC, id DESC",
-            )?;
-            let rows = statement
-                .query_map(params![scope, project], lesson_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
+        let conn = self.reader();
+        let mut statement = conn.prepare_cached(
+            "SELECT * FROM crew_lessons
+             WHERE scope = ?1 AND project_id IS ?2 AND deleted_at IS NULL
+             ORDER BY created_at DESC, id DESC",
+        )?;
+        let rows = statement
+            .query_map(params![scope, project], lesson_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// The lessons one brief may carry: active and not hidden by the cap, of one scope, newest first. The start path
@@ -269,58 +264,59 @@ impl Store {
         scope: &str,
         project: Option<&str>,
     ) -> Result<Vec<CrewLesson>> {
-        self.commit(|tx, _| {
-            purge_deleted(tx, &purge_before())?;
-            let mut statement = tx.prepare(
-                "SELECT * FROM crew_lessons
-                 WHERE scope = ?1 AND project_id IS ?2 AND state = 'active' AND hidden_by_cap = 0
-                   AND deleted_at IS NULL
-                 ORDER BY created_at DESC, id DESC",
-            )?;
-            let rows = statement
-                .query_map(params![scope, project], lesson_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
+        let conn = self.reader();
+        let mut statement = conn.prepare_cached(
+            "SELECT * FROM crew_lessons
+             WHERE scope = ?1 AND project_id IS ?2 AND state = 'active' AND hidden_by_cap = 0
+               AND deleted_at IS NULL
+             ORDER BY created_at DESC, id DESC",
+        )?;
+        let rows = statement
+            .query_map(params![scope, project], lesson_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// One live lesson by id, whatever its scope.
     pub fn crew_lesson(&self, id: &str) -> Result<Option<CrewLesson>> {
-        self.commit(|tx, _| {
-            purge_deleted(tx, &purge_before())?;
-            read_lesson(tx, id, false)
-        })
+        let conn = self.reader();
+        read_lesson(&conn, id, false)
     }
 
     /// One lesson by id even while its 10 s Undo is open. Only the undo reads this; every other read hides it.
+    /// Filters expired Undo rows in SQL (`julianday`) so they stay unrestorable before `purge_deleted` runs.
     pub fn crew_lesson_including_deleted(&self, id: &str) -> Result<Option<CrewLesson>> {
-        self.commit(|tx, _| {
-            purge_deleted(tx, &purge_before())?;
-            read_lesson(tx, id, true)
-        })
+        let conn = self.reader();
+        let cutoff = purge_before();
+        Ok(conn
+            .query_row(
+                "SELECT * FROM crew_lessons
+                 WHERE id = ?1 AND (deleted_at IS NULL OR julianday(deleted_at) > julianday(?2))",
+                params![id, cutoff],
+                lesson_row,
+            )
+            .optional()?)
     }
 
     /// The list's figures for one repository: its own lessons plus global ones, soft-deleted rows left out.
     pub fn crew_lessons_counts(&self, project: &str) -> Result<(u32, u32, u32)> {
-        self.commit(|tx, _| {
-            purge_deleted(tx, &purge_before())?;
-            let (active, disabled, hidden): (i64, i64, i64) = tx.query_row(
-                "SELECT
-                     COALESCE(SUM(CASE WHEN hidden_by_cap = 0 AND state = 'active' THEN 1 ELSE 0 END), 0),
-                     COALESCE(SUM(CASE WHEN hidden_by_cap = 0 AND state = 'disabled' THEN 1 ELSE 0 END), 0),
-                     COALESCE(SUM(CASE WHEN hidden_by_cap = 1 THEN 1 ELSE 0 END), 0)
-                 FROM crew_lessons
-                 WHERE deleted_at IS NULL
-                   AND (scope = 'global' OR (scope = 'repo' AND project_id = ?1))",
-                [project],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
-            Ok((
-                u32::try_from(active).unwrap_or(u32::MAX),
-                u32::try_from(disabled).unwrap_or(u32::MAX),
-                u32::try_from(hidden).unwrap_or(u32::MAX),
-            ))
-        })
+        let conn = self.reader();
+        let (active, disabled, hidden): (i64, i64, i64) = conn.query_row(
+            "SELECT
+                 COALESCE(SUM(CASE WHEN hidden_by_cap = 0 AND state = 'active' THEN 1 ELSE 0 END), 0),
+                 COALESCE(SUM(CASE WHEN hidden_by_cap = 0 AND state = 'disabled' THEN 1 ELSE 0 END), 0),
+                 COALESCE(SUM(CASE WHEN hidden_by_cap = 1 THEN 1 ELSE 0 END), 0)
+             FROM crew_lessons
+             WHERE deleted_at IS NULL
+               AND (scope = 'global' OR (scope = 'repo' AND project_id = ?1))",
+            [project],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        Ok((
+            u32::try_from(active).unwrap_or(u32::MAX),
+            u32::try_from(disabled).unwrap_or(u32::MAX),
+            u32::try_from(hidden).unwrap_or(u32::MAX),
+        ))
     }
 
     /// Writes one lesson in its own immediate transaction. A fingerprint already remembered or forgotten is not
@@ -575,6 +571,12 @@ impl Store {
             }
             require_live(tx, id)
         })
+    }
+
+    /// Purges deleted lessons whose 10 s Undo ended, each with its audit row and remembered fingerprint
+    /// in one transaction.
+    pub fn purge_expired_crew_lessons(&self) -> Result<Vec<String>> {
+        self.commit(|tx, _| purge_deleted(tx, &purge_before()))
     }
 
     /// Purges deleted lessons whose Undo ended before `older_than` (an RFC 3339 cutoff), each with its audit row and
@@ -836,23 +838,21 @@ impl Store {
     /// Whether this repository's briefs carry lessons. Absent is on, as it ships under Preview; an explicit `off`
     /// is off; damaged or unknown text reads off, so a value this build does not understand never injects a lesson.
     pub fn crew_use_lessons(&self, project_id: &str) -> Result<bool> {
-        self.commit(|tx, _| {
-            purge_deleted(tx, &purge_before())?;
-            let text: Option<String> = tx
-                .query_row(
-                    "SELECT value FROM project_preferences WHERE project_id = ?1 AND key = ?2",
-                    params![project_id, USE_LESSONS],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            Ok(match text.as_deref() {
-                None | Some("on") => true,
-                Some("off") => false,
-                Some(other) => {
-                    tracing::warn!(value = other, "an unknown use-lessons value reads as off");
-                    false
-                }
-            })
+        let conn = self.reader();
+        let text: Option<String> = conn
+            .query_row(
+                "SELECT value FROM project_preferences WHERE project_id = ?1 AND key = ?2",
+                params![project_id, USE_LESSONS],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(match text.as_deref() {
+            None | Some("on") => true,
+            Some("off") => false,
+            Some(other) => {
+                tracing::warn!(value = other, "an unknown use-lessons value reads as off");
+                false
+            }
         })
     }
 

@@ -30,7 +30,6 @@ import { ContextFullBanner, ImportedThreadMarker, LimitBanner, ThreadErrorBanner
 import { WorktreeSetupCard } from "./banners/WorktreeSetupCard";
 import { Composer } from "./composer/Composer";
 import { CrewGoalLink, ThreadDelegationCard } from "./crew/ThreadDelegationCard";
-import { LiveBotActivityLine } from "./crew/studio/LiveBotActivityLine";
 import { ChiefWorkLogView } from "./crew/chiefComms/ChiefWorkLogView";
 import { hasChiefWorkLogData } from "./crew/chiefComms/chiefWorkLogModel";
 import { isDelegatedBotLive } from "./crew/botMapping";
@@ -337,6 +336,7 @@ export function ThreadView({ id }: { id: string }) {
           project={project}
           detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
+          focused={focused}
           ideIntegrated={ideIntegrated}
           onToggleDetails={() => { if (focused) useFocusView.getState().leave(); openActivityDetails(thread.id); }}
           onTogglePanel={() => {
@@ -394,7 +394,6 @@ export function ThreadView({ id }: { id: string }) {
               footer={
                 <>
                   {crewChannel.goal && <CrewGoalLink thread={thread} state={crewChannel.goal.state} />}
-                  <LiveBotActivityLine bots={crewChannel.bots} />
                   <ThreadDelegationCard
                     key={id}
                     threadId={id}
@@ -412,7 +411,7 @@ export function ThreadView({ id }: { id: string }) {
                   />
                   <GoalLine thread={thread} canPause={engine?.capabilities.goal_control === true} />
                   {!crewChannel.bots.some(isDelegatedBotLive) ? <RunStatusLine thread={thread} /> : null}
-                  <BackgroundWorkLine thread={thread} bots={crewChannel.bots} onSelectBot={botPanelTabs.openBotTab} />
+                  <BackgroundWorkLine thread={thread} onSelectBot={botPanelTabs.openBotTab} />
                 </>
               }
             />

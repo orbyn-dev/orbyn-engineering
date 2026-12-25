@@ -168,6 +168,7 @@ export const PanelTabBar = memo(function PanelTabBar(props: PanelTabBarProps) {
           data-attention={props.hiddenAttention || undefined} title="More tabs" aria-label="More tabs" aria-haspopup="menu" aria-expanded={moreOpen} data-open={moreOpen || undefined} onClick={onToggleMore}>
           <ChevronDown size={14} aria-hidden />
           {props.hiddenCount ? <span aria-hidden>{props.hiddenCount}</span> : null}
+          {props.hiddenAttention ? <span className="ctx-more-attn" aria-hidden="true" /> : null}
         </button>
       ) : null}
       {onTogglePlus ? (

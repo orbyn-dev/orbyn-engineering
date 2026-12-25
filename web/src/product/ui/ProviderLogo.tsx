@@ -1,12 +1,12 @@
-import { useId, type CSSProperties } from "react";
+import { useEffect, useId, useSyncExternalStore, type CSSProperties } from "react";
 import "./providerLogo.css";
+import { CORE_BRAND_MARKS, type CoreProviderBrand } from "./providerLogos/coreMarks";
 import {
   isOllamaProxyModel,
   isPreviewProvider,
   PROVIDER_BRAND_LABELS,
   resolveProviderBrand,
 } from "./providerLogos/resolve";
-import { T3_BRAND_MARKS } from "./providerLogos/t3Marks";
 import type {
   AdaptivePaint,
   ProviderBrand,
@@ -17,7 +17,6 @@ import type {
   ProviderLogoTarget,
   ProviderPaint,
 } from "./providerLogos/types";
-import { VENDOR_BRAND_MARKS } from "./providerLogos/vendorMarks";
 
 export {
   isOllamaProxyModel,
@@ -42,10 +41,41 @@ export interface ProviderLogoProps {
   className?: string;
 }
 
-const PROVIDER_ICON_SPECS: Record<ProviderBrand, ProviderIconSpec> = {
-  ...T3_BRAND_MARKS,
-  ...VENDOR_BRAND_MARKS,
-};
+type ExtendedBrandMarks = Partial<Record<ProviderBrand, ProviderIconSpec>>;
+
+let loadedExtendedMarks: ExtendedBrandMarks | null = null;
+let extendedMarksPromise: Promise<ExtendedBrandMarks> | null = null;
+const extendedMarksListeners = new Set<() => void>();
+
+function isCoreBrand(brand: ProviderBrand): brand is CoreProviderBrand {
+  return Object.hasOwn(CORE_BRAND_MARKS, brand);
+}
+
+function subscribeExtendedMarks(listener: () => void) {
+  extendedMarksListeners.add(listener);
+  return () => {
+    extendedMarksListeners.delete(listener);
+  };
+}
+
+function getExtendedMarksSnapshot() {
+  return loadedExtendedMarks;
+}
+
+export function loadExtendedBrandMarks(): Promise<ExtendedBrandMarks> {
+  if (loadedExtendedMarks) return Promise.resolve(loadedExtendedMarks);
+  extendedMarksPromise ??= import("./providerLogos/extendedMarks")
+    .then((module) => {
+      loadedExtendedMarks = module.EXTENDED_BRAND_MARKS;
+      for (const listener of extendedMarksListeners) listener();
+      return loadedExtendedMarks;
+    })
+    .catch((error: unknown) => {
+      extendedMarksPromise = null;
+      throw error;
+    });
+  return extendedMarksPromise;
+}
 
 function isAdaptivePaint(paint: ProviderPaint | undefined): paint is AdaptivePaint {
   return typeof paint === "object" && paint !== null;
@@ -162,7 +192,23 @@ export function ProviderLogo({
     brand = resolveProviderBrand(provider);
   }
 
-  const spec = PROVIDER_ICON_SPECS[brand];
+  const extendedMarks = useSyncExternalStore(
+    subscribeExtendedMarks,
+    getExtendedMarksSnapshot,
+    getExtendedMarksSnapshot,
+  );
+  const needsExtended = !isCoreBrand(brand) && !extendedMarks;
+
+  useEffect(() => {
+    if (!needsExtended) return;
+    void loadExtendedBrandMarks().catch(() => {
+      /* The custom fallback mark stays visible if the extended mark chunk cannot load. */
+    });
+  }, [needsExtended]);
+
+  const spec = isCoreBrand(brand)
+    ? CORE_BRAND_MARKS[brand]
+    : (extendedMarks?.[brand] ?? CORE_BRAND_MARKS.custom);
   const accessibleLabel = label ?? PROVIDER_BRAND_LABELS[brand];
   const titleText = title ?? accessibleLabel;
   const scopeId = (localId: string) => `${idPrefix}-${localId}`;

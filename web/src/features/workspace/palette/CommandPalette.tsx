@@ -1,9 +1,14 @@
 import { useLayoutWidth } from "../../../lib/useLayout";
+import "../../../styles/thread-ask.css";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
+import "../../../styles/toolcalls.css";
+import "../../../styles/pages.css";
 import { canFocusChat, useFocusView } from "../../../product/shell/focusView";
 import { openProjectOverview } from "../overview/overviewState";
 import { EyeOff, File, FolderPlus, GitPullRequest, LayoutDashboard, ListChecks, MessageSquare, RotateCcw, Search, Settings, Sparkles, SquarePen, SunMoon, TextSearch } from "lucide-react";
 import { useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../api";
 import { compactAge, dayStamp } from "../../../lib/format";
 import { toFailure } from "../../../lib/useAsync";
@@ -35,8 +40,6 @@ interface Entry {
   search?: string;
   /** Picking this row counts toward its frecency (threads and pull requests only). */
   track?: boolean;
-  /** Toggle state exposed as aria-pressed for stateful command entries. */
-  pressed?: boolean;
   route:
     | Route
     | "add-project"
@@ -62,6 +65,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   const [adding, setAdding] = useState(start === "add-draft-project" || start === "add-project" || start === "add-project-url" || start === "add-project-new");
   const [subdialog, setSubdialog] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [picker, setPicker] = useState<"new-in" | "project-overview" | null>(null);
   const pickingProject = picker !== null;
   const projects = useVisibleProjects();
@@ -83,6 +87,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
     if (!dialog) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog.showModal();
+    searchRef.current?.focus();
     return () => {
       if (dialog.open) dialog.close();
       if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -164,7 +169,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
         group: "Commands",
         label: privacyMode ? "Turn off screen-sharing privacy mode" : "Turn on screen-sharing privacy mode",
         meta: privacyMode ? "On" : "Off",
-        pressed: privacyMode,
         search: "privacy screen share redact hide mask sensitive",
         icon: <EyeOff size={16} aria-hidden />,
         route: "toggle-privacy",
@@ -348,7 +352,6 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
   };
 
   let group = "";
-  const noteAt = entries.some((entry) => entry.group === "Messages") ? entries.findIndex((entry) => entry.group === "Messages") : entries.length;
   return (
     <dialog
       ref={ref}
@@ -378,6 +381,7 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
       <div className="palette-search">
         <Search size={16} aria-hidden />
         <input
+          ref={searchRef}
           autoFocus
           role="combobox"
           aria-expanded
@@ -396,43 +400,48 @@ export function CommandPalette({ start, onClose }: { start: PaletteStart; onClos
           }}
         />
       </div>
-      <div id="palette-list" className="palette-list">
+      <div className="palette-list">
         {fileFound.refused ? <FilesNote message={fileFound.refused.message} threadId={fileFound.scope.threadId} repoId={fileFound.scope.repoId} onRetry={retrySearch} /> : null}
         {plans.loading && <p className="sidebar-empty" role="status">Looking for attached plans…</p>}
         {plans.failed && <div className="palette-note" role="status">Couldn’t read attached plans. <NativeButton size="sm" variant="ghost" onClick={() => void plans.retry()}>Retry plans</NativeButton></div>}
         {entries.length === 0 && !plans.loading && pullStatus === "idle" && !fileFound.refused ? <p className="sidebar-empty">No results</p> : null}
-        {entries.map((entry, at) => {
-          // The pull request line sits after the ranked groups, ahead of the messages.
-          // The note keeps the heading only when the rows above it did not draw the group's own.
-          const note = pullStatus !== "idle" && at === noteAt ? <PullsNote key="pulls-note" status={pullStatus} heading={group !== "Pull requests"} onRetry={retryPulls} /> : null;
-          const heading = entry.group !== group ? entry.group : null;
-          group = entry.group;
-          return (
-            <div key={entry.key}>
-              {note}
-              {heading ? <div className="palette-group">{heading}</div> : null}
-              <button
-                type="button"
-                id={"palette-entry-" + at}
-                aria-label={entry.context ? [entry.label, entry.context, entry.meta].filter(Boolean).join(" ") : undefined}
-                aria-pressed={entry.pressed}
-                data-active={at === Math.min(active, entries.length - 1) || undefined}
-                onMouseEnter={() => setActive((prev) => (prev === at ? prev : at))}
-                onClick={() => choose(entry)}
-              >
-                {entry.icon}
-                {entry.context ? (
-                  <span className="palette-context">
-                    <span className="palette-title">{entry.label}</span>
-                    <small>{entry.context}</small>
-                  </span>
-                ) : <span className="palette-title">{entry.label}</span>}
-                {entry.meta ? <span>{entry.meta}</span> : null}
-              </button>
-            </div>
-          );
-        })}
-        {pullStatus !== "idle" && noteAt >= entries.length ? <PullsNote status={pullStatus} heading={group !== "Pull requests"} onRetry={retryPulls} /> : null}
+        <div
+          id="palette-list"
+          role="listbox"
+          aria-label={searchTitle[start] ?? (pickingProject ? "Projects" : "Search results")}
+        >
+          {entries.map((entry, at) => {
+            const heading = entry.group !== group ? entry.group : null;
+            const isActive = at === Math.min(active, entries.length - 1);
+            group = entry.group;
+            return (
+              <Fragment key={entry.key}>
+                {heading ? <div className="palette-group" role="presentation">{heading}</div> : null}
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isActive}
+                  tabIndex={-1}
+                  id={"palette-entry-" + at}
+                  aria-label={entry.context ? [entry.label, entry.context, entry.meta].filter(Boolean).join(" ") : undefined}
+                  data-active={isActive || undefined}
+                  onMouseEnter={() => setActive((prev) => (prev === at ? prev : at))}
+                  onClick={() => choose(entry)}
+                >
+                  {entry.icon}
+                  {entry.context ? (
+                    <span className="palette-context">
+                      <span className="palette-title">{entry.label}</span>
+                      <small>{entry.context}</small>
+                    </span>
+                  ) : <span className="palette-title">{entry.label}</span>}
+                  {entry.meta ? <span>{entry.meta}</span> : null}
+                </button>
+              </Fragment>
+            );
+          })}
+        </div>
+        {pullStatus !== "idle" ? <PullsNote status={pullStatus} heading={!entries.some((entry) => entry.group === "Pull requests")} onRetry={retryPulls} /> : null}
       </div>
       <footer className="palette-foot">
         <span>

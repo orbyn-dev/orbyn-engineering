@@ -135,11 +135,11 @@ export function BrowserSettingsGroup() {
         </Row>
         {prefs.status === "ready" && mac && macLinksRow ? (
           <Row title="Open links from other apps here" description="macOS links open in the Browser panel">
-            <ToggleSwitch checked={macLinksRow.value === true} disabled={busy} label="Open links from other apps here" className="setting-toggle-bare" onChange={(checked) => saveValue(macLinksRow, checked)} />
+            <ToggleSwitch checked={macLinksRow.value === true} disabled={busy} label="Open links from other apps here" hideLabel onChange={(checked) => saveValue(macLinksRow, checked)} />
           </Row>
         ) : null}
         <Row title="Float pages agents open" description="Float a page over the chat instead of replacing the panel">
-          <ToggleSwitch checked={autoFloat} label="Float pages agents open" className="setting-toggle-bare" onChange={(checked) => setPrefs({ autoFloatPreview: checked })} />
+          <ToggleSwitch checked={autoFloat} label="Float pages agents open" hideLabel onChange={(checked) => setPrefs({ autoFloatPreview: checked })} />
         </Row>
         {prefs.status === "ready" && agentBrowserRow ? (
           <Row
@@ -152,7 +152,7 @@ export function BrowserSettingsGroup() {
               </NativeButton>
             ) : null}
           >
-            <ToggleSwitch checked={agentBrowserRow.value === true} disabled={busy} label="Let agents use the browser" className="setting-toggle-bare" onChange={(checked) => saveValue(agentBrowserRow, checked)} />
+            <ToggleSwitch checked={agentBrowserRow.value === true} disabled={busy} label="Let agents use the browser" hideLabel onChange={(checked) => saveValue(agentBrowserRow, checked)} />
           </Row>
         ) : null}
       </div>

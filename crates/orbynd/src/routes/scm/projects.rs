@@ -5,8 +5,8 @@ use std::path::{Path as FsPath, PathBuf};
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use orbyn_contracts::{
     AddProject, CloneProject, FsEntry, FsListing, NewProject, PublishProject, RenameProject,
@@ -71,8 +71,17 @@ pub fn routes() -> Router<AppState> {
         .route("/api/projects/{id}/pull", post(pull_project))
 }
 
-async fn list_projects(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.projects()?))
+async fn list_projects(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    let ws = state
+        .core
+        .workspace
+        .root()
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    crate::http::etag::store_json(&state.core, &headers, &format!("p:{ws}"), || {
+        Ok(state.core.projects()?)
+    })
 }
 
 async fn project_session_plans(

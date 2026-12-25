@@ -783,7 +783,7 @@
   align-items: center;
   gap: 5px;
   height: 26px;
-  padding: 0 8px 0 10px;
+  padding: 0 3px 0 10px;
   border-radius: var(--radius-pill);
   background: var(--color-sunken);
   border: 1px solid var(--color-borderStrong);
@@ -795,8 +795,8 @@
 .ch-check-remove {
   display: inline-grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-pill);

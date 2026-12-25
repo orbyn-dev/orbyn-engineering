@@ -47,7 +47,7 @@ import { TaskSection } from "./TaskSection";
 import { todoStateOf } from "../todos/ToDoDock";
 import { sessionStatsOf, sessionStatsStateOf } from "./progress/sessionProgress";
 import { SessionStatsGrid } from "./progress/SessionStatsGrid";
-import { useThreadSessionView } from "./useThreadSessionView";
+import { usePendingTaskFocus, useThreadSessionView } from "./useThreadSessionView";
 import {
   formatOverlapDuration,
   summarizeSessionParallelism,
@@ -218,6 +218,7 @@ export function SessionPanel({
       if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "center" });
     });
   }, []);
+  usePendingTaskFocus(thread.id, view, taskIds, refreshing, refresh, openQuestionTask);
   const contextRecord = view?.context ?? null;
   const sessionStats = sessionStatsOf(view?.stats);
   const sessionStatsState = sessionStatsStateOf(sessionStats);
