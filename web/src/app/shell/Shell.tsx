@@ -171,7 +171,7 @@ export function SettingsLoading({ onClose }: { onClose(): void }) {
   return <Loading label="Opening Settings" />;
 }
 
-export function Shell() {
+export function Shell({ preloaded = false }: { preloaded?: boolean } = {}) {
   const route = useRoute();
   const layout = useLayoutWidth();
   const projects = useVisibleProjects();
@@ -272,8 +272,10 @@ export function Shell() {
   useToastClearance("shell");
 
   useEffect(() => {
-    void loadAll();
-    void loadEngines();
+    if (!preloaded) {
+      void loadAll();
+      void loadEngines();
+    }
     const stopRefresh = startAppDataRefresh();
     const stopPolling = startShellPolling();
     // Coming back to the window: what changed while it was away, Git state included.
@@ -284,7 +286,7 @@ export function Shell() {
       stopPolling();
       window.removeEventListener("focus", onFocus);
     };
-  }, []);
+  }, [preloaded]);
 
   const needsProject = projects !== null && projects.length === 0;
   const overlay = route.name === "settings";

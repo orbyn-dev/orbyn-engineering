@@ -1,4 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
+import { readToken } from "../api/token";
+import { loadAll, loadEngines } from "./shell/loading";
 import { bridge } from "../api/bridge";
 import { ApiFailure, api, setUnauthorizedHandler } from "../api/client";
 import { followEnvironmentTheme } from "../api/environmentEvents";
@@ -119,7 +121,7 @@ function DevPreviewHost({ hash, fallback }: { hash: string; fallback: React.Reac
 
 type Boot =
   | { state: "loading" }
-  | { state: "ready" }
+  | { state: "ready"; preloaded: boolean }
   | { state: "sign-in" }
   | { state: "failed"; failure: ApiFailure };
 
@@ -170,6 +172,11 @@ export function App() {
   </>;
 }
 
+function loadDesktopStatus() {
+  void readShellStatus().catch(() => undefined);
+  void useIdeMode.getState().load();
+}
+
 function BootedApp() {
   const [boot, setBoot] = useState<Boot>({ state: "loading" });
   const theme = useUi((state) => state.theme);
@@ -186,13 +193,26 @@ function BootedApp() {
   const start = useCallback(() => {
     const abort = new AbortController();
     setBoot({ state: "loading" });
-    api.info(abort.signal).then(
+    const infoRequest = api.info(abort.signal);
+    const { hostname, hash } = window.location;
+    // Only a local launch with a token can start workspace reads ahead of
+    // the auth gate. Auxiliary windows never own a workspace poll.
+    const local = bridge()?.invoke || ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+    const preloaded = Boolean(local && readToken() && !matchPreviewWindowRoute(hash)
+      && !launcherWindowRoute(hash) && !isComputerOverlayRoute(hash));
+    if (preloaded) {
+      void loadAll();
+      void loadEngines();
+      loadDesktopStatus();
+    }
+    infoRequest.then(
       (info) => {
+        if (abort.signal.aborted) return;
         adoptEnvironmentTheme(info.environment_theme);
         useConnection.setState({ remote: info.remote, crewPreview: info.crew_preview === true });
         const upgraded = upgradeToast(info);
         if (upgraded) useUi.getState().pushToast(upgraded);
-        setBoot({ state: "ready" });
+        setBoot({ state: "ready", preloaded });
       },
       (error: unknown) => {
         if (abort.signal.aborted) return;
@@ -209,6 +229,7 @@ function BootedApp() {
   }, [start]);
 
   const ready = boot.state === "ready";
+  const preloaded = ready && boot.preloaded;
   useEffect(() => {
     if (!ready) return;
     // The theme streams as it is set; a focus re-check covers a missed frame and Crew Preview switched by a restarted service. A re-check that fails turns the flag off.
@@ -235,8 +256,7 @@ function BootedApp() {
   }, [ready]);
   useEffect(() => {
     if (!ready) return;
-    void readShellStatus().catch(() => undefined);
-    void useIdeMode.getState().load();
+    if (!preloaded) loadDesktopStatus();
     void migrateLegacyModelPrefsOnce().catch(() => undefined);
     const preview = matchPreviewWindowRoute(window.location.hash);
     const auxiliary = Boolean(preview || launcherWindowRoute(window.location.hash) || isComputerOverlayRoute(window.location.hash));
@@ -245,7 +265,7 @@ function BootedApp() {
       if (!preview) onShellEvent(event);
       else if (event.type === "failed") useUi.getState().pushToast(event.message);
     }, auxiliary);
-  }, [ready]);
+  }, [ready, preloaded]);
 
   switch (boot.state) {
     case "loading":
@@ -287,7 +307,7 @@ function BootedApp() {
           ) : (
             <>
               <DeferredHost load={loadLauncherRuntime} />
-              <Shell />
+              <Shell preloaded={preloaded} />
             </>
           )}
         </>
