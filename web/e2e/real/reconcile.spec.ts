@@ -33,7 +33,7 @@ test("a thread renames with F2 and regenerates its title", async ({ page }) => {
   await page.goto(service.page);
   await row(page, "Rename me").locator("a, button").first().focus();
   await page.keyboard.press("F2");
-  const field = page.getByRole("textbox", { name: "Thread title" });
+  const field = page.getByRole("textbox", { name: "Chat title" });
   await field.fill("Renamed thread");
   await field.press("Enter");
   await expect.poll(async () => (await thread(made.id)).title).toBe("Renamed thread");
@@ -65,7 +65,7 @@ test("mark unread, auto-settle choice and the copy menu act on the thread", asyn
   await expect.poll(async () => (await thread(made.id)).lifecycle.auto_settle).toBe(false);
   await row(page, "Marked").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy" }).click();
-  await expect(page.getByRole("menuitem", { name: "Thread ID" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Chat ID" })).toBeVisible();
   await page.keyboard.press("Escape");
 });
 
@@ -163,7 +163,7 @@ test("new threads keep their project; the shelf pages; hover shows the card; pre
   await expect(page.locator(".sidebar-scroll").getByText("my-repo").first()).toBeVisible();
   await expect(page.locator("[data-multiline]").first()).toBeAttached();
   await row(page, "Hover me").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Find in thread" }).click();
+  await page.getByRole("menuitem", { name: "Find in chat" }).click();
   await expect(page.getByRole("textbox", { name: "Find in thread" })).toBeVisible();
   await page.goto(`${service.page}#/threads/${held.id}`);
   await expect(page.locator(".thread-main").getByRole("textbox", { name: /^Message/ })).toBeVisible();

@@ -125,11 +125,11 @@ test("unavailable skills get a quiet line, never a blocking screen", async ({ pa
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
 });
 
-test("the Skills page opens from a project, filters by the library's categories and returns focus to the opened card", async ({ page }) => {
+test("the Skills page opens from the sidebar, filters by the library's categories and returns focus to the opened card", async ({ page }) => {
   await page.goto("/#/threads/t-done");
-  await page.getByRole("button", { name: /^Filter threads by project/ }).click();
-  await page.getByRole("searchbox", { name: "Search projects" }).fill("orbyn-engineering-app");
-  await page.getByRole("button", { name: "Skills", exact: true }).click();
+  // Skills opens from the sidebar Tools & Apps hub (UX-069).
+  await page.getByRole("button", { name: "Tools & Apps" }).click();
+  await page.getByRole("link", { name: "Skills", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Skills", exact: true })).toBeVisible();
   const filters = page.getByRole("group", { name: "Filter skills" });
   await expect(filters.getByRole("button").first()).toHaveText("All");
@@ -331,7 +331,7 @@ test("usage opens through Settings search even when Account is unavailable", asy
   await usage.getByRole("tab", { name: "Tokens" }).focus();
   await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight");
   await expect(usage.getByRole("tab", { name: "Limits" })).toHaveAttribute("aria-selected", "true");
-  await expect(usage.getByRole("heading", { name: "Usage · Limits" })).toBeVisible();
+  await expect(usage.getByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   await expect(usage.getByText("Codex is signed out. Sign in with the CLI, then check again.")).toBeVisible();
   await expect(usage.getByRole("meter")).toHaveCount(0);
   await page.keyboard.press("t");

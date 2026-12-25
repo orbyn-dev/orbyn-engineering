@@ -54,7 +54,7 @@ test.beforeEach(async ({ page }) => {
 
 test("settle moves to the shelf and undo restores it", async ({ page }) => {
   await row(page, "Alpha").hover();
-  await row(page, "Alpha").getByRole("button", { name: "Settle thread" }).click();
+  await row(page, "Alpha").getByRole("button", { name: "Settle chat" }).click();
   await expect(page.getByRole("button", { name: "Settled" })).toBeVisible();
   await expect.poll(async () => (await thread(ids.Alpha ?? "")).lifecycle.settled_at).not.toBeNull();
   await page.getByRole("button", { name: /to undo/ }).click();
@@ -64,10 +64,10 @@ test("settle moves to the shelf and undo restores it", async ({ page }) => {
 
 test("the menu pins, snoozes through Custom and wakes", async ({ page }) => {
   await row(page, "Bravo").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Pin thread" }).click();
+  await page.getByRole("menuitem", { name: "Pin chat" }).click();
   await expect.poll(async () => (await thread(ids.Bravo ?? "")).lifecycle.pinned_at).not.toBeNull();
   await row(page, "Bravo").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Unpin thread" }).click();
+  await page.getByRole("menuitem", { name: "Unpin chat" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Unpinned" })).toBeVisible();
 
   await row(page, "Bravo").click({ button: "right" });
@@ -77,7 +77,7 @@ test("the menu pins, snoozes through Custom and wakes", async ({ page }) => {
   await expect.poll(async () => (await thread(ids.Bravo ?? "")).lifecycle.snoozed_until).not.toBeNull();
   await expect(page.getByRole("button", { name: /^Snoozed/ })).toBeVisible();
   await row(page, "Bravo").hover();
-  await row(page, "Bravo").getByRole("button", { name: "Wake thread now" }).click();
+  await row(page, "Bravo").getByRole("button", { name: "Wake chat now" }).click();
   await expect.poll(async () => (await thread(ids.Bravo ?? "")).lifecycle.snoozed_until).toBeNull();
 });
 
@@ -145,7 +145,7 @@ test("multi-select settles in bulk, and press-drag settles a range", async ({ pa
   const rows = page.locator("li[data-section=active]");
   const first = rows.first();
   await first.hover();
-  const settle = await first.getByRole("button", { name: "Settle thread" }).boundingBox();
+  const settle = await first.getByRole("button", { name: "Settle chat" }).boundingBox();
   const end = await rows.nth(1).boundingBox();
   if (!settle || !end) throw new Error("no rows");
   await page.mouse.move(settle.x + 8, settle.y + 8);
