@@ -228,6 +228,7 @@ export function createLibraryMock(init: { fixtures?: ReturnType<typeof libraryFi
       await wait(); preflight();
       const one = sets.get(id) ?? refuse("not_found");
       if (seen !== one.revision) refuse("revision_conflict");
+      if (taken(sets, draft.name, id)) refuse("name_taken");
       const keep = new Map(one.keys.map((key) => [key.name, key] as const));
       const next = bump({ ...one, name: draft.name.trim(), description: draft.description, keys: draft.keys.map((name) => keep.get(name) ?? { name, present: false }) });
       sets.set(id, next); writes.push(`env_set.update:${next.name}`); return presentOf(next);

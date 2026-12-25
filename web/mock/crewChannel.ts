@@ -505,11 +505,7 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
               }
             : bot,
         );
-        const updated: ThreadBotsResponse = {
-          thread_id: threadId,
-          state: current.state,
-          bots: nextBots,
-        };
+        const updated: ThreadBotsResponse = { ...current, thread_id: threadId, state: current.state, bots: nextBots };
         threads.set(threadId, updated);
         emit(threadId, updated.state, updated.bots);
         return { status: 200, body: structuredClone(updated) };
@@ -528,11 +524,7 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
           owned_paths: [],
           active_tool_calls: [],
         }));
-        const updated: ThreadBotsResponse = {
-          thread_id: threadId,
-          state: "idle",
-          bots: nextBots,
-        };
+        const updated: ThreadBotsResponse = { ...current, thread_id: threadId, state: "idle", bots: nextBots };
         threads.set(threadId, updated);
         emit(threadId, updated.state, updated.bots);
         return { status: 200, body: structuredClone(updated) };

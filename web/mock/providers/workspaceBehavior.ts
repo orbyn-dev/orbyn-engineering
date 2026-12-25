@@ -416,6 +416,9 @@ export function handleProviderBehaviorRoutes(ctx: MockContext, method: string, s
     const account = query.get("account") ?? undefined;
     const project = query.get("project_id") ?? undefined;
     const role = query.get("role") ?? undefined;
+    if (!ctx.engines.some((entry) => entry.id === engineId) && !ctx.engines.some((entry) => entry.instance_of === engineId)) {
+      return err(404, "not_found", `Provider ${engineId} was not found.`);
+    }
     if (account && !ctx.engines.some((entry) => entry.id === account)) return err(404, "not_found", `Provider instance ${account} was not found.`);
     const target = account ?? engineId;
     const policy = nativePolicyFor(ctx.scenario, familyOf(ctx, target), project);
