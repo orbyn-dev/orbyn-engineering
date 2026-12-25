@@ -51,7 +51,7 @@ impl Core {
     }
 
     /// Returns true when `id` is a persisted channel-bot child thread (handled here).
-    fn reconcile_channel_restart(&self, id: &str) -> bool {
+    pub(super) fn reconcile_channel_restart(&self, id: &str) -> bool {
         let Ok(thread) = self.store.thread(id) else {
             return false;
         };
@@ -116,11 +116,8 @@ impl Core {
             Some(task) => format!("Reconcile interrupted Crew task {task}"),
             None => format!("Reconcile interrupted Crew bot @{bot_id} after restart"),
         };
-        let progress = self.checkpoint_progress(
-            Some(&thread.id),
-            run_id.as_deref().or(Some(&checkpoint_run)),
-            task.as_deref(),
-        );
+        let progress =
+            self.checkpoint_progress(Some(&thread.id), run_id.as_deref(), task.as_deref());
         let request = SaveCheckpointRequest {
             run_id: checkpoint_run,
             bot_id: bot_id.clone(),
