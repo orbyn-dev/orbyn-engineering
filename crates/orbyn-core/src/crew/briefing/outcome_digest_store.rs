@@ -318,10 +318,11 @@ impl Core {
             answered_tasks.extend(self.store.crew_answered_question_tasks(chunk)?);
         }
 
+        let mut results_by_task = self.store.crew_results_by_tasks(&task_ids)?;
         let mut candidates = Vec::with_capacity(window_tasks.len());
         for (task, parsed_created, completed_at_ms, timestamp_invalid) in window_tasks {
             let merge = merges_by_task.get(&task.id);
-            let results = self.store.crew_results(&task.id)?;
+            let results = results_by_task.remove(&task.id).unwrap_or_default();
             let final_result = results
                 .iter()
                 .rev()
