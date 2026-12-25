@@ -185,13 +185,15 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
-  max-width: min(360px, calc(100vw - 32px));
+  max-width: min(420px, calc(100vw - 32px));
   pointer-events: none;
 }
 .toast {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 10px;
   min-width: min(300px, 100%);
   max-width: 100%;
   padding: 10px 12px 10px 14px;
@@ -207,21 +209,12 @@
     translate var(--m-base) var(--m-out),
     opacity var(--m-base) var(--m-out);
 }
-.toast > svg {
-  flex: none;
-  margin-right: -2px;
-}
-.toast-dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  margin: 0 3px 0 1px;
-  border-radius: 50%;
-  background: var(--color-warn);
-}
-.toast-text { min-width: 0; flex: 1; }
-.toast-action { margin-left: auto; }
-.toast-close { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--color-muted); font-size: var(--text-body); line-height: 1; cursor: pointer; }
+.toast:has(> .toast-close) { padding-right: 40px; }
+.toast > svg { flex: none; margin-top: 3px; margin-right: -2px; }
+.toast-dot { flex: none; width: 7px; height: 7px; margin: 6px 3px 0 1px; border-radius: 50%; background: var(--color-warn); }
+.toast-text { min-width: min(200px, 100%); flex: 1 1 200px; overflow-wrap: anywhere; line-height: 1.4; }
+.toast-action { flex: none; margin-left: auto; max-width: 100%; }
+.toast-close { position: absolute; top: 8px; right: 10px; display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--color-muted); font-size: var(--text-body); line-height: 1; cursor: pointer; }
 .toast-close:hover { background: var(--color-hover); color: var(--color-text); }
 .toast-failed {
   color: var(--color-danger);
@@ -246,6 +239,7 @@
 }
 .star-prompt-icon {
   flex: none;
+  margin-top: 1px;
   color: var(--color-warn);
 }
 .star-prompt-body {

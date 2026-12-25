@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -87,4 +89,30 @@ it("toasts: caps at 3 (preserving busy), deduplicates active messages, supports 
   fireEvent.focus(closeBtn); act(() => vi.advanceTimersByTime(5000)); expect(screen.getByText("Closable")).toBeVisible();
   fireEvent.blur(closeBtn); clearSpy.mockClear(); fireEvent.click(closeBtn);
   expect(screen.queryByText("Closable")).toBeNull(); expect(clearSpy).toHaveBeenCalled();
+});
+
+it("toasts: wraps long messages with action buttons cleanly inside bounded CSS rules", () => {
+  const ran = vi.fn();
+  const longMessage =
+    "Screen Recording is not allowed. Screen Recording permission is missing or invalidated by an ad-hoc build signature (toggle Orbyn off/on in System Settings > Privacy & Security > Screen Recording and relaunch).";
+  render(<Toasts />);
+  act(() => {
+    useUi.getState().pushToast(longMessage, "failed", { label: "Allow Screen Recording", run: ran });
+  });
+  const toastEl = screen.getByText(longMessage).parentElement!;
+  const actionBtn = screen.getByRole("button", { name: "Allow Screen Recording" });
+  const closeBtn = screen.getByRole("button", { name: `Dismiss ${longMessage}` });
+  expect(toastEl).toHaveClass("toast");
+  expect(toastEl).toHaveAttribute("role", "alert");
+  expect(toastEl.contains(actionBtn) && toastEl.contains(closeBtn)).toBe(true);
+
+  const css = readFileSync(join(process.cwd(), "src/product/ui/styles/popovers-toasts.css"), "utf8");
+  expect(css).toMatch(/\.toasts\s*\{[^}]*max-width:\s*min\(420px,\s*calc\(100vw - 32px\)\);/s);
+  expect(css).toMatch(/\.toast\s*\{[^}]*flex-wrap:\s*wrap;[^}]*align-items:\s*flex-start;/s);
+  expect(css).toMatch(/\.toast:has\(> \.toast-close\)\s*\{[^}]*padding-right:\s*40px;/s);
+  expect(css).toMatch(/\.toast-text\s*\{[^}]*min-width:\s*min\(200px,\s*100%\);[^}]*flex:\s*1 1 200px;[^}]*overflow-wrap:\s*anywhere;/s);
+
+  fireEvent.click(actionBtn);
+  expect(ran).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(longMessage)).toBeNull();
 });

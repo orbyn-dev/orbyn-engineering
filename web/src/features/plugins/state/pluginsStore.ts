@@ -306,22 +306,20 @@ export const usePluginsStore = create<PluginsState>((set, get) => ({
   async loadComputerDetails(historyParams) {
     const rSeq = resetSeq;
     const seq = ++computerDetailsSeq;
-    const raSeq = ++runningAppsSeq;
     const gSeq = grantsSeq;
     const pSeq = permissionsSeq;
+    void get().loadRunningApps();
     try {
-      const [grants, history, permissions, runningApps] = await Promise.all([
+      const [grants, history, permissions] = await Promise.all([
         api.listComputerGrants(),
         api.listComputerHistory(historyParams),
         readPermissionsGuideStatus(),
-        api.listComputerApps().catch(() => [] as RunningDesktopApp[]),
       ]);
       if (rSeq !== resetSeq || seq !== computerDetailsSeq) return;
       const applyPermissions = pSeq === permissionsSeq;
       if (applyPermissions) syncHelperSafety(permissions);
       set(() => ({
         ...(gSeq === grantsSeq ? { grants: sortGrants(grants) } : {}),
-        ...(raSeq === runningAppsSeq ? { runningApps } : {}),
         ...(applyPermissions ? { permissions } : {}),
         history,
       }));
