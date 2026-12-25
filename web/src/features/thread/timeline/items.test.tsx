@@ -3,13 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
 import type { AgUiEvent, Thread, WireThreadEvent } from "../../../api/types";
+import type { TurnFold } from "../../../product/timeline/timeline";
+import { forgetOpenState, OpenStateScope } from "../../../ui/openState";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
 import { useUi } from "../../../product/state/ui";
 import { Toasts } from "../../../product/ui/Toasts";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import { ThreadErrorBanner } from "../banners/ThreadBanners";
-import { ThreadItemView } from "./items";
+import { openAround } from "../view/ThreadFind";
+import { TimelineRow, ThreadItemView } from "./items";
 import { TimelineThread } from "./timelineThread";
 
 const NO_REPLY = "No reply: the engine finished without answering. Send your message again.";
@@ -165,8 +168,7 @@ it("offers 1-click Resend on a network/transport failure and drops the error-cod
 
 it("deduplicates bundled DeepSeek auth errors when Notice and ThreadErrorBanner render together and restores Notice after dismiss", async () => {
   const user = userEvent.setup();
-  const deepseekMsg =
-    "DeepSeek isn't connected. Open connection settings to sign in or check your API key, then try again.";
+  const deepseekMsg = "Check your API key in DeepSeek → Connections, then retry.";
   useWorkspace.setState({
     engines: {
       data: [{ id: "deepseek", name: "DeepSeek", installed: true, capabilities: {} }] as never,
@@ -181,7 +183,7 @@ it("deduplicates bundled DeepSeek auth errors when Notice and ThreadErrorBanner 
       name: "engine.sign_in_required",
       value: { command: null, engine: "deepseek", bundled: true },
     }),
-    wire(9, { type: "RUN_ERROR", message: deepseekMsg, code: "engine_failed" }),
+    wire(9, { type: "RUN_ERROR", message: "DeepSeek isn't connected. Open connection settings to sign in or check your API key, then try again.", code: "engine_failed" }),
   ]);
   useThreadLogs.setState({ logs: { t: log } });
   const failure = log.items.findLast((item) => item.kind === "notice");
@@ -197,7 +199,7 @@ it("deduplicates bundled DeepSeek auth errors when Notice and ThreadErrorBanner 
   );
 
   expect(screen.getAllByText(deepseekMsg)).toHaveLength(1);
-  expect(screen.getAllByRole("button", { name: "Open connection settings" })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "Open provider settings" })).toHaveLength(1);
   expect(screen.getByRole("alert")).toHaveTextContent(deepseekMsg);
   expect(screen.getByText("Run failed · DeepSeek")).toBeVisible();
 
@@ -249,6 +251,44 @@ it("Resend skips <crew-bot-results> wake prompts and resends the human prompt", 
   view(failure);
   await user.click(screen.getByRole("button", { name: "Resend" }));
   expect(run).toHaveBeenCalledExactlyOnceWith("t", "Find out why login sends people back to /home.");
+});
+
+const makeFold = (key: string, textAt: (index: number) => string): TurnFold => ({
+  kind: "fold", key, label: "Worked for 12s",
+  entries: Array.from({ length: 45 }, (_, i) => ({
+    kind: "notice" as const, key: `n:${i + 1}`, seq: i + 1, runId: "r", ts: "2026-11-01T00:00:00Z", tone: "neutral" as const, code: null, text: textAt(i),
+  })),
+});
+
+it("unmounts closed Fold subtrees, windows open entries, and reveals all for Find at nth=0", async () => {
+  forgetOpenState();
+  const user = userEvent.setup();
+  const fold = makeFold("fold:big", (i) => (i === 0 ? "first-needle" : i === 44 ? "last-needle" : `fold-step-${i + 1}`));
+  const { container, rerender } = render(
+    <TimelineThread value="t"><OpenStateScope value="t"><div className="item"><TimelineRow entry={fold} live={false} tools={[]} /></div></OpenStateScope></TimelineThread>,
+  );
+  const summary = () => container.querySelector<HTMLButtonElement>("button.work-summary")!;
+  expect(summary()).toHaveAttribute("aria-expanded", "false");
+  expect(container.querySelector(".work-fold")).toBeNull();
+  expect(screen.queryByText("last-needle")).toBeNull();
+
+  await user.click(summary());
+  expect(summary()).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("last-needle")).toBeInTheDocument();
+  expect(screen.queryByText("first-needle")).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: /Show all \(15 earlier\)/ }));
+  expect(screen.getByText("first-needle")).toBeInTheDocument();
+  await user.click(summary());
+  expect(container.querySelector(".work-fold")).toBeNull();
+
+  forgetOpenState();
+  rerender(
+    <TimelineThread value="t"><OpenStateScope value="t"><div className="item"><TimelineRow entry={makeFold("fold:find", (i) => (i === 0 ? "first-needle" : i === 44 ? "last-needle" : `step-${i + 1}`))} live={false} tools={[]} /></div></OpenStateScope></TimelineThread>,
+  );
+  const range = await openAround(container.querySelector<HTMLElement>(".item")!, "needle", 0);
+  expect(range?.toString()).toBe("needle");
+  expect(range?.startContainer.textContent).toBe("first-needle");
 });
 
 it("scopes error-banner deduplication and dismissal per threadId so same-seq notices across threads do not collide", () => {

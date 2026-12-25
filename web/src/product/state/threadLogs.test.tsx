@@ -7,6 +7,7 @@ import { emptyLog } from "../timeline/projection";
 import { MAX_CACHED_THREADS, useThreadLogs, useThreadStream } from "./threadLogs";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   useThreadLogs.setState(useThreadLogs.getInitialState(), true);
 });
@@ -47,6 +48,7 @@ describe("useThreadStream catch-up reconciliation (#3222)", () => {
   });
 
   it("does not re-subscribe on every streamed chunk during idle reconciliation", () => {
+    vi.useFakeTimers();
     vi.spyOn(sse, "followThread").mockImplementation(() => () => undefined);
     const retry = vi.spyOn(streamHub, "resubscribeTopic").mockImplementation(() => undefined);
     const open = { startedAt: "2026-12-11T08:00:00Z", endedAt: null, outcome: null };
@@ -67,7 +69,39 @@ describe("useThreadStream catch-up reconciliation (#3222)", () => {
       expect(retry).toHaveBeenCalledTimes(previous + 1);
     }
     act(() => tick(13, "r2"));
+    act(() => vi.advanceTimersByTime(200));
     expect(retry).toHaveBeenCalledTimes(4);
+  });
+
+  it("lets historical runs finish replaying without restarting the subscription for each run", () => {
+    vi.useFakeTimers();
+    vi.spyOn(sse, "followThread").mockImplementation(() => () => undefined);
+    const retry = vi.spyOn(streamHub, "resubscribeTopic").mockImplementation(() => undefined);
+    const tick = (seq: number, id: string, ended = false) => {
+      const startedAt = "2026-12-11T08:00:00Z";
+      const run = { startedAt, endedAt: ended ? startedAt : null, outcome: null };
+      act(() => useThreadLogs.setState({
+        streams: { t1: { status: "live", failure: null } },
+        logs: { t1: { ...emptyLog, lastSeq: seq, runs: { [id]: run } } },
+      }));
+    };
+    tick(1, "first");
+    const view = render(<Probe threadId="t1" activeRunId={null} />);
+    expect(retry).toHaveBeenCalledTimes(1);
+    for (let i = 1; i <= 30; i++) {
+      tick(i * 2, "history" + i);
+      act(() => vi.advanceTimersByTime(16));
+      tick(i * 2 + 1, "history" + i, true);
+    }
+    act(() => vi.advanceTimersByTime(500));
+    expect(retry).toHaveBeenCalledTimes(1);
+    tick(62, "unfinished");
+    act(() => vi.advanceTimersByTime(500));
+    expect(retry).toHaveBeenCalledTimes(2);
+    tick(63, "leaving");
+    view.unmount();
+    act(() => vi.advanceTimersByTime(500));
+    expect(retry).toHaveBeenCalledTimes(2);
   });
 
   it("does not resubscribe when all runs in log.runs already have endedAt", () => {

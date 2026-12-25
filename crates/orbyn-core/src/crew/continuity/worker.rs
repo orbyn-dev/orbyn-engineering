@@ -63,6 +63,7 @@ impl Core {
                 "Worker replay safety is unknown.".into(),
             ));
         };
+        let progress = self.checkpoint_progress(Some(thread), Some(run), Some(task));
         let checkpoint = self.crew_save_worker_checkpoint(
             project,
             SaveCheckpointRequest {
@@ -70,11 +71,11 @@ impl Core {
                 bot_id: bot.into(),
                 thread_id: Some(thread.into()),
                 objective: format!("Reconcile interrupted Crew task {task}"),
-                completed_steps: vec![],
-                changed_files: vec![],
+                completed_steps: progress.completed_steps,
+                changed_files: progress.changed_files,
                 assumptions: vec![],
                 remaining_tasks: vec!["Check prior effects before resuming this task.".into()],
-                verified_evidence: vec![],
+                verified_evidence: progress.verified_evidence,
                 checkpoint_ref: Some(task.into()),
                 replay_safety: ReplaySafetyClass::Unknown,
                 interruption_reason: Some(reason),

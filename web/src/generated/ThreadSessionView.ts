@@ -11,13 +11,18 @@ import type { SessionQuestion } from "./SessionQuestion";
 import type { SessionSkillInventory } from "./SessionSkillInventory";
 import type { SessionStats } from "./SessionStats";
 import type { SessionTask } from "./SessionTask";
+import type { SessionWakeSuppressed } from "./SessionWakeSuppressed";
 import type { SessionWorker } from "./SessionWorker";
 
 /**
  * One thread-scoped session view. Sections are independent lists; counts are never summed across
  * them. Absent sections are empty.
  */
-export type ThreadSessionView = { thread_id: string, project_id: string, generated_at: string, environment: SessionEnvironment, 
+export type ThreadSessionView = { thread_id: string, project_id: string, generated_at: string, 
+/**
+ * Monotonic read-model revision for reconnect recovery; absent on older payloads.
+ */
+revision?: number, environment: SessionEnvironment, 
 /**
  * The approved goal's plan-level acceptance text, when a goal exists. Steps carry no
  * per-step acceptance today; `SessionTask::acceptance_checks` lists configured check commands.
@@ -48,11 +53,13 @@ questions?: Array<SessionQuestion>,
  */
 deliverables?: Array<SessionDeliverable>, workers: Array<SessionWorker>, shared_tasks: Array<SessionTask>, background_jobs: Array<SessionJob>, notices: Array<SessionNotice>, 
 /**
- * Chief monitoring notice delivery and clearance records from service-written `crew.monitoring`
- * events on this thread, oldest first (bounded). Empty for threads that never delivered one;
- * this is the Chief-visible record of what reached its run context and what later resolved.
+ * Chief monitoring delivery/clearance records from `crew.monitoring` events, oldest first (bounded).
  */
 monitoring?: Array<SessionMonitoringRecord> | null, 
+/**
+ * Skipped CI-recheck records from `crew.wake_suppressed` events, oldest first (at most 20).
+ */
+wake_suppressed?: Array<SessionWakeSuppressed> | null, 
 /**
  * The selected thread's latest valid service-written `skill.inventory` change, metadata only:
  * `origin:name` identities, omitted counts and completeness; never a skill body or description.

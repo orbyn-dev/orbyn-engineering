@@ -41,16 +41,17 @@ pub(super) enum ReplayPlan {
     HoldText { gate: Arc<Notify>, text: String },
     /// One productive tool call, then silence until cancelled (a stalled worker).
     ProgressHold,
-    /// Emit `before` productive steps, wait, emit `after` more, then wait for cancellation.
+    /// Emit `before` productive steps, wait, emit `after` more, then complete.
     UsageBoundary {
         before: u32,
         release: Arc<Notify>,
         after: u32,
     },
-    /// Emit `steps` productive steps, wait for the gate, then finish Completed.
-    UsageHold {
-        steps: u32,
-        gate: Arc<Notify>,
+    /// Emit `before` productive steps, wait, emit `after` more, then emit `text` and complete.
+    UsageBoundaryText {
+        before: u32,
+        release: Arc<Notify>,
+        after: u32,
         text: String,
     },
 }
@@ -161,16 +162,27 @@ impl EngineDriver for ReplayDriver {
                         send_step(&events, "boundary", n).await;
                         emitted.fetch_add(1, Ordering::SeqCst);
                     }
-                    // `crew_channel_observe_usage` cancels the run on the hit; wait for it.
-                    stop.cancelled().await;
+                    send_text(&events, "boundary", "finished continuously past step 20").await;
+                    let _ = events
+                        .send(EngineEvent::Finished(EngineOutcome::Completed))
+                        .await;
                 }
-                ReplayPlan::UsageHold { steps, gate, text } => {
-                    for n in 0..steps {
-                        send_step(&events, "resumed", n).await;
+                ReplayPlan::UsageBoundaryText {
+                    before,
+                    release,
+                    after,
+                    text,
+                } => {
+                    for n in 0..before {
+                        send_step(&events, "boundary", n).await;
                         emitted.fetch_add(1, Ordering::SeqCst);
                     }
-                    gate.notified().await;
-                    send_text(&events, "resumed", &text).await;
+                    release.notified().await;
+                    for n in before..before + after {
+                        send_step(&events, "boundary", n).await;
+                        emitted.fetch_add(1, Ordering::SeqCst);
+                    }
+                    send_text(&events, "boundary", &text).await;
                     let _ = events
                         .send(EngineEvent::Finished(EngineOutcome::Completed))
                         .await;
@@ -455,17 +467,12 @@ pub(super) fn worker_thread(s: &TeamSetup, bot_id: &str) -> Option<String> {
         .and_then(|bot| bot.worker_thread_id)
 }
 
-/// `(step_count, turns_used, turn_budget, turn_budget_hit)` for a live channel bot run.
-pub(super) fn active_snapshot(core: &Arc<Core>, child: &str) -> Option<(u32, u32, u32, bool)> {
+/// `(step_count, turns_used, turn_budget)` for a live channel bot run.
+pub(super) fn active_snapshot(core: &Arc<Core>, child: &str) -> Option<(u32, u32, u32)> {
     let reg = core.crew.channel_runs.lock().unwrap();
-    reg.active_by_child.get(child).map(|entry| {
-        (
-            entry.step_count,
-            entry.turns_used,
-            entry.turn_budget,
-            entry.turn_budget_hit,
-        )
-    })
+    reg.active_by_child
+        .get(child)
+        .map(|entry| (entry.step_count, entry.turns_used, entry.turn_budget))
 }
 
 pub(super) fn effective_turns(turns_used: u32, step_count: u32) -> u32 {

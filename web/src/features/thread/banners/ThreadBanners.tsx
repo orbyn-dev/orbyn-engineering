@@ -1,11 +1,10 @@
 import "./ThreadBanners.css";
-import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { useNow } from "../../../lib/useNow";
 import { CircleAlert, Clock, Gauge, Loader2, Minimize2, RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { EngineStatus, Thread, UpdateThread } from "../../../api/types";
-import { waitLeft } from "../../../lib/format";
+import { usageLimitCopy, waitLeft } from "../../../lib/format";
 import { topics } from "../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
@@ -16,7 +15,6 @@ import { Button, IconButton } from "../../../ui/controls";
 import { usageShare } from "../composer/view/ComposerExtras";
 import { useCompacting } from "../useCompacting";
 import { failureIsRefusal, failureWantsResend, isCrewWakePrompt } from "../prompts/runFailures";
-import { isClaudeEngine } from "../../../product/engines/claudePath";
 import { isBareCompactPrompt } from "../../../product/timeline/compaction";
 import type { MessageItem, NoticeItem, ThreadItem } from "../../../product/timeline/types";
 import { isHistoricalRecord } from "../crew/AskChief";
@@ -46,9 +44,7 @@ export function isErrorBannerMounted(threadId: string | null, key: string): bool
 }
 
 export const BUNDLED_DEEPSEEK_AUTH_MESSAGE =
-  "DeepSeek isn't connected. Open connection settings to sign in or check your API key, then try again.";
-const LEGACY_CLI_AUTH_MESSAGE =
-  "This engine is not signed in. Sign in through its own CLI, then try again.";
+  "Check your API key in DeepSeek → Connections, then retry.";
 
 export function isBundledEngineId(engineId: string | null | undefined): boolean {
   return Boolean(engineId && (engineId === "deepseek" || engineId.startsWith("deepseek:")));
@@ -67,6 +63,7 @@ const KNOWN_ENGINE_NAMES: Record<string, string> = {
   pi: "Pi",
   muse: "Muse",
   kiro: "Kiro",
+  "orbyn-harness": "Orbyn Harness",
 };
 
 export function displayEngineName(engineId: string | null | undefined, engines?: readonly EngineStatus[] | null): string | null {
@@ -79,10 +76,10 @@ export function displayEngineName(engineId: string | null | undefined, engines?:
 
 export function isBundledSignInFailure(failure: NoticeItem, failedEngineId: string | null): boolean {
   if (failure.signIn) {
-    return failure.signIn.bundled || (!failure.signIn.engine && isBundledEngineId(failedEngineId));
+    return isBundledEngineId(failedEngineId);
   }
   if (!isBundledEngineId(failedEngineId)) return false;
-  return /isn['’]t connected\. open connection settings|not logged in|not signed in|authentication required|invalid api key|unauthorized|401/i.test(failure.text);
+  return /isn['’]t connected\. open connection settings|not logged in|not signed in|authentication required|invalid api key|no api key|missing api key|missing_credential|unauthorized|401/i.test(failure.text);
 }
 
 export function formatFailureCopy(
@@ -95,8 +92,10 @@ export function formatFailureCopy(
   const failedEngineLabel = displayEngineName(failedEngineId, engines);
   const switchedEngine = Boolean(failedEngineId && threadEngine && failedEngineId !== threadEngine);
   let baseText = usageLimitCopy(failure.text) ?? failure.text;
-  if (bundledSignIn && baseText === LEGACY_CLI_AUTH_MESSAGE) baseText = BUNDLED_DEEPSEEK_AUTH_MESSAGE;
-  if (failure.signIn && !failure.signIn.bundled && failure.signIn.command && !baseText.includes(failure.signIn.command)) {
+  if (bundledSignIn && /^(?:DeepSeek isn['’]t connected\. Open connection settings|This engine is not signed in\.)/.test(baseText)) {
+    baseText = BUNDLED_DEEPSEEK_AUTH_MESSAGE;
+  }
+  if (failure.signIn && !bundledSignIn && failure.signIn.command && !baseText.includes(failure.signIn.command)) {
     baseText = `${baseText} Run \`${failure.signIn.command}\`, then try again.`;
   }
   const text = switchedEngine && failedEngineLabel ? `${failedEngineLabel} failed: ${baseText}` : baseText;
@@ -233,8 +232,7 @@ export function ContextFullBanner({ thread }: { thread: Thread }) {
   }, [nearlyFull, inProgress, thread.active_run]);
 
   if (dismissed) return null;
-  if (!inProgress && !error && (!nearlyFull || thread.active_run !== null)) return null;
-  if (thread.active_run !== null && !inProgress) return null;
+  if (!inProgress && (thread.active_run !== null || (!error && !nearlyFull))) return null;
   if (!commands.data?.some((command) => command.name === "compact")) return null;
 
   const compact = () => {
@@ -321,8 +319,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   const engines = useWorkspace((state) => state.engines.data);
   const crew = useComposerCrew(thread, (thread.lifecycle?.relation === "side" || thread.lifecycle?.relation === "side_chat"), thread.active_run != null, (m) => { if (m) pushToast(m); });
   const canShow = !thread.active_run && thread.last_run_state === "failed" && !thread.lifecycle?.limit && Boolean(items);
-  const rawFailure = canShow ? items?.findLast((item): item is NoticeItem => item.kind === "notice" && item.tone === "error") : undefined;
-  const failure = rawFailure?.kind === "notice" ? rawFailure : undefined;
+  const failure = canShow ? items?.findLast((item): item is NoticeItem => item.kind === "notice" && item.tone === "error") : undefined;
   const failedEngineId = failure ? failedEngineOf(failure, thread.engine) : null;
   const failedEngine = failedEngineId ? engines?.find((entry) => entry.id === failedEngineId) : undefined;
   const sessionBusy = Boolean(failure) && !isHistoricalRecord(thread) && (failedEngineId === "codex" || failedEngine?.instance_of === "codex")
@@ -330,11 +327,9 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       || /^thread [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} already has an active writer$/i.test(failure.text));
   const scopedFailureKey = failure ? bannerKey(thread.id, failure.key) : null;
   const busyDismissKey = sessionBusy && failure?.runId ? `${thread.id}:${failure.runId}` : null;
-  const claudeHostOwned = Boolean(failure) && isClaudeEngine(failedEngineId ?? thread.engine, failedEngine?.instance_of)
-    && (failure?.code === "engine_unavailable" || failure?.code === "engine_host_stopped");
   const preparationOwned = failure?.code === "workspace_preparation_failed" || failure?.code === "workspace_preparation_unavailable";
   const bannerHidden = !failure || (sessionBusy ? Boolean(busyDismissKey && dismissed.has(busyDismissKey))
-    : Boolean(scopedFailureKey && dismissed.has(scopedFailureKey)) || claudeHostOwned || preparationOwned);
+    : Boolean(scopedFailureKey && dismissed.has(scopedFailureKey)) || preparationOwned);
   const activeKey = bannerHidden ? null : scopedFailureKey;
 
   useEffect(() => {
@@ -382,18 +377,19 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       void startDirect().finally(() => { pending.current = false; setRetrying(false); });
       return;
     }
-    void crew.routeChannelPost(text.trim(), false).then((outcome) => (outcome === "blocked" ? undefined : startDirect()))
+    void crew.routeChannelPost(text.trim()).then((outcome) => (outcome === "blocked" ? undefined : startDirect()))
       .finally(() => { pending.current = false; setRetrying(false); });
   };
-  const showExternalSettings = Boolean(failure.signIn && !copy.bundledSignIn && !failure.signIn.command);
+  const harnessEngine = engines?.find((entry) => entry.id === "orbyn-harness");
+  const disabledHarness = thread.engine === "orbyn-harness" && engines !== null && (!harnessEngine || !harnessEngine.installed);
+  const showProviderSettings = copy.bundledSignIn || (failure.signIn && !failure.signIn.command) || disabledHarness;
   return (
     <div className="thread-error" role="alert">
       <CircleAlert size={14} aria-hidden />
       <span>{copy.text}</span>
-      {copy.bundledSignIn ? <Button small tone="primary" onClick={() => navigate({ name: "settings", section: "providers" })}>Open connection settings</Button> : null}
-      {showExternalSettings ? <Button small tone="primary" onClick={() => navigate({ name: "settings", section: "providers" })}>Open provider settings</Button> : null}
-      {!isHistoricalRecord(thread) && prompt && resend ? <ResendButton threadId={thread.id} seq={failure.seq} label="Resend" /> : null}
-      {!isHistoricalRecord(thread) && prompt && !resend && !refusal ? (
+      {showProviderSettings ? <Button small tone="primary" onClick={() => navigate({ name: "settings", section: disabledHarness ? "harness" : "providers" })}>Open provider settings</Button> : null}
+      {!isHistoricalRecord(thread) && !disabledHarness && prompt && resend ? <ResendButton threadId={thread.id} seq={failure.seq} label="Resend" /> : null}
+      {!isHistoricalRecord(thread) && !disabledHarness && prompt && !resend && !refusal ? (
         <Button small tone="quiet" disabled={retrying} icon={<RotateCcw size={12} aria-hidden />} onClick={retry}>Retry</Button>
       ) : null}
       <IconButton label="Dismiss error" onClick={() => { if (scopedFailureKey) dismissed.add(scopedFailureKey); notifyBannerListeners(); redraw((c) => c + 1); }}>
@@ -479,7 +475,7 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
       return;
     }
     void crew
-      .routeChannelPost(text.trim(), false)
+      .routeChannelPost(text.trim())
       .then((outcome) => {
         if (outcome === "blocked") return;
         return startDirect();

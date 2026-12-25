@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { RefreshCw, MoreHorizontal } from "lucide-react";
+import { navigate } from "../../../product/state/route";
 import { Menu } from "../../../ui/Menu";
 import { IconButton } from "../../../ui/controls";
 import { compactAge } from "../../../lib/format";
@@ -16,8 +17,8 @@ export interface PullListRailProps {
   onTable?(): void;
   filters: PullFilters;
   onFilters(next: PullFilters): void;
-  openCount: number;
-  draftCount: number;
+  openCount: number | null;
+  draftCount: number | null;
   loading: boolean;
   emptyLabel?: string;
   onRetry?(): void;
@@ -118,6 +119,20 @@ export function PullListRail({
   return (
     <aside className="pulls-rail" role="region" aria-label="Pull requests list">
       <div className="pulls-rail-head">
+        <div className="pulls-rail-sections" role="tablist" aria-label="Reviews sections">
+          <button type="button" role="tab" aria-selected={true} className="pulls-rail-section-tab">
+            Pull requests
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={false}
+            className="pulls-rail-section-tab"
+            onClick={() => navigate({ name: "pulls", tab: "gate" })}
+          >
+            Review gate
+          </button>
+        </div>
         <div className="pulls-rail-tools">
         <SearchPill
           value={needle}

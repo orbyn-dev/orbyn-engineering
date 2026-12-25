@@ -1,14 +1,16 @@
-import { CircleCheck, CircleSlash, Clock, Monitor } from "lucide-react";
+import { AlertTriangle, CircleCheck, CircleSlash, Clock, Monitor } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../../../api/client";
 import { canSendPersonKey } from "../../../api/personKey";
 import type { AppConsentDecision, AppConsentGrant, Approval, JsonValue } from "../../../api/types";
 import { clockTime } from "../../../lib/format";
+import { isRecord } from "../../../lib/storage";
 import { toFailure } from "../../../lib/useAsync";
 import { useConnectionKind } from "../../../product/state/connection";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { approvalFromContent } from "../../../product/timeline/projection";
+import { readOptionalString as readString, safePreviewDataUrl as safeImageDataUrl } from "../control/computerTccBridge";
 import "./consent.css";
 
 export interface ComputerConsentCardProps {
@@ -26,6 +28,8 @@ interface ParsedConsentDetail {
   iconDataUrl: string | null;
   action: string | null;
   target: string | null;
+  riskTier: string | null;
+  riskReason: string | null;
 }
 
 const OUTCOMES = {
@@ -33,22 +37,6 @@ const OUTCOMES = {
   denied: { icon: CircleSlash, label: "Declined" },
   expired: { icon: Clock, label: "Expired" },
 } as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function readString(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function safeImageDataUrl(value: string | null | undefined): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.startsWith("data:image/") ? trimmed : null;
-}
 
 function parseConsentDetail(detail: JsonValue): ParsedConsentDetail {
   if (!isRecord(detail)) {
@@ -59,6 +47,8 @@ function parseConsentDetail(detail: JsonValue): ParsedConsentDetail {
       iconDataUrl: null,
       action: null,
       target: null,
+      riskTier: null,
+      riskReason: null,
     };
   }
   const nestedArgs = isRecord(detail.args) ? detail.args : null;
@@ -80,6 +70,8 @@ function parseConsentDetail(detail: JsonValue): ParsedConsentDetail {
     iconDataUrl: readString(detail.icon_data_url) ?? readString(targetAppObj?.icon_data_url),
     action: readString(detail.action),
     target: readString(detail.target) ?? readString(nestedArgs?.target) ?? targetAppStr,
+    riskTier: readString(detail.risk_tier)?.toLowerCase() ?? null,
+    riskReason: readString(detail.risk_reason),
   };
 }
 
@@ -136,6 +128,9 @@ export function ComputerConsentCard({
     safeImageDataUrl(parsed.iconDataUrl) ?? safeImageDataUrl(fallbackGrant?.icon_data_url);
   const previewText =
     [parsed.action, parsed.target].filter(Boolean).join(" · ") || resolved.summary;
+  const isRisky = parsed.riskTier === "risky" || parsed.riskTier === "forbidden";
+  const riskNote =
+    parsed.riskReason ?? (isRisky ? "High-impact action — confirm before continuing." : null);
 
   const decided = resolved.state === "pending" ? null : OUTCOMES[resolved.state];
   const personAllowed = canSendPersonKey();
@@ -156,16 +151,21 @@ export function ComputerConsentCard({
 
   const handleDecision = async (
     allow: boolean,
-    remember: boolean,
     grantDecision?: Extract<AppConsentDecision, "allow_once" | "always_allow">,
   ) => {
     if (!canDecide || busy || resolved.state !== "pending") return;
     setBusy(true);
     setError(null);
+    let grantSaved = false;
+    let priorGrant: AppConsentGrant | null | undefined = fallbackGrant ?? undefined;
     try {
-      const decidedApproval = await api.decideApproval(resolved.id, allow, remember);
-      putReceipt(decidedApproval);
       if (allow && grantDecision && appId) {
+        try {
+          const grants = await api.listComputerGrants();
+          priorGrant = grants.find((grant) => grant.app_id === appId) ?? null;
+        } catch {
+          priorGrant = fallbackGrant ?? undefined;
+        }
         await api.upsertComputerGrant({
           app_id: appId,
           bundle_or_aumid: bundleOrAumid ?? appId,
@@ -173,7 +173,11 @@ export function ComputerConsentCard({
           ...(safeIconSrc ? { icon_data_url: safeIconSrc } : {}),
           decision: grantDecision,
         });
+        grantSaved = true;
       }
+      // Per-app consent lives in computer app grants; never write a global `=pointer` policy rule.
+      const decidedApproval = await api.decideApproval(resolved.id, allow, false);
+      putReceipt(decidedApproval);
     } catch (failure) {
       const known = toFailure(failure);
       if (known.code === "already_decided") {
@@ -186,6 +190,33 @@ export function ComputerConsentCard({
         if (existing) putReceipt(existing);
         setError("Already decided.");
         void refreshApprovals();
+        return;
+      }
+      let rolledBack = false;
+      if (grantSaved && appId && priorGrant !== undefined) {
+        try {
+          if (priorGrant) {
+            await api.upsertComputerGrant({
+              app_id: priorGrant.app_id,
+              bundle_or_aumid: priorGrant.bundle_or_aumid,
+              display_name: priorGrant.display_name,
+              ...(priorGrant.icon_data_url ? { icon_data_url: priorGrant.icon_data_url } : {}),
+              decision: priorGrant.decision,
+            });
+          } else {
+            await api.deleteComputerGrant(appId);
+          }
+          rolledBack = true;
+        } catch {
+          rolledBack = false;
+        }
+      }
+      if (grantSaved && rolledBack) {
+        setError(
+          `Could not submit approval (reverted app permission): ${known.message} Try again.`,
+        );
+      } else if (grantSaved) {
+        setError(`Saved app permission, but could not submit approval: ${known.message} Try again.`);
       } else {
         setError(`${known.message} Try again.`);
       }
@@ -224,6 +255,12 @@ export function ComputerConsentCard({
               <span className="status-dot tone-warn" aria-hidden />
               Needs you · Computer Use
             </p>
+            {isRisky ? (
+              <span className="cc-risk-badge">
+                <AlertTriangle size={12} aria-hidden />
+                Risky
+              </span>
+            ) : null}
           </div>
 
           <div className="cc-app-row">
@@ -243,12 +280,19 @@ export function ComputerConsentCard({
             <code>{previewText}</code>
           </div>
 
+          {riskNote ? (
+            <p className="cc-risk-note" role="note">
+              <AlertTriangle size={13} aria-hidden />
+              <span>{riskNote}</span>
+            </p>
+          ) : null}
+
           <div className="cc-actions">
             <button
               type="button"
               className="cc-btn"
               disabled={busy || !canDecide}
-              onClick={() => void handleDecision(false, false)}
+              onClick={() => void handleDecision(false)}
             >
               Reject
             </button>
@@ -256,7 +300,7 @@ export function ComputerConsentCard({
               type="button"
               className="cc-btn"
               disabled={busy || !canDecide}
-              onClick={() => void handleDecision(true, false, "allow_once")}
+              onClick={() => void handleDecision(true, "allow_once")}
             >
               Allow once
             </button>
@@ -264,7 +308,7 @@ export function ComputerConsentCard({
               type="button"
               className="cc-btn cc-btn-primary"
               disabled={busy || !canDecide}
-              onClick={() => void handleDecision(true, true, "always_allow")}
+              onClick={() => void handleDecision(true, "always_allow")}
             >
               Always allow for {displayName}
             </button>

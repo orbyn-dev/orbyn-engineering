@@ -19,6 +19,11 @@ export function isAbortError(error: unknown): boolean {
   return (error instanceof DOMException || error instanceof Error) && error.name === "AbortError";
 }
 
+/** Deep equality for JSON reads: an unchanged quiet answer keeps the state object, so its screen does not re-render. */
+export function sameJson(previous: unknown, next: unknown): boolean {
+  return JSON.stringify(previous) === JSON.stringify(next);
+}
+
 /**
  * One read owned by a screen. `key` is the resource identity: changing it drops
  * the old data. A result is applied only while its generation is current, so a
@@ -28,7 +33,7 @@ export function isAbortError(error: unknown): boolean {
  * (`keep: true`) for the reads a screen wants to show again at once; files, diffs,
  * documents and anything that must be fresh before it is acted on never keep.
  */
-export interface AsyncOptions {
+export interface AsyncOptions<T = unknown> {
   /** Set false to keep the hook idle without firing `load` until enabled becomes true. */
   enabled?: boolean;
   keep?: boolean;
@@ -42,6 +47,8 @@ export interface AsyncOptions {
   keepOnManual?: boolean;
   /** The service topics this read shows. A matching `data_changed` reads it again in the background. */
   refreshOn?: (what: string) => boolean;
+  /** When the new data equals the data already shown, keep the current state object instead of updating it. */
+  equal?: (previous: T, next: T) => boolean;
 }
 
 /** What a read is told about why it runs, so a loader can choose its lane or ask the service for a real read. */
@@ -59,7 +66,7 @@ const startState = <T,>(key: string, keep: boolean, staleMs = 0, enabled = true)
     : { status: "ready", data, error: null, refreshing: enabled && !isKeptFresh(key, staleMs) };
 };
 
-export function useAsync<T>(key: string, load: (signal: AbortSignal, context: LoadContext) => Promise<T>, options: AsyncOptions = {}) {
+export function useAsync<T>(key: string, load: (signal: AbortSignal, context: LoadContext) => Promise<T>, options: AsyncOptions<T> = {}) {
   const keep = options.keep === true && options.fresh !== true;
   const staleMs = options.staleMs ?? 0;
   const enabled = options.enabled !== false;
@@ -70,6 +77,7 @@ export function useAsync<T>(key: string, load: (signal: AbortSignal, context: Lo
   const enabledRef = useRef(enabled);
   const freshRef = useRef(options.fresh === true);
   const manualRef = useRef(options.keepOnManual === true);
+  const equalRef = useRef(options.equal);
   useLayoutEffect(() => {
     keyRef.current = key;
     keepRef.current = keep;
@@ -77,6 +85,7 @@ export function useAsync<T>(key: string, load: (signal: AbortSignal, context: Lo
     enabledRef.current = enabled;
     freshRef.current = options.fresh === true;
     manualRef.current = options.keepOnManual === true;
+    equalRef.current = options.equal;
   });
   const generation = useRef(0);
   const controller = useRef<AbortController | null>(null);
@@ -121,7 +130,12 @@ export function useAsync<T>(key: string, load: (signal: AbortSignal, context: Lo
           // A queued event may have started a newer fresh read while settling.
           if (freshRef.current && id !== generation.current) return;
           if (keepRef.current) writeKept(asked, data);
-          setState({ status: "ready", data, error: null, refreshing: false });
+          setState((previous) => {
+            if (previous.status === "ready" && equalRef.current?.(previous.data, data)) {
+              return previous.refreshing ? { ...previous, refreshing: false } : previous;
+            }
+            return { status: "ready", data, error: null, refreshing: false };
+          });
         }
       },
       (error: unknown) => {
@@ -138,7 +152,9 @@ export function useAsync<T>(key: string, load: (signal: AbortSignal, context: Lo
         if (freshRef.current && id !== generation.current) return;
         // A read an event started never replaces what is on screen with an error.
         if (context.background && !freshRef.current) {
-          setState((previous) => (previous.status === "ready" ? { ...previous, refreshing: false } : previous));
+          setState((previous) =>
+            previous.status === "ready" && previous.refreshing ? { ...previous, refreshing: false } : previous,
+          );
           return;
         }
         setState((previous) => ({

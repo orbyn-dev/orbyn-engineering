@@ -1,6 +1,8 @@
 import { request } from "../../../api/client";
 import type { AlwaysOnObservation } from "../../../generated/AlwaysOnObservation";
 import type { AlwaysOnState } from "../../../generated/AlwaysOnState";
+import type { ApproveRoutineRequest } from "../../../generated/ApproveRoutineRequest";
+import type { BindRealityComparisonRequest } from "../../../generated/BindRealityComparisonRequest";
 import type { BrowserTakeoverStatus } from "../../../generated/BrowserTakeoverStatus";
 import type { CreateRoleGrantRequest } from "../../../generated/CreateRoleGrantRequest";
 import type { CreateRoutineChainRequest } from "../../../generated/CreateRoutineChainRequest";
@@ -15,9 +17,14 @@ import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoleGrant } from "../../../generated/CrewRoleGrant";
 import type { CrewRoleWorkspace } from "../../../generated/CrewRoleWorkspace";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
+import type { CrewRoutineReceipt } from "../../../generated/CrewRoutineReceipt";
 import type { CrewWorkerCheckpoint } from "../../../generated/CrewWorkerCheckpoint";
 import type { CrewWorkspacesState } from "../../../generated/CrewWorkspacesState";
-import type { RecordCandidateEvaluationRequest } from "../../../generated/RecordCandidateEvaluationRequest";
+import type { ImportRealityMeasurementsRequest } from "../../../generated/ImportRealityMeasurementsRequest";
+import type { LinkRoutineChainRequest } from "../../../generated/LinkRoutineChainRequest";
+import type { RealityBindingSummary } from "../../../generated/RealityBindingSummary";
+import type { RepairFeatureRequest } from "../../../generated/RepairFeatureRequest";
+import type { RepairProposalDecision } from "../../../generated/RepairProposalDecision";
 import type { RegisterFeatureHealthRequest } from "../../../generated/RegisterFeatureHealthRequest";
 import type { ReleaseControlRequest } from "../../../generated/ReleaseControlRequest";
 import type { SetFallbackPolicyRequest } from "../../../generated/SetFallbackPolicyRequest";
@@ -77,7 +84,11 @@ export function getWorkspaces(projectId: string, signal?: AbortSignal): Promise<
 }
 
 export function createRoleGrant(projectId: string, body: CreateRoleGrantRequest): Promise<CrewRoleGrant> {
-  return request<CrewRoleGrant>("POST", `${projectBase(projectId)}/workspaces/grants`, body);
+  // ts-rs types u64 as bigint, but JSON carries it as a number.
+  return request<CrewRoleGrant>("POST", `${projectBase(projectId)}/workspaces/grants`, {
+    ...body,
+    ttlSecs: Number(body.ttlSecs),
+  });
 }
 
 export function revokeRoleGrant(projectId: string, grantId: string): Promise<CrewRoleGrant> {
@@ -102,6 +113,18 @@ export function releaseWorkspaceControl(
   const id = validatePathSegment(workspaceId);
   return request<BrowserTakeoverStatus>("DELETE", `${projectBase(projectId)}/workspaces/${id}/takeover`, body);
 }
+export function heartbeatWorkspaceControl(
+  projectId: string,
+  workspaceId: string,
+  body: ReleaseControlRequest,
+): Promise<BrowserTakeoverStatus> {
+  const id = validatePathSegment(workspaceId);
+  return request<BrowserTakeoverStatus>(
+    "POST",
+    `${projectBase(projectId)}/workspaces/${id}/takeover/heartbeat`,
+    body,
+  );
+}
 
 export function teardownWorkspace(projectId: string, workspaceId: string): Promise<CrewRoleWorkspace> {
   const id = validatePathSegment(workspaceId);
@@ -117,13 +140,27 @@ export function startRealityRun(projectId: string, body: StartRealityRunRequest)
   return request<CrewRealityRun>("POST", `${projectBase(projectId)}/reality`, body);
 }
 
-export function evaluateRealityCandidate(
+export function getRealityRun(projectId: string, runId: string, signal?: AbortSignal): Promise<CrewRealityRun> {
+  const id = validatePathSegment(runId);
+  return request<CrewRealityRun>("GET", `${projectBase(projectId)}/reality/${id}`, undefined, signal);
+}
+
+export function bindRealityComparison(
   projectId: string,
   runId: string,
-  body: RecordCandidateEvaluationRequest,
+  body: BindRealityComparisonRequest,
+): Promise<RealityBindingSummary> {
+  const id = validatePathSegment(runId);
+  return request<RealityBindingSummary>("POST", `${projectBase(projectId)}/reality/${id}/bind`, body);
+}
+
+export function importRealityMeasurements(
+  projectId: string,
+  runId: string,
+  body: ImportRealityMeasurementsRequest,
 ): Promise<CrewRealityRun> {
   const id = validatePathSegment(runId);
-  return request<CrewRealityRun>("POST", `${projectBase(projectId)}/reality/${id}/evaluate`, body);
+  return request<CrewRealityRun>("POST", `${projectBase(projectId)}/reality/${id}/import`, body);
 }
 
 export function cancelRealityRun(projectId: string, runId: string): Promise<CrewRealityRun> {
@@ -143,6 +180,24 @@ export function createRoutineChain(projectId: string, body: CreateRoutineChainRe
 export function deleteRoutineChain(projectId: string, routineId: string): Promise<null> {
   const id = validatePathSegment(routineId);
   return request<null>("DELETE", `${projectBase(projectId)}/routines/${id}`);
+}
+
+export function approveRoutineChain(
+  projectId: string,
+  routineId: string,
+  body: ApproveRoutineRequest,
+): Promise<CrewRoutineReceipt> {
+  const id = validatePathSegment(routineId);
+  return request<CrewRoutineReceipt>("POST", `${projectBase(projectId)}/routines/${id}/approve`, body);
+}
+
+export function linkRoutineChain(
+  projectId: string,
+  routineId: string,
+  body: LinkRoutineChainRequest,
+): Promise<CrewRoutineChain> {
+  const id = validatePathSegment(routineId);
+  return request<CrewRoutineChain>("POST", `${projectBase(projectId)}/routines/${id}/link`, body);
 }
 
 // Phase 7: Continuous Feature Maintenance
@@ -166,6 +221,22 @@ export function setFeatureWatcher(
   return request<CrewFeatureHealth>("POST", `${projectBase(projectId)}/maintenance/features/${id}/watcher`, body);
 }
 
+export function setAllFeatureWatchers(
+  projectId: string,
+  body: SetFeatureWatcherRequest,
+): Promise<CrewMaintenanceState> {
+  return request<CrewMaintenanceState>("POST", `${projectBase(projectId)}/maintenance/watcher`, body);
+}
+
+export function requestFeatureRepair(
+  projectId: string,
+  featureId: string,
+  body: RepairFeatureRequest,
+): Promise<RepairProposalDecision> {
+  const id = validatePathSegment(featureId);
+  return request<RepairProposalDecision>("POST", `${projectBase(projectId)}/maintenance/features/${id}/repair`, body);
+}
+
 export function crewNextGenApi(projectId: string) {
   validatePathSegment(projectId);
   return {
@@ -183,18 +254,30 @@ export function crewNextGenApi(projectId: string) {
       takeWorkspaceControl(projectId, workspaceId, body),
     releaseWorkspaceControl: (workspaceId: string, body?: ReleaseControlRequest) =>
       releaseWorkspaceControl(projectId, workspaceId, body),
+    heartbeatWorkspaceControl: (workspaceId: string, body: ReleaseControlRequest) =>
+      heartbeatWorkspaceControl(projectId, workspaceId, body),
     teardownWorkspace: (workspaceId: string) => teardownWorkspace(projectId, workspaceId),
     getReality: (signal?: AbortSignal) => getReality(projectId, signal),
     startRealityRun: (body: StartRealityRunRequest) => startRealityRun(projectId, body),
-    evaluateRealityCandidate: (runId: string, body: RecordCandidateEvaluationRequest) =>
-      evaluateRealityCandidate(projectId, runId, body),
+    getRealityRun: (runId: string, signal?: AbortSignal) => getRealityRun(projectId, runId, signal),
+    bindRealityComparison: (runId: string, body: BindRealityComparisonRequest) =>
+      bindRealityComparison(projectId, runId, body),
+    importRealityMeasurements: (runId: string, body: ImportRealityMeasurementsRequest) =>
+      importRealityMeasurements(projectId, runId, body),
     cancelRealityRun: (runId: string) => cancelRealityRun(projectId, runId),
     getBriefing: (signal?: AbortSignal) => getBriefing(projectId, signal),
     createRoutineChain: (body: CreateRoutineChainRequest) => createRoutineChain(projectId, body),
+    approveRoutineChain: (routineId: string, body: ApproveRoutineRequest) =>
+      approveRoutineChain(projectId, routineId, body),
+    linkRoutineChain: (routineId: string, body: LinkRoutineChainRequest) =>
+      linkRoutineChain(projectId, routineId, body),
     deleteRoutineChain: (routineId: string) => deleteRoutineChain(projectId, routineId),
     getMaintenance: (signal?: AbortSignal) => getMaintenance(projectId, signal),
     registerFeatureHealth: (body: RegisterFeatureHealthRequest) => registerFeatureHealth(projectId, body),
     setFeatureWatcher: (featureId: string, body: SetFeatureWatcherRequest) =>
       setFeatureWatcher(projectId, featureId, body),
+    setAllFeatureWatchers: (body: SetFeatureWatcherRequest) => setAllFeatureWatchers(projectId, body),
+    requestFeatureRepair: (featureId: string, body: RepairFeatureRequest) =>
+      requestFeatureRepair(projectId, featureId, body),
   };
 }

@@ -1,7 +1,5 @@
 import { Component, type ReactNode } from "react";
 
-export type ContributionSurfaceMode = "contributions" | "fallback";
-
 export interface ContributionEntry<Props> {
   id: string;
   order: number;
@@ -12,22 +10,7 @@ export interface ContributionEntry<Props> {
 
 const CONTRIBUTION_ID_RE = /^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/;
 const MAX_ID_LEN = 96;
-const MODE_STORAGE_KEY = "orbyn.contributions.mode";
-
-let modeOverride: ContributionSurfaceMode | null = null;
 const isDevOrTest = () => Boolean(import.meta.env?.DEV || import.meta.env?.MODE === "test");
-
-export function setContributionSurfaceModeForTest(mode: ContributionSurfaceMode | null): void {
-  modeOverride = mode;
-}
-
-export function resolveContributionSurfaceMode(): ContributionSurfaceMode {
-  if (modeOverride !== null) return modeOverride;
-  try {
-    if (typeof window !== "undefined" && window.localStorage.getItem(MODE_STORAGE_KEY) === "fallback") return "fallback";
-  } catch { /* ignore unavailable storage */ }
-  return "contributions";
-}
 
 export function validateContributionEntries<T extends Pick<ContributionEntry<never>, "id" | "order">>(
   entries: readonly T[],

@@ -1,12 +1,67 @@
 // DEVELOPMENT ONLY. Round-16 design captures for W5's Chief monitoring delivery record: the
 // reachable Chief-thread SessionPanel "Monitoring record" (delivered/cleared rows + record note)
 // and the Context source row. Uses the mock crew-goals t-done session view (view.monitoring).
-import { click } from "./crewSessionFrames.mjs";
+import { click, crewSessionFixtures } from "./crewSessionFrames.mjs";
 
+const { sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute, workerEvents } = crewSessionFixtures;
+const wakeAt = new Date(2026, 11, 16, 10, 41, 0).toISOString();
+const wakeEvent = {
+  seq: 99, thread_id: "w-build", run_id: "run-1", ts: wakeAt,
+  event: {
+    type: "CUSTOM", name: "crew.wake_suppressed",
+    value: {
+      schema: 1, edge: "ci_recheck", reason: "redundant_unchanged",
+      recheck: 1, next_check_secs: 60, useful_work: true, authority_recheck: true,
+      at: wakeAt,
+    },
+  },
+};
+const wakeWorkerEventsRoute = { route: "**/api/threads/w-build/events*", events: [...workerEvents, wakeEvent] };
 const scrollTo = (top) => ({ do: "scroll", selector: ".crew-sp-scroll", top });
 const hoverRow = (text) => ({ do: "hover", selector: ".crew-sp-row", text });
+const openSessionDetails = [
+  click("button", "Session", { exact: true }),
+  { do: "focus", selector: ".crew-sp-scroll summary" },
+  { do: "press", key: "Enter" },
+  scrollTo(99999),
+];
+const openExplainTimeline = [
+  click("button", "Session", { exact: true }),
+  click("button", "Open conversation", { exact: true }),
+  click("button", "Explain execution", { prefix: true }),
+  click("tab", "Timeline"),
+  { do: "scroll", selector: ".crew-explain-panel", top: 99999 },
+];
 
 export const crewRound16Frames = {
+  // Wake suppression diagnostics: the Session Details record and Explain Timeline skip row,
+  // captured before (crew-goals / plain worker log) and after (crew-wake-suppression fixture).
+  "crew-wake-suppression-details-before": {
+    route: "#/threads/t-done",
+    scenario: "crew-goals",
+    steps: openSessionDetails,
+    wait: 1500,
+  },
+  "crew-wake-suppression-details": {
+    route: "#/threads/t-done",
+    scenario: "crew-wake-suppression",
+    steps: openSessionDetails,
+    wait: 1500,
+  },
+  "crew-wake-suppression-timeline-before": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, workerEventsRoute],
+    steps: openExplainTimeline,
+    wait: 1400,
+  },
+  "crew-wake-suppression-timeline": {
+    route: "#/threads/t-approval",
+    scenario: "crew",
+    pre: [sessionRoute, botsRoute, workerThreadRoute, wakeWorkerEventsRoute],
+    steps: openExplainTimeline,
+    wait: 1400,
+  },
   // crew-monitoring-delivery: Chief SessionPanel "Monitoring record" with delivered/cleared rows + note.
   "crew-monitoring-delivery": {
     route: "#/threads/t-done",

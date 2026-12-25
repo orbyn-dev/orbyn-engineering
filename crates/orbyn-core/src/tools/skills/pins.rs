@@ -56,10 +56,10 @@ impl SkillService {
         if let Some(pin) = self.pins.get(run_id) {
             return Ok(pin);
         }
-        let generation = self.revisions.generation();
-        // Reserve the generation before the inventory read, so a concurrent refresh and
-        // prune cannot drop the revision this pin is about to resolve.
-        self.revisions.pin_generation(generation);
+        // Hold readers and pin the current generation atomically before reading the
+        // inventory, so a rebuild cannot swap content between the read and the pin.
+        let _files = self.revisions.read_files();
+        let generation = self.revisions.pin_current_generation();
         let library_root = self
             .library_root_for_generation(generation)
             .inspect_err(|_| self.revisions.unpin_generation(generation))?;
@@ -130,18 +130,89 @@ impl SkillService {
         self.pins.insert(pin.clone());
         // A closed run's pin is no longer useful; keep active attempts only (and this
         // new one, which may be a warm-process placeholder not yet in the store).
-        let active: HashSet<String> = self
-            .store
-            .active_runs()
-            .map(|runs| runs.into_iter().map(|run| run.id).collect())
-            .unwrap_or_default();
-        let removed = self
-            .pins
-            .retain(|pin_run| pin_run == run_id || active.contains(pin_run));
-        for old in removed {
-            self.revisions.unpin_generation(old.library_generation());
-            self.forget_selection(old.run_id());
+        // Skip pruning on store read errors so a transient failure cannot evict other active runs' pins.
+        match self.store.active_runs() {
+            Ok(runs) => {
+                let active: HashSet<String> = runs.into_iter().map(|run| run.id).collect();
+                let removed = self
+                    .pins
+                    .retain(|pin_run| pin_run == run_id || active.contains(pin_run));
+                for old in removed {
+                    self.revisions.unpin_generation(old.library_generation());
+                    self.forget_selection(old.run_id());
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not read active runs while pruning skill pins");
+            }
         }
         Ok(pin)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orbyn_contracts::WorkspaceSetup;
+
+    use super::*;
+    use crate::project::workspace::Workspace;
+    use crate::store::Store;
+    use crate::testing::{TempDir, library};
+
+    async fn service_fixture() -> (TempDir, SkillService) {
+        let dir = TempDir::new();
+        let root = library(&dir.path().join("library"));
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let store = Arc::new(Store::open(&data.join("db"), "e").unwrap());
+        let workspace =
+            Arc::new(Workspace::new(store.clone(), data.clone(), "u".into(), None).unwrap());
+        workspace
+            .setup(WorkspaceSetup {
+                url: None,
+                adopt_path: Some(root.to_string_lossy().into_owned()),
+            })
+            .await
+            .unwrap();
+        (dir, SkillService::new(store, workspace, data))
+    }
+
+    #[tokio::test]
+    async fn pin_pruning_preserves_other_active_pins_when_store_read_fails() {
+        let (dir, service) = service_fixture().await;
+        service.pin_run("run-active-1", &[], false).unwrap();
+        assert!(service.pinned("run-active-1").is_some());
+
+        // Force store.active_runs() to return Err by dropping the runs table in SQLite.
+        let conn = rusqlite::Connection::open(dir.path().join("data/db")).unwrap();
+        conn.execute("DROP TABLE runs", []).unwrap();
+        drop(conn);
+
+        service.pin_run("run-active-2", &[], false).unwrap();
+        assert!(
+            service.pinned("run-active-1").is_some(),
+            "a transient store error while reading active_runs must not evict existing active pins"
+        );
+        assert!(service.pinned("run-active-2").is_some());
+    }
+
+    #[tokio::test]
+    async fn load_rejects_empty_file_argument_as_not_found() {
+        let (_dir, service) = service_fixture().await;
+        let allowed = vec!["how".to_owned()];
+        assert!(matches!(
+            service.load("how", Some(""), &allowed),
+            Err(CoreError::NotFound(what)) if what == "skill file"
+        ));
+        let skill_text = "---\nname: local-one\ndescription: \"Desc\"\n---\nbody\n";
+        service
+            .write_local_skill(crate::tools::local_skills::LocalSkillWrite::create(
+                skill_text,
+            ))
+            .unwrap();
+        assert!(matches!(
+            service.local.read("local-one", Some("")),
+            Err(CoreError::NotFound(what)) if what == "skill file"
+        ));
     }
 }

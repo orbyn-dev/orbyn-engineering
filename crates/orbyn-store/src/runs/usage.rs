@@ -21,7 +21,18 @@ pub struct CumulativeTokens {
 
 impl Store {
     pub fn record_usage(&self, run_id: &str, usage: &ThreadUsage) -> Result<()> {
+        self.record_usage_with_summary(run_id, usage, None)
+    }
+
+    /// Keep the live thread reading and its optional, distinct run total in one write.
+    pub fn record_usage_with_summary(
+        &self,
+        run_id: &str,
+        usage: &ThreadUsage,
+        summary: Option<&ThreadUsage>,
+    ) -> Result<()> {
         let text = serde_json::to_string(usage)?;
+        let summary = summary.map(serde_json::to_string).transpose()?;
         self.commit(|tx, _| {
             let guard = guard_active(tx, &self.epoch, run_id)?;
             tx.execute(
@@ -30,7 +41,41 @@ impl Store {
             )?;
             tx.execute(
                 "UPDATE runs SET usage = ?2 WHERE id = ?1",
-                params![run_id, text],
+                params![run_id, summary.as_deref().unwrap_or(&text)],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Clear a provisional reading only if the current run still holds that kind of usage.
+    pub fn clear_run_usage_if(
+        &self,
+        run_id: &str,
+        matches: impl FnOnce(&ThreadUsage) -> bool,
+    ) -> Result<()> {
+        self.commit(|tx, _| {
+            guard_active(tx, &self.epoch, run_id)?;
+            let text: Option<String> =
+                tx.query_row("SELECT usage FROM runs WHERE id = ?1", [run_id], |row| {
+                    row.get(0)
+                })?;
+            if let Some(text) = text
+                && matches(&serde_json::from_str(&text)?)
+            {
+                tx.execute("UPDATE runs SET usage = NULL WHERE id = ?1", [run_id])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Record a live reading already billed to an earlier run, under the active run guard.
+    pub fn record_thread_usage_only(&self, run_id: &str, usage: &ThreadUsage) -> Result<()> {
+        let text = serde_json::to_string(usage)?;
+        self.commit(|tx, _| {
+            let guard = guard_active(tx, &self.epoch, run_id)?;
+            tx.execute(
+                "UPDATE threads SET usage = ?2 WHERE id = ?1",
+                params![guard.thread_id, text],
             )?;
             Ok(())
         })
@@ -226,7 +271,7 @@ fn extract_run_tokens(engine: &str, usage: &ThreadUsage) -> CumulativeTokens {
         };
     }
     if raw.get("inputTokens").is_some() || raw.get("outputTokens").is_some() {
-        let tokens_in = raw.get("inputTokens").and_then(Value::as_u64);
+        let in_key = raw.get("inputTokens").and_then(Value::as_u64);
         let tokens_out = raw.get("outputTokens").and_then(Value::as_u64);
         let cache_read = raw.get("cacheReadTokens").and_then(Value::as_u64);
         let cache_write = raw.get("cacheWriteTokens").and_then(Value::as_u64);
@@ -237,6 +282,24 @@ fn extract_run_tokens(engine: &str, usage: &ThreadUsage) -> CumulativeTokens {
                     .unwrap_or(0)
                     .saturating_add(cache_write.unwrap_or(0)),
             ),
+        };
+        let disjoint = raw
+            .get("inputAccounting")
+            .or_else(|| raw.get("input_accounting"))
+            .and_then(Value::as_str)
+            == Some("disjoint");
+        let tokens_in = if disjoint {
+            if in_key.is_some() || tokens_cached.is_some() {
+                Some(
+                    in_key
+                        .unwrap_or(0)
+                        .saturating_add(tokens_cached.unwrap_or(0)),
+                )
+            } else {
+                None
+            }
+        } else {
+            in_key
         };
         let tokens_total = usage.total_tokens.or_else(|| {
             Some(

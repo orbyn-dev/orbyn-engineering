@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS, recordingTarget, takeOf } from "./snapshotFixture.tes
 let mock: ReturnType<typeof createSnapshotMock>;
 
 beforeEach(() => {
+  useUi.setState(useUi.getInitialState(), true);
   mock = createSnapshotMock({ manual: true });
   installSnapshotTransport(mock);
 });
@@ -65,6 +66,7 @@ describe("settings", () => {
   it("sends the full settings on every change", async () => {
     await start();
     const changes = [
+      [{ snapshotEnabled: false }, { snapshot_enabled: false }],
       [{ snapshotEnabled: true }, { snapshot_enabled: true }],
       [{ snapshotIncludeAccessibility: true }, { snapshot_include_accessibility: true }],
       [{ snapshotPlaySound: false }, { snapshot_play_sound: false }],
@@ -121,6 +123,7 @@ describe("capturing", () => {
   });
 
   it("does not capture while the setting is off", async () => {
+    useUi.getState().setPrefs({ snapshotEnabled: false });
     await start();
     const { target } = recordingTarget();
     useSnapshot.getState().registerTarget(target);
@@ -129,33 +132,31 @@ describe("capturing", () => {
     expect(mock.calls.some((call) => call.command === "snapshot_capture")).toBe(false);
   });
 
-  it("takes the capture on ready and hands it to the target", async () => {
+  it("takes the capture on ready and attaches it directly to the target while focusing composer", async () => {
     mock.setTake(takeOf());
     await start();
     useUi.getState().setPrefs({ snapshotEnabled: true });
     await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
-    const { target, delivered, phases } = recordingTarget();
-    useSnapshot.getState().registerTarget(target);
+    const rec = recordingTarget();
+    useSnapshot.getState().registerTarget(rec.target);
     await useSnapshot.getState().captureFromPerson();
     const id = useSnapshot.getState().capture?.id;
     expect(id).toBeTruthy();
     mock.emit("snapshot://ready", { id });
-    await vi.waitFor(() => expect(useSnapshot.getState().review).not.toBeNull());
-    expect(delivered).toHaveLength(0);
-    await useSnapshot.getState().attach(useSnapshot.getState().review!.draft.captureId, false);
-    await vi.waitFor(() => expect(delivered).toHaveLength(1));
+    await vi.waitFor(() => expect(rec.delivered).toHaveLength(1));
+    expect(rec.focusCalls).toBe(1);
     expect(mock.calls.map((call) => call.command)).toEqual(
       expect.arrayContaining(["snapshot_capture", "snapshot_take"]),
     );
-    expect(delivered[0]).toMatchObject({ name: "Snap Shot · Safari.png", source: expect.objectContaining({ app_name: "Safari" }) });
-    expect(phases.at(-1)).toBeNull();
+    expect(rec.delivered[0]).toMatchObject({ name: "Snap Shot · Safari.png", source: expect.objectContaining({ app_name: "Safari" }) });
+    expect(rec.phases.at(-1)).toBeNull();
     expect(useUi.getState().toasts.at(-1)?.text).toBe(
       "Captured Safari · it is a draft in Fix login redirect. Nothing is sent until you send it.",
     );
     expect(useUi.getState().toasts.at(-1)?.kind).toBe("done");
   });
 
-  it("discards a reviewed image when its original composer disappears", async () => {
+  it("discards an in-flight capture when its original composer disappears before ready", async () => {
     mock.setTake(takeOf());
     await start();
     useUi.getState().setPrefs({ snapshotEnabled: true });
@@ -164,13 +165,11 @@ describe("capturing", () => {
     const unregister = useSnapshot.getState().registerTarget(first.target);
     await useSnapshot.getState().captureFromPerson();
     const id = useSnapshot.getState().capture!.id;
-    mock.emit("snapshot://ready", { id });
-    await vi.waitFor(() => expect(useSnapshot.getState().review).not.toBeNull());
     unregister();
     const next = recordingTarget();
     useSnapshot.getState().registerTarget(next.target);
-    await useSnapshot.getState().attach(id, false);
-    expect(useSnapshot.getState().review).toBeNull();
+    mock.emit("snapshot://ready", { id });
+    await Promise.resolve();
     expect(first.delivered).toEqual([]);
     expect(next.delivered).toEqual([]);
     expect(mock.calls).toContainEqual({ command: "snapshot_discard", args: { id } });
@@ -240,9 +239,6 @@ describe("capturing", () => {
     const { target, delivered, phases } = recordingTarget();
     useSnapshot.getState().registerTarget(target);
     await useSnapshot.getState().captureFromPerson();
-    await vi.waitFor(() => expect(useSnapshot.getState().review).not.toBeNull());
-    expect(delivered).toHaveLength(0);
-    await useSnapshot.getState().attach(useSnapshot.getState().review!.draft.captureId, false);
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
     expect(delivered[0]).toMatchObject({ captureId: "snap-early", source: expect.objectContaining({ app_name: "Safari" }) });
     expect(useSnapshot.getState().capture).toBeNull();
@@ -272,9 +268,6 @@ describe("capturing", () => {
     expect(mock.calls.at(-1)).toEqual({ command: "snapshot_setup", args: { action: "test_capture" } });
     mock.emit("snapshot://started", { id: "test-1" });
     mock.emit("snapshot://ready", { id: "test-1" });
-    await vi.waitFor(() => expect(useSnapshot.getState().review).not.toBeNull());
-    expect(delivered).toHaveLength(0);
-    await useSnapshot.getState().attach(useSnapshot.getState().review!.draft.captureId, false);
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
     expect(useSnapshot.getState().testCaptureWorked).toBe(true);
   });
@@ -351,6 +344,86 @@ describe("failures and exclusions", () => {
     mock.emit("snapshot://excluded", { app_name: "1Password", window_title: "Private vault" });
     await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("Not captured: 1Password"));
     expect(useUi.getState().toasts.at(-1)?.text).not.toContain("Private vault");
+    expect(useUi.getState().toasts.at(-1)?.action?.label).toBe("Open Settings");
+  });
+
+  it("clears the capturing state silently on snapshot://cancelled with no error toast", async () => {
+    await start();
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
+    const { target, phases } = recordingTarget();
+    useSnapshot.getState().registerTarget(target);
+    await useSnapshot.getState().captureFromPerson();
+    const id = useSnapshot.getState().capture!.id;
+    const toastsBefore = useUi.getState().toasts.length;
+
+    mock.emit("snapshot://cancelled", { id });
+    expect(useSnapshot.getState().capture).toBeNull();
+    expect(phases.at(-1)).toBeNull();
+    expect(useUi.getState().toasts).toHaveLength(toastsBefore);
+  });
+
+  it("surfaces structured shell diagnostic message on snapshot://failed", async () => {
+    await start();
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
+    const { target } = recordingTarget();
+    useSnapshot.getState().registerTarget(target);
+    await useSnapshot.getState().captureFromPerson();
+    const id = useSnapshot.getState().capture!.id;
+
+    mock.emit("snapshot://failed", { id, reason: "capture_error", message: "SCScreenshotManager failed: stream busy" });
+    await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("SCScreenshotManager failed: stream busy"));
+  });
+
+  it("strips noisy trailing internal diagnostic brackets from permission and capture_error toasts", async () => {
+    await start();
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
+    useSnapshot.getState().registerTarget(recordingTarget().target);
+
+    await useSnapshot.getState().captureFromPerson();
+    mock.emit("snapshot://failed", {
+      id: useSnapshot.getState().capture!.id,
+      reason: "permission",
+      message: "Screen Recording permission is required in System Settings. [CGPreflightScreenCaptureAccess: Screen Recording TCC access not granted]",
+    });
+    await vi.waitFor(() =>
+      expect(useUi.getState().toasts.at(-1)?.text).toBe("Screen Recording is not allowed. Screen Recording permission is required in System Settings."),
+    );
+    expect(useUi.getState().toasts.at(-1)?.action?.label).toBe("Allow Screen Recording");
+
+    await useSnapshot.getState().captureFromPerson();
+    mock.emit("snapshot://failed", {
+      id: useSnapshot.getState().capture!.id,
+      reason: "capture_error",
+      message: "Window capture could not start. [SCShareableContent::get: declined]",
+    });
+    await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toBe("Could not capture. Window capture could not start."));
+
+    await useSnapshot.getState().captureFromPerson();
+    mock.emit("snapshot://failed", {
+      id: useSnapshot.getState().capture!.id,
+      reason: "permission",
+      message: "[CGPreflightScreenCaptureAccess: denied]",
+    });
+    await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("macOS has not allowed Screen Recording for Orbyn."));
+  });
+
+  it("surfaces a capture failure toast and delivers nothing when snapshot_take returns invalid base64", async () => {
+    mock.setTake(takeOf({ png_base64: "%%%not-base64%%%" }));
+    await start();
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
+    const { target, delivered, phases } = recordingTarget();
+    useSnapshot.getState().registerTarget(target);
+    await useSnapshot.getState().captureFromPerson();
+    mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("Could not capture"));
+    expect(useUi.getState().toasts.at(-1)?.kind).toBe("failed");
+    expect(delivered).toHaveLength(0);
+    expect(useSnapshot.getState().capture).toBeNull();
+    expect(phases.at(-1)).toBeNull();
   });
 });
 
@@ -364,9 +437,6 @@ describe("the no-thread composer", () => {
     useSnapshot.getState().registerTarget(target);
     await useSnapshot.getState().captureFromPerson();
     mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
-    await vi.waitFor(() => expect(useSnapshot.getState().review).not.toBeNull());
-    expect(delivered).toHaveLength(0);
-    await useSnapshot.getState().attach(useSnapshot.getState().review!.draft.captureId, false);
     await vi.waitFor(() => expect(delivered).toHaveLength(1));
     expect(useUi.getState().toasts.at(-1)?.text).toBe(
       "Captured Safari · no thread is open, so it is a draft in the new-thread composer. Nothing is sent.",

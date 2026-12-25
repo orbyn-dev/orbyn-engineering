@@ -23,14 +23,19 @@ export function useSnapshotDraftFlow({
   scopeKey = threadId,
   label,
   disabled = false,
+  menu = false,
   receive,
+  focus,
 }: {
   kind: "thread" | "draft";
   threadId: string | null;
   scopeKey?: string | null;
   label: string;
   disabled?: boolean;
+  /** The composer's + menu draws the button as a menu row. */
+  menu?: boolean;
   receive(draft: SnapShotDraft): Promise<void>;
+  focus?(): void;
 }): SnapshotDraftFlow {
   const status = useSnapshot((state) => state.status);
   const state = useSnapshot((state) => state.state);
@@ -42,6 +47,8 @@ export function useSnapshotDraftFlow({
   const [capturing, setCapturing] = useState(false);
   const receiveRef = useRef(receive);
   receiveRef.current = receive;
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
   const labelRef = useRef(label);
   labelRef.current = label;
 
@@ -53,6 +60,7 @@ export function useSnapshotDraftFlow({
     },
     receive: (draft) => receiveRef.current(draft),
     phase: (phase) => setCapturing(phase === "capturing"),
+    focus: () => focusRef.current?.(),
   }), [kind, scopeKey]);
 
   useLayoutEffect(() => {
@@ -76,6 +84,7 @@ export function useSnapshotDraftFlow({
         platform={state.platform}
         shortcut={shortcut}
         threadId={threadId}
+        menu={menu}
       />
     ) : null,
     cancel() {

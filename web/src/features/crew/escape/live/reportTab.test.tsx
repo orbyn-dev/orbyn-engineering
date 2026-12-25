@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { escapeReportOf } from "../../../../../mock/escapeReport";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { LiveEscapes } from "./LiveEscapes";
 import { log, project, row, stubFetch, type Answer, type Call } from "./support";
 
@@ -25,6 +26,7 @@ function Routed() {
 
 beforeEach(() => {
   window.location.hash = "#/settings/crew/escapes?repo=p-app";
+  useConnection.setState({ crewPreview: true });
   const calls: Call[] = [];
   stubFetch(
     {
@@ -80,7 +82,7 @@ describe("the Report tab", () => {
 
     await user.click(screen.getByRole("tab", { name: "All escapes" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "All escapes" })).toHaveAttribute("aria-selected", "true"));
-    expect(screen.getAllByText("Escape log", { selector: "b" })).toHaveLength(2);
+    expect(screen.getAllByText("Escape log", { selector: "b" })).toHaveLength(1);
     expect(screen.queryByText("Escape report", { selector: "b" })).toBeNull();
     expect(screen.getByRole("tab", { name: /^Possible/ })).toHaveAttribute("aria-selected", "false");
   });

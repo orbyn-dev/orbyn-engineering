@@ -47,6 +47,12 @@ pub fn quick_launcher(service: &Url) -> Url {
     target
 }
 
+pub fn live_pill(service: &Url) -> Url {
+    let mut target = application(service);
+    target.set_fragment(Some("/live-pill"));
+    target
+}
+
 pub fn startup() -> Url {
     Url::parse(if cfg!(windows) {
         "http://orbyn-startup.localhost/index.html"
@@ -159,6 +165,17 @@ pub fn is_product_caller(label: &str, url: &Url) -> bool {
 /// may call the quick-launcher state/navigation commands.
 pub fn is_shell_surface_caller(label: &str, url: &Url) -> bool {
     (label == "main" || label == "menubar" || label == "quick-launcher") && is_application(url)
+}
+
+/// The bundled product document's main window and floating `live-pill` window may call the
+/// live-pill lifecycle commands and pill-scoped safety controls.
+pub fn is_live_pill_caller(label: &str, url: &Url) -> bool {
+    (label == "main" || label == "live-pill") && is_application(url)
+}
+
+/// Only the floating `live-pill` window on the bundled origin may emit pill-to-main actions.
+pub fn is_live_pill_only_caller(label: &str, url: &Url) -> bool {
+    label == "live-pill" && is_application(url)
 }
 
 /// The startup commands (retry, show log, quit) belong only to the separate, static
@@ -394,21 +411,25 @@ mod tests {
             .collect();
         granted.sort();
         let expected_perms: Vec<&str> = "\
+            allow-close-computer-use-grant-companion \
             allow-code-quit-guard allow-computer-overlay-clear allow-computer-overlay-dispatch \
             allow-computer-overlay-set-mode allow-computer-overlay-state \
             allow-computer-permissions-open-pane allow-computer-permissions-start-poll \
             allow-computer-permissions-status allow-computer-permissions-stop-poll \
-            allow-computer-safety-panic-stop allow-computer-safety-start \
-            allow-computer-safety-status allow-computer-safety-stop allow-crew-presence \
-            allow-menubar-action allow-person-key allow-pick-folder \
+            allow-computer-preview-acquire allow-computer-preview-release allow-computer-preview-status \
+            allow-computer-safety-configure allow-computer-safety-panic-stop allow-computer-safety-start \
+            allow-computer-safety-status allow-computer-safety-stop allow-computer-use-tcc-status allow-crew-presence \
+            allow-live-pill-hide allow-live-pill-set-bounds allow-live-pill-show \
+            allow-live-pill-state allow-live-pill-sync allow-live-pill-toggle \
+            allow-menubar-action allow-open-computer-use-grant-companion allow-person-key allow-pick-folder \
             allow-quick-launcher-configure allow-quick-launcher-hide allow-quick-launcher-open \
-            allow-quick-launcher-setup allow-quick-launcher-state allow-quit-core \
-            allow-restart-core allow-reveal-saved-run-page allow-save-run-page \
+            allow-quick-launcher-setup allow-quick-launcher-state allow-quit-core allow-resolve-code-reload \
+            allow-restart-core allow-reveal-saved-run-page allow-save-run-page allow-set-code-menu-state \
             allow-show-core-log allow-snapshot-capture allow-snapshot-configure \
             allow-snapshot-discard allow-snapshot-setup allow-snapshot-state \
-            allow-snapshot-take allow-voice-list-models allow-voice-start allow-voice-status \
-            allow-voice-stop allow-window-menu-run allow-window-set-maximize-rect \
-            allow-window-set-theme core:event:allow-listen core:event:allow-unlisten"
+            allow-snapshot-take allow-voice-cancel allow-voice-configure-hotkey allow-voice-list-models \
+            allow-voice-live-capture-set-muted allow-voice-live-capture-set-speaking allow-voice-live-capture-start allow-voice-live-capture-stop allow-voice-start allow-voice-status allow-voice-stop allow-window-menu-run \
+            allow-window-set-maximize-rect allow-window-set-theme core:event:allow-listen core:event:allow-unlisten"
             .split_whitespace()
             .collect();
         assert_eq!(granted, expected_perms);
@@ -418,7 +439,7 @@ mod tests {
         let (list, _) = tail.split_once(']').unwrap();
         let handlers: Vec<_> = list.split(',').map(str::trim).collect();
         let expected_handlers: Vec<&str> = "\
-            restart_core show_core_log quit_core window_actions::quit::code_quit_guard \
+            restart_core show_core_log quit_core window_actions::quit::code_quit_guard window_actions::quit::resolve_code_reload menu::set_code_menu_state \
             presence::crew_presence person_key::person_key folder_picker::pick_folder \
             run_page_save::save_run_page run_page_save::reveal_saved_run_page \
             snapshot::snapshot_state snapshot::snapshot_configure snapshot::snapshot_capture \
@@ -429,14 +450,13 @@ mod tests {
             window_frame::window_menu_run window_frame::window_set_maximize_rect \
             chrome::window_set_theme computer_overlay::computer_overlay_dispatch \
             computer_overlay::computer_overlay_clear computer_overlay::computer_overlay_set_mode \
-            computer_overlay::computer_overlay_state computer_safety::computer_safety_start \
-            computer_safety::computer_safety_stop computer_safety::computer_safety_status \
-            computer_safety::computer_safety_panic_stop \
-            computer_safety::computer_permissions_status \
-            computer_safety::computer_permissions_open_pane \
-            computer_safety::computer_permissions_start_poll \
-            computer_safety::computer_permissions_stop_poll \
-            voice::voice_status voice::voice_start voice::voice_stop voice::voice_list_models"
+            computer_overlay::computer_overlay_state computer_safety::computer_safety_start computer_safety::computer_safety_configure \
+            computer_safety::computer_safety_stop computer_safety::computer_safety_status computer_safety::computer_safety_panic_stop \
+            computer_safety::computer_permissions_status computer_safety::computer_permissions_open_pane computer_safety::computer_permissions_start_poll computer_safety::computer_permissions_stop_poll \
+            computer_safety::open_computer_use_grant_companion computer_safety::close_computer_use_grant_companion computer_safety::computer_use_tcc_status \
+            computer_safety::computer_preview_acquire computer_safety::computer_preview_release computer_safety::computer_preview_status \
+            voice::voice_status voice::voice_start voice::voice_stop voice::voice_cancel voice::voice_configure_hotkey voice::voice_list_models voice::voice_live_capture_start voice::voice_live_capture_set_muted voice::voice_live_capture_set_speaking voice::voice_live_capture_stop \
+            live_pill::live_pill_show live_pill::live_pill_hide live_pill::live_pill_toggle live_pill::live_pill_set_bounds live_pill::live_pill_state live_pill::live_pill_sync live_pill::live_pill_action"
             .split_whitespace()
             .collect();
         assert_eq!(handlers, expected_handlers);
@@ -481,7 +501,8 @@ mod tests {
                 "main-macos",
                 "main-windows",
                 "shell-windows",
-                "computer-overlay"
+                "computer-overlay",
+                "live-pill"
             ])
         );
         let overlay_cap: serde_json::Value =
@@ -509,7 +530,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .map(|item| item.as_str().unwrap().to_string())
+            .map(|i| i.as_str().unwrap())
             .collect();
         shell_granted.sort();
         assert_eq!(
@@ -529,53 +550,26 @@ mod tests {
             let path = entry.unwrap().path();
             if path
                 .file_name()
-                .is_some_and(|name| name == "main.json" || name == "main-macos.json")
+                .is_some_and(|n| n == "main.json" || n == "main-macos.json")
             {
                 continue;
             }
             let text = std::fs::read_to_string(&path).unwrap();
-            for permission in [
-                "restart-core",
-                "show-core-log",
-                "quit-core",
-                "code-quit-guard",
-                "restart_core",
-                "show_core_log",
-                "quit_core",
-                "snapshot-state",
-                "snapshot-configure",
-                "snapshot-capture",
-                "snapshot-take",
-                "snapshot-discard",
-                "snapshot-setup",
-                "snapshot_state",
-                "snapshot_configure",
-                "snapshot_capture",
-                "snapshot_take",
-                "snapshot_discard",
-                "snapshot_setup",
-                "quick-launcher-configure",
-                "quick-launcher-setup",
-                "quick_launcher_configure",
-                "quick_launcher_setup",
-            ] {
-                assert!(
-                    !text.contains(permission),
-                    "{} grants {permission}",
-                    path.display()
-                );
+            for permission in "restart-core show-core-log quit-core code-quit-guard resolve-code-reload set-code-menu-state restart_core show_core_log quit_core resolve_code_reload set_code_menu_state snapshot-state snapshot-configure snapshot-capture snapshot-take snapshot-discard snapshot-setup snapshot_state snapshot_configure snapshot_capture snapshot_take snapshot_discard snapshot_setup quick-launcher-configure quick-launcher-setup quick_launcher_configure quick_launcher_setup".split_whitespace() {
+                assert!(!text.contains(permission), "{} grants {permission}", path.display());
             }
         }
         // The commands are listed in the build script, so no other capability file or
         // plugin default can grant them silently.
         let build = include_str!("../build.rs");
         for command in "\
-            restart_core show_core_log quit_core code_quit_guard crew_presence person_key \
+            restart_core show_core_log quit_core code_quit_guard resolve_code_reload set_code_menu_state crew_presence person_key \
             pick_folder save_run_page reveal_saved_run_page snapshot_state snapshot_configure \
             snapshot_capture snapshot_take snapshot_discard snapshot_setup quick_launcher_state \
             quick_launcher_configure quick_launcher_setup quick_launcher_open quick_launcher_hide \
             menubar_action window_menu_run window_set_maximize_rect window_set_theme \
-            voice_status voice_start voice_stop voice_list_models"
+            voice_status voice_start voice_stop voice_cancel voice_configure_hotkey voice_list_models voice_live_capture_start voice_live_capture_set_muted voice_live_capture_set_speaking voice_live_capture_stop \
+            live_pill_show live_pill_hide live_pill_toggle live_pill_set_bounds live_pill_state live_pill_sync live_pill_action"
             .split_whitespace()
         {
             assert!(build.contains(&format!("\"{command}\"")), "{command}");
@@ -586,21 +580,8 @@ mod tests {
     fn the_snapshot_commands_refuse_the_startup_and_preview_documents() {
         let service = Url::parse("http://127.0.0.1:30001/?token=test").unwrap();
         let product = application(&service);
-        let snapshot_commands = [
-            "snapshot_state",
-            "snapshot_configure",
-            "snapshot_capture",
-            "snapshot_take",
-            "snapshot_discard",
-            "snapshot_setup",
-        ];
-        for &command in &snapshot_commands {
-            assert!(is_product_caller("main", &product), "{command}");
-            assert!(
-                !is_product_caller("preview-thread-1", &product),
-                "{command} from a preview window"
-            );
-        }
+        assert!(is_product_caller("main", &product));
+        assert!(!is_product_caller("preview-thread-1", &product));
         for denied in [
             startup(),
             restarting(),
@@ -608,20 +589,10 @@ mod tests {
             Url::parse("http://127.0.0.1:30001/?token=test").unwrap(),
             Url::parse("https://example.com/index.html").unwrap(),
         ] {
-            for &command in &snapshot_commands {
-                assert!(
-                    !is_product_caller("main", &denied),
-                    "{command} from {denied}"
-                );
-            }
+            assert!(!is_product_caller("main", &denied), "from {denied}");
         }
         let preview = preview(&service, "thread-1", "tab_1").unwrap();
-        for &command in &snapshot_commands {
-            assert!(
-                !is_product_caller("preview-thread-1", &preview),
-                "{command} from a preview window"
-            );
-        }
+        assert!(!is_product_caller("preview-thread-1", &preview));
     }
 
     #[test]

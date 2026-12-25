@@ -3,7 +3,8 @@
 use super::check_opaque;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::source_control::forge::{self, fetch_pull};
+use crate::source_control::forge::auth_context::with_optional_forge_auth;
+use crate::source_control::forge::{self, fetch_pull, forge_of};
 use orbyn_contracts::{
     AddPullComment, EditPullComment, MergePull, PullBulkResult, PullCandidate, PullRequestDetail,
     PullWorkItems, ReactPullComment, SetFilesViewed, SetPullPeople, SetPullWorkItem, SubmitReview,
@@ -13,6 +14,37 @@ use serde_json::json;
 use std::path::Path;
 
 impl Core {
+    pub async fn merge_pull(
+        &self,
+        id: &str,
+        number: u64,
+        options: &MergePull,
+        actor: &str,
+    ) -> Result<()> {
+        let thread = self.scm_thread(id)?;
+        let cwd = Path::new(&thread.cwd);
+        let forge = forge_of(cwd).await?;
+        self.ensure_host_enabled(forge)?;
+        let auth = self
+            .enforce_checkout_forge_write(cwd, Some(&thread.project_id))
+            .await?;
+        self.scm_audit(actor, "git.merge", &number.to_string(), Some(id))?;
+        let options = self.resolve_merge_options(&thread.project_id, options)?;
+        let outcome =
+            with_optional_forge_auth(auth, forge::merge(forge, cwd, number, &options)).await;
+        self.scm_reads.pull_changed(&thread.project_id, number);
+        outcome?;
+        self.refresh_pulls(id).await.map(|_| ())
+    }
+
+    fn resolve_merge_options(&self, project_id: &str, options: &MergePull) -> Result<MergePull> {
+        let mut resolved = options.clone();
+        let setting =
+            self.preference("remove_agent_credits_on_merge", Some(project_id))? == json!(true);
+        resolved.strip_credits = strips_credits(&resolved, setting);
+        Ok(resolved)
+    }
+
     pub async fn pull_work_items(&self, project_id: &str, number: u64) -> Result<PullWorkItems> {
         let (project, forge) = self.pull_site(project_id).await?;
         forge::pull_work_items(forge, Path::new(&project.path), number).await
@@ -48,9 +80,11 @@ impl Core {
         if request.body.trim().is_empty() {
             return Err(CoreError::Invalid("Write a comment first.".into()));
         }
-        let (project, forge) = self.pull_site(project_id).await?;
+        let (project, forge, auth) = self.pull_write_site(project_id).await?;
+        let cwd = Path::new(&project.path);
         self.scm_audit(actor, "git.pull_comment", &number.to_string(), None)?;
-        let outcome = forge::add_comment(forge, Path::new(&project.path), number, request).await;
+        let outcome =
+            with_optional_forge_auth(auth, forge::add_comment(forge, cwd, number, request)).await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -64,11 +98,14 @@ impl Core {
         actor: &str,
     ) -> Result<()> {
         check_opaque(comment)?;
-        let (project, forge) = self.pull_site(project_id).await?;
-        self.scm_audit(actor, "git.pull_comment_edit", comment, None)?;
+        let (project, forge, auth) = self.pull_write_site(project_id).await?;
         let cwd = Path::new(&project.path);
-        let outcome =
-            forge::edit_comment(forge, cwd, number, comment, &request.kind, &request.body).await;
+        self.scm_audit(actor, "git.pull_comment_edit", comment, None)?;
+        let outcome = with_optional_forge_auth(
+            auth,
+            forge::edit_comment(forge, cwd, number, comment, &request.kind, &request.body),
+        )
+        .await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -81,10 +118,13 @@ impl Core {
         request: &ReactPullComment,
     ) -> Result<()> {
         check_opaque(comment)?;
-        let (project, forge) = self.pull_site(project_id).await?;
+        let (project, forge, auth) = self.pull_write_site(project_id).await?;
         let cwd = Path::new(&project.path);
-        let outcome =
-            forge::react(forge, cwd, number, comment, &request.kind, &request.content).await;
+        let outcome = with_optional_forge_auth(
+            auth,
+            forge::react(forge, cwd, number, comment, &request.kind, &request.content),
+        )
+        .await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -98,10 +138,14 @@ impl Core {
         actor: &str,
     ) -> Result<()> {
         check_opaque(thread)?;
-        let (project, forge) = self.pull_site(project_id).await?;
-        self.scm_audit(actor, "git.pull_thread_resolve", thread, None)?;
+        let (project, forge, auth) = self.pull_write_site(project_id).await?;
         let cwd = Path::new(&project.path);
-        let outcome = forge::set_thread_resolved(forge, cwd, number, thread, resolved).await;
+        self.scm_audit(actor, "git.pull_thread_resolve", thread, None)?;
+        let outcome = with_optional_forge_auth(
+            auth,
+            forge::set_thread_resolved(forge, cwd, number, thread, resolved),
+        )
+        .await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -127,10 +171,10 @@ impl Core {
                 "Name a reply, a resolved value, or both.".into(),
             ));
         }
-        let (project, forge) = self.pull_site(project_id).await?;
-        self.scm_audit(actor, "git.pull_thread_respond", thread, None)?;
+        let (project, forge, auth) = self.pull_write_site(project_id).await?;
         let cwd = Path::new(&project.path);
-        let outcome = async {
+        self.scm_audit(actor, "git.pull_thread_respond", thread, None)?;
+        let outcome = with_optional_forge_auth(auth, async {
             if let Some(body) = body {
                 forge::reply_to_thread(forge, cwd, number, thread, body).await?;
             }
@@ -148,7 +192,7 @@ impl Core {
                 return Err(error);
             }
             Ok(())
-        }
+        })
         .await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
@@ -161,9 +205,11 @@ impl Core {
         review: &SubmitReview,
         actor: &str,
     ) -> Result<()> {
-        let (project, forge) = self.pull_site(project_id).await?;
+        let (project, forge, auth) = self.pull_write_site(project_id).await?;
+        let cwd = Path::new(&project.path);
         self.scm_audit(actor, "git.review", &number.to_string(), None)?;
-        let outcome = forge::submit_review(forge, Path::new(&project.path), number, review).await;
+        let outcome =
+            with_optional_forge_auth(auth, forge::submit_review(forge, cwd, number, review)).await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -187,9 +233,11 @@ impl Core {
         change: &SetPullPeople,
         actor: &str,
     ) -> Result<()> {
-        let (project, forge) = self.pull_site(project_id).await?;
+        let (project, forge, auth) = self.pull_write_site(project_id).await?;
+        let cwd = Path::new(&project.path);
         self.scm_audit(actor, "git.pull_reviewers", &number.to_string(), None)?;
-        let outcome = forge::set_reviewers(forge, Path::new(&project.path), number, change).await;
+        let outcome =
+            with_optional_forge_auth(auth, forge::set_reviewers(forge, cwd, number, change)).await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -201,9 +249,11 @@ impl Core {
         change: &SetPullPeople,
         actor: &str,
     ) -> Result<()> {
-        let (project, forge) = self.pull_site(project_id).await?;
+        let (project, forge, auth) = self.pull_write_site(project_id).await?;
+        let cwd = Path::new(&project.path);
         self.scm_audit(actor, "git.pull_labels", &number.to_string(), None)?;
-        let outcome = forge::set_labels(forge, Path::new(&project.path), number, change).await;
+        let outcome =
+            with_optional_forge_auth(auth, forge::set_labels(forge, cwd, number, change)).await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -215,13 +265,16 @@ impl Core {
         update: &UpdatePull,
         actor: &str,
     ) -> Result<PullRequestDetail> {
-        let (project, forge) = self.pull_site(project_id).await?;
+        let (project, forge, auth) = self.pull_write_site(project_id).await?;
         let cwd = Path::new(&project.path);
         self.scm_audit(actor, "git.pull_update", &number.to_string(), None)?;
-        let outcome = match forge::update_pull(forge, cwd, number, update).await {
-            Ok(()) => forge::pull_detail(forge, cwd, number).await,
-            Err(error) => Err(error),
-        };
+        let outcome = with_optional_forge_auth(auth, async {
+            match forge::update_pull(forge, cwd, number, update).await {
+                Ok(()) => forge::pull_detail(forge, cwd, number).await,
+                Err(error) => Err(error),
+            }
+        })
+        .await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -233,13 +286,12 @@ impl Core {
         options: &MergePull,
         actor: &str,
     ) -> Result<()> {
-        let (project, forge) = self.pull_site(project_id).await?;
+        let (project, forge, auth) = self.pull_write_site(project_id).await?;
+        let cwd = Path::new(&project.path);
         self.scm_audit(actor, "git.merge", &number.to_string(), None)?;
-        let mut options = options.clone();
-        let setting =
-            self.preference("remove_agent_credits_on_merge", Some(project_id))? == json!(true);
-        options.strip_credits = strips_credits(&options, setting);
-        let outcome = forge::merge(forge, Path::new(&project.path), number, &options).await;
+        let options = self.resolve_merge_options(project_id, options)?;
+        let outcome =
+            with_optional_forge_auth(auth, forge::merge(forge, cwd, number, &options)).await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -251,11 +303,13 @@ impl Core {
         action: &str,
         actor: &str,
     ) -> Result<()> {
-        let (project, forge) = self.pull_site(project_id).await?;
+        let (project, forge, auth) = self.pull_write_site(project_id).await?;
         let cwd = Path::new(&project.path);
         // Deleting a branch needs its name, and only then is it worth a read.
         let head = if action == "delete_branch" {
-            fetch_pull(forge, cwd, number).await?.head
+            with_optional_forge_auth(auth.clone(), fetch_pull(forge, cwd, number))
+                .await?
+                .head
         } else {
             String::new()
         };
@@ -265,7 +319,9 @@ impl Core {
             &number.to_string(),
             None,
         )?;
-        let outcome = forge::pull_action(forge, cwd, number, action, &head).await;
+        let outcome =
+            with_optional_forge_auth(auth, forge::pull_action(forge, cwd, number, action, &head))
+                .await;
         self.scm_reads.pull_changed(project_id, number);
         outcome
     }
@@ -357,15 +413,27 @@ impl Core {
                 .set_files_viewed(project_id, &repo_id, number, paths, viewed);
         }
         let cwd = Path::new(&project.path);
+        let auth = self
+            .enforce_checkout_forge_write(cwd, Some(project_id))
+            .await?;
         self.scm_audit(actor, "git.pull_viewed", &number.to_string(), None)?;
         let node = match self.kept_pull_id(project_id, number) {
             Some(id) => Ok(id),
-            None => forge::pull_node_id(forge, cwd, number).await,
+            None => {
+                with_optional_forge_auth(auth.clone(), forge::pull_node_id(forge, cwd, number))
+                    .await
+            }
         };
         let mut failed: Vec<(String, String)> = Vec::new();
         for path in paths {
             let outcome = match &node {
-                Ok(id) => forge::set_file_viewed(forge, cwd, id, path, viewed).await,
+                Ok(id) => {
+                    with_optional_forge_auth(
+                        auth.clone(),
+                        forge::set_file_viewed(forge, cwd, id, path, viewed),
+                    )
+                    .await
+                }
                 Err(error) => Err(CoreError::Git(error.public_message())),
             };
             match outcome {

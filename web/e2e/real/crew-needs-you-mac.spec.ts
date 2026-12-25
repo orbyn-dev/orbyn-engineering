@@ -18,9 +18,9 @@ import { expectNoRawId, expectTitled } from "./needs-you-title";
 import { libraryReady, startService, type Service } from "./service";
 
 /**
- * KC3 (M23), the parts that need a Crew worker, against the real service and a real browser. A worker runs only on macOS
- * (anywhere else the core refuses one before it starts), so this spec runs on a Mac and skips everywhere else; the sibling
- * `crew-needs-you.spec.ts` covers the one wait a Linux box can raise.
+ * KC3 (M23), the parts that need a Crew worker, against the real service and a real browser. Crew workers run on macOS and
+ * Linux (Windows and other platforms refuse one before it starts), so this spec runs where confinement exists; the sibling
+ * `crew-needs-you.spec.ts` covers the wait that needs no worker.
  *
  * THE WORKER IS THE FAKE CLAUDE, THE REST IS THE SERVICE. A lead thread (the fake Codex) calls `crew_start`; the fake Claude is
  * the worker: it writes and commits one file in the project and reports it with `crew_report` (`[crew-worker:<file>:<summary>]`
@@ -71,7 +71,7 @@ let projectId: string;
 const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "Crew workers run on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -292,7 +292,7 @@ async function dismissInInbox(page: Page, kind: string, id: string) {
     ),
   ).toBeNull();
   await expect(
-    page.getByText("Nothing needs you", { exact: true }),
+    page.getByText("No pending requests", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
   expect((await needsYou()).items).toEqual([]);
@@ -490,7 +490,7 @@ test("a passed worker's merge held at the gate is one item the field, the Inbox,
   expect((await needsYou()).items).toEqual([]);
   await page.goto(`${service.page}#/crew/inbox`);
   await expect(
-    page.getByText("Nothing needs you", { exact: true }),
+    page.getByText("No pending requests", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
   expect((await review()).waiting_elsewhere ?? []).toEqual([]);
@@ -590,7 +590,7 @@ test("a task stopped by the lead (`lead_stopped`) stays out of Needs you and ope
   expect((await needsYou()).items).toEqual([]);
   await page.goto(`${service.page}#/crew/inbox`);
   await expect(
-    page.getByText("Nothing needs you", { exact: true }),
+    page.getByText("No pending requests", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
 
@@ -599,7 +599,7 @@ test("a task stopped by the lead (`lead_stopped`) stays out of Needs you and ope
   );
   const drawer = page.getByRole("dialog");
   await expect(drawer).toBeVisible({ timeout: PAGE_READY });
-  await expect(drawer.getByText("Failed", { exact: true }).first()).toBeVisible();
+  await expect(drawer.locator("header").getByText("Stopped", { exact: true })).toBeVisible();
   expect((await needsYou()).items).toEqual([]);
 });
 

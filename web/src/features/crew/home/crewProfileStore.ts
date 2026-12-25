@@ -2,7 +2,8 @@ import { create } from "zustand";
 import { persist, type PersistStorage, type StorageValue } from "zustand/middleware";
 import type { EngineModels } from "../../../api/types";
 import { useUi } from "../../../product/state/ui";
-import type { CustomBotRole } from "./botRole";
+import { syncBotSunglasses } from "../bot-faces/BotFace";
+import { toCanonicalBotRole, type CustomBotRole } from "./botRole";
 import {
   deleteProjectCrewProfile,
   getCrewSettings,
@@ -29,7 +30,6 @@ import {
   DEFAULT_CHECKS,
   DEFAULT_CREW_GLOBAL,
   DEFAULT_CREW_ROLES,
-  PROVIDER_MODELS,
   buildDefaultProjectProfile,
   buildProposedProfile,
   cloneRoles,
@@ -38,10 +38,13 @@ import {
   modelOptionsForProvider,
   modelsForProvider,
   normalizeProviderName,
+  resolveConfiguredBotAvatar,
   resolveConfiguredFaceStyle,
   resolveEffectiveRoles,
+  type ConfiguredBotAvatar,
   type CrewModelOption,
   type EngineProbeInput,
+  type WireBotAvatarOverride,
 } from "./crewProfileModel";
 import { isRecord, sanitizeGlobal, sanitizeProjects } from "./crewProfileSanitize";
 import type {
@@ -62,7 +65,6 @@ export {
   DEFAULT_CREW_GLOBAL,
   DEFAULT_CREW_MODEL,
   DEFAULT_CREW_ROLES,
-  PROVIDER_MODELS,
   buildDefaultProjectProfile,
   buildProposedProfile,
   defaultEffortForModel,
@@ -74,11 +76,14 @@ export {
   modelOptionsForProvider,
   modelsForProvider,
   normalizeProviderName,
+  resolveConfiguredBotAvatar,
   resolveConfiguredFaceStyle,
   resolveEffectiveRoles,
+  type ConfiguredBotAvatar,
   type CrewEffortOption,
   type CrewModelOption,
   type EngineProbeInput,
+  type WireBotAvatarOverride,
 };
 
 export type {
@@ -139,7 +144,10 @@ export interface CrewProfileStoreState {
   hydrateProject(projectId: string, signal?: AbortSignal, read?: ProfileRead): Promise<ProjectCrewProfile>;
   setGlobal(patch: Partial<CrewGlobalDefaults>): void;
   updateGlobalRole(id: string, patch: Partial<CrewRoleConfig>): void;
-  addGlobalRole(role?: CustomBotRole): void;
+  addGlobalRole(
+    role?: CustomBotRole,
+    initial?: { faceStyle?: BotFaceStyle; savedFace?: CrewRoleConfig["savedFace"] },
+  ): void;
   removeGlobalRole(id: string): void;
   getProjectProfile(projectId: string): ProjectCrewProfile;
   saveProjectProfile(projectId: string, profile: Partial<ProjectCrewProfile>): void;
@@ -285,11 +293,13 @@ function syncProjectDelete(
 }
 
 function syncUiCrewPrefs(global: CrewGlobalDefaults): void {
-  const on = global.botAnimations !== "off";
-  const ui = useUi.getState();
+  const on = global.botAnimations !== "off", ui = useUi.getState();
   if (ui.botAnimations !== on || ui.botAnimMode !== global.botAnimations || ui.botFaceStyle !== global.defaultFaceStyle) {
     ui.setPrefs({ botAnimations: on, botAnimMode: global.botAnimations, botFaceStyle: global.defaultFaceStyle });
   }
+  const shades: Record<string, boolean> = {};
+  for (const r of global.roles) { const s = r.sunglasses === true, c = toCanonicalBotRole(r.role); shades[r.id] = s; if (!(c in shades)) shades[c] = s; }
+  syncBotSunglasses(shades);
 }
 
 export const useCrewProfiles = create<CrewProfileStoreState>()(
@@ -360,7 +370,8 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           : nextFace && nextFace !== prev.defaultFaceStyle
             ? prev.roles.map((r) => (r.faceStyle === prev.defaultFaceStyle ? { ...r, faceStyle: nextFace } : r))
             : prev.roles;
-        const next: CrewGlobalDefaults = { ...prev, ...patch, roles };
+        const explicit = patch.defaultFaceStyleExplicit ?? (nextFace !== undefined ? true : prev.defaultFaceStyleExplicit);
+        const next: CrewGlobalDefaults = { ...prev, ...patch, roles, ...(explicit !== undefined ? { defaultFaceStyleExplicit: explicit } : {}) };
         set({ global: next });
         syncUiCrewPrefs(next);
         syncGlobal(next, (reconciled) => {
@@ -380,10 +391,10 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           };
           return { global: nextGlobal };
         });
-        if (nextGlobal) syncGlobal(nextGlobal, (reconciled) => set({ global: reconciled }));
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
       },
 
-      addGlobalRole(role = "build") {
+      addGlobalRole(role = "build", initial) {
         let nextGlobal: CrewGlobalDefaults | null = null;
         set((state) => {
           const existing = state.global.roles;
@@ -393,12 +404,13 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
             "Claude SDK",
             DEFAULT_CREW_MODEL,
             "Default",
-            state.global.defaultFaceStyle,
+            initial?.faceStyle ?? state.global.defaultFaceStyle,
+            initial?.savedFace,
           );
           nextGlobal = { ...state.global, roles: [...existing, next] };
           return { global: nextGlobal };
         });
-        if (nextGlobal) syncGlobal(nextGlobal, (reconciled) => set({ global: reconciled }));
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
       },
 
       removeGlobalRole(id) {
@@ -410,7 +422,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           };
           return { global: nextGlobal };
         });
-        if (nextGlobal) syncGlobal(nextGlobal, (reconciled) => set({ global: reconciled }));
+        if (nextGlobal) { syncUiCrewPrefs(nextGlobal); syncGlobal(nextGlobal, (r) => { syncUiCrewPrefs(r); set({ global: r }); }); }
       },
 
       getProjectProfile(projectId) {
@@ -480,6 +492,7 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           ...buildDefaultProjectProfile(projectId, state.global, nextStatus),
           useGlobalDefaults: true,
           defaultThreadMode: null,
+          chiefCommsMode: null,
           staleReasons: nextStatus === "stale" ? [...(existing?.staleReasons ?? [])] : [],
         };
         set((current) => ({

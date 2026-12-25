@@ -1,7 +1,7 @@
 # Crates
 
 Each crate has one role. Dependencies point one way:
-- `orbynd -> orbyn-core -> {orbyn-crew, orbyn-issues, orbyn-scm, orbyn-devices, orbyn-redaction, orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-contracts}`
+- `orbynd -> orbyn-core -> {orbyn-crew, orbyn-issues, orbyn-scm, orbyn-devices, orbyn-redaction, orbyn-store, orbyn-host, orbyn-util, orbyn-code-sandbox, orbyn-harness, orbyn-contracts}`
 - `orbyn-crew -> {orbyn-scm, orbyn-redaction, orbyn-store, orbyn-host, orbyn-util, orbyn-contracts}`
 - `orbyn-issues -> {orbyn-scm, orbyn-store, orbyn-util, orbyn-contracts}`
 - `orbyn-devices -> {orbyn-redaction, orbyn-host, orbyn-util, orbyn-contracts}`
@@ -21,6 +21,7 @@ Each crate has one role. Dependencies point one way:
 | `orbyn-issues` | Issues | GitHub, GitLab, Linear, Azure DevOps, and Forgejo issue tracker clients, parsers, templates, and contract matrix (depends on `orbyn-contracts`, `orbyn-util`, `orbyn-store`, `orbyn-scm`) |
 | `orbyn-crew` | Crew | Crew domain state machines, bot drain, channel wake, goals, autopilot blast/shell/policy scanners, routing/scoring, check kinds, futures, backtest, capacity, oracle, and workspace guards (depends on `orbyn-contracts`, `orbyn-util`, `orbyn-host`, `orbyn-store`, `orbyn-redaction`, `orbyn-scm`) |
 | `orbyn-code-sandbox` | Sandbox | QuickJS script executor and TypeScript type-stripper for Code Mode |
+| [orbyn-harness](orbyn-harness/README.md) | Harness | Pure, acyclic first-party model turn loop and frozen `HarnessEvent` stream behind `EngineDriver` |
 | [orbyn-core](orbyn-core/README.md) | Provider | Product orchestration (`Core`), `agents`, `conversation`, `governance`, `project`, `browser`, `tools`, `account`, `settings`, `operations`, `memory`, facades/adapters for the extracted domain crates, and `orbyn-confine` |
 | [orbynd](orbynd/README.md) | Consumer | HTTP, SSE and WebSocket transport (`routes/` by area, `http/` shared plumbing), access control and the CLI (`cli/`) |
 

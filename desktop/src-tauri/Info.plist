@@ -32,6 +32,10 @@
        Recording. The shell only reads the grant; it never requests it. -->
   <key>NSScreenCaptureUsageDescription</key>
   <string>Capture the window in front of Orbyn for a Snap Shot that you send yourself.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Capture microphone audio for live Streaming Voice transcription.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Transcribe spoken audio using macOS on-device Speech Recognition.</string>
   <!-- System Settings lists an app as a default browser only when it also opens web
        pages. Alternate rank never claims HTML files, and the shell drops any link
        that is not http or https, so a file handed over this way opens nothing. -->

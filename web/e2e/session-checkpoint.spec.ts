@@ -26,10 +26,8 @@ for (const width of [375, 1280]) {
       const path = new URL(request.url()).pathname;
       if (request.method() === "POST" && /^\/api\/(threads|crew)\//.test(path)) writes.push(path);
     });
-    if (width === 375) {
-      await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Session", exact: true }).click();
-    } else await page.getByRole("button", { name: "Session", exact: true }).click();
+    await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
     const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
     const recap = session.getByRole("region", { name: "Since you left" });
     await expect(recap.getByText("Failed calls · 2")).toBeVisible();

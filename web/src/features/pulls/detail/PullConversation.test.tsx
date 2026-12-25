@@ -1,5 +1,8 @@
+import { QueueScope } from "../../../lib/useQueueReturn";
+import { useReviewRevision } from "./reviewRevision";
+import { PullRepoScope } from "./pullRepo";
 import { PullHost } from "./pullHost";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
@@ -230,6 +233,33 @@ describe("a review thread", () => {
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   });
 
+  it.each(["New reply", "First reply"])("preserves a new draft (%s) after a head change and delayed reply", async (next) => {
+    const user = userEvent.setup();
+    let finish!: () => void;
+    vi.mocked(pullsApi.comment).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+    vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([], [thread()]));
+    const card = (head: string) => (
+      <PullHost.Provider value={{ forge: "github", head_sha: head, pull: { number: 7, url: "https://github.com/a/b/pull/7" } } as PullRequestDetail}>
+        <PullConversation projectId="p" number={7} />
+      </PullHost.Provider>
+    );
+    const view = render(card("abc"));
+    const reply = await screen.findByRole("textbox", { name: "Reply on auth/login.ts" });
+    const send = within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply" });
+    await user.type(reply, "First reply");
+    await user.click(send);
+    view.rerender(card("def"));
+    await user.clear(reply);
+    await user.type(reply, next);
+    expect(send).toBeDisabled();
+    await user.click(send);
+    await act(async () => { finish(); });
+    await waitFor(() => expect(pullsApi.conversation).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("textbox", { name: "Reply on auth/login.ts" })).toHaveValue(next);
+    expect(pullsApi.comment).toHaveBeenCalledExactlyOnceWith("p", 7, "First reply", "c1");
+    expect(send).toBeEnabled();
+  });
+
   it("keeps the reply and says it could not send it", async () => {
     vi.mocked(pullsApi.comment).mockRejectedValue(new ApiFailure("forbidden", "GitHub refused.", 403));
     const user = userEvent.setup();
@@ -237,12 +267,9 @@ describe("a review thread", () => {
     const reply = await screen.findByRole("textbox", { name: "Reply on auth/login.ts" });
     await user.type(reply, "Keep me.");
     await user.click(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply" }));
-    await waitFor(() =>
-      expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual([
-        "Couldn't reply. GitHub refused.",
-      ]),
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reply. GitHub refused.");
     expect(reply).toHaveValue("Keep me.");
+    expect(within(threadFor("auth/login.ts:15")).getByRole("button", { name: "Reply" })).toBeEnabled();
   });
 
   it("resolves an open thread, unresolves a resolved one, and reads both back", async () => {
@@ -335,4 +362,175 @@ it.each(["github", "gitlab", "azure", "forgejo"])("pins %s approval to the revie
   rerender(view("seen"));
   await user.click(screen.getByRole("button", { name: "Approve" }));
   expect(pullsApi.review).toHaveBeenCalledWith("p", 7, "approve", "Please check.", [], undefined, "seen");
+});
+
+const refreshReview = vi.fn();
+function ReplyVisit({ repo, head, visible = true }: { repo: string; head: string; visible?: boolean }) {
+  const { review, changed } = useReviewRevision(head, refreshReview, JSON.stringify(["p", repo, 7]));
+  const host = { forge: "azure", head_sha: head, capabilities: ["reply"],
+    pull: { number: 7, url: "https://dev.azure.com/acme/project/_git/repo/pullrequest/7" } } as PullRequestDetail;
+  return <PullRepoScope repoId={repo}><PullHost.Provider value={host}>
+    {changed && <span>Review changed</span>}
+    {visible && <PullConversation projectId="p" number={7} review={review} />}
+  </PullHost.Provider></PullRepoScope>;
+}
+
+const visit = (repo: string, head = "abc", visible = true) => (
+  <QueueScope><ReplyVisit key={repo} repo={repo} head={head} visible={visible} /></QueueScope>
+);
+const replyBox = () => screen.findByRole("textbox", { name: "Reply on auth/login.ts" });
+const replyButton = () => screen.getByRole("button", { name: "Reply" });
+
+it.each(["success", "failure"])("owns a pending reply across tab and repository remounts on %s", async (outcome) => {
+  const user = userEvent.setup();
+  let finish!: () => void;
+  vi.mocked(pullsApi.comment).mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+    finish = () => outcome === "success" ? resolve() : reject(new ApiFailure("forbidden", "Refused.", 403));
+  }));
+  vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([], [thread()]));
+  const view = render(visit("a"));
+  await user.type(await replyBox(), "For A");
+  await user.click(replyButton());
+  view.rerender(visit("a", "abc", false));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  view.rerender(visit("a"));
+  expect(await replyBox()).toHaveValue("For A");
+  expect(replyButton()).toBeDisabled();
+  view.rerender(visit("b"));
+  expect(await replyBox()).toHaveValue("");
+  await user.type(await replyBox(), "For B");
+  view.rerender(visit("a"));
+  expect(await replyBox()).toHaveValue("For A");
+  expect(replyButton()).toBeDisabled();
+  await user.click(replyButton());
+  expect(pullsApi.comment).toHaveBeenCalledExactlyOnceWith("p", 7, "For A", "c1", "a", "abc");
+  view.rerender(visit("b"));
+  await act(async () => { finish(); });
+  expect(await replyBox()).toHaveValue("For B");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(useUi.getState().toasts).toEqual([]);
+  view.rerender(visit("a"));
+  expect(await replyBox()).toHaveValue(outcome === "success" ? "" : "For A");
+  if (outcome === "failure") {
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't reply. Refused.");
+    expect(replyButton()).toBeEnabled();
+  }
+});
+
+it("requires an explicit choice before sending an Azure draft against a new head", async () => {
+  const user = userEvent.setup();
+  vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([], [thread()]));
+  const view = render(visit("a"));
+  await user.type(await replyBox(), "Check this line");
+  view.rerender(visit("a", "def"));
+  await user.type(await replyBox(), "!");
+  expect(await replyBox()).toHaveValue("Check this line!");
+  expect(replyButton()).toBeDisabled();
+  await user.click(replyButton());
+  expect(pullsApi.comment).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Use reply on def" }));
+  await user.click(replyButton());
+  expect(pullsApi.comment).toHaveBeenCalledExactlyOnceWith("p", 7, "Check this line!", "c1", "a", "def");
+});
+
+it("never reuses a reply after the root comment or queue identity changes", async () => {
+  const user = userEvent.setup();
+  const read = vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([], [thread()]));
+  const view = render(visit("a"));
+  await user.type(await replyBox(), "Only for c1");
+  view.rerender(visit("a", "abc", false));
+  read.mockResolvedValue(conversation([], [thread({ comments: [comment({ id: "c2" })] })]));
+  view.rerender(visit("a"));
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Reply on auth/login.ts" })).toHaveValue(""));
+  view.unmount();
+  read.mockResolvedValue(conversation([], [thread()]));
+  render(visit("a"));
+  expect(await replyBox()).toHaveValue("");
+  expect(pullsApi.comment).not.toHaveBeenCalled();
+});
+
+it("refreshes a rejected reply and blocks retries against the same commit across remounts", async () => {
+  const user = userEvent.setup();
+  vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([], [thread()]));
+  vi.mocked(pullsApi.comment).mockRejectedValueOnce(new ApiFailure("pull_head_changed", "Changed", 409));
+  const view = render(visit("a"));
+  await user.type(await replyBox(), "Check");
+  await user.click(replyButton());
+  await waitFor(() => expect(refreshReview).toHaveBeenCalledTimes(1));
+  view.rerender(visit("a", "abc", false));
+  view.rerender(visit("a"));
+  await user.type(await replyBox(), " again");
+  expect(replyButton()).toBeDisabled();
+  expect(pullsApi.comment).toHaveBeenCalledTimes(1);
+  view.rerender(visit("a", "def"));
+  expect(await replyBox()).toHaveValue("Check again");
+  expect(replyButton()).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Use reply on def" }));
+  await user.click(replyButton());
+  expect(pullsApi.comment).toHaveBeenLastCalledWith("p", 7, "Check again", "c1", "a", "def");
+});
+
+it.each(["sent", "rejected"])("refreshes the remounted review when a delayed reply is %s", async (result) => {
+  const user = userEvent.setup();
+  let finish!: () => void;
+  vi.mocked(pullsApi.comment).mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+    finish = () => result === "sent" ? resolve() : reject(new ApiFailure("pull_head_changed", "Changed", 409));
+  }));
+  const read = vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([], [thread()]));
+  const view = render(visit("a"));
+  await user.type(await replyBox(), "For A");
+  await user.click(replyButton());
+  view.rerender(visit("b"));
+  expect(await replyBox()).toHaveValue("");
+  view.rerender(visit("a"));
+  expect(await replyBox()).toHaveValue("For A");
+  read.mockResolvedValue(conversation([comment({ id: "new", body: "Published reply" })], [thread()]));
+  await act(async () => { finish(); });
+  if (result === "sent") expect(await screen.findByText("Published reply")).toBeVisible();
+  else {
+    expect(screen.getByText("Review changed")).toBeVisible();
+    expect(replyButton()).toBeDisabled();
+  }
+});
+
+it("keeps a replacement draft usable when the previous commit is rejected", async () => {
+  const user = userEvent.setup();
+  let finish!: () => void;
+  vi.mocked(pullsApi.comment).mockImplementationOnce(() => new Promise<void>((_, reject) => {
+    finish = () => reject(new ApiFailure("pull_head_changed", "Changed", 409));
+  }));
+  vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([], [thread()]));
+  const view = render(visit("a"));
+  await user.type(await replyBox(), "Old");
+  await user.click(replyButton());
+  view.rerender(visit("b"));
+  expect(await replyBox()).toHaveValue("");
+  view.rerender(visit("a", "def"));
+  await user.clear(await replyBox());
+  await user.type(await replyBox(), "New");
+  await act(async () => { finish(); });
+  expect(screen.queryByText("Review changed")).toBeNull();
+  expect(replyButton()).toBeEnabled();
+  await user.click(replyButton());
+  expect(pullsApi.comment).toHaveBeenLastCalledWith("p", 7, "New", "c1", "a", "def");
+});
+
+it("supersedes a pending conversation read when a reply finishes during remount", async () => {
+  const user = userEvent.setup();
+  let finish!: () => void, stale!: () => void;
+  vi.mocked(pullsApi.comment).mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+  const read = vi.mocked(pullsApi.conversation).mockResolvedValue(conversation([], [thread()]));
+  const view = render(visit("a"));
+  await user.type(await replyBox(), "For A");
+  await user.click(replyButton());
+  view.rerender(visit("b"));
+  expect(await replyBox()).toHaveValue("");
+  read.mockImplementationOnce(() => new Promise((resolve) => {
+    stale = () => resolve(conversation([], [thread()]));
+  })).mockResolvedValue(conversation([comment({ body: "Published while loading" })], [thread()]));
+  view.rerender(visit("a"));
+  expect(stale).toBeDefined();
+  await act(async () => { finish(); });
+  await act(async () => { stale(); });
+  expect(screen.getByText("Published while loading")).toBeVisible();
 });

@@ -1,6 +1,7 @@
 //! One-shot text generation for Claude (titles and similar reads): the selected connection's
 //! account, endpoint and bound secrets, with no tools, strict MCP and hooks off.
 
+use super::args::CAPABILITY_ENV;
 use super::*;
 use crate::agents::driver::pipes::one_shot_at;
 

@@ -69,52 +69,75 @@ fn chief_wake_ceiling_is_independent_and_legacy_profiles_resolve_from_the_old_ef
 }
 
 #[test]
-fn execution_policy_is_versioned_and_legacy_or_unknown_records_read_as_finite() {
-    // New/unconfigured profiles pin explicit finite version 1.
+fn execution_policy_is_continuous_only_and_decodes_legacy_finite_cleanly() {
+    assert_eq!(
+        CrewExecutionPolicy::default().mode,
+        CrewExecutionMode::Continuous
+    );
+    assert_eq!(CrewExecutionMode::default(), CrewExecutionMode::Continuous);
+    assert_eq!(
+        CrewExecutionPolicy::default(),
+        CrewExecutionPolicy::continuous()
+    );
+    assert_eq!(
+        CrewExecutionPolicy::continuous().version,
+        EXECUTION_POLICY_VERSION
+    );
+
+    // New/unconfigured profiles pin explicit continuous version 1.
     let unconfigured = ProjectCrewProfile::unconfigured("proj-1");
     assert_eq!(
         unconfigured.execution_policy,
-        Some(CrewExecutionPolicy {
-            version: EXECUTION_POLICY_VERSION,
-            mode: CrewExecutionMode::Finite,
-        })
+        Some(CrewExecutionPolicy::continuous())
     );
     assert_eq!(
         unconfigured.effective_execution_policy().mode,
-        CrewExecutionMode::Finite
+        CrewExecutionMode::Continuous
+    );
+    assert!(!unconfigured.policy_read().fallback);
+    assert_eq!(
+        unconfigured.policy_read().saved_policy,
+        Some(CrewExecutionPolicy::continuous())
     );
 
-    // Missing field on a stored legacy profile reads as finite; an ambiguous saved 20
-    // turn window is still finite.
+    // Missing field on a stored legacy profile reads as continuous without error.
     let legacy: ProjectCrewProfile =
         serde_json::from_str(r#"{"project_id":"proj-1","turn_budget":20}"#).unwrap();
     assert_eq!(legacy.execution_policy, None);
     assert_eq!(
         legacy.effective_execution_policy(),
-        CrewExecutionPolicy {
-            version: EXECUTION_POLICY_VERSION,
-            mode: CrewExecutionMode::Finite,
-        }
+        CrewExecutionPolicy::continuous()
     );
 
-    // Explicit finite and continuous policies round-trip on the wire.
-    let finite = ProjectCrewProfile {
-        execution_policy: Some(CrewExecutionPolicy::default()),
-        ..ProjectCrewProfile::unconfigured("proj-1")
-    };
-    let finite_json = serde_json::to_string(&finite).unwrap();
-    assert!(
-        finite_json.contains(r#""execution_policy":{"version":1,"mode":"finite"}"#),
-        "{finite_json}"
+    // Legacy stored object {"version":1,"mode":"finite"} decodes cleanly as continuous.
+    let legacy_finite_obj: ProjectCrewProfile = serde_json::from_str(
+        r#"{"project_id":"proj-1","execution_policy":{"version":1,"mode":"finite"}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        legacy_finite_obj.execution_policy,
+        Some(CrewExecutionPolicy::continuous())
     );
-    let finite_round: ProjectCrewProfile = serde_json::from_str(&finite_json).unwrap();
-    assert_eq!(finite_round, finite);
+    assert_eq!(
+        legacy_finite_obj.effective_execution_policy(),
+        CrewExecutionPolicy::continuous()
+    );
 
+    // Legacy stored bare string "execution_policy":"finite" decodes cleanly as continuous.
+    let legacy_finite_str: ProjectCrewProfile =
+        serde_json::from_str(r#"{"project_id":"proj-1","execution_policy":"finite"}"#).unwrap();
+    assert_eq!(
+        legacy_finite_str.execution_policy,
+        Some(CrewExecutionPolicy::continuous())
+    );
+    assert_eq!(
+        legacy_finite_str.effective_execution_policy(),
+        CrewExecutionPolicy::continuous()
+    );
+
+    // Continuous policy round-trips on the wire.
     let continuous = ProjectCrewProfile {
-        execution_policy: Some(CrewExecutionPolicy {
-            version: EXECUTION_POLICY_VERSION,
-            mode: CrewExecutionMode::Continuous,
-        }),
+        execution_policy: Some(CrewExecutionPolicy::continuous()),
         ..ProjectCrewProfile::unconfigured("proj-1")
     };
     let continuous_json = serde_json::to_string(&continuous).unwrap();
@@ -129,7 +152,7 @@ fn execution_policy_is_versioned_and_legacy_or_unknown_records_read_as_finite() 
         CrewExecutionMode::Continuous
     );
 
-    // An unknown version is preserved for the wire but never runs as continuous.
+    // An unknown version is preserved for the wire; effective policy is continuous.
     let unknown = ProjectCrewProfile {
         execution_policy: Some(CrewExecutionPolicy {
             version: EXECUTION_POLICY_VERSION + 1,
@@ -141,22 +164,18 @@ fn execution_policy_is_versioned_and_legacy_or_unknown_records_read_as_finite() 
         serde_json::from_str(&serde_json::to_string(&unknown).unwrap()).unwrap();
     assert_eq!(unknown_round.execution_policy, unknown.execution_policy);
     assert_eq!(
-        unknown_round.effective_execution_policy().mode,
-        CrewExecutionMode::Finite
-    );
-    assert_eq!(
-        unknown_round.effective_execution_policy().version,
-        EXECUTION_POLICY_VERSION
+        unknown_round.effective_execution_policy(),
+        CrewExecutionPolicy::continuous()
     );
 
-    // A policy without an explicit version/mode defaults to finite version 1.
+    // A policy without an explicit version/mode defaults to continuous version 1.
     let defaulted: CrewExecutionPolicy = serde_json::from_str("{}").unwrap();
-    assert_eq!(defaulted, CrewExecutionPolicy::default());
+    assert_eq!(defaulted, CrewExecutionPolicy::continuous());
     let missing_fields: ProjectCrewProfile =
         serde_json::from_str(r#"{"project_id":"proj-1","execution_policy":{}}"#).unwrap();
     assert_eq!(
         missing_fields.effective_execution_policy(),
-        CrewExecutionPolicy::default()
+        CrewExecutionPolicy::continuous()
     );
     let unversioned: ProjectCrewProfile =
         serde_json::from_str(r#"{"project_id":"proj-1","execution_policy":{"mode":"continuous"}}"#)
@@ -175,9 +194,7 @@ fn execution_policy_is_versioned_and_legacy_or_unknown_records_read_as_finite() 
 }
 
 #[test]
-fn unknown_version_and_mode_decode_tolerantly_and_fail_safe_to_finite() {
-    // Unknown version with an unknown/future mode must not fail decode, must preserve the
-    // stored value, and must never run continuous.
+fn unknown_version_and_mode_decode_tolerantly_and_resolve_continuous() {
     let future: ProjectCrewProfile = serde_json::from_str(
         r#"{"project_id":"proj-1","turn_budget":20,"execution_policy":{"version":2,"mode":"adaptive"}}"#,
     )
@@ -193,7 +210,7 @@ fn unknown_version_and_mode_decode_tolerantly_and_fail_safe_to_finite() {
     assert!(!policy.is_supported());
     assert_eq!(
         future.effective_execution_policy(),
-        CrewExecutionPolicy::default()
+        CrewExecutionPolicy::continuous()
     );
     let future_json = serde_json::to_string(&future).unwrap();
     assert!(
@@ -201,7 +218,6 @@ fn unknown_version_and_mode_decode_tolerantly_and_fail_safe_to_finite() {
         "{future_json}"
     );
 
-    // A known version with a mode this build does not know is also preserved and finite.
     let future_mode: ProjectCrewProfile = serde_json::from_str(
         r#"{"project_id":"proj-1","execution_policy":{"version":1,"mode":"adaptive"}}"#,
     )
@@ -215,7 +231,7 @@ fn unknown_version_and_mode_decode_tolerantly_and_fail_safe_to_finite() {
     ));
     assert_eq!(
         future_mode.effective_execution_policy(),
-        CrewExecutionPolicy::default()
+        CrewExecutionPolicy::continuous()
     );
     assert!(
         serde_json::to_string(&future_mode)
@@ -223,13 +239,12 @@ fn unknown_version_and_mode_decode_tolerantly_and_fail_safe_to_finite() {
             .contains(r#""mode":"adaptive""#)
     );
 
-    // A missing mode defaults to finite; an unknown version stays preserved and fail-safe.
     let missing_mode: ProjectCrewProfile =
         serde_json::from_str(r#"{"project_id":"proj-1","execution_policy":{"version":2}}"#)
             .unwrap();
     assert_eq!(
         missing_mode.effective_execution_policy(),
-        CrewExecutionPolicy::default()
+        CrewExecutionPolicy::continuous()
     );
     assert!(
         serde_json::to_string(&missing_mode)
@@ -237,7 +252,6 @@ fn unknown_version_and_mode_decode_tolerantly_and_fail_safe_to_finite() {
             .contains(r#""version":2"#)
     );
 
-    // A non-string mode is tolerated as an unrecognized value and round-trips unchanged.
     let non_string: ProjectCrewProfile = serde_json::from_str(
         r#"{"project_id":"proj-1","execution_policy":{"version":2,"mode":null}}"#,
     )
@@ -251,7 +265,7 @@ fn unknown_version_and_mode_decode_tolerantly_and_fail_safe_to_finite() {
     ));
     assert_eq!(
         non_string.effective_execution_policy(),
-        CrewExecutionPolicy::default()
+        CrewExecutionPolicy::continuous()
     );
     assert!(
         serde_json::to_string(&non_string)
@@ -259,13 +273,11 @@ fn unknown_version_and_mode_decode_tolerantly_and_fail_safe_to_finite() {
             .contains(r#""mode":null"#)
     );
 
-    // Known version 1 policies remain supported and run as stored.
     let known: CrewExecutionPolicy =
         serde_json::from_str(r#"{"version":1,"mode":"continuous"}"#).unwrap();
     assert!(known.is_supported());
     assert_eq!(known.mode, CrewExecutionMode::Continuous);
-    assert_eq!(CrewExecutionMode::default(), CrewExecutionMode::Finite);
-    assert_eq!(CrewExecutionMode::Finite.label(), "finite");
+    assert_eq!(CrewExecutionMode::Continuous.label(), "continuous");
     assert_eq!(
         CrewExecutionMode::Unrecognized(serde_json::json!(7)).label(),
         "7"
@@ -298,16 +310,42 @@ fn bot_face_style_wire_names_and_legacy_defaults() {
 }
 
 #[test]
+fn bot_face_shape_wire_names_cover_all_14_silhouettes_and_legacy_shapes() {
+    let expected = [
+        (BotFaceShape::Pill, r#""pill""#),
+        (BotFaceShape::Blob, r#""blob""#),
+        (BotFaceShape::Pebble, r#""pebble""#),
+        (BotFaceShape::Squircle, r#""squircle""#),
+        (BotFaceShape::Cloud, r#""cloud""#),
+        (BotFaceShape::Shield, r#""shield""#),
+        (BotFaceShape::Hex, r#""hex""#),
+        (BotFaceShape::Gem, r#""gem""#),
+        (BotFaceShape::Sprout, r#""sprout""#),
+        (BotFaceShape::Drop, r#""drop""#),
+        (BotFaceShape::Arch, r#""arch""#),
+        (BotFaceShape::Clover, r#""clover""#),
+        (BotFaceShape::Star, r#""star""#),
+        (BotFaceShape::Block, r#""block""#),
+        (BotFaceShape::Circle, r#""circle""#),
+        (BotFaceShape::Diamond, r#""diamond""#),
+    ];
+    for (shape, wire) in expected {
+        assert_eq!(serde_json::to_string(&shape).unwrap(), wire);
+        assert_eq!(serde_json::from_str::<BotFaceShape>(wire).unwrap(), shape);
+    }
+}
+
+#[test]
 fn policy_read_projects_saved_effective_fallback_turn_window_and_ceiling() {
     let default_profile = ProjectCrewProfile::unconfigured("proj-1");
     let read = default_profile.policy_read();
-    assert_eq!(read.saved_policy, Some(CrewExecutionPolicy::default()));
-    assert_eq!(read.effective_policy, CrewExecutionPolicy::default());
+    assert_eq!(read.saved_policy, Some(CrewExecutionPolicy::continuous()));
+    assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
     assert!(!read.fallback);
     assert_eq!(read.turn_budget, DEFAULT_TURN_BUDGET);
     assert_eq!(read.chief_wake_ceiling, DEFAULT_CHIEF_WAKE_CEILING);
     let wire = serde_json::to_value(&read).unwrap();
-    assert_eq!(wire["effective_policy"]["mode"], "finite");
+    assert_eq!(wire["effective_policy"]["mode"], "continuous");
     assert_eq!(wire["fallback"], false);
     assert_eq!(wire["turn_budget"], 20);
     assert_eq!(wire["chief_wake_ceiling"], 20);
@@ -342,7 +380,7 @@ fn policy_read_projects_saved_effective_fallback_turn_window_and_ceiling() {
         CrewExecutionMode::Continuous
     );
 
-    // Unsupported saved policy: preserved exactly; effective finite fallback; explicit ceiling kept.
+    // Unsupported saved policy: preserved verbatim; effective policy is continuous with fallback false.
     let unknown: ProjectCrewProfile = serde_json::from_str(
         r#"{"project_id":"proj-1","turn_budget":40,"chief_wake_ceiling":30,"execution_policy":{"version":2,"mode":"adaptive"}}"#,
     )
@@ -354,22 +392,21 @@ fn policy_read_projects_saved_effective_fallback_turn_window_and_ceiling() {
         .expect("saved unknown policy preserved");
     assert_eq!(saved.version, 2);
     assert_eq!(saved.mode.label(), "adaptive");
-    assert_eq!(read.effective_policy, CrewExecutionPolicy::default());
-    assert!(read.fallback);
+    assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
+    assert!(!read.fallback);
     assert_eq!(read.turn_budget, 40);
     assert_eq!(read.chief_wake_ceiling, 30);
     let wire = serde_json::to_value(&read).unwrap();
     assert_eq!(wire["saved_policy"]["version"], 2);
     assert_eq!(wire["saved_policy"]["mode"], "adaptive");
-    assert_eq!(wire["effective_policy"]["mode"], "finite");
-    assert_eq!(wire["fallback"], true);
+    assert_eq!(wire["effective_policy"]["mode"], "continuous");
+    assert_eq!(wire["fallback"], false);
 }
 
 #[test]
 fn stop_and_goal_status_codes_round_trip_as_closed_snake_case() {
     use crate::crew::profile::{CrewGoalStatusRead, CrewStopCode};
     for (code, text) in [
-        (CrewStopCode::TurnBudget, "turn_budget"),
         (CrewStopCode::RepeatedFailure, "repeated_failure"),
         (CrewStopCode::UnacknowledgedStall, "unacknowledged_stall"),
         (CrewStopCode::WriteOutcomeUnknown, "write_outcome_unknown"),

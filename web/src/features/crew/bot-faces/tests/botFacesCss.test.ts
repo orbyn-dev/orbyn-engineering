@@ -16,6 +16,7 @@ describe("botFaces.css animation and token rules", () => {
     const expected = [
       "type", "look", "halo-think", "bob", "halo-work", "dot-pulse", "compact", "spin",
       "scan", "tilt", "sheen", "crown", "visor", "accent", "eye-focus", "halo-compact",
+      "halo-wait", "think-dot",
       "rx-assigned", "rx-assigned-eyes", "rx-reading", "rx-reading-eyes",
       "rx-building", "rx-building-eyes", "rx-waiting", "rx-waiting-eyes",
       "rx-handoff-send", "rx-handoff-send-eyes", "rx-handoff-receive", "rx-handoff-receive-eyes",
@@ -39,7 +40,7 @@ describe("botFaces.css animation and token rules", () => {
       building: [480, "cubic-bezier(0.4, 0, 0.2, 1)"],
       waiting: [350, "cubic-bezier(0.22, 1, 0.36, 1)"],
       handoff: [420, "cubic-bezier(0.22, 1, 0.36, 1)"],
-      verified: [450, "cubic-bezier(0.22, 1, 0.36, 1)"],
+      verified: [700, "cubic-bezier(0.22, 1, 0.36, 1)"],
       failure: [180, "ease-out"],
     };
     for (const [kind, [ms, easing]] of Object.entries(timings)) {
@@ -75,5 +76,8 @@ describe("botFaces.css animation and token rules", () => {
     expect(cssText).not.toContain(faintToken);
     expect(cssText).not.toContain(".bfp-");
     expect(cssText).not.toContain("--bf-eye");
+    // 16px/24px compact avatars must not be killed with animation: none !important.
+    expect(cssText).not.toMatch(/\[data-size="16"\][^}]*animation:\s*none\s*!important/);
+    expect(cssText).not.toMatch(/\[data-compact="true"\][^}]*animation:\s*none\s*!important/);
   });
 });

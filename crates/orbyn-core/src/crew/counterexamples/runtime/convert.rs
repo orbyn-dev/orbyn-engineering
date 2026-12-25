@@ -23,6 +23,8 @@ pub(crate) fn engine_fixture(fixture: CounterexampleFixture) -> FixtureKind {
     match fixture {
         CounterexampleFixture::ReviewsSwitchIdentity => FixtureKind::ReviewsSwitchIdentity,
         CounterexampleFixture::IssuesSwitchIdentity => FixtureKind::IssuesSwitchIdentity,
+        CounterexampleFixture::InboxDraftPreservation => FixtureKind::InboxDraftPreservation,
+        CounterexampleFixture::ChiefModelInheritance => FixtureKind::ChiefModelInheritance,
         CounterexampleFixture::ReviewsSwitchIdentityFixture => {
             FixtureKind::ReviewsSwitchIdentityFixture
         }
@@ -69,6 +71,8 @@ pub(crate) fn engine_spec(scenario: &CounterexampleScenario, budget: EngineBudge
     let rule = match scenario.spec.rule {
         ScenarioRule::Identity => Rule::identity(),
         ScenarioRule::Completion => Rule::Completion,
+        ScenarioRule::Preservation => Rule::Preservation,
+        ScenarioRule::Inheritance => Rule::Inheritance,
     };
     let mut spec = EngineSpec::new(
         scenario.title.clone(),
@@ -120,6 +124,7 @@ pub(crate) fn engine_sample(sample: &CounterexampleSample) -> EngineSample {
         actions: sample.actions.clone(),
         loading: sample.loading,
         completed: sample.completed,
+        mutation_boundary: sample.mutation_boundary,
     }
 }
 
@@ -134,6 +139,7 @@ pub(crate) fn wire_sample(sample: &EngineSample) -> CounterexampleSample {
         actions: sample.actions.clone(),
         loading: sample.loading,
         completed: sample.completed,
+        mutation_boundary: sample.mutation_boundary,
     }
 }
 

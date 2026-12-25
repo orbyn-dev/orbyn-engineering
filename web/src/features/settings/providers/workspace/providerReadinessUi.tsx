@@ -2,12 +2,13 @@
 import { Check, Minus, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { EngineModels, EngineStatus } from "../../../../api/types";
+import type { ProviderReadiness } from "../../../../generated/ProviderReadiness";
 import type { ReadinessStage } from "../../../../generated/ReadinessStage";
 import type { ReadinessStep } from "../../../../generated/ReadinessStep";
 import { ProviderLogo } from "../../../../product/ui/ProviderLogo";
 import { StatusPill, type StatusPillTone } from "../../../../ui/native";
 import {
-  STEP_LABELS, readinessStagePlan, shortenHome, stageOf, type ReadinessRecord, type StatusTone,
+  STEP_LABELS, familyOf, readinessStagePlan, shortenHome, stageOf, type StatusTone,
 } from "./providerWorkspaceData";
 
 export const pillTone = (tone: StatusTone): StatusPillTone =>
@@ -64,21 +65,21 @@ const stageWord: Record<ReadinessStage["status"], string> = {
   not_checked: "Not checked",
 };
 
-function executableLabel(engine: EngineStatus, record: ReadinessRecord): string {
+function executableLabel(engine: EngineStatus, record: ProviderReadiness): string {
   if (record.runtime.path) return shortenHome(record.runtime.path);
   return engine.name;
 }
 
 /** A ready stage has no detail from the service; write what the record actually proves, never an integrity claim. */
-function readyDetail(step: ReadinessStep, engine: EngineStatus, record: ReadinessRecord, models: EngineModels | null): string {
+function readyDetail(step: ReadinessStep, engine: EngineStatus, record: ProviderReadiness, models: EngineModels | null): string {
   const version = record.runtime.version ?? engine.version;
   switch (step) {
     case "runtime_installed":
-      if (record.runtime.source === "bundled") return `Bundled runtime${version ? ` ${version}` : ""} is present.`;
       return `${executableLabel(engine, record)}${version ? ` ${version}` : ""} found.`;
     case "runtime_reachable":
       return "The installed runtime reported no problem.";
     case "authenticated":
+      if (familyOf(engine) === "deepseek") return record.account ? `Connected · ${record.account}.` : "Connected.";
       if (record.account) return `Signed in as ${record.account}.`;
       return engine.auth === "not_applicable" ? "Sign-in is not required for this adapter." : "Signed in.";
     case "model_available": {
@@ -94,9 +95,13 @@ function readyDetail(step: ReadinessStep, engine: EngineStatus, record: Readines
   }
 }
 
-export function stageDetail(stage: ReadinessStage, engine: EngineStatus, record: ReadinessRecord, models: EngineModels | null): string {
+export function stageDetail(stage: ReadinessStage, engine: EngineStatus, record: ProviderReadiness, models: EngineModels | null): string {
   if (stage.status === "ready") return `Passed · ${readyDetail(stage.step, engine, record, models)}`;
   const detail = stage.detail?.trim();
+  if (stage.step === "authenticated" && stage.status === "failed" && familyOf(engine) === "deepseek"
+    && (!detail || detail === "The engine is signed out.")) {
+    return "Failed · Check your API key in Account & Connection.";
+  }
   if (detail) return `${stageWord[stage.status]} · ${detail}`;
   return stage.status === "not_checked" ? "Not checked." : `${stageWord[stage.status]}.`;
 }
@@ -104,7 +109,7 @@ export function stageDetail(stage: ReadinessStage, engine: EngineStatus, record:
 /** The five ordered readiness steps, first failing step flagged, and the same footer the frames carry. */
 export function ReadinessSteps({ engine, record, models }: {
   engine: EngineStatus;
-  record: ReadinessRecord;
+  record: ProviderReadiness;
   models: EngineModels | null;
 }) {
   const stages = readinessStagePlan(record);
@@ -148,7 +153,7 @@ const ROLE_ITEMS: readonly (readonly [string, RoleKey])[] = [
 /** Role capabilities, labelled individually: a working chat model can still be unsuitable for a role. */
 export function RoleCapabilities({ engine, record, ready, limited }: {
   engine: EngineStatus;
-  record: ReadinessRecord | null;
+  record: ProviderReadiness | null;
   ready: boolean;
   limited: boolean;
 }) {
@@ -166,7 +171,7 @@ export function RoleCapabilities({ engine, record, ready, limited }: {
     const all = ROLE_ITEMS.every(([, key]) => caps[key]);
     const first = record?.first_failing_step;
     if (limited) fit = { tone: "wait", label: all ? "Declared · not verified" : "Role limited" };
-    else if (!ready) fit = { tone: "wait", label: first === "authenticated" ? "Crew unavailable until sign-in" : "Crew unavailable" };
+    else if (!ready) fit = { tone: "wait", label: first === "authenticated" && familyOf(engine) !== "deepseek" ? "Crew unavailable until sign-in" : "Crew unavailable" };
     else if (all) fit = { tone: "good", label: "Chat · Chief · Crew roles" };
     else fit = { tone: "wait", label: "Chat works · role limited" };
   }

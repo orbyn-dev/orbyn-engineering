@@ -27,9 +27,14 @@ export interface PopoverOptions {
    * goes to the next stop's `focus()`, Shift+Tab to the previous one's. Tab past the last stop and
    * Shift+Tab before the first close it by the usual rule. Focus in no stop follows `kind`.
    */
-  stops?: readonly PopoverStop[];
+  stops?: readonly PopoverStop[] | (() => readonly PopoverStop[]);
   /** Hides it. Focus has already moved; this runs once per opening. */
   onClose(): void;
+  /** What a window or viewport resize does. By default the popover closes and returns focus; an owner that
+   * re-anchors its own panel on resize passes "keep". */
+  resize?: "dismiss" | "keep";
+  /** Reset the movement baseline only when the owner repositions for a changed trigger label. */
+  triggerLabel?: string;
 }
 
 /**
@@ -37,7 +42,7 @@ export interface PopoverOptions {
  * real user action outside and a route change. See `focusReturn.ts` for where focus goes.
  * Returns `dismiss`, for closing from inside (choosing something) with the same focus rule.
  */
-export function usePopover({ kind, root, trigger, active = true, closing, stops, onClose }: PopoverOptions) {
+export function usePopover({ kind, root, trigger, active = true, closing, stops, onClose, resize = "dismiss", triggerLabel }: PopoverOptions) {
   const state = useRef<{ focusReturn: FocusReturn | null; moved: boolean }>({ focusReturn: null, moved: false });
   const id = useId();
   const markedRoot = useRef<HTMLElement | null>(null);
@@ -45,11 +50,13 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
   latest.current = { active, closing, onClose, stops, trigger, kind };
 
   const preOpenTrigger = useRef<HTMLElement | null>(null);
+  const openTrigger = useRef<HTMLElement | null>(null);
 
   // Snapshot the pre-open activeElement before DOM mutations / autoFocus / child layout effects.
   useInsertionEffect(() => {
     if (!active) {
       preOpenTrigger.current = null;
+      openTrigger.current = null;
     } else if (!state.current.focusReturn) {
       const activeEl = document.activeElement;
       preOpenTrigger.current =
@@ -58,6 +65,7 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
         !activeEl.closest("[data-menu-root], [data-popover-root]")
           ? activeEl
           : null;
+      openTrigger.current = latest.current.trigger?.() ?? preOpenTrigger.current;
     }
   }, [active]);
 
@@ -68,7 +76,18 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
     } else if (!state.current.focusReturn) {
       const preOpen = preOpenTrigger.current;
       preOpenTrigger.current = null;
-      state.current.focusReturn = captureFocusReturn(latest.current.trigger?.() ?? undefined, preOpen);
+      const anchor = latest.current.trigger?.();
+      // A nested picker can open during its parent's entrance. Settle just the
+      // positioning transitions before either the observer or picker measures it.
+      const owner = anchor?.closest<HTMLElement>("[data-popover-root]");
+      if (owner?.matches("[data-popover-entrance]:not([data-closing])")) {
+        for (const motion of owner.getAnimations?.() ?? []) {
+          if ("transitionProperty" in motion && (motion.transitionProperty === "scale" || motion.transitionProperty === "translate")) {
+            motion.finish();
+          }
+        }
+      }
+      state.current.focusReturn = captureFocusReturn(anchor ?? undefined, preOpen);
     }
   }, [active]);
 
@@ -144,7 +163,7 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
     const inRoot = (target: EventTarget | null) => target instanceof Node && !!root.current?.contains(target);
     const inTrigger = (target: EventTarget | null) => target instanceof Node && !!latest.current.trigger?.()?.contains(target);
     const onKeyDown = (event: KeyboardEvent) => {
-      const { stops, kind: mode } = latest.current;
+      const { stops: configuredStops, kind: mode } = latest.current;
       const close = dismiss;
       const target = event.target;
       const element = root.current;
@@ -161,6 +180,7 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
         return;
       }
       if (event.key !== "Tab") return;
+      const stops = typeof configuredStops === "function" ? configuredStops() : configuredStops;
       const index = stops?.findIndex((entry) => target instanceof Node && !!entry.root.current?.contains(target)) ?? -1;
       if (stops && index >= 0) {
         const next = stops[index + (event.shiftKey ? -1 : 1)];
@@ -219,6 +239,30 @@ export function usePopover({ kind, root, trigger, active = true, closing, stops,
       onKeyDown,
     });
   }, [active, closing, dismiss, root, id]);
+
+  // A window or viewport resize can strand the panel away from its trigger. The owners that follow
+  // their own anchor opt out; the rest close cleanly and return focus where Escape would.
+  useLayoutEffect(() => {
+    if (!active || closing || resize === "keep") return;
+    const anchor = openTrigger.current ?? latest.current.trigger?.() ?? null;
+    const initial = anchor?.getBoundingClientRect();
+    const dismissMoved = () => dismiss("escape");
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", dismissMoved);
+    viewport?.addEventListener("resize", dismissMoved);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      if (!initial || !anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      if (!anchor.isConnected || rect.left !== initial.left || rect.top !== initial.top ||
+          rect.width !== initial.width || rect.height !== initial.height) dismissMoved();
+    });
+    for (let node: Element | null = anchor; node && node !== document.body; node = node.parentElement) observer?.observe(node);
+    return () => {
+      window.removeEventListener("resize", dismissMoved);
+      viewport?.removeEventListener("resize", dismissMoved);
+      observer?.disconnect();
+    };
+  }, [active, closing, dismiss, resize, triggerLabel]);
 
   // Closed from outside (the trigger toggling it): the same as Escape, unless focus moved on already.
   useLayoutEffect(() => {

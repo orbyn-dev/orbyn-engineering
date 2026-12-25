@@ -31,16 +31,22 @@ describe("the app data-handling notice", () => {
       "WHAT THE APP REQUESTS WITHOUT ASKING",
       "OPEN TELEMETRY EXPORT (OPTIONAL)",
       "BROWSER PROFILES",
-      "OPEN QUESTIONS FOR THE OWNER",
+      "WHAT THIS NOTICE DOES NOT DECIDE",
     ]) {
       expect(APP_DATA_NOTICE).toContain(heading);
     }
   });
 
-  it("leaves the operator details it cannot source as an open question instead of filling them in", () => {
-    expect(APP_DATA_NOTICE).toContain("Operator identity, registered address and jurisdiction");
-    expect(APP_DATA_NOTICE).toContain("OPEN QUESTIONS FOR THE OWNER");
-    expect(APP_DATA_NOTICE).toContain("DELIBERATELY NOT FILLED IN");
+  it("omits internal owner TODOs and raw source file:line tables from the user-facing notice", () => {
+    expect(APP_DATA_NOTICE).toContain("It is not a legal\nprivacy policy");
+    expect(APP_DATA_NOTICE).toContain("Background checks");
+    expect(APP_DATA_NOTICE).not.toContain("Check for updates automatically");
+    expect(APP_DATA_NOTICE).not.toContain("see section 8");
+    expect(APP_DATA_NOTICE).not.toContain("OPEN QUESTIONS FOR THE OWNER");
+    expect(APP_DATA_NOTICE).not.toContain("DELIBERATELY NOT FILLED IN");
+    expect(APP_DATA_NOTICE).not.toContain("WHERE EACH STATEMENT COMES FROM");
+    expect(APP_DATA_NOTICE).not.toContain("crates/orbyn-core/src/");
+    expect(APP_DATA_NOTICE).not.toContain("web/src/");
   });
 
   it("distinguishes browser and WebView storage from the service folder and its retention", () => {

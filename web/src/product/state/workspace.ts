@@ -4,15 +4,24 @@ import { useMemo } from "react";
 import { create } from "zustand";
 import { ApiFailure, api } from "../../api/client";
 import { asBackground } from "../../api/lanes";
-import type { ApplyAllResult, Approval, EngineStatus, Project, Thread, UpdateStatus, WorkspaceStatus } from "../../api/types";
+import type { Approval, EngineStatus, Project, Thread, UpdateStatus, WorkspaceStatus } from "../../api/types";
 import { toFailure } from "../../lib/useAsync";
 import { acceptPolledThreads, beginThreadPoll, claimThread, reuseThreads, sameData, touchThread } from "./workspaceThreadMerge";
+import { applyPutThread, idle, nextLoadable, type Loadable } from "./workspace/equality";
+import {
+  advanceSteps,
+  appHasUpdate,
+  engineHasUpdate,
+  noUpdateChannel,
+  plannedSteps,
+  settleSteps,
+  type UpdateRun,
+  type UpdateRunStep,
+  type UpdateStepState,
+} from "./update/run";
 
-export interface Loadable<T> {
-  data: T | null;
-  error: ApiFailure | null;
-  loading: boolean;
-}
+export { advanceSteps, appHasUpdate, engineHasUpdate, noUpdateChannel, plannedSteps, settleSteps };
+export type { Loadable, UpdateRun, UpdateRunStep, UpdateStepState };
 
 const projectImageChanged = (previous: Project, next: Project) =>
   JSON.stringify(previous.project_icon ?? null) !== JSON.stringify(next.project_icon ?? null)
@@ -24,8 +33,6 @@ function projectRevision(project: Project): bigint | null {
   const revision = BigInt(value);
   return revision <= 9223372036854775807n ? revision : null;
 }
-
-const idle = <T>(): Loadable<T> => ({ data: null, error: null, loading: false });
 
 /** `force`: the person asked, so read now. `quiet`: an event asked, so show no loading state. */
 interface ReadOptions {
@@ -52,17 +59,24 @@ interface WorkspaceState {
   updateRun: UpdateRun | null;
 
   runAllUpdates(): Promise<void>;
+  /** Clears a stopped Update all so its failure stops showing in the sidebar. */
+  dismissUpdateRun(): void;
   refreshManaged(options?: ReadOptions): Promise<void>;
   refreshUpdates(options?: ReadOptions): Promise<void>;
   putUpdates(status: UpdateStatus): void;
   putManaged(status: WorkspaceStatus): void;
-  refreshProjects(): Promise<void>;
+  refreshProjects(signal?: AbortSignal): Promise<void>;
   refreshThreads(projectId: string): Promise<void>;
   refreshThread(id: string): Promise<void>;
   /** One global list read supplies every project's threads and the scratch threads; false when it failed. */
-  refreshPolledThreads(projectIds: string[], onFailure?: () => void): Promise<boolean>;
+  refreshPolledThreads(
+    projectIds: readonly string[] | Promise<readonly string[]>,
+    onFailure?: () => void,
+    signal?: AbortSignal,
+  ): Promise<boolean>;
   refreshApprovals(): Promise<void>;
-  refreshEngines(): Promise<void>;
+  refreshEngines(signal?: AbortSignal): Promise<void>;
+  prefetchBoot(signal?: AbortSignal): void;
   /**
    * Reads projects, threads and approvals, and the workspace and update status unless `quick`. Those two are
    * answered by running Git over the library and every project's worktrees, which the 4 s poll must not repeat.
@@ -86,84 +100,30 @@ const claim = (key: string) => {
   generations.set(key, next);
   return () => generations.get(key) === next;
 };
-
-export type UpdateStepState = "pending" | "running" | "done" | "failed";
-
-export interface UpdateRunStep {
-  target: string;
-  label: string;
-  state: UpdateStepState;
-  error: string | null;
-}
-
-export interface UpdateRun {
-  running: boolean;
-  steps: UpdateRunStep[];
-  error: string | null;
+let bootPrefetch: { fetchRef: typeof globalThis.fetch; signal?: AbortSignal; projects: Promise<void>; threads: Promise<boolean> } | null = null;
+let bootEngines: { fetchRef: typeof globalThis.fetch; signal?: AbortSignal; promise: Promise<void> } | null = null;
+export function clearBootPrefetch(): void {
+  bootPrefetch = null;
+  bootEngines = null;
 }
 
 const PROGRESS_POLL_MS = 1000;
 /** Nothing to list yet, which the quiet notice explains; not a failure to show on every surface. */
 const LIBRARY_MISSING = "workspace_required";
-export const engineHasUpdate = (engine: UpdateStatus["engines"][number]) => engine.latest !== null && engine.latest !== engine.current;
-/** No update channel: unconfigured, an unsupported updates API, or the exact older-desktop copy (R31). */
-export const noUpdateChannel = (status: Pick<UpdateStatus, "app" | "error"> | null | undefined): boolean =>
-  status?.app.unconfigured === true || status?.app.blocked_reason === "This build has no update channel." || status?.error === "This build has no update channel.";
-export const appHasUpdate = (status: UpdateStatus) =>
-  !noUpdateChannel(status) && status.app.latest !== null && status.app.latest !== status.app.current;
-/** What Update all will run, in the server's order. */
-export function plannedSteps(status: UpdateStatus, engines: readonly EngineStatus[]): UpdateRunStep[] {
-  const step = (target: string, label: string): UpdateRunStep => ({
-    target,
-    label,
-    state: "pending",
-    error: null,
-  });
-  const planned = [
-    ...status.engines
-      .filter((engine) => engineHasUpdate(engine) && engine.can_apply)
-      .map((engine) =>
-        step(`engine:${engine.id}`, engines.find((e) => e.id === engine.id)?.name ?? engine.id),
-      ),
-    ...(status.library.behind > 0 ? [step("library", "Skills library")] : []),
-    ...(appHasUpdate(status) && status.app.can_apply ? [step("app", "App")] : []),
-  ];
-  return planned.map((entry, at) => (at === 0 ? { ...entry, state: "running" } : entry));
-}
-
-const stillAvailable = (target: string, status: UpdateStatus) => {
-  if (target === "library") return status.library.behind > 0;
-  if (target === "app") return appHasUpdate(status);
-  const engine = status.engines.find((e) => `engine:${e.id}` === target);
-  return engine ? engineHasUpdate(engine) : false;
-};
-
-/** Live progress from the status the server reports while it applies. */
-export function advanceSteps(steps: UpdateRunStep[], status: UpdateStatus): UpdateRunStep[] {
-  const done = steps.map((step) =>
-    stillAvailable(step.target, status) ? step : { ...step, state: "done" as const },
-  );
-  const next = done.findIndex((step) => step.state !== "done");
-  return done.map((step, at) =>
-    at === next ? { ...step, state: "running" } : step.state === "done" ? step : { ...step, state: "pending" },
-  );
-}
-
-export function settleSteps(planned: UpdateRunStep[], result: ApplyAllResult): UpdateRunStep[] {
-  return planned.map((step) => {
-    const ran = result.steps.find((entry) => entry.target === step.target);
-    if (!ran) return { ...step, state: "pending" };
-    return ran.ok
-      ? { ...step, state: "done" }
-      : { ...step, state: "failed", error: ran.message };
-  });
-}
 
 /** Approvals expire with their run, and an open thread's stream reads one as it lands: a poll reads them only
  * while the thread list shows a run to wait on, or one is still on screen to clear. A never-read load is read. */
 export const approvalsToWatch = (threads: Record<string, Thread>, approvals: Loadable<Approval[]>): boolean =>
   approvals.data === null || approvals.error !== null || approvals.data.length > 0
   || Object.values(threads).some((thread) => Boolean(thread.active_run));
+
+const loadableUpdate = <K extends "updates" | "managed" | "engines">(
+  key: K,
+  data: WorkspaceState[K] extends Loadable<infer T> ? T : never,
+) => (state: WorkspaceState) => {
+  const next = nextLoadable(state[key] as Loadable<unknown>, data);
+  return next ? { [key]: next } : state;
+};
 
 export const useWorkspace = create<WorkspaceState>((set, get) => ({
   projects: idle(),
@@ -214,6 +174,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       await Promise.all([refreshUpdates(), refreshEngines(), refreshManaged()]);
     }
   },
+  dismissUpdateRun() {
+    if (get().updateRun?.running) return;
+    set({ updateRun: null });
+  },
   async refreshUpdates(options) {
     const quiet = options?.quiet === true;
     // An event's read never takes over one that is running: it waits and reads once that one ends.
@@ -226,7 +190,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     let failed = false;
     try {
       const data = await (quiet ? asBackground(() => api.updates(undefined, false)) : api.updates(undefined, options?.force === true));
-      if (current()) set({ updates: { data, error: null, loading: false } });
+      if (current()) set(loadableUpdate("updates", data));
     } catch (error) {
       if (!current() || options?.quiet === true) return;
       failed = true;
@@ -248,7 +212,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 
   putUpdates(status) {
     claim("updates");
-    set({ updates: { data: status, error: null, loading: false } });
+    set(loadableUpdate("updates", status));
   },
   async refreshManaged(options) {
     const quiet = options?.quiet === true;
@@ -259,10 +223,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     const current = claim("managed");
     running.managed += 1;
     let failed = false;
-    if (!quiet) set((state) => ({ managed: { ...state.managed, loading: true } }));
+    if (!quiet && !get().managed.data) set((state) => (state.managed.loading ? state : { managed: { ...state.managed, loading: true } }));
     try {
       const data = await (quiet ? asBackground(() => api.workspace(undefined, false)) : api.workspace(undefined, options?.force === true));
-      if (current()) set({ managed: { data, error: null, loading: false } });
+      if (current()) set(loadableUpdate("managed", data));
     } catch (error) {
       if (!current() || options?.quiet === true) return;
       failed = true;
@@ -284,16 +248,17 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 
   putManaged(status) {
     claim("managed");
-    set({ managed: { data: status, error: null, loading: false } });
+    set(loadableUpdate("managed", status));
   },
-  async refreshProjects() {
+  async refreshProjects(signal) {
     const current = claim("projects");
     // Loading means the first read. A poll over data already on screen must not replace the objects the
     // sidebar holds, or every row re-renders for nothing.
     if (!get().projects.data) set((state) => ({ projects: { ...state.projects, loading: true } }));
     try {
-      const data = await api.projects();
+      const data = await api.projects(signal);
       if (!current()) return;
+      if (signal?.aborted) { set((state) => (state.projects.loading ? { projects: { ...state.projects, loading: false } } : state)); return; }
       const previous = get().projects;
       if (previous.data && sameData(previous.data, data)) {
         if (previous.error || previous.loading) set({ projects: { data: previous.data, error: null, loading: false } });
@@ -308,6 +273,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     } catch (error) {
       if (!current()) return;
       const failure = toFailure(error);
+      if (signal?.aborted || failure.status === 401) { set((state) => (state.projects.loading ? { projects: { ...state.projects, loading: false } } : state)); return; }
       if (failure.code === LIBRARY_MISSING) set({ projects: { data: [], error: null, loading: false } });
       else set((state) => ({ projects: { data: state.projects.data, error: failure, loading: false } }));
     }
@@ -360,23 +326,35 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
   },
   /** One global read supplies the project lists and the scratch threads. */
-  async refreshPolledThreads(projectIds, onFailure) {
-    const current = new Map(projectIds.map((id) => [id, claim(`threads:${id}`)]));
+  async refreshPolledThreads(projectIdsInput, onFailure, signal) {
+    const pollStart = new Map(generations);
     const scratchCurrent = claim("scratch");
     const pollGen = beginThreadPoll();
-    set((state) => {
-      let threadIds = state.threadIds;
-      for (const id of projectIds) {
-        if (threadIds[id]?.data) continue;
-        if (threadIds === state.threadIds) threadIds = { ...threadIds };
-        threadIds[id] = { ...(threadIds[id] ?? idle()), loading: true };
+    if (Array.isArray(projectIdsInput)) {
+      set((state) => {
+        let threadIds = state.threadIds;
+        for (const id of projectIdsInput) {
+          if (threadIds[id]?.data) continue;
+          if (threadIds === state.threadIds) threadIds = { ...threadIds };
+          threadIds[id] = { ...(threadIds[id] ?? idle()), loading: true };
+        }
+        return threadIds === state.threadIds ? state : { threadIds };
+      });
+    }
+    const allThreadsPromise = api.allThreads(signal).then(
+      (list) => ({ ok: true as const, list }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    const [listResult, projectIds] = await Promise.all([allThreadsPromise, Promise.resolve(projectIdsInput)]);
+    if (signal?.aborted) return false;
+    const current = new Map<string, () => boolean>();
+    for (const id of projectIds) {
+      if ((generations.get(`threads:${id}`) ?? 0) === (pollStart.get(`threads:${id}`) ?? 0)) {
+        current.set(id, claim(`threads:${id}`));
       }
-      return threadIds === state.threadIds ? state : { threadIds };
-    });
-    let list: Thread[];
-    try {
-      list = await api.allThreads();
-    } catch {
+    }
+    if (!listResult.ok) {
+      if (listResult.error instanceof ApiFailure && listResult.error.status === 401) return false;
       // Preserve independent project failures and keep scratch on a global-read failure.
       onFailure?.();
       await readProjects(projectIds, async (id) => {
@@ -384,6 +362,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       });
       return false;
     }
+    const list = listResult.list;
     const byProject = new Map<string, string[]>();
     for (const [id, valid] of current) if (valid()) byProject.set(id, []);
     const accepted: Thread[] = [];
@@ -454,18 +433,35 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     }
   },
 
-  async refreshEngines() {
+  async refreshEngines(signal) {
+    if (!signal && bootEngines && bootEngines.fetchRef === globalThis.fetch && !bootEngines.signal?.aborted) {
+      const pending = bootEngines.promise;
+      bootEngines = null;
+      return pending;
+    }
     const current = claim("engines");
-    set((state) => ({ engines: { ...state.engines, loading: true } }));
+    if (!get().engines.data) set((state) => (state.engines.loading ? state : { engines: { ...state.engines, loading: true } }));
     try {
-      const data = await api.engines();
-      if (current()) set({ engines: { data, error: null, loading: false } });
+      const data = await api.engines(signal);
+      if (!current()) return;
+      if (signal?.aborted) { set((state) => (state.engines.loading ? { engines: { ...state.engines, loading: false } } : state)); return; }
+      set(loadableUpdate("engines", data));
     } catch (error) {
       if (!current()) return;
       const failure = toFailure(error);
+      if (signal?.aborted || failure.status === 401) { set((state) => (state.engines.loading ? { engines: { ...state.engines, loading: false } } : state)); return; }
       if (failure.code === LIBRARY_MISSING) set({ engines: { data: [], error: null, loading: false } });
       else set((state) => ({ engines: { data: state.engines.data, error: failure, loading: false } }));
     }
+  },
+
+  prefetchBoot(signal) {
+    const fetchRef = globalThis.fetch;
+    const projects = get().refreshProjects(signal);
+    const projectIds = projects.then(() => (get().projects.data ?? []).map((p) => p.id));
+    const threads = get().refreshPolledThreads(projectIds, undefined, signal);
+    bootPrefetch = { fetchRef, signal, projects, threads };
+    bootEngines = { fetchRef, signal, promise: get().refreshEngines(signal) };
   },
 
   async refreshAll(options) {
@@ -477,12 +473,16 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     let pending: Promise<void> | undefined;
     const watch = () => pending ??= get().refreshApprovals();
     if (approvalsToWatch(get().threads, get().approvals)) void watch();
-    await refreshProjects();
-    if (get().projects.error) void watch();
-    const projects = get().projects.data ?? [];
-    const threads = get().refreshPolledThreads(projects.map((p) => p.id), watch);
+    const pre = bootPrefetch && bootPrefetch.fetchRef === globalThis.fetch && !bootPrefetch.signal?.aborted ? bootPrefetch : null;
+    bootPrefetch = null;
+    const projectsDone = pre ? pre.projects : refreshProjects();
+    const threads = pre
+      ? pre.threads
+      : get().refreshPolledThreads(projectsDone.then(() => (get().projects.data ?? []).map((p) => p.id)), watch);
+    const projectErr = projectsDone.then(() => { if (get().projects.error) void watch(); });
     const approvals = threads.then(() => pending ?? (approvalsToWatch(get().threads, get().approvals) ? watch() : undefined));
     await Promise.all([
+      projectErr,
       threads,
       approvals,
       managed,
@@ -531,20 +531,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 
   putThread(thread) {
     touchThread(thread.id);
-    set((state) => {
-      const known = state.threadIds[thread.project_id] ?? idle<string[]>();
-      const ids = known.data ?? [];
-      return {
-        threads: { ...state.threads, [thread.id]: thread },
-        threadIds: {
-          ...state.threadIds,
-          [thread.project_id]: {
-            ...known,
-            data: ids.includes(thread.id) ? ids : [thread.id, ...ids],
-          },
-        },
-      };
-    });
+    set((state) => applyPutThread(state, thread));
   },
 
   dropThread(thread) {

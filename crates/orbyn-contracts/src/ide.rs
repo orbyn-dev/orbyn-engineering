@@ -70,6 +70,15 @@ pub struct IdeOpenFileRequest {
     pub column: Option<u32>,
     #[serde(default)]
     pub switch_to_ide: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub worktree_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub repo_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub worktree_path: Option<String>,
 }
 }
 

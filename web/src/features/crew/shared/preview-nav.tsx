@@ -18,21 +18,8 @@ function previewHref(place: CrewPlace): string {
       return "#/preview/crew/escape-possible";
     case "escape-dashboard":
       return "#/preview/crew/escape-dashboard";
-    case "escape-settings":
-      return "#/preview/crew/escape-settings";
     case "escape":
       return `#/preview/crew/escape-detail${q(place.id)}`;
-    case "oracle":
-      return "#/preview/crew/oracle-settings";
-    case "oracle-report":
-      return "#/preview/crew/oracle-report";
-    case "backtest":
-      // The page itself is an app page; the Preview has no frame of it.
-      return "#/settings/crew/backtest";
-    case "estimate":
-      return "#/preview/crew/backtest-estimate";
-    case "report":
-      return `#/preview/crew/backtest-report${q(place.id)}`;
   }
 }
 

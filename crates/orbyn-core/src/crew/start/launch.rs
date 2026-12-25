@@ -384,7 +384,10 @@ impl Core {
             &EvalHistory::default(),
         ) {
             Ok(decision) => decision,
-            Err(RouteFailure::Invalid(error)) => return Err(error),
+            Err(RouteFailure::Invalid(error)) => {
+                self.crew_needs_person(&task.id, &error.message, false);
+                return Err(error);
+            }
             Err(RouteFailure::Refused(refusal)) => {
                 // The whole list of rejections is kept with the task, not only the sentence.
                 if let Err(error) = self.record_route_class(
@@ -447,26 +450,45 @@ impl Core {
             );
             return Err(internal(error));
         }
-        for lease in (Grant {
+        let leases = match (Grant {
             brief: &brief,
             run_id: &run_id,
             holder: &member,
             now,
         })
-        .leases()?
+        .leases()
         {
-            self.store
-                .add_crew_lease_grant(&task.id, &lease)
-                .map_err(internal)?;
+            Ok(leases) => leases,
+            Err(error) => {
+                self.crew_needs_person(&task.id, &error.message, false);
+                return Err(error);
+            }
+        };
+        for lease in leases {
+            if let Err(error) = self.store.add_crew_lease_grant(&task.id, &lease) {
+                let err = internal(error);
+                let _ = self.release_crew_leases(&task.id);
+                self.crew_needs_person(&task.id, &err.message, false);
+                return Err(err);
+            }
         }
         drop(_lease_granting);
         // A fix uses up its finding's one only once the start is accepted (routed, and its files granted).
-        if let Some(fix) = &links.fix {
-            self.store.add_crew_fix(fix).map_err(internal)?;
+        if let Some(fix) = &links.fix
+            && let Err(error) = self.store.add_crew_fix(fix)
+        {
+            let err = internal(error);
+            let _ = self.release_crew_leases(&task.id);
+            self.crew_needs_person(&task.id, &err.message, false);
+            return Err(err);
         }
         if let Some((_, head)) = subject
             && self.clean_goal_delivery_head(thread).await.ok().as_deref() != Some(head)
         {
+            if let Some(fix) = &links.fix {
+                let _ = self.store.remove_crew_fix(&fix.finding_id);
+            }
+            let _ = self.release_crew_leases(&task.id);
             let why = "The goal checkout changed before the worker could start.";
             self.crew_needs_person(&task.id, why, false);
             return Err(invalid(why));

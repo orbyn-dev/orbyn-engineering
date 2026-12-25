@@ -1,42 +1,13 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MockApi } from "../../../../mock/api";
-import { useConnection } from "../../../product/state/connection";
-import { installMockFetch } from "../../../test-support";
-import { useWrites } from "../writes/store";
-import { NeedsYouInbox, resetInboxContinuity } from "./NeedsYouInbox";
+import { screen, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { useWorkspace } from "../../../product/state/workspace";
+import type { Thread } from "../../../generated/Thread";
+import { openInboxRows, setupNeedsYouTest } from "./tests/test-support";
 
-let mock: MockApi;
-beforeAll(async () => {
-  installMockFetch();
-  await import("../../../app/App");
-  // App's first import is the cold module graph of the whole app; under a full-suite run it passes the 10 s default hook timeout.
-}, 60_000);
-beforeEach(() => {
-  resetInboxContinuity();
-  mock = installMockFetch();
-  useConnection.setState({ remote: false });
-  useWrites.setState({ ops: {} });
-  window.location.hash = "";
-  window.localStorage.clear();
-});
-
+const ctx = setupNeedsYouTest({ resetContinuity: true });
 const writes = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method && init.method !== "GET");
 const TITLE = "Asked you a question";
-
-async function open() {
-  mock.reset("crew-inbox-question");
-  const user = userEvent.setup();
-  render(<NeedsYouInbox />);
-  const list = await screen.findByRole("list", { name: "Needs you" });
-  const rows = await waitFor(() => {
-    const found = within(list).queryAllByRole("listitem").filter((one) => one.getAttribute("data-kind") === "questions");
-    expect(found).toHaveLength(2);
-    return found;
-  });
-  return { user, list, rows };
-}
+const open = () => openInboxRows(ctx.mock, "crew-inbox-question", "questions", 2);
 
 describe("the question rows of the Inbox", () => {
   it("draws both questions with the service's reason, the task and Open thread only where there is a thread", async () => {
@@ -68,6 +39,23 @@ describe("the question rows of the Inbox", () => {
     await user.click(within(rows[0]!).getByRole("button", { name: `Open thread: ${TITLE}` }));
     expect(window.location.hash).toBe("#/threads/t-question-thread");
     expect(writes()).toEqual([]);
+  });
+
+  it("counts the worker question once and opens its answer card instead of the parent", async () => {
+    const previous = useWorkspace.getState().threads;
+    const worker = { id: "t-question-thread", title: "Worker", project_id: "demo",
+      lifecycle: { relation: "subagent", parent_thread_id: "parent" },
+      active_run: { state: "awaiting_approval", id: "pending" } } as Thread;
+    useWorkspace.setState({ threads: { [worker.id]: worker } });
+    try {
+      const { user, rows } = await open();
+      expect(screen.queryByText("Input needed in Chat")).toBeNull();
+      await user.click(within(rows[0]!).getByRole("button", { name: `Open thread: ${TITLE}` }));
+      expect(window.location.hash).toBe("#/threads/t-question-thread");
+      expect(writes()).toEqual([]);
+    } finally {
+      useWorkspace.setState({ threads: previous });
+    }
   });
 
   it("draws no Open thread button when the task has no lead thread", async () => {

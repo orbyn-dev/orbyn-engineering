@@ -1,10 +1,10 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { resetStreamHub, withoutSharedStream } from "../../api/streamHub";
 import type { EngineStatus } from "../../api/types";
 import type { EngineHostState } from "../../generated/EngineHostState";
 import type { EngineHostStatus } from "../../generated/EngineHostStatus";
 import { EngineHostCard } from "../settings/engineHost/HostCard";
-import { EngineHostGroup } from "../settings/engineHost/HostGroup";
 import { engineGap } from "./gaps";
 import { setEngineHostApi, useEngineHosts } from "./index";
 import { hostCrashes, hostRows, toHostRow } from "./hostStatus";
@@ -14,8 +14,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const status = (patch: Partial<EngineHostStatus> & { family: string; state: EngineHostState }): EngineHostStatus => ({ restart_count: 0, ...patch });
 const answer = (rows: unknown) => vi.fn(async (_url: string, _init?: RequestInit) => json(rows));
 
-beforeEach(() => { setEngineHostApi(null); });
-afterEach(() => { setEngineHostApi(null); vi.unstubAllGlobals(); vi.useRealTimers(); });
+beforeEach(() => { setEngineHostApi(null); withoutSharedStream(); });
+afterEach(() => { setEngineHostApi(null); resetStreamHub(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const STATES: EngineHostState[] = ["not_started", "starting", "running", "stopped", "crashed", "restarting", "cant_start", "version_mismatch", "not_used"];
 const CHIP: Record<EngineHostState, string> = { not_started: "Not started", starting: "Starting", running: "Running", stopped: "Stopped", crashed: "Crashed",
@@ -24,12 +24,12 @@ const CHIP: Record<EngineHostState, string> = { not_started: "Not started", star
 it("reads GET /api/engine-host and draws each of the nine states with its chip", async () => {
   const fetching = answer(STATES.map((state) => status({ family: `f-${state}`, state })));
   vi.stubGlobal("fetch", fetching);
-  render(<EngineHostGroup />);
-  const table = await screen.findByRole("table", { name: "Engine host" });
-  for (const state of STATES) {
-    const row = within(table).getByText(`f-${state}`, { selector: ".name" }).closest("[role=row]") as HTMLElement;
-    expect(within(row).getByText(CHIP[state])).toBeVisible();
-  }
+  render(<>{STATES.map((state) => <EngineHostCard key={state} engineId={`f-${state}`} />)}</>);
+  const cards = await screen.findAllByRole("group", { name: "Engine host" });
+  expect(cards).toHaveLength(STATES.length);
+  STATES.forEach((state, index) => {
+    expect(within(cards[index]!).getByText(CHIP[state], { selector: ".native-status-pill-label" })).toBeVisible();
+  });
   expect(fetching.mock.calls[0]![0]).toBe("/api/engine-host");
   expect(fetching.mock.calls[0]![1]!.method).toBe("GET");
 });
@@ -69,13 +69,8 @@ it("says what each slice 1 state says, from the fields the service returns", asy
     status({ family: "pi", state: "version_mismatch", protocol_app: 1, protocol_host: 2, action: "Update Orbyn" }),
     status({ family: "acp", state: "cant_start", detail: "It would not start.", last_crash: { at: "2026-11-21T09:41:00Z", error_kind: "hello_timeout", message: "No hello", stderr_tail: "" } }),
   ]));
-  render(<><EngineHostGroup /><EngineHostCard engineId="claude" /><EngineHostCard engineId="codex" /><EngineHostCard engineId="pi" /><EngineHostCard engineId="acp" /></>);
-  const table = await screen.findByRole("table", { name: "Engine host" });
-  // No `since` and no protocol number: the line says only what is known, with no dangling words.
-  expect(within(table).getByText("Host 0.1.0")).toBeVisible();
-  expect(within(table).getByText("The engine host does not match this app version. Host protocol 2, app protocol 1.")).toBeVisible();
-  expect(within(table).getByText("It would not start. Last error: No hello.")).toBeVisible();
-  const cards = screen.getAllByRole("group", { name: "Engine host" });
+  render(<><EngineHostCard engineId="claude" /><EngineHostCard engineId="codex" /><EngineHostCard engineId="pi" /><EngineHostCard engineId="acp" /></>);
+  const cards = await screen.findAllByRole("group", { name: "Engine host" });
   expect(within(cards[1]!).getByText("This build has no engine host for this platform.")).toBeVisible();
   expect(within(cards[2]!).getByText("Update Orbyn")).toBeVisible();
   expect(within(cards[2]!).getByText("Protocol 1")).toBeVisible();
@@ -84,10 +79,10 @@ it("says what each slice 1 state says, from the fields the service returns", asy
 
 it("draws a state this app does not know as Unknown, and does not crash", async () => {
   vi.stubGlobal("fetch", answer([status({ family: "x", state: "hibernating" as never }), status({ family: "constructor", state: "toString" as never })]));
-  render(<EngineHostGroup />);
-  const table = await screen.findByRole("table", { name: "Engine host" });
-  expect(within(table).getAllByText("Unknown")).toHaveLength(2);
-  expect(within(table).getByText("constructor", { selector: ".name" })).toBeVisible();
+  render(<><EngineHostCard engineId="x" /><EngineHostCard engineId="constructor" /></>);
+  const cards = await screen.findAllByRole("group", { name: "Engine host" });
+  expect(cards).toHaveLength(2);
+  expect(screen.getAllByText("Unknown")).toHaveLength(2);
 });
 
 it("answers nothing for a 404, and an error for any other failure", async () => {
@@ -201,14 +196,10 @@ it("pauses polling while document.hidden is true and refreshes immediately on vi
   delete (document as unknown as { hidden?: boolean }).hidden;
 });
 
-it("an unknown state is only a chip: no line and no action on the list, only the State row on the card (enginehost-unknown-*)", async () => {
+it("an unknown state is only a chip: only the State row on the card (enginehost-unknown-*)", async () => {
   vi.stubGlobal("fetch", answer([status({ family: "codex", state: "hibernating" as never, host_version: "0.1.0", protocol_host: 1, restart_count: 4 })]));
-  render(<><EngineHostGroup /><EngineHostCard engineId="codex" /></>);
-  const table = await screen.findByRole("table", { name: "Engine host" });
-  const row = within(table).getByText("Codex", { selector: ".name" }).closest("[role=row]") as HTMLElement;
-  expect(row.querySelector(".eh-sub")?.textContent).toBe("");
-  expect(within(row).queryByRole("button")).toBeNull();
-  const card = screen.getByRole("group", { name: "Engine host" });
+  render(<EngineHostCard engineId="codex" />);
+  const card = await screen.findByRole("group", { name: "Engine host" });
   expect(within(card).getByText("State")).toBeVisible();
   expect(within(card).getByText("Unknown")).toBeVisible();
   for (const left of ["Host", "Engine SDK", "It can", "Last error", "Action"]) expect(within(card).queryByText(left)).toBeNull();
@@ -232,18 +223,112 @@ it("reads the try, limit and wait the service sends for a restarting host", () =
 it("maps the host hello, its wrapped driver and a missing SDK", () => {
   const local = (hours: number, minutes: number) => new Date(2026, 10, 21, hours, minutes).toISOString();
   const row = toHostRow(status({
-    family: "claude", state: "running", since: local(9, 12), pooled: true,
-    sdk: { name: "@anthropic-ai/claude-agent-sdk", version: "0.3.321" },
+    family: "cursor", state: "running", since: local(9, 12), pooled: true,
+    sdk: { name: "@cursor/sdk", version: "1.5.5" },
     capabilities: ["steer", "fork"], has_driver: true,
   }))!;
   expect(row).toMatchObject({
     since: local(9, 12), pooled: true, has_driver: true,
-    sdk: { name: "@anthropic-ai/claude-agent-sdk", version: "0.3.321" },
+    sdk: { name: "@cursor/sdk", version: "1.5.5" },
     capabilities: ["steer", "fork"],
   });
   expect(stateLine(row, new Date(local(10, 0)))).toBe("Since 09:12 today");
-  expect(processLine(row, Date.parse(local(9, 22)))).toBe("Running 10 min · shared by every Claude Code thread");
+  expect(processLine(row, Date.parse(local(9, 22)))).toBe("Running 10 min · shared by every Cursor thread");
   expect(toHostRow(status({ family: "cursor", state: "cant_start", sdk_missing: true, stops_in_window: 5 }))).toMatchObject({
     sdk_missing: true, stops_in_window: 5,
   });
+});
+
+const encoder = new TextEncoder();
+
+/** A stand-in service: GET /api/engine-host answers `initial`; /api/stream sends hello and accepts pushed engine-host frames. */
+function streamService(initial: EngineHostStatus[], options: { subscribe?: number } = {}) {
+  const topics: string[] = [];
+  const reads: string[] = [];
+  let failed = false;
+  let push: (event: unknown) => void = () => undefined;
+  let end: () => void = () => undefined;
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    if (method === "POST") {
+      if (input.endsWith("/subscribe")) {
+        const body = JSON.parse(String(init?.body)) as { topic: string };
+        topics.push(body.topic);
+        if (options.subscribe) {
+          return json({ code: "invalid_input", message: "That topic is not valid." }, options.subscribe);
+        }
+      }
+      return new Response(null, { status: 204 });
+    }
+    if (input === "/api/engine-host") {
+      reads.push(input);
+      return json(initial);
+    }
+    if (input === "/api/stream") {
+      if (failed) return new Response(null, { status: 503 });
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          let closed = false;
+          const send = (event: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+          push = (event) => send({ topic: "engine-host", seq: null, event });
+          end = () => { closed = true; controller.close(); };
+          init?.signal?.addEventListener("abort", () => { if (!closed) controller.error(new DOMException("Aborted", "AbortError")); });
+          send({ stream_id: "st1", version: 1 });
+        },
+      });
+      return new Response(body, { status: 200 });
+    }
+    throw new Error(`unexpected ${method} ${input}`);
+  });
+  return { topics, reads, push: (event: unknown) => push(event), end: () => end(), fail: () => { failed = true; } };
+}
+
+it("follows the engine-host topic and stops polling while the window stream is live", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  resetStreamHub();
+  const service = streamService([status({ family: "claude", state: "starting" })]);
+  render(<Poller />);
+  await waitFor(() => expect(service.topics).toContain("engine-host"));
+  await act(async () => { service.push([status({ family: "claude", state: "starting" })]); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(await screen.findByText("starting")).toBeVisible();
+  expect(service.reads).toHaveLength(1);
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(service.reads).toHaveLength(1);
+
+  const next = [status({ family: "claude", state: "restarting", restart: { attempt: 2, limit: 5, next_try_seconds: 4 } })];
+  await act(async () => { service.push(next); });
+  await waitFor(() => expect(screen.getByText("restarting")).toBeVisible());
+  await act(async () => { service.push(next); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+  expect(service.reads).toHaveLength(1);
+});
+
+it("falls back to polling while the service refuses the engine-host topic", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  resetStreamHub();
+  const service = streamService([status({ family: "claude", state: "starting" })], { subscribe: 400 });
+  render(<Poller />);
+  await waitFor(() => expect(service.topics).toContain("engine-host"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(await screen.findByText("starting")).toBeVisible();
+  expect(service.reads).toHaveLength(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(service.reads).toHaveLength(2);
+});
+
+it("resumes polling when the window stream drops while a host is still moving", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  resetStreamHub();
+  const service = streamService([status({ family: "claude", state: "starting" })]);
+  render(<Poller />);
+  await waitFor(() => expect(service.topics).toContain("engine-host"));
+  await act(async () => { service.push([status({ family: "claude", state: "starting" })]); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  expect(service.reads).toHaveLength(1);
+  service.fail();
+  await act(async () => { service.end(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+  expect(service.reads.length).toBeGreaterThan(1);
 });

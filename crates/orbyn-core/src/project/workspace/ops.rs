@@ -8,7 +8,9 @@ use super::boundary::{
     dirty_files, head, remove_path_no_follow, repair_missing_skill_links, validate_library,
 };
 use super::status::{ahead_behind, incoming, revision_of, upstream_of};
-use super::{CLONE_SYMLINKS, RemovalFence, Rollback, Workspace, WorkspaceState};
+use super::{
+    CLONE_SYMLINKS, RemovalFence, Rollback, Workspace, WorkspaceState, migrate_library_url,
+};
 use crate::error::{CoreError, Result};
 use crate::source_control::git::{git, text};
 use crate::util::{canonicalize, new_id};
@@ -19,51 +21,63 @@ impl Workspace {
     /// done at any time no run is active. A URL, or nothing, asks for the clone now
     /// rather than whenever the background attempt next gets to it.
     pub async fn setup(&self, request: WorkspaceSetup) -> Result<WorkspaceStatus> {
-        if request.url.is_some() && request.adopt_path.is_some() {
+        let WorkspaceSetup { url, adopt_path } = request;
+        if url.is_some() && adopt_path.is_some() {
             return Err(CoreError::Invalid(
                 "Choose a URL or a folder, not both.".into(),
             ));
         }
-        if let Some(path) = request.adopt_path {
+        if let Some(path) = adopt_path {
             return self.adopt(Path::new(&path)).await;
         }
-        let state = match self.current() {
-            Some(mut state) if state.snapshot.is_some() => {
-                state.url = request.url.or(state.url);
-                self.save(state)?;
-                self.upgrade_snapshot(false).await?;
-                return self.compute_status(&[]).await;
-            }
-            Some(_) if request.url.is_none() => return self.compute_status(&[]).await,
-            Some(_) => {
-                return Err(CoreError::Invalid(
-                    "The library is already a clone. Adopt a folder to use another.".into(),
-                ));
-            }
-            None => {
-                let url = request.url.unwrap_or_else(|| self.default_url.clone());
-                self.clone_library(&url).await?
+        let migrate = |u: String| migrate_library_url(&u).unwrap_or(u);
+        let url = url.map(migrate);
+        let upgraded = {
+            let _upgrading = self.upgrading.lock().await;
+            match self.current() {
+                Some(mut s) if s.snapshot.is_some() => {
+                    s.url = url.or_else(|| s.url.map(migrate));
+                    self.save(s)?;
+                    true
+                }
+                Some(_) if url.is_none() => false,
+                Some(_) => {
+                    let msg = "The library is already a clone. Adopt a folder to use another.";
+                    return Err(CoreError::Invalid(msg.into()));
+                }
+                None => {
+                    let u = url.unwrap_or_else(|| migrate(self.default_url.clone()));
+                    let state = self.clone_library(&u).await?;
+                    self.install_state_locked(state).await?;
+                    false
+                }
             }
         };
-        self.install_state(state).await
+        if upgraded {
+            self.upgrade_snapshot(false).await?;
+        }
+        self.compute_status(&[]).await
     }
 
     async fn adopt(&self, path: &Path) -> Result<WorkspaceStatus> {
-        let root = validate_library(path).await?;
-        if !self.store.active_runs()?.is_empty() {
-            return Err(CoreError::RunsActive);
-        }
-        self.install_state(WorkspaceState {
-            root,
+        let state = WorkspaceState {
+            root: validate_library(path).await?,
             adopted: true,
             url: None,
             rollback: None,
             snapshot: None,
-        })
-        .await
+        };
+        let _upgrading = self.upgrading.lock().await;
+        self.install_state_locked(state).await?;
+        drop(_upgrading);
+        self.compute_status(&[]).await
     }
 
-    async fn install_state(&self, state: WorkspaceState) -> Result<WorkspaceStatus> {
+    async fn install_state_locked(&self, state: WorkspaceState) -> Result<()> {
+        let _library = self.library_access.write().await;
+        if state.adopted && !self.store.active_runs()?.is_empty() {
+            return Err(CoreError::RunsActive);
+        }
         std::fs::create_dir_all(state.root.join("repo"))?;
         // Recheck: a concurrent writer could have changed the boundary.
         validate_library(&state.root).await?;
@@ -74,8 +88,7 @@ impl Workspace {
         )?;
         // Another library replaces the one any overlay revision was validated from.
         self.clear_skill_library_overlay()?;
-        self.save(state)?;
-        self.compute_status(&[]).await
+        self.save(state)
     }
 
     async fn clone_library(&self, url: &str) -> Result<WorkspaceState> {
@@ -179,7 +192,19 @@ impl Workspace {
         }
     }
 
-    /// Refuses a run whose folder is inside a worktree being removed. Called under admission.
+    /// Check the current binding under the same lock that installs a checkout
+    /// fence. A library update can defer dispatch without blocking queue edits.
+    pub(crate) fn with_thread_checkout<T>(
+        &self,
+        id: &str,
+        change: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let _moving = self.moving_lock();
+        self.check_not_removing(Path::new(&self.store.thread(id)?.cwd))?;
+        change()
+    }
+
+    /// Refuses admission under a checkout being removed or restored.
     pub fn check_not_removing(&self, cwd: &Path) -> Result<()> {
         let cwd = crate::util::canonicalize(cwd).unwrap_or_else(|_| cwd.to_owned());
         let fenced = self
@@ -190,7 +215,7 @@ impl Workspace {
             .any(|root| cwd.starts_with(root));
         if fenced {
             return Err(CoreError::Invalid(
-                "This worktree is being removed by cleanup. Try again in a moment.".into(),
+                "This worktree is being removed or restored. Try again in a moment.".into(),
             ));
         }
         Ok(())
@@ -305,13 +330,6 @@ impl Workspace {
         })
     }
 
-    /// Checks and repairs missing skill links without taking the move lock. An update
-    /// calls this before validating its target, so local edits never publish a revision.
-    async fn check_clean(&self, state: &WorkspaceState) -> Result<()> {
-        let _repairing = self.repairing.lock().await;
-        self.check_clean_locked(state).await
-    }
-
     async fn check_clean_locked(&self, state: &WorkspaceState) -> Result<()> {
         let root = &state.root;
         let mut dirty = !dirty_files(root).await?.is_empty();
@@ -352,7 +370,7 @@ impl Workspace {
             self.wake_upgrade();
             return Ok(Vec::new());
         }
-        git(&root, &["fetch", "--quiet", "--no-recurse-submodules"]).await?;
+        git(&root, &["fetch", "--no-recurse-submodules"]).await?;
         incoming(&root).await
     }
 
@@ -386,26 +404,33 @@ impl Workspace {
         let target = text(&git(&root, &["rev-parse", "--verify", "@{upstream}"]).await?)
             .trim()
             .to_owned();
-        self.check_clean(&state).await?;
         let (ahead, _) = ahead_behind(&root).await?;
         if ahead > 0 {
             return Err(CoreError::NotFastForward(
                 "The library has its own commits, so it cannot fast-forward.".into(),
             ));
         }
-        // Validate and publish the fetched commit before moving the live root. A bad
-        // upstream update fails here and leaves both the root and the current revision
-        // exactly as they were. Publishing before the move also means an active run's
-        // refusal still lets new assignments see the validated revision while the
-        // old pins keep their generation.
+        // Hold the admission and move fence from before the checkpoint through the
+        // merge, so no run can pin a generation the failed move later rewinds and two
+        // updates cannot publish over each other.
+        let _guard = self.begin_move(&state).await?;
+        let checkpoint = self.skill_library.checkpoint();
+        #[cfg(test)]
+        if self.hold_update_publish.swap(false, Ordering::SeqCst) {
+            self.update_publish_started.notify_one();
+            self.update_publish_release.notified().await;
+        }
+        // Validate and publish the fetched commit before moving the live root.
         self.publish_skill_library_git(&root, &target, Some(&revision))
             .await?;
-        let _guard = self.begin_move(&state).await?;
-        self.audit(
+        if let Err(e) = self.audit(
             "workspace.update",
             &root.to_string_lossy(),
             json!({ "from": revision, "incoming": pending.len() }),
-        )?;
+        ) {
+            let r = self.skill_library.restore_overlay(checkpoint);
+            return Err(self.restore_overlay_or_clear(r, "Update audit failed", e));
+        }
         let merge_args: &[&str] = if cfg!(unix) && !state.adopted {
             &[
                 "-c",
@@ -413,12 +438,33 @@ impl Workspace {
                 "merge",
                 "--ff-only",
                 "--quiet",
-                target.as_str(),
+                &target,
             ]
         } else {
-            &["merge", "--ff-only", "--quiet", target.as_str()]
+            &["merge", "--ff-only", "--quiet", &target]
         };
-        git(&root, merge_args).await?;
+        #[cfg(test)]
+        let merged = if self.fail_next_update_merge.swap(false, Ordering::SeqCst) {
+            Err(CoreError::Git("injected update merge failure".into()))
+        } else {
+            git(&root, merge_args).await
+        };
+        #[cfg(not(test))]
+        let merged = git(&root, merge_args).await;
+        if let Err(error) = merged {
+            let prior = checkpoint
+                .current
+                .as_ref()
+                .is_none_or(|c| c.revision == revision);
+            if let Some(early) = self
+                .check_failed_update_merge(&root, &revision, &target, prior, &error)
+                .await
+            {
+                return Err(early);
+            }
+            let r = self.skill_library.restore_overlay(checkpoint);
+            return Err(self.restore_overlay_or_clear(r, "The update merge failed", error));
+        }
         let updated = head(&root).await?;
         self.audit(
             "workspace.update.result",

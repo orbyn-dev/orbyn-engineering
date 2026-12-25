@@ -3,8 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../mock/api";
 import type { EngineStatus, EngineTools } from "../../api/types";
+import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch } from "../../test-support";
-import { ProviderDetail } from "../settings/providers/ProviderDetail";
+import { CodeModePluginPage } from "../plugins/surfaces/BuiltinPluginPages";
+import { RuntimeExtras } from "../settings/providers/workspace/providerRuntimeExtras";
 import { ToolsList } from "../tools/ToolsList";
 
 const engine = (patch: Partial<EngineStatus> = {}): EngineStatus =>
@@ -14,40 +16,58 @@ const store = { raw: [], instances: [], disabled: false, error: null, conflict: 
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
+  useWorkspace.setState({ engines: { data: [engine()], error: null, loading: false } });
 });
 
-describe("Settings › Providers › an engine", () => {
-  it("has a Code Mode group between the engine's facts and its models, without the Planned pill once the service answers", async () => {
-    render(<ProviderDetail engine={engine()} store={store as never} onBack={() => undefined} onEdit={() => undefined} />);
-    const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
-    await waitFor(() => expect(toggle).toBeEnabled());
-    const heads = [...document.querySelectorAll(".set-grp")].map((node) => node.textContent ?? "");
-    const code = heads.findIndex((text) => text.startsWith("Code Mode"));
-    expect(code).toBeGreaterThanOrEqual(0);
-    expect(heads[code]).not.toContain("Planned");
-    const models = heads.indexOf("Models");
-    if (models >= 0) expect(code).toBeLessThan(models);
+describe("Code Mode ownership: Plugins › Code Mode only (not Settings › Providers)", () => {
+  it("keeps Code Mode out of Settings › Providers › RuntimeExtras", async () => {
+    render(<RuntimeExtras engine={engine()} store={store as never} onRecheck={() => undefined} onRemoved={() => undefined} />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
   });
 
-  it("draws no Code Mode group and no error when the service does not offer Code Mode (every route 404)", async () => {
+  it("renders Code Mode in CodeModePluginPage without the Planned pill once the service answers", async () => {
+    const enabledDescriptor = {
+      id: "code_mode",
+      name: "Code Mode (PTC)",
+      description: "Programmatic tool calling script execution sandbox.",
+      group: "builtin",
+      enabled: true,
+      configurable: true,
+      beta: false,
+    } as never;
+    const { rerender } = render(<CodeModePluginPage />);
+    const disabledToggle = await screen.findByRole("switch", { name: "Claude Code" });
+    expect(disabledToggle).toBeDisabled();
+    expect(screen.getByText(/Enable Code Mode above/i)).toBeVisible();
+
+    rerender(<CodeModePluginPage descriptor={enabledDescriptor} />);
+    const toggle = await screen.findByRole("switch", { name: "Claude Code" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
+    expect(screen.queryByText("Planned")).toBeNull();
+  });
+
+  it("draws no Code Mode toggle and no error when the service does not offer Code Mode (every route 404)", async () => {
     mock.codeMode.setOffered(false);
-    render(<ProviderDetail engine={engine()} store={store as never} onBack={() => undefined} onEdit={() => undefined} />);
-    await screen.findByRole("button", { name: "Add custom model" });
+    render(<CodeModePluginPage />);
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
     });
-    const heads = [...document.querySelectorAll(".set-grp")].map((node) => node.textContent ?? "");
-    expect(heads.some((text) => text.startsWith("Code Mode"))).toBe(false);
-    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Claude Code" })).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("has no Code Mode group for an engine that is not installed", () => {
-    render(<ProviderDetail engine={engine({ installed: false, path: null, version: null })} store={store as never} onBack={() => undefined} onEdit={() => undefined} />);
-    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
+  it("has no Code Mode toggle for an engine that is not installed", () => {
+    useWorkspace.setState({ engines: { data: [engine({ installed: false, path: null, version: null })], error: null, loading: false } });
+    render(<CodeModePluginPage />);
+    expect(screen.queryByRole("switch", { name: "Claude Code" })).toBeNull();
   });
 });
 

@@ -24,13 +24,15 @@ impl Store {
         let conn = self.reader();
         let total: i64 = conn.query_row(
             "SELECT COUNT(*) FROM thread_messages
-             WHERE thread_id = ?1 AND role IN ('user', 'assistant') AND text <> ''",
+             WHERE thread_id = ?1 AND role IN ('user', 'assistant') AND text <> ''
+               AND NOT (role = 'user' AND LTRIM(text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')",
             [thread_id],
             |row| row.get(0),
         )?;
         let mut statement = conn.prepare(
             "SELECT role, ts, text FROM thread_messages
              WHERE thread_id = ?1 AND role IN ('user', 'assistant') AND text <> ''
+               AND NOT (role = 'user' AND LTRIM(text, ' ' || char(9) || char(10) || char(13)) LIKE '<crew-chief-nudge%')
              ORDER BY seq DESC LIMIT ?2",
         )?;
         let rows = statement.query_map(

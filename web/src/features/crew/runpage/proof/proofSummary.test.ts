@@ -1,38 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { proofSummary, SIGN_FINAL_ONLY } from "./proofSummary";
-import { runPage, runningRunPage, taskDetail } from "../fixture";
-
-const HEAD = `a41c9e2${"0".repeat(33)}`;
-const NOW = `e7d03bb${"1".repeat(33)}`;
-
-const proofOn = (head: string, passed = true) => ({
-  head,
-  outcome: passed ? "passed" : "failed",
-  at: "2026-11-07T15:10:00Z",
-  checks: [
-    { label: "unit", outcome: "pass", exit_code: 0, duration_ms: 1200, proves: "Unit tests pass.", commit: head.slice(0, 7) },
-    { label: "keyboard", outcome: "pass", exit_code: 0, duration_ms: 900, proves: "Keyboard access passes.", commit: head.slice(0, 7) },
-    { label: "docs", outcome: passed ? "pass" : "fail", exit_code: passed ? 0 : 1, duration_ms: 600, proves: "Docs match.", commit: head.slice(0, 7) },
-  ],
-});
-
-const withProof = (head: string, passed = true, over = {}) =>
-  runPage({
-    pull: {
-      number: 142,
-      branch: "crew/task-redirect",
-      commit: HEAD,
-      url: "https://forge.example/acme/app/pull/142",
-      head,
-      proof: proofOn(head, passed),
-    },
-    ...over,
-  });
+import { PROOF_HEAD as HEAD, PROOF_NOW as NOW, proofOn, runPage, runningRunPage, taskDetail, withProof } from "../fixture";
 
 const verify = (status: "verified" | "mismatch" | "unsigned", signedAt: string | null = null) => ({ status, signedAt });
 
 describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
-  it("fresh + verified on this device is the only green state; signed_at comes from verify", () => {
+  it("fresh + verified on this device is the only green state; signed at comes from verify", () => {
     const s = proofSummary({
       detail: taskDetail(),
       run: withProof(HEAD),
@@ -45,7 +18,7 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
     expect(s.final).toBe(true);
     expect(s.green).toBe(true);
     expect(s.verifyState).toBe("verified");
-    expect(s.signedText).toBe("Run proof: Verified on this device (signed_at 2026-11-07 14:58 UTC)");
+    expect(s.signedText).toBe("Run proof: Verified on this device (signed at 2026-11-07 14:58 UTC)");
     expect(s.verifyClass).toBe("rp-verify-ok");
     expect(s.claimHeadSmall).toContain("Claim: Passed for the current head a41c9e2 · 3 checks · 1 reviewer lane");
     expect(s.claimTitle).toBe("Verified on current head a41c9e2");
@@ -55,26 +28,27 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
     expect(s.claimDetail).toContain("0 open findings");
     expect(s.openFindingsText).toBe("0 open findings");
     expect(s.receiptText).toBe("Checks: 3 passed (unit, keyboard, docs) · Review gate: 1 lane (codex) Pass · 2 findings (1 confirmed, 0 open)");
-    expect(s.commitNote).toContain("not joined in this slice");
+    expect(s.commitNote).not.toMatch(/not joined in this slice|RunnerTree|tree_digest|binary_digest|ui_digest/);
     expect(s.verifiedPill).toBe("Run proof");
     expect(s.inputs.briefDigest).toBe("2a9c1b2c…");
     expect(s.inputs.goalAcceptance).toBe("Keyboard check passes for the current revision");
-    expect(s.inputs.scenario).toContain("design-ahead read-only projection");
+    expect(s.inputs.scenario).toBe("Not evaluated");
     expect(s.treeText).toBe("Not recorded for this task");
     expect(s.cleanText).toBe("Not recorded");
     expect(s.environmentText).toBe("Not recorded for this check");
     expect(s.commitNote).toContain("Not recorded is never inferred");
-    // RunnerTree fields are not joined here: never claim they are shown unless a comparison record supplies them.
-    expect(s.commitNote).toContain("if a comparison record exists, those fields come only from that record");
+    // Comparison fields are not shown unless a separate comparison record supplies them.
+    expect(s.commitNote).toContain("If a separate comparison record exists, those fields come only from that record");
     expect(s.commitNote).not.toMatch(/they are shown only when/);
     expect(s.recordedText).toContain("Run proof recorded 2026-11-07 15:10 UTC");
     expect(s.recordedText).toContain("local only");
     expect(s.pullUrl).toBe("https://forge.example/acme/app/pull/142");
-    expect(s.sourcesText).toContain("Scenario/input/grant freshness and the local incomplete report are deferred");
-    expect(s.sourcesText).not.toMatch(/Interrupted|Not run|Incomplete local report/);
+    expect(s.sourcesText).toContain("Stored locally only; nothing is uploaded.");
+    expect(s.sourcesText).not.toMatch(/brief_digest|signed_at|no new ledger|Interrupted|Not run|Incomplete local report/);
+    expect(s.bindText).not.toContain("brief_digest");
   });
 
-  it("a fresh proof is not green before the person verifies on this device; signed_at is never present", () => {
+  it("a fresh proof is not green before the person verifies on this device; signed at is never present", () => {
     const s = proofSummary({ detail: taskDetail(), run: withProof(HEAD), currentHead: HEAD, verify: null });
     expect(s.state).toBe("fresh");
     expect(s.green).toBe(false);
@@ -106,7 +80,8 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
     expect(s.signedText).toContain("historical only, not verified for the current head");
     expect(s.verifyClass).toBe("rp-muted");
     expect(s.freshnessTitle).toBe("Stale · head moved");
-    expect(s.freshnessNote).toContain("Scenario/input/grant and other input-read freshness are design-ahead, not evaluated in this slice.");
+    expect(s.freshnessNote).toContain("Scenario, input, and grant freshness are not evaluated here.");
+    expect(s.freshnessNote).not.toMatch(/design-ahead|in this slice/);
   });
 
   it("missing or malformed current head is Unknown — never Fresh, never stale, never green", () => {
@@ -124,6 +99,9 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
 
   it("signs only the final work task: a running task cannot sign and is never green", () => {
     const running = runningRunPage({ commit: HEAD });
+    // Older services may send final-only text while verification is still running.
+    running.checks[0]!.label = "internal acceptance command";
+    running.checks[0]!.proves = "internal acceptance criterion";
     const s = proofSummary({
       detail: taskDetail({ row: { ...taskDetail().row, state: "verifying" } }),
       run: running,
@@ -135,10 +113,14 @@ describe("proofSummary (Pass 643 run-proof detail, client-only)", () => {
     expect(s.verifyDisabledReason).toBe(SIGN_FINAL_ONLY);
     expect(s.green).toBe(false);
     expect(s.claimStatus).toBe("not-final");
+    expect(s.claimTitle).toContain("Not final");
+    expect(s.bannerBody).toContain("This task is not final");
+    expect(s.claimFailed).toBe(false);
     expect(s.verifyClass).toBe("rp-muted");
     expect(s.signedText).toContain("the task is not final");
     expect(s.receiptNote).toContain("before it is final");
     expect(s.verifiedPill).toBe("Verified · not final");
+    expect(JSON.stringify(s)).not.toContain("internal acceptance");
     expect(s.checks.map((one) => one.label)).toEqual(["Check 1", "Check 2"]);
     expect(s.checks[0]?.proves).toBe("Withheld until the task is final");
   });

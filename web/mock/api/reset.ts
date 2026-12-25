@@ -1,4 +1,5 @@
 import * as fixtures from "../fixtures.ts";
+import { resetIdeMock } from "../ide/index.ts";
 import { customModels, instanceEngines, providerInstances } from "../instances.ts";
 import { resetMapMock } from "../map.ts";
 import { WORKSPACE_BINDING_SECRETS, workspaceCustomModels, workspaceEngines, workspaceModelLists, workspaceProviderInstances } from "../providers/providerWorkspace.ts";
@@ -7,11 +8,11 @@ import { resetProviderSetupState } from "../providers/workspaceSetup.ts";
 import { seedInstanceSecret } from "./routesSettings.ts";
 import { seedInvoicePlan, seedThreadPlan } from "../sessionPlans.ts";
 import { appendMonitoringSample } from "../crew/monitoring.ts";
-import { planRestoreWorkerLog } from "../crew/sessionViewGeneric.ts";
-import { appendPlanEEvents, appendRestoreEvents, appendSkillInventorySample, delegatedWorkExplainLog } from "../crew/sessionViewShared.ts";
+import { appendPlanEEvents, appendRestoreEvents, appendSkillInventorySample, delegatedWorkExplainLog, planRestoreWorkerLog } from "../crew/sessionViewShared.ts";
 import { consentDemoApproval } from "./consentDemo.ts";
 import type { MockContext } from "./state.ts";
 import type { Scenario } from "./types.ts";
+import { orgBillingConnectionsForScenario } from "../fixtures/usageScenarios.ts";
 
 /** Round-25 scenarios: native policy fixtures live in workspaceNativePolicy.ts; listed here so preview/QA can discover them. */
 export const MCP_PERMISSIONS_SCENARIOS = [
@@ -60,6 +61,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     for (const timer of ctx.timers) clearTimeout(timer);
     ctx.timers.clear();
     ctx.scenario = next;
+    ctx.orgBillingConnections = orgBillingConnectionsForScenario(next);
     ctx.queued = [];
     ctx.uploadedAttachments = [];
     resetProviderWorkspaceState(ctx, next);
@@ -67,9 +69,17 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.accountMock.reset(next === "account");
     ctx.crewMock.reset(next);
     ctx.crewBriefMock.reset();
+    ctx.crewNextgenMock.reset(next);
     const restoreScenario = next.startsWith("crew-restore-context");
     const planEScenario = next === "crew-plan-e" || restoreScenario;
-    ctx.crewChannelMock.reset(next === "crew-goals" || next === "crew-crash-loop" || planEScenario, next === "crew-needs-choice", next === "crew-goals" || planEScenario);
+    const goalsScenario = next === "crew-goals" || next === "crew-wake-suppression";
+    ctx.crewChannelMock.reset(goalsScenario || next === "crew-crash-loop" || planEScenario, next === "crew-needs-choice", goalsScenario || planEScenario);
+    if (next === "crew-continuity") {
+      const current = ctx.crewChannelMock.handle("GET", "/api/crew/projects/p-app/profile")!.body as Record<string, unknown>;
+      ctx.crewChannelMock.handle("PUT", "/api/crew/projects/p-app/profile", {
+        ...current, state: "ready", execution_policy: { version: 1, mode: "continuous" }, chief_wake_ceiling: 20,
+      });
+    }
     ctx.codeModeMock.reset();
     ctx.capacityMock.reset(next);
     ctx.oracleMock.reset(next);
@@ -85,7 +95,10 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.flowStateMock.reset();
     resetMapMock();
     ctx.secretsMock.reset();
+    ctx.vaultMock.reset();
     ctx.terminalsMock.reset();
+    ctx.explorerRoute.reset();
+    resetIdeMock(ctx);
     ctx.questionsMock.reset();
     ctx.foldersMock.reset();
     ctx.keybindingsMock.resetView(
@@ -93,6 +106,9 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     );
     ctx.deviceToolsMock.reset();
     ctx.pluginsMock.reset();
+    ctx.memoryMock.reset();
+    ctx.digestScheduleMock.reset();
+    ctx.engineHostMock.reset();
     if (next === "plugins-overview-error") {
       ctx.pluginsMock.setOverviewError("Couldn't load plugins. The plugin service did not answer.");
     }
@@ -102,6 +118,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     ctx.signedIn = false;
     ctx.infoPatch = {};
     ctx.modelLists = {};
+    ctx.harnessMock.reset();
     ctx.antigravity = {
       instance_id: "antigravity",
       auth_method: "oauth-personal",
@@ -216,7 +233,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     // Round-16 replay fixtures: a Chief plan (To-dos in the thread), a held queued message after
     // the interrupted run (Held after the last run stopped. + Resume), and the invoice plan on
     // crew-invoice so its thread also shows To-dos.
-    if (next === "crew" || next === "crew-goals" || next === "crew-crash-loop" || planEScenario) {
+    if (next === "crew" || goalsScenario || next === "crew-crash-loop" || planEScenario) {
       ctx.queued = [{
         id: "q-held-interrupted", thread_id: "t-interrupted",
         prompt: "Backfill the missing audit rows after the crash.", attachment_ids: [], held: true, created_at: ctx.now(),
@@ -227,15 +244,31 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
     if (next === "crew-invoice") seedInvoicePlan(ctx.sessionPlans);
     // Round-16 monitoring sample: a delivered + cleared Chief notice record on t-done's log
     // (context.injection monitoring source + crew.monitoring delivery record).
-    if ((next === "crew" || next === "crew-goals") && ctx.logs["t-done"]) {
+    if ((next === "crew" || goalsScenario) && ctx.logs["t-done"]) {
       ctx.logs["t-done"] = appendMonitoringSample(ctx.logs["t-done"]!, "t-done");
+      if (next === "crew-wake-suppression") {
+        const events = ctx.logs["t-done"]!;
+        const last = events[events.length - 1]!;
+        const at = new Date(2026, 11, 16, 10, 41, 0).toISOString();
+        ctx.logs["t-done"] = [...events, {
+          seq: events.reduce((max, event) => Math.max(max, event.seq), 0) + 1,
+          thread_id: "t-done", run_id: last.run_id || "run", ts: at,
+          event: {
+            type: "CUSTOM", name: "crew.wake_suppressed",
+            value: {
+              schema: 1, edge: "ci_recheck", reason: "redundant_unchanged",
+              recheck: 1, next_check_secs: 60, useful_work: true, authority_recheck: true, at,
+            },
+          },
+        }];
+      }
     }
     // Round-17 F5 restored-plan sample: the running Builder's own thread carries the restored-plan
     // context source and the matching crew.plan_restore applied event (Explain reads these).
     if (planEScenario && ctx.logs["t-done"]) {
       ctx.logs["t-done"] = appendSkillInventorySample(ctx.logs["t-done"]!, "t-done");
     }
-    if (next === "crew" || next === "crew-goals" || planEScenario) {
+    if (next === "crew" || goalsScenario || planEScenario) {
       ctx.logs["w-trace-replay-1"] = planEScenario
         ? (() => {
             const base = appendPlanEEvents(planRestoreWorkerLog("w-trace-replay-1"), "w-trace-replay-1");
@@ -244,7 +277,7 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
         : planRestoreWorkerLog("w-trace-replay-1");
       // Worker threads for the t-done Builder workers so the bot pane and Explain can read their own log.
       const parent = ctx.threads.find((thread) => thread.id === "t-done");
-      if (parent && (next === "crew-goals" || planEScenario) && !ctx.threads.some((thread) => thread.id === "w-trace-replay-1")) {
+      if (parent && (goalsScenario || planEScenario) && !ctx.threads.some((thread) => thread.id === "w-trace-replay-1")) {
         ctx.threads = [...ctx.threads, {
           ...parent, id: "w-trace-replay-1", title: "Crew @build", updated_at: ctx.now(), active_run: null, last_run_state: "running",
           lifecycle: { ...parent.lifecycle, parent_thread_id: "t-done", relation: "crew" },
@@ -366,6 +399,6 @@ export function resetMockContext(ctx: MockContext, next: Scenario = "default"): 
       else if (next === "providers-models-favourites-accounts") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], opencode_personal: ["atlas-mini"] } };
       else if (next === "providers-models-favourites-empty") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: {} };
       else if (next === "providers-models-capabilities") ctx.preferenceValues = { ...ctx.preferenceValues, provider_model_favorites: { opencode_work: ["atlas-coder-2"], pi: ["example/atlas-coder-2"] } };
-      if ((MCP_PERMISSIONS_SCENARIOS as readonly string[]).includes(next) && next === "providers-mcp-permissions-claude-no-project") ctx.projects = [];
+      if (next === "providers-mcp-permissions-claude-no-project") ctx.projects = [];
     }
 }

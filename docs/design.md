@@ -113,9 +113,13 @@ details), `--drawer-w` 360px (Reading panel), `--lights-w` 64px. The sizes 13px
 - Subagents the engine reports show as chips above the composer while a turn runs; queued
   messages show as one quiet bar ("Queued · sends when this turn ends") that keeps Steer,
   Edit, Send now and Remove.
-- Composer: a 16px-radius box with a 26px control row (attach, Plan, model, effort, access,
-  send). Menus (model, access, mentions, slash commands) are the floating layer: 12px
-  radius, 30px rows, mono shortcuts and hints.
+- Composer: one 20px-radius pill with `+`, the message field and send (and the context meter
+  when usage is recorded). `+` opens a 14px-radius popover above the pill, anchored to its
+  left edge and kept inside the composer width on narrow windows: Attach files; Model, Effort
+  and Permissions with their current values; the Chief of Staff face and Reply scope Team |
+  Solo; then Snap Shot, Talk to Chief of Staff, any Crew actions and Stashed prompts with its
+  count. Escape or a click outside closes it and returns focus to `+`. Model and the other
+  pickers open as the floating layer: 12px radius, 30px rows, mono shortcuts and hints.
 - Banners: a usage limit is amber, a failure is red (a flat tint, no border), and context
   or reconnecting notices stay ink. A new worktree's card lists Path, Branch and Setup.
 - Minimap: a 6px strip near the right edge, shown when the pointer reaches it. Ticks for

@@ -11,6 +11,11 @@ OUT_DIR="${OUT_DIR:-$GPUI_DIR/target/bundle}"
 BUN_BIN="${BUN_BIN:-$(command -v bun || true)}"
 ORBYND_BIN="${ORBYND_BIN:-$REPO_ROOT/target/debug/orbynd}"
 WEB_DIST="${WEB_DIST:-$REPO_ROOT/web/dist}"
+LIBRARY_BUNDLE_EXPLICIT=0
+if [[ -n "${LIBRARY_BUNDLE:-}" ]]; then
+  LIBRARY_BUNDLE_EXPLICIT=1
+fi
+LIBRARY_BUNDLE="${LIBRARY_BUNDLE:-$REPO_ROOT/build/library}"
 
 usage() {
   cat <<'EOF'
@@ -19,13 +24,14 @@ Usage: bundle-macos.sh [options]
 Packages a self-contained Orbyn IDE.app bundle for macOS.
 
 Options (or matching env vars):
-  --rscode-dir PATH   Path to orbyn-dev/rscode checkout (RSCODE_DIR)
-  --vscode-src PATH   Path to VS Code 1.150.0 checkout (VSCODE_SRC)
-  --out-dir PATH      Output directory (OUT_DIR, default: desktop/src-gpui/target/bundle)
-  --bun-bin PATH      Path to bun binary to bundle (BUN_BIN, default: $(command -v bun))
-  --orbynd-bin PATH   Path to orbynd binary (ORBYND_BIN, default: target/debug/orbynd)
-  --web-dist PATH     Path to built ADE web assets (WEB_DIST, default: web/dist)
-  -h, --help          Show this help
+  --rscode-dir PATH      Path to orbyn-dev/rscode checkout (RSCODE_DIR)
+  --vscode-src PATH      Path to VS Code 1.150.0 checkout (VSCODE_SRC)
+  --out-dir PATH         Output directory (OUT_DIR, default: desktop/src-gpui/target/bundle)
+  --bun-bin PATH         Path to bun binary to bundle (BUN_BIN, default: $(command -v bun))
+  --orbynd-bin PATH      Path to orbynd binary (ORBYND_BIN, default: target/debug/orbynd)
+  --web-dist PATH        Path to built ADE web assets (WEB_DIST, default: web/dist)
+  --library-bundle PATH  Path to bundled library snapshot (LIBRARY_BUNDLE, default: build/library)
+  -h, --help             Show this help
 EOF
 }
 
@@ -37,6 +43,7 @@ while [[ $# -gt 0 ]]; do
     --bun-bin) BUN_BIN="$2"; shift 2 ;;
     --orbynd-bin) ORBYND_BIN="$2"; shift 2 ;;
     --web-dist) WEB_DIST="$2"; shift 2 ;;
+    --library-bundle) LIBRARY_BUNDLE="$2"; LIBRARY_BUNDLE_EXPLICIT=1; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -73,7 +80,7 @@ MACOS_DIR="$CONTENTS/MacOS"
 RES_DIR="$CONTENTS/Resources"
 
 rm -rf "$APP_BUNDLE"
-mkdir -p "$MACOS_DIR" "$RES_DIR/bin" "$RES_DIR/ui" "$RES_DIR/orbyn-themes" "$RES_DIR/app"
+mkdir -p "$MACOS_DIR" "$RES_DIR/bin" "$RES_DIR/ui" "$RES_DIR/library" "$RES_DIR/orbyn-themes" "$RES_DIR/app"
 
 cat >"$CONTENTS/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -112,6 +119,13 @@ cp "$BUN_BIN" "$RES_DIR/bin/bun"
 chmod +x "$MACOS_DIR/rscode" "$RES_DIR/bin/orbynd" "$RES_DIR/bin/bun"
 
 cp -R "$WEB_DIST/." "$RES_DIR/ui/"
+if [[ -d "$LIBRARY_BUNDLE" ]]; then
+  cp -R "$LIBRARY_BUNDLE/." "$RES_DIR/library/"
+elif [[ "$LIBRARY_BUNDLE_EXPLICIT" -eq 1 ]]; then
+  die "LIBRARY_BUNDLE not found: $LIBRARY_BUNDLE"
+else
+  echo "warning: LIBRARY_BUNDLE not found at $LIBRARY_BUNDLE; bundling empty Resources/library" >&2
+fi
 for theme in orbyn-light.json orbyn-dark.json orbyn-dim.json; do
   [[ -f "$GPUI_DIR/themes/$theme" ]] || die "missing theme: $GPUI_DIR/themes/$theme"
   cp "$GPUI_DIR/themes/$theme" "$RES_DIR/orbyn-themes/$theme"
@@ -148,8 +162,18 @@ exec 4<>"$OUT_FIFO"
 
 ORBYND_PID=""
 DRAIN_PID=""
+KEY_FEEDER_PID=""
+KEY_WATCHDOG_PID=""
 cleanup() {
   exec 3>&- 2>/dev/null || true
+  if [[ -n "$KEY_WATCHDOG_PID" ]]; then
+    kill "$KEY_WATCHDOG_PID" 2>/dev/null || true
+    wait "$KEY_WATCHDOG_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$KEY_FEEDER_PID" ]]; then
+    kill "$KEY_FEEDER_PID" 2>/dev/null || true
+    wait "$KEY_FEEDER_PID" 2>/dev/null || true
+  fi
   if [[ -n "$ORBYND_PID" ]]; then
     kill "$ORBYND_PID" 2>/dev/null || true
     wait "$ORBYND_PID" 2>/dev/null || true
@@ -163,28 +187,98 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-ORBYN_IDE_MODE=1 ORBYN_IDE_HOST=rscode-gpui \
-  "$RES_DIR/bin/orbynd" serve --ui-dir "$RES_DIR/ui" --parent-stdin <&3 >&4 &
+ORBYN_IDE_MODE=1 ORBYN_IDE_HOST=rscode-gpui ORBYN_APP_RESOURCES_DIR="$RES_DIR" \
+  "$RES_DIR/bin/orbynd" serve \
+  --parent-stdin \
+  --ui-dir "$RES_DIR/ui" \
+  --library-bundle "$RES_DIR/library" <&3 >&4 &
 ORBYND_PID=$!
 
 IFS= read -r READY_LINE <&4 || { echo "orbynd exited before readiness" >&2; exit 1; }
-cat <&4 >/dev/null &
+
+# Drain and preserve post-readiness ServiceMessage NDJSON lines from orbynd stdout
+# into a bounded (512 KiB rotating, mode-0600) log instead of discarding to /dev/null.
+# READY_LINE (which carries person_key) has already been consumed above, and stderr
+# records only the message "type" tag so held commands or URLs never leak to logs.
+SERVICE_MSG_LOG="$TMP_DIR/service-messages.ndjson"
+(umask 077; : >"$SERVICE_MSG_LOG")
+export ORBYN_SERVICE_MESSAGES_LOG="$SERVICE_MSG_LOG"
+(
+  exec 3>&-
+  MAX_LOG_BYTES=524288
+  LOG_BYTES=0
+  while IFS= read -r SERVICE_LINE <&4; do
+    [[ -n "$SERVICE_LINE" ]] || continue
+    LINE_BYTES=$(( ${#SERVICE_LINE} + 1 ))
+    if (( LOG_BYTES + LINE_BYTES > MAX_LOG_BYTES )); then
+      mv -f "$SERVICE_MSG_LOG" "${SERVICE_MSG_LOG}.1" 2>/dev/null || true
+      (umask 077; : >"$SERVICE_MSG_LOG")
+      LOG_BYTES=0
+    fi
+    printf '%s\n' "$SERVICE_LINE" >>"$SERVICE_MSG_LOG"
+    LOG_BYTES=$(( LOG_BYTES + LINE_BYTES ))
+    MSG_TYPE="$(printf '%s' "$SERVICE_LINE" | sed -n 's/.*"type"[[:space:]]*:[[:space:]]*"\([A-Za-z0-9_.-]*\)".*/\1/p')"
+    printf '[orbynd:service-message] type=%s\n' "${MSG_TYPE:-unknown}" >&2
+  done
+) &
 DRAIN_PID=$!
 
-PARSED="$(printf '%s' "$READY_LINE" | "$RES_DIR/bin/bun" -e '
+ORBYN_ADE_URL=""
+ORBYN_API_TOKEN=""
+PERSON_KEY=""
+{
+  IFS= read -r ORBYN_ADE_URL || true
+  IFS= read -r ORBYN_API_TOKEN || true
+  IFS= read -r PERSON_KEY || true
+} < <(printf '%s' "$READY_LINE" | "$RES_DIR/bin/bun" -e '
   const d = JSON.parse(await Bun.stdin.text());
-  console.log([d.url ?? "", d.token ?? "", d.person_key ?? ""].join("\t"));
-')"
-IFS=$'\t' read -r ORBYN_ADE_URL ORBYN_API_TOKEN ORBYN_PERSON_KEY <<<"$PARSED"
+  for (const v of [d.url ?? "", d.token ?? "", d.person_key ?? ""]) {
+    console.log(String(v).replace(/[\r\n]/g, ""));
+  }
+')
+unset READY_LINE
 [[ -n "$ORBYN_ADE_URL" ]] || { echo "orbynd readiness line missing url" >&2; exit 1; }
+
+# Security: never export ORBYN_PERSON_KEY into the child process environment; any
+# integrated terminal, extension host, or subprocess spawned by rscode would inherit it.
+# Scrub any inherited ORBYN_PERSON_KEY / ORBYN_PERSON_KEY_FIFO and hand off the
+# launch-scoped key strictly via a one-shot mode-0600 FIFO with a bounded startup window.
+# Contract: rscode must read ORBYN_PERSON_KEY_FIFO once during startup and immediately
+# unset ORBYN_PERSON_KEY_FIFO before spawning child shells or extension hosts.
+unset ORBYN_PERSON_KEY ORBYN_PERSON_KEY_FIFO
+if [[ -n "$PERSON_KEY" ]]; then
+  PERSON_KEY_FIFO="$TMP_DIR/person-key.fifo"
+  mkfifo -m 600 "$PERSON_KEY_FIFO"
+  (
+    exec 3>&- 4<&-
+    printf '%s' "$PERSON_KEY" >"$PERSON_KEY_FIFO" 2>/dev/null || true
+    rm -f "$PERSON_KEY_FIFO" 2>/dev/null || true
+  ) &
+  KEY_FEEDER_PID=$!
+  (
+    exec 3>&- 4<&-
+    SLEEP_PID=""
+    trap '[[ -n "$SLEEP_PID" ]] && kill "$SLEEP_PID" 2>/dev/null || true; exit 0' INT TERM
+    sleep 15 &
+    SLEEP_PID=$!
+    wait "$SLEEP_PID" 2>/dev/null || true
+    if kill -0 "$KEY_FEEDER_PID" 2>/dev/null; then
+      kill "$KEY_FEEDER_PID" 2>/dev/null || true
+      rm -f "$PERSON_KEY_FIFO" 2>/dev/null || true
+    fi
+  ) &
+  KEY_WATCHDOG_PID=$!
+  export ORBYN_PERSON_KEY_FIFO="$PERSON_KEY_FIFO"
+fi
+unset PERSON_KEY
 
 export ORBYN_ADE_URL
 export ORBYN_API_URL="$ORBYN_ADE_URL"
 export ORBYN_API_TOKEN
-export ORBYN_PERSON_KEY
 export ORBYN_THEMES_DIR="$RES_DIR/orbyn-themes"
 
-"$MACOS_DIR/rscode" "$@"
+# Close orbynd's stdio FIFO descriptors (3 & 4) so rscode and its children cannot inherit them.
+"$MACOS_DIR/rscode" "$@" 3>&- 4>&-
 EOF
 chmod +x "$MACOS_DIR/orbyn-ide"
 

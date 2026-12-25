@@ -18,7 +18,11 @@ impl Core {
         let is_worker = self.is_crew_worker(binding).unwrap_or(true);
         let is_channel_bot = self.is_channel_bot_thread(own);
         if !is_worker && !is_channel_bot {
-            return specs.collect();
+            let mut callable: Vec<Value> = specs.collect();
+            if self.should_expose_tell_user_tool(binding) {
+                callable.push(crate::crew::channel_runner::chief_comms::tell_user_tool_spec());
+            }
+            return callable;
         }
         let args = json!({ "thread_id": own });
         let mut callable: Vec<Value> = if is_worker {
@@ -39,7 +43,7 @@ impl Core {
         // The worker's own F5/K9 restore tools are inner-callable too; every other Crew tool stays
         // out of scripts (not inner, or refused by the same allow list).
         callable.extend(
-            self.crew_tool_specs_for_thread(own)
+            self.crew_tool_specs_for_thread(own, binding)
                 .into_iter()
                 .filter(|spec| {
                     let name = spec["name"].as_str().unwrap_or_default();

@@ -1,8 +1,10 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { RedactionSettings } from "../../../generated/RedactionSettings";
+import { useConnection } from "../../../product/state/connection";
+import { parseRoute } from "../../../product/state/route";
 import { installMockFetch } from "../../../test-support";
 import { SettingsPage } from "../SettingsPage";
 import { SecretsSection } from "./SecretsSection";
@@ -13,7 +15,11 @@ const part = (...pieces: string[]) => pieces.join("");
 let mock: MockApi;
 beforeEach(() => {
   mock = installMockFetch();
+  useConnection.setState({ crewPreview: false });
   window.location.hash = "";
+});
+afterEach(() => {
+  useConnection.setState({ crewPreview: false });
 });
 
 const view = () => mock.handle("GET", "/api/settings/secrets").body as RedactionSettings;
@@ -24,40 +30,73 @@ const open = async () => {
 const row = (title: string) => screen.getByRole("switch", { name: title });
 
 describe("Settings › Secrets", () => {
-  it("redact-settings: lists where values are hidden, the formats and the patterns, with the ledger locked on", async () => {
+  it("redact-settings: merges agent redaction into Projects with redaction off, links Providers, and gates the Crew note", async () => {
     const user = userEvent.setup();
     await open();
     expect(row("Terminal blocks")).toBeChecked();
-    // No switch for what agents read: it is per project, through Manage.
     expect(screen.queryByRole("switch", { name: "What agents read" })).toBeNull();
-    expect(screen.getByText("What agents read")).toBeVisible();
+    expect(screen.queryByText("What agents read")).toBeNull();
     expect(screen.getAllByRole("button", { name: "Manage" })).toHaveLength(1);
-    expect(screen.getByText(/On by default per project\. Masks sent text and text attachments/)).toBeVisible();
-    expect(screen.getByText("Crew ledger and Crew objects")).toBeVisible();
-    expect(screen.getByText(/Blocks every recognised format/)).toBeVisible();
+    expect(screen.getByText(/None\. Redaction is on in every project — masks sent text and text attachments/)).toBeVisible();
+    expect(screen.queryByText(/Crew ledger and Crew objects/)).toBeNull();
     expect(screen.queryByText(/Reveal/)).toBeNull();
     expect(screen.queryByText(/apply to new output/)).toBeNull();
-    expect(screen.getByText(/Applies to Crew ledger reads \(including old rows\), agent inputs, and terminal blocks/)).toBeVisible();
-    expect(screen.getByText("On, locked")).toBeVisible();
-    expect(screen.queryByRole("switch", { name: /Crew ledger/ })).toBeNull();
-    expect(screen.getByText("None. Redaction is on in every project.")).toBeVisible();
+    expect(screen.getByText(/Applies to agent inputs and terminal blocks/)).toBeVisible();
     // Terminal blocks are masked by the service (store.rs `a_secret_printed_across_two_reads_is_never_stored_or_answered`): nothing says "not applied yet".
     expect(screen.queryByText(/not applied yet/i)).toBeNull();
-    expect(screen.getByText("Automatically hides API keys and secrets in terminal output, Crew records, and agent inputs.")).toBeVisible();
+    expect(screen.getByText("Automatically hides API keys and secrets in terminal output and agent inputs.")).toBeVisible();
+    const harnessLink = screen.getByRole("link", { name: "Settings › Providers & Models" });
+    expect(harnessLink).toHaveAttribute("href", "#/settings/providers/harness-providers");
+    expect(parseRoute(harnessLink.getAttribute("href") ?? "")).toEqual({ name: "settings", section: "providers", row: "harness-providers" });
+    expect(screen.getByText(/reusable project and workflow tokens/i)).toBeVisible();
+    expect(screen.queryByText(/Looking for API keys\?/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Add pattern" })).toBeVisible();
     expect(screen.queryByRole("table", { name: "Your patterns" })).toBeNull();
     await user.click(screen.getByText(/^Built-in formats \(\d+ on\)$/));
-    expect(screen.getByText(/They apply to terminal blocks and to what agents read/)).toBeVisible();
+    expect(screen.getByText("They apply to terminal blocks and to what agents read.")).toBeVisible();
+    expect(screen.queryByText(/Crew uses every format/)).toBeNull();
     for (const format of view().formats) expect(row(format.label)).toBeChecked();
     expect(screen.getByText("Environment values named like a secret", { selector: ".setting-line-title" })).toBeVisible();
   });
 
-  it("is a Settings category beside Crew and finds its rows in search", async () => {
+  it("shows the compact Crew ledger lock note only when Crew is enabled", async () => {
+    const user = userEvent.setup();
+    useConnection.setState({ crewPreview: true });
+    await open();
+    expect(screen.getByText("Crew ledger and Crew objects always block all recognised formats in every project.")).toBeVisible();
+    expect(screen.queryByRole("switch", { name: /Crew ledger/ })).toBeNull();
+    expect(screen.getByText(/Applies to Crew ledger reads \(including old rows\), agent inputs, and terminal blocks/)).toBeVisible();
+    await user.click(screen.getByText(/^Built-in formats \(\d+ on\)$/));
+    expect(screen.getByText(/Crew uses every format whatever is set here\./)).toBeVisible();
+  });
+
+  it("recent redaction log omits the duplicate inner heading while preserving its accessible group name and tightened description", async () => {
+    const user = userEvent.setup();
+    useConnection.setState({ crewPreview: true });
+    await open();
+    const summary = screen.getByText("Recent redaction log");
+    await user.click(summary);
+    const region = screen.getByRole("region", { name: "Recent redaction log" });
+    expect(region).toBeVisible();
+    expect(within(region).queryByRole("heading", { name: "Redaction ledger" })).toBeNull();
+    expect(within(region).getByText("Crew and settings records. Masked values can’t be revealed.")).toBeVisible();
+  });
+
+  it("is the Vault Settings tab and finds its rows in search", async () => {
     const user = userEvent.setup();
     render(<SettingsPage section="secrets" onClose={() => undefined} />);
-    expect(await screen.findByRole("link", { name: "Secrets" })).toHaveAttribute("aria-current", "page");
-    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "agents read");
-    expect(await screen.findByRole("link", { name: "What agents read · Secrets" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "Vault" })).toHaveAttribute("aria-current", "page");
+    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "agents read");
+    expect(await screen.findByRole("option", { name: "Projects with redaction off · Vault" })).toBeVisible();
+  });
+
+  it("opens a disclosure when settings search reveals a row inside it", async () => {
+    await open();
+    const disclosure = screen.getByText(/^Built-in formats/).closest("details") as HTMLDetailsElement;
+    expect(disclosure.open).toBe(false);
+    const slackRow = row("Slack token").closest(".setting-line") as HTMLElement;
+    slackRow.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
+    expect(disclosure.open).toBe(true);
   });
 
   it("turns the terminal mask off at once and back on", async () => {
@@ -271,5 +310,16 @@ describe("Settings › Secrets › patterns", () => {
     await user.click(within(confirm).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(screen.queryByRole("table", { name: "Your patterns" })).toBeNull());
     expect(view().patterns).toEqual([]);
+  });
+
+  it("reports pattern test errors instead of staying stuck on Trying the pattern", async () => {
+    const user = userEvent.setup();
+    mock.fail("/api/settings/secrets/patterns/test", 1, 503, "unavailable", "Pattern tester is temporarily unavailable.");
+    const dialog = await openDialog(user);
+    await fill(user, dialog, "Acme key", "acme-[0-9]+", "acme-123");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Pattern tester is temporarily unavailable.");
+    expect(within(dialog).getAllByText(/Pattern tester is temporarily unavailable\./)).toHaveLength(1);
+    expect(within(dialog).getByText("Couldn’t test the pattern")).toBeVisible();
+    expect(within(dialog).queryByText("Trying the pattern…")).toBeNull();
   });
 });

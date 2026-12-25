@@ -1,7 +1,10 @@
 import type { KeyboardEvent } from "react";
 
 /** Navigate only visible checkout rows, leaving nested inputs and file menus alone. */
-export function moveTreeFocus(event: KeyboardEvent<HTMLDivElement>) {
+export function moveTreeFocus(
+  event: KeyboardEvent<HTMLDivElement>,
+  onRenameShortcut?: (path: string, directory: boolean) => void,
+) {
   const row = event.target;
   if (!(row instanceof HTMLButtonElement) || !row.matches(".code-row[title]") || event.defaultPrevented ||
       event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
@@ -10,6 +13,12 @@ export function moveTreeFocus(event: KeyboardEvent<HTMLDivElement>) {
   const expanded = row.getAttribute("aria-expanded");
   let next: HTMLButtonElement | undefined;
   switch (event.key) {
+    case "F2":
+      if (onRenameShortcut && row.title && row.dataset.readonly !== "true") {
+        event.preventDefault();
+        onRenameShortcut(row.title, expanded !== null);
+      }
+      return;
     case "ArrowDown": next = rows[index + 1]; break;
     case "ArrowUp": next = rows[index - 1]; break;
     case "Home": next = rows[0]; break;
@@ -20,7 +29,7 @@ export function moveTreeFocus(event: KeyboardEvent<HTMLDivElement>) {
       break;
     case "ArrowLeft":
       if (expanded === "true") row.click();
-      else next = rows.find(item => item.title === row.title.split("/").slice(0, -1).join("/"));
+      else next = rows.find((item) => item.title === row.title.split("/").slice(0, -1).join("/"));
       break;
     default: return;
   }

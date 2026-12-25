@@ -20,12 +20,14 @@ import { listedCurrent } from "../../../product/git/branchList";
 const only = (repoId: string | undefined): [] | [string] => (repoId === undefined ? [] : [repoId]);
 
 /** Commit, push and pull request for the open thread, in one menu in its header. */
-export function GitActions({ thread }: { thread: Thread }) {
-  const [anchor, setAnchor] = useState<{ x: number; y: number } | null>(null);
+export function GitActions({ thread, branch }: { thread: Thread; branch?: string | null }) {
+  const [anchor, setAnchor] = useState<{ x: number; y: number; trigger: HTMLButtonElement; exit: Element | null } | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [switchingBranch, setSwitchingBranch] = useState(false);
   // A thread in several repositories acts on the chosen one; any other thread has no choice and no `repo_id`.
   const choice = useRepoChoice(thread.id);
+  const shownBranch = (choice.selected ? plainBranch(choice.selected.branch) : null) || branch || null;
   // Reset the closed menu's data so a second open cannot focus a stale action
   // just before the new branch read disables it.
   const branchKey = anchor ? `git-branches:${thread.id}${choice.repoId === undefined ? "" : `:${choice.repoId}`}` : "git-branches:closed";
@@ -54,6 +56,14 @@ export function GitActions({ thread }: { thread: Thread }) {
       ...(choice.repoId === undefined ? {} : { title: "Publishing applies to the project's primary repository." }),
       onSelect: () => setPublishing(true),
     },
+    {
+      label: "Switch branch…",
+      icon: <GitBranch size={14} aria-hidden />,
+      separatorBefore: true,
+      disabled: branches.status !== "ready",
+      title: unavailable,
+      onSelect: () => setSwitchingBranch(true),
+    },
   ];
   return (
     <>
@@ -61,20 +71,34 @@ export function GitActions({ thread }: { thread: Thread }) {
       <button
         type="button"
         className="git-trigger"
+        aria-label="Git"
+        aria-description={shownBranch ? `Current branch · ${shownBranch}` : undefined}
+        title={shownBranch ? `Git · ${shownBranch}` : undefined}
         aria-haspopup="menu"
         aria-expanded={anchor !== null}
         onClick={(event) => {
           const rect = event.currentTarget.getBoundingClientRect();
-          setAnchor({ x: rect.left, y: rect.bottom + 4 });
+          const exit = event.currentTarget.closest(".thread-layout")?.querySelector(':scope > .context[data-mode="docked"][data-closing]');
+          setAnchor({ x: rect.left, y: rect.bottom + 4, trigger: event.currentTarget, exit: exit ?? null });
         }}
       >
-        <GitCommitHorizontal size={14} aria-hidden />
-        Git
+        {shownBranch ? (
+          <>
+            <GitBranch size={13} aria-hidden />
+            <span className="topbar-branch-name">{shownBranch}</span>
+          </>
+        ) : (
+          <>
+            <GitCommitHorizontal size={14} aria-hidden />
+            Git
+          </>
+        )}
         <ChevronDown size={12} aria-hidden />
       </button>
-      <Presence>{anchor ? <Menu x={anchor.x} y={anchor.y} label="Git actions" footer={status} {...(choice.selected ? { heading: repoLabel(choice.selected.name) } : {})} items={items} onClose={() => setAnchor(null)} /> : null}</Presence>
+      <Presence>{anchor ? <Menu trigger={anchor.trigger} followExit={anchor.exit} x={anchor.x} y={anchor.y} label="Git actions" footer={status} {...(choice.selected ? { heading: repoLabel(choice.selected.name) } : {})} items={items} onClose={() => setAnchor(null)} /> : null}</Presence>
       {plan ? <GitActionDialog thread={thread} plan={plan} repo={choice.selected ? { id: choice.repoId, name: repoLabel(choice.selected.name) } : undefined} onClose={() => setPlan(null)} /> : null}
       {publishing ? <PublishDialog thread={thread} onClose={() => setPublishing(false)} /> : null}
+      {switchingBranch ? <BranchDialog thread={thread} onClose={() => setSwitchingBranch(false)} /> : null}
     </>
   );
 }
@@ -179,6 +203,7 @@ export function BranchRow({ thread, branch }: { thread: Thread; branch: string }
   // In a multi-repository thread the row names the chosen repository's branch.
   const { selected } = useRepoChoice(thread.id);
   const shown = selected ? plainBranch(selected.branch) : branch;
+  const checkoutPath = thread.worktree?.path || thread.cwd;
   return (
     <>
       <DRow
@@ -186,8 +211,8 @@ export function BranchRow({ thread, branch }: { thread: Thread; branch: string }
         label="Branch"
         ariaLabel={`Branch ${shown}`}
         value={<span className="mono">{shown}</span>}
-        sub={selected ? repoLabel(selected.name) : thread.cwd}
-        title={`${shown} · ${selected ? repoLabel(selected.name) : thread.cwd}`}
+        sub={selected ? repoLabel(selected.name) : checkoutPath}
+        title={`${shown} · ${selected ? repoLabel(selected.name) : checkoutPath}`}
         disabled={thread.active_run !== null}
         onClick={() => setOpen(true)}
       />

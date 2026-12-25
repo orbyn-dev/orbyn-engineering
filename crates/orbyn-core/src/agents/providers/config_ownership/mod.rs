@@ -30,10 +30,7 @@ use serde_json::Value;
 use crate::error::{CoreError, Result};
 
 use atomic::RawProfile;
-use service::{
-    changes_for, conflict, effective_value, invalid, layer_of, normalize_edits, refused,
-    unreadable_edit,
-};
+use service::{changes_for, conflict, effective_value, layer_of, normalize_edits, refused};
 
 /// The profile format Orbyn can safely read and edit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,8 +257,7 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
     let locks_unknown = snapshot.locks_unknown;
     let read_only = locks_unknown || snapshot.read_only_reason.is_some();
     let managed_keys: Vec<ConfigManagedKey> = managed
-        .iter()
-        .cloned()
+        .into_iter()
         .map(|mut key| {
             if read_only
                 || snapshot.locks.contains_key(&key.key)
@@ -352,9 +348,28 @@ fn build_view(plan: &ProfilePlan, raw: &RawProfile, snapshot: &Snapshot) -> Prov
 
 impl ProfilePlan {
     fn state(&self) -> Result<(RawProfile, Snapshot)> {
-        let raw = atomic::read_profile(&self.path).map_err(unreadable_edit)?;
-        let snapshot = read_snapshot(self, &raw).map_err(unreadable_edit)?;
+        let raw = atomic::read_profile(&self.path).map_err(CoreError::Unsupported)?;
+        let snapshot = read_snapshot(self, &raw).map_err(CoreError::Unsupported)?;
         Ok((raw, snapshot))
+    }
+
+    fn plan_mcp(&self, snapshot: &Snapshot, mcp_edits: &[ConfigMcpEdit]) -> Result<mcp::McpPlan> {
+        if mcp_edits.is_empty() {
+            return Ok(mcp::McpPlan {
+                ops: Vec::new(),
+                changes: Vec::new(),
+            });
+        }
+        if self.kind != AdapterKind::CodexToml {
+            return Err(CoreError::Invalid(
+                "Orbyn does not edit MCP servers in this provider's configuration.".to_owned(),
+            ));
+        }
+        locks::check_mcp(snapshot)?;
+        if snapshot.mcp.structured {
+            return Err(locks::mcp_structured());
+        }
+        mcp::plan(&snapshot.mcp, mcp_edits).map_err(CoreError::Invalid)
     }
 
     pub(crate) fn preview(
@@ -365,7 +380,7 @@ impl ProfilePlan {
         let (raw, snapshot) = self.state()?;
         let edits = normalize_edits(self.kind, &request.edits, request.reset)?;
         if request.reset && !request.mcp_edits.is_empty() {
-            return Err(invalid(
+            return Err(CoreError::Invalid(
                 "Send either reset or MCP edits, not both.".to_owned(),
             ));
         }
@@ -381,18 +396,7 @@ impl ProfilePlan {
             edits
         };
         locks::check_locks(&snapshot, &edits)?;
-        let mcp_plan = if request.mcp_edits.is_empty() {
-            mcp::McpPlan {
-                ops: Vec::new(),
-                changes: Vec::new(),
-            }
-        } else {
-            locks::check_mcp(&snapshot)?;
-            if snapshot.mcp.structured {
-                return Err(locks::mcp_structured());
-            }
-            mcp::plan(&snapshot.mcp, &request.mcp_edits).map_err(invalid)?
-        };
+        let mcp_plan = self.plan_mcp(&snapshot, &request.mcp_edits)?;
         let changes = changes_for(self, &snapshot, &edits);
         let unchanged = changes.is_empty() && mcp_plan.changes.is_empty();
         Ok(ProviderConfigPreview {
@@ -424,14 +428,14 @@ impl ProfilePlan {
         expected_generation: &str,
     ) -> Result<ProviderConfigApplyResult> {
         let _guard = atomic::lock_writes();
-        let raw = atomic::read_profile(&self.path).map_err(unreadable_edit)?;
-        let snapshot = read_snapshot(self, &raw).map_err(unreadable_edit)?;
+        let raw = atomic::read_profile(&self.path).map_err(CoreError::Unsupported)?;
+        let snapshot = read_snapshot(self, &raw).map_err(CoreError::Unsupported)?;
         if raw.generation != expected_generation {
             return Err(conflict(&raw.generation, expected_generation));
         }
         let edits = normalize_edits(self.kind, edits, reset)?;
         if reset && !mcp_edits.is_empty() {
-            return Err(invalid(
+            return Err(CoreError::Invalid(
                 "Send either reset or MCP edits, not both.".to_owned(),
             ));
         }
@@ -445,18 +449,7 @@ impl ProfilePlan {
             edits
         };
         locks::check_locks(&snapshot, &edits)?;
-        let mcp_plan = if mcp_edits.is_empty() {
-            mcp::McpPlan {
-                ops: Vec::new(),
-                changes: Vec::new(),
-            }
-        } else {
-            locks::check_mcp(&snapshot)?;
-            if snapshot.mcp.structured {
-                return Err(locks::mcp_structured());
-            }
-            mcp::plan(&snapshot.mcp, mcp_edits).map_err(invalid)?
-        };
+        let mcp_plan = self.plan_mcp(&snapshot, mcp_edits)?;
         let changes = changes_for(self, &snapshot, &edits);
         let mcp_changes = mcp_plan.changes;
         if changes.is_empty() && mcp_changes.is_empty() {
@@ -477,7 +470,7 @@ impl ProfilePlan {
             ),
             AdapterKind::ClaudeJson => {
                 if !mcp_edits.is_empty() {
-                    return Err(invalid(
+                    return Err(CoreError::Invalid(
                         "Orbyn does not edit MCP servers in this provider's configuration."
                             .to_owned(),
                     ));

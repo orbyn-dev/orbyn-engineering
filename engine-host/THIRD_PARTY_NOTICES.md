@@ -1,21 +1,10 @@
 # Third-party notices for the engine host
 
-The engine host depends on two proprietary SDKs. They are used as published, unmodified, as dependencies; none of their code is
-copied into this repository. Their licence files are reproduced here as they ship in the packages; the app bundle carries this file in
-`Contents/Resources/sdk` beside the SDKs (docs/sdk-default-plan.md, step 4). The permissions Orbyn Engineering relies on are not reproduced here.
+The engine host depends on one proprietary SDK. It is used as published, unmodified, as a dependency; none of its code is
+copied into this repository. Its licence file is reproduced here as it ships in the package; the app bundle carries this file in
+`Contents/Resources/sdk` beside the SDK (docs/sdk-default-plan.md, step 4). The permissions Orbyn Engineering relies on are not reproduced here.
 
-## @anthropic-ai/claude-agent-sdk 0.3.321
-
-Licence field: "SEE LICENSE IN README.md". `LICENSE.md` of the package:
-
-> © Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here: https://code.claude.com/docs/en/legal-and-compliance.
-
-The package's README points to the Commercial Terms of Service (https://www.anthropic.com/legal/commercial-terms) and the Privacy
-Policy (https://www.anthropic.com/legal/privacy). Orbyn does not ship the SDK's platform packages
-(`@anthropic-ai/claude-agent-sdk-<platform>`, which hold Anthropic's own `claude` binary): the SDK runs the person's own installed
-`claude` through `pathToClaudeCodeExecutable`, and the production install omits optional dependencies.
-
-## @cursor/sdk 1.4.2
+## @cursor/sdk 1.5.5
 
 Licence field: "SEE LICENSE IN LICENSE.md". `LICENSE.md` of the package:
 

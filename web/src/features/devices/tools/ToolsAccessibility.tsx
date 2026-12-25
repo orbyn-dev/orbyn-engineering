@@ -2,12 +2,11 @@ import { Eye, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import { useWaited } from "../../../lib/motion";
-import { NativeButton, StatusPill } from "../../../ui/native";
+import { NativeButton, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { plain } from "../model";
 import { deviceToolsApi, useDeviceToolsApiVersion, type DeviceElement, type DeviceElements } from "../toolsApi";
-import { NotVerified, Switch } from "./ToolsShared";
+import { NotVerified } from "./ToolsShared";
 
-/** The platform's reason on iOS: the service has no command that reads the element tree there. */
 const IOS_REASON = "iOS has no command that reads the element tree.";
 
 const box = (one: DeviceElement): string => {
@@ -33,12 +32,12 @@ export function AccessibilityPane({ deviceId, platform }: { deviceId: string; pl
     return (
       <>
         <NotVerified />
-        <div className="dt-row dt-row-access-ios">
-          <Switch
+        <div className="dt-row">
+          <ToggleSwitch
             className="dt-toggle"
             label="Show elements"
             description={IOS_REASON}
-            on={false}
+            checked={false}
             disabled
             onChange={() => {}}
           />

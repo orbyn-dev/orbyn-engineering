@@ -1,7 +1,11 @@
 import type { BotSelectionView } from "../../../generated/BotSelectionView";
 import type { EngineModels, ModelInfo } from "../../../api/types";
 import { NativeButton, NativeSelect, ToggleSwitch } from "../../../ui/native";
-import { BotFaceStyleButton } from "../bot-faces";
+import {
+  BotFaceStyleButton,
+  normalizeBotSilhouette,
+  resolveBotColor,
+} from "../bot-faces";
 import {
   CUSTOM_BOT_ROLE_OPTIONS,
   isCoreRoleId,
@@ -25,6 +29,7 @@ export interface CrewTemplateTableProps {
   liveModelsFor: (provider: string) => readonly ModelInfo[] | undefined;
   onUpdateRole: (id: string, patch: Partial<CrewRoleConfig>) => void;
   onRemoveRole: (id: string) => void;
+  onEditRole?: (id: string) => void;
   selectionViews?: Readonly<Record<string, BotSelectionView>>;
   selectionEfforts?: CrewSelectionEffortOverrides;
   onEffortChange?: (id: string, effortId: string | null) => void;
@@ -37,6 +42,7 @@ export function CrewTemplateTable({
   liveModelsFor,
   onUpdateRole,
   onRemoveRole,
+  onEditRole,
   selectionViews,
   selectionEfforts,
   onEffortChange,
@@ -65,20 +71,36 @@ export function CrewTemplateTable({
         const providerOptions = providerChoices.includes(roleEntry.provider)
           ? providerChoices
           : [roleEntry.provider, ...providerChoices];
+        const canonicalRole = toCanonicalBotRole(roleEntry.role);
+        const roleShape = normalizeBotSilhouette(roleEntry.savedFace?.face_shape, canonicalRole);
+        const roleColor = resolveBotColor(roleEntry.savedFace?.face_color, canonicalRole);
         return (
           <div key={roleEntry.id} className="crew-template-row" role="row">
             <div className="crew-template-cell" role="cell" data-label="Role">
               <div className="crew-role-cell">
                 <BotFaceStyleButton
-                  role={toCanonicalBotRole(roleEntry.role)}
+                  role={canonicalRole}
                   value={roleEntry.faceStyle}
+                  shape={roleShape}
+                  color={roleColor.id ?? roleColor.bg}
                   botName={roleLabel}
                   size={24}
                   phaseSeed={roleEntry.id}
                   animated={false}
                   onChange={(faceStyle) => onUpdateRole(roleEntry.id, { faceStyle })}
+                  onAvatarChange={({ face_shape, face_color, faceStyle }) =>
+                    onUpdateRole(roleEntry.id, {
+                      ...(faceStyle ? { faceStyle } : {}),
+                      savedFace: { face_shape, face_color },
+                    })
+                  }
                 />
-                <span className="crew-role-dot" data-role={roleEntry.role} aria-hidden />
+                <span
+                  className="crew-role-dot"
+                  data-role={roleEntry.role}
+                  style={{ backgroundColor: roleColor.bg }}
+                  aria-hidden
+                />
                 <div className="crew-role-meta">
                   <input
                     type="text"
@@ -154,6 +176,7 @@ export function CrewTemplateTable({
               {canIsolate ? (
                 <ToggleSwitch
                   className="crew-table-toggle"
+                  hideLabel
                   label={`Isolated worktree for ${roleLabel}`}
                   checked={roleEntry.isolatedWorktree}
                   onChange={(checked) =>
@@ -167,8 +190,19 @@ export function CrewTemplateTable({
 
             <div className="crew-template-cell" role="cell" data-align="end" data-label="Enabled">
               <div className="crew-role-end-controls">
+                {onEditRole ? (
+                  <NativeButton
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Edit ${roleLabel}`}
+                    onClick={() => onEditRole(roleEntry.id)}
+                  >
+                    Edit
+                  </NativeButton>
+                ) : null}
                 <ToggleSwitch
                   className="crew-table-toggle"
+                  hideLabel
                   label={`Enable ${roleLabel}`}
                   checked={roleEntry.enabled}
                   onChange={(checked) =>

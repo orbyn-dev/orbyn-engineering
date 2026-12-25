@@ -9,8 +9,8 @@
  * The drawer keeps the Planned client for one thing only: a `404` from the read means an older service with no tools
  * route, and `planned.ts`'s `deviceTools` answers `null` there, so the drawer draws its Planned unavailable note.
  */
-import { useEffect, useState } from "react";
 import { ApiFailure, request } from "../../api/client";
+import { createApiSlot } from "../../lib/async/apiSlot";
 import type { DeviceElements } from "../../generated/DeviceElements";
 import type { DeviceToolChange } from "../../generated/DeviceToolChange";
 import type { DeviceToolsState } from "../../generated/DeviceToolsState";
@@ -52,33 +52,16 @@ const http: DeviceToolsApi = {
   elements: (id, signal) => request<DeviceElements>("GET", `/api/devices/${q(id)}/elements`, undefined, signal),
 };
 
-let current: DeviceToolsApi = http;
-let version = 0;
-const listeners = new Set<() => void>();
+const slot = createApiSlot<DeviceToolsApi>(http);
 
-export const deviceToolsApi = (): DeviceToolsApi => current;
+export const deviceToolsApi = (): DeviceToolsApi => slot.get();
 
 /** Tests and the dev-only preview install a mock here; `null` puts the real client back. */
 export function setDeviceToolsApi(next: DeviceToolsApi | null): void {
-  current = next ?? http;
-  version += 1;
-  for (const listener of listeners) listener();
+  slot.set(next);
 }
 
 /** Changes when the client is swapped, so an open drawer reads from the new one. */
 export function useDeviceToolsApiVersion(): number {
-  const [seen, setSeen] = useState(version);
-  useEffect(() => {
-    const listener = () => setSeen(version);
-    listeners.add(listener);
-    listener();
-    return () => { listeners.delete(listener); };
-  }, []);
-  return seen;
+  return slot.useVersion();
 }
-
-// The short names beside the file's own name, so a caller reads `toolsApi` exactly as `api.ts`'s callers read `devicesApi`.
-export const toolsApi = deviceToolsApi;
-export const setToolsApi = setDeviceToolsApi;
-export const useToolsApiVersion = useDeviceToolsApiVersion;
-export type ToolsApi = DeviceToolsApi;

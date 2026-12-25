@@ -108,6 +108,7 @@ if [ -n "$do_rust" ]; then
   # no network and no build.
   check "python3 scripts/test_ci_timing.py"
   check "python3 scripts/test_main_red.py"
+  check "python3 -m unittest discover -s scripts/counterexamples -p 'test_*.py'"
   if command -v node >/dev/null 2>&1; then
     check "node --test scripts/host-plan.test.mjs scripts/node-host-check.test.mjs scripts/smoke-app-install.test.mjs"
   else

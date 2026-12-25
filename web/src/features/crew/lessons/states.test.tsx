@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
 import { dayOf } from "../autopilot/approvals/ledger";
 import { LessonAddPage } from "./LessonAddPage";
@@ -13,6 +14,7 @@ let mock: MockApi;
 
 beforeEach(() => {
   window.location.hash = "";
+  useConnection.setState({ crewPreview: true });
   useWorkspace.setState(useWorkspace.getInitialState(), true);
   mock = installMockFetch();
 });
@@ -41,17 +43,20 @@ describe("the repository switch while its write runs", () => {
     const user = userEvent.setup();
     render(<LiveLessons view="list" initial="p-app" />);
     const control = await screen.findByRole("switch", { name: "Use lessons in orbyn-engineering-app" });
-    const toggle = control.closest("label")!;
+    const toggle = control.closest(".cx-lstoggle")!;
+    expect(control).toHaveClass("native-toggle-track");
     expect(toggle).toHaveTextContent("On");
 
     const release = hold("PUT", "/api/crew/lessons/settings");
     await user.click(control);
     await waitFor(() => expect(requests("PUT", "/api/crew/lessons/settings")).toHaveLength(1));
     await waitFor(() => expect(toggle).toHaveTextContent("Saving…"));
+    expect(toggle).toHaveAttribute("aria-busy", "true");
     expect(control).toBeDisabled();
 
     await act(async () => release());
     await waitFor(() => expect(toggle).toHaveTextContent("Off"));
+    expect(toggle).not.toHaveAttribute("aria-busy");
     expect(control).not.toBeChecked();
   });
 
@@ -60,17 +65,19 @@ describe("the repository switch while its write runs", () => {
     const user = userEvent.setup();
     render(<LiveLessons view="list" initial="p-app" />);
     const control = await screen.findByRole("switch", { name: "Use lessons in orbyn-engineering-app" });
-    const toggle = control.closest("label")!;
+    const toggle = control.closest(".cx-lstoggle")!;
     expect(toggle).toHaveTextContent("Off");
 
     const release = hold("PUT", "/api/crew/lessons/settings");
     await user.click(control);
     await waitFor(() => expect(requests("PUT", "/api/crew/lessons/settings")).toHaveLength(1));
     await waitFor(() => expect(toggle).toHaveTextContent("Saving…"));
+    expect(toggle).toHaveAttribute("aria-busy", "true");
     expect(control).toBeDisabled();
 
     await act(async () => release());
     await waitFor(() => expect(toggle).toHaveTextContent("On"));
+    expect(toggle).not.toHaveAttribute("aria-busy");
     expect(control).toBeChecked();
   });
 });

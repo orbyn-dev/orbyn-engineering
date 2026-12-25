@@ -170,10 +170,10 @@ test("the setup card shows a running setup, its output, and Cancel stops it", as
   try {
     await page.goto(`${service.page}#/threads/${thread.id}`);
     const card = page.getByRole("status", { name: "Worktree setup" });
-    await expect(card).toContainText("Running setup: Setup. The first turn waits for it.");
-    await card.getByRole("button", { name: "Cancel setup" }).click();
-    await expect(card).toContainText("Setup Setup stopped before it finished");
-    await expect(card.getByRole("button", { name: "Cancel setup" })).toHaveCount(0);
+    await expect(card).toContainText("Setting up worktree (Setup)… · First turn waits");
+    await card.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(card).toContainText("Worktree setup (Setup) stopped");
+    await expect(card.getByRole("button", { name: "Cancel", exact: true })).toHaveCount(0);
     await card.getByRole("button", { name: "Output" }).click();
     await expect(page.locator(".terminal-drawer-body")).toBeVisible();
     await expect.poll(async () => {
@@ -197,7 +197,7 @@ test("a successful setup reports that it finished", async ({ page }, info) => {
       .toEqual(expect.objectContaining({ phase: "finished", exit_code: 0 }));
     await page.goto(`${service.page}#/threads/${thread.id}`);
     const card = page.getByRole("status", { name: "Worktree setup" });
-    await expect(card).toContainText("Setup Setup finished");
+    await expect(card).toContainText("Worktree setup (Setup) finished");
     await expect(card).toHaveCount(0, { timeout: 8000 });
   } finally { await service.stop(); }
 });

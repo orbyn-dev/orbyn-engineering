@@ -51,14 +51,32 @@ impl Core {
         self.store.list_queue(thread_id)
     }
 
-    pub fn edit_queued(&self, id: &str, prompt: &str) -> Result<QueuedMessage> {
-        let message = self.store.queued(id)?;
-        crate::conversation::runs::check_person_thread(&self.store.thread(&message.thread_id)?)?;
-        self.store.edit_queued(id, prompt)
+    pub fn reorder_queue(
+        &self,
+        thread_id: &str,
+        id: &str,
+        before_id: Option<&str>,
+        expected_ids: &[String],
+    ) -> Result<Vec<QueuedMessage>> {
+        crate::conversation::runs::check_person_thread(&self.store.thread(thread_id)?)?;
+        self.store
+            .reorder_queue(thread_id, id, before_id, expected_ids)
     }
 
-    pub fn remove_queued(&self, id: &str) -> Result<()> {
-        self.store.remove_queued(id)
+    pub fn edit_queued(
+        &self,
+        id: &str,
+        prompt: &str,
+        expected_prompt: Option<&str>,
+    ) -> Result<QueuedMessage> {
+        let message = self.store.queued(id)?;
+        crate::conversation::runs::check_person_thread(&self.store.thread(&message.thread_id)?)?;
+        self.store.edit_queued_expected(id, prompt, expected_prompt)
+    }
+
+    pub fn remove_queued(&self, id: &str, expected_prompt_sha256: Option<&str>) -> Result<()> {
+        self.store
+            .remove_queued_expected_sha256(id, expected_prompt_sha256)
     }
 
     pub fn list_attachments(&self, thread_id: &str) -> Result<Vec<(Attachment, String)>> {
@@ -83,26 +101,8 @@ impl Core {
     }
 
     pub fn linked_pulls(&self, thread_id: &str, repo_id: &str) -> Result<Vec<PullRequest>> {
-        use crate::source_control::scm::step_watch_kernel as k;
-        let Some(project_id) = self.check_linked_pull_repo(thread_id, repo_id)? else {
-            return self.linked_pulls_original(thread_id, repo_id);
-        };
-        if !self.kernel_read_selected(k::LINKED_PULLS_QUERY_KEY) {
-            return self.linked_pulls_original(thread_id, repo_id);
-        }
-        let Ok(reader) = k::LinkedPullsReader::for_thread(&self.store, thread_id) else {
-            return self.linked_pulls_original(thread_id, repo_id);
-        };
-        let input = (project_id, repo_id.to_owned());
-        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
-        self.invoke_or_original::<k::LinkedPullsQuery>(reader, input, &FALLBACK_WARNED, || {
-            self.linked_pulls_original(thread_id, repo_id)
-        })
-    }
-
-    pub(crate) fn linked_pulls_original(&self, id: &str, repo: &str) -> Result<Vec<PullRequest>> {
-        self.check_linked_pull_repo(id, repo)?;
-        self.store.linked_pulls(id, repo)
+        self.check_linked_pull_repo(thread_id, repo_id)?;
+        self.store.linked_pulls(thread_id, repo_id)
     }
 
     pub fn thread_events_after(
@@ -112,6 +112,15 @@ impl Core {
         limit: u32,
     ) -> Result<Vec<ThreadEvent>> {
         self.store.events_after(thread_id, after, limit)
+    }
+
+    pub fn thread_events_after_raw(
+        &self,
+        thread_id: &str,
+        after: i64,
+        limit: u32,
+    ) -> Result<Vec<crate::RawThreadEvent>> {
+        self.store.events_after_raw(thread_id, after, limit)
     }
 
     pub fn thread_latest_seq(&self, thread_id: &str) -> Result<i64> {

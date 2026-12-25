@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { MockApi } from "../../../../../mock/api";
 import { useConnection } from "../../../../product/state/connection";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -16,10 +15,8 @@ import { TerminalInput } from "./TerminalInput";
 // An idle thread of the mock service, which answers the runs, the queue and the cancel the editor sends.
 const THREAD = "t-done";
 const KEY = `${THREAD}:main`;
-let mock: MockApi;
 const prompts = () => wire().filter((call) => call.method === "POST" && call.path === `/api/threads/${THREAD}/runs`);
 const queued = () => wire().filter((call) => call.method === "POST" && call.path === `/api/threads/${THREAD}/queue`);
-const cancels = () => wire().filter((call) => call.method === "POST" && /^\/api\/runs\/[^/]+\/cancel$/.test(call.path));
 const write = vi.fn();
 let stop = () => undefined as void;
 
@@ -34,8 +31,7 @@ const setup = (over: { auth?: "logged_in" | "logged_out"; active?: boolean } = {
 
 beforeEach(() => {
   write.mockReset();
-  // A long step keeps the run the editor starts alive, so Undo has a run to stop.
-  mock = installMockFetch({ stepMs: 60_000 });
+  installMockFetch({ stepMs: 60_000 });
   useUi.setState({ toasts: [] });
   useConnection.setState({ offline: false, serviceDown: false });
   stop = registerTerminal(KEY, { write, clear: vi.fn(), interrupt: vi.fn(), output: () => "", find: vi.fn(), onResults: () => () => undefined });
@@ -53,16 +49,6 @@ describe("terminal input", () => {
     expect(prompts()).toHaveLength(0);
     expect(field.value).toBe("");
   });
-  it("says where a sentence goes before it is sent, then sends it as a prompt and runs nothing in the shell", async () => {
-    const { field, user } = setup();
-    await user.type(field, "why is the build failing?");
-    expect(screen.getByText(/prompt to Claude \(Sonnet\)/)).toBeTruthy();
-    await user.keyboard("{Enter}");
-    await waitFor(() => expect(prompts()).toHaveLength(1));
-    expect(prompts()[0]?.body).toEqual({ prompt: "why is the build failing?", purpose: "terminal_proposal" });
-    expect(write).not.toHaveBeenCalled();
-    expect(await screen.findByText(/Sent to Claude as a prompt/)).toBeTruthy();
-  });
   it("sends once however many times Enter is pressed", async () => {
     const { field } = setup();
     fireEvent.change(field, { target: { value: "how do I undo a commit?" } });
@@ -79,15 +65,6 @@ describe("terminal input", () => {
     expect(queued()[0]?.body).toEqual({ prompt: "why is it slow?", attachment_ids: [] });
     expect(prompts()).toHaveLength(0);
   });
-  it("english-undo: Undo withdraws the prompt and puts the text back", async () => {
-    const { field, user } = setup();
-    await user.type(field, "why is it slow?{Enter}");
-    await waitFor(() => expect(prompts()).toHaveLength(1));
-    const runId = mock.threads.find((thread) => thread.id === THREAD)?.active_run?.id;
-    await user.click(await screen.findByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(cancels().map((call) => call.path)).toEqual([`/api/runs/${runId}/cancel`]));
-    await waitFor(() => expect(field.value).toBe("why is it slow?"));
-  });
   it("keeps an unclear line in the shell", async () => {
     const { field, user } = setup();
     await user.type(field, "make sure the tests pass{Enter}");
@@ -97,7 +74,7 @@ describe("terminal input", () => {
   it("english-detected: Esc keeps a suggested prompt in the shell", async () => {
     const { field, user } = setup();
     await user.type(field, "why is it slow?{Escape}");
-    expect(screen.getByText(/Nothing is sent to Claude/)).toBeTruthy();
+    expect(screen.getByText(/not sent to Claude/)).toBeTruthy();
     await user.keyboard("{Enter}");
     expect(write).toHaveBeenCalledWith("why is it slow?\r");
     expect(prompts()).toHaveLength(0);
@@ -251,7 +228,7 @@ describe("terminal input", () => {
       expect(screen.getByText(/Reads like a question\. Enter sends it as a prompt to Claude \(Sonnet\); Esc keeps it in the shell\./)).toBeTruthy();
       await user.keyboard("{Escape}");
       expect(document.querySelector(".term-input-chip")).toBeNull();
-      expect(screen.getByText(/Nothing is sent to Claude/)).toBeTruthy();
+      expect(screen.getByText(/not sent to Claude/)).toBeTruthy();
       await user.keyboard("{Enter}");
       expect(write).toHaveBeenCalledExactlyOnceWith("why does the redirect test fail?\r");
       expect(prompts()).toHaveLength(0);

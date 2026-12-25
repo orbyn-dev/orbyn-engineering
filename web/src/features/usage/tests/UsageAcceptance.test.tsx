@@ -82,8 +82,9 @@ it("U4: renders cumulative + new attempt as 160 and keeps the 70-token context r
   expect(within(accounts).getByRole("row", { name: /codex/ })).toHaveTextContent("160");
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
-  expect(card("Unpriced")).toHaveTextContent("2");
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
+  expect(card("Unpriced")).toHaveTextContent("160 tokens");
+  expect(screen.getByText(/2 local requests shown · 2 unpriced/)).toBeVisible();
   await userEvent.click(screen.getByText("Request breakdown"));
   const attempt = screen.getByRole("row", { name: /attempt-2/ });
   expect(attempt).toHaveTextContent("20");
@@ -105,7 +106,7 @@ it("U4: paginates the request rows and keeps context out of the billable table",
   render(<UsagePage />);
   await screen.findByRole("heading", { name: "Measured tokens" });
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   await userEvent.click(screen.getByText("Request breakdown"));
   expect(await screen.findByRole("row", { name: /attempt-2/ })).toBeVisible();
   expect(screen.getByText("Showing newest 2 of 3 requests.")).toBeVisible();
@@ -174,7 +175,7 @@ it("U5: renders 600 + 400 accounts, models and the deduped import once", async (
   expect(screen.getByText(/1,000 tokens · 2 accounts · 2 models/)).toBeVisible();
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   await userEvent.click(screen.getByText("Request breakdown"));
   expect(screen.getAllByRole("row", { name: /m-1/ })).toHaveLength(1);
   expect(screen.getAllByRole("row", { name: /m-2/ })).toHaveLength(1);
@@ -184,7 +185,8 @@ it("U5: renders 600 + 400 accounts, models and the deduped import once", async (
   const personalRow = screen.getByRole("row", { name: /m-1/ });
   expect(personalRow).toHaveTextContent("claude-personal");
   expect(personalRow).toHaveTextContent("claude-opus-4-1");
-  expect(card("Unpriced")).toHaveTextContent("2");
+  expect(card("Unpriced")).toHaveTextContent("1,000 tokens");
+  expect(screen.getByText(/2 local requests shown · 2 unpriced/)).toBeVisible();
 });
 
 // ---------------------------------------------------------------- U6
@@ -251,14 +253,15 @@ it("U6: renders 1,050 once with the unreconciled overlap visible and the include
   expect(work).toHaveTextContent("1,050 tokens with no rate or reported charge");
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   await userEvent.click(screen.getByText("Request breakdown"));
   expect(await screen.findByRole("row", { name: /parent-u6/ })).toHaveTextContent("1,000");
   expect(screen.getByRole("row", { name: /worker-u6b/ })).toHaveTextContent("50");
   // The worker is counted under the parent: not a billable row and not added to Unpriced.
   expect(screen.queryByRole("row", { name: /:worker-u6:/ })).toBeNull();
   expect(screen.getByText("1 request is counted under another source (a parent request, local history or account billing) and not added here.")).toBeVisible();
-  expect(card("Unpriced")).toHaveTextContent("2");
+  expect(card("Unpriced")).toHaveTextContent("1,050 tokens");
+  expect(screen.getByText(/2 local requests shown · 2 unpriced/)).toBeVisible();
 });
 
 // Multiple requests counted under another source: one worker included in its parent and one
@@ -317,11 +320,12 @@ it("cost note counts multiple requests counted under another source and never ad
   expect(accounts.querySelector('tr[data-account="claude-work"]')).toHaveTextContent("1,000");
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   await userEvent.click(screen.getByText("Request breakdown"));
   expect(await screen.findByRole("row", { name: /parent-included/ })).toHaveTextContent("1,000");
   expect(screen.queryByRole("row", { name: /worker-included/ })).toBeNull();
   expect(screen.queryByRole("row", { name: /history-included/ })).toBeNull();
   expect(screen.getByText("2 requests are counted under another source (a parent request, local history or account billing) and not added here.")).toBeVisible();
-  expect(card("Unpriced")).toHaveTextContent("1");
+  expect(card("Unpriced")).toHaveTextContent("1,000 tokens");
+  expect(screen.getByText(/1 local request shown · 1 unpriced/)).toBeVisible();
 });

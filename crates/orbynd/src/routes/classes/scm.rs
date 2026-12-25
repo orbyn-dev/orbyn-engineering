@@ -12,6 +12,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "changes which forge handles this checkout's origin",
     ),
     (
+        "PUT",
+        "/api/projects/{id}/forge-identity",
+        "pins or clears the forge account used for this repository",
+    ),
+    (
         "POST",
         "/api/projects/{id}/git/init",
         "turns the person's folder into a repository (writes .git in it)",
@@ -112,6 +117,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "approves a workflow run on the forge",
     ),
     (
+        "POST",
+        "/api/threads/{id}/worktree/restore",
+        "recreates a missing checkout on disk at the confirmed branch tip",
+    ),
+    (
         "DELETE",
         "/api/projects/{id}/worktrees/{worktree}",
         "removes a worktree and every file in it",
@@ -120,6 +130,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "PUT",
         "/api/projects/{id}/worktrees/{worktree}/files/content",
         "saves an edit in the selected checkout",
+    ),
+    (
+        "POST",
+        "/api/projects/{id}/worktrees/{worktree}/files/open-outside",
+        "opens or reveals a checkout file in an external editor or the system file manager",
     ),
     (
         "POST",

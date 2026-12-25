@@ -76,11 +76,11 @@ function Slot({
   const pending = value === undefined && (env.status === "loading" || env.status === "idle");
   const wasPending = useRef(false);
   if (pending) wasPending.current = true;
-  const size = { width, height: 20 };
+  const size = { width, height: 24 };
   if (value !== undefined) {
     return (
       <Cell className={className} tip={tip}>
-        <span className={wasPending.current ? "pull-slot pull-reveal" : "pull-slot"} style={{ minWidth: width, height: 20 }}>
+        <span className={wasPending.current ? "pull-slot pull-reveal" : "pull-slot"} style={{ minWidth: width, height: 24 }}>
           {value}
         </span>
       </Cell>
@@ -213,9 +213,9 @@ export function YourReviewCell({ entry, details, env }: { entry: PullListEntry; 
   const mine = details ? yourReview(details, env.viewers) : undefined;
   const value =
     mine === undefined ? undefined : mine === null ? null : (
-      <span className="pull-mine" data-tone={mine.tone}>
+      <span className="pull-mine" data-tone={mine.tone} title={mine.label}>
         {mine.tone === "approved" ? <SquareCheck size={14} aria-hidden /> : null}
-        {mine.label}
+        <span className="pull-mine-label">{mine.label}</span>
       </span>
     );
   return <Slot field="review" width={84} env={env} pull={entry.pull} value={value} className="pull-yours-cell" />;

@@ -1,6 +1,7 @@
 //! Crew runtime locks, schedulers, channel state, and test hooks owned by [`super::Core`].
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::error::Result;
@@ -23,6 +24,8 @@ pub(crate) struct CrewRuntime {
     /// Crew Preview: serialises creation/reading of the device's run-proof signing key file.
     pub(crate) run_signing_lock: Mutex<()>,
     pub(crate) takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator,
+    /// Scoped isolated worker workspace leases (code worktrees & disposable browser profiles).
+    pub workspace_leases: Arc<crate::crew::workspaces::WorkerWorkspaceLeaseManager>,
     /// The desktop app's browser for Crew page checks, when this device has one (`crew::BrowserHost`).
     pub(crate) browser_host: Mutex<Option<Arc<dyn crate::crew::BrowserHost>>>,
     /// Crew Preview: the bus's guards, its wake-up for a waiting `crew_ask` and who is waited on.
@@ -49,11 +52,50 @@ pub(crate) struct CrewRuntime {
     pub(crate) wake_persist_lock: Arc<Mutex<()>>,
     /// Order 4 Slice A: in-memory observation-only Chief wake counters/baselines. Not persisted.
     pub(crate) wake_observation: crate::crew::channel_runner::wake_observation::WakeObservation,
+    /// Active `ToolOnly` Chief-of-Staff per-run communication state (`#4668` / `#4671`).
+    /// In memory only; cleared on run close.
+    pub(crate) chief_comms: crate::crew::channel_runner::chief_comms::ChiefCommsRegistry,
     /// Counterexamples: the approved runner, cached capabilities and per-run cancellation.
     pub(crate) counterexamples: crate::crew::counterexamples::CounterexamplesRuntime,
+    /// Monotonic per-thread `(canonical_fingerprint, revision)` cache for `ThreadSessionView`.
+    pub(crate) session_view_revisions: Mutex<HashMap<String, (u64, u64)>>,
+    /// Per-project operating-window worker, computer, token, and spend capacity ledgers.
+    /// In memory only (not persisted across restarts).
+    pub(crate) window_capacity:
+        Mutex<HashMap<String, Arc<orbyn_crew::capacity::OperatingWindowLedger>>>,
+    /// Per-project conversational workflow change proposals and monotonic config revisions (#4444).
+    /// In memory only (not persisted across restarts).
+    pub(crate) workflow_changes: Mutex<
+        HashMap<String, Arc<crate::crew::workflows::change_proposals::ProjectWorkflowChangeState>>,
+    >,
 }
 
 impl CrewRuntime {
+    /// Returns (creating on demand) the in-memory operating-window capacity ledger for `project_id`.
+    pub(crate) fn window_capacity_ledger(
+        &self,
+        project_id: &str,
+    ) -> Arc<orbyn_crew::capacity::OperatingWindowLedger> {
+        let mut map = self
+            .window_capacity
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(map.entry(project_id.to_owned()).or_insert_with(|| {
+            Arc::new(orbyn_crew::capacity::OperatingWindowLedger::with_default_budget())
+        }))
+    }
+
+    /// Returns (creating on demand) the in-memory conversational workflow change state for `project_id`.
+    pub(crate) fn workflow_change_state(
+        &self,
+        project_id: &str,
+    ) -> Arc<crate::crew::workflows::change_proposals::ProjectWorkflowChangeState> {
+        let mut map = self
+            .workflow_changes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(map.entry(project_id.to_owned()).or_default())
+    }
     pub(crate) fn lock_restore(&self, worker: &str) -> std::sync::MutexGuard<'_, ()> {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hasher = DefaultHasher::new();
@@ -65,13 +107,16 @@ impl CrewRuntime {
     }
 
     /// Initializes Crew runtime coordination state and rehydrates persisted queues/wakes from `store`.
-    pub(crate) fn open(store: &Arc<Store>) -> Result<Self> {
+    pub(crate) fn open(store: &Arc<Store>, data_dir: PathBuf) -> Result<Self> {
         let bot_drain = Arc::new(crate::crew::bot_drain::BotDrainScheduler::with_store(
             store.clone(),
         )?);
-        let channels = Arc::new(crate::crew::channel_router::ThreadChannelService::new(
-            bot_drain.clone(),
-        ));
+        let channels = Arc::new(
+            crate::crew::channel_router::ThreadChannelService::with_store(
+                bot_drain.clone(),
+                store.clone(),
+            ),
+        );
         channels.rehydrate_persisted_queues(store);
         if let Err(error) = crate::crew::settle_after_restart(store, &bot_drain) {
             tracing::warn!(%error, "could not settle orphaned direct messages after restart");
@@ -112,6 +157,9 @@ impl CrewRuntime {
             restore_locks: std::array::from_fn(|_| Mutex::new(())),
             run_signing_lock: Mutex::new(()),
             takeovers: crate::crew::workspaces::BrowserTakeoverCoordinator::new(),
+            workspace_leases: Arc::new(crate::crew::workspaces::WorkerWorkspaceLeaseManager::new(
+                data_dir,
+            )),
             browser_host: Mutex::new(None),
             bus: crate::crew::Bus::default(),
             autopilot: crate::crew::Autopilot::default(),
@@ -125,7 +173,11 @@ impl CrewRuntime {
             channel_runs,
             wake_persist_lock,
             wake_observation: Default::default(),
+            chief_comms: Default::default(),
             counterexamples: Default::default(),
+            session_view_revisions: Mutex::new(HashMap::new()),
+            window_capacity: Mutex::new(HashMap::new()),
+            workflow_changes: Mutex::new(HashMap::new()),
         })
     }
 }

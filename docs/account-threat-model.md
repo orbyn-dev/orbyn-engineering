@@ -236,7 +236,7 @@ Synced data comes from other devices, any of which may be compromised. The apply
 keys plus keybindings; four keys that escalate are never synced, and so is every key that raises cost (the engine, model
 and effort defaults and the model options); keybindings are restricted on apply and there is no option filter, because no option key is synced (design note, [No escalation across devices](account.md#no-escalation-across-devices)). Tests:
 every non-allowlisted catalog key from a peer is not applied; a keybinding to an approval or confirm command is not
-applied; the 60 non-allowlisted keys (28 `ENGINE_NEVER_SYNC` + 32 `APP_ONLY` at `410aac19b`), including `default_model_options` and the cost keys, are kept and never applied; the cost and reach keys are asserted by name (see [What never syncs](account.md#what-never-syncs)).
+applied; the 65 non-allowlisted keys (28 `ENGINE_NEVER_SYNC` + 37 `APP_ONLY`), including `default_model_options` and the cost keys, are kept and never applied; the cost and reach keys are asserted by name (see [What never syncs](account.md#what-never-syncs)).
 
 ### 6. Orbynd's memory (to build, as a release check)
 
@@ -250,8 +250,10 @@ unless the app carries `get-task-allow` or `disable-library-validation`. Control
   show the `runtime` flag. It runs where the release is verified (parity row P35).
   **Built as a script:** `scripts/check-macos-entitlements.sh [--release] <App.app>` (tested by
   `scripts/check-macos-entitlements.test.mjs`) walks every Mach-O in the bundle and fails on anything not listed: the engine
-  host may carry only `allow-jit`, `allow-unsigned-executable-memory` and `disable-library-validation`; every other binary
-  (`orbynd` included) carries none; `get-task-allow` is never allowed; `--release` also requires the `runtime` flag on each.
+  host may carry only `allow-jit`, `allow-unsigned-executable-memory` and `disable-library-validation`; the main app
+  executable (`orbyn-engineering`) may carry only `com.apple.security.device.audio-input` (for Microphone TCC under hardened
+  runtime); every other binary (`orbynd` and `orbyn` included) carries none; `get-task-allow` is never allowed; `--release`
+  also requires the `runtime` flag on each.
   Signing is blocked until there is an Apple Developer ID, so today it can only run against an ad hoc build, where it passes
   without `--release` and fails with it (an ad hoc build has no hardened runtime). `desktop/src-tauri/tauri.conf.json` no
   longer sets one `entitlements` file (Tauri would apply it to the app and every sidecar): the per-binary signing script

@@ -10,9 +10,10 @@ import { validateWorkflowName, WORKFLOW_COPY } from "./workflowContract";
 export interface SaveWorkflowRequest { name: string; includePrompts: boolean; }
 
 /** W2 has no Person save route: the dialog only collects the request and hands it to the Chief composer. */
-export function SaveWorkflowDialog({ projectId, plan, onRequest, onClose }: {
+export function SaveWorkflowDialog({ projectId, plan, showingLiveSteps = false, onRequest, onClose }: {
   projectId: string;
   plan: SessionPlan;
+  showingLiveSteps?: boolean;
   onRequest(request: SaveWorkflowRequest): void;
   onClose(): void;
 }) {
@@ -34,7 +35,7 @@ export function SaveWorkflowDialog({ projectId, plan, onRequest, onClose }: {
   };
   return (
     <Dialog
-      title="Save as workflow"
+      title={showingLiveSteps ? "Save attached plan as workflow" : "Save as workflow"}
       onClose={onClose}
       className="crew-workflow-dialog crew-workflow-save-dialog"
       footer={
@@ -72,7 +73,7 @@ export function SaveWorkflowDialog({ projectId, plan, onRequest, onClose }: {
         <p className="crew-workflow-notice" role="status">Couldn&apos;t check saved workflows; Chief will validate the name when it saves.</p>
       ) : null}
       <section className="crew-workflow-plan-preview" aria-labelledby={stepHeadingId}>
-        <h3 id={stepHeadingId}>Steps from this plan</h3>
+        <h3 id={stepHeadingId}>{showingLiveSteps ? "Steps from the attached plan" : "Steps from this plan"}</h3>
         <ol className="crew-workflow-plan-steps">
           {plan.steps.map((step) => <li key={step.id}>{step.title}</li>)}
         </ol>

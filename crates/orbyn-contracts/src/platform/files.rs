@@ -154,6 +154,26 @@ pub struct OpenInEditor {
 }
 }
 
+wire! {
+/// Request to reveal or open a checkout path in an external editor or the system file manager.
+pub struct OpenCheckoutFileOutside {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub editor: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reveal: Option<bool>,
+    /// One-based position to open at. A column needs a line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub column: Option<u32>,
+}
+}
+
 wire_enum! {
 /// How much of one hunk of a file's working diff is in the index (`git diff --cached` against the same base).
 pub enum HunkStaging {

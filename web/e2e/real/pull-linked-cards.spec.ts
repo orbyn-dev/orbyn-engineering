@@ -3,7 +3,7 @@ import { startProject, type PullFixture, type Service } from "./service";
 
 /**
  * R12: the pull request Summary's Linked threads and Change breakdown cards in a real browser against the real service and the
- * stand-in forge. The breakdown counts the changed files by kind and the lines from the same file rows the Code tab reads; the
+ * stand-in forge. The breakdown counts files by kind. The tab bar shows line totals once. The
  * Linked threads card lists the threads that linked the pull request (none, then one), and a row opens that thread.
  */
 
@@ -29,6 +29,68 @@ const detail = (page: Page) => page.getByRole("article", { name: "Cards pull" })
 test.beforeAll(async () => { ({ service, projectId } = await startProject({ fakeEngines: true, forge: fixtures })); });
 test.afterAll(() => service.stop());
 
+test("Checks and Merge stay put while linked threads load and resolve empty", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  const target = (url: URL) => url.pathname === `/api/projects/${projectId}/pulls/1/linked-threads`;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let held = false;
+  await page.route(target, async (route) => {
+    held = true;
+    await gate;
+    await route.continue();
+  });
+  // A locator wait can outlast the skeleton delay. Sample from the first frame with both cards.
+  type Positions = { linked: number; checks: number; merge: number };
+  type Frames = Partial<Record<"first" | "loading" | "empty", Positions>>;
+  await page.addInitScript(() => {
+    const frames: Frames = {};
+    Object.assign(window, { linkedFrames: frames });
+    const sample = () => {
+      const side = document.querySelector("article.pull-page .pull-side");
+      const linked = side?.querySelector(".pull-linked");
+      const checks = side?.querySelector(".pull-checks-card");
+      const merge = side?.querySelector(".pull-merge");
+      if (linked && checks && merge) {
+        const stage = linked.querySelector(".muted") ? "empty" : linked.querySelector(".pull-linked-skel span") ? "loading" : "first";
+        frames[stage] ??= {
+          linked: linked.getBoundingClientRect().y,
+          checks: checks.getBoundingClientRect().y,
+          merge: merge.getBoundingClientRect().y,
+        };
+      }
+      if (!frames.empty) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  const linked = detail(page).locator(".pull-linked");
+  const empty = linked.getByText("No thread is linked to this pull request.");
+  try {
+    await page.goto(`${service.page}#/pulls/${projectId}/1`);
+    await expect(linked.getByLabel("Loading linked threads")).toBeVisible();
+    expect(held).toBe(true);
+    await expect(empty).toHaveCount(0);
+    await expect(linked.locator(".pull-linked-row")).toHaveCount(0);
+    await page.waitForFunction(() => (window as unknown as { linkedFrames: Frames }).linkedFrames.loading);
+    const response = page.waitForResponse((res) => target(new URL(res.url())));
+    release();
+    const reply = await response;
+    expect(reply.status()).toBe(200);
+    expect(await reply.json()).toEqual([]);
+    await expect(empty).toBeVisible();
+    await page.waitForFunction(() => (window as unknown as { linkedFrames: Frames }).linkedFrames.empty);
+    const frames = await page.evaluate(() => (window as unknown as { linkedFrames: Frames }).linkedFrames);
+    expect(Object.keys(frames)).toEqual(["first", "loading", "empty"]);
+    for (const item of ["linked", "checks", "merge"] as const) {
+      const positions = Object.values(frames).map((frame) => frame[item]);
+      expect(Math.max(...positions) - Math.min(...positions), item).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    release();
+  }
+});
+
 test("the Summary draws the change breakdown and the threads that linked the pull request", async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1500, height: 1000 });
@@ -40,8 +102,9 @@ test("the Summary draws the change breakdown and the threads that linked the pul
   const breakdown = article.locator(".pull-breakdown");
   await expect(breakdown).toContainText("Change breakdown", { timeout: 30_000 });
   await expect(breakdown).toContainText("2 files");
-  await expect(breakdown).toContainText("+3");
-  await expect(breakdown).toContainText("−1");
+  await expect(article.locator(".pull-tab-add")).toHaveText("+3");
+  await expect(article.locator(".pull-tab-del")).toHaveText("−1");
+  await expect(breakdown.locator(".pull-num")).toHaveCount(0);
   await expect(breakdown.locator(".pull-breakdown-kinds > div").filter({ hasText: "Added" }).locator("b")).toHaveText("1");
   await expect(breakdown.locator(".pull-breakdown-kinds > div").filter({ hasText: "Modified" }).locator("b")).toHaveText("1");
   await expect(breakdown.locator(".pull-breakdown-kinds > div").filter({ hasText: "Deleted" }).locator("b")).toHaveText("0");

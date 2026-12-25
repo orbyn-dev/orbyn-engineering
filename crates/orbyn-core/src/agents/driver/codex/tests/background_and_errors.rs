@@ -403,3 +403,97 @@ fn the_engines_own_sub_agents_are_not_held() {
         assert!(!background.running(), "{source}");
     }
 }
+
+#[test]
+fn elicitation_form_uses_title_when_description_is_empty() {
+    let form = json!({
+        "mode": "form",
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "api_key": {
+                    "type": "string",
+                    "title": "API Key",
+                    "description": ""
+                }
+            }
+        }
+    });
+    let (questions, _) = super::super::sandbox::parse_elicitation_form(&form).unwrap();
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].header, "API Key");
+    assert_eq!(
+        questions[0].question, "API Key",
+        "empty description must fall back to non-empty title rather than field key"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn steer_without_active_turn_id_emits_steer_failed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::super::{CodexDriver, EngineDriver, EngineEvent};
+    use crate::agents::driver::{RunKind, SteerMessage};
+    use crate::testing::TempDir;
+
+    let dir = TempDir::new();
+    let script = dir.path().join("fake-codex-compact.sh");
+    let body = r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
+    *'"method":"thread/start"'*) printf '{"id":%s,"result":{"thread":{"id":"th-1"}}}\n' "$id" ;;
+    *'"method":"thread/compact/start"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
+  esac
+done
+"#;
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let driver = CodexDriver::new(
+        script.to_string_lossy().into_owned(),
+        "workspace-write".into(),
+    );
+    let mut spec = super::protocol_and_sandbox::turn_spec();
+    spec.kind = RunKind::Compact;
+    spec.cwd = dir.path().to_path_buf();
+    spec.checkout = dir.path().to_path_buf();
+
+    let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+    let handle = driver.start_run(spec, tx).await.unwrap();
+    // Wait until session is opened (RunKind::Compact enters run_protocol with turn_id == None).
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .expect("session timeout")
+        {
+            Some(EngineEvent::Session(_)) => break,
+            Some(_) => continue,
+            None => panic!("event stream closed before session"),
+        }
+    }
+    let steer_tx = handle.input.as_ref().expect("codex steer channel");
+    steer_tx
+        .send(SteerMessage {
+            message_id: "m-no-turn".into(),
+            prompt: "please run next".into(),
+        })
+        .unwrap();
+
+    let failed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match rx.recv().await {
+                Some(EngineEvent::SteerFailed(s)) => return s,
+                Some(_) => continue,
+                None => panic!("event stream closed before SteerFailed"),
+            }
+        }
+    })
+    .await
+    .expect("SteerMessage must emit SteerFailed when turn_id is None");
+    assert_eq!(failed.message_id, "m-no-turn");
+    handle.cancel.cancel();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), handle.task).await;
+}

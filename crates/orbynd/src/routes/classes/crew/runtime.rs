@@ -123,6 +123,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "Crew Workspaces: person key, local only, Preview, acquire epoch-gated human browser control",
     ),
     (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover/heartbeat",
+        "Crew Workspaces: person key, local only, Preview, renew the dead-man's-switch lease of an active human browser takeover",
+    ),
+    (
         "DELETE",
         "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
         "Crew Workspaces: person key, local only, Preview, release human browser control",
@@ -139,8 +144,13 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
-        "/api/crew/projects/{id}/reality/{run_id}/evaluate",
-        "Crew Reality: person key, local only, Preview, record a candidate evaluation and deterministically compare candidates",
+        "/api/crew/projects/{id}/reality/{run_id}/bind",
+        "Crew Reality: person key, local only, Preview, bind a settled Counterexamples comparison to a proposed reality run",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/import",
+        "Crew Reality: person key, local only, Preview, verify independent gates and import bound comparison measurements",
     ),
     (
         "POST",
@@ -151,6 +161,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/routines",
         "Crew Routines: person key, local only, Preview, register a conditional routine chain with static cycle rejection",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/routines/{routine_id}/approve",
+        "Crew Routines: person key, local only, Preview, approve and execute a paused conditional routine receipt",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/routines/{routine_id}/link",
+        "Crew Routines: person key, local only, Preview, link a conditional routine to its next step with cycle rejection",
     ),
     (
         "DELETE",
@@ -164,6 +184,26 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/workflow-changes/preview",
+        "Crew Workflow Changes: person key, local only, Preview, parse and stage a pending conversational workflow change proposal without mutating live settings",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/apply",
+        "Crew Workflow Changes: person key, local only, Preview, apply a pending workflow change proposal after optimistic revision and policy checks",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/reject",
+        "Crew Workflow Changes: person key, local only, Preview, reject a pending workflow change proposal without mutating live settings",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/undo",
+        "Crew Workflow Changes: person key, local only, Preview, revert an applied workflow change proposal as a new monotonic revision using its undo_token",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/maintenance/features",
         "Crew Maintenance: person key, local only, Preview, register feature health with evidence-backed status",
     ),
@@ -171,5 +211,20 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/maintenance/features/{feature_id}/watcher",
         "Crew Maintenance: person key, local only, Preview, enable or disable a feature watcher while preserving evidence",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/repair",
+        "Crew Maintenance: person key, local only, Preview, request a bounded repair proposal for a watched feature",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/watcher",
+        "Crew Maintenance: person key, local only, Preview, pause or resume every feature watcher atomically",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/design-frames",
+        "Crew Maintenance: person key, local only, Preview, report changed design frames that mark bound features at risk and route DesignChange routines",
     ),
 ];

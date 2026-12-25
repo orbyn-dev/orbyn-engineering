@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openPanelTab, send, settled, startProject, threadIdOf, type Service } from "./service";
+import { openTabMenu, tabMenuAction } from "../support/workspacePanel";
 
 /**
  * The side panel's tab strip through the real service, in a real browser: the "+" launcher lists the surfaces and
@@ -75,7 +76,7 @@ test("a tab closes from its menu and can be opened again from the launcher", asy
   await freshThread(page);
   const side = await openPanelTab(page, "Activity");
   await openPanelTab(page, "Tools");
-  await side.getByRole("button", { name: "Tab menu", exact: true }).click();
+  await openTabMenu(page);
   await page.getByRole("menuitem", { name: /^Close tab/ }).click();
   await expect(side.getByRole("tab", { name: "Tools", exact: true })).toHaveCount(0);
   await expect(side.getByRole("tab", { name: "Activity", exact: true })).toBeVisible();
@@ -99,11 +100,11 @@ test("the panel maximises and restores, and its resize handle drags it within th
   const wide = (await side.boundingBox())?.width ?? 0;
   expect(wide).toBeLessThanOrEqual(1500 * 0.6 + 1);
 
-  await side.getByRole("button", { name: "Maximise panel", exact: true }).click();
+  await tabMenuAction(page, "Maximise panel");
   await expect(side).toHaveAttribute("data-maximized", "true");
   await expect(handle).toHaveCount(0);
   await expect.poll(async () => (await side.boundingBox())?.width ?? 0).toBeGreaterThan(wide);
-  await side.getByRole("button", { name: "Restore", exact: true }).click();
+  await tabMenuAction(page, "Restore");
   await expect(side).not.toHaveAttribute("data-maximized", "true");
   await expect.poll(async () => (await side.boundingBox())?.width ?? 0).toBe(wide);
   await expect(handle).toBeVisible();
@@ -135,7 +136,7 @@ test("a phone opens the panel as a sheet with no resize handle and no maximise",
   await side.getByRole("button", { name: "Open a tab", exact: true }).click();
   await page.getByRole("menuitem", { name: "Tools" }).click();
   await expect(side.getByRole("tab", { name: "Tools", exact: true })).toHaveAttribute("aria-selected", "true");
-  // Close side panel and Back to thread both return to the thread with focus on the header button.
+  // Close side panel in the strip returns to the thread with focus on the header button.
   await side.getByRole("button", { name: "Close side panel" }).click();
   await expect(side).toHaveCount(0);
   await expect(page.getByRole("log", { name: "Thread messages" })).toBeVisible();
@@ -143,7 +144,7 @@ test("a phone opens the panel as a sheet with no resize handle and no maximise",
   expect(await toggle.getAttribute("aria-pressed")).toBeNull();
   await toggle.click();
   await expect(panel(page)).toHaveAttribute("data-mode", "sheet");
-  await panel(page).getByRole("button", { name: "Back to thread" }).click();
+  await panel(page).getByRole("button", { name: "Close side panel" }).click();
   await expect(panel(page)).toHaveCount(0);
   await expect(page.getByRole("log", { name: "Thread messages" })).toBeVisible();
   await expect(toggle).toBeFocused();

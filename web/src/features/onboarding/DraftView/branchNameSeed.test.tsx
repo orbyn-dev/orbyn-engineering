@@ -9,7 +9,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { DRAFT_KEY } from "../../../product/state/draftStore";
 import { DraftView } from "./index";
 
-vi.mock("../../../product/shell/shortcuts", () => ({ useCommand: () => undefined }));
+vi.mock("../../../product/shell/shortcuts", async (original) => ({ ...(await original<typeof import("../../../product/shell/shortcuts")>()), useCommand: () => undefined }));
 vi.mock("../../workspace/app-chrome/GitHubStarPrompt", () => ({ recordUserPrompt: () => undefined }));
 vi.mock("../useDraftCheckout", () => ({
   useDraftCheckout: () => ({ worktree: "seed-one", setWorktree: () => undefined, loading: false, error: null }),

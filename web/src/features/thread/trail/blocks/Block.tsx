@@ -5,7 +5,7 @@ import { parsed, toolFailed } from "../../../../product/timeline/toolTrace";
 import type { ToolItem } from "../../../../product/timeline/types";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useUi } from "../../../../product/state/ui";
-import { openChatSource } from "../../messages/ChatSourceLinks";
+import { openChatFolder, openChatSource, useChatQuickPeek } from "../../messages/ChatSourceLinks";
 import { useThreadOfTimeline } from "../../timeline/timelineThread";
 import { callKind, callPath, listEntries, shownPath, type CallState } from "../../tools/toolCalls";
 import { Dot, FooterText } from "./BlockParts";
@@ -30,7 +30,7 @@ export function Block({ item, running, state, ms, cwd, live = false, onNavigate 
   const subagent = useThreadLogs((state) =>
     kind === "subagent" ? findSubagentForCall(state.logs[origin.threadId]?.subagents, item.callId) : undefined,
   );
-  const revealFile = useUi((s) => s.revealFile);
+  const quickPeek = useChatQuickPeek();
   const revealDiff = useUi((s) => s.revealDiff);
   const showInBrowser = useUi((s) => s.showInBrowser);
   const body = parsed(item.args);
@@ -66,7 +66,24 @@ export function Block({ item, running, state, ms, cwd, live = false, onNavigate 
     shown,
     stopped,
     subagent,
-    revealFile: (path, line, from, repoId) => { onNavigate?.(); openChatSource(from.threadId, path, line, path, repoId); },
+    revealFile: (targetPath, line, from, repoId, endLine) => {
+      onNavigate?.();
+      const raw = line !== null && endLine && endLine > line ? `${targetPath}#L${line}-L${endLine}` : targetPath;
+      void openChatSource(from.threadId, targetPath, line, raw, repoId, { endLine: endLine ?? null });
+    },
+    ...(quickPeek
+      ? {
+          peekFile: (targetPath: string, line: number | null, endLine?: number | null, repoId?: string) => {
+            const raw =
+              line !== null && endLine && endLine > line
+                ? `${targetPath}#L${line}-L${endLine}`
+                : line !== null
+                  ? `${targetPath}#L${line}`
+                  : targetPath;
+            quickPeek({ threadId: origin.threadId || null, path: targetPath, line, raw, repoId });
+          },
+        }
+      : {}),
     revealDiff: (...args) => { onNavigate?.(); revealDiff(...args); },
     showInBrowser: (...args) => { onNavigate?.(); showInBrowser(...args); },
     timing,
@@ -95,8 +112,27 @@ export function Block({ item, running, state, ms, cwd, live = false, onNavigate 
       return <SearchBlock item={item} duration={duration} />;
     case "list": {
       const entries = listEntries(out);
+      const joinEntry = (base: string, entry: string) => {
+        const cleanEntry = entry.replace(/\/+$/, "");
+        if (!cleanEntry) return base;
+        if (/^(?:[\\/]|[a-z]:)/i.test(cleanEntry)) return cleanEntry;
+        const cleanBase = base.replace(/[\\/]+$/, "");
+        return cleanBase === "." || !cleanBase ? cleanEntry : `${cleanBase}/${cleanEntry}`;
+      };
       return (
-        <ListBlock item={item} entries={entries} duration={duration} onOpen={path ? () => revealFile(path, null, origin) : null} shown={shown} />
+        <ListBlock
+          item={item}
+          entries={entries}
+          duration={duration}
+          onOpen={path ? () => { onNavigate?.(); void openChatFolder(origin.threadId, path); } : null}
+          onOpenEntry={path ? (entry, isDir) => {
+            onNavigate?.();
+            const full = joinEntry(path, entry);
+            if (isDir) void openChatFolder(origin.threadId, full);
+            else void openChatSource(origin.threadId, full, null, full);
+          } : null}
+          shown={shown}
+        />
       );
     }
     case "fetch":

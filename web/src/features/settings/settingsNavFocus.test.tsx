@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch, setViewportWidth } from "../../test-support";
 import { SettingsPage } from "./SettingsPage";
@@ -25,100 +26,106 @@ function observeWidth(width: number) {
 }
 
 describe("the wide settings panel", () => {
-  it("lists every page under its group heading, and the pages outside Settings after them", async () => {
-    render(<SettingsPage section="chat" onClose={() => undefined} />);
+  it("lists the 8 calm top-level Settings sections with zero outbound eject links", async () => {
+    render(<SettingsPage section="providers" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    const listed = within(nav).getAllByRole("group").map((group) => [
-      document.getElementById(group.getAttribute("aria-labelledby")!)?.textContent,
-      within(group).getAllByRole("link").map((link) => link.textContent),
+    const links = within(nav).getAllByRole("link").map((link) => link.textContent);
+    expect(links).toEqual([
+      "General",
+      "Crew & Bots",
+      "Providers & Models",
+      "Projects",
+      "Keybindings",
+      "Permissions & Safety",
+      "Vault",
+      "System",
     ]);
-    // Crew and Account stay out until the service says they are on.
-    expect(listed).toEqual([
-      ["General", ["Overview", "Appearance", "Keybindings", "About"]],
-      ["Chat & Code", ["Chat", "Threads", "Diffs & pull requests", "Archive"]],
-      ["Projects", ["Projects", "Source control", "Worktrees", "Skills", "Memory"]],
-      ["Crew & automation", ["Schedule defaults", "Scheduled tasks"]],
-      ["Connections & access", ["Providers", "Connections", "Tools and connectors", "Browser", "Secrets", "Plugins"]],
-      ["Account & usage", ["Maintenance", "Labs", "Usage"]],
-    ]);
-    expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Chat"]);
-    expect(within(nav).getByRole("link", { name: "Archive" })).toHaveAttribute("href", "#/archive");
+    expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Providers & Models"]);
+    expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
+    for (const removed of ["Skills", "Memory", "Scheduled tasks", "Archive", "Plugins", "Connections", "Tools and connectors", "Browser", "Labs", "Schedule defaults"]) {
+      expect(within(nav).queryByRole("link", { name: removed })).toBeNull();
+    }
     expect(screen.queryByRole("navigation", { name: "Settings pages" })).toBeNull();
-  });
-
-  it("marks the parent page while one of its sub-pages is open", async () => {
-    render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
-    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getByRole("link", { current: "page" })).toHaveTextContent("Appearance");
   });
 });
 
-describe("the phone settings chip row (pb-k55-chips)", () => {
-  it("reveals the chip that keyboard focus reaches, not only the open page", async () => {
+describe("the narrow settings horizontal category strip (UX-060)", () => {
+  it("renders a single-tap horizontal category strip at <= 767px with all 8 tabs, aria-current, and auto-scroll", async () => {
+    for (const width of [320, 390, 640, 767]) {
+      observeWidth(width);
+      vi.mocked(Element.prototype.scrollIntoView).mockClear();
+      const { unmount } = render(<SettingsPage section="providers" onClose={() => undefined} />);
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+      expect(nav).toHaveClass("settings-nav-strip");
+      expect(within(nav).getAllByRole("link")).toHaveLength(8);
+      expect(within(nav).getByRole("link", { name: "Providers & Models" })).toHaveAttribute("aria-current", "page");
+      expect(within(nav).getByRole("link", { name: "Vault" })).toHaveAttribute("href", "#/settings/secrets");
+      expect(within(nav).getByRole("link", { name: "System" })).toHaveAttribute("href", "#/settings/maintenance");
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ inline: "nearest", block: "nearest" });
+      expect(screen.queryByRole("button", { name: "Open Settings navigation" })).toBeNull();
+      expect(document.querySelector(".settings-narrow-bar")).toBeNull();
+      expect(document.querySelector(".settings-scrim")).toBeNull();
+      expect(screen.getByRole("button", { name: "Return to workspace" })).toBeVisible();
+      unmount();
+    }
+  });
+
+  it("opens and closes narrow search via button or shortcut, and returns focus on Escape", async () => {
+    const user = userEvent.setup();
+    observeWidth(390);
+    render(<SettingsPage section="general" onClose={() => undefined} />);
+    const searchToggle = await screen.findByRole("button", { name: "Search settings" });
+    expect(searchToggle).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(searchToggle);
+    const search = await screen.findByRole("combobox", { name: "Search settings" });
+    expect(search).toHaveFocus();
+    await user.type(search, "shortcut");
+    const results = within(screen.getByRole("listbox", { name: "Search results" }));
+    expect(results.getByRole("option", { name: "Keybindings" })).toBeVisible();
+    results.getByRole("option", { name: "Keybindings" }).addEventListener("click", (event) => event.preventDefault());
+    await user.click(results.getByRole("option", { name: "Keybindings" }));
+    expect(screen.queryByRole("combobox", { name: "Search settings" })).toBeNull();
+
+    fireEvent.keyDown(document, { key: "f", metaKey: true });
+    const reopened = await screen.findByRole("combobox", { name: "Search settings" });
+    expect(reopened).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("combobox", { name: "Search settings" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Search settings" })).toHaveFocus();
+  });
+
+  it("reveals the strip link that keyboard focus reaches", async () => {
     observeWidth(390);
     render(<SettingsPage section="general" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    const last = within(nav).getByRole("link", { name: "Account & usage" });
+    const last = within(nav).getByRole("link", { name: "System" });
     vi.mocked(Element.prototype.scrollIntoView).mockClear();
     last.focus();
-    // The browser scrolls a focused chip only when it is wholly outside the row; a chip the end of the row
-    // cuts in half stays cut, so the row reveals the chip itself.
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
-    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest", inline: "nearest" });
+    expect(Element.prototype.scrollIntoView).toHaveBeenLastCalledWith({ inline: "nearest", block: "nearest" });
   });
 
-  it("shows the six groups and the current group’s pages without mixing in history", async () => {
-    observeWidth(390);
-    render(<SettingsPage section="chat" onClose={() => undefined} />);
-    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getAllByRole("link").map(link => link.textContent)).toEqual([
-      "General", "Chat & Code", "Projects", "Crew & automation", "Connections & access", "Account & usage",
-    ]);
-    expect(within(nav).getByRole("link", { name: "Chat & Code" })).toHaveAttribute("aria-current", "page");
-    const details = screen.getByRole("navigation", { name: "Settings pages" });
-    expect(within(details).getByRole("link", { name: "Chat" })).toHaveAttribute("aria-current", "page");
-    expect(within(details).getByRole("link", { name: "Archive" })).toHaveAttribute("href", "#/archive");
-    expect(within(details).queryByRole("link", { name: "Worktrees" })).toBeNull();
-  });
-
-  it("opens Providers from Connections & access and keeps the Connections deep link", async () => {
-    observeWidth(390);
-    render(<SettingsPage section="connections" onClose={() => undefined} />);
-    const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    expect(within(nav).getByRole("link", { name: "Connections & access" })).toHaveAttribute("href", "#/settings/providers");
-    const pages = screen.getByRole("navigation", { name: "Settings pages" });
-    const connections = within(pages).getByRole("link", { name: "Connections" });
-    expect(connections).toHaveAttribute("href", "#/settings/connections");
-    expect(connections).toHaveAttribute("aria-current", "page");
-  });
-
-  it("aligns the chip strip + compact header with the back link at <= 640 px, and keeps the sidebar + breadcrumb from 641 px", async () => {
+  it("uses the narrow strip at <= 767px and restores the desktop sidebar from 768px", async () => {
     const pages = readCss("features/settings/styles/settings-extras.css");
-    expect(pages).toContain("@media (max-width: 640px)");
+    expect(pages).toContain("@media (max-width: 767px)");
     expect(pages).not.toMatch(/@media\s*\(max-width:\s*599px\)/);
 
-    for (const width of [641, 768]) {
+    for (const width of [768, 1024]) {
       setViewportWidth(width);
       observeWidth(width);
-      expect(window.matchMedia("(max-width: 640px)").matches).toBe(false);
-      const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
-      const crumbs = await screen.findByRole("navigation", { name: "Breadcrumb" });
-      expect(within(crumbs).getByRole("link", { name: "Settings" })).toBeVisible();
-      expect(within(crumbs).getByRole("link", { name: "Appearance" })).toBeVisible();
-      expect(within(crumbs).getByText("Theme editor")).toHaveAttribute("aria-current", "page");
-      expect(screen.queryByRole("link", { name: /^Back to/ })).toBeNull();
-      expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+      const { unmount } = render(<SettingsPage section="general" onClose={() => undefined} />);
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+      expect(nav).toHaveClass("settings-nav");
       unmount();
     }
 
-    for (const width of [600, 640]) {
+    for (const width of [600, 767]) {
       setViewportWidth(width);
       observeWidth(width);
-      expect(window.matchMedia("(max-width: 640px)").matches).toBe(true);
-      const { unmount } = render(<SettingsPage section="appearance" sub="theme-editor" onClose={() => undefined} />);
-      expect(await screen.findByRole("link", { name: "Back to Appearance" })).toBeVisible();
-      expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).toBeNull();
-      expect(screen.getByRole("navigation", { name: "Settings sections" })).toBeVisible();
+      const { unmount } = render(<SettingsPage section="general" onClose={() => undefined} />);
+      const nav = await screen.findByRole("navigation", { name: "Settings sections" });
+      expect(nav).toHaveClass("settings-nav-strip");
       unmount();
     }
   });

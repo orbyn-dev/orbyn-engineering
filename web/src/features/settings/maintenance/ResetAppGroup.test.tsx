@@ -46,7 +46,7 @@ describe("ResetAppGroup", () => {
 
   it("posts confirm RESET, clears localStorage and sessionStorage, and invokes onAfterReset", async () => {
     const user = userEvent.setup();
-    const fetchMock = vi.fn(async () =>
+    const fetchMock = vi.fn<typeof fetch>(async () =>
       new Response(JSON.stringify({ reset: true, preserved_repos: false }), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -65,10 +65,10 @@ describe("ResetAppGroup", () => {
 
     await waitFor(() => expect(onAfterReset).toHaveBeenCalledTimes(1));
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("/api/settings/reset-app");
-    expect(init.method).toBe("POST");
-    expect(JSON.parse(String(init.body))).toEqual({ confirm: "RESET" });
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ confirm: "RESET" });
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
   });

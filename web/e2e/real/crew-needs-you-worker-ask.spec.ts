@@ -1,26 +1,27 @@
-import { execFileSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQueue";
-import type { CrewDashboard } from "../../src/generated/CrewDashboard";
+import type { FlowRunPage } from "../../src/generated/FlowRunPage";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
 import type { QuestionRequest } from "../../src/generated/QuestionRequest";
+import {
+  bootCrewWorkerProject,
+  crewCount,
+  crewDashboard,
+  crewNeedsYou,
+  crewReviewQueue,
+  crewTaskRun,
+  git,
+  startCrewWorkerTask,
+  type CrewWorkerHarness,
+} from "./crew/needsYouHarness";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
-import { libraryReady, startService, type Service } from "./service";
+import type { Service } from "./service";
 
 /**
  * M23, a crew WORKER's own question, against the real service and a real browser. The worker is the fake Claude, which asks the
  * person through `AskUserQuestion` the way a real engine does (`[crew-ask:<text>]` in the brief's outcome, see
  * `crates/orbynd/src/bin/orbyn_fake_engine/crew_worker.rs`) and then writes, commits and reports one file once it is answered.
- * A worker runs only on macOS, so this spec skips everywhere else. Nothing is written to the store from here.
+ * Crew workers run on macOS and Linux, so this spec skips on Windows and other platforms. Nothing is written to the store from here.
  *
  * The question is one item of the one needs-you field (`task_needs_person`, the worker's words), read from the live pending
  * question; the Inbox draws the existing "Asked you a question" row, Crew Activity, the Review queue read, the dashboard read
@@ -43,142 +44,36 @@ const HOSTILE = "<img src=x onerror=alert(1)> and **bold** text";
 // The service sends the text with its opening angle bracket escaped; a window draws exactly what it sends, as plain text.
 const HOSTILE_SENT = "&lt;img src=x onerror=alert(1)> and **bold** text";
 
-let root: string;
+let harness: CrewWorkerHarness | undefined;
 let project: string;
 let service: Service;
 let projectId: string;
-const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "Crew workers run on macOS only.");
-
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 test.beforeAll(async () => {
-  process.env.TMPDIR = realpathSync(tmpdir());
-  root = mkdtempSync(join(tmpdir(), "orbyn-m23-ask-"));
-  project = join(root, "project");
-  mkdirSync(project);
-  git(project, "init", "-q", "-b", "main");
-  git(project, "config", "user.email", "test@example.com");
-  git(project, "config", "user.name", "Test");
-  git(project, "config", "commit.gpgsign", "false");
-  writeFileSync(join(project, "base.txt"), "base\n");
-  git(project, "add", ".");
-  git(project, "commit", "-q", "-m", "base");
-
-  service = await startService({
-    crewPreview: true,
-    fakeEngines: true,
-    env: { ORBYN_FAKE_CHECKOUT: project },
-  });
-  for (const name of ["claude", "codex"])
-    mkdirSync(join(service.dataDir, "..", name), { recursive: true });
-  await libraryReady(service);
-  const added = await service.api<{ id: string }>("POST", "/api/projects/add", {
-    path: project,
-  });
-  projectId = added.id;
-  await service.api("POST", `/api/projects/${projectId}/trust`);
-  await service.api("PUT", "/api/crew/autopilot/mode", {
-    scope: "default",
-    mode: "off",
-  });
+  harness = await bootCrewWorkerProject({ prefix: "orbyn-m23-ask-", autopilotMode: "off" });
+  ({ project, service, projectId } = harness);
 });
 
 test.afterAll(async () => {
-  await service?.stop();
-  if (root) rmSync(root, { recursive: true, force: true });
-  if (originalTmpdir === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = originalTmpdir;
+  await harness?.stop();
+  harness = undefined;
 });
 
-interface Started {
-  task: string;
-  crew: string;
-}
-
-/** A lead thread that calls `crew_start` with a worker brief whose check passes, and the task it started. */
-async function startWorker(
-  outcome: string,
-  file: string,
-  /** False when the brief's marker is not the task's name (the one card of a new crew is the task). */
-  titled = true,
-): Promise<Started> {
-  const thread = await service.api<{ id: string }>("POST", "/api/threads", {
-    project_id: projectId,
-    engine: "codex",
-    title: "Crew lead",
+const startWorker = (outcome: string, file: string, titled = true) =>
+  startCrewWorkerTask(service, projectId, {
+    outcome,
+    file,
+    titled,
+    checks: [{ id: "chk-ok", kind: "command", params: { run: "exit 0" }, proves: "The command exits 0." }],
   });
-  const call = {
-    brief: {
-      kind: "implement",
-      outcome,
-      inputs: [],
-      files: [{ path: file, mode: "write" }],
-      allowed_effects: ["read_repo", "write_leased"],
-      stop_when: ["The note is committed."],
-      budget: { turns: 10, minutes: 10 },
-      engine: { id: "claude", model: "default", assigned_by: "lead" },
-    },
-    answer_key: {
-      checks: [
-        {
-          id: "chk-ok",
-          kind: "command",
-          params: { run: "exit 0" },
-          proves: "The command exits 0.",
-        },
-      ],
-      protected_paths: [],
-    },
-  };
-  await service.api("POST", `/api/threads/${thread.id}/runs`, {
-    prompt: `[mcp-call:crew_start]${JSON.stringify(call)}[/mcp-call]`,
-  });
-  await expect
-    .poll(
-      async () =>
-        (
-          await service.api<{ last_run_state: string | null }>(
-            "GET",
-            `/api/threads/${thread.id}`,
-          )
-        ).last_run_state,
-      { timeout: 30_000 },
-    )
-    .toBe("completed");
-  const board = await service.api<{
-    columns: { cards: { id: string; name: string }[] }[];
-  }>("GET", `/api/crew/flow/board?crew=${encodeURIComponent(thread.id)}`);
-  const cards = board.columns.flatMap((column) => column.cards);
-  const card = titled
-    ? cards.find((one) => one.name === outcome)
-    : cards.length === 1
-      ? cards[0]
-      : undefined;
-  expect(card, "the task this lead started is on its board").toBeTruthy();
-  return { task: card!.id, crew: thread.id };
-}
 
-const run = (task: string) =>
-  service.api<{ state: string }>("GET", `/api/crew/flow/tasks/${task}/run`);
-const needsYou = () => service.api<NeedsYouList>("GET", "/api/crew/needs-you");
-const review = () =>
-  service.api<AutopilotReviewQueue>(
-    "GET",
-    "/api/crew/autopilot/review?limit=50&offset=0",
-  );
-const dashboard = (page: Page) =>
-  page
-    .evaluate(() => -new Date().getTimezoneOffset())
-    .then((offset) =>
-      service.api<CrewDashboard>(
-        "GET",
-        `/api/crew/dashboard?project=${encodeURIComponent(projectId)}&days=60&utc_offset_minutes=${offset}`,
-      ),
-    );
+const run = (task: string) => crewTaskRun<FlowRunPage>(service, task);
+const needsYou = () => crewNeedsYou(service);
+const review = () => crewReviewQueue(service);
+const dashboard = (page: Page) => crewDashboard(service, projectId, page);
 /** Saves the page as a PNG in the folder `ORBYN_E2E_SHOTS` names, when it is set. */
 async function shot(page: Page, name: string) {
   const dir = process.env.ORBYN_E2E_SHOTS;
@@ -188,7 +83,6 @@ const askCard = (page: Page) =>
   page.getByRole("region", { name: "Question from the agent" });
 const bar = (page: Page) =>
   page.getByRole("status").filter({ hasText: "Runs on its own" });
-const crewCount = (page: Page) => page.locator(".fv-nav-count");
 const pending = (thread: string) =>
   service.api<QuestionRequest[]>(
     "GET",
@@ -307,7 +201,7 @@ test("a worker's question is one item every reader draws, and answering it clear
     .poll(async () => (await run(started.task)).state, { timeout: 90_000 })
     .toBe("passed");
   await page.goto(`${service.page}#/crew/inbox`);
-  await expect(page.getByText("Nothing needs you")).toBeVisible({
+  await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({
     timeout: PAGE_READY,
   });
   await expect(crewCount(page)).toHaveCount(0);
@@ -353,9 +247,12 @@ test("a typed answer from the worker's own thread clears the item and the worker
   await expect
     .poll(async () => (await run(started.task)).state, { timeout: 90_000 })
     .toBe("passed");
-  expect(git(project, "log", "--format=%s", "-n", "5")).toContain(
-    "the file is committed",
-  );
+  // Writers commit in isolated worktrees. Inspect this task's verified commit, even
+  // when another worker already used the same subject and main has not moved.
+  const { commit } = await run(started.task);
+  expect(commit).toMatch(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+  expect(git(project, "show", "-s", "--format=%s", commit!)).toBe("crew worker: the file is committed");
+  expect(git(project, "show", `${commit}:ask-b.txt`)).toContain(`Orbyn-Task: ${started.task}, round 1`);
 });
 
 test("a question the service hid is one line and a masked answer box, never any of its text", async ({
@@ -425,7 +322,7 @@ test("cancelling the task clears the item and the worker's question is closed", 
   expect((await needsYou()).items).toEqual([]);
   expect(await pending(item.thread_id!)).toEqual([]);
   await page.reload();
-  await expect(page.getByText("Nothing needs you")).toBeVisible({
+  await expect(page.getByText("No pending requests", { exact: true })).toBeVisible({
     timeout: PAGE_READY,
   });
   await expect(crewCount(page)).toHaveCount(0);

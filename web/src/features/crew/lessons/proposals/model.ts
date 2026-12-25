@@ -1,4 +1,3 @@
-import { dayOf } from "../../autopilot/approvals/ledger";
 import type { Lesson } from "../types";
 import type { SkillProposal } from "./types";
 
@@ -56,14 +55,6 @@ export const DISMISS_NOTE = "No skill was added. The lessons it was based on sta
 /** The toast after a dismissal. The design draws “Crew won’t propose this pattern again” and an Undo; the contract carries
  *  neither a mute nor an undo route, so the web says only what it did. */
 export const DISMISSED_TOAST = "Proposal dismissed.";
-
-/** A moment as the design draws it: "Sat 7 Nov, 16:31". */
-export function moment(iso: string): string {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return "";
-  const clock = `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
-  return `${dayOf(iso)}, ${clock}`;
-}
 
 /** A count of lessons, in the words the card and the dialogs use: "3 lessons". */
 export const lessonsWord = (n: number): string => `${n} ${n === 1 ? "lesson" : "lessons"}`;

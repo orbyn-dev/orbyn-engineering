@@ -11,11 +11,11 @@ use orbyn_contracts::{
 };
 use serde_json::{Value, json};
 
-use super::computer::{computer_action_for_config, computer_tool_specs};
 use super::{INVALID_PARAMS, METHOD_NOT_FOUND, McpBinding, McpService};
 use crate::conversation::questions::QuestionDesk;
 use crate::governance::approvals::{ApprovalGate, RunScope};
 use crate::governance::computer::{ComputerConfig, ComputerGateway, LocalBackend};
+use crate::host::shell::ShellBridge;
 use crate::project::workspace::Workspace;
 use crate::store::{Admission, NewProject, NewThread, Store};
 use crate::testing::TempDir;
@@ -76,7 +76,7 @@ fn sample_driver() -> Arc<FakeDesktopDriver> {
                 value: Some("super-secret-value".into()),
                 bounds: Some(NormalizedRect::new(100.0, 120.0, 250.0, 36.0)),
                 enabled: true,
-                focused: true,
+                focused: false,
                 is_secure: false,
                 actions: vec!["AXSetValue".into()],
                 depth: 1,
@@ -157,10 +157,23 @@ fn world() -> World {
     }
 
     let driver = sample_driver();
-    let backend = Arc::new(LocalBackend::with_driver(
-        ComputerConfig::default(),
-        driver.clone(),
-    ));
+    let shell = Arc::new(ShellBridge::default());
+    let (lines, mut sent) = tokio::sync::mpsc::unbounded_channel();
+    shell.attach(lines);
+    let responder = shell.clone();
+    tokio::spawn(async move {
+        while let Some(line) = sent.recv().await {
+            if let Some(id) = line.get("request_id").and_then(Value::as_str) {
+                responder.on_line(
+                    &json!({"type":"computer_overlay_answer","request_id":id,"ok":true})
+                        .to_string(),
+                );
+            }
+        }
+    });
+    let backend = Arc::new(
+        LocalBackend::with_driver(ComputerConfig::default(), driver.clone()).with_shell(shell),
+    );
     let gate = Arc::new(ApprovalGate::new(store.clone(), Duration::from_secs(5)));
     let gateway = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
     let questions = Arc::new(QuestionDesk::new(store.clone(), Duration::from_secs(5)));
@@ -265,53 +278,7 @@ fn grant(w: &World, app_id: &str, decision: AppConsentDecision) {
 }
 
 #[tokio::test]
-async fn off_exposes_zero_computer_tools_and_rejects_calls() {
-    let w = world();
-    assert!(list_computer_tools(&w).await.is_empty());
-
-    let resp = call_tool(&w, "computer_list_apps", json!({})).await;
-    assert_eq!(resp["error"]["code"], METHOD_NOT_FOUND);
-    assert!(w.driver.recorded_actions().is_empty());
-
-    let cfg = ComputerUseConfig {
-        enabled: true,
-        mode: ComputerMode::Off,
-        ..Default::default()
-    };
-    assert!(computer_tool_specs(&cfg).is_empty());
-    assert_eq!(
-        computer_action_for_config(&cfg, "computer_desktop", &json!({}))
-            .unwrap_err()
-            .0,
-        METHOD_NOT_FOUND
-    );
-}
-
-#[test]
-fn desktop_schema_documents_the_clipboard_restore_tradeoff() {
-    let cfg = ComputerUseConfig {
-        enabled: true,
-        mode: ComputerMode::Controlled,
-        ..Default::default()
-    };
-    let specs = computer_tool_specs(&cfg);
-    let desktop = specs
-        .iter()
-        .find(|spec| spec["name"] == "computer_desktop")
-        .expect("computer_desktop spec");
-    let description = desktop["description"].as_str().unwrap_or_default();
-    assert!(description.contains("restore_clipboard"));
-    assert!(description.to_lowercase().contains("rich"));
-    let restore = &desktop["inputSchema"]["properties"]["restore_clipboard"];
-    assert_eq!(restore["type"], "boolean");
-    let help = restore["description"].as_str().unwrap_or_default();
-    assert!(help.contains("Defaults to true"));
-    assert!(help.contains("false"));
-    assert!(help.to_lowercase().contains("html"));
-}
-
-#[tokio::test]
-async fn guide_only_allows_observe_hides_unavailable_overlay_tools_and_blocks_mutating_tools() {
+async fn guide_only_allows_observe_annotate_stop_and_blocks_mutating_tools() {
     let w = world();
     set_mode(&w, ComputerMode::GuideOnly);
 
@@ -319,7 +286,16 @@ async fn guide_only_allows_observe_hides_unavailable_overlay_tools_and_blocks_mu
         list_computer_tools(&w).await,
         vec![
             "computer_list_apps",
+            "computer_list_windows",
+            "computer_list_displays",
             "computer_observe_window",
+            "computer_find",
+            "computer_screenshot",
+            "computer_wait",
+            "computer_annotate",
+            "computer_draw",
+            "computer_clear_overlay",
+            "computer_stop",
             "computer_browser_text",
             "computer_browser_screenshot",
         ]
@@ -333,6 +309,19 @@ async fn guide_only_allows_observe_hides_unavailable_overlay_tools_and_blocks_mu
         (
             "computer_pointer",
             json!({ "app_id": "com.apple.Safari", "window_id": 42, "kind": "click", "x": 100.0, "y": 100.0 }),
+        ),
+        ("computer_launch", json!({ "app_id": "com.apple.Safari" })),
+        (
+            "computer_key",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "key": "Return" }),
+        ),
+        (
+            "computer_type",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "text": "hello" }),
+        ),
+        (
+            "computer_paste",
+            json!({ "app_id": "com.apple.Safari", "window_id": 42, "text": "hello" }),
         ),
         (
             "computer_desktop",
@@ -350,22 +339,12 @@ async fn guide_only_allows_observe_hides_unavailable_overlay_tools_and_blocks_mu
     assert!(w.driver.recorded_actions().is_empty());
 
     let apps_payload = parse_tool_payload(&call_tool(&w, "computer_list_apps", json!({})).await);
-    assert_eq!(apps_payload["data"]["apps"][0]["id"], "com.apple.Safari");
-    assert!(
-        apps_payload["data"]["apps"][0]["icon_data_url"]
-            .as_str()
-            .unwrap()
-            .starts_with("data:image/png;base64,")
-    );
+    let app0 = &apps_payload["data"]["apps"][0];
+    assert!(app0["id"] == "com.apple.Safari" && app0.get("icon_data_url").is_none());
 
-    let obs_payload = parse_tool_payload(
-        &call_tool(
-            &w,
-            "computer_observe_window",
-            json!({ "app_id": "com.apple.Safari", "window_id": 42, "include_screenshot": true, "include_ocr": true }),
-        )
-        .await,
-    );
+    let obs_args = json!({ "app_id": "com.apple.Safari", "window_id": 42, "include_screenshot": true, "include_ocr": true });
+    let obs_resp = call_tool(&w, "computer_observe_window", obs_args).await;
+    let obs_payload = parse_tool_payload(&obs_resp);
     let elements = obs_payload["data"]["snapshot"]["elements"]
         .as_array()
         .unwrap();
@@ -373,8 +352,7 @@ async fn guide_only_allows_observe_hides_unavailable_overlay_tools_and_blocks_mu
         .iter()
         .find(|el| el["role"] == "AXSecureTextField")
         .unwrap();
-    assert_eq!(secure["is_secure"], true);
-    assert!(secure["value"].is_null(), "secure field must be redacted");
+    assert!(secure["is_secure"] == true && secure["value"].is_null());
     assert!(
         !obs_payload["data"]["snapshot"]["landmarks"]
             .as_array()
@@ -382,34 +360,37 @@ async fn guide_only_allows_observe_hides_unavailable_overlay_tools_and_blocks_mu
             .is_empty()
     );
     assert_eq!(obs_payload["data"]["ocr"][0]["text"], "Submit");
+    let shot = &obs_payload["data"]["screenshot"];
+    assert!(shot.get("png_base64").is_none() && shot["width"] == 1200 && shot["height"] == 800);
+    let blocks = obs_resp["result"]["content"].as_array().unwrap();
+    assert!(blocks.len() == 2 && blocks[0]["type"] == "text" && blocks[1]["type"] == "image");
     assert!(
-        obs_payload["data"]["screenshot"]["png_base64"]
-            .as_str()
-            .is_some()
+        blocks[1]["mimeType"] == "image/png"
+            && blocks[1]["data"].as_str().is_some_and(|s| !s.is_empty())
     );
 
-    // Overlay tools are hidden from tools/list and refuse calls before any approval prompt.
-    for (tool, args) in [
-        (
-            "computer_annotate",
-            json!({ "command": { "kind": "clear" } }),
-        ),
-        ("computer_clear_overlay", json!({})),
-        ("computer_stop", json!({})),
+    for cmd in [
+        json!({ "kind": "mark", "rect": { "x": 10.0, "y": 20.0, "width": 100.0, "height": 40.0 }, "label": "Click" }),
+        json!({ "kind": "arrow", "from": { "x": 5.0, "y": 5.0 }, "to": { "x": 50.0, "y": 50.0 } }),
+        json!({ "kind": "landmarks", "items": [{ "id": 1, "rect": { "x": 10.0, "y": 20.0, "width": 100.0, "height": 40.0 }, "label": "Submit" }] }),
     ] {
-        let res = call_tool(&w, tool, args).await;
-        assert_eq!(res["error"]["code"], METHOD_NOT_FOUND, "{tool}: {res}");
-        assert!(
-            res["error"]["message"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("unavailable"),
-            "{tool}: {res}"
+        let res = parse_tool_payload(
+            &call_tool(&w, "computer_annotate", json!({ "command": cmd })).await,
         );
+        assert_eq!(res["data"]["overlay"], true);
     }
+
+    let clear = parse_tool_payload(&call_tool(&w, "computer_clear_overlay", json!({})).await);
+    assert_eq!(clear["data"]["overlay"], true);
+    assert_eq!(clear["data"]["command"]["kind"], "clear");
+
+    let stop = parse_tool_payload(&call_tool(&w, "computer_stop", json!({})).await);
+    assert_eq!(stop["data"]["stopped"], true);
+    assert_eq!(stop["data"]["command"]["kind"], "clear");
+
     assert!(
         w.store.pending_for_thread(&w.thread_id).unwrap().is_empty(),
-        "hidden overlay tools must not request approval"
+        "overlay tools in Guide-only mode need no approval"
     );
 }
 
@@ -422,11 +403,24 @@ async fn controlled_enforces_consent_blocks_protected_and_executes_native_action
         list_computer_tools(&w).await,
         vec![
             "computer_list_apps",
+            "computer_list_windows",
+            "computer_list_displays",
             "computer_observe_window",
+            "computer_find",
+            "computer_screenshot",
+            "computer_wait",
+            "computer_annotate",
+            "computer_draw",
+            "computer_clear_overlay",
+            "computer_stop",
             "computer_browser_text",
             "computer_browser_screenshot",
             "computer_ax_action",
             "computer_pointer",
+            "computer_launch",
+            "computer_key",
+            "computer_type",
+            "computer_paste",
             "computer_browser_navigate",
             "computer_browser_click",
             "computer_desktop",
@@ -578,3 +572,6 @@ async fn controlled_enforces_consent_blocks_protected_and_executes_native_action
     let unknown = call_tool(&w, "computer_unknown", json!({})).await;
     assert_eq!(unknown["error"]["code"], METHOD_NOT_FOUND);
 }
+
+#[path = "computer_parity_tests.rs"]
+mod parity_tests;

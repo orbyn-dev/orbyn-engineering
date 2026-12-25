@@ -20,12 +20,15 @@ export function handleComposerPaste(
     addChips,
     upload,
     setError,
+    onTextPaste,
   }: {
     thread: { id: string };
     shiftPaste: MutableRefObject<boolean>;
     addChips(threadId: string, chips: ComposerChip[]): void;
     upload(files: FileList | File[] | null): void;
     setError(message: string): void;
+    /** Optional interceptor for plain-text paste (both short and large). Return true to halt insertion/upload. */
+    onTextPaste?(text: string, meta: { asAttachment: boolean }): boolean;
   },
 ) {
   const carried = chipsFromClipboard({
@@ -42,7 +45,13 @@ export function handleComposerPaste(
   }
   if (pasteFiles(event, upload, setError)) return;
   const text = event.clipboardData.getData("text/plain");
-  if (text.length >= LARGE_PASTE_BYTES && !shiftPaste.current) {
+  const asAttachment = text.length >= LARGE_PASTE_BYTES && !shiftPaste.current;
+  if (text && onTextPaste?.(text, { asAttachment })) {
+    event.preventDefault();
+    shiftPaste.current = false;
+    return;
+  }
+  if (asAttachment) {
     event.preventDefault();
     upload([new File([text], "pasted-text.txt", { type: "text/plain" })]);
   }

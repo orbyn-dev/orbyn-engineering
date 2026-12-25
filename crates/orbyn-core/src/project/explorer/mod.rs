@@ -1,7 +1,6 @@
 //! The left explorer's backend: a project's worktrees and a read-only look at their
 //! files and guarded user file actions. A client names a project and a worktree by id,
-//! never by path, and a path
-//! inside a worktree passes [`guard`]. Reads that cost a process answer from the last
+//! never by path. [`guard`] checks paths inside a worktree. Costly reads answer from the last
 //! known value and refresh in the background ([`ExplorerReads`]); writes recheck authority.
 
 mod branch;
@@ -11,6 +10,7 @@ pub use checkout::CodeCheckout;
 mod guard;
 mod member;
 mod remove;
+mod restore;
 mod status;
 mod tree;
 mod watch;
@@ -31,7 +31,7 @@ pub(crate) fn clean_relative(raw: &str) -> Result<String> {
 mod tests;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -46,8 +46,8 @@ use self::status::Snapshot;
 use crate::app::Core;
 use crate::error::{CoreError, Result};
 use crate::source_control::git::{WorktreeRecord, worktree_records_hardened};
+use crate::util::sha256_hex;
 use crate::util::swr::{Notify, Swr, key};
-use crate::util::{sha256_hex, strip_verbatim};
 
 /// The worktree list is served as it was for this long before a refresh starts...
 pub const LIST_FRESH: Duration = Duration::from_secs(10);
@@ -194,12 +194,6 @@ impl ExplorerReads {
     }
 }
 
-/// The dirty summary of the checkout at `root`, read now through the shared hardened
-/// runner. The VCS `refreshStatus` handler uses it so its answer is Git's current one.
-pub(crate) async fn dirty_summary(root: &Path) -> Result<orbyn_contracts::ExplorerDirty> {
-    Ok(status::read(root).await?.dirty)
-}
-
 /// A worktree of one project, as the routes resolve it.
 struct Target {
     project: Project,
@@ -247,37 +241,11 @@ impl Target {
 }
 
 mod identity;
-use identity::worktree_id;
+use identity::{plain, well_formed, worktree_id};
 
 /// The explorer worktree id of `path` after canonicalising it the same way `Target::new` does.
 pub(crate) fn worktree_id_of(path: &std::path::Path) -> String {
     worktree_id(&plain(path))
-}
-
-fn well_formed(id: &str) -> bool {
-    id.strip_prefix("wt-")
-        .is_some_and(|hex| hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-}
-
-/// The path as the product stores it. A folder that is gone keeps the same spelling as
-/// before it went: the nearest folder that still exists is resolved (Windows short
-/// names, links, drive-letter case) and the missing rest is appended as written, so
-/// a worktree's id does not change when its folder is deleted.
-fn plain(path: &std::path::Path) -> PathBuf {
-    if let Ok(found) = crate::util::canonicalize(path) {
-        return found;
-    }
-    let mut rest = Vec::new();
-    let mut head = path;
-    while let (Some(parent), Some(name)) = (head.parent(), head.file_name()) {
-        rest.push(name);
-        if let Ok(mut found) = crate::util::canonicalize(parent) {
-            found.extend(rest.iter().rev());
-            return found;
-        }
-        head = parent;
-    }
-    strip_verbatim(&path.to_string_lossy()).into()
 }
 
 impl Core {
@@ -470,17 +438,26 @@ impl Core {
     ) -> Result<ExplorerWorktrees> {
         let project = self.explorer_project(project_id)?;
         let threads = self.store.list_threads(Some(&project.id), false)?;
-        if let Some(asking) = for_thread
-            && !threads.iter().any(|thread| thread.id == asking)
-        {
+        if for_thread.is_some_and(|id| !threads.iter().any(|t| t.id == id)) {
             return Err(CoreError::NotFound("thread".into()));
         }
+        let mut lock_threads = self.store.list_active_run_threads()?;
+        if self.terminals.count() > 0 {
+            for id in self.store.list_live_thread_ids()? {
+                if !lock_threads.iter().any(|x| x.id == id)
+                    && crate::agents::console::console_alive(&self.terminals, &id)
+                {
+                    let t = threads.iter().find(|t| t.id == id).cloned();
+                    lock_threads.push(t.map_or_else(|| self.store.thread(&id), Ok)?);
+                }
+            }
+        }
         let found = self.explorer_members(&project, refresh).await?;
-        let targets: Vec<Target> = found
+        let targets: Vec<_> = found
             .into_iter()
-            .map(|entry| Target::new(&project, entry))
+            .map(|e| Target::new(&project, e))
             .collect();
-        let paths: Vec<PathBuf> = targets.iter().map(|target| target.path.clone()).collect();
+        let paths: Vec<PathBuf> = targets.iter().map(|t| t.path.clone()).collect();
         // A thread belongs to the deepest worktree its folder is in.
         let homes: Vec<Option<usize>> = threads
             .iter()
@@ -497,18 +474,20 @@ impl Core {
             let here: Vec<_> = threads
                 .iter()
                 .zip(&homes)
-                .filter(|(thread, home)| {
-                    **home == Some(index) || owner.as_deref() == Some(thread.id.as_str())
-                })
-                .map(|(thread, _)| thread)
+                .filter(|(t, h)| **h == Some(index) || owner.as_deref() == Some(t.id.as_str()))
+                .map(|(t, _)| t)
                 .collect();
-            let reason = target.reason().or_else(|| {
-                here.iter()
-                    .any(|thread| {
-                        thread.active_run.is_some() && for_thread.is_some_and(|id| id != thread.id)
-                    })
-                    .then_some(ExplorerReadOnlyReason::OtherSession)
-            });
+            let (blocker, session_reason) = write::worktree_lock(
+                &self.store,
+                &self.terminals,
+                &here,
+                &lock_threads,
+                &project.id,
+                std::slice::from_ref(&target.path),
+                owner.as_deref(),
+                for_thread,
+            )?;
+            let reason = target.reason().or(session_reason);
             let dirty = if index < WARM_LIMIT {
                 self.explorer_status(&target, refresh, Duration::ZERO)
                     .await
@@ -517,12 +496,25 @@ impl Core {
             } else {
                 None
             };
+            let checkout_revision = (!target.missing)
+                .then(|| {
+                    checkout::revision(&target.path)
+                        .inspect_err(|error| {
+                            tracing::warn!(
+                                worktree = %target.path.display(),
+                                %error,
+                                "could not compute checkout revision"
+                            );
+                        })
+                        .ok()
+                })
+                .flatten();
             worktrees.push(ExplorerWorktree {
-                checkout_revision: checkout::revision(&target.path).ok(),
+                checkout_revision,
                 name: target
                     .path
                     .file_name()
-                    .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
+                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
                 path: target.path.to_string_lossy().into_owned(),
                 branch: target.record.branch.clone(),
                 detached: target.record.detached,
@@ -536,10 +528,12 @@ impl Core {
                     .map(|thread| ExplorerThread {
                         id: thread.id.clone(),
                         title: thread.title.clone(),
-                        running: thread.active_run.is_some(),
+                        running: write::is_session_active(&self.terminals, thread),
                     })
                     .collect(),
                 dirty,
+                blocking_thread_id: blocker.map(|thread| thread.id.clone()),
+                blocking_thread_title: blocker.map(|thread| thread.title.clone()),
                 id: target.id,
             });
         }

@@ -2,7 +2,7 @@
 
 This is the maintainer guide for the compiled Kernel pilot (`crates/orbyn-core/src/plugins/kernel/`). It
 shows how an Orbyn engineer adds a first-party read capability without changing the Kernel's generic
-dispatch, lifecycle or validation code. The two implemented consumers are the working examples:
+dispatch, lifecycle or validation code. The two compiled consumers are the working examples:
 
 - **Thread session plan** — one plugin, one query, one narrow reader
   (`crates/orbyn-core/src/conversation/plan_kernel.rs`).
@@ -31,11 +31,11 @@ or cross-feature state. A plugin receives only what its declaration lets the hos
 1. **Contract (`ReadQuery`)** — a stable key, a scope, minimal input, an output type and a host-issued reader.
 2. **Handler (`QueryHandler`)** — receives `Call { reader, cancel, input }` (where `reader: Q::Reader<'_>: ScopedReader<'_>`) and returns `Result<Output>`.
 3. **Host-issued reader** — a small struct constructed by the host from the scope id that exposes only the
-   store reads the feature needs for that one project/thread. It may hold an `Arc<Store>` privately (the
-   briefing reader does), but it exposes no write method, no generic query method and no `Core`; narrowness
-   is a per-reader review convention, not a sandbox.
-4. **Descriptor (`KernelPluginDescriptor`)** — `id`, `version`, `host_api`, `scope`, `provides`, `requires` (at most 16),
-   optional `client_view`; identifiers are lowercase letters/digits/`.`/`-`/`_`, at most 96 chars.
+   store reads the feature needs for that one project/thread. It borrows `&'a Store` privately (both
+   `PlanReader<'a>` and `BriefingReader<'a>` do), exposes no write method, no generic query method and no
+   `Core`; narrowness is a per-reader review convention, not a sandbox.
+4. **Descriptor (`KernelPluginDescriptor`)** — `id`, `version`, `host_api`, `scope`, `provides`, `requires` (at most 16);
+   identifiers are lowercase letters/digits/`.`/`-`/`_`, at most 96 chars.
 5. **Registration** — the capability's module exposes `register_kernel(builder)` and the composition root
    (`crates/orbyn-core/src/app/kernel.rs::build`) calls it once.
 6. **Selector** — a stable key in `CoreConfig::kernel_reads` / `ORBYN_KERNEL_READS`; the `Core` method checks
@@ -62,10 +62,9 @@ Use this shape when the read needs no shared service and one SQLite snapshot is 
 
 `crates/orbyn-core/src/crew/briefing/kernel.rs` registers one plugin:
 
-- `orbyn.crew.return-briefing` — a project-scoped **query** (`crew.briefing.read.v1`, `requires: &[]`,
-  client view `crew.return-briefing.v1`). Its handler calls `load_snapshot` directly with the host-issued
-  `BriefingReader`, timestamp and cancellation token; tests inject a failing loader through the
-  `#[cfg(test)]` `register_kernel_with_loader` seam.
+- `orbyn.crew.return-briefing` — a project-scoped **query** (`crew.briefing.read.v1`, `requires: &[]`). Its
+  handler calls `load_snapshot` directly with the host-issued `BriefingReader`, timestamp and cancellation
+  token; tests inject a failing loader through the `#[cfg(test)]` `register_kernel_with_loader` seam.
 
 The pure aggregation lives in `read::aggregate`, which takes no clock, database or environment; the same
 snapshot yields the same wire value. The host checks Crew Preview and project trust **before** building the
@@ -82,13 +81,16 @@ Together, `app::kernel::build` registers 2 plugins (`orbyn.crew.return-briefing`
 
 Only register a service when two or more query plugins genuinely share a stateful dependency. A single read
 with no shared dependency should be one query plugin (`requires: &[]`), like both shipped pilot queries.
-When a shared service is needed, declare the dependency with `requires` and resolve it with `ServiceAccess`:
+Note: `KernelPluginKind::Service`, `ServiceKey`, `register_service`, and `ServiceAccess::required` are
+currently `#[cfg(test)]`-gated pending the `#3619` owner decision (zero production callers today; preserved
+to exercise `#4084`/`#4086` DAG and depth-cap hardening tests). When a shared service is promoted to
+production, declare the dependency with `requires` and resolve it with `ServiceAccess`:
 
 ```rust
 // Provider: constructs the shared service; host-issued per-call readers still arrive in `Call`.
 let shared = ServiceKey::<MySharedService>::new("feature.shared.v1");
 builder.register_service::<MySharedService>(
-    SHARED_SERVICE_PLUGIN, // id, version, host_api, scope, provides, requires: &[], client_view: None
+    SHARED_SERVICE_PLUGIN, // id, version, host_api, scope, provides, requires: &[]
     &shared,
     |_deps| Ok(MySharedService::new()),
 )?;
@@ -108,6 +110,8 @@ Rules enforced by the builder at startup:
 
 - A descriptor may require at most 16 capabilities; requirements must be registered service capabilities,
   cannot cross scopes, cannot reference the plugin itself and cannot form a cycle (the error names the path).
+- A dependency chain is at most 64 plugins deep, counting the dependent down to its base; a deeper
+  chain is refused at build, which bounds recursive activation, disposal and availability walks.
 - Plugin ids and capability keys are unique; versions and ids are shape-checked; the host API is fixed.
 - Requirements are resolved when the requiring plugin activates; `ServiceAccess::required` resolves only the
   capabilities its descriptor declares, in the same scope and as a service. A factory receives the access only
@@ -120,9 +124,9 @@ Rules enforced by the builder at startup:
   implementation. Never make registration failure a startup crash. (Panic containment is unwind-only; the
   shipped release uses `panic = "abort"`.)
 
-Keep the dependency graph narrow and shallow. Deep chains recurse during activation and disposal, and
-availability checks walk dependencies without memoisation; prefer composition over chains longer than a few
-dozen links, and run the synthetic scale harness before adding hundreds of capabilities.
+Keep the dependency graph narrow and shallow. The depth cap bounds recursive activation, disposal and
+availability walks; availability checks still walk dependencies without memoisation, so run the synthetic
+scale harness before adding hundreds of capabilities.
 
 ## 4. Host gates, permissions and reader design
 
@@ -156,6 +160,8 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
   `Failed` outcome **only when the binary unwinds** (dev/test builds). The shipped release profile sets
   `panic = "abort"` (`Cargo.toml`), so a release panic in a factory, handler or `Drop` terminates the
   process: keep all three panic-free. A `Drop` panic is never caught; locks and waiters drop before `Drop`.
+  A test pins that a panicking `Drop` is not caught in unwinding builds and leaves the registry stopped
+  and idempotent.
 - `Registry::shutdown` is a `draining -> stopped` barrier: it wakes `Starting` waiters, drains in-flight
   calls, disposes ready plugins in reverse dependency order outside locks and blocks concurrent callers
   until disposal finishes (`Drop` repeats safely; re-entrant calls inside `invoke` mark closing without
@@ -168,21 +174,28 @@ dozen links, and run the synthetic scale harness before adding hundreds of capab
 
 ## 6. Frontend views
 
-Render feature components directly at their call sites (the static frontend view map was retired). Do not add
-dynamic imports, user-controlled view ids, arbitrary JS, design changes or new subscriptions when migrating a
-backend read to the Kernel. A Kernel read migration must not change DOM, copy, layout, focus, keyboard,
-reduced-motion or loading behavior. For a visual change, stop and follow `docs/match-kit.md` / `orbyn-designs`
-first.
+Render feature components directly at their call sites (the static frontend view map was retired and kernel
+descriptors declare no client view id). Do not add dynamic imports, user-controlled view ids, arbitrary JS,
+design changes or new subscriptions when migrating a backend read to the Kernel. A Kernel read migration must
+not change DOM, copy, layout, focus, keyboard, reduced-motion or loading behavior. For a visual change, stop and
+follow `docs/match-kit.md` / `orbyn-designs` first.
 
 ## 7. Enabling, disabling and rolling back
 
-- The compiled default lives in `crates/orbyn-core/src/app/config.rs` (`kernel_reads`). Add a new key only when
+- The compiled default lives in `crates/orbyn-core/src/app/config.rs` (`kernel_reads`). Only the two pilot
+  reads are compiled and registered; the 17 default-off experimental read queries and the bool-only
+  integration adapter registry were retired, and the plugin catalog no longer projects kernel ids or
+  client views. Add a new key only when
   its parity/lifecycle/performance evidence is complete; prefer naming exact keys over `*` so future plugins
   are not enabled implicitly.
 - `ORBYN_KERNEL_READS` at service start is a trusted local recovery control, not a user setting:
   `legacy`/`0`/`false`/`off`/blank clears the selection; `registered`/`1`/`true`/`on`/`*` selects every registered
-  read; a comma list selects exact keys; unset keeps the compiled default. Parsing is pure and unit-tested in
-  `crates/orbynd/src/config_env.rs`.
+  read; a comma list selects exact keys; mixing a keyword with keys is refused at startup; unset keeps the
+  compiled default. Parsing is pure and unit-tested in `crates/orbynd/src/config_env.rs`.
+- `ORBYN_KERNEL_CONTEXT` (`contributors`/`1`/`true`/`on` or `legacy`/`0`/`false`/`off`) overrides only
+  turn-context assembly; with `ORBYN_KERNEL_READS=*` and legacy context the wildcard stays selected.
+  `ORBYN_KERNEL_DRIVERS` and `ORBYN_KERNEL_PROVIDERS` use the same grammar and are parsed in the same
+  module into `CoreConfig::engines`; `orbynd` is the only process reading these `ORBYN_KERNEL_*` variables.
 - Per-capability rollback: remove the key from the selector (default or env), disable the plugin at registration
   or revert the PR. Keep the original host method in place for at
   least two supported releases and until a rehearsed rollback and clean parity run exist; retirement is a
@@ -253,7 +266,7 @@ Before enabling a capability by default:
 - [ ] Release performance within the 5% p95 / memory-noise budget on the agreed journeys, with noise controls;
       regressions investigated, not hand-waved.
 - [ ] Selector/rollback rehearsal: compiled default, explicit legacy, previous-build rollback; no data restore.
-      Remember: keywords are recognized only as the whole value; a comma list is exact keys (do not mix).
+      Remember: keywords are recognized only as the whole value; mixing a keyword with keys is refused at startup.
 - [ ] Repository checks: `cargo fmt --all --check`, focused `cargo test`/`cargo clippy`, structure audit, rust arch,
       hygiene, `web` check/tests, `pr_scope.py`; independent reviewer before opening/marking ready.
 - [ ] Old host path retained; retirement issue filed if cleanup is deferred.
@@ -265,7 +278,8 @@ Before enabling a capability by default:
 - Compiled first-party code only; no dynamic third-party loading, second process, marketplace or downloadable
   library. Trusted compiled plugins share the process address space and privileges: they are not a sandbox
   against malicious first-party code. The boundary is about authority, narrow data access and lifecycle, not
-  memory isolation. A reader is narrow by convention and code review; it may hold an `Arc<Store>` privately.
+  memory isolation. A reader is narrow by convention and code review; shipped readers borrow `&'a Store`
+  privately.
 - `invoke_with` supports cooperative per-request cancellation and deadlines, and `shutdown` drains in-flight
   calls before disposal; handlers must still check `call.cancel.is_cancelled()` between slow steps.
 - The control plane (`retry`, `disable`, availability, observations) and safe-mode recovery have no product
@@ -273,6 +287,27 @@ Before enabling a capability by default:
 - A query handler cannot call another query directly; reuse shared work through a declared service.
 - Registration is validated at startup and failures degrade to the original path; observations are bounded and
   redacted, and not yet exposed through a product diagnostic surface.
-- Deep dependency chains and very wide graphs are bounded by recursion/linear scans in the current
-  implementation; see the scalability evidence before adding chains beyond dozens of links.
+- Dependency chains are capped at 64 plugins at build (bounding recursive activation, disposal and
+  diagnostics); `availability_of` walks dependencies without memoization, bounded by the 64-depth cap rather
+  than linear on diamond DAGs, so check the scalability evidence before very wide or diamond-heavy graphs.
 - No new route, schema, user setting, generated contract or design frame is introduced by a Kernel migration.
+
+## 12. Architecture Decisions & Migration Sequence (#3581 / #3619)
+
+| Decision | Status & Rule |
+| --- | --- |
+| **1. Service DI surface** | `KernelPluginKind::Service`, `ServiceKey`, `register_service`, and `ServiceAccess::required` remain `#[cfg(test)]`-gated until two production query plugins share a stateful read-only helper (tracked in `#3619`); `#4084`/`#4086` DAG and depth-cap tests stay active. |
+| **2. Release `panic = "abort"`** | Keep release `panic = "abort"` (`Cargo.toml`). `catch_unwind` isolation applies only to unwinding dev/test builds; factories, handlers, and `Drop` must remain panic-free. |
+| **3. Golden oracle & parity** | New Kernel reads ship with frozen-expectation and parity tests comparing full wire payloads (original vs. registered) on identical fixtures and controlled timestamps; refusals never fall back. |
+| **4. Legacy rollback window** | Retain `crew_return_briefing_original`, `session_plan_original`, and `ORBYN_KERNEL_READS=legacy` for at least 2 supported releases / 28 days and until a 4-step rollback rehearsal (`legacy` -> default -> single-key -> `legacy` -> default on one SQLite DB) and clean parity run pass. |
+| **5. Write-authority prerequisites** | The Kernel remains read-only; mutations, approvals, credentials, and external effects stay in host `Core` methods unless a separate ADR specifies explicit authorization, audit, and idempotency contracts. |
+
+### Subsystem Boundary Status (7 areas)
+
+1. **Pilot reads (`crew.briefing.read.v1`, `thread.plan.read.v1`)** — compiled default on; legacy fallback and 4-step rollback rehearsal retained (`crates/orbynd/tests/threads/session_plan.rs`).
+2. **Retired experimental reads (`#3808`)** — 17 default-off read queries and 15 dead `*_original` thin wrappers removed; host `Core` methods serve directly.
+3. **Turn-context assembly (`ORBYN_KERNEL_CONTEXT`)** — isolated behind local selector; `*` read wildcard preserves explicit legacy context override.
+4. **Engine drivers (`ORBYN_KERNEL_DRIVERS`)** — local family selector hardened to reject mixed keywords and keys at startup (`crates/orbynd/src/config_env.rs`).
+5. **Engine providers (`ORBYN_KERNEL_PROVIDERS`)** — local family selector hardened with identical mixed-selector rejection.
+6. **Frontend views** — static view map retired; feature components render directly at call sites with zero Kernel view ids.
+7. **Control plane (`retry`, `disable`, observations)** — library/test-only in the pilot; product surface deferred to `#3619`.

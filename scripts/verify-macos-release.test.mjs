@@ -45,7 +45,9 @@ exit 0`,
   let calls = [];
   try {
     calls = readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
-  } catch {}
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
   rmSync(bin, { recursive: true, force: true });
   return { ...result, calls };
 }

@@ -294,7 +294,25 @@ async fn two_builders_edit_concurrently_then_verify_the_combined_goal_commit() {
             && a["ended_at"].is_null()),
         "{snapshot}"
     );
-    fixture.finish(workers).await;
+    let goal = fixture.finish(workers).await;
+    let attempts = goal["attempts"].as_array().unwrap();
+    let timestamp = |index: usize, field: &str| {
+        time::OffsetDateTime::parse(
+            attempts[index][field].as_str().unwrap(),
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap()
+    };
+    let last_start = timestamp(0, "started_at").max(timestamp(1, "started_at"));
+    let server_end = timestamp(0, "ended_at");
+    let client_end = timestamp(1, "ended_at");
+    assert!(last_start < server_end.min(client_end), "{goal}");
+    for gate in [2, 3] {
+        assert!(
+            timestamp(gate, "started_at") >= server_end.max(client_end),
+            "{goal}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -232,8 +232,6 @@
 }
 @container (max-width: 440px) {
   .ac-two { grid-template-columns: minmax(0, 1fr); }
-  .ac-row { flex-wrap: wrap; gap: 8px 10px; }
-  .ac-row > div { flex: 1 1 180px; }
 }
 
 .ac-device-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

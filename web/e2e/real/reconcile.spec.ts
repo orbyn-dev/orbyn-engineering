@@ -33,7 +33,7 @@ test("a thread renames with F2 and regenerates its title", async ({ page }) => {
   await page.goto(service.page);
   await row(page, "Rename me").locator("a, button").first().focus();
   await page.keyboard.press("F2");
-  const field = page.getByRole("textbox", { name: "Thread title" });
+  const field = page.getByRole("textbox", { name: "Chat title" });
   await field.fill("Renamed thread");
   await field.press("Enter");
   await expect.poll(async () => (await thread(made.id)).title).toBe("Renamed thread");
@@ -48,13 +48,24 @@ test("mark unread, auto-settle choice and the copy menu act on the thread", asyn
   await row(page, "Marked").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Mark unread" }).click();
   await expect.poll(async () => (await thread(made.id)).lifecycle.unread).toBe(true);
+  await expect(row(page, "Marked").locator("a.thread-row")).toHaveAttribute("data-unread", "true");
+  await page.reload();
+  await expect(row(page, "Marked").locator("a.thread-row")).toBeVisible();
+  await expect(row(page, "Marked").locator("a.thread-row")).toHaveAttribute("data-unread", "true");
+  await row(page, "Marked").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Mark read", exact: true }).press("Enter");
+  await expect.poll(async () => (await thread(made.id)).lifecycle.unread).toBe(false);
+  await expect(row(page, "Marked").locator("a.thread-row")).not.toHaveAttribute("data-unread", "true");
+  await page.reload();
+  await expect(row(page, "Marked").locator("a.thread-row")).toBeVisible();
+  await expect(row(page, "Marked").locator("a.thread-row")).not.toHaveAttribute("data-unread", "true");
   await row(page, "Marked").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Auto-settle behavior" }).click();
   await page.getByRole("menuitem", { name: "Disabled" }).click();
   await expect.poll(async () => (await thread(made.id)).lifecycle.auto_settle).toBe(false);
   await row(page, "Marked").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy" }).click();
-  await expect(page.getByRole("menuitem", { name: "Thread ID" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Chat ID" })).toBeVisible();
   await page.keyboard.press("Escape");
 });
 
@@ -65,8 +76,9 @@ test("the model picker moves a thread to another engine between turns", async ({
   const id = threadIdOf(page);
   await settled(service, id);
   const before = (await thread(id)).engine;
-  // The bar's first aria-haspopup is the profile chip; the model chip's own hook opens the model picker.
-  await page.locator(".composer-bar [data-model-trigger]").click();
+  // The model row lives in the composer's + menu.
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  await page.locator(".composer-plus-menu [data-model-trigger]").click();
   await page.getByRole("toolbar", { name: "Provider" }).getByRole("button").last().click();
   await page.getByRole("listbox", { name: "Models" }).getByRole("option").first().click();
   await expect.poll(async () => (await thread(id)).engine).not.toBe(before);
@@ -103,11 +115,11 @@ test("the palette finds a thread by project and offers settings", async ({ page 
   const commands = page.getByRole("dialog", { name: "Command palette" });
   await page.keyboard.press("ControlOrMeta+p");
   await commands.getByRole("combobox", { name: "Search" }).fill("README");
-  await commands.getByRole("button", { name: /README\.md/ }).click();
+  await commands.getByRole("option", { name: /README\.md/ }).click();
   await expect(page.locator(".file-preview")).toContainText("Repo");
   await page.keyboard.press("ControlOrMeta+Shift+f");
   await commands.getByRole("combobox", { name: "Search" }).fill("Repo");
-  await expect(commands.getByRole("button", { name: /README\.md:1/ })).toBeVisible();
+  await expect(commands.getByRole("option", { name: /README\.md:1/ })).toBeVisible();
   await page.keyboard.press("Escape");
 });
 
@@ -145,15 +157,13 @@ test("new threads keep their project; the shelf pages; hover shows the card; pre
   await row(page, "Shelf 2").hover();
   await expect(page.getByRole("tooltip")).toBeVisible();
 
-  await page.goto(`${service.page}#/settings/threads`);
-  await page.getByRole("switch", { name: "Group threads by project" }).check();
   await page.goto(`${service.page}#/settings/appearance`);
   await page.getByRole("switch", { name: "Wrap long chat titles" }).check();
   await page.keyboard.press("Escape");
   await expect(page.locator(".sidebar-scroll").getByText("my-repo").first()).toBeVisible();
   await expect(page.locator("[data-multiline]").first()).toBeAttached();
   await row(page, "Hover me").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Find in thread" }).click();
+  await page.getByRole("menuitem", { name: "Find in chat" }).click();
   await expect(page.getByRole("textbox", { name: "Find in thread" })).toBeVisible();
   await page.goto(`${service.page}#/threads/${held.id}`);
   await expect(page.locator(".thread-main").getByRole("textbox", { name: /^Message/ })).toBeVisible();
@@ -200,9 +210,33 @@ test("scheduled tasks: create, pause, run and delete through the form", async ({
 });
 
 test("the keybindings page rebinds and the new key runs", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto(`${service.page}#/settings/keybindings`);
-  await expect(page.getByText("Toggle sidebar", { exact: true })).toBeVisible();
+  const toggleRow = page.getByRole("row").filter({ has: page.getByText("Toggle sidebar", { exact: true }) });
+  await expect(toggleRow).toBeVisible();
   await expect(page.getByText(/Couldn't/)).toHaveCount(0);
+
+  try {
+    await page.getByRole("button", { name: "Change shortcut for Toggle sidebar" }).click();
+    await expect(toggleRow.getByRole("button", { name: "Press keys…" })).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+Shift+y");
+    await expect(toggleRow.getByText("Custom", { exact: true })).toBeVisible();
+    await expect
+      .poll(async () => {
+        const view = await service.api<{ rules: { command: string; key: string; custom?: boolean }[] }>("GET", "/api/keybindings");
+        return view.rules.find((entry) => entry.command === "sidebar.toggle")?.key;
+      })
+      .toBe("mod+shift+y");
+
+    await page.goto(service.page);
+    await expect(page.locator(".sidebar-scroll")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Shift+y");
+    await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Shift+y");
+    await expect(page.getByRole("button", { name: "Show sidebar" })).toHaveCount(0);
+  } finally {
+    await service.api("POST", "/api/keybindings/reset", { command: "sidebar.toggle", when: null });
+  }
 });
 
 test("project defaults, scripts and the worktree settings save", async ({ page }) => {
@@ -220,6 +254,8 @@ test("project defaults, scripts and the worktree settings save", async ({ page }
 
 test("appearance: presets, editor, typography, contrast and settings search", async ({ page }) => {
   await page.goto(`${service.page}#/settings/appearance`);
+  const more = page.getByRole("button", { name: "More appearance", exact: true });
+  await more.click();
   await selectNative(page, "Dark theme", "Dusk");
   const color = (name: string) => page.evaluate((token) => document.documentElement.style.getPropertyValue(token), name);
   await expect.poll(() => color("--color-primary")).toBe("#7aa2f7");
@@ -242,11 +278,12 @@ test("appearance: presets, editor, typography, contrast and settings search", as
   await expect.poll(() => color("--color-primary")).toBe("#7aa2f7");
   await page.reload();
   await expect.poll(() => color("--color-primary")).toBe("#7aa2f7");
-  await page.getByRole("searchbox", { name: "Search settings" }).fill("Code font");
-  const results = page.getByLabel("Search results", { exact: true });
-  await expect(results.getByRole("link", { name: "Code font · Appearance", exact: true })).toHaveCount(1);
-  await results.getByRole("link", { name: "Code font · Appearance", exact: true }).click();
+  await page.getByRole("combobox", { name: "Search settings" }).fill("Code font");
+  const results = page.getByRole("listbox", { name: "Search results", exact: true });
+  await expect(results.getByRole("option", { name: "Code font · Appearance", exact: true })).toHaveCount(1);
+  await results.getByRole("option", { name: "Code font · Appearance", exact: true }).click();
   await expect(page.locator("#appearance-code-font")).toBeFocused();
-  await page.getByRole("searchbox", { name: "Search settings" }).fill("");
+  await expect(more).toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("combobox", { name: "Search settings" }).fill("");
   await selectNative(page, "Dark theme", "Orbyn Dark");
 });

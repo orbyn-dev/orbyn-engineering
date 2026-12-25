@@ -36,10 +36,10 @@ impl Default for Chord {
     fn default() -> Self {
         Self {
             kind: ShortcutKind::Chord,
-            key: "9".to_owned(),
-            mod_key: true,
-            shift: true,
-            alt: false,
+            key: " ".to_owned(),
+            mod_key: false,
+            shift: false,
+            alt: true,
             ctrl: false,
         }
     }
@@ -69,7 +69,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            snapshot_enabled: false,
+            snapshot_enabled: true,
             snapshot_shortcut: Chord::default(),
             snapshot_include_accessibility: false,
             snapshot_play_sound: true,
@@ -109,13 +109,13 @@ mod tests {
     #[test]
     fn defaults_match_the_contract() {
         let settings = Settings::default();
-        assert!(!settings.snapshot_enabled);
+        assert!(settings.snapshot_enabled);
         assert_eq!(settings.snapshot_shortcut, Chord::default());
         assert_eq!(settings.snapshot_shortcut.kind, ShortcutKind::Chord);
-        assert_eq!(settings.snapshot_shortcut.key, "9");
-        assert!(settings.snapshot_shortcut.mod_key);
-        assert!(settings.snapshot_shortcut.shift);
-        assert!(!settings.snapshot_shortcut.alt);
+        assert_eq!(settings.snapshot_shortcut.key, " ");
+        assert!(!settings.snapshot_shortcut.mod_key);
+        assert!(!settings.snapshot_shortcut.shift);
+        assert!(settings.snapshot_shortcut.alt);
         assert!(!settings.snapshot_shortcut.ctrl);
         assert!(!settings.snapshot_include_accessibility);
         assert!(settings.snapshot_play_sound);
@@ -123,6 +123,28 @@ mod tests {
         assert!(settings.snapshot_flash);
         assert!(settings.snapshot_animations);
         assert!(settings.snapshot_excluded_apps.is_empty());
+    }
+
+    #[test]
+    fn legacy_and_default_json_deserialize_under_deny_unknown_fields() {
+        let empty: Settings = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(empty, Settings::default());
+
+        let legacy: Settings = serde_json::from_value(serde_json::json!({
+            "snapshot_enabled": true,
+            "snapshot_shortcut": { "kind": "chord", "key": "9", "mod": true, "shift": true, "alt": false, "ctrl": false },
+            "snapshot_include_accessibility": false,
+            "snapshot_play_sound": true,
+            "snapshot_sound": "soft-pop",
+            "snapshot_flash": true,
+            "snapshot_animations": true,
+            "snapshot_excluded_apps": []
+        }))
+        .unwrap();
+        assert!(legacy.snapshot_enabled);
+        assert_eq!(legacy.snapshot_shortcut.key, "9");
+        assert!(legacy.snapshot_shortcut.mod_key);
+        assert!(legacy.snapshot_shortcut.shift);
     }
 
     #[test]
@@ -152,8 +174,7 @@ mod tests {
         let mut settings = Settings::default();
         assert!(settings.validate().is_ok());
 
-        settings.snapshot_shortcut.mod_key = false;
-        settings.snapshot_shortcut.shift = false;
+        settings.snapshot_shortcut.alt = false;
         assert_eq!(settings.validate(), Err(NEEDS_MODIFIER));
 
         settings.snapshot_shortcut.mod_key = true;

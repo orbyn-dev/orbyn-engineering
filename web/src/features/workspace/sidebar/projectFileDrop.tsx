@@ -49,20 +49,13 @@ export function useProjectFileDrop(project: Project) {
     if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
     return held;
   };
+  const showHint = (event: DragEvent<HTMLElement>) => {
+    const held = offer(event);
+    if (held) setHint({ ...hintFor(project, held), x: (event.clientX ?? 0) + 16, y: (event.clientY ?? 0) + 16 });
+  };
   const handlers: Pick<HTMLAttributes<HTMLElement>, "onDragEnter" | "onDragOver" | "onDragLeave" | "onDrop"> = {
-    onDragEnter(event) {
-      const held = offer(event);
-      if (held) setHint({ ...hintFor(project, held), x: event.clientX + 16, y: event.clientY + 16 });
-    },
-    onDragOver(event) {
-      const held = offer(event);
-      if (!held) return;
-      setHint(() => ({
-        ...hintFor(project, held),
-        x: event.clientX + 16,
-        y: event.clientY + 16,
-      }));
-    },
+    onDragEnter: showHint,
+    onDragOver: showHint,
     onDragLeave(event) {
       if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHint(null);
     },
@@ -81,8 +74,11 @@ export function useProjectFileDrop(project: Project) {
 
 /** The small label beside the pointer that says what dropping the held file does. */
 export function TranscriptDropHint({ hint }: { hint: TranscriptDropHint }) {
+  // Percentages in translate use the hint's own size, including wrapped labels.
+  const x = `clamp(8px, ${hint.x}px, 100vw - 100% - 8px)`;
+  const y = `clamp(8px, ${hint.y}px, 100vh - 100% - 8px)`;
   return createPortal(
-    <div className="transcript-drop-hint" role="status" style={{ left: hint.x, top: hint.y }}>
+    <div className="transcript-drop-hint" role="status" style={{ translate: `${x} ${y}` }}>
       {hint.name ? (
         <span className="transcript-drop-name">
           <FileText size={14} aria-hidden />

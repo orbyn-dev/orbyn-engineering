@@ -11,4 +11,5 @@ pub(crate) mod memory;
 pub(crate) mod names;
 pub(crate) mod profiles;
 pub mod repos;
+pub(crate) mod rule_proposals;
 pub(crate) mod setup;

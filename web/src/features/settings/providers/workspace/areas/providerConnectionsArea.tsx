@@ -10,11 +10,12 @@ import { ConfirmDialog } from "../../../../../ui/Dialog";
 import { NativeButton, ToggleSwitch } from "../../../../../ui/native";
 import { api, ApiFailure } from "../../../api";
 import { AntigravityCard } from "../../antigravity/AntigravityCard";
-import { ClaudePathBanner, ClaudePathSettings } from "../../ClaudePath";
 import { ClaudeRouterTokenRow } from "../../claude/ClaudeRouterTokenRow";
 import { ClaudeSignInPanel } from "../../claude/ClaudeSignInPanel";
 import { CodexCard } from "../../codex/CodexCard";
-import { KeyStorageRow } from "../../../engineHost/KeyStorage";
+import { CursorCard } from "../../cursor/CursorCard";
+import { KeyStorageRow, type KeyStorageState } from "../../../engineHost/KeyStorage";
+import { useKeyStorage } from "../../../../enginehost";
 import { useProvidersInUse } from "../../ProviderTable";
 import { Callout, Mark, SummaryStrip, TonePill } from "../providerReadinessUi";
 import { defaultModelSummary, familyOf, formatProbeTime, shortenHome, useInstanceBinding, useInstanceSecretKeys } from "../providerWorkspaceData";
@@ -33,18 +34,14 @@ export interface ConnectionsAreaProps {
   onEditInstance(id: string): void;
   onAddAccount(driver: string): void;
   onAddProvider(): void;
-  onOpenShared(): void;
-  onOpenStates(): void;
 }
 
-function backendOf(engine: EngineStatus, instance?: ProviderInstanceRecord | null): string {
-  if (instance?.server_url) return "OpenCode server";
-  if (instance?.base_url) return "Anthropic-compatible router";
+function backendOf(engine: EngineStatus): string {
   switch (familyOf(engine)) {
     case "claude": return "Anthropic via Claude Code";
     case "codex": return "OpenAI via Codex";
     case "antigravity": return "Google via Antigravity";
-    case "deepseek": return "DeepSeek via Orbyn ACP profile";
+    case "deepseek": return "DeepSeek via ACP";
     case "opencode": return "OpenCode server";
     case "pi": return "Pi provider";
     default: return engine.tier === "acp" ? "ACP agent" : "Provider CLI";
@@ -68,12 +65,11 @@ function addMethods(family: string): { label: string; kind: "signin" | "account"
       { label: "Native login", kind: "signin" }, { label: "API key", kind: "account" }, { label: "Compatible endpoint", kind: "account" },
     ];
     case "pi": return [{ label: "API key", kind: "account" }, { label: "Compatible endpoint", kind: "account" }];
-    case "deepseek": return [{ label: "Native account", kind: "signin" }, { label: "API key", kind: "account" }];
+    case "deepseek": return [{ label: "API key", kind: "signin" }, { label: "Named account", kind: "account" }];
     default: return [];
   }
 }
 
-/** Changing an endpoint never moves a stored credential silently; the instance editor asks for explicit binding. */
 /** Changing an endpoint never moves a stored credential silently; the service keeps the binding and asks for explicit rebind. */
 function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
   endpointKey: string;
@@ -107,7 +103,7 @@ function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit,
       <p>
         {error
           ? `The endpoint binding could not be read: ${error}`
-          : `${saved.join(", ")} is stored for this account but is not bound to ${host || "the current endpoint"} (bound: ${boundHost}). The service withholds it and refuses a connection test until every saved credential is rebound explicitly.`}
+          : `${saved.join(", ")} is stored for this account but is not bound to ${host || "the current endpoint"} (bound: ${boundHost}), so Orbyn withholds it until you rebind.`}
       </p>
     </Callout>
   );
@@ -137,13 +133,15 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
   const runningReason = running ? `A thread is running on ${account.name}: “${running.title}”. Stop it, then remove it.` : null;
   const canModels = account.installed && account.auth !== "logged_out" && account.start_issue?.kind !== "signed_out";
   const models = useEngineModels(canModels ? account.id : null);
-  const summary = canModels && models ? defaultModelSummary(account, models) : null;
+  const summary = canModels && models ? defaultModelSummary(models) : null;
   const family = familyOf(account);
   const title = instance
     ? `${instance.name ?? instance.id} · ${instance.server_url ? "compatible endpoint" : instance.base_url ? "router endpoint" : family === "opencode" ? "native login" : "account"}`
     : account.name;
-  const pill = account.auth === "logged_in"
-    ? { tone: "good" as const, label: instance ? "Connected" : "Active" }
+  const pill = needsDeepSeekKey(account)
+    ? { tone: "wait" as const, label: "Not connected" }
+    : account.auth === "logged_in"
+    ? { tone: "good" as const, label: instance || family === "deepseek" ? "Connected" : "Active" }
     : account.auth === "logged_out"
       ? { tone: "wait" as const, label: "Sign in required" }
       : account.auth === "not_applicable"
@@ -240,7 +238,7 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
           onChange={(checked) => void inUse.set(account.id, checked)}
           label={`Use ${account.name}`}
           disabled={inUse.blocked}
-          className="setting-toggle-bare"
+          hideLabel
         />
         {instance ? (
           <>
@@ -307,18 +305,31 @@ function AccountRow({ account, instance, store, onEdit, inUse }: {
   );
 }
 
+function needsDeepSeekKey(engine: EngineStatus): boolean {
+  return familyOf(engine) === "deepseek" && (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out");
+}
+
 function showsSignInCommand(engine: EngineStatus): boolean {
   const signedOut = engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out";
-  return Boolean(engine.sign_in_command) && (signedOut || (engine.tier === "acp" && engine.auth === "not_applicable"));
+  return familyOf(engine) !== "deepseek" && Boolean(engine.sign_in_command) && (signedOut || (engine.tier === "acp" && engine.auth === "not_applicable"));
 }
 
-function hasSignInBody(engine: EngineStatus): boolean {
+function hasSignInBody(engine: EngineStatus, hasDeepSeekKeyStorage: boolean): boolean {
   const family = familyOf(engine);
-  return showsSignInCommand(engine) || family === "claude" || family === "codex" || family === "antigravity";
+  return showsSignInCommand(engine)
+    || family === "claude"
+    || family === "codex"
+    || family === "antigravity"
+    || family === "cursor"
+    || (family === "deepseek" && hasDeepSeekKeyStorage)
+    || needsDeepSeekKey(engine);
 }
 
-function SignInSection({ engine, onRecheck, focusToken, focusRef }: {
+function SignInSection({ engine, store, hasDeepSeekKeyStorage, keyStorage, onRecheck, focusToken, focusRef }: {
   engine: EngineStatus;
+  store: InstanceStore;
+  hasDeepSeekKeyStorage: boolean;
+  keyStorage: KeyStorageState;
   onRecheck(): void;
   focusToken: number;
   focusRef: RefObject<HTMLDivElement | null>;
@@ -329,13 +340,14 @@ function SignInSection({ engine, onRecheck, focusToken, focusRef }: {
     const root = focusRef.current;
     if (!root) return;
     root.scrollIntoView?.({ block: "nearest" });
-    root.querySelector<HTMLElement>("button, input, select, a[href], [tabindex]")?.focus();
+    (root.querySelector<HTMLElement>("button, input, select, a[href], [tabindex]") ?? root).focus();
   }, [focusToken, focusRef]);
   const showSignInCommand = showsSignInCommand(engine);
   return (
-    <div ref={focusRef} id="pw-sign-in" className="pw-signin" data-pw-signin>
-      <h3 className="pw-h">Sign in and connection</h3>
-      {family === "claude" ? <ClaudePathBanner /> : null}
+    <div ref={focusRef} id="pw-sign-in" tabIndex={-1} className="pw-signin" data-pw-signin>
+      {!needsDeepSeekKey(engine) ? (
+        <h3 className="pw-h">{family === "deepseek" ? "API key settings" : "Sign in and connection"}</h3>
+      ) : null}
       {showSignInCommand && engine.sign_in_command ? (
         <div className="pw-row-actions">
           <CopyCommand command={engine.sign_in_command} label="Copy sign-in command" />
@@ -344,13 +356,34 @@ function SignInSection({ engine, onRecheck, focusToken, focusRef }: {
       {family === "claude" ? (
         <>
           <ClaudeSignInPanel engineId={engine.id} signedIn={engine.auth === "logged_in"} onChanged={onRecheck} />
-          <ClaudePathSettings />
           <ClaudeRouterTokenRow engineId={engine.id} />
         </>
       ) : family === "codex" ? (
         <CodexCard engine={engine} onChanged={onRecheck} />
       ) : family === "antigravity" ? (
         <AntigravityCard instanceId={engine.instance_of ? engine.id : undefined} onRefresh={onRecheck} />
+      ) : family === "cursor" ? (
+        <CursorCard engine={engine} store={store} />
+      ) : family === "deepseek" ? (
+        <>
+          {needsDeepSeekKey(engine) ? (
+            <Callout title="API key required" tone="warn">
+              <p>
+                {hasDeepSeekKeyStorage ? (
+                  <>
+                    Save <code>DEEPSEEK_API_KEY</code> in your system keychain below, or add a named account for a separate key or custom endpoint.
+                  </>
+                ) : (
+                  <>
+                    Set <code>DEEPSEEK_API_KEY</code> in your environment, or add a named account for an
+                    additional key or custom endpoint.
+                  </>
+                )}
+              </p>
+            </Callout>
+          ) : null}
+          <KeyStorageRow engineId={engine.id} envVar="DEEPSEEK_API_KEY" onChanged={onRecheck} storage={keyStorage} />
+        </>
       ) : null}
     </div>
   );
@@ -365,16 +398,19 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
   const signInRef = useRef<HTMLDivElement | null>(null);
   const [localFocus, setLocalFocus] = useState(0);
   const inUse = useProvidersInUse();
+  const keyStorage = useKeyStorage();
+  const hasDeepSeekKeyStorage = family === "deepseek" && Boolean(keyStorage.rows?.some((entry) => entry.engine_id === engine.id));
   const instanceEngines = engines.filter((entry) => entry.instance_of === family);
-  const showBase = instanceEngines.length === 0 || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
+  const showBase = instanceEngines.length === 0 || family === "deepseek" || (engine.account !== null && engine.account !== undefined && !instanceEngines.some((entry) => entry.account === engine.account));
   const accountEngines = [...(showBase ? [engine] : []), ...instanceEngines];
-  const hasSignIn = hasSignInBody(engine);
-  const methods = limited ? [] : addMethods(family).filter((method) => method.kind !== "signin" || hasSignIn);
+  const hasSignIn = hasSignInBody(engine, hasDeepSeekKeyStorage);
+  const canFocusSignIn = family === "deepseek" ? hasDeepSeekKeyStorage : hasSignIn;
+  const methods = limited ? [] : addMethods(family).filter((method) => method.kind !== "signin" || canFocusSignIn);
   const focusSignIn = () => setLocalFocus((value) => value + 1);
   return (
     <div className="pw-connections">
       <SummaryStrip>
-        <span>Account <b>{engine.account ?? (engine.auth === "logged_in" ? "Signed in" : engine.auth === "logged_out" ? "Sign in required" : "Unknown")}</b></span>
+        <span>Account <b>{needsDeepSeekKey(engine) ? "Not connected" : engine.account ?? (engine.auth === "logged_in" ? (family === "deepseek" ? "Connected" : "Signed in") : engine.auth === "logged_out" ? (family === "deepseek" ? "Not connected" : "Sign in required") : "Unknown")}</b></span>
         <span>Backend <b>{backendOf(engine)}</b></span>
         <span>Endpoint <b>{engine.endpoint_origin ? shortenHome(engine.endpoint_origin) : "Provider default"}</b></span>
         <span>Accounts <b>{accountEngines.length}</b></span>
@@ -384,17 +420,14 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
       {limited ? (
         <Callout title="This adapter declares no login">
           <p>
-            This adapter reports no authentication state and no native login, so Orbyn shows no Sign in action and no native-login
-            methods. Named accounts added for it stay listed here with their endpoint and credential; Locate executable and Recheck
-            remain in the Runtime area because the adapter is external.
+            This adapter declares no login, so sign-in controls are hidden; use Advanced for Locate executable and Recheck.
           </p>
         </Callout>
       ) : null}
       {!limited && (instances.length > 0 || family === "opencode") ? (
         <Callout title="Accounts are separate choices">
           <p>
-            The same model ID on two accounts can expose different variants, controls and prices. Orbyn keys capabilities by
-            account, backend, endpoint, model and configuration generation; switching accounts never copies a default, variant or price.
+            Each account keeps its own models, variants, and defaults—switching accounts never copies settings across them.
           </p>
         </Callout>
       ) : null}
@@ -418,22 +451,22 @@ export function ConnectionsArea(props: ConnectionsAreaProps) {
           {hasSignIn ? (
             <SignInSection
               engine={engine}
+              store={store}
+              hasDeepSeekKeyStorage={hasDeepSeekKeyStorage}
+              keyStorage={keyStorage}
               onRecheck={onRecheck}
               focusToken={focusSignInToken + localFocus}
               focusRef={signInRef}
             />
           ) : null}
-          {family === "deepseek" ? (
-            <p className="pw-muted">Dynamic DSH_PERMISSION_MODE per run · zero keys stored in Orbyn.</p>
-          ) : (
-            <KeyStorageRow engineId={engine.id} />
+          {family === "deepseek" || family === "codex" || family === "antigravity" ? null : (
+            <KeyStorageRow engineId={engine.id} onChanged={onRecheck} storage={keyStorage} />
           )}
           {methods.length > 0 ? (
             <>
               <h3 className="pw-h">Add an account</h3>
               <p className="pw-muted">
-                Choose how the account authenticates. Orbyn stores credentials in the approved secret store or uses the provider’s
-                own login; public settings never contain the secret. A named account keeps its own endpoint, secret keys and project scope.
+                Credentials stay in your secret store or provider login, and each named account keeps its own endpoint and scope.
               </p>
               <div className="pw-controls">
                 {methods.map((method) => (

@@ -27,6 +27,14 @@ mod backend;
 mod bindings;
 mod env_sets;
 mod instance_secrets;
+mod vault;
+#[cfg(test)]
+mod vault_tests;
+mod voice_live;
+
+pub use voice_live::VOICE_LIVE_PROVIDERS;
+
+pub(crate) use app::engine_spawn_secret_from;
 
 #[cfg(test)]
 mod tests;
@@ -55,8 +63,13 @@ pub use env_sets::{
     MAX_VALUE_BYTES, check_key_name, default_env_service,
 };
 pub use instance_secrets::{
-    INSTANCE_ENV_DEV_SERVICE, INSTANCE_ENV_RELEASE_SERVICE, InstanceSecretError,
-    InstanceSecretStatus, InstanceSecrets, MAX_INSTANCE_SECRETS, default_instance_env_service,
+    HARNESS_SECRET_INSTANCE_PREFIX, INSTANCE_ENV_DEV_SERVICE, INSTANCE_ENV_RELEASE_SERVICE,
+    InstanceSecretError, InstanceSecretStatus, InstanceSecrets, MAX_INSTANCE_SECRETS,
+    default_instance_env_service, valid_harness_profile_id,
+};
+pub use vault::{
+    KeychainOrFileKeyProvider, MemoryVaultKeyProvider, VaultKeyProvider, VaultService,
+    default_vault_service,
 };
 
 /// The keychain service name of a development or unsigned build; a signed release uses its own, so
@@ -100,6 +113,10 @@ pub const ENGINES: &[EngineKey] = &[
     EngineKey {
         engine: "antigravity-vertex",
         env: "GOOGLE_API_KEY",
+    },
+    EngineKey {
+        engine: "deepseek",
+        env: "DEEPSEEK_API_KEY",
     },
 ];
 

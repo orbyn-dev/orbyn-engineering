@@ -280,8 +280,13 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
-        "/api/crew/projects/{id}/reality/{run_id}/evaluate",
-        "core crew_reality_project: Preview, person transport, trusted project, rejects caller-supplied measurements without mutation; local only",
+        "/api/crew/projects/{id}/reality/{run_id}/bind",
+        "core crew_counterexample_bind_reality: Preview, person transport, trusted project, binds settled Counterexamples comparison to proposed Reality run, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/reality/{run_id}/import",
+        "core import_counterexample_measurements: Preview, person transport, trusted project, verifies independent gates if provided and imports bound comparison measurements without accepting caller scores; local only",
     ),
     (
         "POST",
@@ -302,6 +307,11 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover",
         "core crew_take_workspace_control: Preview, person transport, trusted project, epoch-gated in-memory browser human takeover, audited before status change; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workspaces/{workspace_id}/takeover/heartbeat",
+        "core crew_heartbeat_workspace_control: Preview, person transport, trusted project, renews the epoch-gated browser human takeover dead-man's switch; local only",
     ),
     (
         "DELETE",
@@ -339,6 +349,16 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "core create_crew_routine_chain: Preview, person transport, trusted project, static DAG cycle rejection, quiet hours validation, fail-closed approval, audited before mutation; local only",
     ),
     (
+        "POST",
+        "/api/crew/projects/{id}/routines/{routine_id}/approve",
+        "core approve_crew_routine_chain: Preview, person transport, trusted project, approves PausedForApproval receipt, executes deterministic action, continues linked chain without bypassing downstream approval, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/routines/{routine_id}/link",
+        "core link_crew_routine_chain: Preview, person transport, trusted project, links next routine step with static cycle rejection, audited before mutation; local only",
+    ),
+    (
         "DELETE",
         "/api/crew/projects/{id}/routines/{routine_id}",
         "core delete_crew_routine_chain: Preview, person transport, trusted project, audited before deletion; local only",
@@ -347,6 +367,26 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
         "DELETE",
         "/api/crew/projects/{id}/workflows/{workflow_id}",
         "core crew_delete_project_workflow: Preview, person transport, local only, project-scoped delete, 404 for an unknown or other-project workflow",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/preview",
+        "core create_workflow_change_proposal: Preview, person transport, local only, secret-screened, policy-capped, stages pending diff without mutating live settings",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/apply",
+        "core apply_workflow_change_proposal: Preview, person transport, local only, actor_is_person=true, optimistic revision + ledger baseline check, returns undo_token",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/reject",
+        "core reject_workflow_change_proposal: Preview, person transport, local only, actor_is_person=true, marks pending proposal rejected without mutating live settings",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/workflow-changes/{proposal_id}/undo",
+        "core undo_workflow_change_proposal: Preview, person transport, local only, actor_is_person=true, verifies undo_token and revision, reverts as new monotonic revision",
     ),
     (
         "POST",
@@ -360,7 +400,47 @@ pub(super) static ROWS: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/maintenance/features/{feature_id}/repair",
+        "core request_bounded_repair_for_feature: Preview, person transport, trusted project, caps attempts per revision and records a bounded repair proposal and Inbox item, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/watcher",
+        "core set_all_feature_watchers_enabled: Preview, person transport, trusted project, batch pauses or resumes all feature watchers atomically while preserving evidence, audited before mutation; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/maintenance/design-frames",
+        "core record_design_frame_change: Preview, person transport, trusted project, bounded secret-screened frame list and revision, marks only matching watched features AtRisk, records per-frame DesignDrift observations and routes DesignChange routines without bypassing approval or quiet hours; local only",
+    ),
+    (
+        "POST",
         "/api/crew/threads/{id}/stop-all",
         "core crew_stop_all_thread_bots: Preview, person transport, cancels all active bot runs on the thread, clears queued bot tasks and wakes, and resets ThreadChannelService::stop_all; local only",
+    ),
+    (
+        "PUT",
+        "/api/crew/threads/{id}/comms-mode",
+        "core set_thread_chief_comms_mode: Preview, person transport, rejects subagent/worker threads, audits crew.chief_comms.mode_changed before persisting or clearing the per-thread Chief communication mode override; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals",
+        "core propose_project_rule_from_correction: Preview, person transport, validates project ownership, provenance, secret scan, and authority-escalation guard; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve",
+        "core approve_proposed_rule: Preview, person transport, verifies project ownership, human-only approval with optimistic rev check and conflict/escalation guards; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject",
+        "core reject_proposed_rule: Preview, person transport, verifies project ownership, human-only rejection with optimistic rev check and secret-scanned reason; local only",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable",
+        "core retire_proposed_rule: Preview, person transport, verifies project ownership, human-only disable/retire of an active rule with optimistic rev check; local only",
     ),
 ];

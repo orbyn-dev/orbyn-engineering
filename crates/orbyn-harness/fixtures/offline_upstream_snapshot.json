@@ -1,0 +1,59 @@
+{
+  "generated_at": "2026-12-20T00:00:00Z",
+  "entries": {
+    "earendil-works/pi": {
+      "status": "ok",
+      "observed": {
+        "observed_commit": "48ea5afad39f2386efe8381078c36debc27df697",
+        "default_branch": "main",
+        "observed_license": "MIT",
+        "latest_release_tag": null,
+        "ahead_by": 0,
+        "changed_paths": [],
+        "truncated_pagination": false
+      }
+    },
+    "vastsa/PI-Desktop": {
+      "status": "ok",
+      "observed": {
+        "observed_commit": "2f4a9c8b1d0e3f5a6b7c8d9e0f1a2b3c4d5e6f7a",
+        "default_branch": "main",
+        "observed_license": "LGPL-3.0",
+        "latest_release_tag": "v0.4.2",
+        "ahead_by": 3,
+        "changed_paths": [
+          "src/session/reconnect.ts",
+          "src/approvals/scoped-expiry.ts"
+        ],
+        "truncated_pagination": false
+      }
+    },
+    "deepseek-ai/deepseek-harness": {
+      "status": "ok",
+      "observed": {
+        "observed_commit": "9e7a0955611d0ce6ad198b8b750cbb90ee1d120b",
+        "default_branch": "main",
+        "observed_license": "MIT",
+        "latest_release_tag": null,
+        "ahead_by": 0,
+        "changed_paths": [],
+        "truncated_pagination": false
+      }
+    },
+    "anomalyco/opencode": {
+      "status": "ok",
+      "observed": {
+        "observed_commit": "8a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b",
+        "default_branch": "dev",
+        "observed_license": "MIT",
+        "latest_release_tag": "v1.3.0",
+        "ahead_by": 7,
+        "changed_paths": [
+          "packages/opencode/src/session/loop.ts",
+          "packages/opencode/src/tool/pairing.ts"
+        ],
+        "truncated_pagination": false
+      }
+    }
+  }
+}

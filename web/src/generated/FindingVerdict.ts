@@ -4,4 +4,8 @@ export type FindingVerdict = {
 /**
  * Digest of the finding version checked.
  */
-digest: string, passed: boolean, runId?: string, note?: string, };
+digest: string, passed: boolean, runId?: string, 
+/**
+ * Optional unseen-variation run that also passed (or failed); validated when present.
+ */
+variationRunId?: string, note?: string, };

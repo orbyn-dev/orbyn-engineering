@@ -317,12 +317,12 @@ async fn unsupported_providers_report_reopen_native_and_refuse_edits() {
         .await;
     assert_eq!(code, 200, "{raw}");
     assert_eq!(deepseek["supported"], false);
-    assert_eq!(deepseek["unsupported"]["reopen_native"], false);
+    assert_eq!(deepseek["unsupported"]["reopen_native"], true);
     assert!(
         deepseek["unsupported"]["reason"]
             .as_str()
             .unwrap()
-            .contains("bundled runtime")
+            .contains("does not edit DeepSeek Harness's configuration yet")
     );
 
     let (code, opencode, raw) = s

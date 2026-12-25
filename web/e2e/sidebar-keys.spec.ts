@@ -128,9 +128,9 @@ test.describe("tree keys", () => {
   test("F2 starts renaming the focused thread", async ({ page }) => {
     await row(page, "Tool call states").focus();
     await page.keyboard.press("F2");
-    const dialog = page.getByRole("dialog", { name: "Rename thread" });
+    const dialog = page.getByRole("dialog", { name: "Rename chat" });
     await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole("textbox", { name: "Thread title" })).toHaveValue("Tool call states");
+    await expect(dialog.getByRole("textbox", { name: "Chat title" })).toHaveValue("Tool call states");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
   });
@@ -153,7 +153,7 @@ test.describe("tree keys", () => {
       await page.keyboard.press(press);
       const menu = page.getByRole("menu", { name: "Actions for Tool call states" });
       await expect(menu).toBeVisible();
-      await expect(menu.getByRole("menuitem", { name: "Rename thread" })).toBeVisible();
+      await expect(menu.getByRole("menuitem", { name: "Rename chat" })).toBeVisible();
       // The menu opens at the row's left edge plus 12px, just under it. Its placed position is read from
       // its inline left/top, not its bounding box: the box is scaled while the open animation runs, so a
       // box read is off by a few pixels and flaky.
@@ -296,7 +296,7 @@ test.describe("selection dismissal", () => {
   test("a press inside an open menu does not clear it", async ({ page }) => {
     await select(page, "Tool call states", "Explain how the event log resumes");
     await row(page, "Tool call states").click({ button: "right" });
-    const menu = page.getByRole("menu", { name: "Actions for 2 threads" });
+    const menu = page.getByRole("menu", { name: "Actions for 2 chats" });
     await expect(menu).toBeVisible();
     await menu.getByRole("menuitem", { name: /^Snooze/ }).hover();
     await page.mouse.down();
@@ -357,14 +357,15 @@ test.describe("jump-number hints", () => {
 
 test("keeps Search chats on the collapsed rail and returns from Archive to the original chat", async ({ page }) => {
   const workspace = page.getByRole("navigation", { name: "Workspace" });
-  await expect(workspace).toHaveCSS("width", "260px");
+  await expect(workspace).toHaveCSS("width", "224px");
   await workspace.getByRole("link", { name: "Archived chats" }).click();
   await expect(page).toHaveURL(/#\/archive$/);
-  await workspace.getByRole("link", { name: "Back to Chat" }).click();
+  await expect(workspace.getByRole("link", { name: "Back to Chat" })).toHaveCount(0);
+  await row(page, "Explain how the event log resumes").click();
   await expect(page).toHaveURL(/#\/threads\/t-done$/);
   await page.getByRole("button", { name: "Hide sidebar" }).click();
   const shortcuts = page.getByRole("navigation", { name: "Chat shortcuts" });
-  await expect(shortcuts).toHaveCSS("width", "48px");
+  await expect(shortcuts).toHaveCSS("width", "56px");
   const search = shortcuts.getByRole("button", { name: "Search chats" });
   await search.press("Enter");
   await expect(page.getByRole("dialog", { name: "Search chats" })).toBeVisible();

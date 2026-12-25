@@ -35,8 +35,10 @@ export function PullsCount() {
   // A pause for the rate limit withholds the reviewers, so the count waits for it to end.
   const count = details.paused.length > 0 ? null : waitingOnYou(entries, details.byKey, viewers);
   if (count === null || count === 0) return null;
+  const label = `${count} ${count === 1 ? "pull request waits" : "pull requests wait"} for you`;
+  const tooltip = `${count} open ${count === 1 ? "pull request" : "pull requests"} waiting on you`;
   return (
-    <span className="nav-count" aria-label={`${count} ${count === 1 ? "pull request waits" : "pull requests wait"} for you`}>
+    <span className="nav-count" aria-label={label} title={tooltip}>
       {count}
     </span>
   );

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ApiFailure, NETWORK_ERROR } from "../../../../api/client";
-import type { EngineModels, EngineStatus, Run, Thread } from "../../../../api/types";
+import type { EngineModels, Run, Thread } from "../../../../api/types";
 import { useComposerChips } from "../../../../product/state/composerChipStore";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useUi } from "../../../../product/state/ui";
@@ -12,21 +12,31 @@ import { useWorkspace } from "../../../../product/state/workspace";
 import { setViewportWidth } from "../../../../test-support";
 import { setCursorThreadApi } from "../../../cursorthread";
 import { createCursorThreadMock } from "../../../../../mock/cursorThread";
+import { makeTestEngine, makeTestThread } from "../../tests/threadFixtures";
 import { Composer } from "../Composer";
 import { installComposerTransport, type ComposerTransport } from "../support/composerTransport";
 
-const cursor = {
-  id: "cursor", name: "Cursor", installed: true,
+const cursor = makeTestEngine({
+  id: "cursor",
+  name: "Cursor",
   capabilities: { managed: true, permission_modes: ["no_approvals"], approvals: false, skill_delivery: [] },
-} as unknown as EngineStatus;
-const kiro = {
-  id: "kiro", name: "Kiro", installed: true,
+});
+const kiro = makeTestEngine({
+  id: "kiro",
+  name: "Kiro",
   capabilities: { managed: false, permission_modes: ["no_approvals"], approvals: false, skill_delivery: [] },
-} as unknown as EngineStatus;
-const thread: Thread = {
-  id: "t1", project_id: "p", title: "Thread", engine: "cursor", model: "auto", cwd: "/r", worktree: null, skill_profile: null,
-  scratch: false, active_run: null, last_run_state: null, created_at: "", updated_at: "", lifecycle: { permission_mode: "auto" },
-} as unknown as Thread;
+});
+const thread: Thread = makeTestThread({
+  id: "t1",
+  project_id: "p",
+  title: "Thread",
+  engine: "cursor",
+  model: "auto",
+  cwd: "/r",
+  created_at: "",
+  updated_at: "",
+  lifecycle: { permission_mode: "auto" },
+});
 const catalog: EngineModels = {
   favorites: [],
   engine: "cursor", source: "engine", checked_at: "fixture", error: null, fallback: false,
@@ -138,7 +148,8 @@ describe("a refused mode", () => {
     expect(screen.getByRole("button", { name: "Choose another engine" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(field()).toHaveValue("Run the tests.");
-    expect(screen.getByRole("button", { name: "Permissions: Supervised" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    expect(screen.getByRole("menuitem", { name: "Permissions: Supervised" })).toBeDisabled();
   });
 
   it("names Auto edits the way the frame does", async () => {
@@ -227,11 +238,12 @@ describe("a refused mode", () => {
 describe("the one mode", () => {
   it("reads No approvals (Cursor), cannot be opened, and says why", async () => {
     setup();
-    const pick = screen.getByRole("button", { name: "Permissions: No approvals (Cursor)" });
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    const pick = screen.getByRole("menuitem", { name: "Permissions: No approvals (Cursor)" });
     expect(pick).toBeDisabled();
     expect(pick).toHaveAttribute("title", "Cursor does not ask before acting, so this thread has one mode.");
     await userEvent.click(pick);
-    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("menu", { name: "Composer options" })).toBeNull();
   });
 });
 
@@ -247,10 +259,13 @@ const readCss = (rel: string) => readFileSync(join(process.cwd(), rel), "utf8").
 function expectUnmanagedComposerChrome() {
   expect(contextRow()).toHaveTextContent("Unmanaged");
   expect(contextRow()).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
-  const modelButton = screen.getByRole("button", { name: "Auto" });
+  fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+  const modelButton = screen.getByRole("menuitem", { name: /^Model/ });
+  expect(modelButton).toHaveTextContent("Auto");
   expect(within(modelButton).getByText("Unmanaged")).toBeVisible();
   expect(screen.queryByRole("button", { name: /^Profile:/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: /^Permissions:/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
 }
 
 function expectNarrowNoticeCss() {
@@ -280,52 +295,33 @@ function failingKiroApi(error: ApiFailure) {
 }
 
 describe("another engine Orbyn cannot gate", () => {
-  it("draws the first-run notice with Orbyn's words, and no sandbox sentence", async () => {
-    transport.fail("POST", "/api/threads/t1/runs", 409, "engine_notice_required");
-    setupKiro();
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    const card = await screen.findByRole("group", { name: "Before the first Kiro run" });
-    expect(card).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
-    expect(card).not.toHaveTextContent(/sandbox/i);
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-  });
-
   it("says the one mode in the composer context row and its hover reason", () => {
     setupKiro();
     expect(contextRow()).toHaveTextContent("Unmanaged");
     expect(contextRow()).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
     const label = contextRow()?.querySelector(".unmanaged-label");
     expect(label).toHaveAttribute("title", "Orbyn cannot ask before Kiro acts.");
-    expect(screen.queryByRole("button", { name: /^Permissions:/ })).toBeNull();
-  });
-
-  it("draws a refused mode with Orbyn's words if the service ever sends one", async () => {
-    transport.fail("POST", "/api/threads/t1/runs", 409, "engine_mode_refused");
-    setupKiro("supervised");
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    const card = await screen.findByRole("group", { name: "Kiro can’t start in Supervised mode" });
-    expect(card).toHaveTextContent("Orbyn cannot ask before Kiro acts. It can’t run where approvals are required.");
-    expect(card).not.toHaveTextContent(/sandbox/i);
+    expect(screen.queryByRole("menuitem", { name: /^Permissions:/, hidden: true })).toBeNull();
   });
 });
 
 describe("an engine that falls back instead", () => {
   it("shows no dimmed rows and no notice", async () => {
-    const claude = {
+    const claude = makeTestEngine({
       id: "claude",
       name: "Claude Code",
-      installed: true,
       capabilities: { managed: true, permission_modes: ["supervised", "auto"], skill_delivery: [] },
-    } as unknown as EngineStatus;
+    });
     useWorkspace.setState({ engines: { data: [claude], error: null, loading: false } });
     render(
       <Composer
-        thread={{ ...thread, engine: "claude", model: null, lifecycle: { permission_mode: "supervised" } } as unknown as Thread}
+        thread={makeTestThread({ ...thread, engine: "claude", model: null, lifecycle: { permission_mode: "supervised" } })}
         engine={claude}
         showContext
       />,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Permissions: Supervised" }));
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Permissions: Supervised" }));
     expect(screen.queryByRole("menuitemradio", { name: "Auto-accept edits" })).toBeNull();
     await act(async () => undefined);
     expect(document.querySelector(".access-refused")).toBeNull();
@@ -511,5 +507,19 @@ describe("unmanaged-thread frames", () => {
     expect(field()).toHaveValue("Run the tests.");
     expectUnmanagedComposerChrome();
     expectNarrowNoticeCss();
+  });
+
+  it("disconnects the model-picker MutationObserver when unmounted before the picker closes", async () => {
+    transport.fail("POST", "/api/threads/t1/runs", 409, "engine_notice_required");
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const user = userEvent.setup();
+    const view = setup();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(await screen.findByRole("button", { name: "Choose another engine" }));
+    expect(await screen.findByRole("dialog", { name: "Choose a model" })).toBeVisible();
+    const before = disconnect.mock.calls.length;
+    view.unmount();
+    expect(disconnect.mock.calls.length).toBeGreaterThan(before);
+    disconnect.mockRestore();
   });
 });

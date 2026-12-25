@@ -36,7 +36,7 @@ afterEach(() => {
 async function open(query: string) {
   const user = userEvent.setup();
   render(<CommandPalette start="root" onClose={vi.fn()} />);
-  await user.click(screen.getByRole("button", { name: "Search plan steps" }));
+  await user.click(screen.getByRole("option", { name: "Search plan steps" }));
   const field = screen.getByRole("combobox", { name: "Search plan steps" });
   await user.type(field, query);
   return { user, field };

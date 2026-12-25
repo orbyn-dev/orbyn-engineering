@@ -20,14 +20,16 @@ import {
   recordedFailure,
   repeatsOf,
   shortRevision,
+  surfaceFor,
   versionSummary,
   type Labels,
+  type SurfaceCopy,
 } from "./comparisonText";
 import "./counterexamples.css";
 
 const PLAY_MS = 500;
 
-function useReducedMotion(): boolean {
+export function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -40,22 +42,34 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
-/** One recorded visible state of a fix: selected row, detail heading, body and enabled actions. */
-function VisibleFrameView({ frame, labels }: { frame: ComparisonFrame; labels: Labels }) {
+/** One recorded visible state: selected row, detail heading, body and enabled actions. */
+export function VisibleFrameView({
+  frame,
+  labels,
+  surface,
+  className = "ce-frame ce-pair-frame",
+  emptyText = "Nothing shown",
+}: {
+  frame: ComparisonFrame;
+  labels: Labels;
+  surface: SurfaceCopy;
+  className?: string;
+  emptyText?: string;
+}) {
   const selected = labelOf(frame.selected, labels);
   const detail = labelOf(frame.detail, labels);
   const body = labelOf(frame.body, labels);
   const mismatchedBody = !!detail && !!body && detail !== body;
   return (
-    <div className="ce-frame ce-pair-frame">
+    <div className={className}>
       <div className="ce-frame-row">
         <span className="ce-frame-label">Selected row</span>
         <b>{selected ?? "None"}</b>
       </div>
       <div className="ce-frame-detail">
-        <div className="ce-frame-head">{detail ?? (frame.loading ? "Loading…" : "Nothing shown")}</div>
+        <div className="ce-frame-head">{detail ?? (frame.loading ? "Loading…" : emptyText)}</div>
         {body ? (
-          <p className={`ce-frame-body${mismatchedBody ? " is-mismatch" : ""}`}>{`Synthetic review body ${body}`}</p>
+          <p className={`ce-frame-body${mismatchedBody ? " is-mismatch" : ""}`}>{`${surface.body} ${body}`}</p>
         ) : frame.loading ? (
           <span className="ce-skel" aria-hidden="true" />
         ) : null}
@@ -86,6 +100,7 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
   const view = read.data;
   const comparison = view?.comparison ?? null;
   const labels = useMemo(() => labelsFor(comparison?.items), [comparison]);
+  const surface = useMemo(() => surfaceFor(comparison?.fixture), [comparison?.fixture]);
   const question = comparison?.decision?.question ?? null;
   const hasQuestion = !!comparison && !!comparison.question && !!question && comparison.decision?.outcome === "needed";
   const steps = question ? Math.max(question.first.frames.length, question.second.frames.length) : 0;
@@ -144,6 +159,7 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
       <header className="ce-head">
         <span className="ce-kind"><GitCompare size={15} aria-hidden="true" />{hasQuestion ? "Question" : "Comparison"}</span>
         <span className={`ce-pill ${pill.tone}`}>{pill.label}</span>
+        {view && view.stale && !open ? <span className="ce-pill is-warn">Needs replay</span> : null}
         {hasQuestion ? <span className="ce-meta">Both fixes pass</span> : null}
         <span className="grow" />
         {comparison ? (
@@ -161,8 +177,13 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
         <p className="ce-note" role="alert">Couldn’t refresh this comparison. The card shows what was recorded when it arrived. <Button small tone="quiet" onClick={() => void read.reloadNow()}>Retry</Button></p>
       ) : null}
       {comparison?.state === "running" ? <p className="ce-note" role="status">Comparing the shared base, A, B and A + B through the approved runner…</p> : null}
-      {view && open && view.stale ? (
-        <p className="ce-note is-warn">{view.staleReason ?? "The evidence changed."} The old replay stays readable; decide later or dismiss still records no rule.</p>
+      {view && view.stale ? (
+        <p className="ce-note is-warn">
+          {view.staleReason ?? "The evidence changed."}{" "}
+          {open
+            ? "The old replay stays readable; choosing or accepting both needs a current replay. Decide later and dismiss still record no rule."
+            : "The old replay stays readable and is labelled as needing replay."}
+        </p>
       ) : null}
       {hasQuestion && question && view ? (
         <>
@@ -180,7 +201,7 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
                     </div>
                     {frame ? (
                       <div role="img" aria-label={describeVisible(frame, labels)}>
-                        <VisibleFrameView frame={frame} labels={labels} />
+                        <VisibleFrameView frame={frame} labels={labels} surface={surface} />
                       </div>
                     ) : (
                       <p className="ce-note">The recorded states end here.</p>
@@ -292,7 +313,7 @@ export function ComparisonCard({ item }: { item: CounterexampleComparisonItem })
                 <Button small tone="secondary" onClick={() => void decide("acceptBoth")} disabled={!view.canAcceptBoth || busy !== null} aria-pressed={comparison?.answer?.choice === "acceptBoth"}>Accept both</Button>
                 <Button small tone="quiet" onClick={() => void decide("decideLater")} disabled={!view.canDefer || busy !== null} aria-pressed={comparison?.answer?.choice === "decideLater"}>Decide later</Button>
                 <Button small tone="quiet" onClick={() => void decide("dismiss")} disabled={!view.canDismiss || busy !== null}>Dismiss</Button>
-                <p className="ce-fine">Choose one to save a rule bots run on later changes. Accept both keeps either valid. Decide later leaves the question open. Dismiss records no rule.</p>
+                <p className="ce-fine">Choose one to save a rule bots run on later changes. Accept both accepts both fixes on this comparison and saves no rule. Decide later leaves the question open. Dismiss records no rule.</p>
               </div>
             </>
           ) : null}

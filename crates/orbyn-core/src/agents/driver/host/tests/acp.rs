@@ -78,7 +78,7 @@ fn acp_spec(prompt: &str) -> RunSpec {
 
 #[tokio::test]
 async fn the_flag_off_keeps_the_rust_driver_and_reports_the_family_as_not_used() {
-    let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into()), None).unwrap();
+    let config = HostConfig::from_env(Some("/x/orbyn-engine-host".into())).unwrap();
     assert!(config.acp);
     for raw in [None, Some(""), Some("1"), Some("true")] {
         assert!(
@@ -650,28 +650,26 @@ fn leftover_texts(events: &[EngineEvent]) -> String {
 #[test]
 fn delta_mapper_acp_suppresses_result_usage_after_live_usage_update() {
     use crate::agents::driver::host::delta::DeltaMapper;
-
     let mut live = DeltaMapper::for_family("acp").expect("acp mapper");
-    let mapped = live.map(&json!({
-        "sessionUpdate": "usage_update",
-        "used": 1500,
-        "size": 100_000
-    }));
-    assert!(matches!(
-        mapped.as_slice(),
-        [EngineEvent::Usage(u)]
-            if u.total_tokens == Some(1500) && u.context_window == Some(100_000)
-    ));
+    let mapped =
+        live.map(&json!({ "sessionUpdate": "usage_update", "used": 1500, "size": 100_000 }));
+    assert!(
+        matches!(mapped.as_slice(), [EngineEvent::Usage(u)] if u.total_tokens == Some(1500) && u.context_window == Some(100_000))
+    );
     live.note_result_usage(Some(&json!({ "inputTokens": 9999, "outputTokens": 111 })));
-    assert!(live.finish().is_empty());
-
+    assert!(
+        matches!(live.finish().as_slice(), [EngineEvent::Usage(u)] if u.total_tokens == Some(10_110))
+    );
+    let mut billable = DeltaMapper::for_family("acp").expect("acp mapper");
+    let _ = billable
+        .map(&json!({ "sessionUpdate": "usage_update", "inputTokens": 1500, "outputTokens": 100 }));
+    billable.note_result_usage(Some(&json!({ "inputTokens": 9999, "outputTokens": 111 })));
+    assert!(billable.finish().is_empty());
     let mut fallback = DeltaMapper::for_family("acp").expect("acp mapper");
     fallback.note_result_usage(Some(&json!({ "inputTokens": 20, "outputTokens": 5 })));
-    let finished = fallback.finish();
-    assert!(matches!(
-        finished.as_slice(),
-        [EngineEvent::Usage(u)] if u.total_tokens == Some(25)
-    ));
+    assert!(
+        matches!(fallback.finish().as_slice(), [EngineEvent::Usage(u)] if u.total_tokens == Some(25))
+    );
 }
 
 async fn run_send_failure(
@@ -894,27 +892,6 @@ async fn every_hosted_family_without_context_option_delivers_context_and_compact
         );
         rig.pool.shutdown().await;
     }
-
-    // Claude carries `spec.context` in `open.options.sdk.systemPrompt.append`, so `send.message` stays bare `user_prompt`.
-    let Some(claude_rig) = standin_family("claude", &[], fast()) else {
-        return;
-    };
-    let claude_driver = HostDriver::new(inner("claude"), claude_rig.pool.clone(), probe_program());
-    let (_, outcome) = start(&claude_driver, make_spec("audit skills"))
-        .await
-        .unwrap()
-        .outcome()
-        .await;
-    assert_eq!(outcome, EngineOutcome::Completed);
-    let raw = raw_requests(&claude_rig);
-    let open = raw.iter().find(|line| line["type"] == "open").unwrap();
-    assert_eq!(
-        open["options"]["sdk"]["systemPrompt"]["append"],
-        json!(coordinator)
-    );
-    let send = raw.iter().find(|line| line["type"] == "send").unwrap();
-    assert_eq!(send["message"], json!("audit skills"));
-    claude_rig.pool.shutdown().await;
 }
 
 #[tokio::test]

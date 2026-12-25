@@ -169,6 +169,7 @@ const WAITING_KIND_LABELS = new Map<string, string>([
   ["watch_failing", "A watch that is failing"],
   ["watch_could_not_run", "A watch that could not run"],
   ["background_review", "A background run to review"],
+  ["repair_proposal", "A feature repair proposal"],
 ]);
 /** A kind this page does not know is never dropped: its raw word is drawn with underscores as spaces. */
 export function waitingKindLabel(kind: string): string {
@@ -321,7 +322,7 @@ export const costsOf = (model: DashModel): Cost[] => costTotals([model]);
 /** The engine names a repository used, joined and capped: "claude, codex, opencode". */
 export const enginesLine = (model: DashModel) => model.engines.map((row) => row.name).slice(0, 6).join(", ");
 
-/** Merges per week: the tallest bar is the busiest week, each bar at least 3 percent so a one-merge week is visible. */
+/** Merges per week: the tallest bar is the busiest week, each bar at least 6 percent so a one-merge week is visible. */
 export function barHeights(weeks: readonly WeekRow[]): number[] {
   const tallest = Math.max(1, ...weeks.map((week) => week.merges));
   return weeks.map((week) => (week.merges === 0 ? 0 : Math.max(6, Math.round((week.merges / tallest) * 100))));

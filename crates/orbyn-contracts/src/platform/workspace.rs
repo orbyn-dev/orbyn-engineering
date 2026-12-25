@@ -20,6 +20,10 @@ pub struct LibraryStatus {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub snapshot: bool,
+    /// Why the last attempt to replace the bundled snapshot failed, cleared by a retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub snapshot_error: Option<String>,
     pub revision: String,
     pub branch: Option<String>,
     pub dirty: bool,

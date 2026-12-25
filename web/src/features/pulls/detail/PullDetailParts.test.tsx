@@ -1,10 +1,18 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
+import { pullsApi } from "../../../api/pulls";
 import type { PullRequestDetail } from "../../../api/types";
+import { forgetKept } from "../../../lib/keptData";
+import { useWorkspace } from "../../../product/state/workspace";
+import { PullCode, unifiedPatch } from "./PullCode";
+import { PullDetail } from "./PullDetail";
+import { usePullReview } from "./usePullReview";
 import { PullPageHead, pullDetailError, pullDetailLoading, pullMenuItems, TitleForm } from "./PullDetailParts";
+import { withRepoMergeHint } from "./pullRepo";
+import { createPullsServer, makePullDetail } from "./support/fakePullsServer";
 
 const pull = (over: Record<string, unknown> = {}) => ({
   number: 7,
@@ -70,6 +78,40 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+it("never flashes a missing commit on first load and keeps changed and stale reviews blocked", async () => {
+  const user = userEvent.setup();
+  const commits = vi.fn();
+  function Review({ detail }: { detail: PullRequestDetail | null }) {
+    const { review, reviewNotice } = usePullReview(detail, vi.fn(), [], vi.fn(), vi.fn());
+    // Capture the first commit before the passive effect records the initial head.
+    useLayoutEffect(() => { commits(review.head, Boolean(reviewNotice)); });
+    return (
+      <>
+        {reviewNotice}
+        <button disabled={!review.head} onClick={() => review.reject(new ApiFailure("pull_head_changed", "Changed", 409))}>Submit</button>
+      </>
+    );
+  }
+  const { rerender } = render(<Review detail={null} />);
+  const submit = screen.getByRole("button", { name: "Submit" });
+  commits.mockClear();
+  rerender(<Review detail={current({ head_sha: "abc" })} />);
+  expect(commits).toHaveBeenNthCalledWith(1, undefined, false);
+  expect(submit).toBeEnabled();
+
+  rerender(<Review detail={current({ head_sha: "def" })} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("This pull request changed");
+  expect(submit).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "I reviewed def" }));
+  await user.click(submit);
+  expect(submit).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Refresh review" })).toBeVisible();
+
+  rerender(<Review key="missing" detail={current()} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Review unavailable until the current commit is known.");
+  expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
+});
+
 describe("the pull request page head", () => {
   it("puts the title, crew mark, sub line and actions in the page bar", () => {
     render(
@@ -97,7 +139,10 @@ describe("the More actions menu", () => {
     const act = vi.fn(async () => undefined);
     const checkout = vi.fn(async () => undefined);
     const items = menu({
-      current: current({ can_change_base: true, maintainer_can_modify: false }),
+      current: current({
+        capabilities: ["draft", "base", "update_branch", "rebase", "maintainer_edits", "delete_branch"],
+        maintainer_can_modify: false,
+      }),
       setEditing,
       setConfirm,
       setChangingBase,
@@ -262,7 +307,7 @@ describe("the error page", () => {
     expect(screen.getByRole("heading", { name: "Sign in to GitHub" })).toBeInTheDocument();
     expect(screen.getByText(/Your GitHub sign-in ended/)).toHaveTextContent("pull request #12");
     await user.click(screen.getByRole("button", { name: "Sign in to GitHub" }));
-    expect(window.location.hash).toBe("#/settings/source-control");
+    expect(window.location.hash).toBe("#/settings/source-control?tab=forges");
   });
 
   it("offers Try again when the forge did not answer", async () => {
@@ -283,5 +328,197 @@ describe("the error page", () => {
     expect(alert).toHaveTextContent("GitHub did not answer.");
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("pull detail polish regressions (UX-021)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    forgetKept();
+  });
+
+  it("counts review threads in Conversation and omits No activity yet when threads exist", async () => {
+    const server = createPullsServer();
+    server.detail = makePullDetail();
+    server.details = { details: [{ project_id: "p", number: 142, comment_count: 12 } as never], paused: [] };
+    server.timeline = [];
+    server.conversation = {
+      comments: [],
+      threads: [
+        { id: "th1", path: "auth/redirect.ts", line: 15, resolved: false, comments: [{ id: "rc1", kind: "review", author: "sam", body: "Check edge case", created_at: null, path: "auth/redirect.ts", line: 15 }] },
+        { id: "th2", path: "auth/redirect.test.ts", line: 8, resolved: true, comments: [{ id: "rc2", kind: "review", author: "riley", body: "Added test", created_at: null, path: "auth/redirect.test.ts", line: 8 }] },
+      ],
+    };
+    const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    render(<PullDetail layout="page" projectId="p" number={142} />);
+    await flush();
+    await flush();
+    expect(screen.getByRole("tab", { name: "Conversation · 12" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /^Conversation/ }));
+    await flush();
+    await flush();
+    expect(screen.getByRole("tab", { name: "Conversation · 2" })).toBeInTheDocument();
+    expect(screen.getByText("auth/redirect.ts:15")).toBeInTheDocument();
+    expect(screen.queryByText("No activity yet.")).toBeNull();
+  });
+
+  it("scopes the multi-repo in-this-thread merge hint to thread-linked PRs and ensures a terminal period", () => {
+    expect(withRepoMergeHint({ enabled: true, hint: "No conflicts" }, "orbyn-planner", true).hint).toBe(
+      "No conflicts. Merge and Review act on orbyn-planner only; the other repositories’ pull requests in this thread are not touched.",
+    );
+    expect(withRepoMergeHint({ enabled: true, hint: "No conflicts" }, "orbyn-planner", false).hint).toBe(
+      "No conflicts. Merge and Review act on orbyn-planner only.",
+    );
+    expect(withRepoMergeHint({ enabled: true, hint: "Blocked by checks." }, "orbyn-planner", false).hint).toBe(
+      "Blocked by checks. Merge and Review act on orbyn-planner only.",
+    );
+    expect(withRepoMergeHint({ enabled: true, hint: "No conflicts" }, null, true)).toEqual({ enabled: true, hint: "No conflicts" });
+  });
+
+  it("renders old and new line numbers in Unified diff view", async () => {
+    useWorkspace.setState({ projects: { status: "ready", data: [{ id: "p", name: "proj", path: "/p", trusted: true }], error: null } } as never);
+    vi.spyOn(pullsApi, "revisions").mockResolvedValue([]);
+    vi.spyOn(pullsApi, "projectRepos").mockResolvedValue([]);
+    vi.spyOn(pullsApi, "files").mockResolvedValue([
+      {
+        path: "auth/login.ts",
+        previous_path: null,
+        status: "modified",
+        additions: 2,
+        deletions: 1,
+        patch: "@@ -10,3 +10,4 @@\n const a = 1\n-const b = 2\n+const b = 3\n+const c = 4\n return a",
+        viewed: false,
+        viewed_synced: false,
+      },
+    ]);
+    render(<PullCode projectId="p" number={7} onReviewed={vi.fn()} />);
+    const table = await screen.findByRole("table", { name: "Changes in auth/login.ts" });
+    const pairs = [...within(table).getAllByRole("row")].map((row) => [
+      row.querySelector('.pull-patch-num[data-side="old"]')?.textContent ?? "",
+      row.querySelector('.pull-patch-num[data-side="new"]')?.textContent ?? "",
+    ]);
+    expect(pairs).toEqual([
+      ["", ""],
+      ["10", "10"],
+      ["11", ""],
+      ["", "11"],
+      ["", "12"],
+      ["12", "13"],
+    ]);
+  });
+
+  it("does not double-count shared comment IDs on Azure DevOps, GitLab, or Forgejo", async () => {
+    const server = createPullsServer();
+    server.detail = makePullDetail();
+    server.details = { details: [{ project_id: "p", number: 142, comment_count: 3 } as never], paused: [] };
+    server.timeline = [
+      { id: "10-1", kind: "commented", actor: "sam", created_at: null, text: "First note" },
+      { id: "10-2", kind: "commented", actor: "riley", created_at: null, text: "Reply" },
+      { id: "99", kind: "review", actor: "ada", created_at: null, text: "Looks good" },
+    ];
+    server.conversation = {
+      comments: [{ id: "review:99", kind: "review", author: "ada", body: "Looks good", created_at: null, path: null, line: null }],
+      threads: [
+        {
+          id: "10",
+          path: "auth/redirect.ts",
+          line: 15,
+          resolved: false,
+          comments: [
+            { id: "10-1", kind: "note", author: "sam", body: "First note", created_at: null, path: "auth/redirect.ts", line: 15 },
+            { id: "10-2", kind: "note", author: "riley", body: "Reply", created_at: null, path: "auth/redirect.ts", line: 15 },
+          ],
+        },
+      ],
+    };
+    const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    render(<PullDetail layout="page" projectId="p" number={142} />);
+    await flush();
+    await flush();
+    fireEvent.click(screen.getByRole("tab", { name: /^Conversation/ }));
+    await flush();
+    await flush();
+    expect(screen.getByRole("tab", { name: "Conversation · 3" })).toBeInTheDocument();
+  });
+
+  it("adds distinct GitHub review thread comments to timeline events without double-counting shared issue comments", async () => {
+    const server = createPullsServer();
+    server.detail = makePullDetail();
+    server.details = { details: [{ project_id: "p", number: 142, comment_count: 3 } as never], paused: [] };
+    server.timeline = [
+      { id: "c1", kind: "commented", actor: "sam", created_at: null, text: "Issue comment" },
+      { id: "k1", kind: "committed", actor: "riley", created_at: null, text: "Fix redirect" },
+    ];
+    server.conversation = {
+      comments: [{ id: "c1", kind: "issue", author: "sam", body: "Issue comment", created_at: null, path: null, line: null }],
+      threads: [
+        { id: "th1", path: "auth/redirect.ts", line: 15, resolved: false, comments: [{ id: "rc1", kind: "review", author: "sam", body: "Nit", created_at: null, path: "auth/redirect.ts", line: 15 }] },
+        { id: "th2", path: "auth/redirect.test.ts", line: 8, resolved: true, comments: [{ id: "rc2", kind: "review", author: "riley", body: "Done", created_at: null, path: "auth/redirect.test.ts", line: 8 }] },
+      ],
+    };
+    const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    render(<PullDetail layout="page" projectId="p" number={142} />);
+    await flush();
+    await flush();
+    fireEvent.click(screen.getByRole("tab", { name: /^Conversation/ }));
+    await flush();
+    await flush();
+    expect(screen.getByRole("tab", { name: "Conversation · 4" })).toBeInTheDocument();
+  });
+
+  it("holds the fallback Conversation count while either parallel read is still loading", async () => {
+    const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    // Case A: activity resolves early with 1 event while conversation is still in flight.
+    const serverA = createPullsServer();
+    serverA.detail = makePullDetail();
+    serverA.details = { details: [{ project_id: "p", number: 142, comment_count: 12 } as never], paused: [] };
+    serverA.timeline = [{ id: "e1", kind: "committed", actor: "ada", created_at: null, text: "Commit" }];
+    const pendingConv = serverA.defer("GET", "/api/projects/p/pulls/142/comments", { once: true });
+    const viewA = render(<PullDetail layout="page" projectId="p" number={142} />);
+    await flush();
+    await flush();
+    fireEvent.click(screen.getByRole("tab", { name: /^Conversation/ }));
+    await flush();
+    await flush();
+    expect(screen.getByRole("tab", { name: "Conversation · 12" })).toBeInTheDocument();
+    pendingConv.resolveJson({
+      comments: [],
+      threads: [{ id: "th1", path: "a.ts", line: 4, resolved: false, comments: [{ id: "rc1", kind: "review", author: "sam", body: "Note", created_at: null, path: "a.ts", line: 4 }] }],
+    });
+    await flush();
+    await flush();
+    expect(screen.getByRole("tab", { name: "Conversation · 2" })).toBeInTheDocument();
+    viewA.unmount();
+    forgetKept();
+
+    // Case B: conversation resolves empty while activity is still in flight.
+    const serverB = createPullsServer();
+    serverB.detail = makePullDetail();
+    serverB.details = { details: [{ project_id: "p", number: 142, comment_count: 12 } as never], paused: [] };
+    serverB.conversation = { comments: [], threads: [] };
+    const pendingTimeline = serverB.defer("GET", "/api/projects/p/pulls/142/timeline", { once: true });
+    render(<PullDetail layout="page" projectId="p" number={142} />);
+    await flush();
+    await flush();
+    fireEvent.click(screen.getByRole("tab", { name: /^Conversation/ }));
+    await flush();
+    await flush();
+    expect(screen.getByRole("tab", { name: "Conversation · 12" })).toBeInTheDocument();
+    pendingTimeline.resolveJson([{ id: "e1", kind: "commented", actor: "sam", created_at: null, text: "Hi" }]);
+    await flush();
+    await flush();
+    expect(screen.getByRole("tab", { name: "Conversation · 1" })).toBeInTheDocument();
+  });
+
+  it("ignores No newline at end of file lines when numbering unified diff rows", () => {
+    const rows = unifiedPatch("@@ -1,2 +1,2 @@\n-old\n\\ No newline at end of file\n+new\n\\ No newline at end of file");
+    expect(rows.map((row) => [row.line.kind, row.oldNo, row.newNo])).toEqual([
+      ["hunk", null, null],
+      ["del", 1, null],
+      ["meta", null, null],
+      ["add", null, 1],
+      ["meta", null, null],
+    ]);
   });
 });

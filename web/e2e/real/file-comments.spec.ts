@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { send, settled, startProject, type Service } from "./service";
+import { tabMenuAction } from "../support/workspacePanel";
 
 let service: Service;
 let projectId: string;
@@ -19,7 +20,7 @@ async function openEditor(page: Page, name: string, text: string) {
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill(name);
-  await palette.getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
+  await palette.getByRole("option", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
   const viewer = page.locator(".files-viewer");
   const code = viewer.getByRole("textbox", { name: `Edit ${name}` });
   await expect(code).toHaveValue(text);
@@ -38,7 +39,7 @@ test("file ranges become editable review chips and reach the persisted prompt", 
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill("review-source.md");
-  await palette.getByRole("button", { name: /review-source\.md/ }).first().click();
+  await palette.getByRole("option", { name: /review-source\.md/ }).first().click();
   const viewer = page.locator(".files-viewer");
   // A Markdown file opens as its preview; its source is where lines are commented on. Plain text files open in the editor (Engineer Designs v106), whose line threads are not built yet.
   await viewer.getByRole("radio", { name: "Source" }).click();
@@ -105,7 +106,7 @@ test("a plain text file takes line comments from the editor's gutter, as the sam
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill("editor-source.txt");
-  await palette.getByRole("button", { name: /editor-source\.txt/ }).first().click();
+  await palette.getByRole("option", { name: /editor-source\.txt/ }).first().click();
   const viewer = page.locator(".files-viewer");
   await expect(viewer.getByRole("textbox", { name: "Edit editor-source.txt" })).toHaveValue(original);
   const gutter = viewer.locator(".ed-gutw");
@@ -228,7 +229,7 @@ test("a commented line's dot opens one peek card over the code, flipping when th
   await expect(lastCard).toHaveCount(0);
 
   // Maximised, the panel is wider than 488 px: the card starts at the code's edge and stops at 420 px.
-  await page.getByRole("button", { name: "Maximise panel", exact: true }).click();
+  await tabMenuAction(page, "Maximise panel");
   await expect(page.getByRole("complementary", { name: "Thread context" })).toHaveAttribute("data-maximized", "true");
   await code.click();
   await page.keyboard.press("ControlOrMeta+End");

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PAGE_MAX, PAGE_MIN, SIZE_RANGE_SENTENCE, parseSize, type PageSize } from "./viewportResize";
 
 type Axis = "width" | "height";
@@ -11,12 +11,13 @@ type Axis = "width" | "height";
 export function DeviceSizeFields({ size, disabled, onCommit, onProblem }: { size: PageSize; disabled?: boolean; onCommit(next: PageSize): void; onProblem(line: string | null): void }) {
   const [draft, setDraft] = useState<Record<Axis, string>>({ width: String(size.width), height: String(size.height) });
   const [bad, setBad] = useState<Axis | null>(null);
+  const onProblemRef = useRef(onProblem);
+  onProblemRef.current = onProblem;
   // A size that arrives from a drag, a device or Rotate replaces what was typed.
   useEffect(() => {
     setDraft({ width: String(size.width), height: String(size.height) });
     setBad(null);
-    onProblem(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    onProblemRef.current(null);
   }, [size.width, size.height]);
   const edit = (axis: Axis, text: string) => {
     setDraft((all) => ({ ...all, [axis]: text }));

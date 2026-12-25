@@ -71,3 +71,30 @@
 .crew-model-trigger[data-compact] {
   padding: 0 6px 0 7px;
 }
+
+.crew-model-fallback-note {
+  margin: 2px 10px 6px;
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  line-height: 1.4;
+}
+
+.crew-model-setup-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  color: var(--color-text);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+.crew-model-setup-link:hover {
+  color: var(--color-accent);
+}
+
+.crew-model-setup-link:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}

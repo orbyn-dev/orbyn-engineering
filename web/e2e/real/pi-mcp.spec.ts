@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { startProject } from "./service";
+import { startProject, type Service } from "./service";
 
 /**
  * Orbyn's tools reach a real Pi (I25). The service starts the real engine host with the Pi family, the host starts a real
  * `pi --mode rpc` with Orbyn's own extension, and a small local model (Ollama, no hosted provider, no sign-in) calls an Orbyn
- * MCP tool that the service answers. The run is skipped, with a note, on a machine with no `pi`, no Ollama model or no service
- * build, so a run that did not happen says so.
+ * MCP tool that the service answers. The tracked engine host source is required. Only a missing Pi program or unavailable
+ * local model skips this run.
  *
  * Set ORBYN_E2E_PI to the `pi` program (default: the throwaway install in ~/.cache/orbyn-installs/pi2) and
  * ORBYN_E2E_PI_MODEL to an Ollama model id (default qwen3:0.6b).
@@ -29,13 +29,25 @@ const ollamaHas = async (): Promise<boolean> => {
   }
 };
 
+let dir: string | undefined;
+let service: Service | undefined;
+
+test.afterAll(async () => {
+  try {
+    await service?.stop();
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 test("a real Pi calls an Orbyn MCP tool through Orbyn's own extension", async () => {
   test.setTimeout(180_000);
-  if (!existsSync(PI) || !existsSync(HOST_MAIN) || !(await ollamaHas())) {
+  expect(existsSync(HOST_MAIN), "Missing tracked engine-host/src/main.mjs").toBe(true);
+  if (!existsSync(PI) || !(await ollamaHas())) {
     test.info().annotations.push({ type: "needs-pi", description: `Skipped: needs a pi program (${PI}) and the Ollama model ${MODEL}` });
     test.skip(true, "no pi program or Ollama model");
   }
-  const dir = mkdtempSync(join(tmpdir(), "orbyn-pi-e2e-"));
+  dir = mkdtempSync(join(tmpdir(), "orbyn-pi-e2e-"));
   const agent = join(dir, "pi-agent");
   mkdirSync(agent, { recursive: true });
   writeFileSync(
@@ -53,12 +65,13 @@ test("a real Pi calls an Orbyn MCP tool through Orbyn's own extension", async ()
   writeFileSync(join(bin, "pi"), `#!/bin/sh\nexec "${PI}" "$@"\n`);
   chmodSync(join(bin, "pi"), 0o755);
 
-  const { service, projectId } = await startProject({
+  const { service: started, projectId } = await startProject({
     discoverKnownEngines: true,
     engineHost: { program: host },
     path: [bin, dirname(process.execPath)],
     env: { ORBYN_ENGINE_HOST_PI: "1", PI_CODING_AGENT_DIR: agent },
   });
+  service = started;
   const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "pi", title: "Pi tools", model: `ollama/${MODEL}` });
   await service.api("PATCH", `/api/threads/${thread.id}`, { permission_mode: "no_approvals" });
   // Pi never asks: the one-time notice is accepted for this throwaway project, as the person would in the composer.

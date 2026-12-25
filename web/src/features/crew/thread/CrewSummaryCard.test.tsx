@@ -36,7 +36,7 @@ function makeTask(patch: Partial<FlowTaskRow> = {}): FlowTaskRow {
     updated_at: "2026-12-06T10:04:12Z",
     cells: STAGES.map((stage) => ({
       stage,
-      state: stage === "checks" ? "done" : "done",
+      state: "done",
       ...(stage === "checks" ? { passed: 2, of: 2 } : {}),
     })),
     ...patch,
@@ -464,7 +464,11 @@ describe("CrewSummaryCard", () => {
     const thread = makeThread("lead-thread-1");
     useWorkspace.setState({
       threads: { [thread.id]: thread },
-      projects: { data: [{ id: "p-app", name: "app", path: "/repo/app", trusted: true } as never], error: null, loading: false },
+      projects: {
+        data: [{ id: "p-app", name: "app", path: "/repo/app", trusted: true, is_git: true, created_at: "2026-12-06T10:00:00Z", managed: false, scratch: false }],
+        error: null,
+        loading: false,
+      },
     });
     useThreadLogs.setState({
       logs: {

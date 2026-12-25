@@ -12,7 +12,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { ModelPickerTrigger } from "../../thread";
 import { useEngineModels, useModelStore } from "../../../product/state/modelStore";
 import { PreferenceGroups } from "../rows/PreferenceRows";
-import { PreferenceInheritance } from "../rows/PreferenceInheritance";
+import { hasActiveInheritance, PreferenceInheritance } from "../rows/PreferenceInheritance";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { LABEL_TEXT } from "../providers/providerLabels";
 import { ModelResetReview } from "./ModelResetReview";
@@ -28,7 +28,8 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
   const scope = useSettingsScope();
   const engines = useWorkspace((state) => state.engines.data) ?? [];
   const modelsByEngine = useModelStore((state) => state.byEngine);
-  const result = useAsync(`project-model-defaults:${JSON.stringify(query)}`, (signal) => queryPreferences({ scope: query, keys: MODEL_DEFAULT_KEYS }, signal), { keep: true });
+  const preferencesRevision = useUi((state) => state.preferencesRevision);
+  const result = useAsync(`project-model-defaults:${preferencesRevision}:${JSON.stringify(query)}`, (signal) => queryPreferences({ scope: query, keys: MODEL_DEFAULT_KEYS }, signal), { keep: true });
   const [draft, setDraft] = useState<Edit | null>(null);
   const [review, setReview] = useState<"inherit" | { reset: string[] } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -91,31 +92,35 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
     : !selected.model ? "Automatic" : !listedModel ? selected.model : undefined;
   const inheritance = (row: NonNullable<(typeof rows)[number]>, title: string) => <PreferenceInheritance key={row.key}
     row={{ key: row.key, title }} view={row.members[0]?.view ?? row.environment} global={row.environment} members={row.members}
-    mixed={row.mixed} overrides={all ? row.overrides : []} disabled={blocked}
+    mixed={row.mixed} overrides={all ? row.overrides : []} all={all} disabled={blocked}
     onResetOverrides={(ids) => setReview({ reset: ids })}
     onOpenOverride={(id) => {
       const group = data.catalog.groups.find((entry) => entry.members.some((member) => member.project_id === id));
       if (group) scope?.select({ kind: "checkout", group_key: group.key, project_id: id });
     }} />;
   const hasOwnOverride = (row: NonNullable<(typeof rows)[number]>) =>
-    row.mixed || row.overrides.length > 0 || row.members.some((member) => member.view.source === "project");
+    row.mixed || (all && row.overrides.length > 0) || row.members.some((member) => member.view.source === "project");
   const primaryModelInheritance = !hasOwnOverride(modelRow) && hasOwnOverride(engineRow) ? engineRow : modelRow;
   const primaryTuningInheritance = !hasOwnOverride(effortRow) && hasOwnOverride(optionsRow) ? optionsRow : effortRow;
+  const showModelInheritance = hasActiveInheritance(all, primaryModelInheritance.mixed, all ? primaryModelInheritance.overrides : []);
+  const showTuningInheritance = (Boolean(selected.model) || hasOwnOverride(effortRow) || hasOwnOverride(optionsRow))
+    && hasActiveInheritance(all, primaryTuningInheritance.mixed, all ? primaryTuningInheritance.overrides : []);
   const overrides = [...new Set(rows.flatMap((row) => row?.overrides.map((entry) => entry.project_id) ?? []))];
   const hasOverride = rows.some((row) => row?.members.some((member) => member.view.source === "project"));
+  const showModelActions = showModelInheritance || (!all && hasOverride) || (all && overrides.length > 0);
   const affected = review === "inherit" ? [...new Set(rows.flatMap((row) =>
     row?.members.flatMap(({ project_id, view }) => project_id && view.source === "project" ? [project_id] : []) ?? []))]
     : review?.reset ?? [];
   return <SettingGroup>
     {review && <ModelResetReview result={data} ids={affected} disabled={blocked || !affected.length}
       onCancel={() => setReview(null)} onConfirm={() => { setReview(null); void commit(review); }} />}
-    <SettingRow title="Default model" description={all ? "Default model for new threads. Projects can override it." : "Overrides General"} actions={
-      <div className="setting-inheritance-actions">
-        {inheritance(primaryModelInheritance, "Default model")}
+    <SettingRow title="Default model" description={all ? "Default model for new threads. Projects can override it." : hasOverride ? "Overrides All projects" : "Default for new threads in this project."} actions={
+      showModelActions ? <div className="setting-inheritance-actions">
+        {showModelInheritance ? inheritance(primaryModelInheritance, "Default model") : null}
         {!all && hasOverride ? <NativeButton size="sm" variant="ghost" disabled={blocked} onClick={() => setReview("inherit")}>Inherit</NativeButton> : null}
         {all && overrides.length > 0 ? <NativeButton size="sm" variant="ghost" disabled={blocked}
           onClick={() => setReview({ reset: overrides })}>Reset all</NativeButton> : null}
-      </div>
+      </div> : undefined
     }>
       <fieldset className="preference-control" disabled={blocked} aria-busy={saving || undefined}>
         {representative ? <ModelPickerTrigger engines={engines} selected={{ engine: representative.id, model: selected.model }} disabled={blocked}
@@ -132,7 +137,7 @@ function ModelDefaults({ query, disabled }: { query: ProjectScopesQuery; disable
     </SettingRow>
     {unmanagedSentence ? <p className="setting-line-desc">{unmanagedSentence}</p> : null}
     <ModelTuning engine={representative?.id ?? null} selected={selected} mixed={tuningMixed} disabled={blocked}
-      inheritance={inheritance(primaryTuningInheritance, "Effort and options")}
+      inheritance={showTuningInheritance ? inheritance(primaryTuningInheritance, "Effort and options") : null}
       onChange={(next) => { void commit(next); }} />
     {error || result.error ? <div className="field-error" role="alert">
       {error ?? result.error?.message}
@@ -166,7 +171,7 @@ function ModelTuning({ engine, selected, mixed, disabled, inheritance, onChange 
   const description = !selected.model ? "Choose a model to set its effort and options."
     : choices.length === 0 ? "This model offers no effort or options." : "Saved with the default model.";
   return <SettingRow title="Effort and options" description={description} actions={
-    <div className="setting-inheritance-actions">{inheritance}</div>
+    inheritance ? <div className="setting-inheritance-actions">{inheritance}</div> : undefined
   }>
     <fieldset className="preference-control" disabled={disabled || choices.length === 0}>
       {choices.map((option) => {
@@ -189,27 +194,34 @@ function ModelTuning({ engine, selected, mixed, disabled, inheritance, onChange 
   </SettingRow>;
 }
 
-/** A select of the provider's known models plus Other…, which shows a field for a model id the service takes as free text. */
-export function FallbackControl({ value, save, disabled }: { value: string; save(next: string): void; disabled: boolean }) {
+/** A select of the provider's known models plus None and Other…, which shows a field for a model id the service takes as free text. */
+export function FallbackControl({ value, save, disabled, engine: engineId }: { value: string; save(next: string): void; disabled: boolean; engine?: string | null }) {
   const engines = useWorkspace((state) => state.engines.data) ?? [];
-  const engine = engines.find((entry) => entry.installed && !entry.instance_of)?.id ?? null;
+  const installed = engines.filter((entry) => entry.installed && !entry.instance_of);
+  const wanted = engineId?.trim() ?? "";
+  const engine = wanted ? installed.find((entry) => entry.id === wanted)?.id ?? null : installed[0]?.id ?? null;
   const models = useEngineModels(engine)?.models ?? [];
   const known = value === "" || models.some((model) => model.id === value);
   const [other, setOther] = useState(!known);
   const [draft, setDraft] = useState(value);
   const [touched, setTouched] = useState(false);
-  useEffect(() => { setDraft(value); }, [value]);
+  useEffect(() => { setDraft(value); setOther(!known); }, [value, known]);
   const showOther = other || !known;
   return <div className="set-fallback">
     <NativeSelect ariaLabel="Fallback model" disabled={disabled} value={showOther ? "__other" : value}
       options={[
-        ...(value === "" && !showOther ? [{ value: "", label: "Choose a model", disabled: true }] : []),
+        { value: "", label: "None" },
         ...models.map((model) => ({ value: model.id, label: model.label })),
         { value: "__other", label: "Other…" },
       ]}
       onChange={(next) => {
         if (next === "__other") { setOther(true); setTouched(false); if (known) setDraft(""); return; }
-        setOther(false);
+        if (next === "") {
+          setOther(false); setTouched(false); setDraft("");
+          if (value !== "") save("");
+          return;
+        }
+        setOther(false); setTouched(false); setDraft(next);
         save(next);
       }} />
     {showOther ? <label className="set-fallback-id"><span>Model id</span>
@@ -222,9 +234,16 @@ export function FallbackControl({ value, save, disabled }: { value: string; save
 
 /** The model a turn runs on when its own has left the provider's list; empty means none. */
 export function FallbackModel({ disabled = false }: { disabled?: boolean }) {
+  const scope = useSettingsScope();
+  const query = scope?.active ? scope.query : {};
+  const preferencesRevision = useUi((state) => state.preferencesRevision);
+  const defaults = useAsync(`fallback-default-engine:${preferencesRevision}:${JSON.stringify(query)}`,
+    (signal) => queryPreferences({ scope: query, keys: ["default_engine"] }, signal), { keep: true });
+  const engineRow = defaults.data?.rows.find((row) => row.key === "default_engine");
+  const defaultEngine = typeof engineRow?.value === "string" ? engineRow.value : null;
   return <fieldset className="preference-control" disabled={disabled}>
     <PreferenceGroups groups={[{ title: "", rows: [{ key: "fallback_model", title: "Fallback model", inheritance: true,
       description: "Used when the default model is unavailable",
-      render: (value, save, control) => <FallbackControl value={typeof value === "string" ? value : ""} save={save} disabled={control.disabled} /> }] }]} />
+      render: (value, save, control) => <FallbackControl value={typeof value === "string" ? value : ""} save={save} disabled={control.disabled} engine={defaultEngine} /> }] }]} />
   </fieldset>;
 }

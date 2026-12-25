@@ -37,21 +37,46 @@ for (const [name, theme] of THEMES) {
 }
 
 for (const [width, route, reading] of [
+  [641, "appearance", false],
   [768, "appearance", false],
+  [900, "appearance", false],
   [1024, "general", true],
+  [1440, "providers", false],
+  [1440, "appearance/theme-editor", false],
 ] as const) {
-  test(`settings title aligns with content when navigation is hidden at ${width}px`, async ({ page }) => {
+  test(`settings title aligns with content when navigation is hidden at ${width}px (${route})`, async ({ page }) => {
     if (reading) {
       await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ workspaceLayout: "reading", sidebarCollapsed: true })));
     }
     await page.setViewportSize({ width, height: 820 });
     await page.goto("/__mock/scenario/default");
     await page.goto(`/#/settings/${route}`);
+    // Settings docks its sidebar from 768px. Reading mode and <= 767px start with it folded.
+    if (!reading && width >= 768) await page.getByRole("button", { name: "Hide sidebar", exact: true }).click();
     await expect(page.locator('.shell[data-nav="hidden"] > .titlebar[data-bar="float"]')).toBeVisible();
     const title = page.locator(".settings-head .settings-title");
     const body = page.locator(".settings-body");
     await expect(title).toBeVisible();
     await expect(body).toBeVisible();
+    if (route === "providers") await expect(body.locator(".provider-workspace")).toBeVisible();
+    const bar = page.locator('.titlebar[data-bar="float"]');
+    const controls = bar.getByRole("button");
+    await expect(controls.first()).toBeVisible();
+    const first = route === "appearance/theme-editor" ? page.locator(".settings-crumbs a").first() : title;
+    if (width === 1440) {
+      // Settings stays flush-left with its body below the floating title bar.
+      await expect(first).toBeVisible();
+      const titlebarH = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--titlebar-h").trim());
+      await expect(page.locator(".settings-main")).toHaveCSS("padding-top", titlebarH);
+    }
+    await expect.poll(async () => {
+      const rect = await first.boundingBox();
+      if (!rect) return false;
+      return controls.evaluateAll((buttons, title) => buttons.every(button => {
+        const b = button.getBoundingClientRect();
+        return b.right <= title.x || b.left >= title.x + title.width || b.bottom <= title.y || b.top >= title.y + title.height;
+      }), rect);
+    }).toBe(true);
     await expect.poll(async () => {
       const titleX = (await title.boundingBox())?.x ?? -1;
       const contentX = await body.evaluate((element) => element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft));

@@ -101,8 +101,6 @@ export function replayAcp(
   const failures = [];
   const outbound = [];
   const ignoredOutbound = [];
-  const hostRequestMethods = new Map(); // our jsonrpc id -> method
-  const hostRequestOrigins = new Map(); // our jsonrpc id -> the child that wrote it
   const hostRequestsByMethod = new Map(); // method -> [{id, origin}, oldest first]
   const agentRequests = new Map(); // the agent's request id -> {method, origin}
   const sessionHandlers = new Map(); // ACP sessionId -> the child that session belongs to
@@ -213,8 +211,6 @@ export function replayAcp(
         outboundResponses.push({ method: request.method, result: frame.result });
       }
       if (frame.method !== undefined && frame.id !== undefined) {
-        hostRequestMethods.set(frame.id, frame.method);
-        hostRequestOrigins.set(frame.id, origin);
         const pending = hostRequestsByMethod.get(frame.method) ?? [];
         pending.push({ id: frame.id, origin });
         hostRequestsByMethod.set(frame.method, pending);

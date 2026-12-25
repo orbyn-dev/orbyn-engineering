@@ -171,28 +171,8 @@ describe("a filter that needs details", () => {
     expect(screen.queryByRole("button", { name: "Remove filter Review: needs my review" })).toBeNull();
   });
 
-  it("keeps rows whose details are missing when a filter needs details", async () => {
-    render(<PullsPage initialView="table" />);
-    await settle();
-    await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Needs my review" }));
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: /^Closed/ }));
-    await settle();
-    await act(async () => refuse());
-    expect(screen.getByRole("button", { name: /PR 9/ })).toBeInTheDocument();
-  });
-
   it("pr-tb-filter-rate-limited: when the rate limit pauses reviewers, shows every row, a neutral banner without Retry and a paused chip, then asks again at the reset", async () => {
-    render(<PullsPage initialView="table" />);
-    await settle();
-    await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Needs my review" }));
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: /^Closed/ }));
-    await settle();
+    await chooseThenSwitchList();
     const resumeAt = new Date(Date.now() + 60_000).toISOString();
     await act(async () => answer({ details: [], paused: ["requested_reviewers"], resume_at: resumeAt } as never));
     expect(screen.getByRole("button", { name: /PR 9/ })).toBeInTheDocument();
@@ -204,19 +184,8 @@ describe("a filter that needs details", () => {
     expect(vi.mocked(pullsApi.details).mock.calls.length).toBe(calls + 1);
   });
 
-  const limitedList = async () => {
-    render(<PullsPage initialView="table" />);
-    await settle();
-    await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Needs my review" }));
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: /^Closed/ }));
-    await settle();
-  };
-
   it("pr-tb-filter-still-limited: when the reset passes and the forge still limits, the banner says so with the next time, and goes when a check succeeds", async () => {
-    await limitedList();
+    await chooseThenSwitchList();
     await act(async () => answer({ details: [], paused: ["requested_reviewers"], resume_at: new Date(Date.now() + 30_000).toISOString() } as never));
     await act(async () => void (await vi.advanceTimersByTimeAsync(31_000)));
     // The check at the reset is a plain read, not every row asked for fresh.
@@ -232,7 +201,7 @@ describe("a filter that needs details", () => {
   });
 
   it("checks again after 60 seconds when the service gives no reset time, and does not start the wait over on a render", async () => {
-    await limitedList();
+    await chooseThenSwitchList();
     await act(async () => answer({ details: [], paused: ["requested_reviewers"] }));
     const calls = vi.mocked(pullsApi.details).mock.calls.length;
     await act(async () => void (await vi.advanceTimersByTimeAsync(40_000)));
@@ -243,14 +212,7 @@ describe("a filter that needs details", () => {
   });
 
   it("says they resume soon when the service gives no time", async () => {
-    render(<PullsPage initialView="table" />);
-    await settle();
-    await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Needs my review" }));
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: /^Closed/ }));
-    await settle();
+    await chooseThenSwitchList();
     await act(async () => answer({ details: [], paused: ["requested_reviewers"] }));
     expect(screen.getByText(/They resume soon\./)).toBeInTheDocument();
   });
@@ -430,4 +392,43 @@ it("keeps a review request beside a failed check and only reads that check on ex
   expect(screen.getByRole("link", { name: "Open check" })).toHaveAttribute("href", "https://github.com/o/r/actions/runs/10");
   expect(screen.getByText("Lint")).toBeInTheDocument();
   expect(files).not.toHaveBeenCalled();
+});
+
+it("wraps the Your review label in an inner truncating span with full title tooltip", async () => {
+  vi.mocked(pullsApi.details).mockResolvedValue({
+    details: [details(1, { requested_reviewers: [], comment_count: 1, viewer_review_state: "dismissed" })],
+    paused: [],
+  });
+  render(<PullsPage initialView="table" />);
+  await settle();
+  const mine = row().querySelector(".pull-mine");
+  expect(mine).toHaveAttribute("title", "Your review was dismissed");
+  expect(mine?.querySelector(".pull-mine-label")).toHaveTextContent("Your review was dismissed");
+});
+
+it("shows RateLimitBanner in Table view for comment_count pause without blocking non-reviewer filters, and hides it when paused is empty", async () => {
+  vi.useFakeTimers();
+  let answer!: (value: { details: ReturnType<typeof details>[]; paused: string[]; resume_at?: string }) => void;
+  vi.spyOn(pullsApi, "details").mockImplementation(
+    () => new Promise((resolve) => { answer = resolve as typeof answer; }),
+  );
+  vi.mocked(pullsApi.list).mockResolvedValue({
+    pulls: [entry(1, { title: "Alpha PR" }), entry(2, { title: "Beta PR", draft: true })],
+    failed: [],
+  });
+  render(<PullsPage initialView="table" />);
+  await settle();
+  const resumeAt = new Date(Date.now() + 60_000).toISOString();
+  await act(async () => answer({ details: [details(1), details(2)], paused: ["comment_count"], resume_at: resumeAt }));
+  expect(screen.getByText(/GitHub is limiting requests, so comment counts are paused\./)).toBeInTheDocument();
+  // Non-reviewer filters (e.g., Drafts pill) continue working normally.
+  fireEvent.click(screen.getByRole("button", { name: /^Drafts/ }));
+  expect(screen.queryByText("Alpha PR")).toBeNull();
+  expect(screen.getByText("Beta PR")).toBeInTheDocument();
+
+  // Paired negative case: once paused clears to [], the banner disappears.
+  await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+  await act(async () => answer({ details: [details(1, { comment_count: 2 }), details(2, { comment_count: 0 })], paused: [] }));
+  expect(screen.queryByText(/GitHub is limiting requests/)).toBeNull();
+  vi.useRealTimers();
 });

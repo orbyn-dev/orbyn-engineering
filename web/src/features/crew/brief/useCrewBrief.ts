@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { useWorkspace } from "../../../product/state/workspace";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
 import { flowApi } from "../flow/live/api";
-import { useCrewFlag } from "../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../product/state/connection";
 import type { CrewBriefProject } from "./model";
 
 type Read =

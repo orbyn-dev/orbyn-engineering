@@ -7,7 +7,8 @@ import {
   chiefUnavailable as unavailable,
   postThreadChannel,
   readDraftCrewState,
-  resolveConfiguredFaceStyle,
+  resolveConfiguredBotAvatar,
+  useBotStateReaction,
   useCrewFlag,
   useCrewProfiles,
   type CrewThreadMode,
@@ -65,14 +66,14 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
         chief ? readPreferences(projectId, current.signal) : null,
       ]);
       if (current.signal.aborted) return changed;
+      if (JSON.stringify(fresh.chief) !== JSON.stringify(chief)) {
+        setResult({ ...current, state: fresh });
+        return changed;
+      }
       const activeEngine = selectedEngine ?? fresh.chief?.engine ?? chief?.engine;
       const disabled = preferences?.find(({ key }) => key === "disabled_engines")?.value;
       if (preferences && activeEngine && (!Array.isArray(disabled) || disabled.includes(activeEngine))) {
         throw new Error(unavailable);
-      }
-      if (JSON.stringify(fresh.chief) !== JSON.stringify(chief)) {
-        setResult({ ...current, state: fresh });
-        return changed;
       }
       if (fresh.status !== status) {
         setResult({ ...current, state: fresh });
@@ -104,7 +105,9 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
     return "blocked";
   };
 
-  const chiefFaceStyle = resolveConfiguredFaceStyle(global, profile, "chief_of_staff");
+  const chiefAvatar = resolveConfiguredBotAvatar(global, profile, "chief_of_staff");
+  const chiefState = busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle";
+  const chiefReaction = useBotStateReaction(`draft:${projectId ?? "none"}`, chiefState);
 
   return {
     crewEnabled, chief, status, mode, loading,
@@ -112,7 +115,17 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
     modeToggle: crewEnabled ? (
       <>
         <span title="Chief of Staff" className="composer-chief">
-          <BotFace role="chief_of_staff" faceStyle={chiefFaceStyle} size={28} label="Chief of Staff" state={busy ? "working" : loading ? "thinking" : current?.error ? "failed" : "idle"} />
+          <BotFace
+            role="chief_of_staff"
+            faceStyle={chiefAvatar.faceStyle}
+            shape={chiefAvatar.silhouetteShape}
+            color={chiefAvatar.colorHex}
+            phaseSeed={projectId ?? "draft-chief"}
+            size={28}
+            label="Chief of Staff"
+            state={chiefState}
+            reaction={chiefReaction}
+          />
         </span>
         {!loading && !current?.error ? (
           <ThreadModeToggle
@@ -122,7 +135,9 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
             teamTitle={
               status === "stale" || status === "proposed" || status === "probing"
                 ? "Finish Crew setup for this project to use Team mode"
-                : "Set up Crew for this project to use Team mode"
+                : status === "ready"
+                  ? "Configure Chief of Staff for this project to use Team mode"
+                  : "Set up Crew for this project to use Team mode"
             }
             onChange={(next) => setModeOverride({ scope, mode: next })}
           />
@@ -136,7 +151,6 @@ export function useDraftCrewControls(projectId: string | null, busy: boolean) {
       </div>
     ) : null,
     isBlockedFor: (_text: string) => !!reason,
-    preLaunchBlockReason: (_text: string, _attachments: boolean) => reason,
     preflightCheck,
     rememberForThread: (threadId: string) => {
       if (crewEnabled) rememberInitialThreadMode(threadId, mode);

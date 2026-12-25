@@ -45,6 +45,32 @@ export interface ContextMenuProps {
 const EDGE_MARGIN = 8;
 const ANCHOR_GAP = 6;
 
+/** Arrow/Home/End focus navigation across enabled `[role="menuitem"]` buttons inside a menu container. */
+export function handleMenuItemKeyDown(
+  event: KeyboardEvent<HTMLElement>,
+  container: HTMLElement | null,
+): void {
+  const items = [
+    ...(container?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []),
+  ];
+  if (items.length === 0) return;
+  const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    items[(currentIdx + 1 + items.length) % items.length]?.focus();
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    items[(currentIdx - 1 + items.length) % items.length]?.focus();
+  } else if (event.key === "Home") {
+    event.preventDefault();
+    items[0]?.focus();
+  } else if (event.key === "End") {
+    event.preventDefault();
+    items[items.length - 1]?.focus();
+  }
+}
+
 export function ContextMenu({
   sections,
   open,
@@ -114,25 +140,7 @@ export function ContextMenu({
   if (!open || !host) return null;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const items = [
-      ...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []),
-    ];
-    if (items.length === 0) return;
-    const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
-
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      items[(currentIdx + 1 + items.length) % items.length]?.focus();
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      items[(currentIdx - 1 + items.length) % items.length]?.focus();
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      items[0]?.focus();
-    } else if (event.key === "End") {
-      event.preventDefault();
-      items[items.length - 1]?.focus();
-    }
+    handleMenuItemKeyDown(event, menuRef.current);
   };
 
   const visibleSections = sections.filter((section) => section.items.length > 0);

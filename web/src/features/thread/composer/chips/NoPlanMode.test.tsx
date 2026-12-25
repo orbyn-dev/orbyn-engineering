@@ -6,8 +6,8 @@ import type { Run, SlashCommand, Thread } from "../../../../api/types";
 import { useComposerChips } from "../../../../product/state/composerChipStore";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { LabsSection } from "../../../settings/sections/LabsSection";
 import { SETTINGS } from "../../../settings/settingsSearch";
+import { ChatSection } from "../../../settings/sections/ChatSection";
 import { Composer } from "../Composer";
 import { controlsMenuItems } from "./controlsMenu";
 import { loadSuggestions } from "../input/suggestions";
@@ -79,8 +79,8 @@ it("folds no Plan entry into the narrow controls menu", () => {
   expect(items.map((item) => item.label)).not.toContain("Plan");
 });
 
-it("has no Plan mode switch in Labs or in settings search, and no saved plan preference", () => {
-  render(<LabsSection />);
+it("has no Plan mode switch in Chat or in settings search, and no saved plan preference", () => {
+  render(<ChatSection />);
   expect(screen.queryByRole("switch", { name: "Plan mode" })).toBeNull();
   expect(screen.queryByText(/Shift\+Tab/)).toBeNull();
   expect(SETTINGS.map((item) => item.title)).not.toContain("Plan mode");

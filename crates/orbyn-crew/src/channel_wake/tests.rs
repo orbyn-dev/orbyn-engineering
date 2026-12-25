@@ -118,16 +118,16 @@ fn fast_bot_finishing_before_parent_ends_flushes_on_parent_completion_or_discard
 }
 
 #[test]
-fn all_stopped_discards_wake_while_mixed_done_and_stopped_wakes() {
+fn all_stopped_wakes_the_chief_and_mixed_done_and_stopped_wakes() {
     let mut coord = ChannelWakeCoordinator::default();
     coord.register_delegation("th-1", "run-p1", "t-1");
     coord.on_parent_run_ended("th-1", "run-p1", RunState::Completed, 20);
-    assert!(
-        coord
-            .on_bot_settled("th-1", outcome("build", "t-1", "Stopped", None), 20)
-            .ready
-            .is_none()
-    );
+    let stopped = coord
+        .on_bot_settled("th-1", outcome("build", "t-1", "Stopped", None), 20)
+        .ready
+        .expect("all-Stopped batch must still wake the Chief")
+        .prompt;
+    assert!(stopped.contains("status=Stopped") && stopped.contains("t-1"));
 
     coord.register_delegation("th-1", "run-p2", "t-2");
     coord.register_delegation("th-1", "run-p2", "t-3");
@@ -187,7 +187,7 @@ fn xml_breakout_and_secrets_are_neutralized_and_consecutive_cap_holds_until_huma
             .is_some()
     );
 
-    // Third consecutive wake is capped.
+    // Third consecutive wake is capped, but the batch is preserved rather than dropped.
     coord.register_delegation("th-1", "run-p3", "t-3");
     coord.on_parent_run_ended("th-1", "run-p3", RunState::Completed, 2);
     assert!(
@@ -196,10 +196,17 @@ fn xml_breakout_and_secrets_are_neutralized_and_consecutive_cap_holds_until_huma
             .ready
             .is_none()
     );
+    assert!(
+        coord.has_pending_batches("th-1"),
+        "a capped wake batch must stay pending for a later flush"
+    );
 
-    // Human message resets counter.
+    // Human message resets both counters; the preserved batch can flush and a new one can wake.
     assert!(coord.on_human_message("th-1"));
     assert!(!coord.on_human_message("th-1"));
+    let preserved = coord.take_ready_wakes("th-1", 2);
+    assert_eq!(preserved.len(), 1);
+    assert!(preserved[0].prompt.contains("capped"));
     coord.register_delegation("th-1", "run-p4", "t-4");
     coord.on_parent_run_ended("th-1", "run-p4", RunState::Completed, 2);
     assert!(

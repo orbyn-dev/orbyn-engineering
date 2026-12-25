@@ -5,16 +5,13 @@
 import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { helperError as runtimeError } from "./helpers.mjs";
 
 const BACKGROUND_SHELL_HOOK = Symbol.for("@cursor/sdk.backgroundShell");
 const MAX_INLINE_IMAGE_DATA_CHARS = 4 * 1024 * 1024;
 const ONE_SHOT_CLOSE_GRACE_MS = 3000;
 
 const backgroundShellListeners = new Map();
-
-function runtimeError(name, message, kind) {
-  return Object.assign(new Error(message), { name, kind });
-}
 
 /**
  * Registers a listener for `@cursor/sdk` background shell lifecycle events for `agentId`.
@@ -297,7 +294,7 @@ async function closeWithGrace(agent) {
  * Isolated toolless one-shot text generation using `@cursor/sdk` `Agent.create({ tools: [] })`.
  * Retries with `sandboxOptions: { enabled: false }` if the host lacks sandbox support.
  */
-export async function runCursorOneShot({ sdkModule, apiKey, prompt, model, cwd, platform = process.platform }) {
+export async function runCursorOneShot({ sdkModule, apiKey, prompt, model, cwd, env, platform = process.platform }) {
   if (typeof prompt !== "string" || prompt.trim() === "") {
     throw runtimeError("InvalidRequest", "one_shot requires a non-empty prompt.", "invalid_request");
   }
@@ -320,6 +317,7 @@ export async function runCursorOneShot({ sdkModule, apiKey, prompt, model, cwd, 
       tools: [],
       local: {
         cwd: effectiveCwd,
+        ...(env !== undefined ? { env } : {}),
         autoReview: false,
         sandboxOptions: { enabled: sandboxEnabled },
         settingSources: [],

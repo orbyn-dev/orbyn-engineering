@@ -33,7 +33,6 @@ export function syncLine(sync: AccountSyncView): SyncLine {
 
 /** Whether a sync is running now: the row says "Syncing…" with no count (the service does not report one), and only Pause is offered. */
 export function isSyncing(sync: AccountSyncView): boolean {
-  if (refused(sync)) return false;
   return sync.kind === "syncing" || sync.kind === "signing_in" || sync.kind === "throttled" || (sync.kind === "online" && sync.waiting > 0);
 }
 

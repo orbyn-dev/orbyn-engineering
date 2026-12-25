@@ -422,3 +422,82 @@ async fn create_issue_attribution_respects_explicit_bound_and_remote_project_pre
         .unwrap();
     assert_eq!(bound_off.body, "Details");
 }
+
+#[tokio::test]
+async fn connect_and_disconnect_refuse_before_mutating_state_when_issues_disabled() {
+    use crate::store::{TrackerConnection, tracker_name};
+
+    let dir = crate::testing::TempDir::new();
+    let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.issues = false;
+    config.engines.lookup_latest = false;
+    config.engines.known_engine_ids = Some(Vec::new());
+    let core = Core::open(config).expect("test core opens");
+    let creds = Credentials::new(
+        Arc::new(crate::credentials::MemoryBackend::default()),
+        "test",
+    );
+    core.issues.set_credentials(creds);
+
+    // 1. connect_issue_tracker must fail before saving keychain token or DB row.
+    let connect_err = core
+        .connect_issue_tracker(
+            TrackerKind::Linear,
+            ConnectTracker {
+                host: None,
+                scope: Some("ENG".into()),
+                token: Some("lin-secret".into()),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(connect_err, CoreError::NotFound(_)),
+        "{connect_err:?}"
+    );
+    assert!(core.store.tracker_connections().unwrap().is_empty());
+    assert!(
+        core.issues
+            .creds()
+            .tracker_token(tracker_name(TrackerKind::Linear))
+            .unwrap()
+            .is_none(),
+        "disabled connect_issue_tracker must not persist keychain token"
+    );
+
+    // 2. Seed an existing token and DB row; disconnect_issue_tracker must fail before deleting them.
+    core.issues
+        .creds()
+        .tracker_save(tracker_name(TrackerKind::Linear), "existing-secret")
+        .unwrap();
+    core.store
+        .put_tracker(
+            &TrackerConnection {
+                tracker: TrackerKind::Linear,
+                host: Some("https://api.linear.app".into()),
+                scopes: vec!["ENG".into()],
+            },
+            "2026-11-01T00:00:00Z",
+        )
+        .unwrap();
+
+    let disconnect_err = core
+        .disconnect_issue_tracker(TrackerKind::Linear)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(disconnect_err, CoreError::NotFound(_)),
+        "{disconnect_err:?}"
+    );
+    assert_eq!(core.store.tracker_connections().unwrap().len(), 1);
+    assert_eq!(
+        core.issues
+            .creds()
+            .tracker_token(tracker_name(TrackerKind::Linear))
+            .unwrap()
+            .as_ref()
+            .map(|t| t.as_str()),
+        Some("existing-secret"),
+        "disabled disconnect_issue_tracker must not remove keychain token"
+    );
+}

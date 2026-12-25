@@ -1,11 +1,11 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
-import { NativeButton, StatusPill, type StatusPillTone } from "../../../ui/native";
+import { NativeButton } from "../../../ui/native";
 import { SettingRow } from "../rows/SettingRow";
 import { SettingsBanner } from "../rows/SettingsBanner";
-import { KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type KeyStorage, type StorageChoice, engineHostApi, useKeyStorage, plain } from "../../enginehost";
-import { reasonOf } from "./HostParts";
+import { KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type Chip, type KeyStorage, type StorageChoice, engineHostApi, useKeyStorage, plain } from "../../enginehost";
+import { HostPill, reasonOf } from "./HostParts";
 import "./engineHost.css";
 
 /**
@@ -18,7 +18,6 @@ import "./engineHost.css";
 
 type Variant = "list" | "detail";
 type Step = "ask" | "enter" | "replace" | "remove";
-type Chip = { label: string; tone: "ok" | "info" | "err" | "plain"; spin?: boolean };
 
 const CHIPS = new Map<string, Chip>(Object.entries({
   not_asked: { label: "Not asked", tone: "plain" },
@@ -34,7 +33,7 @@ const CHIPS = new Map<string, Chip>(Object.entries({
 }));
 
 /** A choice the service sent that this screen does not know is Unknown; it never looks like Saved. */
-const chipOf = (choice: string): Chip => (typeof choice === "string" ? CHIPS.get(choice) : undefined) ?? { label: "Unknown", tone: "plain" };
+const chipOf = (choice: string): Chip => CHIPS.get(choice) ?? { label: "Unknown", tone: "plain" };
 
 function line(name: string, choice: StorageChoice, variant: Variant): string {
   switch (choice) {
@@ -62,17 +61,6 @@ const bannerOf = (name: string, choice: StorageChoice): { text: string; retry: b
     default: return null;
   }
 };
-
-function StateChip({ chip }: { chip: Chip }) {
-  const tone: StatusPillTone = chip.tone === "ok"
-    ? "done"
-    : chip.tone === "err"
-      ? "failed"
-      : chip.tone === "info"
-        ? (chip.spin ? "working" : "waiting")
-        : "idle";
-  return <StatusPill tone={tone} label={chip.label} />;
-}
 
 /** The one hidden field and its two buttons. The value is read once, on Save key, and the field is emptied at that moment. */
 function KeyDialog({ title, lead, label, busy, error, onCancel, onSave }: {
@@ -111,7 +99,7 @@ function KeyDialog({ title, lead, label, busy, error, onCancel, onSave }: {
 }
 
 /** Everything one engine's key row can do: the dialogs, one write per click, and the ways the keychain refuses. */
-function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
+function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void, onChanged?: () => void) {
   const name = plain(row.name);
   const [step, setStep] = useState<Step | null>(null);
   const [busy, setBusy] = useState<"saving" | "removing" | "declining" | null>(null);
@@ -134,6 +122,7 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
       replace(next);
       setFailed(null);
       setStep(null);
+      onChanged?.();
     } catch (failure) {
       onFail(failure);
     } finally {
@@ -203,7 +192,7 @@ function useEntry(row: KeyStorage, replace: (next: KeyStorage) => void) {
       {step === "replace" ? <KeyDialog title={`Replace ${name}’s API key`} lead="Paste the new key. Replaces the saved key once stored." label="New API key" busy={busy === "saving"} error={error} onCancel={close} onSave={save} /> : null}
       {step === "remove" ? (
         <ConfirmDialog title={`Remove ${name}’s API key from the keychain?`} tone="danger" cancelFocus onClose={close} confirmLabel="Remove key" onConfirm={remove}>
-          <p>Deletes the saved key. {name} falls back to its own sign-in; running threads keep going.</p>
+          <p>Deletes the saved key and stops running {name} threads, including named accounts.</p>
         </ConfirmDialog>
       ) : null}
     </>
@@ -242,7 +231,7 @@ function GroupRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage)
       <div role="row" className="set-tr">
         <span role="cell"><span className="set-mark set-mark-logo" title={entry.name}><ProviderLogo provider={row.engine_id} size={16} decorative /></span></span>
         <span role="cell"><span className="name">{entry.name}</span><br /><span className="sub eh-sub">{line(entry.name, entry.choice, "list")}</span></span>
-        <span role="cell" className="eh-chips"><StateChip chip={chipOf(entry.choice)} /></span>
+        <span role="cell" className="eh-chips"><HostPill chip={chipOf(entry.choice)} /></span>
         <span role="cell" className="row-actions">{entry.actions("list")}</span>
       </div>
       {entry.banner ? <div role="row" className="eh-row-error"><span role="cell"><Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /></span></div> : null}
@@ -267,25 +256,48 @@ export function KeyStorageGroup() {
   );
 }
 
-function DetailRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage): void }) {
-  const entry = useEntry(row, replace);
+function DetailRow({ row, replace, envVar, onChanged }: { row: KeyStorage; replace(next: KeyStorage): void; envVar?: string; onChanged?(): void }) {
+  const entry = useEntry(row, replace, onChanged);
   return (
     <>
       {entry.banner ? <Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /> : null}
       <SettingRow title="API key" description={line(entry.name, entry.choice, "detail")}>
-        <StateChip chip={chipOf(entry.choice)} />{entry.actions("detail")}
+        <HostPill chip={chipOf(entry.choice)} />{entry.actions("detail")}
       </SettingRow>
       {entry.notice ? <p className="setting-line-desc" role="status">{entry.notice}</p> : null}
-      <p className="setting-line-desc eh-caption">Saved per engine in your system keychain when enabled.</p>
+      <p className="setting-line-desc eh-caption">
+        {envVar
+          ? <>Saved in your system keychain as <code>{envVar}</code> when enabled.</>
+          : "Saved per engine in your system keychain when enabled."}
+      </p>
       {entry.dialogs}
     </>
   );
 }
 
-/** The API key row on one engine's detail page. Nothing when the service does not offer this engine. */
-export function KeyStorageRow({ engineId }: { engineId: string }) {
+export interface KeyStorageState {
+  rows: KeyStorage[] | null;
+  replace(next: KeyStorage): void;
+}
+
+function ManagedKeyStorageRow({ engineId, envVar, onChanged }: { engineId: string; envVar?: string; onChanged?(): void }) {
   const { rows, replace } = useKeyStorage();
   const row = rows?.find((entry) => entry.engine_id === engineId);
   if (!rows || !row) return null;
-  return <DetailRow row={row} replace={replace} />;
+  return <DetailRow row={row} replace={replace} envVar={envVar} onChanged={onChanged} />;
+}
+
+/** The API key row on one engine's detail page. Nothing when the service does not offer this engine. */
+export function KeyStorageRow({ engineId, envVar, onChanged, storage }: {
+  engineId: string;
+  envVar?: string;
+  onChanged?(): void;
+  storage?: KeyStorageState;
+}) {
+  if (storage) {
+    const row = storage.rows?.find((entry) => entry.engine_id === engineId);
+    if (!storage.rows || !row) return null;
+    return <DetailRow row={row} replace={storage.replace} envVar={envVar} onChanged={onChanged} />;
+  }
+  return <ManagedKeyStorageRow engineId={engineId} envVar={envVar} onChanged={onChanged} />;
 }

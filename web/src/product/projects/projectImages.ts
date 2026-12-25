@@ -39,7 +39,9 @@ interface Entry {
   deadline?: ReturnType<typeof setTimeout>;
 }
 const entries = new Map<string, Entry>();
-const subscribers = new Map<string, { project: Identity; listeners: Set<() => void>; timer: ReturnType<typeof setInterval> }>();
+const subscribers = new Map<string, { project: Identity; listeners: Set<() => void>; timer: ReturnType<typeof setInterval> | null }>();
+const documentHidden = () => typeof document !== "undefined" && (document.visibilityState === "hidden" || document.hidden);
+let watchingVisibility = false;
 const MAX_ENTRIES = 128;
 const MAX_BYTES = 8 * 1024 * 1024;
 const REQUEST_DEADLINE = 30_000;
@@ -154,16 +156,42 @@ function ensure(key: string, project: Identity) {
     });
 }
 export function readProjectImage(key: string): string | null { return entries.get(key)?.url ?? null; }
+function stopTimer(subscribed: { timer: ReturnType<typeof setInterval> | null }) {
+  if (subscribed.timer === null) return;
+  clearInterval(subscribed.timer);
+  subscribed.timer = null;
+}
+function startTimer(key: string, subscribed: { project: Identity; timer: ReturnType<typeof setInterval> | null }) {
+  if (subscribed.timer !== null || documentHidden()) return;
+  subscribed.timer = setInterval(() => { if (!documentHidden()) ensure(key, subscribed.project); }, MISS_TTL);
+}
+function onVisibilityChange() {
+  for (const [key, subscribed] of subscribers) {
+    if (documentHidden()) stopTimer(subscribed);
+    else { startTimer(key, subscribed); ensure(key, subscribed.project); }
+  }
+}
 export function subscribeProjectImage(key: string, project: Identity, listener: () => void): () => void {
   let subscribed = subscribers.get(key);
   if (!subscribed) {
-    subscribed = { project: { ...project }, listeners: new Set(), timer: setInterval(() => ensure(key, project), MISS_TTL) };
+    subscribed = { project: { ...project }, listeners: new Set(), timer: null };
     subscribers.set(key, subscribed);
+    if (!watchingVisibility && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      watchingVisibility = true;
+    }
+    startTimer(key, subscribed);
   }
   subscribed.listeners.add(listener); ensure(key, subscribed.project);
   return () => {
     subscribed.listeners.delete(listener);
-    if (!subscribed.listeners.size) { clearInterval(subscribed.timer); subscribers.delete(key); }
+    if (!subscribed.listeners.size) {
+      stopTimer(subscribed); subscribers.delete(key);
+      if (!subscribers.size && watchingVisibility && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        watchingVisibility = false;
+      }
+    }
   };
 }
 export function rejectProjectImage(key: string, url: string): void {

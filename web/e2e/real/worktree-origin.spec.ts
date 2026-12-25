@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startProject, type Service } from "./service";
 
@@ -38,7 +37,7 @@ test.beforeAll(async () => {
   // repository in place, and fetches that remote when it makes the worktree in the second step.
   ({ service, projectId } = await startProject({ fakeEngines: true, forge: true }));
   // Another clone pushes a new commit to that origin: the project's own HEAD does not move.
-  const holder = mkdtempSync(join(tmpdir(), "origin-head-"));
+  const holder = join(service.dataDir, "..", "origin-head");
   execFileSync("git", ["clone", "-q", service.remote, holder], { stdio: "ignore" });
   writeFileSync(join(holder, "origin.txt"), "advanced origin\n");
   git(holder, "add", ".");

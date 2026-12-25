@@ -46,6 +46,14 @@ describe("composer code blocks", () => {
     expect(indentCodeLines("```\ncode\n```", 8, 8, true)).toBeNull();
   });
 
+  it("outdents code lines with 3 or more leading spaces and whitespace-only lines", () => {
+    const nested = "```ts\n    code\n   \n```";
+    const lifted = indentCodeLines(nested, 6, 18, true);
+    expect(lifted?.text).toBe("```ts\n  code\n \n```");
+    const liftedAgain = indentCodeLines(lifted!.text, lifted!.start, lifted!.end, true);
+    expect(liftedAgain?.text).toBe("```ts\ncode\n\n```");
+  });
+
   it("closes the block on Enter from its empty last line", () => {
     const text = "```js\nlet a = 1;\n";
     const next = exitCodeBlock(text, text.length);

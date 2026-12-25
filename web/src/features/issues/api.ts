@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import type { ApiFailure } from "../../api/client";
 import type { IssuesApi, TrackerKind, TrackerRow } from "./contract";
 import { createLiveIssuesApi } from "./http";
+import { createApiSlot } from "../../lib/async/apiSlot";
 import { useAsync } from "../../lib/useAsync";
 import { loadDevMock } from "../../product/devMocks";
 
@@ -9,12 +11,10 @@ import { loadDevMock } from "../../product/devMocks";
  * routes do not exist), stays quiet: the service "reports nothing", the Issues entry stays out of the sidebar, no chip draws, no
  * row has a marker and no error shows. Any other answer turns the real routes on. Tests and the dev-only preview install the mock.
  */
-let current: IssuesApi = createLiveIssuesApi();
-let version = 0;
 type Refused = "sort" | "edit" | "state" | "comment" | "create" | "react";
 /** What this service refused as "no such route" (404 or 405) on first use: those controls go back to Planned for the life of this client. */
 const refused = new Set<Refused>();
-const listeners = new Set<() => void>();
+const slot = createApiSlot<IssuesApi>(() => createLiveIssuesApi(), () => refused.clear());
 
 // Dev only: `#/preview/issues` installs the mock so the screens can be seen before the routes exist. In a
 // production build the flag is false, this branch is dead code and the mock is never emitted.
@@ -24,30 +24,20 @@ if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.start
   });
 }
 
-export const issuesApi = (): IssuesApi => current;
+export const issuesApi = (): IssuesApi => slot.get();
 
 /** Tests and the dev-only preview install the mock here; `null` puts a fresh live client back, which asks the service again. */
 export function setIssuesApi(next: IssuesApi | null): void {
-  current = next ?? createLiveIssuesApi();
-  refused.clear();
-  version += 1;
-  for (const listener of listeners) listener();
+  slot.set(next);
 }
 
 /** Changes when the client is swapped, so a screen reads again from the new one. */
 export function useApiVersion(): number {
-  const [seen, setSeen] = useState(version);
-  useEffect(() => {
-    const listener = () => setSeen(version);
-    listeners.add(listener);
-    listener();
-    return () => { listeners.delete(listener); };
-  }, []);
-  return seen;
+  return slot.useVersion();
 }
 
 /** The trackers the service reports; `rows` is `null` while loading and when the service reports none at all. */
-export function useTrackers(): { rows: TrackerRow[] | null; settled: boolean; reload(): void; refresh(): void; replace(next: TrackerRow): void } {
+export function useTrackers(): { rows: TrackerRow[] | null; status: "loading" | "ready" | "error"; error: ApiFailure | null; settled: boolean; reload(): void; refresh(): void; replace(next: TrackerRow): void } {
   const seen = useApiVersion();
   const read = useAsync(`issues:trackers:${seen}`, (signal) => issuesApi().trackers(signal));
   const rows = read.status === "ready" ? read.data : null;
@@ -61,7 +51,7 @@ export function useTrackers(): { rows: TrackerRow[] | null; settled: boolean; re
     latest.current = updated;
     setData(updated);
   };
-  return { rows, settled: read.status !== "loading", reload: read.reload, refresh: () => void read.refreshQuietly(), replace };
+  return { rows, status: read.status, error: read.status === "error" ? read.error : null, settled: read.status !== "loading", reload: read.reload, refresh: () => void read.refreshQuietly(), replace };
 }
 
 export type { TrackerKind };
@@ -79,7 +69,7 @@ export function markNotOffered(what: Refused): void {
   for (const listener of refusedListeners) listener();
 }
 
-function useRefused(what: Refused): boolean {
+export function useRefused(what: Refused): boolean {
   const [, tick] = useState(0);
   useEffect(() => {
     const listener = () => tick((n) => n + 1);
@@ -105,24 +95,4 @@ export function useSortOffered(): boolean {
   const offered = useEditOffered();
   const sortRefused = useRefused("sort");
   return offered && !sortRefused;
-}
-
-/** Whether a state change was refused as "no such route" on first use, so the State row goes back to Planned. */
-export function useStateRefused(): boolean {
-  return useRefused("state");
-}
-
-/** Whether the comment write was refused as "no such route" on first use, so the comment box goes back to Planned. */
-export function useCommentRefused(): boolean {
-  return useRefused("comment");
-}
-
-/** Whether the create write was refused as "no such route" on first use, so the New issue control goes back to Planned. */
-export function useCreateRefused(): boolean {
-  return useRefused("create");
-}
-
-/** Whether the react write was refused as "no such route" on first use, so the reaction bar is not offered. */
-export function useReactRefused(): boolean {
-  return useRefused("react");
 }

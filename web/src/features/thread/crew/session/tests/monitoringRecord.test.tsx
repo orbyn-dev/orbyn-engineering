@@ -5,9 +5,9 @@ import { useConnection } from "../../../../../product/state/connection";
 import { useThreadLogs } from "../../../../../product/state/threadLogs";
 import { useUi } from "../../../../../product/state/ui";
 import { installMockFetch } from "../../../../../test-support";
-import { MonitoringRecordSection } from "../NoticeSection";
+import { MonitoringRecordSection, WakeSuppressedSection } from "../NoticeSection";
 import { SessionPanel } from "../SessionPanel";
-import { sessionMonitoringOf, type SessionMonitoringRecord } from "../sessionTypes";
+import { sessionMonitoringOf, sessionWakeSuppressedOf, type SessionMonitoringRecord } from "../sessionTypes";
 
 const thread: Thread = {
   id: "t-done", project_id: "p-app", title: "Explain how the event log resumes", engine: "claude", model: null,
@@ -100,5 +100,20 @@ describe("Chief-thread SessionPanel monitoring record", () => {
     expect(screen.getByText(/Orbyn monitoring/)).toBeInTheDocument();
     expect(screen.getByText(/1 items/)).toBeInTheDocument();
     expect(screen.getAllByText(/does not prove the model used or acted on it/).length).toBeGreaterThan(0);
+  });
+});
+
+describe("sessionWakeSuppressedOf and WakeSuppressedSection", () => {
+  const skip = { at: "2026-12-16T10:40:00Z", edge: "ci_recheck", reason: "redundant_unchanged", recheck: 1, next_check_secs: 60, useful_work: true, authority_recheck: true };
+  it("keeps valid closed records, applies the cap and drops malformed rows", () => {
+    expect(sessionWakeSuppressedOf(undefined)).toEqual([]);
+    expect(sessionWakeSuppressedOf([skip, { ...skip, recheck: 3 }, { ...skip, edge: "idle_goal" }, null])).toEqual([skip]);
+    expect(sessionWakeSuppressedOf(Array.from({ length: 25 }, () => skip))).toHaveLength(20);
+  });
+  it("renders the closed diagnostic row without claiming work was cancelled", () => {
+    render(<WakeSuppressedSection records={[skip]} />);
+    expect(screen.getByText(/CI recheck wake skipped/)).toBeInTheDocument();
+    expect(screen.getByText(/Recheck 1 · redundant state · next check in 60 s/)).toBeInTheDocument();
+    expect(screen.getByText(/No wake was consumed/)).toBeInTheDocument();
   });
 });

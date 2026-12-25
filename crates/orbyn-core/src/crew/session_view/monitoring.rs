@@ -514,7 +514,7 @@ fn safe_reason(reason: &str) -> String {
     text
 }
 
-fn clean_record_text(value: Option<&str>, max: usize) -> Option<String> {
+pub(super) fn clean_record_text(value: Option<&str>, max: usize) -> Option<String> {
     let value = value?;
     let text = clip_chars(&redact(value), max);
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { followThread, type StreamStatus } from "../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../api/types";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
+import { isAbortError, toFailure } from "../../../lib/useAsync";
 import { useWorkspace } from "../../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import { arrangeTimeline, runningTools, type TimelineEntry } from "../../../product/timeline/timeline";
 import type { MessageItem, PlanStep, RunSpan, ThreadItem, ThreadLog, ToolHeartbeat, ToolItem } from "../../../product/timeline/types";
 import { refreshNeedsYou } from "../../crew";
 import { api } from "../api";
+import { latestLivePlan } from "./todos/livePlan";
+import { parseWorkerPrompt } from "./drawer/workerPromptFormat";
 import {
   isBotActiveState,
   type BotToolCallItem,
-  type DelegatedBotSummaryExt,
 } from "./botSessionTypes";
 
 const refreshesApprovals = (event: WireThreadEvent): boolean =>
@@ -36,6 +39,7 @@ export interface BotSessionTranscriptState {
   fallbackError: string | null;
   streamStatus: StreamStatus | "idle";
   threadMeta: Thread | null;
+  threadMetaError: string | null;
   addOptimisticMessage: (text: string) => void;
   /** The worker's latest reported local plan, in source order; empty when none was reported. */
   planSteps: readonly PlanStep[];
@@ -47,10 +51,13 @@ export interface BotSessionTranscriptState {
   items: readonly ThreadItem[];
   /** Service-attested context and compaction events seen on this worker's thread. */
   evidenceEvents: readonly WireThreadEvent[];
+  /** Raw worker prompts keyed by timeline item key, for opt-in "Inspect prompt" disclosure. */
+  rawPrompts: Readonly<Record<string, string>>;
 }
 
 /** Custom events that explain execution (context assembly and compaction checkpoints). */
 const EVIDENCE_EVENTS: ReadonlySet<string> = new Set([
+  "crew.wake_suppressed",
   "context.injection",
   "context.compacting",
   "context.compacted",
@@ -63,7 +70,7 @@ const EVIDENCE_EVENTS: ReadonlySet<string> = new Set([
 ]);
 const MAX_EVIDENCE_EVENTS = 240;
 
-function isEvidenceEvent(wire: WireThreadEvent): boolean {
+export function isEvidenceEvent(wire: WireThreadEvent): boolean {
   const type = wire.event.type;
   if (type === "RUN_STARTED" || type === "RUN_FINISHED" || type === "RUN_ERROR") return true;
   return type === "CUSTOM" && EVIDENCE_EVENTS.has(wire.event.name);
@@ -94,7 +101,6 @@ function setCachedEvidence(workerThreadId: string, events: WireThreadEvent[]): v
 
 const NO_TOOLS: ToolItem[] = [];
 const NO_FALLBACK_TOOLS: BotToolCallItem[] = [];
-const NO_PLAN_STEPS: readonly PlanStep[] = [];
 
 function getCachedTranscript(workerThreadId: string): ThreadLog | undefined {
   const cached = transcriptCache.get(workerThreadId);
@@ -120,13 +126,7 @@ export function clearBotTranscriptCacheForTest(): void {
   evidenceCache.clear();
 }
 
-const DELEGATION_PREAMBLE_RE = /^You are Crew bot\b[\s\S]*?\n\s*Task:\s*\n/i;
-const BOILERPLATE_SUMMARY_RE = /^(?:user:\s*|You are Crew bot\b)/i;
-
-/** Strips internal Crew delegation boilerplate so user messages show only the delegated task text. */
-export function stripDelegationPreamble(text: string): string {
-  return text.replace(DELEGATION_PREAMBLE_RE, "").trim();
-}
+const BOILERPLATE_SUMMARY_RE = /^(?:user:\s*|You are Crew bot\b|<crew-worker-brief\b)/i;
 
 function isGenuineAssistantSummary(
   summary: string,
@@ -134,7 +134,7 @@ function isGenuineAssistantSummary(
   hasError: boolean,
 ): boolean {
   if (BOILERPLATE_SUMMARY_RE.test(summary)) return false;
-  const cleaned = stripDelegationPreamble(summary);
+  const cleaned = parseWorkerPrompt(summary).task;
   if (!cleaned) return false;
   const hasAssistantReply = items.some(
     (item) => item.kind === "message" && item.role !== "user" && item.text.trim().length > 0,
@@ -171,7 +171,7 @@ function normalizeUserText(text: string, botId: string, botName: string): string
  * `arrangeTimeline`, and exposes fallback tool calls, summary, and error telemetry.
  */
 export function useBotSessionTranscript(
-  bot: DelegatedBotSummaryExt,
+  bot: DelegatedBotSummary,
   propToolCalls?: readonly BotToolCallItem[],
 ): BotSessionTranscriptState {
   const workerThreadId = bot.worker_thread_id ?? null;
@@ -185,6 +185,7 @@ export function useBotSessionTranscript(
   );
   const [streamStatus, setStreamStatus] = useState<StreamStatus | "idle">("idle");
   const [threadMeta, setThreadMeta] = useState<Thread | null>(null);
+  const [threadMetaError, setThreadMetaError] = useState<string | null>(null);
   const [optimistic, setOptimistic] = useState<OptimisticMessage[]>([]);
   const [evidence, setEvidence] = useState<WireThreadEvent[]>(() =>
     workerThreadId ? (getCachedEvidence(workerThreadId) ?? []) : [],
@@ -220,6 +221,7 @@ export function useBotSessionTranscript(
       metaAbortRef.current = null;
       metaFetchRef.current = { workerThreadId: null, activeState: null, activeTaskId: null };
       setThreadMeta(null);
+      setThreadMetaError(null);
       return;
     }
 
@@ -231,6 +233,7 @@ export function useBotSessionTranscript(
 
     if (!workerChanged && !enteredActive && !taskChanged) return;
     if (workerChanged) setThreadMeta(null);
+    setThreadMetaError(null);
 
     metaAbortRef.current?.abort();
     const abort = new AbortController();
@@ -238,9 +241,16 @@ export function useBotSessionTranscript(
     void api
       .thread(workerThreadId, abort.signal)
       .then((thread) => {
-        if (!abort.signal.aborted) setThreadMeta(thread);
+        if (!abort.signal.aborted) {
+          setThreadMeta(thread);
+          setThreadMetaError(null);
+        }
       })
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (abort.signal.aborted || isAbortError(error)) return;
+        metaFetchRef.current = { workerThreadId: null, activeState: null, activeTaskId: null };
+        setThreadMetaError(toFailure(error).message);
+      });
   }, [workerThreadId, activeState, activeTaskId]);
 
   useEffect(() => {
@@ -343,13 +353,16 @@ export function useBotSessionTranscript(
     setOptimistic((prev) => [...prev, { id, text: trimmed }]);
   }, []);
 
-  const timelineItems = useMemo(() => {
+  const { timelineItems, rawPrompts } = useMemo(() => {
     const out: ThreadItem[] = [];
+    const prompts: Record<string, string> = {};
     for (const item of log.items) {
       if (item.kind === "message") {
         if (item.role === "user") {
-          const cleaned = stripDelegationPreamble(item.text);
+          const parsed = parseWorkerPrompt(item.text);
+          const cleaned = parsed.task || (parsed.rawPrompt ? "Delegated task" : "");
           if (!cleaned && item.done) continue;
+          if (parsed.rawPrompt) prompts[item.key] = parsed.rawPrompt;
           out.push(cleaned === item.text ? item : { ...item, text: cleaned });
         } else {
           if (!item.text.trim() && item.done) continue;
@@ -390,7 +403,7 @@ export function useBotSessionTranscript(
         out.push(optimisticItem);
       }
     }
-    return out;
+    return { timelineItems: out, rawPrompts: prompts };
   }, [log.items, optimistic, bot.bot_id, bot.bot_name]);
 
   const rawActiveRunId = threadMeta?.active_run?.id ?? null;
@@ -403,7 +416,6 @@ export function useBotSessionTranscript(
       );
       return openRuns[0]![0];
     }
-    if (rawActiveRunId && !(rawActiveRunId in log.runs)) return rawActiveRunId;
     return null;
   }, [log.runs, rawActiveRunId]);
   const entries = useMemo(
@@ -451,14 +463,8 @@ export function useBotSessionTranscript(
   }, [bot.last_error, timelineItems]);
 
   // The latest reported worker plan is this bot's own to-do list; it is never merged with the
-  // Chief's plan or the shared task board.
-  const planSteps = useMemo<readonly PlanStep[]>(() => {
-    for (let index = log.items.length - 1; index >= 0; index -= 1) {
-      const item = log.items[index];
-      if (item?.kind === "plan") return item.steps;
-    }
-    return NO_PLAN_STEPS;
-  }, [log.items]);
+  // Chief's plan or the shared task board. A completed snapshot clears on the next turn.
+  const planSteps = useMemo<readonly PlanStep[]>(() => latestLivePlan(log.items), [log.items]);
 
   const lastAssistantText = useMemo(() => {
     for (let index = timelineItems.length - 1; index >= 0; index -= 1) {
@@ -486,9 +492,11 @@ export function useBotSessionTranscript(
     fallbackError,
     streamStatus,
     threadMeta,
+    threadMetaError,
     addOptimisticMessage,
     planSteps,
     lastAssistantText,
     turnCount,
+    rawPrompts,
   };
 }

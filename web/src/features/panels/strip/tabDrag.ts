@@ -121,9 +121,9 @@ export function useTabDrag({
       const last = held.metrics[held.metrics.length - 1];
       const lastRight = last ? last.left + last.width : 0;
       const insertLeft =
-        to >= latest.current.shown.length - 1 || gap >= held.metrics.length
+        gap >= held.metrics.length
           ? lastRight
-          : (held.metrics[to]?.left ?? lastRight);
+          : (held.metrics[gap]?.left ?? lastRight);
       setDrag({
         id: held.id,
         from: held.from,
@@ -181,10 +181,11 @@ export function useTabDrag({
     const from = latest.current.shown.indexOf(id);
     if (from < 0) return;
     const listLeft = list.current?.getBoundingClientRect().left ?? 0;
+    const scrollLeft = list.current?.scrollLeft ?? 0;
     const metrics: SlotMetric[] = slots.map((slot) => {
       const rect = slot.getBoundingClientRect();
       return {
-        left: rect.left - listLeft,
+        left: rect.left - listLeft + scrollLeft,
         width: rect.width,
         center: rect.left + rect.width / 2,
       };

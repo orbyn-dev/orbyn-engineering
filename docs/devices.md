@@ -635,8 +635,8 @@ malformed answer or malformed request id exits 5 with one fixed message, and the
 The switch is still refused (`enable_agent_device_access` stays off, see below), so a request today
 answers `403 agent_access_off` and the shim exits 5. The gate is built; access is not yet grantable.
 
-**Only terminals Orbyn starts for the Claude, Codex and ACP engine paths are gated**: the Claude, Codex and ACP Rust drivers, the
-Claude host and the ACP host receive the shim variables and put the shim's folder first on `PATH`. Orbyn terminals, the engine
+**Only terminals Orbyn starts for the Claude, Codex and ACP engine paths are gated**: the Claude, Codex and ACP Rust drivers and the
+ACP host receive the shim variables and put the shim's folder first on `PATH`. Orbyn terminals, the engine
 console, Cursor, AG-UI and confined Crew workers are not gated, and they receive none of the shim variables. A person can still run
 the real CLI by hand, and a process that finds the real binary bypasses the shim; this is a permission flow for agents Orbyn starts,
 not a sandbox. The shim is POSIX `sh`, so this covers macOS and Linux; a Windows `cmd` or PowerShell shell does not run an

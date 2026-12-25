@@ -5,9 +5,7 @@
 
 use std::collections::HashSet;
 
-use orbyn_contracts::{
-    BotQueueItem, CrewExecutionPolicy, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile,
-};
+use orbyn_contracts::{BotQueueItem, CrewGlobalSettings, CrewThreadMode, ProjectCrewProfile};
 use rusqlite::{OptionalExtension, params};
 use serde_json::json;
 
@@ -19,6 +17,8 @@ pub(super) const GLOBAL_SETTINGS_KEY: &str = "crew_global_settings";
 pub(super) const PROJECT_PROFILE_KEY: &str = "crew_profile";
 const THREAD_MODE_PREFIX: &str = "crew_thread_mode:";
 const CHANNEL_WAKE_STATE_KEY: &str = "crew_channel_wake_state";
+const CHANNEL_TASK_TURNS_KEY: &str = "crew_channel_task_turns";
+const CHANNEL_LAST_LAUNCH_KEY: &str = "crew_channel_last_launch";
 
 pub(super) fn audit_source_for(actor: &str) -> &'static str {
     if actor.starts_with("system:") {
@@ -35,21 +35,14 @@ pub(super) fn parse_global_settings(raw: &str) -> Result<CrewGlobalSettings> {
 }
 
 pub(super) fn parse_project_profile(project_id: &str, raw: &str) -> Result<ProjectCrewProfile> {
-    let mut profile = serde_json::from_str::<ProjectCrewProfile>(raw).map_err(|err| {
+    // Preserve missing `execution_policy` and `chief_wake_ceiling` as `None` so legacy
+    // records remain identifiable (`CrewPolicyRead.saved_policy == None`, UI legacy view),
+    // while `effective_execution_policy` / `effective_chief_wake_ceiling` resolve defaults.
+    serde_json::from_str::<ProjectCrewProfile>(raw).map_err(|err| {
         CoreError::StoredDataDamaged(format!(
             "corrupted crew_profile JSON for project '{project_id}': {err}"
         ))
-    })?;
-    // Resolve a legacy record once on decode: reads return the old effective cap
-    // (`turn_budget` when above zero, else 20) without rewriting the stored JSON.
-    profile.chief_wake_ceiling = Some(profile.effective_chief_wake_ceiling());
-    // Resolve only a missing execution policy: a legacy record reads as finite version 1
-    // without rewriting the stored JSON. An unknown stored version stays as written and is
-    // treated as finite by `effective_execution_policy`.
-    if profile.execution_policy.is_none() {
-        profile.execution_policy = Some(CrewExecutionPolicy::default());
-    }
-    Ok(profile)
+    })
 }
 
 impl Store {
@@ -94,6 +87,7 @@ impl Store {
                         "max_parallel_bots": settings.max_parallel_bots,
                         "turn_budget": settings.turn_budget,
                         "cleanup_worktrees": settings.cleanup_worktrees,
+                        "chief_comms_mode": settings.chief_comms_mode,
                         "roster_count": settings.default_roster.len(),
                         "selections_pruned": selections_pruned,
                     }),
@@ -206,6 +200,7 @@ impl Store {
                         "max_parallel_bots": profile.max_parallel_bots,
                         "turn_budget": profile.turn_budget,
                         "chief_wake_ceiling": profile.chief_wake_ceiling,
+                        "chief_comms_mode": profile.chief_comms_mode,
                         "execution_policy": profile.execution_policy,
                         "max_depth": profile.max_depth,
                         "selections_pruned": selections_pruned,
@@ -269,6 +264,7 @@ impl Store {
                             "max_parallel_bots": next.max_parallel_bots,
                             "turn_budget": next.turn_budget,
                             "chief_wake_ceiling": next.chief_wake_ceiling,
+                            "chief_comms_mode": next.chief_comms_mode,
                             "execution_policy": next.execution_policy,
                             "max_depth": next.max_depth,
                             "selections_pruned": selections_pruned,
@@ -402,15 +398,148 @@ impl Store {
 
     /// Persists or clears (`None`) the Chief-of-Staff channel wake coordinator JSON snapshot.
     pub fn save_crew_channel_wake_state(&self, encoded: Option<&str>) -> Result<()> {
+        self.save_crew_setting(CHANNEL_WAKE_STATE_KEY, encoded)
+    }
+
+    /// Reads the persisted per-(thread, task) channel turn window counters, if any.
+    pub fn crew_channel_task_turns(&self) -> Result<Option<String>> {
+        self.setting(CHANNEL_TASK_TURNS_KEY)
+    }
+
+    /// Persists or clears the channel task turn window counters snapshot.
+    pub fn save_crew_channel_task_turns(&self, encoded: Option<&str>) -> Result<()> {
+        self.save_crew_setting(CHANNEL_TASK_TURNS_KEY, encoded)
+    }
+
+    /// Reads the persisted bounded last-launch turn snapshots, if any.
+    pub fn crew_channel_last_launch(&self) -> Result<Option<String>> {
+        self.setting(CHANNEL_LAST_LAUNCH_KEY)
+    }
+
+    /// Persists or clears the bounded last-launch turn snapshots.
+    pub fn save_crew_channel_last_launch(&self, encoded: Option<&str>) -> Result<()> {
+        self.save_crew_setting(CHANNEL_LAST_LAUNCH_KEY, encoded)
+    }
+
+    fn save_crew_setting(&self, key: &str, encoded: Option<&str>) -> Result<()> {
         match encoded {
-            Some(value) => self.set_setting(CHANNEL_WAKE_STATE_KEY, value),
+            Some(value) => self.set_setting(key, value),
             None => self.commit(|tx, _| {
-                tx.execute(
-                    "DELETE FROM settings WHERE key = ?1",
-                    [CHANNEL_WAKE_STATE_KEY],
-                )?;
+                tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
                 Ok(())
             }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orbyn_contracts::{CrewExecutionMode, CrewExecutionPolicy, ProjectCrewProfileState};
+
+    use super::*;
+    use crate::NewProject;
+    use crate::testing::TempDir;
+
+    #[test]
+    fn legacy_profile_round_trip_preserves_none_fields_and_resolves_continuous_policy() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.path().join("state.db"), "test-epoch").unwrap();
+        let project = store
+            .add_project(NewProject {
+                path: &dir.path().to_string_lossy(),
+                name: "Legacy",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let legacy_json = json!({
+            "project_id": project.id,
+            "state": "ready",
+            "roster": [],
+            "max_parallel_bots": 4,
+            "turn_budget": 40,
+            "cleanup_worktrees": true,
+            "max_depth": 1
+        })
+        .to_string();
+        store
+            .commit(|tx, _| {
+                tx.execute(
+                    "INSERT INTO project_preferences (project_id, key, value) VALUES (?1, ?2, ?3)",
+                    params![project.id, PROJECT_PROFILE_KEY, legacy_json],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let loaded = store
+            .project_crew_profile(&project.id)
+            .unwrap()
+            .expect("legacy profile should load");
+        assert_eq!(loaded.state, ProjectCrewProfileState::Ready);
+        assert_eq!(loaded.execution_policy, None);
+        assert_eq!(loaded.chief_wake_ceiling, None);
+        assert_eq!(
+            loaded.effective_execution_policy(),
+            CrewExecutionPolicy::continuous()
+        );
+        assert_eq!(loaded.effective_chief_wake_ceiling(), 40);
+
+        let policy = loaded.policy_read();
+        assert_eq!(policy.saved_policy, None);
+        assert_eq!(policy.effective_policy.mode, CrewExecutionMode::Continuous);
+        assert!(!policy.fallback);
+        assert_eq!(policy.turn_budget, 40);
+        assert_eq!(policy.chief_wake_ceiling, 40);
+
+        let raw_after: String = store
+            .reader()
+            .query_row(
+                "SELECT value FROM project_preferences WHERE project_id = ?1 AND key = ?2",
+                params![project.id, PROJECT_PROFILE_KEY],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!raw_after.contains("execution_policy"));
+        assert!(!raw_after.contains("chief_wake_ceiling"));
+
+        // Legacy stored finite object and bare string both decode cleanly as Continuous.
+        for legacy_policy in [json!({"version": 1, "mode": "finite"}), json!("finite")] {
+            let finite_json = json!({
+                "project_id": project.id,
+                "state": "ready",
+                "roster": [],
+                "max_parallel_bots": 4,
+                "turn_budget": 40,
+                "execution_policy": legacy_policy,
+                "cleanup_worktrees": true,
+                "max_depth": 1
+            })
+            .to_string();
+            store
+                .commit(|tx, _| {
+                    tx.execute(
+                        "UPDATE project_preferences SET value = ?3 WHERE project_id = ?1 AND key = ?2",
+                        params![project.id, PROJECT_PROFILE_KEY, finite_json],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+
+            let loaded = store
+                .project_crew_profile(&project.id)
+                .unwrap()
+                .expect("legacy finite profile must decode without StoredDataDamaged");
+            assert_eq!(
+                loaded.execution_policy,
+                Some(CrewExecutionPolicy::continuous())
+            );
+            assert_eq!(
+                loaded.effective_execution_policy(),
+                CrewExecutionPolicy::continuous()
+            );
+            assert_eq!(loaded.effective_chief_wake_ceiling(), 40);
         }
     }
 }

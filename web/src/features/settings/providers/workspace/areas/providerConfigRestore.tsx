@@ -35,8 +35,8 @@ export function restoreFact(previous: ConfigPreviousVersion | undefined, support
   if (!supported) return "Not offered · provider profile is not edited";
   if (!previous) return "Not available · no snapshot";
   return editing
-    ? `Person-only · local-only · confirm names ${snapshotClock(previous.written_at)} · enabled`
-    : "Person-only · local-only · choose Edit supported profile";
+    ? `Requires confirmation on this device · snapshot from ${snapshotClock(previous.written_at)}`
+    : "Available on this device · choose Edit supported profile";
 }
 
 /** The Previous version box. Conflict states pass `showAction={false}` and keep the single Restore button in the conflict row. */
@@ -52,18 +52,16 @@ export function PreviousVersionBox({ previous, title = "Previous version · snap
     <div className="pw-box">
       <b>{title}</b>
       <p>
-        One private snapshot per profile: the exact bytes Orbyn replaced in the last successful write or reset, including comments and unknown
-        fields. <b>Written {time}</b> · <b>sha256 {shortSha(previous.sha256)}</b> · <b>restores over generation {previous.generation}</b>. Kept
-        for <b>7 days</b>; ignored after that and replaced by the next successful write. <b>Restore is Person-only and local-only</b>: it asks
-        for confirmation naming this snapshot time, re-reads the profile, validates the snapshot and writes atomically. A stale generation
-        returns <b>409 config_conflict</b> and writes nothing; a changed lock returns 409 config_locked; an expired or missing snapshot returns
-        404 no_previous_version, and a malformed snapshot returns 422 previous_unreadable. A successful restore removes the snapshot; it never
-        runs automatically.
+        One private snapshot per profile: the exact file Orbyn replaced in the last successful write or reset, including comments and unknown
+        fields. <b>Written {time}</b> · <b>sha256 {shortSha(previous.sha256)}</b>. Kept for <b>7 days</b>; ignored after that and replaced
+        by the next successful write. Restore always asks for your confirmation on this device, re-reads the profile, validates the snapshot,
+        and writes atomically. If the file changed meanwhile, a key became locked, or the snapshot expired or cannot be read, nothing is
+        written. A successful restore removes the snapshot; it never runs automatically.
       </p>
       {showAction && onRestore ? (
         <div className="pw-controls">
           <NativeButton size="sm" data-config-restore disabled={busy} onClick={onRestore}>Restore previous version</NativeButton>
-          <span className="pw-muted">Person-only · local-only · confirm names {time} · one snapshot · 7 days</span>
+          <span className="pw-muted">Asks for confirmation ({time}) · kept for 7 days on this device</span>
         </div>
       ) : null}
     </div>
@@ -92,7 +90,7 @@ export function RestoreConfirmDialog({ previous, fileLabel, expectedGeneration, 
         is removed after a successful restore; a stale generation is refused without writing anything. Comments and unknown fields in the
         snapshot are restored exactly.
       </p>
-      <p>Restore re-reads the profile and sends generation {expectedGeneration} as expected_generation. Nothing runs automatically.</p>
+      <p>Restore checks that the file still matches version {expectedGeneration} before writing. Nothing runs automatically.</p>
     </ConfirmDialog>
   );
 }

@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import type { PullComment, PullRequest, PullThread } from "../../../api/types";
-import { useUi } from "../../../product/state/ui";
+import * as openInEditor from "../files/openInEditor";
 import { ForgeComments } from "./ForgeComments";
 import type { ForgeRead } from "./useForgeComments";
 
@@ -68,18 +68,28 @@ describe("Forge comments", () => {
     expect(screen.queryByText("Fixed the redirect.")).toBeNull();
   });
 
-  it("opens the resolved threads when the disclosure is pressed", () => {
+  it("opens the resolved threads when the disclosure is pressed and syncs the chevron", () => {
     show(ready([thread("done", { resolved: true, path: "auth/session.ts", line: 4, comments: [comment("Fixed the redirect.")] })]));
-    fireEvent.click(screen.getByRole("button", { name: "Resolved · 1" }));
-    expect(screen.getByRole("button", { name: "Resolved · 1" })).toHaveAttribute("aria-expanded", "true");
+    const disclosure = screen.getByRole("button", { name: "Resolved · 1" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(disclosure.querySelector("svg.lucide-chevron-right")).toBeInTheDocument();
+    expect(disclosure.querySelector("svg.lucide-chevron-down")).toBeNull();
+    fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    expect(disclosure.querySelector("svg.lucide-chevron-down")).toBeInTheDocument();
+    expect(disclosure.querySelector("svg.lucide-chevron-right")).toBeNull();
     expect(screen.getByText("Fixed the redirect.")).toBeInTheDocument();
   });
 
   it("jumps to the file and line of a forge comment", () => {
-    const reveal = vi.spyOn(useUi.getState(), "revealFile");
+    const openSpy = vi.spyOn(openInEditor, "openThreadFileInCode").mockResolvedValue(undefined);
     show(ready([thread("open")]));
     fireEvent.click(screen.getByRole("button", { name: "Open auth/redirect.ts:15" }));
-    expect(reveal).toHaveBeenCalledWith("auth/redirect.ts", 15, { threadId: "t1", cwd: "/r" });
+    expect(openSpy).toHaveBeenCalledWith("t1", "auth/redirect.ts", {
+      line: 15,
+      cwd: "/r",
+      basis: "repository",
+    });
   });
 
   it("shows a comment body as text, never as markup", () => {

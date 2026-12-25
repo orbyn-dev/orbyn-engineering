@@ -20,7 +20,7 @@ export function AddPluginDialog({ onClose }: AddPluginDialogProps) {
 
   return (
     <Dialog
-      title="Add a plugin or server"
+      title="Plugin sources"
       onClose={onClose}
       footer={
         <Button tone="primary" onClick={onClose} data-dialog-focus>
@@ -30,21 +30,21 @@ export function AddPluginDialog({ onClose }: AddPluginDialogProps) {
     >
       <div className="plugins-stack">
         <p className="plugins-subtitle">
-          Orbyn discovers MCP servers, Connectors, and provider plugins from your configured AI
-          providers and CLI workspaces.
+          Orbyn discovers external tools and integrations from three places — open any source below
+          to inspect or configure it.
         </p>
         <div className="plugins-kv-grid">
           <div className="plugins-kv-item">
             <span>MCP Servers</span>
-            <strong>Configure via Claude Code or Codex CLI</strong>
+            <strong>Local or remote tool servers configured in Claude Code or Codex CLI</strong>
           </div>
           <div className="plugins-kv-item">
             <span>Connectors</span>
-            <strong>Managed per provider and account</strong>
+            <strong>Account-linked issue trackers and service integrations in Settings → Providers</strong>
           </div>
           <div className="plugins-kv-item">
             <span>Provider Plugins</span>
-            <strong>Loaded from Antigravity or Claude plugin dirs</strong>
+            <strong>Skill and workflow bundles loaded from Antigravity or Claude plugin dirs</strong>
           </div>
         </div>
         <div className="plugins-form-row">
@@ -61,6 +61,13 @@ export function AddPluginDialog({ onClose }: AddPluginDialogProps) {
             onClick={(event) => go(event, { name: "plugins", plugin: "connectors" })}
           >
             Open Connectors
+          </LinkButton>
+          <LinkButton
+            small
+            href={routeHref({ name: "plugins", plugin: "provider_plugins" })}
+            onClick={(event) => go(event, { name: "plugins", plugin: "provider_plugins" })}
+          >
+            Open Provider Plugins
           </LinkButton>
           <LinkButton
             small

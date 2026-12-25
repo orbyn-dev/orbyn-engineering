@@ -8,6 +8,19 @@ use orbyn_util::error::{CoreError, Result};
 /// Git's well-known empty tree, the parent side of a root commit's diff.
 pub(super) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
+pub(super) const NETWORK_GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+const STDERR_CAP: usize = 4096;
+const VALUE_FLAGS: &[&str] = &[
+    "-c",
+    "-C",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--super-prefix",
+    "--config-env",
+    "--exec-path",
+];
+
 /// Refuses repository-configured programs on read paths.
 pub(super) const SAFE_CONFIG: &[&str] = &[
     "-c",
@@ -46,6 +59,10 @@ pub(super) const ATTR_SOURCE_FROM: (u32, u32) = (2, 40);
 
 /// The repository's own empty tree. Reading attributes from it hides `.gitattributes`.
 pub(super) async fn no_attributes(cwd: &Path) -> Result<String> {
+    super::hardening_cache::no_attributes(cwd).await
+}
+
+pub(super) async fn uncached_no_attributes(cwd: &Path) -> Result<String> {
     Ok(text(
         &git(cwd, &["hash-object", "-t", "tree", "--stdin"]).await?,
     ))
@@ -54,28 +71,76 @@ pub(super) async fn no_attributes(cwd: &Path) -> Result<String> {
 pub async fn git(cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = git_raw(cwd, args).await?;
     if !output.status.success() {
-        return Err(CoreError::Git(
-            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
-        ));
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let stderr = crate::forge::auth_context::redact_current_forge_secret(&stderr);
+        return Err(CoreError::Git(if stderr.is_empty() {
+            format!("git failed ({})", output.status)
+        } else {
+            stderr
+        }));
     }
     Ok(output.stdout)
+}
+
+pub(super) fn is_network_op(args: &[&str]) -> bool {
+    let mut skip = false;
+    for arg in args {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        if VALUE_FLAGS.contains(arg) {
+            skip = true;
+        } else if !arg.starts_with('-') {
+            return matches!(*arg, "fetch" | "clone" | "pull" | "push" | "ls-remote");
+        }
+    }
+    false
 }
 
 pub async fn git_raw(cwd: &Path, args: &[&str]) -> Result<std::process::Output> {
     let mut command = command(cwd);
     command.args(SAFE_CONFIG).args(args);
-    let output = async {
+    let network = is_network_op(args);
+    let active_auth = if network {
+        crate::forge::auth_context::current_forge_auth()
+    } else {
+        None
+    };
+    let _ephemeral_auth = match &active_auth {
+        Some(auth) => {
+            let ephemeral = crate::forge::auth_context::EphemeralGitAuth::create(auth)?;
+            ephemeral.apply(&mut command);
+            Some(ephemeral)
+        }
+        None => None,
+    };
+    let run = async {
         orbyn_host::process::ManagedChild::spawn(command)?
             .output()
             .await
-    }
-    .await;
-    output.map_err(|error| CoreError::Git(format!("Could not run git: {error}")))
+    };
+    let output = if network {
+        tokio::time::timeout(NETWORK_GIT_TIMEOUT, run)
+            .await
+            .map_err(|_| CoreError::Git("Git timed out waiting for the network.".into()))?
+    } else {
+        run.await
+    };
+    output.map_err(|error| {
+        let msg = format!("Could not run git: {error}");
+        let msg = match &active_auth {
+            Some(auth) => {
+                crate::forge::auth_context::redact_forge_secret(&msg, auth.token.expose())
+            }
+            None => msg,
+        };
+        CoreError::Git(msg)
+    })
 }
 
 /// The `-c name=` overrides that switch off every filter and diff converter the repository's own config names: a clean filter
 /// can make an edit read as the original bytes, and each of them runs a program the worker chose.
-async fn converter_overrides(cwd: &Path) -> Vec<String> {
+pub(super) async fn uncached_converter_overrides(cwd: &Path) -> (Vec<String>, bool) {
     let Ok(out) = git_raw(
         cwd,
         &[
@@ -87,14 +152,16 @@ async fn converter_overrides(cwd: &Path) -> Vec<String> {
     )
     .await
     else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
-    String::from_utf8_lossy(&out.stdout)
+    let ok = matches!(out.status.code(), Some(0 | 1));
+    let overrides = String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .flat_map(|name| ["-c".to_owned(), format!("{name}=")])
-        .collect()
+        .collect();
+    (overrides, ok)
 }
 
 /// Git for the checks that read what a worker changed. Anything the worker could set in the repository to hide an edit, or to
@@ -114,8 +181,7 @@ pub async fn git_byte_exact(cwd: &Path, args: &[&str]) -> Result<Vec<u8>> {
 }
 
 async fn hardened_command(cwd: &Path, extra: &[&str], args: &[&str]) -> Result<Command> {
-    let overrides = converter_overrides(cwd).await;
-    let attributes = no_attributes(cwd).await?;
+    let (overrides, attributes) = super::hardening_cache::preflight(cwd).await?;
     let mut command = command(cwd);
     command
         .env("GIT_NO_REPLACE_OBJECTS", "1")
@@ -129,15 +195,23 @@ async fn hardened_command(cwd: &Path, extra: &[&str], args: &[&str]) -> Result<C
     Ok(command)
 }
 
-async fn hardened(cwd: &Path, extra: &[&str], args: &[&str]) -> Result<Vec<u8>> {
+async fn hardened_raw(cwd: &Path, extra: &[&str], args: &[&str]) -> Result<std::process::Output> {
     let command = hardened_command(cwd, extra, args).await?;
-    let output = async {
+    async {
         orbyn_host::process::ManagedChild::spawn(command)?
             .output()
             .await
     }
     .await
-    .map_err(|error| CoreError::Git(format!("Could not run git: {error}")))?;
+    .map_err(|error| CoreError::Git(format!("Could not run git: {error}")))
+}
+
+pub(super) async fn git_hardened_raw(cwd: &Path, args: &[&str]) -> Result<std::process::Output> {
+    hardened_raw(cwd, &[], args).await
+}
+
+async fn hardened(cwd: &Path, extra: &[&str], args: &[&str]) -> Result<Vec<u8>> {
+    let output = hardened_raw(cwd, extra, args).await?;
     if !output.status.success() {
         return Err(CoreError::Git(
             String::from_utf8_lossy(&output.stderr).trim().to_owned(),
@@ -163,23 +237,27 @@ pub async fn reads_attributes_from_source(cwd: &Path) -> bool {
     git_version(&text(&out.stdout)).is_some_and(|version| version >= ATTR_SOURCE_FROM)
 }
 
-/// `git_hardened` that never holds more than `cap` bytes of output: past the cap the process tree is stopped and the call is an
-/// error. For read paths whose output size a repository controls (messages, file lists, blame). Dropping the future stops git too.
-pub async fn git_hardened_capped(cwd: &Path, args: &[&str], cap: usize) -> Result<Vec<u8>> {
-    let (status, bytes) = git_hardened_output_capped(cwd, args, cap).await?;
+async fn run_capped(cwd: &Path, extra: &[&str], args: &[&str], cap: usize) -> Result<Vec<u8>> {
+    let (status, bytes, stderr) = hardened_output_capped(cwd, extra, args, cap).await?;
     if !status.success() {
-        return Err(CoreError::Git("git failed".into()));
+        let msg = orbyn_util::util::tail(&String::from_utf8_lossy(&stderr), 1024);
+        let msg = msg.trim();
+        return Err(CoreError::Git(
+            if msg.is_empty() { "git failed" } else { msg }.into(),
+        ));
     }
     Ok(bytes)
 }
 
+/// `git_hardened` that never holds more than `cap` bytes of output: past the cap the process tree is stopped and the call is an
+/// error. For read paths whose output size a repository controls (messages, file lists, blame). Dropping the future stops git too.
+pub async fn git_hardened_capped(cwd: &Path, args: &[&str], cap: usize) -> Result<Vec<u8>> {
+    run_capped(cwd, &[], args, cap).await
+}
+
 /// [`git_byte_exact`] with the byte cap of [`git_hardened_capped`].
 pub async fn git_byte_exact_capped(cwd: &Path, args: &[&str], cap: usize) -> Result<Vec<u8>> {
-    let (status, bytes) = hardened_output_capped(cwd, CREW_BYTE_EXACT, args, cap).await?;
-    if !status.success() {
-        return Err(CoreError::Git("git failed".into()));
-    }
-    Ok(bytes)
+    run_capped(cwd, CREW_BYTE_EXACT, args, cap).await
 }
 
 /// `git_hardened_capped`, with the exit status kept for a caller that reads a non-zero one as an answer rather than a failure:
@@ -189,7 +267,8 @@ pub async fn git_hardened_output_capped(
     args: &[&str],
     cap: usize,
 ) -> Result<(std::process::ExitStatus, Vec<u8>)> {
-    hardened_output_capped(cwd, &[], args, cap).await
+    let (status, bytes, _) = hardened_output_capped(cwd, &[], args, cap).await?;
+    Ok((status, bytes))
 }
 
 async fn hardened_output_capped(
@@ -197,7 +276,7 @@ async fn hardened_output_capped(
     extra: &[&str],
     args: &[&str],
     cap: usize,
-) -> Result<(std::process::ExitStatus, Vec<u8>)> {
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
     use tokio::io::AsyncReadExt;
     let command = hardened_command(cwd, extra, args).await?;
     let mut child = orbyn_host::process::ManagedChild::spawn(command)
@@ -212,8 +291,14 @@ async fn hardened_output_capped(
         }
         Ok::<_, std::io::Error>(bytes)
     };
+    let stderr_buf = std::sync::Mutex::new(Vec::new());
     let drain = async {
         if let Some(err) = stderr.as_mut() {
+            let mut buf = Vec::new();
+            err.take(STDERR_CAP as u64).read_to_end(&mut buf).await?;
+            if let Ok(mut guard) = stderr_buf.lock() {
+                *guard = buf;
+            }
             tokio::io::copy(err, &mut tokio::io::sink()).await?;
         }
         Ok::<_, std::io::Error>(())
@@ -243,7 +328,11 @@ async fn hardened_output_capped(
     };
     let (_, status) = tokio::join!(finish, child.wait());
     let status = status.map_err(|error| CoreError::Git(format!("Could not run git: {error}")))?;
-    Ok((status, bytes))
+    let stderr = stderr_buf
+        .lock()
+        .map(|guard| guard.clone())
+        .unwrap_or_default();
+    Ok((status, bytes, stderr))
 }
 
 pub fn text(bytes: &[u8]) -> String {
@@ -254,26 +343,54 @@ pub fn text(bytes: &[u8]) -> String {
 pub async fn git_user(cwd: &Path, args: &[&str], timeout: std::time::Duration) -> Result<String> {
     let mut command = command(cwd);
     command.args(args).env("GIT_TERMINAL_PROMPT", "0");
+    let active_auth = crate::forge::auth_context::current_forge_auth();
+    let _ephemeral_auth = match &active_auth {
+        Some(auth) => {
+            let ephemeral = crate::forge::auth_context::EphemeralGitAuth::create(auth)?;
+            ephemeral.apply(&mut command);
+            Some(ephemeral)
+        }
+        None => None,
+    };
     let output = tokio::time::timeout(timeout, command.output())
         .await
         .map_err(|_| CoreError::Git("Git did not finish in time.".into()))?
-        .map_err(|error| CoreError::Git(format!("Could not run git: {error}")))?;
+        .map_err(|error| {
+            let msg = format!("Could not run git: {error}");
+            let msg = match &active_auth {
+                Some(auth) => {
+                    crate::forge::auth_context::redact_forge_secret(&msg, auth.token.expose())
+                }
+                None => msg,
+            };
+            CoreError::Git(msg)
+        })?;
     if !output.status.success() {
-        return Err(CoreError::Git(orbyn_util::util::tail(
-            &String::from_utf8_lossy(&output.stderr),
-            1024,
-        )));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = match &active_auth {
+            Some(auth) => {
+                crate::forge::auth_context::redact_forge_secret(&stderr, auth.token.expose())
+            }
+            None => stderr.into_owned(),
+        };
+        return Err(CoreError::Git(orbyn_util::util::tail(&stderr, 1024)));
     }
-    Ok(text(&output.stdout))
+    let stdout = text(&output.stdout);
+    Ok(match &active_auth {
+        Some(auth) => crate::forge::auth_context::redact_forge_secret(&stdout, auth.token.expose()),
+        None => stdout,
+    })
 }
 
 /// Builds a Git process for `cwd`. Every Git Orbyn runs starts here, so its
 /// environment, streams and drop behaviour are set once.
-pub fn command(cwd: &Path) -> Command {
-    let mut command = Command::new("git");
+/// Applies the shared Git environment to a command: non-interactive, no repository overrides
+/// from the service environment, null stdin and piped output, with the tool child environment.
+fn configure_git_command(cwd: &Path, command: &mut std::process::Command) {
     command
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
         // The repository is the one `cwd` names, never one the service's own environment points at.
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -281,9 +398,40 @@ pub fn command(cwd: &Path) -> Command {
         .env_remove("GIT_INDEX_FILE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(Stdio::piped());
+}
+
+/// Blocking HEAD read for a caller that must recheck inside a synchronous database transaction.
+/// It shares the hardened Git environment with [`command`], without waiting on a runtime.
+pub fn head_commit_blocking(cwd: &Path) -> Result<String> {
+    let mut command = std::process::Command::new("git");
+    configure_git_command(cwd, &mut command);
+    orbyn_host::child_env::for_tool(&mut command);
+    command
+        .args(SAFE_CONFIG)
+        .args(["rev-parse", "--verify", "HEAD^{commit}"]);
+    let output = command
+        .output()
+        .map_err(|error| CoreError::Git(format!("Could not run git: {error}")))?;
+    if !output.status.success() {
+        return Err(CoreError::Git(
+            "The checkout revision could not be read.".into(),
+        ));
+    }
+    let sha = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if sha.is_empty() {
+        return Err(CoreError::Git(
+            "The checkout has no readable HEAD revision.".into(),
+        ));
+    }
+    Ok(sha)
+}
+
+pub fn command(cwd: &Path) -> Command {
+    let mut command = Command::new("git");
+    configure_git_command(cwd, command.as_std_mut());
     orbyn_host::child_env::for_tool(command.as_std_mut());
+    command.kill_on_drop(true);
     command
 }
 
@@ -296,8 +444,21 @@ pub fn is_git_repo(path: &Path) -> bool {
 /// subfolder. Strip only Git's line terminator; spaces can belong to the path.
 pub async fn checkout_root(cwd: &Path) -> Result<PathBuf> {
     let output = git(cwd, &["rev-parse", "--show-toplevel"]).await?;
-    let path = String::from_utf8_lossy(&output);
-    let path = path.strip_suffix('\n').unwrap_or(&path);
+    parse_checkout_root(&output)
+}
+
+/// Hardened variant of [`checkout_root`] for untrusted checkout reads and diffs.
+pub(super) async fn checkout_root_hardened(cwd: &Path) -> Result<PathBuf> {
+    let output = git_hardened(cwd, &["rev-parse", "--show-toplevel"]).await?;
+    parse_checkout_root(&output)
+}
+
+fn parse_checkout_root(output: &[u8]) -> Result<PathBuf> {
+    let path = String::from_utf8_lossy(output);
+    let path = path
+        .strip_suffix('\n')
+        .map(|trimmed| trimmed.strip_suffix('\r').unwrap_or(trimmed))
+        .unwrap_or(&path);
     orbyn_util::util::canonicalize(Path::new(path)).map_err(Into::into)
 }
 
@@ -311,4 +472,19 @@ pub async fn primary_checkout(cwd: &Path) -> Result<PathBuf> {
         .strip_prefix("worktree ")
         .ok_or_else(|| CoreError::Git("The primary checkout is unavailable.".into()))?;
     orbyn_util::util::canonicalize(Path::new(path)).map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_checkout_root_strips_crlf_and_lf() {
+        let dir = orbyn_util::testing::TempDir::new();
+        let expected = orbyn_util::util::canonicalize(dir.path()).unwrap();
+        let lf = format!("{}\n", dir.path().display());
+        let crlf = format!("{}\r\n", dir.path().display());
+        assert_eq!(parse_checkout_root(lf.as_bytes()).unwrap(), expected);
+        assert_eq!(parse_checkout_root(crlf.as_bytes()).unwrap(), expected);
+    }
 }

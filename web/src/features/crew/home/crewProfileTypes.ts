@@ -1,8 +1,10 @@
 import type { BotFaceStyle } from "../bot-faces";
+import type { ChiefCommsMode } from "../../../generated/ChiefCommsMode";
+import type { CrewBotConfig } from "../../../generated/CrewBotConfig";
 import type { CrewExecutionPolicy } from "../../../generated/CrewExecutionPolicy";
 import type { HomeBotRole as BotRole } from "./botRole";
 
-export type { BotFaceStyle, CrewExecutionPolicy };
+export type { BotFaceStyle, ChiefCommsMode, CrewExecutionPolicy };
 export type CrewEffort = "Default" | "Low" | "Medium" | "High" | "Extra high" | "Max";
 export type CrewThreadMode = "team" | "solo";
 export type BotAnimMode = "subtle" | "expressive" | "off";
@@ -14,6 +16,10 @@ export interface CrewRoleConfig {
   id: string;
   role: BotRole;
   faceStyle: BotFaceStyle;
+  // The setup table edits style, but must retain any custom face and skill binding.
+  savedFace?: Pick<CrewBotConfig, "face_shape" | "face_color">;
+  sunglasses?: boolean;
+  skillProfile?: string;
   name: string;
   responsibility: string;
   provider: string;
@@ -30,9 +36,12 @@ export interface ProjectCrewProfile {
   workMode: CrewWorkMode;
   maxParallelBots: number;
   checks: string[];
+  detectedStack?: string[];
   roles: CrewRoleConfig[];
   staleReasons?: string[];
   defaultThreadMode?: CrewThreadMode | null;
+  /** Optional per-project override for Chief of Staff communication mode (`null`/absent inherits global). */
+  chiefCommsMode?: ChiefCommsMode | null;
   turnLimit?: number;
   /** Saved project execution policy; absent/null is the legacy state, unknown versions/modes are preserved read-only. */
   executionPolicy?: CrewExecutionPolicy | null;
@@ -43,9 +52,12 @@ export interface ProjectCrewProfile {
 
 export interface CrewGlobalDefaults {
   defaultThreadMode: CrewThreadMode;
+  chiefCommsMode: ChiefCommsMode;
   autoSetupProjects: boolean;
   botAnimations: BotAnimMode;
   defaultFaceStyle: BotFaceStyle;
+  /** True once the user or backend explicitly set `defaultFaceStyle`, preventing legacy unversioned `baby_boss` migration from overwriting it. */
+  defaultFaceStyleExplicit?: boolean;
   maxParallelBots: number;
   turnLimit: number;
   worktreeCleanup: WorktreeCleanup;

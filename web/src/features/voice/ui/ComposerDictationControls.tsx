@@ -1,0 +1,374 @@
+import { Check, Mic, Pause, Play, Square, X } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, type JSX, type PointerEvent as ReactPointerEvent } from "react";
+import type { KeybindingRule } from "../../../api/types";
+import { isMacClient } from "../../../lib/platform";
+import { commandShortcutLabel } from "../../../product/shell/shortcutLabels";
+import { FALLBACK_RULES, getActiveKeybindingRules, matchesKey, resolveActiveCommandChord, useShortcuts } from "../../../product/shell/shortcuts";
+import { useDictationStore } from "../state/dictationStore";
+import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
+import { useVoiceStore } from "../state/voiceStore";
+import "./voiceDuplex.css";
+
+export const DICTATION_HOLD_MS = 300;
+const LEVEL_BARS = [0, 1, 2, 3, 4] as const;
+
+const isEditable = (el: Element | null) => el instanceof HTMLElement && (el.matches("input, textarea, select") || el.isContentEditable || (el.hasAttribute("contenteditable") && el.getAttribute("contenteditable") !== "false"));
+
+function hasPreservedDictationError(store: ReturnType<typeof useDictationStore.getState>, threadId: string): boolean {
+  return !store.active && store.threadId === threadId && Boolean(store.error) && Boolean(store.interimText.trim() || store.committedPrefix.trim());
+}
+
+export function dictateShortcutInfo(rules?: readonly KeybindingRule[] | null): { label: string; keys: readonly string[] } | null {
+  const mac = isMacClient(), label = commandShortcutLabel("composer.dictate", rules === undefined ? getActiveKeybindingRules() : rules, mac);
+  if (!label) return null;
+  const match = mac ? /^([\u2318\u2303\u2325\u21e7]+)\s*(.+)$/.exec(label) : null;
+  return { label, keys: mac ? (match ? [...Array.from(match[1] ?? ""), match[2] ?? ""] : [label]) : label.split(/\+(?=.)/) };
+}
+
+export function matchesDictateShortcut(event: KeyboardEvent, rules?: readonly KeybindingRule[] | null): boolean {
+  const active = rules === undefined ? getActiveKeybindingRules() : rules;
+  const chord = resolveActiveCommandChord(active ?? FALLBACK_RULES, "composer.dictate");
+  return !event.isComposing && chord !== null && matchesKey(chord, event);
+}
+
+export interface ComposerDictateButtonProps {
+  threadId: string;
+  disabled?: boolean;
+  onInsertTranscript: (text: string) => void;
+}
+
+/** Secondary mic button supporting tap (< 300ms) toggle, hold (>= 300ms) push-to-talk, and ⌘D / Ctrl+D. */
+export function ComposerDictateButton({ threadId, disabled = false, onInsertTranscript }: ComposerDictateButtonProps): JSX.Element {
+  const tooltipId = useId();
+  const active = useDictationStore((s) => s.active && s.threadId === threadId);
+  const paused = useDictationStore((s) => s.paused);
+  const mode = useDictationStore((s) => s.mode);
+  const hasSalvageable = useDictationStore((s) => hasPreservedDictationError(s, threadId));
+  const liveCallActive = useLiveVoiceCallStore((s) => s.active);
+  const startDictation = useDictationStore((s) => s.startDictation);
+  const promoteToHold = useDictationStore((s) => s.promoteToHold);
+  const stopDictation = useDictationStore((s) => s.stopDictation);
+  const effectiveDisabled = disabled || liveCallActive;
+
+  const rules = useShortcuts();
+  const onInsertRef = useRef(onInsertTranscript);
+  onInsertRef.current = onInsertTranscript;
+  const disabledRef = useRef(effectiveDisabled);
+  disabledRef.current = effectiveDisabled;
+
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const pDownAt = useRef<number | null>(null);
+  const pStopOnUp = useRef(false);
+  const pTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipClick = useRef(false);
+  const kDownAt = useRef<number | null>(null);
+  const kDownKey = useRef<{ key: string; code: string } | null>(null);
+  const kIgnoreUp = useRef(false);
+  const kTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearTimer = useCallback((ref: { current: ReturnType<typeof setTimeout> | null }) => {
+    if (ref.current !== null) { clearTimeout(ref.current); ref.current = null; }
+  }, []);
+
+  useEffect(() => {
+    const finishPointer = (event: PointerEvent) => {
+      if (pDownAt.current === null && !pStopOnUp.current) return;
+      clearTimer(pTimer);
+      const stopNow = pStopOnUp.current;
+      const downAt = pDownAt.current;
+      pDownAt.current = null;
+      pStopOnUp.current = false;
+      if (!(event.target instanceof Node && btnRef.current?.contains(event.target))) {
+        skipClick.current = false;
+      }
+      if (stopNow || (downAt !== null && Date.now() - downAt >= DICTATION_HOLD_MS)) stopDictation(onInsertRef.current);
+    };
+    window.addEventListener("pointerup", finishPointer);
+    window.addEventListener("pointercancel", finishPointer);
+    return () => {
+      clearTimer(pTimer);
+      pDownAt.current = null;
+      pStopOnUp.current = false;
+      skipClick.current = false;
+      window.removeEventListener("pointerup", finishPointer);
+      window.removeEventListener("pointercancel", finishPointer);
+    };
+  }, [clearTimer, stopDictation, threadId]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const btn = btnRef.current, activeEl = document.activeElement;
+      if (event.defaultPrevented || disabledRef.current || !btn || btn.closest("[hidden], [inert]") != null || !matchesDictateShortcut(event)) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]') || activeEl?.closest(".terminal-drawer-body") != null) return;
+      const store = useDictationStore.getState();
+      const dictationActiveHere = store.active && store.threadId === threadId;
+      const salvageableHere = hasPreservedDictationError(store, threadId);
+      const composerEl = btn.closest(".composer"), inThisComposer = composerEl != null && activeEl != null && composerEl.contains(activeEl);
+      if (!dictationActiveHere && !salvageableHere && !inThisComposer && isEditable(activeEl)) return;
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat || kDownAt.current !== null || kIgnoreUp.current) return;
+      if (dictationActiveHere || salvageableHere) {
+        kIgnoreUp.current = true;
+        store.stopDictation(onInsertRef.current);
+        return;
+      }
+      if (!inThisComposer) composerEl?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+      kIgnoreUp.current = false;
+      kDownAt.current = Date.now();
+      kDownKey.current = { key: event.key.toLowerCase(), code: event.code };
+      store.startDictation(threadId, "toggle");
+      clearTimer(kTimer);
+      kTimer.current = setTimeout(() => {
+        kTimer.current = null;
+        if (kDownAt.current !== null) useDictationStore.getState().promoteToHold();
+      }, DICTATION_HOLD_MS);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      const pressed = kDownKey.current;
+      const isMod = ["Meta", "Control", "Alt", "Shift"].includes(event.key);
+      if (!isMod && !(pressed && (event.key.toLowerCase() === pressed.key || (pressed.code && event.code === pressed.code))) && !kIgnoreUp.current) return;
+      if (kIgnoreUp.current) { kIgnoreUp.current = false; return; }
+      if (kDownAt.current === null) return;
+      const elapsed = Date.now() - kDownAt.current;
+      kDownAt.current = null;
+      clearTimer(kTimer);
+      if (elapsed >= DICTATION_HOLD_MS) useDictationStore.getState().stopDictation(onInsertRef.current);
+    };
+    const onBlur = () => {
+      clearTimer(kTimer);
+      if (kDownAt.current !== null) {
+        kDownAt.current = null;
+        if (useDictationStore.getState().mode === "hold") useDictationStore.getState().stopDictation(onInsertRef.current);
+      }
+      kIgnoreUp.current = false;
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      clearTimer(kTimer);
+      kDownAt.current = null;
+      kIgnoreUp.current = false;
+      document.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [clearTimer, threadId]);
+
+  const shortcut = dictateShortcutInfo(rules);
+  const idleTooltipText = shortcut ? `Click or hold ${shortcut.label} to dictate` : "Click or hold to dictate";
+  const activeHold = active && mode === "hold" && !paused;
+  const tooltipText = active
+    ? (activeHold ? "Release to finish dictation" : "Stop dictation and insert")
+    : hasSalvageable
+      ? "Finish dictation"
+      : idleTooltipText;
+  const ariaLabel = tooltipText;
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (effectiveDisabled || event.button !== 0) return;
+    skipClick.current = true;
+    if (active || hasSalvageable) { pStopOnUp.current = true; pDownAt.current = null; return; }
+    pStopOnUp.current = false;
+    pDownAt.current = Date.now();
+    startDictation(threadId, "toggle");
+    clearTimer(pTimer);
+    pTimer.current = setTimeout(() => { pTimer.current = null; if (pDownAt.current !== null) promoteToHold(); }, DICTATION_HOLD_MS);
+  };
+
+  const handleClick = () => {
+    if (skipClick.current) { skipClick.current = false; return; }
+    if (effectiveDisabled) return;
+    if (active || hasSalvageable) stopDictation(onInsertRef.current);
+    else startDictation(threadId, "toggle");
+  };
+
+  return (
+    <span className="dictate-btn-wrap">
+      <button
+        ref={btnRef}
+        type="button" className="dictate-mic-btn" aria-label={ariaLabel} aria-pressed={active} aria-describedby={tooltipId}
+        title={tooltipText} data-dictating={active ? "true" : "false"} data-dictate-mode={active ? mode : "idle"}
+        data-testid="composer-dictate-btn" disabled={effectiveDisabled} onPointerDown={handlePointerDown} onClick={handleClick}
+      >
+        {active ? <Square size={11} fill="currentColor" aria-hidden /> : <Mic size={15} aria-hidden />}
+      </button>
+      <span id={tooltipId} className="dictate-tooltip" role="tooltip">
+        {active || hasSalvageable ? (
+          <span>{tooltipText}</span>
+        ) : (
+          <>
+            <span>Click or hold</span>
+            {shortcut ? <span className="dictate-kbd-group" aria-hidden="true">{shortcut.keys.map((key) => <kbd key={key} className="dictate-kbd">{key}</kbd>)}</span> : null}
+            <span>to dictate</span>
+          </>
+        )}
+      </span>
+    </span>
+  );
+}
+
+export interface ComposerDictationBarProps {
+  threadId: string;
+  onInsertTranscript: (text: string) => void;
+}
+
+/** Calm inline audio level bars + live interim transcript rendered inside the composer box while dictating. */
+export function ComposerDictationBar({ threadId, onInsertTranscript }: ComposerDictationBarProps): JSX.Element | null {
+  const threadMatches = useDictationStore((s) => s.threadId === threadId);
+  const active = useDictationStore((s) => s.active && s.threadId === threadId);
+  const paused = useDictationStore((s) => s.paused);
+  const mode = useDictationStore((s) => s.mode);
+  const committedPrefix = useDictationStore((s) => s.committedPrefix);
+  const interimText = useDictationStore((s) => s.interimText);
+  const dictationError = useDictationStore((s) => s.error);
+  const usedVoiceStore = useDictationStore((s) => s.usedVoiceStore);
+  const pauseDictation = useDictationStore((s) => s.pauseDictation);
+  const resumeDictation = useDictationStore((s) => s.resumeDictation);
+  const stopDictation = useDictationStore((s) => s.stopDictation);
+  const cancelDictation = useDictationStore((s) => s.cancelDictation);
+  const liveCallActive = useLiveVoiceCallStore((s) => s.active);
+  const voicePartial = useVoiceStore((s) => s.partialText);
+  const voiceFinal = useVoiceStore((s) => s.finalText);
+  const voiceError = useVoiceStore((s) => s.error);
+  const vadActive = useVoiceStore((s) => s.vadActive);
+  const rules = useShortcuts();
+
+  const scopedError = threadMatches ? dictationError : null;
+  if ((!active && !scopedError) || liveCallActive) return null;
+
+  const isPaused = active && paused;
+  const shortcut = dictateShortcutInfo(rules);
+  const displayError = scopedError || (active && usedVoiceStore && !isPaused ? voiceError : null);
+  const liveVoiceText = active && usedVoiceStore && !isPaused ? voicePartial.trim() || voiceFinal.trim() : "";
+  const transcript = (threadMatches ? interimText.trim() : "") || liveVoiceText || (threadMatches ? committedPrefix.trim() : "");
+  const levelState = displayError
+    ? "error"
+    : !active || isPaused
+      ? "paused"
+      : (usedVoiceStore && vadActive) || Boolean(transcript)
+        ? "true"
+        : "listening";
+  const hint = isPaused
+    ? (shortcut ? `Click Resume to continue, or Done / ${shortcut.label} to insert` : "Click Resume to continue, or Done to insert")
+    : mode === "hold"
+      ? (shortcut ? `Release ${shortcut.label} to insert…` : "Release to insert…")
+      : (shortcut ? `Listening… click stop or ${shortcut.label} to insert` : "Listening… click stop to insert");
+  const barLabel = displayError ? "Dictation error" : isPaused ? "Dictation paused" : "Dictation active";
+
+  return (
+    <div
+      className="dictate-inline-bar orbyn-dictation-bar"
+      role="region"
+      aria-label={barLabel}
+      data-testid="composer-dictation-bar"
+      data-dictate-mode={mode}
+      data-dictate-paused={isPaused ? "true" : "false"}
+    >
+      <span className="dictate-levels orbyn-dictation-levels" data-active={levelState} data-testid="dictation-levels" aria-hidden="true">
+        {LEVEL_BARS.map((idx) => <i key={idx} />)}
+      </span>
+      {isPaused ? (
+        <span className="orbyn-dictation-status-pill" data-testid="dictation-paused-badge">
+          Paused
+        </span>
+      ) : null}
+      <span className="orbyn-dictation-content">
+        {transcript || (!displayError && active) ? (
+          <span
+            className={transcript ? "dictate-inline-text orbyn-dictation-transcript" : "dictate-inline-text"}
+            role={displayError ? undefined : "status"}
+            aria-live={displayError ? undefined : "polite"}
+            data-testid="dictation-transcript"
+          >
+            {transcript || hint}
+          </span>
+        ) : null}
+        {displayError ? (
+          <span className="dictate-inline-text dictate-inline-error orbyn-dictation-error" role="alert">
+            {displayError}
+          </span>
+        ) : null}
+      </span>
+      <span className="dictate-inline-actions">
+        {active && !displayError ? (
+          <button
+            type="button"
+            className={isPaused ? "dictate-inline-action orbyn-dictation-resume" : "dictate-inline-action orbyn-dictation-pause"}
+            aria-label={isPaused ? "Resume dictation" : "Pause dictation"}
+            title={isPaused ? "Resume dictation" : "Pause dictation"}
+            data-paused={isPaused ? "true" : "false"}
+            data-testid="dictation-pause-btn"
+            onClick={isPaused ? resumeDictation : pauseDictation}
+          >
+            {isPaused ? <Play size={11} fill="currentColor" aria-hidden /> : <Pause size={12} aria-hidden />}
+            <span>{isPaused ? "Resume" : "Pause"}</span>
+          </button>
+        ) : null}
+        {(active && !displayError) || transcript ? (
+          <button
+            type="button"
+            className="dictate-inline-action dictate-inline-done"
+            aria-label="Insert dictation"
+            title="Insert dictation"
+            onClick={() => stopDictation(onInsertTranscript)}
+          >
+            <Check size={13} aria-hidden /><span>Done</span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="dictate-inline-action"
+          aria-label="Cancel dictation"
+          title="Cancel dictation"
+          onClick={cancelDictation}
+        >
+          <X size={13} aria-hidden />
+        </button>
+      </span>
+    </div>
+  );
+}
+
+export interface ComposerStartVoiceButtonProps {
+  threadId?: string;
+  disabled?: boolean;
+  onStartCall?: () => void | Promise<void>;
+}
+
+/** Primary circular "Start voice chat" waveform button shown when the composer is empty. */
+export function ComposerStartVoiceButton({ threadId, disabled = false, onStartCall }: ComposerStartVoiceButtonProps): JSX.Element {
+  const callActive = useLiveVoiceCallStore((s) => s.active && (!threadId || !s.threadId || s.threadId === threadId));
+  const startCall = useLiveVoiceCallStore((s) => s.startCall);
+  const stopCall = useLiveVoiceCallStore((s) => s.stopCall);
+  const startingRef = useRef(false);
+  const label = callActive ? "End voice chat" : "Start voice chat";
+
+  const handleClick = () => {
+    if (callActive) { void stopCall(); return; }
+    if (!onStartCall) { void startCall(threadId ? { threadId } : undefined); return; }
+    if (startingRef.current) return;
+    startingRef.current = true;
+    let result: void | Promise<void>;
+    try { result = onStartCall(); } catch { startingRef.current = false; return; }
+    if (result && typeof (result as PromiseLike<void>).then === "function") {
+      void Promise.resolve(result).catch(() => undefined).finally(() => { startingRef.current = false; });
+    } else {
+      startingRef.current = false;
+    }
+  };
+
+  return (
+    <button
+      type="button" className="send-btn voice-start-btn" aria-label={label} title={label} aria-pressed={callActive}
+      data-composer-action="voice" data-active={callActive ? "true" : "false"} data-testid="composer-start-voice-btn"
+      disabled={disabled && !callActive} onClick={handleClick}
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M4 12v0M8 8v8M12 5v14M16 8v8M20 12v0" />
+      </svg>
+    </button>
+  );
+}

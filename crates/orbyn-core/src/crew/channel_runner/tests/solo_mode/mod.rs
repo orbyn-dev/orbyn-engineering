@@ -66,7 +66,8 @@ async fn solo_mode_hides_and_blocks_crew_delegate_and_suppresses_auto_wake_on_sw
         .unwrap();
 
     // 1. Unconfigured profile keeps crew_delegate in tools/list unless explicitly Solo.
-    let unconfigured = tool_names(&core.crew_tool_specs_for_thread(&parent.id));
+    let binding = cos_binding(&project.id, &parent.id, "run-solo-1");
+    let unconfigured = tool_names(&core.crew_tool_specs_for_thread(&parent.id, &binding));
     assert!(
         unconfigured.iter().any(|name| name == "crew_delegate"),
         "{unconfigured:?}"
@@ -79,12 +80,11 @@ async fn solo_mode_hides_and_blocks_crew_delegate_and_suppresses_auto_wake_on_sw
         .await
         .unwrap();
     assert!(core.is_solo_thread(&parent));
-    let solo_tools = tool_names(&core.crew_tool_specs_for_thread(&parent.id));
+    let solo_tools = tool_names(&core.crew_tool_specs_for_thread(&parent.id, &binding));
     assert!(
         !solo_tools.iter().any(|name| name == "crew_delegate"),
         "{solo_tools:?}"
     );
-    let binding = cos_binding(&project.id, &parent.id, "run-solo-1");
     let err = core
         .crew_delegate_tool(&binding, &json!({ "bot": "builder", "prompt": "do work" }))
         .await
@@ -111,7 +111,7 @@ async fn solo_mode_hides_and_blocks_crew_delegate_and_suppresses_auto_wake_on_sw
         .unwrap();
     assert!(!core.is_solo_thread(&parent));
     assert!(
-        tool_names(&core.crew_tool_specs_for_thread(&parent.id))
+        tool_names(&core.crew_tool_specs_for_thread(&parent.id, &binding))
             .iter()
             .any(|name| name == "crew_delegate")
     );
@@ -161,7 +161,7 @@ async fn solo_mode_hides_and_blocks_crew_delegate_and_suppresses_auto_wake_on_sw
     assert_eq!(decision.state, ThreadChannelState::CoSDirect);
     assert!(core.is_solo_thread(&parent));
     assert!(
-        !tool_names(&core.crew_tool_specs_for_thread(&parent.id))
+        !tool_names(&core.crew_tool_specs_for_thread(&parent.id, &binding))
             .iter()
             .any(|name| name == "crew_delegate")
     );

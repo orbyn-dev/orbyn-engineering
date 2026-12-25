@@ -7,19 +7,13 @@ import { lstat, readdir, readFile as fsReadFile, realpath, stat } from "node:fs/
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { IMAGE_MIME_BY_EXT, SUPPORTED_IMAGE_MIMES, attachedFileNote, createTtlCache, detectImageMimeType } from "../shared.mjs";
 
 const execFileAsync = promisify(execFile);
+const GIT_ROOT_TTL_MS = 30_000;
 
 const MAX_ATTACHMENTS = 100;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const IMAGE_MIME_BY_EXT = new Map([
-  [".png", "image/png"],
-  [".jpg", "image/jpeg"],
-  [".jpeg", "image/jpeg"],
-  [".gif", "image/gif"],
-  [".webp", "image/webp"],
-]);
-const SUPPORTED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 const PLACEHOLDER_RE = /\$\{(?:env:([A-Za-z_][A-Za-z0-9_]*)|([^:}]+)(?::-([^}]*))?)\}/g;
 const WORKSPACE_VAR_RE = /\$\{(?:workspaceFolder|workspaceFolderBasename|userHome|pathSeparator|\/)\}/;
@@ -33,7 +27,7 @@ const MAX_SKILL_SCAN_ENTRIES = 10_000;
 const MAX_SKILL_SCAN_STATS = 100_000;
 const MAX_SKILL_SCAN_BYTES = 8_000_000;
 
-function helperError(name, message, kind) {
+export function helperError(name, message, kind) {
   return Object.assign(new Error(message), { name, kind });
 }
 
@@ -46,7 +40,7 @@ function isFullAccessMode(runtimeMode) {
  * and whether untrusted project `.cursor/mcp.json` / project settings may load.
  */
 export function resolveCursorAgentPolicy(options = {}, platform = process.platform) {
-  const mode = options.mode === undefined ? undefined : options.mode;
+  const mode = options.mode;
   if (mode !== undefined && mode !== "agent" && mode !== "plan") {
     throw helperError("InvalidRequest", `Cursor mode must be "agent" or "plan", got "${mode}".`, "invalid_request");
   }
@@ -85,15 +79,6 @@ export function resolveCursorAgentPolicy(options = {}, platform = process.platfo
     sandboxEnabled,
     includeProjectConfig,
   };
-}
-
-function sniffImageMime(buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 12) return undefined;
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
-  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return "image/gif";
-  if (buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
-  return undefined;
 }
 
 function imageMimeFor(att) {
@@ -186,11 +171,11 @@ export async function buildCursorSendPayload(message, { readFile = fsReadFile } 
       }
       images.push({
         data: buf.toString("base64"),
-        mimeType: sniffImageMime(buf) ?? mime,
+        mimeType: detectImageMimeType(buf) ?? mime,
         ...(att.dimension ? { dimension: att.dimension } : {}),
       });
     } else {
-      fileNotes.push(`[Attached file "${name}" is saved at: ${att.path}]`);
+      fileNotes.push(attachedFileNote(name, att.path));
     }
   }
 
@@ -230,12 +215,39 @@ export function parseJsonc(text) {
       out += ch;
     }
   }
-  const withoutTrailingCommas = out.replace(/,\s*([}\]])/g, "$1");
+  let withoutTrailingCommas = "";
+  inString = false;
+  escaped = false;
+  for (let i = 0; i < out.length; i++) {
+    const ch = out[i];
+    if (inString) {
+      withoutTrailingCommas += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      withoutTrailingCommas += ch;
+    } else if (ch === ",") {
+      let j = i + 1;
+      while (j < out.length && /\s/.test(out[j])) j += 1;
+      if (out[j] === "}" || out[j] === "]") continue;
+      withoutTrailingCommas += ch;
+    } else {
+      withoutTrailingCommas += ch;
+    }
+  }
   try {
     return JSON.parse(withoutTrailingCommas);
   } catch {
     return null;
   }
+}
+
+function resolveUserHome(homeDir, env) {
+  return homeDir?.trim() || env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
 }
 
 function cursorProjectSlug(projectRoot) {
@@ -268,24 +280,39 @@ function needsWorkspaceExpansion(server) {
   return false;
 }
 
-async function resolveGitRoot(cwd) {
-  try {
-    const { stdout } = await execFileAsync("git", ["rev-parse", "--show-toplevel"], { cwd, timeout: 2000 });
-    const trimmed = stdout.trim();
-    return trimmed || cwd;
-  } catch {
-    return cwd;
-  }
+/** Bounded short-TTL `git rev-parse --show-toplevel` resolver; never caches errors. */
+export function createGitRootResolver({ ttlMs = GIT_ROOT_TTL_MS, maxEntries = 64, now = Date.now, execFileImpl = execFileAsync } = {}) {
+  const cache = createTtlCache({ ttlMs, maxEntries, now });
+  const resolveGitRoot = async (cwd) => {
+    const res = await cache.get(
+      cwd,
+      async () => {
+        try {
+          const { stdout } = await execFileImpl("git", ["rev-parse", "--show-toplevel"], { cwd, timeout: 2000 });
+          const trimmed = stdout.trim();
+          return { root: trimmed || cwd, ok: trimmed !== "" };
+        } catch {
+          return { root: cwd, ok: false };
+        }
+      },
+      { shouldCache: (entry) => entry.ok },
+    );
+    return res.root;
+  };
+  resolveGitRoot.clear = () => cache.clear();
+  return resolveGitRoot;
 }
+
+const defaultGitRoot = createGitRootResolver();
 
 /**
  * Expands `${workspaceFolder}` / `${userHome}` in `.cursor/mcp.json`.
  * Project `.cursor/mcp.json` is ONLY read when `includeProject === true` (Full access).
  */
-export async function loadWorkspaceMcpServers({ cwd, env = process.env, includeProject = false, homeDir } = {}) {
+export async function loadWorkspaceMcpServers({ cwd, env = process.env, includeProject = false, homeDir, resolveGitRoot = defaultGitRoot } = {}) {
   if (!cwd) return {};
   const projectRoot = await resolveGitRoot(cwd);
-  const userHome = homeDir ?? env.HOME?.trim() ?? env.USERPROFILE?.trim() ?? homedir();
+  const userHome = resolveUserHome(homeDir, env);
   const cursorDataDir = env.CURSOR_DATA_DIR?.trim() || path.join(userHome, ".cursor");
 
   const variables = new Map([
@@ -410,7 +437,7 @@ export function parseSkillFrontmatter(contents) {
 
 /** Discovers Cursor skills from project `.cursor/skills`, user `~/.cursor/skills`, and system `~/.cursor/skills-cursor`. */
 export async function discoverCursorSkills({ cwd, env = process.env, homeDir } = {}) {
-  const userHome = homeDir ?? env.HOME?.trim() ?? env.USERPROFILE?.trim() ?? homedir();
+  const userHome = resolveUserHome(homeDir, env);
   const rootsBelow = (base, scope) => [
     { directory: path.join(base, ".cursor", "skills"), scope },
     { directory: path.join(base, ".agents", "skills"), scope },

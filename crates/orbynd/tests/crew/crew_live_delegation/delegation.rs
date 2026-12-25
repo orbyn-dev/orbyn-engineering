@@ -70,6 +70,7 @@ async fn crew_delegate_mcp_tool_dispatches_real_worker_and_enforces_depth_one() 
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![CrewBotConfig {
             id: "builder".into(),
@@ -94,6 +95,7 @@ async fn crew_delegate_mcp_tool_dispatches_real_worker_and_enforces_depth_one() 
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     core.crew_save_project_profile(&project.id, profile)
         .await

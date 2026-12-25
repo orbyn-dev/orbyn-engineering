@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import type { PluginDescriptor } from "../../../api/types";
 import { navigate, routeHref } from "../../../product/state/route";
+import { NarrowBack } from "../../../product/ui/states";
+import { Button } from "../../../ui/controls";
 import { ToggleSwitch } from "../../../ui/native";
 import { PluginBadge, iconForPlugin } from "./PluginBadge";
 
@@ -57,6 +59,7 @@ export function PluginDetailChrome({
     <>
       <header className="plugins-detail-head">
         <div className="plugins-crumb-bar">
+          <NarrowBack to={{ name: "plugins" }} />
           <nav className="plugins-crumbs" aria-label="Breadcrumb">
             <a
               href={backHref}
@@ -91,15 +94,19 @@ export function PluginDetailChrome({
             </div>
           </div>
 
-          {onToggle && enabled !== undefined ? (
-            <ToggleSwitch
-              label={toggleLabel ?? `Enable ${title}`}
-              checked={enabled}
-              disabled={saving}
-              onChange={onToggle}
-            />
+          {(onToggle && enabled !== undefined) || headerExtra ? (
+            <div className="plugins-detail-actions">
+              {onToggle && enabled !== undefined ? (
+                <ToggleSwitch
+                  label={toggleLabel ?? `Enable ${title}`}
+                  checked={enabled}
+                  disabled={saving}
+                  onChange={onToggle}
+                />
+              ) : null}
+              {headerExtra}
+            </div>
           ) : null}
-          {headerExtra}
         </div>
       </header>
 
@@ -114,5 +121,23 @@ export function PluginDetailChrome({
         </div>
       </div>
     </>
+  );
+}
+
+export function PluginErrorBanner({
+  message,
+  onRetry,
+}: {
+  message?: string | null;
+  onRetry: () => void;
+}) {
+  if (!message) return null;
+  return (
+    <div className="plugins-banner plugins-banner-err" role="alert" data-plugins-error="detail">
+      <span>{message}</span>
+      <Button small onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
   );
 }

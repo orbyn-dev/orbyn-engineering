@@ -47,6 +47,7 @@ fn save_profile(w: &World) {
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         max_parallel_bots: 4,
         turn_budget: 20,
@@ -62,6 +63,7 @@ fn save_profile(w: &World) {
             bot("reviewer", "Reviewer", CrewBotRole::Reviewer, "codex"),
         ],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     ProjectCrewStore::new(w.core.store.clone())
         .save_profile(&project, profile, None, "test")

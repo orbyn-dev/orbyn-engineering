@@ -2,15 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
 import { useUi } from "../product/state/ui";
+import { withTauriBridge, type TauriInvoke } from "../test-support";
 import { WindowMenu } from "./WindowMenu";
-
-type Invoke = (command: string, args?: Record<string, unknown>) => unknown;
-
-const withBridge = (invoke?: Invoke) => {
-  (window as unknown as { __TAURI_INTERNALS__?: { invoke: Invoke } }).__TAURI_INTERNALS__ = invoke
-    ? { invoke }
-    : undefined;
-};
 
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const named = (label: string) => new RegExp(`^${escape(label)}`);
@@ -18,19 +11,19 @@ const exact = (label: string) => new RegExp(`^${escape(label)}$`);
 
 type ExecDocument = Document & { execCommand?: (command: string) => boolean };
 
-let invoke: Mock<Invoke>;
+let invoke: Mock<TauriInvoke>;
 let exec: ReturnType<typeof vi.fn>;
 const originalExec = (document as ExecDocument).execCommand;
 
 beforeEach(() => {
   invoke = vi.fn();
-  withBridge(invoke);
+  withTauriBridge(invoke);
   exec = vi.fn();
   Object.defineProperty(document, "execCommand", { configurable: true, writable: true, value: exec });
 });
 
 afterEach(() => {
-  withBridge();
+  withTauriBridge();
   Object.defineProperty(document, "execCommand", { configurable: true, writable: true, value: originalExec });
   vi.restoreAllMocks();
 });
@@ -182,11 +175,60 @@ it("does not redirect a paste after the original editor disappears", async () =>
   expect(toast).toHaveBeenCalledWith(expect.stringContaining("Ctrl+V"));
 });
 
-it("does not show Chat actions over the Code workspace", async () => {
+it("hides Code actions and Go group in Chat mode", async () => {
+  render(<WindowMenu />);
+  const { menu } = await openMenu();
+  expect(within(menu).queryByText("Go")).toBeNull();
+  for (const label of [
+    "Open Folder...",
+    "Save",
+    "Save All",
+    "Close Tab",
+    "Reveal in File Explorer",
+    "Find",
+    "Replace",
+    "Toggle Explorer",
+    "Toggle Terminal",
+    "Toggle Chat",
+    "Split Editor",
+    "Go to File...",
+    "Go to Line...",
+  ]) {
+    expect(within(menu).queryByRole("menuitem", { name: named(label) })).toBeNull();
+  }
+});
+
+it("does not show Chat actions over the Code workspace and sends every Code menu item's id", async () => {
   render(<WindowMenu code />);
   const { menu } = await openMenu();
   for (const label of ["New chat", "Toggle Sidebar", "Toggle Focus View", "Command Palette"]) {
     expect(within(menu).queryByRole("menuitem", { name: named(label) })).toBeNull();
   }
+  expect(within(menu).getByText("Go")).toBeInTheDocument();
   expect(within(menu).getByRole("menuitem", { name: named("Settings...") })).toBeVisible();
+  fireEvent.pointerDown(document.body);
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+  const codeItems: ReadonlyArray<readonly [RegExp, string]> = [
+    [/^Open Folder\.\.\./, "ide-open-folder"],
+    [/^Save\s*Ctrl\+S$/, "ide-save"],
+    [/^Save All/, "ide-save-all"],
+    [/^Close Tab/, "ide-close-tab"],
+    [/^Reveal in File Explorer$/, "ide-reveal"],
+    [/^Find/, "ide-find"],
+    [/^Replace$/, "ide-replace"],
+    [/^Toggle Explorer/, "ide-toggle-explorer"],
+    [/^Toggle Terminal/, "ide-toggle-terminal"],
+    [/^Toggle Chat/, "ide-toggle-chat"],
+    [/^Split Editor/, "ide-split-editor"],
+    [/^Go to File\.\.\./, "ide-go-to-file"],
+    [/^Go to Line\.\.\./, "ide-go-to-line"],
+  ];
+
+  for (const [pattern, id] of codeItems) {
+    const opened = await openMenu();
+    await opened.user.click(within(opened.menu).getByRole("menuitem", { name: pattern }));
+    expect(invoke).toHaveBeenLastCalledWith("window_menu_run", { id });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+  }
 });

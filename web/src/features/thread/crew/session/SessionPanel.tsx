@@ -8,17 +8,20 @@ import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { botTabId, useUi } from "../../../../product/state/ui";
 import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { IconButton } from "../../../../ui/controls";
+import { api } from "../../../../api/client";
+import { useAsync } from "../../../../lib/useAsync";
+import { useSharedSessionPlan } from "../../session-plan/threadSessionStore";
 import { SessionPlanDialog } from "../../session-plan/SessionPlanDialog";
 import { QuestionList } from "../questions/QuestionList";
 import { questionCountSummary, questionOutlineOf } from "../questions/questionOutline";
 import { DeliverablesSection } from "../deliverables/DeliverablesSection";
-import { deliverableCountSummary, deliverableOutlineOf } from "../deliverables/deliverablesModel";
+import { changedFileRowsOf, deliverableCountSummary, deliverableOutlineOf } from "../deliverables/deliverablesModel";
 import { DelegatedWorkSection } from "../completion/delegatedWork";
 import { ContextEvidenceView } from "../explain/ContextEvidenceView";
 import { contextEvidenceFromSession } from "../explain/contextEvidence";
 import { SkillInventoryRow, sessionSkillInventoryOf } from "../explain/planE/skillInventory";
 import { JobSection } from "./JobSection";
-import { MonitoringRecordSection, NoticeSection, RecoverySection } from "./NoticeSection";
+import { MonitoringRecordSection, NoticeSection, RecoverySection, WakeSuppressedSection } from "./NoticeSection";
 import {
   JOBS_ACTIVE,
   TASKS_ACTIVE,
@@ -38,22 +41,56 @@ import {
   environmentRows,
 } from "./sessionRows";
 import type { SectionKey } from "./sessionTypes";
-import { sessionMonitoringOf } from "./sessionTypes";
+import { sessionMonitoringOf, sessionWakeSuppressedOf } from "./sessionTypes";
 import { TaskSection } from "./TaskSection";
-import { sessionStatsOf } from "./progress/sessionProgress";
+import { todoStateOf } from "../todos/ToDoDock";
+import { sessionStatsOf, sessionStatsStateOf } from "./progress/sessionProgress";
 import { SessionStatsGrid } from "./progress/SessionStatsGrid";
-import { useThreadSessionView } from "./useThreadSessionView";
+import { usePendingTaskFocus, useThreadSessionView } from "./useThreadSessionView";
+import {
+  formatOverlapDuration,
+  summarizeSessionParallelism,
+} from "../../../crew";
+import { ChiefWorkLogJumpRow } from "../chiefComms/ChiefWorkLogView";
 import { WorkerSection } from "./WorkerSection";
 import "./sessionPanel.css";
 
 const EMPTY_TASKS: Readonly<Record<string, BackgroundTaskState>> = {};
 
-function SpSection({ label, count, children }: { label: string; count?: string; children: ReactNode }) {
+const STEP_DOT_STATE: Record<string, "done" | "ongoing" | "idle" | "failed"> = {
+  completed: "done",
+  in_progress: "ongoing",
+  pending: "idle",
+  failed: "failed",
+  stopped: "idle",
+};
+
+const STEP_DOT_LABEL: Record<string, string> = {
+  done: "Done",
+  ongoing: "Active",
+  idle: "Pending",
+  failed: "Failed",
+};
+
+function PlanStepRow({ title, completed, status }: { title: string; completed: boolean; status?: string }) {
+  const state = STEP_DOT_STATE[todoStateOf({ text: title, completed, status })] ?? "idle";
+  return (
+    <div className="crew-sp-step">
+      <span className="crew-sp-step-glyph" role="img" aria-label={STEP_DOT_LABEL[state]}>
+        <i className={"crew-sp-step-dot " + state} />
+      </span>
+      <span>{title}</span>
+    </div>
+  );
+}
+
+function SpSection({ label, count, action, children }: { label: string; count?: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="crew-sp-section" aria-label={label}>
       <div className="crew-sp-section-head">
         <b>{label}</b>
         {count ? <span className="crew-sp-count">{count}</span> : null}
+        {action}
       </div>
       {children}
     </section>
@@ -116,6 +153,7 @@ export function SessionPanel({
   const { view, status, error, lastUpdatedAt, refreshing, refresh } = useThreadSessionView(thread.id, refreshToken);
   // W5's optional Chief monitoring delivery/clear record; absent on older payloads / worker threads.
   const monitoringRecords = sessionMonitoringOf(view?.monitoring);
+  const wakeSuppressed = sessionWakeSuppressedOf(view?.wake_suppressed);
   const openPanelTab = useUi((state) => state.openPanelTab);
   const threadTasks = useThreadLogs((state) => state.logs[thread.id]?.backgroundTasks ?? EMPTY_TASKS);
   const skillInventory = sessionSkillInventoryOf(view?.skill_inventory);
@@ -141,6 +179,12 @@ export function SessionPanel({
   const workerRows = useMemo(() => (view ? buildWorkerRows(view.workers, view.shared_tasks, now) : []), [view, now]);
   const taskRows = useMemo(() => (view ? buildTaskRows(view.shared_tasks) : []), [view]);
   const jobRows = useMemo(() => (view ? buildJobRows(view.background_jobs, view.workers, view.shared_tasks) : []), [view]);
+  const parallelSummary = useMemo(
+    () => (view && (view.workers.length > 0 || view.shared_tasks.length > 0)
+      ? summarizeSessionParallelism({ workers: view.workers, tasks: view.shared_tasks, goal, nowMs: now })
+      : null),
+    [view, goal, now],
+  );
   const fold: PanelFold = useMemo(
     () => foldPanelSections(workerRows, taskRows, jobRows, expandedSections),
     [workerRows, taskRows, jobRows, expandedSections],
@@ -173,9 +217,10 @@ export function SessionPanel({
       if (target && typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "center" });
     });
   }, []);
+  usePendingTaskFocus(thread.id, view, taskIds, refreshing, refresh, openQuestionTask);
   const contextRecord = view?.context ?? null;
   const sessionStats = sessionStatsOf(view?.stats);
-  const sessionStatsState = sessionStats === null ? "absent" : sessionStats.unknown ? "unknown" : sessionStats.measured_zero ? "measured_zero" : "recorded";
+  const sessionStatsState = sessionStatsStateOf(sessionStats);
   const threadContext = useMemo(() => (contextRecord ? contextEvidenceFromSession(contextRecord) : null), [contextRecord]);
   // Context rows are evidence: never shown for an untrusted, imported, scratch or removed-project thread.
   const contextTrusted = Boolean(view?.environment.trusted) && !thread.imported_at && !thread.scratch && !thread.project_removed;
@@ -193,18 +238,44 @@ export function SessionPanel({
   const env = view?.environment;
 
   const goalActive = goalActiveProp ?? (goal?.state === "active" || view?.environment.goal_state === "active");
+  // A thread with any delegated Crew work or goal is a Team Session; an idle or direct thread is Solo.
+  const team = Boolean(
+    view && (
+      view.workers.length > 0 ||
+      view.shared_tasks.length > 0 ||
+      (view.deliverables?.length ?? 0) > 0
+    ),
+  );
+  const solo = view !== null && !team;
+  const planRead = useSharedSessionPlan(thread.id, { enabled: solo });
+  const diffRead = useAsync(
+    "session-panel-diff:" + thread.id,
+    (signal) => api.diff(thread.id, signal),
+    { enabled: solo },
+  );
+  const plan = planRead.status === "ready" ? (planRead.data?.plan ?? null) : null;
+  const planSteps = plan?.steps ?? [];
+  const changedFiles = useMemo(
+    () => (diffRead.status === "ready" ? changedFileRowsOf(diffRead.data) : []),
+    [diffRead],
+  );
+  // All-Unknown session stats are noise; only recorded readings are shown.
+  const showSessionStats = sessionStatsState === "recorded" || sessionStatsState === "measured_zero";
+  const questionRows = questionOutline.rows.length;
   return (
-    <aside className="crew-session-panel" role="complementary" aria-label="Session panel">
+    <section className="crew-session-panel">
       <div className="crew-sp-bar">
-        <button
-          type="button"
-          className="btn btn-secondary btn-small crew-sp-plan-btn"
-          aria-haspopup="dialog"
-          onClick={() => setPlanOpen(true)}
-        >
-          <FileText size={13} aria-hidden />
-          <span>View / Edit plan</span>
-        </button>
+        {!solo || planSteps.length === 0 ? (
+          <button
+            type="button"
+            className="btn btn-secondary btn-small crew-sp-plan-btn"
+            aria-haspopup="dialog"
+            onClick={() => setPlanOpen(true)}
+          >
+            <FileText size={13} aria-hidden />
+            <span>View / Edit plan</span>
+          </button>
+        ) : null}
         <div className="crew-sp-bar-end">
           {lastRead ? <span className="crew-sp-read">Last read {lastRead}</span> : null}
           <IconButton label="Refresh session" busy={refreshing} onClick={refresh}>
@@ -250,15 +321,131 @@ export function SessionPanel({
         {!view && (status === "offline" || status === "disconnected") ? (
           <p className="crew-sp-state" role="status">No last-known session is available on this device yet.</p>
         ) : null}
-        {view ? (
+        {showSessionStats ? (
           <div className="crew-sp-session-stats" data-session-stats-state={sessionStatsState}>
             <small className="crew-sp-stats-title">Session stats</small>
             <SessionStatsGrid stats={sessionStats} ariaLabel="Session statistics" />
           </div>
         ) : null}
-        {view && contextTrusted ? <DelegatedWorkSection view={view} /> : null}
-        {view && env ? (
+        {view && env && solo ? (
           <>
+            {planSteps.length > 0 ? (
+              <SpSection
+                label="Plan"
+                count={planSteps.length + (planSteps.length === 1 ? " step" : " steps")}
+                action={(
+                  <button type="button" className="crew-sp-edit" onClick={() => setPlanOpen(true)}>Edit</button>
+                )}
+              >
+                {planSteps.map((step) => (
+                  <PlanStepRow key={step.id} title={step.title} completed={step.completed} status={step.status} />
+                ))}
+              </SpSection>
+            ) : null}
+
+            {changedFiles.length > 0 ? (
+              <SpSection label="Files" count={changedFiles.length + " changed"}>
+                <div className="crew-sp-files" role="list" aria-label="Changed files">
+                  {changedFiles.map((file) => (
+                    <div key={file.path} className="crew-sp-file" role="listitem">
+                      <span className="crew-sp-file-meta">
+                        <b>{file.path}</b>
+                        <small>{file.statusLabel}</small>
+                      </span>
+                      <span className="crew-sp-pill muted">Changed</span>
+                    </div>
+                  ))}
+                </div>
+              </SpSection>
+            ) : null}
+          </>
+        ) : null}
+        {view && env ? <ChiefWorkLogJumpRow thread={thread} team={team} /> : null}
+        {view && env && team ? (
+          <>
+            {parallelSummary ? (
+              <div
+                className="crew-sp-parallel-strip"
+                role="status"
+                aria-label="Parallel run overlap and blocker summary"
+                data-parallel-summary={parallelSummary.mode}
+                data-overlap-source="actual-events"
+              >
+                <div className="crew-sp-parallel-row">
+                  <b>
+                    {parallelSummary.activeExecutingCount > 1
+                      ? `${parallelSummary.activeExecutingCount} executing in parallel`
+                      : parallelSummary.activeExecutingCount === 1
+                        ? "1 executing"
+                        : "0 executing"}
+                  </b>
+                  {parallelSummary.waitingCount > 0 ? (
+                    <span className="crew-sp-pstate" data-parallel-state="waiting">
+                      {parallelSummary.waitingCount} waiting
+                    </span>
+                  ) : null}
+                  {parallelSummary.queuedCount > 0 ? (
+                    <span className="crew-sp-pstate" data-parallel-state="queued">
+                      {parallelSummary.queuedCount} queued
+                    </span>
+                  ) : null}
+                  {(() => {
+                    const overlap = parallelSummary.mode === "interrupted"
+                      ? { state: "failed" as const, ov: "interrupted", label: "Interrupted" }
+                      : parallelSummary.incompleteTiming
+                        ? { state: "unknown" as const, ov: "omitted", label: "Timing omitted" }
+                        : parallelSummary.overlapMs !== null && parallelSummary.overlapMs > 0
+                          ? { state: "executing" as const, ov: "active", label: "Overlap " + formatOverlapDuration(parallelSummary.overlapMs) }
+                          : { state: undefined, ov: "none", label: "No overlap" };
+                    return (
+                      <span className="crew-sp-pstate" data-parallel-state={overlap.state} data-overlap-state={overlap.ov}>
+                        {overlap.label}
+                      </span>
+                    );
+                  })()}
+                </div>
+                {parallelSummary.overlapWindow ? (
+                  <small className="crew-sp-parallel-meta">
+                    Elapsed overlap from actual events (
+                    {parallelSummary.overlapWindow.windowCount > 1
+                      ? `${parallelSummary.overlapWindow.windowCount} windows within `
+                      : null}
+                    {shortClock(parallelSummary.overlapWindow.startIso)}–{shortClock(parallelSummary.overlapWindow.endIso)}
+                    ) · queue time excluded
+                  </small>
+                ) : null}
+                {parallelSummary.dependencyChains.length > 0 ? (
+                  [...parallelSummary.dependencyChains]
+                    .sort((a, b) => Number(b.some((n) => n.state === "waiting")) - Number(a.some((n) => n.state === "waiting")))
+                    .map((chain, chainIdx) => (
+                      <div
+                        key={chain.map((n) => n.id).join("->") + ":" + chainIdx}
+                        className="crew-sp-dep-chain"
+                        data-dependency-chain="true"
+                        aria-label="Dependency chain"
+                      >
+                        {chain.map((node, idx) => (
+                          <span className="crew-sp-dep-step" key={node.id + ":" + idx}>
+                            {idx > 0 ? <span aria-hidden="true">→</span> : null}
+                            <span
+                              className="crew-sp-pstate"
+                              data-parallel-state={node.cycle ? "failed" : node.state}
+                              data-dependency-cycle={node.cycle ? "true" : undefined}
+                            >
+                              {node.title} ({node.stateLabel})
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    ))
+                ) : null}
+                {parallelSummary.activeExecutingCount > 0 ? (
+                  <small className="crew-sp-stop-scope" data-stop-scope="explicit">
+                    Stop all below · open a worker to stop one.
+                  </small>
+                ) : null}
+              </div>
+            ) : null}
             {view.workers.length > 0 ? (
               <SpSection label="Workers" count={String(view.workers.length)}>
                 <WorkerSection rows={fold.workers.rows} onOpenBot={openBot} threadId={thread.id} trusted={contextTrusted} onRefresh={refresh} policy={view.policy ?? null} projectId={thread.project_id} goalActive={goalActive} />
@@ -297,7 +484,10 @@ export function SessionPanel({
                 />
               </SpSection>
             ) : null}
-
+          </>
+        ) : null}
+        {view && env ? (
+          <>
             {view.background_jobs.length > 0 ? (
               <SpSection label="Background jobs" count={jobCountSummary(view.background_jobs)}>
                 <JobSection rows={fold.jobs.rows} threadId={thread.id} threadTasks={threadTasks} onRefresh={refresh} />
@@ -312,8 +502,8 @@ export function SessionPanel({
               </SpSection>
             ) : null}
 
-            {view.questions !== undefined ? (
-              <SpSection label="Questions" count={questionOutline.rows.length > 0 ? questionCountSummary(questionOutline) : undefined}>
+            {questionRows > 0 ? (
+              <SpSection label="Questions" count={questionCountSummary(questionOutline)}>
                 <QuestionList
                   outline={questionOutline}
                   scope="thread"
@@ -334,48 +524,59 @@ export function SessionPanel({
 
             <RecoverySection rows={recovery} goalState={env.goal_state} onOpenBot={openBot} />
 
-            <SpSection
-              label="Deliverables"
-              count={deliverableOutline.rows.length > 0 ? deliverableCountSummary(deliverableOutline) : undefined}
-            >
-              <DeliverablesSection deliverables={view.deliverables} threadId={thread.id} onRefresh={refresh} />
+            {team ? (
+              <SpSection
+                label="Deliverables"
+                count={deliverableOutline.rows.length > 0 ? deliverableCountSummary(deliverableOutline) : undefined}
+              >
+                <DeliverablesSection deliverables={view.deliverables} threadId={thread.id} onRefresh={refresh} />
+              </SpSection>
+            ) : null}
+          </>
+        ) : null}
+        {view && env ? (
+          <details className="crew-sp-details">
+            <summary>Details</summary>
+            <SpSection label="Environment">
+              <dl className="crew-sp-env">
+                {environmentRows(env).map((row) => (
+                  <div key={row.label}>
+                    <dt>{row.label}</dt>
+                    <dd className={row.missing ? "crew-sp-muted" : undefined}>{row.value}</dd>
+                  </div>
+                ))}
+              </dl>
             </SpSection>
 
-            <details className="session-tech-details">
-              <summary>Technical details</summary>
-              <SpSection label="Environment">
-                <dl className="crew-sp-env">
-                  {environmentRows(env).map((row) => (
-                    <div key={row.label}>
-                      <dt>{row.label}</dt>
-                      <dd className={row.missing ? "crew-sp-muted" : undefined}>{row.value}</dd>
-                    </div>
-                  ))}
-                </dl>
+            {skillInventory && contextTrusted ? (
+              <SpSection label="Skill inventory">
+                <SkillInventoryRow inventory={skillInventory} variant="session" />
               </SpSection>
+            ) : null}
 
-              {skillInventory && contextTrusted ? (
-                <SpSection label="Skill inventory">
-                  <SkillInventoryRow inventory={skillInventory} variant="session" />
-                </SpSection>
-              ) : null}
+            {threadContext ? (
+              <SpSection label="Context" count={(threadContext.sourceCount + " source" + (threadContext.sourceCount === 1 ? "" : "s"))}>
+                <ContextEvidenceView context={threadContext} trusted={contextTrusted} compact />
+              </SpSection>
+            ) : null}
 
-              {threadContext ? (
-                <SpSection label="Context" count={(threadContext.sourceCount + " source" + (threadContext.sourceCount === 1 ? "" : "s"))}>
-                  <ContextEvidenceView context={threadContext} trusted={contextTrusted} compact />
-                </SpSection>
-              ) : null}
+            {monitoringRecords.length > 0 ? (
+              <SpSection label="Monitoring record" count={String(monitoringRecords.length)}>
+                <MonitoringRecordSection records={monitoringRecords} />
+              </SpSection>
+            ) : null}
 
-              {monitoringRecords.length > 0 ? (
-                <SpSection label="Monitoring record" count={String(monitoringRecords.length)}>
-                  <MonitoringRecordSection records={monitoringRecords} />
-                </SpSection>
-              ) : null}
-            </details>
-          </>
+            {wakeSuppressed.length > 0 ? (
+              <SpSection label="Wake suppression record" count={String(wakeSuppressed.length)}>
+                <WakeSuppressedSection records={wakeSuppressed} />
+              </SpSection>
+            ) : null}
+
+            {contextTrusted ? <DelegatedWorkSection view={view} /> : null}
+          </details>
         ) : null}
       </div>
       {planOpen ? <SessionPlanDialog key={thread.id} threadId={thread.id} bots={bots} onClose={() => setPlanOpen(false)} /> : null}
-    </aside>
+    </section>
   );
 }

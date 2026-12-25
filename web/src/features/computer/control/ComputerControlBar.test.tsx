@@ -1,88 +1,21 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
+import { resetPluginsStore, usePluginsStore } from "../../plugins";
+import { installMockTauri as installMockTauriControl } from "../tests/test-support";
 import { ComputerControlBar } from "./ComputerControlBar";
 import {
   COMPUTER_ABORTED_EVENT,
   COMPUTER_CONTROL_EVENTS,
   COMPUTER_INTERRUPTED_EVENT,
   COMPUTER_PAUSED_EVENT,
-  resetComputerControlStore,
   useComputerControlStore,
 } from "./useComputerControl";
 
-type TauriCallback = (event: unknown) => void;
-
-interface MockTauriControlEnv {
-  emit: (eventName: string, payload: unknown) => void;
-  listenCalls: Array<{ event: string; target: unknown }>;
-  unlistenCalls: Array<{ event: string; eventId: number }>;
-  invokeCalls: Array<{ command: string; args?: Record<string, unknown> }>;
-  cleanup: () => void;
-}
-
-function installMockTauriControl(): MockTauriControlEnv {
-  let nextCallbackId = 1;
-  let nextEventId = 200;
-  const callbacks = new Map<number, TauriCallback>();
-  const listeners = new Map<string, Map<number, number>>();
-  const listenCalls: Array<{ event: string; target: unknown }> = [];
-  const unlistenCalls: Array<{ event: string; eventId: number }> = [];
-  const invokeCalls: Array<{ command: string; args?: Record<string, unknown> }> = [];
-
-  const internals = {
-    transformCallback: (cb: TauriCallback) => {
-      const id = nextCallbackId++;
-      callbacks.set(id, cb);
-      return id;
-    },
-    unregisterCallback: (id: number) => {
-      callbacks.delete(id);
-    },
-    invoke: async (command: string, args?: Record<string, unknown>) => {
-      if (command === "plugin:event|listen" && args) {
-        const eventName = String(args.event);
-        const handlerId = Number(args.handler);
-        const eventId = nextEventId++;
-        listenCalls.push({ event: eventName, target: args.target });
-        if (!listeners.has(eventName)) listeners.set(eventName, new Map());
-        listeners.get(eventName)?.set(eventId, handlerId);
-        return eventId;
-      }
-      if (command === "plugin:event|unlisten" && args) {
-        const eventName = String(args.event);
-        const eventId = Number(args.eventId);
-        unlistenCalls.push({ event: eventName, eventId });
-        listeners.get(eventName)?.delete(eventId);
-        return undefined;
-      }
-      invokeCalls.push({ command, args });
-      return { ok: true };
-    },
-  };
-
-  (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = internals;
-
-  return {
-    emit: (eventName, payload) => {
-      const entries = listeners.get(eventName);
-      if (!entries) return;
-      for (const handlerId of entries.values()) {
-        callbacks.get(handlerId)?.({ event: eventName, payload });
-      }
-    },
-    listenCalls,
-    unlistenCalls,
-    invokeCalls,
-    cleanup: () => {
-      delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-    },
-  };
-}
-
 describe("ComputerControlBar", () => {
   beforeEach(() => {
-    resetComputerControlStore();
+    resetPluginsStore();
+    useComputerControlStore.getState().reset();
     vi.spyOn(api, "computerConfig").mockResolvedValue({
       enabled: false,
       mode: "off",
@@ -93,12 +26,13 @@ describe("ComputerControlBar", () => {
 
   afterEach(() => {
     cleanup();
-    resetComputerControlStore();
+    resetPluginsStore();
+    useComputerControlStore.getState().reset();
     vi.restoreAllMocks();
     delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
-  it("stays hidden when disabled and idle, and appears when config or activeAppName is active", async () => {
+  it("stays hidden when disabled OR enabled-while-idle, and appears when actively operating or paused", async () => {
     let resolveCfg!: (cfg: {
       enabled: boolean;
       mode: "off";
@@ -119,6 +53,7 @@ describe("ComputerControlBar", () => {
     });
     expect(screen.queryByTestId("computer-control-bar")).toBeNull();
 
+    // Merely enabling Computer Use while idle must keep the control bar hidden.
     act(() => {
       useComputerControlStore.getState().syncConfig({
         enabled: true,
@@ -126,6 +61,11 @@ describe("ComputerControlBar", () => {
         pointer_pause: true,
         double_esc_abort: true,
       });
+    });
+    expect(screen.queryByTestId("computer-control-bar")).toBeNull();
+
+    // Active target app makes the control bar appear cleanly.
+    act(() => {
       useComputerControlStore.getState().setActiveApp({
         appId: "figma",
         appName: "Figma",
@@ -140,9 +80,15 @@ describe("ComputerControlBar", () => {
     expect(screen.getByText("Operating: Figma")).toBeVisible();
     expect(screen.getByText("figma")).toBeVisible();
     expect(container.querySelector("img.cc-control-thumb")).toBeInTheDocument();
+
+    // Returning to idle hides the control bar again even though plugin remains enabled.
+    act(() => {
+      useComputerControlStore.getState().setActiveApp({ appName: null, appId: null });
+    });
+    expect(screen.queryByTestId("computer-control-bar")).toBeNull();
   });
 
-  it("subscribes to all 5 Tauri events with target Any, updates on paused_by_human/aborted, and unlistens on unmount", async () => {
+  it("subscribes to all 7 Tauri events with target Any, updates on paused_by_human/aborted, and unlistens on unmount", async () => {
     const tauri = installMockTauriControl();
     const update = vi.spyOn(api, "updateComputerConfig").mockImplementation(async (cfg) => cfg);
     const { unmount } = render(<ComputerControlBar />);
@@ -158,6 +104,8 @@ describe("ComputerControlBar", () => {
         { event: COMPUTER_PAUSED_EVENT, target: { kind: "Any" } },
         { event: COMPUTER_INTERRUPTED_EVENT, target: { kind: "Any" } },
         { event: COMPUTER_ABORTED_EVENT, target: { kind: "Any" } },
+        { event: COMPUTER_CONTROL_EVENTS.previewThumbnail, target: { kind: "Any" } },
+        { event: COMPUTER_CONTROL_EVENTS.tccUpdated, target: { kind: "Any" } },
       ]),
     );
 
@@ -209,6 +157,8 @@ describe("ComputerControlBar", () => {
       COMPUTER_CONTROL_EVENTS.overlayCommand,
       COMPUTER_CONTROL_EVENTS.overlayMode,
       COMPUTER_PAUSED_EVENT,
+      COMPUTER_CONTROL_EVENTS.previewThumbnail,
+      COMPUTER_CONTROL_EVENTS.tccUpdated,
     ]);
     tauri.cleanup();
   });
@@ -393,7 +343,7 @@ describe("ComputerControlBar", () => {
 
     const { unmount } = render(<ComputerControlBar disableConfigSync />);
     unmount();
-    expect(unregisterCallback).toHaveBeenCalledTimes(5);
+    expect(unregisterCallback).toHaveBeenCalledTimes(7);
     await act(async () => {
       resolveListen(1);
       await Promise.resolve();
@@ -431,5 +381,147 @@ describe("ComputerControlBar", () => {
       for (let i = 0; i < 8; i += 1) await Promise.resolve();
     });
     expect(updateConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-arms computer_safety_start when operating in Controlled mode and stops on idle or leaving Controlled", async () => {
+    const tauri = installMockTauriControl();
+    const store = useComputerControlStore.getState();
+
+    // Guide-only does not arm physical input takeover hooks.
+    store.syncConfig({
+      enabled: true,
+      mode: "guide_only",
+      pointer_pause: true,
+      double_esc_abort: true,
+    });
+    expect(tauri.invokeCalls.map((c) => c.command)).not.toContain("computer_safety_start");
+
+    // Enabling Controlled mode while idle must NOT arm computer_safety_start.
+    store.syncConfig({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: false,
+      double_esc_abort: true,
+    });
+    expect(tauri.invokeCalls.map((c) => c.command)).toEqual([]);
+
+    // Starting active operation in Controlled mode auto-arms safety monitor with config flags.
+    store.setActiveApp({ appName: "Terminal", appId: "com.apple.Terminal" });
+    expect(tauri.invokeCalls).toContainEqual({
+      command: "computer_safety_start",
+      args: { pointerPause: false, doubleEscAbort: true },
+    });
+
+    // Updating safety toggles while armed invokes computer_safety_configure immediately.
+    store.syncConfig({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: true,
+      double_esc_abort: false,
+    });
+    expect(tauri.invokeCalls).toContainEqual({
+      command: "computer_safety_configure",
+      args: { pointerPause: true, doubleEscAbort: false },
+    });
+
+    // Returning to idle via overlay clear disarms the safety monitor.
+    store.applyOverlayCommand({ mode: "controlled", command: { kind: "clear" } });
+    expect(tauri.invokeCalls.map((c) => c.command)).toContain("computer_safety_stop");
+
+    // Turning Controlled mode off stops any active safety monitor.
+    store.syncConfig({
+      enabled: false,
+      mode: "off",
+      pointer_pause: false,
+      double_esc_abort: true,
+    });
+    expect(tauri.invokeCalls.filter((c) => c.command === "computer_safety_stop").length).toBeGreaterThanOrEqual(2);
+    tauri.cleanup();
+  });
+
+  it("ignores malformed overlay commands, refuses to arm safety when config is disabled, and resets safetyArmed on start rejection", async () => {
+    const tauri = installMockTauriControl();
+    const store = useComputerControlStore.getState();
+
+    // Malformed overlay command payloads must not mark operating or show the control bar.
+    store.applyOverlayCommand(null);
+    store.applyOverlayCommand("malformed");
+    store.applyOverlayCommand({ bogus: 123 });
+    expect(useComputerControlStore.getState()).toMatchObject({ operating: false, visible: false });
+
+    // Overlay hint claiming mode="controlled" while config.enabled is false must NOT arm safety hooks.
+    store.syncConfig({ enabled: false, mode: "off", pointer_pause: true, double_esc_abort: true });
+    store.applyOverlayCommand({
+      mode: "controlled",
+      active_app_name: "Safari",
+      command: { kind: "mark", rect: { x: 1, y: 2, width: 10, height: 10 }, label: "Click" },
+    });
+    expect(tauri.invokeCalls.map((c) => c.command)).not.toContain("computer_safety_start");
+    store.applyOverlayCommand({ mode: "off", command: { kind: "clear" } });
+
+    // If computer_safety_start rejects, safetyArmed resets so a subsequent active start retries.
+    let failFirst = true;
+    const prevBridge = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const retryCalls: string[] = [];
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+      ...prevBridge,
+      invoke: async (command: string, args?: Record<string, unknown>) => {
+        if (command === "computer_safety_start") {
+          retryCalls.push(command);
+          if (failFirst) {
+            failFirst = false;
+            throw new Error("bridge busy");
+          }
+        }
+        return prevBridge.invoke(command, args);
+      },
+    };
+    store.syncConfig({ enabled: true, mode: "controlled", pointer_pause: true, double_esc_abort: true });
+    store.setActiveApp({ appName: "Terminal", appId: "com.apple.Terminal" });
+    await Promise.resolve();
+    await Promise.resolve();
+    store.setActiveApp({ appName: "Finder", appId: "com.apple.finder" });
+    await Promise.resolve();
+    expect(retryCalls).toEqual(["computer_safety_start", "computer_safety_start"]);
+    tauri.cleanup();
+  });
+
+  it("skips duplicate Tauri computer_safety_start and configure when Orbyn Computer Use.app helper is installed", async () => {
+    const tauri = installMockTauriControl();
+    vi.spyOn(api, "updateComputerConfig").mockImplementation(async (cfg) => cfg);
+    usePluginsStore.getState().applyPermissionsUpdate({
+      supported: true,
+      platform: "macos",
+      accessibility: true,
+      screen_recording: true,
+      microphone: true,
+      all_granted: true,
+      polling: false,
+      panes: [],
+      helper_installed: true,
+      helper_running: true,
+      helper_bundle_id: "com.orbyn.computer-use",
+    });
+
+    const store = useComputerControlStore.getState();
+    store.syncConfig({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: true,
+      double_esc_abort: true,
+    });
+    store.setActiveApp({ appName: "Safari", appId: "com.apple.Safari" });
+    store.syncConfig({
+      enabled: true,
+      mode: "controlled",
+      pointer_pause: false,
+      double_esc_abort: true,
+    });
+    await store.pause("User pause");
+    await store.resume();
+
+    expect(tauri.invokeCalls.map((c) => c.command)).not.toContain("computer_safety_start");
+    expect(tauri.invokeCalls.map((c) => c.command)).not.toContain("computer_safety_configure");
+    tauri.cleanup();
   });
 });

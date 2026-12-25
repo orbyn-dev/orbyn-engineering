@@ -19,14 +19,11 @@ import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
 import { BotFace, BotStatusPill, useBotSessionFocus } from "../bot-faces";
 import { flowApi } from "../flow/live/api";
 import { useFlowCrews } from "../flow/live/useFlow";
-import { CrewActivityTab, buildActivityItems } from "./CrewActivityTab";
+import { buildActivityItems } from "./crewActivityModel";
+import { CrewActivityTab } from "./CrewActivityTab";
 import { CrewHome } from "./CrewHome";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
-import {
-  CREW_PROFILES_STORAGE_KEY,
-  DEFAULT_CREW_ROLES,
-  useCrewProfiles,
-} from "./crewProfileStore";
+import { CREW_PROFILES_STORAGE_KEY, DEFAULT_CREW_ROLES, useCrewProfiles } from "./crewProfileStore";
 import { toCanonicalBotRole } from "./botRole";
 
 const project = (id: string, name: string, is_git = true): Project => ({
@@ -364,15 +361,15 @@ describe("CrewHome", () => {
     expect(useCrewProfiles.getState().global.roles).toHaveLength(initialCount);
   });
 
-  it("shows the actual pending question and its source without playing history", async () => {
+  it("condenses pending questions into a single compact Inbox summary without playing history", async () => {
     mock.reset("crew-inbox-question");
     render(<CrewHome />);
-    const question = await screen.findByText("Which target wins when both next and returnTo are set?");
-    const row = question.closest(".ch-summary-row") as HTMLElement;
-    expect(row).toHaveTextContent("Pick the redirect target");
-    expect(within(row).getByRole("button", { name: "Open thread" })).toBeVisible();
+    const summary = await screen.findByText(/Which target wins when both next and returnTo are set\?/);
+    const row = summary.closest(".ch-summary-row") as HTMLElement;
+    expect(within(row).getByRole("button", { name: "Open Inbox" })).toBeVisible();
     expect(row.querySelector("[data-reaction]")).toBeNull();
-    expect(await screen.findByText("Is <b>x</b> shown as text?")).toBeVisible();
+    expect(row).toHaveTextContent("Is <b>x</b> shown as text?");
+    expect(within(screen.getByRole("region", { name: "Needs you" })).getAllByRole("button")).toHaveLength(1);
   });
 
   it("takes a specific pending decision to its original inbox row without acting on it", async () => {
@@ -380,9 +377,9 @@ describe("CrewHome", () => {
     mock.reset("crew-manual-check");
     render(<CrewHome />);
     const title = "Check the redirect on a real phone";
-    const request = (await screen.findByText(title)).closest(".ch-summary-row") as HTMLElement;
-    const review = within(request).getByRole("button", { name: "Review request" });
-    await user.click(review);
+    const request = (await screen.findByText(new RegExp(title))).closest(".ch-summary-row") as HTMLElement;
+    const openInbox = within(request).getByRole("button", { name: "Open Inbox" });
+    await user.click(openInbox);
     expect(window.location.hash).toBe("#/crew/inbox");
     await waitFor(() => expect(document.activeElement).toHaveAttribute("data-request-id"));
     expect(document.activeElement).toHaveTextContent(title);
@@ -431,7 +428,7 @@ describe("CrewHome", () => {
     await waitFor(() =>
       expect(
         screen.queryByRole("list", { name: "Needs you" }) ??
-          screen.queryByText("Nothing needs you"),
+          screen.queryByText("No pending requests"),
       ).not.toBeNull(),
     );
   });
@@ -522,7 +519,7 @@ describe("CrewHome", () => {
     expect(items[0]!.botName).toBe("Team");
     expect(items[0]!.plainStatus).toBe("working");
 
-    const flowCrews = {
+    const flowCrews: ReturnType<typeof useFlowCrews> = {
       status: "ready",
       data: crews,
       error: null,
@@ -531,7 +528,7 @@ describe("CrewHome", () => {
       reloadNow: vi.fn(),
       refreshQuietly: vi.fn(),
       setData: vi.fn(),
-    } as unknown as ReturnType<typeof useFlowCrews>;
+    };
 
     render(
       <CrewActivityTab
@@ -748,7 +745,7 @@ describe("CrewHome", () => {
     const view = (updated_at: string) => <CrewActivityTab project={project("p-app", "App")} bgRead={null} initialFilter="reviewer"
       flowCrews={{ status: "ready", data: [{ ...crew, updated_at }], error: null, refreshing: false,
         reload: vi.fn(), reloadNow: vi.fn(), refreshQuietly: vi.fn(), setData: vi.fn(),
-      } as unknown as ReturnType<typeof useFlowCrews>} />;
+      }} />;
     const { rerender } = render(view(crew.updated_at));
     const all = screen.getByRole("button", { name: "All" });
     const reviewer = screen.getByRole("button", { name: "Reviewer" });
@@ -788,7 +785,7 @@ describe("CrewHome", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
     unmount();
 
-    const failingFlow = {
+    const failingFlow: ReturnType<typeof useFlowCrews> = {
       status: "error",
       data: null,
       error: new ApiFailure("unavailable", "Flow read failed.", 503),
@@ -797,7 +794,7 @@ describe("CrewHome", () => {
       reloadNow: vi.fn(),
       refreshQuietly: vi.fn(),
       setData: vi.fn(),
-    } as unknown as ReturnType<typeof useFlowCrews>;
+    };
 
     const bgRead: BackgroundRead = {
       crews: [
@@ -940,16 +937,16 @@ describe("CrewHome", () => {
     expect(useCrewProfiles.getState().global.roles).toHaveLength(DEFAULT_CREW_ROLES.length);
   });
 
-  it("omits Retry on failed/stopped tasks with could_not_start: false and shows Retry when could_not_start: true", async () => {
+  it.each([["failed", "Failed"], ["stopped", "Stopped"]])("labels a %s task and only offers Retry for a refused start", async (state, label) => {
     const failedDetail: FlowTaskDetail = {
       crew: "crew-1",
       row: {
         id: "task-failed-only",
-        name: "Failed build",
+        name: "Build",
         kind: "implement",
         engine: "claude",
         owner: "Builder",
-        state: "failed",
+        state,
         could_not_start: false,
         resumed: false,
         round: 1,
@@ -987,12 +984,12 @@ describe("CrewHome", () => {
 
     const { rerender } = render(
       <CrewTaskDetailDrawer
-        taskId="task-failed-only"
-        projectId="p-app"
+        taskId="task-failed-only" projectId="p-app"
         onClose={() => undefined}
       />,
     );
     expect(await screen.findByText("Fix tests")).toBeVisible();
+    expect(screen.getByText(label, { exact: true })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 
     rerender(

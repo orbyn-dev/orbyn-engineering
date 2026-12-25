@@ -129,9 +129,9 @@ fn policy_locks(root: &Table, read: &mut AdminRead) {
     }
 }
 
-fn new_thread_defaults(root: &Table, read: &mut AdminRead, origin: &str) -> bool {
+fn new_thread_defaults(root: &Table, read: &mut AdminRead, origin: &str) {
     let Some(models) = root.get("models") else {
-        return false;
+        return;
     };
     let Some(models) = models.as_table() else {
         read.unknown = true;
@@ -139,7 +139,7 @@ fn new_thread_defaults(root: &Table, read: &mut AdminRead, origin: &str) -> bool
             "Codex admin requirements have a `models` table Orbyn cannot evaluate; edits are refused."
                 .to_owned(),
         );
-        return true;
+        return;
     };
     let mut defaults: Vec<String> = Vec::new();
     for (name, item) in models.iter() {
@@ -152,7 +152,7 @@ fn new_thread_defaults(root: &Table, read: &mut AdminRead, origin: &str) -> bool
                 "Codex admin requirements have a `models.new_thread` table Orbyn cannot evaluate; edits are refused."
                     .to_owned(),
             );
-            return true;
+            return;
         };
         for (key, label) in [
             ("model", "model"),
@@ -166,7 +166,7 @@ fn new_thread_defaults(root: &Table, read: &mut AdminRead, origin: &str) -> bool
                     read.notes.push(format!(
                         "Codex admin requirements set `models.new_thread.{key}` to a value Orbyn cannot evaluate; edits are refused."
                     ));
-                    return true;
+                    return;
                 }
             }
         }
@@ -177,7 +177,6 @@ fn new_thread_defaults(root: &Table, read: &mut AdminRead, origin: &str) -> bool
             defaults.join(", ")
         ));
     }
-    false
 }
 
 /// Reads both local admin layers. An unreadable/invalid file wins over a readable peer: locks
@@ -198,7 +197,7 @@ pub(crate) fn read_admin(paths: &CodexAdminPaths) -> AdminRead {
             let root = doc.as_table();
             direct_locks(root, &mut read);
             policy_locks(root, &mut read);
-            let _ = new_thread_defaults(root, &mut read, "Codex admin requirements");
+            new_thread_defaults(root, &mut read, "Codex admin requirements");
             let constrained = [
                 "model_provider",
                 "model_catalog_json",
@@ -226,7 +225,7 @@ pub(crate) fn read_admin(paths: &CodexAdminPaths) -> AdminRead {
             present = true;
             let root = doc.as_table();
             policy_locks(root, &mut read);
-            let _ = new_thread_defaults(root, &mut read, "Legacy Codex managed_config.toml");
+            new_thread_defaults(root, &mut read, "Legacy Codex managed_config.toml");
             // Legacy managed_config fields are managed defaults (overridable), not locks;
             // direct top-level model/effort values are defaults for the same reason.
             let mut defaults: Vec<String> = Vec::new();

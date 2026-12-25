@@ -300,3 +300,20 @@ it("keeps Search skills input at least 26px tall", () => {
   const css = readFileSync(join(process.cwd(), "src/features/skills/skills.css"), "utf8");
   expect(css).toMatch(/\.skills-search\s+\.native-search-input\s*\{[^}]*height:\s*26px;/s);
 });
+
+it("shows a desktop breadcrumb back to Skills on detail pages and keeps category pills on a single horizontal scroll rail", async () => {
+  const user = userEvent.setup();
+  render(<SkillsPage skill="architect" />);
+  const nav = await screen.findByRole("navigation", { name: "Breadcrumb" });
+  expect(nav).toHaveTextContent(/Skills.*architect/);
+  const backLink = within(nav).getByRole("link", { name: "Skills" });
+  expect(backLink).toHaveAttribute("href", "#/skills");
+  await user.click(backLink);
+  expect(window.location.hash).toBe("#/skills");
+
+  const css = readFileSync(join(process.cwd(), "src/features/skills/skills.css"), "utf8");
+  expect(css).toMatch(/\.skills-chip-rail\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/s);
+  expect(css).toMatch(/\.skills-filter\s*\{[^}]*white-space:\s*nowrap;/s);
+  expect(css).toMatch(/@media \(max-width: 599px\)\s*\{[^}]*\.skills-heading\s*\{\s*align-items:\s*center;\s*padding:\s*8px 16px 6px;/s);
+  expect(css).toMatch(/\.skills-heading-detail,\s*\.shell:has\(> \.titlebar\[data-bar="float"\]\)\s+\.skills-page\s*>\s*\.skills-heading-detail\s*\{\s*align-items:\s*stretch;\s*padding:\s*8px 16px 6px;/s);
+});

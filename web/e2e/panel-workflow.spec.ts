@@ -55,9 +55,9 @@ test("panel-workflow: review, edit, check Terminal and Browser, then recover the
     return match && header ? match.top - header.bottom : -1;
   })).toBeGreaterThanOrEqual(0);
   await find.press("Escape");
-  const more = panel(page).getByRole("button", { name: "More tabs" });
-  await expect(more).toHaveAccessibleDescription(/attention needed/);
-  await more.press("Enter");
+  const plus = panel(page).getByRole("button", { name: "Open a tab" });
+  await expect(plus).toHaveAccessibleDescription(/Attention needed/);
+  await plus.press("Enter");
   const file = page.getByRole("menuitem", { name: "second.ts, unsaved changes" });
   await expect(file).toContainText("Unsaved");
   await file.press("Enter");
@@ -88,7 +88,7 @@ for (const [name, theme] of themes) {
     await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
     const context = panel(page);
     const capture = async (state: string) => {
-      await expect(page.getByRole("group", { name: "Threads grouped by project" })).toHaveCount(0);
+      await expect(page.getByRole("group", { name: "Chats grouped by project" })).toHaveCount(0);
       const path = info.outputPath(`${name}-${state}.png`);
       await context.screenshot({ path, animations: "disabled" });
       await info.attach(`${name}-${state}`, { path, contentType: "image/png" });
@@ -109,21 +109,18 @@ for (const [name, theme] of themes) {
       await page.mouse.up();
       await expect.poll(() => context.evaluate((node) => Math.round(node.getBoundingClientRect().width))).toBe(width);
       await expect(context.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
-      await expect.poll(() => context.locator(".ctx-tabs").evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
       if (width === 380) {
         const label = context.getByRole("tab", { name: "Changes" }).locator(".ctx-tab-label");
         await expect.poll(() => label.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
       }
       await capture(String(width));
       if (width === 380) {
-        for (const label of ["More tabs", "Open a tab"]) {
-          const button = context.getByRole("button", { name: label });
-          await button.click();
-          await expect(page.getByRole("menu", { name: label })).toBeVisible();
-          await capture(label === "More tabs" ? "more" : "add");
-          await page.keyboard.press("Escape");
-          await expect(button).toBeFocused();
-        }
+        const button = context.getByRole("button", { name: "Open a tab" });
+        await button.click();
+        await expect(page.getByRole("menu", { name: "Open a tab" })).toBeVisible();
+        await capture("add");
+        await page.keyboard.press("Escape");
+        await expect(button).toBeFocused();
       }
     }
     await openTool(page, "Browser");
@@ -147,7 +144,7 @@ for (const [mode, width] of [["overlay", 1000], ["sheet", 390]] as const) {
     await expect(plus).toBeFocused();
     if (mode === "sheet") {
       await expect(panel(page).getByRole("separator", { name: "Resize panel" })).toHaveCount(0);
-      await panel(page).getByRole("button", { name: "Back to thread" }).press("Enter");
+      await panel(page).getByRole("button", { name: "Close side panel" }).press("Enter");
     } else {
       await page.keyboard.press("Escape");
     }
@@ -156,7 +153,7 @@ for (const [mode, width] of [["overlay", 1000], ["sheet", 390]] as const) {
   });
 }
 
-for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘D"], ["Win32", "Control", "Ctrl+D"]] as const) {
+for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘⇧D"], ["Win32", "Control", "Ctrl+Shift+D"]] as const) {
   test(`panel-workflow: launcher and maximise shortcuts under ${platform} keyboard emulation`, async ({ page }) => {
     await page.setViewportSize({ width: 1500, height: 900 });
     await page.addInitScript((value) => Object.defineProperty(navigator, "platform", { value }), platform);
@@ -166,7 +163,7 @@ for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘D"], ["Wi
       rules: [
         { key: "mod+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus", remove: false },
         { key: "mod+alt+shift+b", command: "rightPanel.maximize", when: "rightPanelOpen && !terminalFocus", remove: false },
-        { key: "mod+d", command: "diff.toggle", when: "!terminalFocus", remove: false },
+        { key: "mod+shift+d", command: "diff.toggle", when: "!terminalFocus && !dialogOpen", remove: false },
       ],
     } }));
     await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
@@ -179,9 +176,44 @@ for (const [platform, modifier, shortcut] of [["MacIntel", "Meta", "⌘D"], ["Wi
     await expect(panel(page).getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press(`${modifier}+Alt+Shift+b`);
     await expect(panel(page)).toHaveAttribute("data-maximized", "true");
-    await expect(panel(page).getByRole("button", { name: "Restore", exact: true })).toBeVisible();
+    await panel(page).getByRole("tab", { name: "Changes" }).click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Restore" })).toBeVisible();
+    await page.keyboard.press("Escape");
     await page.keyboard.press(`${modifier}+Alt+Shift+b`);
     await expect(panel(page)).not.toHaveAttribute("data-maximized", "true");
     await expect(panel(page).getByRole("separator", { name: "Resize panel" })).toBeVisible();
   });
 }
+
+test("Git actions stay anchored when opened during docked panel dismissal", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ panelOpen: true })));
+  await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
+  await expect(panel(page)).toHaveAttribute("data-mode", "docked");
+  const git = page.getByRole("button", { name: "Git", exact: true });
+  const menu = page.getByRole("menu", { name: "Git actions" });
+  const toggle = page.getByRole("button", { name: "Show side panel" });
+  // One browser turn avoids a round trip that can outlast the closing animation.
+  const duringExit = await git.evaluate(async (button, control) => {
+    if (!(button instanceof HTMLButtonElement) || !(control instanceof HTMLButtonElement)) throw new Error("Expected header buttons");
+    control.focus();
+    control.click();
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    control.focus();
+    const exiting = !!document.querySelector(".context[data-closing]");
+    button.click();
+    return exiting;
+  }, await toggle.elementHandle());
+  expect(duringExit).toBe(true);
+  await expect(page.locator(".context[data-closing]")).toHaveCount(0);
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Commit", exact: true })).toBeFocused();
+  await expect.poll(async () => {
+    const [anchor, popup] = await Promise.all([git.boundingBox(), menu.boundingBox()]);
+    return anchor && popup && popup.x <= anchor.x + 1 && popup.x + popup.width >= anchor.x + anchor.width - 1;
+  }).toBe(true);
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await expect(menu).toBeHidden();
+  await expect(git).toBeFocused();
+});

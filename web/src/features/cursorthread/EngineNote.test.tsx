@@ -74,11 +74,12 @@ describe("the Engine row of Details", () => {
     expect(document.querySelector("b, i")).toBeNull();
   });
 
-  it("renders ProviderLogo with data-provider for cursor, claude, and custom fallback for kiro", () => {
+  it("renders ProviderLogo with data-provider for cursor, claude, kiro, and custom fallback for unknown engines", () => {
     const cases: Array<{ engine: string; engineName: string; expected: string }> = [
       { engine: "cursor", engineName: "Cursor", expected: "cursor" },
       { engine: "claude", engineName: "Claude Code", expected: "claude" },
-      { engine: "kiro", engineName: "Kiro", expected: "custom" },
+      { engine: "kiro", engineName: "Kiro", expected: "kiro" },
+      { engine: "unknown-agent", engineName: "Unknown Agent", expected: "custom" },
     ];
     for (const testCase of cases) {
       const { container, unmount } = render(

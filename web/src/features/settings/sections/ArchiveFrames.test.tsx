@@ -8,7 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { useUi } from "../../../product/state/ui";
 import { installMockFetch } from "../../../test-support";
 import { ArchiveSection } from "./ArchiveSection";
-import { LabsSection } from "./LabsSection";
+import { ChatSection } from "./ChatSection";
 
 /** Settings > Archive and Labs as the Engineer designs draw them (frames s-x-archive-delete, s-labs). */
 afterEach(() => vi.restoreAllMocks());
@@ -25,7 +25,7 @@ it("s-x-archive-delete: Delete asks Delete “<title>”? with Cancel focused, s
   render(<ArchiveSection />);
   const group = await screen.findByRole("region", { name: fixtures.projects[0]?.name ?? "" });
   expect(within(group).getByText("Rename project dialog")).toBeVisible();
-  expect(within(group).getByText("6 Nov")).toBeVisible();
+  expect(within(group).getByText(new Date(2026, 10, 6, 9).toLocaleDateString([], { day: "numeric", month: "short" }))).toBeVisible();
   expect(within(group).getByRole("button", { name: "Unarchive" })).toBeVisible();
   await user.click(within(group).getByRole("button", { name: "Delete" }));
   const ask = await screen.findByRole("dialog", { name: "Delete “Rename project dialog”?" });
@@ -36,13 +36,17 @@ it("s-x-archive-delete: Delete asks Delete “<title>”? with Cancel focused, s
   await waitFor(() => expect(remove).toHaveBeenCalledWith("a1"));
 });
 
-it("Labs keeps the context meter while title wrapping moves to Appearance", () => {
+it("Chat keeps the context window indicator top-level while title wrapping stays in Appearance", async () => {
+  installMockFetch();
+  const user = userEvent.setup();
   useUi.getState().setPrefs({ multilineRows: false, contextMeter: false });
-  render(<LabsSection />);
+  render(<ChatSection />);
   expect(screen.queryByRole("switch", { name: "Multiline rows" })).toBeNull();
-  expect(screen.getByText("Legacy")).toBeVisible();
-  expect(screen.getByRole("switch", { name: "Context window indicator" })).not.toBeChecked();
+  const toggle = screen.getByRole("switch", { name: "Context window indicator" });
+  expect(toggle).toBeVisible();
+  expect(toggle).not.toBeChecked();
   expect(screen.getByText("Shows how full the context is, as a circle in the composer.")).toBeVisible();
-  // Agent cursor in the browser, Voice input and MCP apps in threads are Planned in the design: the app has none of them.
+  await user.click(toggle);
+  expect(useUi.getState().contextMeter).toBe(true);
   expect(screen.queryByText("Voice input")).toBeNull();
 });

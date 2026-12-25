@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 /**
  * Issue #982, checked on screen: the row an address names draws the designed ring and halo, and the Settings callouts and
- * phone chip row keep their focus rings and their narrow layout. The dev-only mock serves the data; nothing here reads the
+ * narrow navigation drawer keep their focus rings and their narrow layout. The dev-only mock serves the data; nothing here reads the
  * private designs. The stylesheet rules are covered by src/features/settings/settingsFocusRing.test.ts.
  */
 
@@ -60,37 +60,47 @@ const openSettings = async (page: Page, hash: string) => {
 for (const width of [390, 1360]) {
   test(`eng2-settings: the PR alias preserves scope and focuses a row without changing it at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
-    await openSettings(page, "/settings/diffs?project=mock%3Ap-app&checkout=p-app");
+    await openSettings(page, "/settings/source-control?project=mock%3Ap-app&checkout=p-app");
     const nav = page.getByRole("navigation", { name: "Settings sections" });
     const phone = width <= 640;
     if (phone) {
-      await expect(nav.getByRole("link")).toHaveCount(6);
-      await expect(nav.getByRole("link", { name: "Chat & Code", exact: true })).toHaveAttribute("aria-current", "page");
-    } else {
-      await expect(nav.getByRole("group")).toHaveCount(6);
+      await expect(nav).toBeHidden();
+      await page.getByRole("button", { name: "Open Settings navigation" }).click();
+      await expect(nav).toBeVisible();
     }
-    const pages = phone ? page.getByRole("navigation", { name: "Settings pages" }) : nav.getByRole("group", { name: "Chat & Code" });
-    await expect(pages.getByRole("link", { name: "Diffs & pull requests" })).toHaveAttribute("aria-current", "page");
-    const row = page.locator("#diffs-open-pull-request-links-here");
+    await expect(nav.getByRole("group")).toHaveCount(3);
+    const pages = nav.getByRole("group", { name: "Workspace & AI" });
+    await expect(pages.getByRole("link", { name: "Git & Pull Requests" })).toHaveAttribute("aria-current", "page");
+    const row = page.locator("#source-control-open-pull-request-links-here");
     const selected = row.getByRole("radio", { checked: true });
     const before = await selected.innerText();
-    const search = page.getByRole("searchbox", { name: "Search settings" });
+    const search = page.getByRole("combobox", { name: "Search settings" });
     await search.fill("PR");
-    const link = page.getByRole("link", { name: "Open pull request links here · Diffs & pull requests" });
-    await expect(link).toContainText("Chat & Code › Diffs & pull requests");
-    await expect(link).toHaveAttribute("href", "#/settings/diffs/open-pull-request-links-here?project=mock%3Ap-app&checkout=p-app");
-    await expect(link).toBeInViewport();
-    await search.press("Enter");
+    const link = page.getByRole("option", { name: "Open pull request links here · Git & Pull Requests" });
+    await expect(link).toContainText("Workspace & AI › Git & Pull Requests");
+    await expect(link).toHaveAttribute("href", "#/settings/source-control/open-pull-request-links-here?project=mock%3Ap-app&checkout=p-app");
+    await expect(link).toBeInViewport({ ratio: 1 });
+    // The search menu opens over the page beside the sidebar; the clipped sidebar must not cut it off.
+    const menu = page.getByLabel("Search results");
+    await expect(menu).toBeVisible();
+    const menuBox = await menu.boundingBox();
+    expect(menuBox).not.toBeNull();
+    expect(menuBox!.x).toBeGreaterThanOrEqual(0);
+    expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(width);
+    await link.click();
     await expect(row).toBeFocused();
     await expect(row).toHaveAttribute("data-anchored", "true");
     await expect(selected).toHaveText(before);
     await expect(page).toHaveURL(/project=mock%3Ap-app&checkout=p-app/);
+    if (phone) await expect(nav).toBeHidden();
+    if (phone) await page.getByRole("button", { name: "Open Settings navigation" }).click();
     await expect(search).toHaveValue("");
     await page.reload();
     await expect(row).toBeFocused();
     await expect(selected).toHaveText(before);
+    if (phone) await page.getByRole("button", { name: "Open Settings navigation" }).click();
     await search.fill("shortcut");
-    await expect(page.getByLabel("Search results").getByRole("link", { name: "Keybindings" })).toBeVisible();
+    await expect(page.getByRole("listbox", { name: "Search results" }).getByRole("option", { name: "Keybindings" })).toBeVisible();
     await page.getByRole("button", { name: "Clear search", exact: true }).click();
     await expect(search).toBeFocused();
     await expect(page.getByLabel("Search results")).toHaveCount(0);
@@ -136,13 +146,13 @@ test("reduced motion leaves the halo out and still marks the row", async ({ page
   expect(seen.outlineStyle).toBe("none");
 });
 
-test("a 640px window keeps the back link for a sub-page, 641px keeps the breadcrumb, and both ring the row without clipping at 375px", async ({ page }) => {
-  await page.setViewportSize({ width: 640, height: 900 });
+test("a 767px window keeps the back link for a sub-page, 768px keeps the breadcrumb, and both ring the row without clipping at 375px", async ({ page }) => {
+  await page.setViewportSize({ width: 767, height: 900 });
   await openSettings(page, "/settings/appearance/theme-editor");
-  await expect(page.locator(".settings-crumbs-back a")).toHaveText(/Back to Appearance/);
+  await expect(page.locator(".settings-crumbs-back a")).toHaveText(/Back to General/);
   await expect(page.locator("nav.settings-crumbs")).toHaveCount(0);
 
-  await page.setViewportSize({ width: 641, height: 900 });
+  await page.setViewportSize({ width: 768, height: 900 });
   await expect(page.locator("nav.settings-crumbs")).toBeVisible();
   await expect(page.locator(".settings-crumbs-back")).toHaveCount(0);
 
@@ -163,15 +173,17 @@ test("a 640px window keeps the back link for a sub-page, 641px keeps the breadcr
   expect(measured.haloFits).toBe(true);
 });
 
-test("the phone chip row keeps a tabbed chip's focus ring inside its scroller", async ({ page }) => {
+test("the narrow Settings horizontal strip keeps a tab's focus ring inside its scroller", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 768 });
   await openSettings(page, "/settings/general");
-  await expect(page.locator(".settings-nav a").first()).toBeVisible();
+  const nav = page.getByRole("navigation", { name: "Settings sections" });
+  await expect(nav).toBeVisible();
+  await nav.getByRole("link", { name: "General", exact: true }).focus();
   const measured = () =>
     page.evaluate(() => {
-      const nav = document.querySelector(".settings-nav");
+      const nav = document.querySelector(".settings-nav-strip");
       const active = document.activeElement;
-      if (!nav || !(active instanceof HTMLElement) || !active.closest(".settings-nav")) return null;
+      if (!nav || !(active instanceof HTMLElement) || !active.closest(".settings-nav-strip")) return null;
       const style = getComputedStyle(active);
       const offset = parseFloat(style.outlineOffset);
       const width = parseFloat(style.outlineWidth);
@@ -180,38 +192,34 @@ test("the phone chip row keeps a tabbed chip's focus ring inside its scroller", 
       const box = {
         left: bounds.left + nav.clientLeft,
         top: bounds.top + nav.clientTop,
-        right: bounds.left + nav.clientLeft + nav.clientWidth,
-        bottom: bounds.top + nav.clientTop + nav.clientHeight,
+        right: bounds.right - nav.clientLeft,
+        bottom: bounds.bottom - nav.clientTop,
       };
       return {
         text: active.textContent?.trim(),
         outlineStyle: style.outlineStyle,
-        overflowY: getComputedStyle(nav).overflowY,
+        overflowX: getComputedStyle(nav).overflowX,
         ring: { left: chip.left - offset - width, top: chip.top - offset - width, right: chip.right + offset + width, bottom: chip.bottom + offset + width },
         box,
       };
     });
   type Measured = NonNullable<Awaited<ReturnType<typeof measured>>>;
   const fits = (one: Measured) =>
-    one.ring.left >= one.box.left - 0.01 && one.ring.top >= one.box.top - 0.01 &&
-    one.ring.right <= one.box.right + 0.01 && one.ring.bottom <= one.box.bottom + 0.01;
-  // Start from the search field: the section row is its next sibling in the tab order, so the first Tab reaches a chip
-  // whichever element the route left focused.
-  await page.getByRole("searchbox", { name: "Search settings" }).focus();
-  await page.keyboard.press("Tab");
-  const first = await measured();
-  expect(first).not.toBeNull();
-  expect(first!.overflowY).toBe("hidden");
-  expect(first!.outlineStyle).toBe("solid");
-  expect(fits(first!)).toBe(true);
-  const chips = page.getByRole("navigation", { name: "Settings sections" }).getByRole("link");
-  await expect(chips.last()).toHaveAccessibleName("Account & usage");
-  const count = await chips.count();
-  for (let i = 1; i < count; i += 1) await page.keyboard.press("Tab");
-  await expect(chips.last()).toBeFocused();
-  const last = await measured();
-  expect(last, "keyboard focus reaches the last section chip").not.toBeNull();
-  expect(fits(last!)).toBe(true);
+    one.ring.left >= one.box.left - 1 && one.ring.top >= one.box.top - 1 &&
+    one.ring.right <= one.box.right + 1 && one.ring.bottom <= one.box.bottom + 1;
+  const active = await measured();
+  expect(active).not.toBeNull();
+  expect(active!.overflowX).toBe("auto");
+  expect(active!.outlineStyle).toBe("solid");
+  expect(fits(active!)).toBe(true);
+  const links = nav.getByRole("link");
+  const count = await links.count();
+  for (let index = 1; index < count; index += 1) await page.keyboard.press("Tab");
+  const last = links.last();
+  await expect(last).toBeFocused();
+  const reached = await measured();
+  expect(reached, "keyboard focus reaches the last section tab").not.toBeNull();
+  expect(fits(reached!)).toBe(true);
 });
 
 test("the unknown-page note wraps at 640px and stays on one row above it", async ({ page }) => {

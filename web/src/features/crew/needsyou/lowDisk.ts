@@ -74,9 +74,36 @@ export function couldNotStartItems(cards: CouldNotStartCard[]): NeedsItem[] {
         // The field's own item for this task has the task's id; its Dismiss asks the service.
         serviceKind: "could_not_start" as const,
         serviceId: card.id,
+        ...(card.updated_at ? { serviceSince: card.updated_at } : {}),
         dismissible: true,
       };
     });
+}
+
+/** Non-low-disk `could_not_start` summary items built from `/api/crew/needs-you` when crew boards are deferred. */
+export function couldNotStartNeedsSummaryItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items.flatMap((item) => {
+    if (item.kind !== "could_not_start" || diskLowOf(item)) return [];
+    const title = nameOf(item) ?? "A task";
+    return [{
+      id: item.id.startsWith("disk-low:") ? item.id : `task:${item.id}`,
+      kind: "could_not_start" as const,
+      title,
+      risk: null,
+      undo: null,
+      from: title,
+      cost: item.reason?.trim() || NEVER_RAN,
+      since: time(item.since),
+      actions: [{ key: "retry" as const, label: "Retry on another engine", primary: true }, { key: "dismiss" as const, label: "Dismiss" }],
+      serviceKind: item.kind,
+      serviceId: item.id,
+      serviceSince: item.since,
+      ...(item.version ? { serviceVersion: item.version } : {}),
+      dismissible: item.dismissible,
+      ref: item.id,
+      ...(item.project_id ? { project: item.project_id } : {}),
+    }];
+  });
 }
 
 /**
@@ -100,6 +127,8 @@ export function lowDiskNeedsItems(read: { items: NeedsYouItem[] }): NeedsItem[] 
       since: time(item.since),
       serviceKind: item.kind,
       serviceId: item.id,
+      serviceSince: item.since,
+      ...(item.version ? { serviceVersion: item.version } : {}),
       dismissible: item.dismissible,
       ref: item.id,
       ...(item.project_id ? { project: item.project_id } : {}),

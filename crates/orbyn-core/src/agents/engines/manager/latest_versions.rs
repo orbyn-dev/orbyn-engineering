@@ -98,24 +98,19 @@ impl ProviderLatestVersions {
                 .state
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            if !options.fresh {
+            let cached = if !options.fresh {
                 match state.entries.get(key) {
                     Some(CacheEntry::Resolved {
                         version,
                         expires_at,
-                    }) if *expires_at > now => Action::Hit(version.clone()),
-                    Some(CacheEntry::InFlight { rx, .. }) => Action::Wait(rx.clone()),
-                    _ => {
-                        let token = state.next_token;
-                        state.next_token = state.next_token.wrapping_add(1);
-                        let (tx, rx) = watch::channel(None);
-                        state
-                            .entries
-                            .insert(key.to_owned(), CacheEntry::InFlight { rx, token });
-                        Action::Run { token, tx }
-                    }
+                    }) if *expires_at > now => Some(Action::Hit(version.clone())),
+                    Some(CacheEntry::InFlight { rx, .. }) => Some(Action::Wait(rx.clone())),
+                    _ => None,
                 }
             } else {
+                None
+            };
+            cached.unwrap_or_else(|| {
                 let token = state.next_token;
                 state.next_token = state.next_token.wrapping_add(1);
                 let (tx, rx) = watch::channel(None);
@@ -123,7 +118,7 @@ impl ProviderLatestVersions {
                     .entries
                     .insert(key.to_owned(), CacheEntry::InFlight { rx, token });
                 Action::Run { token, tx }
-            }
+            })
         };
 
         let resolved = match action {
@@ -214,7 +209,7 @@ impl ProviderLatestVersions {
     }
 
     /// Drops the active cache entry for `key` while keeping `last_known`.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn invalidate(&self, key: &str) {
         self.state
             .lock()

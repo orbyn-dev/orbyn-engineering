@@ -1,7 +1,9 @@
 import { constants } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import { basename, delimiter, extname, join } from "node:path";
-import { envValue } from "../shared.mjs";
+import { IMAGE_MIME_BY_EXT, attachedFileNote, detectImageMimeType, envValue } from "../shared.mjs";
+
+export { detectImageMimeType };
 
 export const SDK_VERSION = "1.4.6"; // keep equal to package.json (a test checks it)
 
@@ -235,58 +237,6 @@ export function buildMuseMcpConfig(options = {}) {
   return Object.keys(servers).length > 0 ? { mcpServers: servers } : undefined;
 }
 
-const IMAGE_EXTENSIONS = new Map([
-  [".png", "image/png"],
-  [".jpg", "image/jpeg"],
-  [".jpeg", "image/jpeg"],
-  [".gif", "image/gif"],
-  [".webp", "image/webp"],
-]);
-
-/** Detects common image MIME types from magic bytes (PNG, JPEG, GIF, WebP). */
-export function detectImageMimeType(bytes) {
-  if (!bytes || bytes.length < 4) return undefined;
-  if (
-    bytes.length >= 8 &&
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47 &&
-    bytes[4] === 0x0d &&
-    bytes[5] === 0x0a &&
-    bytes[6] === 0x1a &&
-    bytes[7] === 0x0a
-  ) {
-    return "image/png";
-  }
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
-  if (
-    bytes.length >= 6 &&
-    bytes[0] === 0x47 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x38 &&
-    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
-    bytes[5] === 0x61
-  ) {
-    return "image/gif";
-  }
-  if (
-    bytes.length >= 12 &&
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  ) {
-    return "image/webp";
-  }
-  return undefined;
-}
-
 /**
  * Builds the `turn/start` `input` array for Muse from prompt text and optional attachments.
  * Non-image/file attachments append their paths cleanly to the prompt text.
@@ -310,7 +260,7 @@ export async function buildMuseTurnInput(text, attachments) {
     const explicitMime = !isString
       ? (typeof raw.mediaType === "string" && raw.mediaType) || (typeof raw.mimeType === "string" && raw.mimeType) || undefined
       : undefined;
-    const extMime = path ? IMAGE_EXTENSIONS.get(extname(path).toLowerCase()) : undefined;
+    const extMime = path ? IMAGE_MIME_BY_EXT.get(extname(path).toLowerCase()) : undefined;
     const isImage =
       preBase64 !== undefined ||
       (!isString && raw.type === "image") ||
@@ -342,7 +292,7 @@ export async function buildMuseTurnInput(text, attachments) {
 
     if (!path) throw hostError("InvalidAttachment", "File attachment requires a non-empty path.", "invalid_request");
     const name = !isString && typeof raw.name === "string" && raw.name.length > 0 ? raw.name : basename(path);
-    const note = `[Attached file "${name}" is saved at: ${path}]`;
+    const note = attachedFileNote(name, path);
     promptText = promptText ? `${promptText}\n\n${note}` : note;
   }
 

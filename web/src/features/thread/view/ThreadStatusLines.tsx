@@ -1,16 +1,24 @@
 import { CircleCheck, Target } from "lucide-react";
-import { useMemo } from "react";
-import type { Thread } from "../../../api/types";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { LocalServer, Thread } from "../../../api/types";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { relativeTime } from "../../../lib/format";
 import { toFailure } from "../../../lib/useAsync";
 import { runStateLabels } from "../../../product/runs/stateLabels";
+import { useFocusView } from "../../../product/shell/focusView";
+import { navigate } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
-import { useUi } from "../../../product/state/ui";
+import { SESSION_TAB, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { liveRunTools } from "../../../product/timeline/liveRunTools";
+import { openActivityDetails } from "../../panels";
+import { useThreadPullEntry } from "../../pulls";
+import { BackgroundWorkStrip } from "../background/BackgroundWorkStrip";
+import { buildBackgroundWorkSummary, type BackgroundWorkItem } from "../background/backgroundWorkModel";
+import { ChiefLiveStatus } from "../crew/chiefComms/ChiefLiveStatus";
 import { Working } from "../timeline/items";
 import { threadRunState } from "../../workspace";
-import { api } from "../api";
+import { api, listThreadServers } from "../api";
 
 /** The goal at the end of the thread, and the words that change it. */
 export function GoalLine({ thread, canPause }: { thread: Thread; canPause: boolean }) {
@@ -51,6 +59,7 @@ export function RunStatusLine({ thread }: { thread: Thread }) {
   const log = useThreadLogs((store) => store.logs[thread.id]);
   const tools = useMemo(() => liveRunTools(log, active, thread.id), [log, active, thread.id]);
   const putThread = useWorkspace((store) => store.putThread);
+  const pushToast = useUi((store) => store.pushToast);
 
   if (!state) return <div className="thread-state" role="status" />;
   if (!active) {
@@ -67,7 +76,10 @@ export function RunStatusLine({ thread }: { thread: Thread }) {
               type="button"
               className="text-action"
               onClick={() => {
-                void api.patchThread(thread.id, { settled: false }).then(putThread);
+                void api.patchThread(thread.id, { settled: false }).then(
+                  putThread,
+                  (failure: unknown) => pushToast(`Couldn't unsettle the thread. ${toFailure(failure).message}`),
+                );
               }}
             >
               Unsettle
@@ -80,7 +92,105 @@ export function RunStatusLine({ thread }: { thread: Thread }) {
 
   if (state === "awaiting_approval") return null;
   if (state === "running") {
+    const toolOnly = log?.runs[active.id]?.chiefCommsMode === "tool_only" || active.chief_comms_mode === "tool_only";
+    if (toolOnly) {
+      return <ChiefLiveStatus key={active.id} threadId={thread.id} runId={active.id} since={active.started_at} tools={tools} />;
+    }
     return <Working key={active.id} row={{ kind: "working", key: active.id, since: active.started_at }} tools={tools} />;
   }
   return <div className="thread-state run-status-row" role="status">{runStateLabels[state]}</div>;
+}
+
+/** Inline expandable background work strip directly under the thread status line. */
+export function BackgroundWorkLine({
+  thread,
+  bots,
+  onSelectBot,
+}: {
+  thread: Thread;
+  bots?: readonly DelegatedBotSummary[];
+  onSelectBot?: (botId: string) => void;
+}) {
+  const log = useThreadLogs((store) => store.logs[thread.id]);
+  const pullEntry = useThreadPullEntry(thread.id);
+  const [servers, setServers] = useState<LocalServer[]>([]);
+  const activeRunId = thread.active_run?.id ?? null;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    listThreadServers(thread.id, controller.signal)
+      .then((list) => {
+        if (!active) return;
+        const next = Array.isArray(list) ? list : [];
+        setServers((prev) => (prev.length === 0 && next.length === 0 ? prev : next));
+      })
+      .catch(() => {
+        if (!active) return;
+        setServers((prev) => (prev.length === 0 ? prev : []));
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [thread.id, activeRunId]);
+
+  const summary = useMemo(
+    () =>
+      buildBackgroundWorkSummary({
+        bots,
+        subagents: log?.subagents,
+        hasActiveRun: activeRunId !== null,
+        backgroundTasks: log?.backgroundTasks,
+        servers,
+        pullRows: pullEntry.rows,
+        watchedByRepo: pullEntry.watchedByRepo,
+      }),
+    [bots, log?.subagents, activeRunId, log?.backgroundTasks, servers, pullEntry.rows, pullEntry.watchedByRepo],
+  );
+
+  const handleSelectItem = useCallback(
+    (item: BackgroundWorkItem) => {
+      const leaveFocusIfNeeded = () => {
+        if (useFocusView.getState().threadId === thread.id) useFocusView.getState().leave();
+      };
+      switch (item.target.kind) {
+        case "bot":
+          leaveFocusIfNeeded();
+          if (onSelectBot) onSelectBot(item.target.botId);
+          else useUi.getState().openPanelTab(SESSION_TAB);
+          return;
+        case "subagent":
+          if (item.target.agentThreadId) {
+            navigate({ name: "thread", id: item.target.agentThreadId });
+          } else {
+            leaveFocusIfNeeded();
+            openActivityDetails(thread.id);
+          }
+          return;
+        case "background_task":
+          leaveFocusIfNeeded();
+          if (item.target.taskKind === "shell") {
+            useUi.getState().openPanelTab("terminal");
+          } else {
+            openActivityDetails(thread.id);
+          }
+          return;
+        case "server":
+          useUi.getState().showInBrowser(item.target.url);
+          return;
+        case "pull":
+          navigate({
+            name: "pulls",
+            project: thread.project_id,
+            number: item.target.number,
+            ...(item.target.repoId ? { repo: item.target.repoId } : {}),
+          });
+          return;
+      }
+    },
+    [onSelectBot, thread.id, thread.project_id],
+  );
+
+  return <BackgroundWorkStrip summary={summary} onSelectItem={handleSelectItem} />;
 }

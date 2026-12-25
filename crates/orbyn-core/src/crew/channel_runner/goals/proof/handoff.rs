@@ -57,7 +57,6 @@ pub(super) async fn commit_if_pending(
         .filter(|s| s.trim().starts_with("RESULT:"))
         .count()
         != 1
-        || active.turn_budget_hit
         || active.waiting_approval
     {
         return Err(refused());

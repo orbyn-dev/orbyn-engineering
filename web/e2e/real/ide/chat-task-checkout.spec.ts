@@ -28,8 +28,10 @@ test("a Chat file mention opens the task worktree of its repository in Code", as
     const mention = folder.repos.find(item => item.repo_id === repo.id)!.name + "/notes.txt";
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`${service.page}#/threads/${thread.id}`);
-    await expect(page.locator("form.composer").getByRole("img", { name: "Chief of Staff" })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Solo", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Composer actions" }).click();
+    await expect(page.locator("form.composer").getByRole("img", { name: "Chief of Staff" })).toBeVisible();
+    await page.keyboard.press("Escape");
     await send(page, `Read @${mention} for me`);
     await settled(service, thread.id);
     await page.getByRole("list", { name: "Sent with this message" })

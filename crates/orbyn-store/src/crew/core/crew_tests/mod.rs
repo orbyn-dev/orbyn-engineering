@@ -20,9 +20,14 @@ macro_rules! example {
         ))
     };
 }
+mod automation_migration_replay_tests;
 mod checkpoint_requests_tests;
 mod comparison_tests;
+mod counterexample_delete_tests;
 mod counterexample_migration_tests;
+mod counterexample_retention_tests;
+mod counterexample_revision_tests;
+mod counterexample_settlement_tests;
 mod dispatch_intent_tests;
 mod forge_tests;
 mod lifecycle_tests;

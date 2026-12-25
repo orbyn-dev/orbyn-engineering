@@ -13,6 +13,12 @@ export function handlePostDeleteRoutes(
   data: Record<string, unknown>,
   route: (method: string, path: string, query: URLSearchParams, body: unknown) => MockResponse,
 ): MockResponse | null {
+    if (method === "PATCH" && seg[0] === "api" && seg[1] === "queue" && seg.length === 3) {
+      const item = ctx.queued.find((queued) => queued.id === seg[2]);
+      if (!item) return err(404, "not_found", "Message is no longer queued.");
+      item.prompt = String(data.prompt ?? "");
+      return { status: 200, body: item };
+    }
     if (method === "POST" && seg[0] === "api") {
       if (seg[1] === "browser-profiles" && seg[3] === "clear") return { status: 204 };
       if (seg[1] === "browser-profiles" && seg[3] === "rename") {

@@ -8,7 +8,7 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { applyEvents, emptyLog } from "../../../product/timeline/projection";
 import { TimelineThread } from "../timeline/timelineThread";
-import { BotResultRow } from "./BotResultRow";
+import { BotResultRow, splitLeadSummary } from "./BotResultRow";
 import { getDirectDraft, getDirectQuote, setDirectDraft, clearDirectStoreForTest } from "./direct/directStore";
 import { directQuoteKey, quoteChipHeader } from "./direct/directQuote";
 import { CrewQuoteContext, type CrewQuoteContextValue } from "./direct/quoteContext";
@@ -228,5 +228,107 @@ describe("Quote to {bot} from a bot result in the Chief transcript", () => {
     expect(useUi.getState().panelTab).toBe("bot:U2");
     expect(useUi.getState().drafts.t).toBe("Chief draft stays");
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("BotResultRow summary truncation (#4525)", () => {
+  it("renders short summaries unchanged, including valid leading bold Markdown", () => {
+    const short = "**Summary:** Updated the project setting and verified all checks pass.";
+    expect(splitLeadSummary(short)).toEqual({ lead: short, isLong: false, lines: 1 });
+
+    renderResult({ botId: "build", botName: "Builder", role: "builder", summary: short });
+    expect(screen.getByText("Summary:")).toBeVisible();
+    expect(screen.getByText(/Updated the project setting/)).toBeVisible();
+    expect(screen.queryByText("Full summary")).toBeNull();
+  });
+
+  it("never cuts mid-word on a long paragraph", () => {
+    const prefix = "Checked the sidebar navigation and confirmed the footer back button behavior across every workspace view and narrow viewport layout. ";
+    const longParagraph = `${prefix}We also verified that the active thread state stays intact while updating the layout configuration across multiple nested panels and routes.`;
+    expect(longParagraph.length).toBeGreaterThan(240);
+
+    const { lead, isLong } = splitLeadSummary(longParagraph);
+    expect(isLong).toBe(true);
+    expect(lead.endsWith("…")).toBe(true);
+    expect(lead).not.toMatch(/upda…$/);
+    // The final word before the ellipsis must match a complete word from the source paragraph.
+    const withoutEllipsis = lead.slice(0, -1);
+    expect(longParagraph.startsWith(withoutEllipsis)).toBe(true);
+    const nextChar = longParagraph[withoutEllipsis.length];
+    expect(nextChar === undefined || /[\s(,:;\-–—]/.test(nextChar)).toBe(true);
+  });
+
+  it("backs up cleanly before inline code, bold, markdown links, nested links, and parenthetical citations", () => {
+    const parenPad = "Reviewed the thread transcript layout and verified all assertions pass cleanly across the main crew timeline, composer lane, responsive breakpoints, and sidebar controls before checking the final citation ";
+    // Verify index 240 lands strictly inside the parenthetical inline-code citation.
+    const withParenCode = `${parenPad}(\`web/src/features/thread/crew/BotResultRow.tsx:137-155\`) and the follow-up diff in \`StoppedRunCard.tsx:270-277\` with full coverage.`;
+    expect(parenPad.length).toBeGreaterThan(175);
+    expect(parenPad.length).toBeLessThan(235);
+    expect(withParenCode.slice(0, 240)).toContain("(`web/src/");
+    expect(withParenCode.slice(0, 240)).not.toContain("137-155`)");
+
+    const parenResult = splitLeadSummary(withParenCode);
+    expect(parenResult.isLong).toBe(true);
+    expect(parenResult.lead.endsWith("…")).toBe(true);
+    expect(parenResult.lead).not.toContain("(`web/src/");
+    expect(parenResult.lead).not.toContain("(:137");
+    expect((parenResult.lead.match(/`/g) ?? []).length % 2).toBe(0);
+    expect((parenResult.lead.match(/\(/g) ?? []).length).toBe((parenResult.lead.match(/\)/g) ?? []).length);
+
+    const boldPad = "Checked the rendered markdown output across all bot cards and verified spacing, borders, focus rings, and wrapping in light and dark themes across narrow viewports. The remaining polish item is ";
+    const withBold = `${boldPad}**updating the stopped run card width and collapsible details** so it aligns cleanly with the centered composer.`;
+    expect(withBold.slice(0, 240)).toContain("**updating");
+    expect(withBold.slice(0, 240)).not.toContain("details**");
+    const boldResult = splitLeadSummary(withBold);
+    expect(boldResult.isLong).toBe(true);
+    expect(boldResult.lead).not.toContain("**updating");
+    expect((boldResult.lead.match(/\*\*/g) ?? []).length % 2).toBe(0);
+
+    const linkPad = "Checked the rendered markdown output across all bot cards and verified spacing, borders, focus rings, and wrapping in light and dark themes across narrow viewports. Reference details live in ";
+    const withLink = `${linkPad}[see [1] the continuity design document](https://example.com/docs/continuity/stopped-run-card-layout) for follow-up review.`;
+    expect(withLink.slice(0, 240)).toContain("[see [1]");
+    expect(withLink.slice(0, 240)).not.toContain("card-layout)");
+    const linkResult = splitLeadSummary(withLink);
+    expect(linkResult.isLong).toBe(true);
+    expect(linkResult.lead).not.toContain("[see [1]");
+    expect(linkResult.lead).not.toContain("https://example.com");
+
+    // Verify rendered Markdown in BotResultRow has no raw `**` or unclosed code tokens.
+    const { container } = render(
+      <BotResultRow
+        item={projectedResult({
+          botId: "build",
+          botName: "Builder",
+          role: "builder",
+          summary: withBold,
+        })}
+      />,
+    );
+    const leadEl = container.querySelector(".crew-rlead");
+    expect(leadEl?.textContent).not.toContain("**");
+    expect(leadEl?.textContent?.endsWith("…")).toBe(true);
+  });
+
+  it("strips orphaned leading broken Markdown fragments without corrupting valid Markdown or code fences", () => {
+    expect(splitLeadSummary("** Next step is to run the suite.").lead).toBe("Next step is to run the suite.");
+    expect(splitLeadSummary("): Next step is to run the suite.").lead).toBe("Next step is to run the suite.");
+    expect(splitLeadSummary("` was left behind.").lead).toBe("was left behind.");
+    expect(splitLeadSummary("**Bold heading:** Next step is to run the suite.").lead).toBe(
+      "**Bold heading:** Next step is to run the suite.",
+    );
+    expect(splitLeadSummary("` foo ` stays intact.").lead).toBe("` foo ` stays intact.");
+    const bareFence = "```\nnpm test\n```";
+    expect(splitLeadSummary(bareFence)).toEqual({ lead: bareFence, isLong: false, lines: 3 });
+  });
+
+  it("does not split UTF-16 surrogate pairs on unbroken fallback truncation", () => {
+    // 119 ASCII chars + 70 rocket emojis (each 2 UTF-16 code units) => index 240 lands between high & low surrogate.
+    const unbroken = `${"a".repeat(119)}${"🚀".repeat(70)}`;
+    const { lead, isLong } = splitLeadSummary(unbroken);
+    expect(isLong).toBe(true);
+    expect(lead.endsWith("…")).toBe(true);
+    const body = lead.slice(0, -1);
+    const lastCode = body.charCodeAt(body.length - 1);
+    expect(lastCode < 0xd800 || lastCode > 0xdbff).toBe(true);
   });
 });

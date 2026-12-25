@@ -222,12 +222,13 @@
 .cx-apck svg{width:11px;height:11px}
 .cx-apck.cx-off{background:transparent;box-shadow:inset 0 0 0 1.5px var(--color-muted)}
 .cx-aptb{display:grid;font-size:13px;color:var(--color-textSoft);border-radius:12px;box-shadow:inset 0 0 0 1px var(--color-borderStrong);overflow:hidden;min-width:0}
-.cx-aptb>div{padding:9px 12px;border-top:1px solid var(--color-border);min-width:0;overflow-wrap:anywhere}
+.cx-aptb>div:where(:not([data-area-state])),.cx-aptb>:where([data-area-state])>div{padding:9px 12px;border-top:1px solid var(--color-border);min-width:0;overflow-wrap:anywhere}
 .cx-aptb>div.cx-h{border-top:0;background:var(--color-sunken);color:var(--color-muted);font-size:11.5px}
 .cx-aptb b{font-weight:500;color:var(--color-text)}
 .cx-aptb small{display:block;color:var(--color-muted);font-size:11.5px;margin-top:1px}
 .cx-t10g{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;min-width:0}
 .cx-t10g.cx-t10two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cx-escape-log .cx-t10g,.cx-escape-log .cx-t10g.cx-t10two{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
 .cx-t10c{border-radius:12px;background:var(--color-sunken);padding:12px 14px;display:flex;flex-direction:column;gap:4px;min-width:0}
 .cx-t10c .cx-t10l{font-size:12px;color:var(--color-muted)}
 .cx-t10c .cx-t10b{font-size:26px;font-weight:500;letter-spacing:-.02em;color:var(--color-text);line-height:1.15}
@@ -235,9 +236,9 @@
 .cx-t10c .cx-t10s{font-size:12px;color:var(--color-textSoft);line-height:1.4}
 .cx-t10c .cx-t10f{font-size:11.5px;color:var(--color-muted);line-height:1.4;margin-top:auto;padding-top:6px}
 .cx-t10c .cx-t10e{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--color-textSoft);margin-top:2px}
-.cx-t10c .cx-t10e span{display:flex;gap:8px;justify-content:space-between;min-width:0}
-.cx-t10c .cx-t10e span b{font-weight:500;color:var(--color-text);white-space:nowrap}
-.cx-t10c .cx-t10e span i{font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.cx-t10c .cx-t10e span{display:flex;flex-wrap:wrap;gap:2px 8px;justify-content:space-between;align-items:baseline;min-width:0}
+.cx-t10c .cx-t10e span b{font-weight:500;color:var(--color-text);min-width:0;overflow-wrap:anywhere}
+.cx-t10c .cx-t10e span i{font-style:normal;flex:0 1 auto;min-width:min(6em,max-content);overflow-wrap:anywhere}
 .cx-t10bars{display:flex;gap:4px;align-items:flex-end;height:54px;margin-top:6px}
 .cx-t10bars>div{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:2px}
 .cx-t10bars>div i{display:block;width:100%;border-radius:var(--radius-3) var(--radius-3) 0 0;background:var(--color-borderStrong);min-height:3px;position:relative;overflow:hidden}
@@ -250,7 +251,7 @@
 .cx-t10hd .cx-t10sp{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .cx-t10h5{margin:0;font-size:12px;font-weight:500;color:var(--color-text);display:flex;align-items:center;gap:8px}
 .cx-t10h5 .cx-t10r{margin-left:auto;font-weight:400;color:var(--color-textSoft);text-decoration:underline;text-underline-offset:2px}
-/* Target size (WCAG 2.2 AA 2.5.8): the inline links these headers carry ("Open Trust", "Back to Review", "Coverage") were 17
+/* Target size (WCAG 2.2 AA 2.5.8): the inline links these headers carry ("Back to Review", "Coverage") were 17
    to 19 px tall. A 24 px box with its label centred keeps the link inline and its type size; the negative block margin
    leaves the line the design drew. */
 .cx-t10r{display:inline-flex;align-items:center;min-height:24px;margin-block:-3px}

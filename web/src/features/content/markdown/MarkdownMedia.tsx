@@ -216,9 +216,9 @@ export function MarkdownMedia({ source, alt, fallback }: { source: string; alt: 
   const item = useMemo(() => resolveMediaSource(source, alt, thread), [source, alt, thread]);
   const frame = useRef<HTMLSpanElement | null>(null);
   const [expanded, setExpanded] = useState<{ items: MediaItem[]; index: number; opener: HTMLElement } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   if (!item) return <>{fallback}</>;
-  if (failed) return <Unavailable item={item} />;
+  if (failedSrc === item.src) return <Unavailable item={item} />;
   const expand = (target: Element | null, opener: HTMLElement) => {
     if (target) setExpanded({ ...mediaGallery(target, item), opener });
   };
@@ -229,7 +229,7 @@ export function MarkdownMedia({ source, alt, fallback }: { source: string; alt: 
     return (
       <>
         <span ref={frame} className="md-video" data-md-media={mediaAttribute(item)}>
-          <video src={item.src} controls preload="metadata" aria-label={named(item)} onError={() => setFailed(true)} />
+          <video src={item.src} controls preload="metadata" aria-label={named(item)} onError={() => setFailedSrc(item.src)} />
           <IconButton className="md-media-expand" label={`Expand ${named(item)}`} onClick={(event) => expand(frame.current, event.currentTarget)}>
             <Maximize2 size={14} aria-hidden />
           </IconButton>
@@ -247,7 +247,7 @@ export function MarkdownMedia({ source, alt, fallback }: { source: string; alt: 
         aria-label={`Expand ${named(item)}`}
         onClick={(event) => expand(event.currentTarget, event.currentTarget)}
       >
-        <img src={item.src} alt={item.alt} loading="lazy" onError={() => setFailed(true)} />
+        <img src={item.src} alt={item.alt} loading="lazy" onError={() => setFailedSrc(item.src)} />
       </button>
       {dialog}
     </>

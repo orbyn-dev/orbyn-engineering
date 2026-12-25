@@ -1,189 +1,13 @@
 //! What a run asks the host for, in each family's own shape (the protocol keeps `options`
 //! family-shaped on purpose, so one SDK's vocabulary never leaks into another's).
 
-use std::path::Path;
-
 use serde_json::{Map, Value, json};
 
 use super::acp::HostAcpAgent;
-use crate::agents::driver::{InstanceEnv, MCP_SERVER_NAME, RunSpec};
+use crate::agents::driver::{InstanceEnv, RunSpec};
 use crate::agents::engines::instances::is_endpoint_env_key;
 use crate::error::Result;
 
-/// Per-instance Claude account and router options for SDK spawns.
-#[derive(Default)]
-pub struct ClaudeAccountOptions<'a> {
-    pub config_dir: Option<&'a Path>,
-    pub base_url: Option<&'a str>,
-    /// Router auth token (`ANTHROPIC_AUTH_TOKEN`); injected into `sdk.env` only
-    /// for unconfined runs and never serialized into `settings.json` or logs.
-    pub router_token: Option<&'a str>,
-    /// The named connection's non-secret environment and bound keychain secrets (for example
-    /// `ANTHROPIC_API_KEY`); injected into `sdk.env` only, never into profile files or logs.
-    pub extra_env: &'a [(String, String)],
-    /// The named connection's bound keychain secrets; withheld from confined runs.
-    pub extra_secrets: &'a [(String, String)],
-}
-/// Claude: the Agent SDK's `query()` options under `sdk`, and the person's own `claude` path.
-/// The permission mode is `"auto"` only when `PermissionMode::Auto` is requested and Claude's
-/// settings have not disabled auto mode; otherwise `"default"`.
-#[allow(dead_code)]
-pub fn claude(spec: &RunSpec, claude_path: Option<&Path>) -> Value {
-    claude_with(
-        spec,
-        claude_path,
-        false,
-        None,
-        ClaudeAccountOptions::default(),
-    )
-}
-/// Full Claude SDK options builder with host-configured task tools, auto-compact window,
-/// and optional per-instance Claude account/router configuration.
-pub fn claude_with(
-    spec: &RunSpec,
-    claude_path: Option<&Path>,
-    claude_task_tools: bool,
-    auto_compact_window: Option<u32>,
-    account: ClaudeAccountOptions<'_>,
-) -> Value {
-    let config_dir = account.config_dir;
-    let mut sdk = Map::new();
-    let permission_mode =
-        crate::agents::driver::claude::args::permission_mode_arg(spec.mode, &spec.cwd, config_dir);
-    sdk.insert("permissionMode".into(), json!(permission_mode));
-    // The CLI driver loads every settings source, so the checkout's CLAUDE.md and skills work.
-    sdk.insert("settingSources".into(), json!(["user", "project", "local"]));
-    if let Some(settings) =
-        crate::agents::driver::claude::settings::launch_settings(spec, auto_compact_window)
-    {
-        sdk.insert("settings".into(), settings);
-    }
-    if let Some(agents) = crate::agents::driver::claude::settings::library_agents(&spec.library) {
-        sdk.insert("agents".into(), agents);
-    }
-    if let Some(model) = &spec.model {
-        sdk.insert("model".into(), json!(model));
-    }
-    if let Some(effort) = spec
-        .effort
-        .as_deref()
-        .and_then(crate::agents::driver::claude::args::normalize_effort)
-    {
-        sdk.insert("effort".into(), json!(effort));
-    }
-    if let Some(url) = &spec.mcp_url {
-        sdk.insert(
-            "mcpServers".into(),
-            json!({ (MCP_SERVER_NAME): { "type": "http", "url": url } }),
-        );
-    }
-    if !spec.context.trim().is_empty() {
-        sdk.insert(
-            "systemPrompt".into(),
-            json!({ "type": "preset", "preset": "claude_code", "append": spec.context }),
-        );
-    }
-    // The checkout is the start folder; the library and device-local skills come in as `--add-dir`.
-    let mut extra_dirs: Vec<&Path> = Vec::new();
-    for dir in [
-        Some(spec.checkout.as_path()),
-        Some(spec.library.as_path()),
-        spec.local_skills.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if dir != spec.cwd && !extra_dirs.contains(&dir) {
-            extra_dirs.push(dir);
-        }
-    }
-    if !extra_dirs.is_empty() {
-        sdk.insert("additionalDirectories".into(), json!(extra_dirs));
-    }
-    let mut env = std::collections::BTreeMap::<String, String>::new();
-    for (name, value) in crate::agents::driver::claude::args::run_env(
-        claude_task_tools,
-        spec.confine.is_some(),
-        std::env::var_os("CLAUDE_CODE_ENABLE_TODO_TOOLS").as_deref(),
-    ) {
-        env.insert(name.to_owned(), value.to_owned());
-    }
-    if let Some(task) = spec.crew_task.as_deref() {
-        for (name, value) in crate::agents::driver::worker_identity::worker_env(
-            task,
-            "claude",
-            spec.model.as_deref(),
-        ) {
-            env.insert(name.to_owned(), value);
-        }
-    }
-    // Matches t3code ClaudeAdapter.ts:3040-3042 & 7014-7045: enable Claude in Chrome via
-    // CLAUDE_CODE_ENABLE_CFC=1 when unconfined and the extension is present without opt-out.
-    if spec.confine.is_none()
-        && crate::agents::driver::claude::parity::chrome::is_chrome_enabled(config_dir)
-    {
-        env.insert("CLAUDE_CODE_ENABLE_CFC".into(), "1".into());
-    }
-    if let Some(dir) = config_dir {
-        env.insert(
-            "CLAUDE_CONFIG_DIR".into(),
-            dir.to_string_lossy().into_owned(),
-        );
-    }
-    if let Some(url) = account
-        .base_url
-        .map(str::trim)
-        .filter(|url| !url.is_empty())
-    {
-        env.insert("ANTHROPIC_BASE_URL".into(), url.to_owned());
-        env.insert("ANTHROPIC_API_KEY".into(), String::new());
-        if spec.confine.is_none()
-            && let Some(token) = account
-                .router_token
-                .map(str::trim)
-                .filter(|token| !token.is_empty())
-        {
-            env.insert("ANTHROPIC_AUTH_TOKEN".into(), token.to_owned());
-        }
-    }
-    // The connection's own environment and bound keychain secrets come after the account
-    // defaults, so an explicit instance secret (for example ANTHROPIC_API_KEY) reaches the
-    // SDK child process. Orbyn's own runtime variables below stay authoritative.
-    for (name, value) in account.extra_env {
-        // Endpoint variables never override the declared endpoint. A confined run also
-        // withholds secret-like legacy plain values (for example ANTHROPIC_AUTH_TOKEN),
-        // matching the bound-secret rule.
-        if is_endpoint_env_key(name)
-            || (spec.confine.is_some()
-                && crate::agents::engines::instances::is_secret_like_env_key(name))
-        {
-            continue;
-        }
-        env.insert(name.clone(), value.clone());
-    }
-    // Bound secrets never reach a confined worker's process; its router token is withheld
-    // above for the same reason.
-    if spec.confine.is_none() {
-        for (name, value) in account.extra_secrets {
-            if is_endpoint_env_key(name) {
-                continue;
-            }
-            env.insert(name.clone(), value.clone());
-        }
-    }
-    for (name, value) in crate::agents::agent_access::env(spec) {
-        env.insert(name, value);
-    }
-    if !env.is_empty() {
-        sdk.insert("env".into(), json!(env));
-    }
-    let mut options = Map::new();
-    options.insert("sdk".into(), Value::Object(sdk));
-    if let Some(path) = claude_path {
-        options.insert("claudePath".into(), json!(path));
-    }
-    Value::Object(options)
-}
 /// Filters a named instance's environment and bound keychain secrets for a hosted engine
 /// spawn, enforcing endpoint binding and confinement isolation:
 /// - Endpoint-override keys (`*_BASE_URL`, `*_API_URL`, `*_API_BASE`, `*_ENDPOINT`, etc.)
@@ -194,7 +18,13 @@ pub(super) fn filtered_instance_env(
     spec: &RunSpec,
     instance_env: &InstanceEnv,
 ) -> std::collections::BTreeMap<String, String> {
-    let confined = spec.confine.is_some();
+    filtered_instance_env_for(instance_env, spec.confine.is_some())
+}
+
+fn filtered_instance_env_for(
+    instance_env: &InstanceEnv,
+    confined: bool,
+) -> std::collections::BTreeMap<String, String> {
     let mut env = std::collections::BTreeMap::new();
     for (name, value) in &instance_env.plain {
         if is_endpoint_env_key(name)
@@ -213,6 +43,69 @@ pub(super) fn filtered_instance_env(
         }
     }
     env
+}
+
+/// The same endpoint-safe environment for a hosted request that carries no run (`models`,
+/// `limits`, one-shot): there is no confinement to withhold secrets for.
+pub(super) fn filtered_host_instance_env(
+    instance_env: &InstanceEnv,
+) -> std::collections::BTreeMap<String, String> {
+    filtered_instance_env_for(instance_env, false)
+}
+
+/// The filtered environment for a local OpenCode request: server password variables stay
+/// host-generated and never travel through `options.env`.
+pub(super) fn filtered_opencode_host_env(
+    instance_env: &InstanceEnv,
+) -> std::collections::BTreeMap<String, String> {
+    let mut env = filtered_host_instance_env(instance_env);
+    strip_opencode_passwords(&mut env);
+    env
+}
+
+pub(super) fn strip_opencode_passwords(env: &mut std::collections::BTreeMap<String, String>) {
+    env.retain(|key, _| {
+        !key.eq_ignore_ascii_case("OPENCODE_SERVER_PASSWORD")
+            && !key.eq_ignore_ascii_case("OPENCODE_PASSWORD")
+    });
+}
+
+/// Adds a filtered environment to a hosted request as `options.env` when non-empty.
+pub(super) fn insert_env_options(
+    fields: &mut Map<String, Value>,
+    env: std::collections::BTreeMap<String, String>,
+) {
+    if !env.is_empty() {
+        fields.insert("options".into(), json!({ "env": env }));
+    }
+}
+
+pub(super) fn with_env_options(
+    mut fields: Map<String, Value>,
+    env: std::collections::BTreeMap<String, String>,
+) -> Map<String, Value> {
+    insert_env_options(&mut fields, env);
+    fields
+}
+
+/// Adds the connection's filtered environment to a hosted request with no run.
+pub(super) fn insert_host_env(fields: &mut Map<String, Value>, instance_env: &InstanceEnv) {
+    insert_env_options(fields, filtered_host_instance_env(instance_env));
+}
+
+/// The connection's endpoint-safe plain environment and bound secrets for the inner ACP
+/// driver's probe and native-session paths; `AcpDriver` withholds the secrets when confined.
+type EnvPairs = Vec<(String, String)>;
+
+pub(super) fn filtered_launch(instance_env: &InstanceEnv) -> (EnvPairs, EnvPairs) {
+    let clean = |pairs: &[(String, String)]| -> EnvPairs {
+        pairs
+            .iter()
+            .filter(|(key, _)| !is_endpoint_env_key(key))
+            .cloned()
+            .collect()
+    };
+    (clean(&instance_env.plain), clean(&instance_env.secrets))
 }
 /// Cursor: delegates to `cursor::open_options` (`mode`, `runtimeMode`, `autoReview`,
 /// Windows-safe sandbox, workspace MCP expansion, and per-instance auth state).
@@ -253,7 +146,8 @@ pub fn muse(spec: &RunSpec, env: &InstanceEnv) -> Value {
     Value::Object(options)
 }
 /// OpenCode: model, effort, the run's MCP endpoint, optional `disabledSkills`,
-/// and `disableBackgroundCompaction` (on by default unless explicitly set to `false`/`0`).
+/// and `disableBackgroundCompaction` (off by default and always off for Crew tasks and
+/// channel-bot child runs).
 pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
     let mut options = Map::new();
     // A connection that declares a server URL attaches to that running server; an unbound
@@ -289,10 +183,7 @@ pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
         // plain env and (when unconfined) bound provider secrets; server passwords stay
         // host-generated so they are never forwarded via `options.env`.
         let mut filtered = filtered_instance_env(spec, env);
-        filtered.retain(|k, _| {
-            !k.eq_ignore_ascii_case("OPENCODE_SERVER_PASSWORD")
-                && !k.eq_ignore_ascii_case("OPENCODE_PASSWORD")
-        });
+        strip_opencode_passwords(&mut filtered);
         if !filtered.is_empty() {
             options.insert("env".into(), json!(filtered));
         }
@@ -324,15 +215,14 @@ pub fn opencode(spec: &RunSpec, env: &InstanceEnv) -> Value {
             options.insert("disabledSkills".into(), json!(skills));
         }
     }
-    let disable_bg_compaction = spec
-        .options
-        .get("disableBackgroundCompaction")
-        .or_else(|| spec.options.get("disable_background_compaction"))
-        .is_none_or(|value| !matches!(value.as_str(), "0" | "false"));
-    options.insert(
-        "disableBackgroundCompaction".into(),
-        json!(disable_bg_compaction),
-    );
+    let opt = &spec.options;
+    let disable_bg = spec.crew_task.is_none()
+        && !spec.is_channel_bot()
+        && opt
+            .get("disableBackgroundCompaction")
+            .or_else(|| opt.get("disable_background_compaction"))
+            .is_some_and(|value| matches!(value.as_str(), "1" | "true"));
+    options.insert("disableBackgroundCompaction".into(), json!(disable_bg));
     Value::Object(options)
 }
 /// Base Pi `open` options without per-run selection or MCP extension fields, used when
@@ -374,7 +264,21 @@ pub fn pi(spec: &RunSpec, program: &str, args: &[String], env: &InstanceEnv) -> 
     if let Value::Object(fields) = extension.fields() {
         options.extend(fields);
     }
-    let filtered = filtered_instance_env(spec, env);
+    let mut filtered = filtered_instance_env(spec, env);
+    let forge = crate::agents::driver::forge_env::prepare_run_forge_env(
+        &spec.run_dir,
+        spec.forge_identity.as_ref(),
+    )?;
+    if spec.forge_identity.is_some() {
+        filtered.retain(|k, _| {
+            !crate::source_control::forge::auth_context::AMBIENT_GITHUB_ENV_VARS
+                .iter()
+                .any(|s| k.eq_ignore_ascii_case(s))
+        });
+        for (k, v) in forge {
+            filtered.insert(k, v);
+        }
+    }
     if !filtered.is_empty() {
         options.insert("env".into(), json!(filtered));
     }
@@ -397,6 +301,18 @@ pub fn acp(spec: &RunSpec, agent: &HostAcpAgent) -> Result<Value> {
         );
     }
     crate::agents::agent_access::merge_env(&mut agent.env, crate::agents::agent_access::env(spec));
+    let forge = crate::agents::driver::forge_env::prepare_run_forge_env(
+        &spec.run_dir,
+        spec.forge_identity.as_ref(),
+    )?;
+    if spec.forge_identity.is_some() {
+        agent.env.retain(|(k, _)| {
+            !crate::source_control::forge::auth_context::AMBIENT_GITHUB_ENV_VARS
+                .iter()
+                .any(|s| k.eq_ignore_ascii_case(s))
+        });
+        crate::agents::agent_access::merge_env(&mut agent.env, forge);
+    }
     let mut options = Map::new();
     // A confined worker's ACP agent receives plain settings only; bound secrets were
     // moved to the agent's secret environment and are omitted here.
@@ -444,157 +360,3 @@ fn host_mcp_servers(url: Option<&str>, run_dir: &std::path::Path) -> Value {
 #[cfg(test)]
 #[path = "options_tests.rs"]
 mod tests;
-#[cfg(test)]
-mod claude_parity_tests {
-    use std::path::PathBuf;
-
-    use orbyn_contracts::PermissionMode;
-    use serde_json::json;
-
-    use super::{ClaudeAccountOptions, claude_with};
-    use crate::agents::driver::host::support::run_spec;
-    use crate::agents::selection::FAST_MODE;
-
-    #[test]
-    fn claude_with_plumbs_settings_agents_local_skills_and_env() {
-        let dir = crate::testing::TempDir::new();
-        let library = dir.path().join("lib");
-        let cwd = dir.path().join("app");
-        let local_skills = dir.path().join("local-skills");
-        let cfg = dir.path().join("claude-cfg");
-        std::fs::create_dir_all(library.join(".claude/agents")).unwrap();
-        std::fs::create_dir_all(&cwd).unwrap();
-        std::fs::create_dir_all(&local_skills).unwrap();
-        std::fs::create_dir_all(&cfg).unwrap();
-        std::fs::write(
-            library.join(".claude/agents/reviewer.md"),
-            "---\nname: reviewer\ndescription: Reviews code\n---\nCheck diffs.\n",
-        )
-        .unwrap();
-
-        let task_id = format!("sha256:{}", "a".repeat(64));
-        let mut spec = run_spec();
-        spec.cwd = cwd.clone();
-        spec.checkout = cwd;
-        spec.library = library.clone();
-        spec.local_skills = Some(local_skills.clone());
-        spec.crew_task = Some(task_id.clone());
-        spec.options.insert(FAST_MODE.into(), "on".into());
-
-        let options = claude_with(
-            &spec,
-            None,
-            true,
-            Some(250_000),
-            ClaudeAccountOptions {
-                config_dir: Some(&cfg),
-                ..Default::default()
-            },
-        );
-        let sdk = &options["sdk"];
-
-        assert_eq!(sdk["settings"]["fastMode"], true);
-        assert_eq!(sdk["settings"]["autoCompactWindow"], 250_000);
-        assert_eq!(sdk["settings"]["disableAllHooks"], true);
-        assert!(sdk["settings"]["permissions"]["ask"].is_array());
-        assert_eq!(sdk["agents"]["reviewer"]["description"], "Reviews code");
-        assert_eq!(sdk["additionalDirectories"], json!([library, local_skills]));
-        assert_eq!(
-            sdk["env"]["GIT_AUTHOR_EMAIL"],
-            format!("worker+{task_id}@orbyn.invalid")
-        );
-        if std::env::var_os("CLAUDE_CODE_ENABLE_TODO_TOOLS").is_none() {
-            assert_eq!(sdk["env"]["CLAUDE_CODE_ENABLE_TODO_TOOLS"], "1");
-        }
-    }
-
-    #[test]
-    fn claude_with_keeps_ultracode_native_and_omits_ultrathink_effort() {
-        let dir = crate::testing::TempDir::new();
-        let mut spec = run_spec();
-        spec.cwd = dir.path().to_path_buf();
-
-        spec.effort = Some("ultracode".into());
-        let opts = claude_with(
-            &spec,
-            None,
-            false,
-            None,
-            ClaudeAccountOptions {
-                config_dir: Some(dir.path()),
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            opts["sdk"]["effort"], "ultracode",
-            "ultracode stays a native effort value; it is never silently mapped to xhigh"
-        );
-
-        spec.effort = Some("ultrathink".into());
-        let opts = claude_with(
-            &spec,
-            None,
-            false,
-            None,
-            ClaudeAccountOptions {
-                config_dir: Some(dir.path()),
-                ..Default::default()
-            },
-        );
-        assert!(opts["sdk"].get("effort").is_none());
-    }
-
-    #[test]
-    fn claude_with_sets_auto_permission_mode_unless_disabled_in_settings() {
-        let dir = crate::testing::TempDir::new();
-        let cwd = dir.path().join("repo");
-        let cfg = dir.path().join("cfg");
-        std::fs::create_dir_all(cwd.join(".claude")).unwrap();
-        std::fs::create_dir_all(&cfg).unwrap();
-
-        let mut spec = run_spec();
-        spec.cwd = cwd.clone();
-        spec.mode = PermissionMode::Auto;
-
-        let enabled = claude_with(
-            &spec,
-            None,
-            false,
-            None,
-            ClaudeAccountOptions {
-                config_dir: Some(&cfg),
-                ..Default::default()
-            },
-        );
-        assert_eq!(enabled["sdk"]["permissionMode"], "auto");
-
-        std::fs::write(
-            cwd.join(".claude/settings.local.json"),
-            r#"{"permissions":{"disableAutoMode":"disable"}}"#,
-        )
-        .unwrap();
-        let disabled = claude_with(
-            &spec,
-            None,
-            false,
-            None,
-            ClaudeAccountOptions {
-                config_dir: Some(&cfg),
-                ..Default::default()
-            },
-        );
-        assert_eq!(disabled["sdk"]["permissionMode"], "default");
-    }
-
-    #[test]
-    fn claude_with_deduplicates_local_skills_and_excludes_cwd() {
-        let mut spec = run_spec();
-        spec.cwd = PathBuf::from("/workspace/app");
-        spec.checkout = PathBuf::from("/workspace/app");
-        spec.library = PathBuf::from("/workspace");
-        spec.local_skills = Some(PathBuf::from("/workspace/app"));
-
-        let opts = claude_with(&spec, None, false, None, ClaudeAccountOptions::default());
-        assert_eq!(opts["sdk"]["additionalDirectories"], json!(["/workspace"]));
-    }
-}

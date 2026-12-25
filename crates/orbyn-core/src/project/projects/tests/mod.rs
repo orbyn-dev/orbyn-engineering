@@ -92,6 +92,8 @@ fn interval_task(project: &str) -> orbyn_contracts::UpsertTask {
         name: "Tick".into(),
         prompt: "hi".into(),
         engine: "claude".into(),
+        model: None,
+        permission_mode: None,
         schedule: orbyn_contracts::TaskSchedule {
             kind: "interval".into(),
             every_minutes: Some(5),
@@ -101,6 +103,8 @@ fn interval_task(project: &str) -> orbyn_contracts::UpsertTask {
             after_thread: None,
             only_on_success: false,
         },
+        prerequisite: None,
+        crew_workflow: None,
         signature: None,
         secret: None,
         filters: Vec::new(),
@@ -113,4 +117,5 @@ fn interval_task(project: &str) -> orbyn_contracts::UpsertTask {
 mod git_and_clone;
 mod lifecycle;
 mod removal;
+mod scheduled_prerequisites;
 mod scheduled_tasks;

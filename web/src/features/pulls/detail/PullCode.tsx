@@ -18,43 +18,25 @@ import { openCodeLocation } from "../../../product/state/navigation/codeNavigati
 import { pullsApi, pullsIn } from "../api";
 import { repoPart, useFileList, useFileReader, usePullRepo } from "./pullRepo";
 
-interface PatchLine {
-  text: string;
-  /** The line in the new file, for lines that have one. */
-  line: number | null;
-}
-
-/** Numbers a unified patch by the new file, which is where a review comment lands. */
-export function numberedPatch(patch: string): PatchLine[] {
-  let next = 0;
-  return patch.split("\n").map((text) => {
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(text);
-    if (hunk) {
-      next = Number(hunk[1]);
-      return { text, line: null };
-    }
-    if (text.startsWith("-")) return { text, line: null };
-    const line = next;
-    next += 1;
-    return { text, line };
-  });
-}
-
-/** Pairs old and new lines for a split diff, preserving hunk headers across both columns. */
-function splitPatch(patch: string): SplitPair[] {
+/** Numbers old and new lines of a unified patch, preserving hunk headers. */
+export function unifiedPatch(patch: string): Row[] {
   const parsed = parsePatch(patch);
-  if (parsed.length > 0) return splitRows(numberRows(parsed));
+  if (parsed.length > 0) return numberRows(parsed);
   const lines = patch.split("\n");
   if (lines.at(-1) === "") lines.pop();
   let newNext = 0;
   let oldNext = 0;
-  const rows: Row[] = lines.map((text, at) => {
+  return lines.map((text, at) => {
     if (text.startsWith("+")) return { line: { kind: "add", text }, oldNo: null, newNo: newNext++, at };
     if (text.startsWith("-")) return { line: { kind: "del", text }, oldNo: oldNext++, newNo: null, at };
     if (text.startsWith("\\")) return { line: { kind: "meta", text }, oldNo: null, newNo: null, at };
     return { line: { kind: "ctx", text }, oldNo: oldNext++, newNo: newNext++, at };
   });
-  return splitRows(rows);
+}
+
+/** Pairs old and new lines for a split diff, preserving hunk headers across both columns. */
+function splitPatch(patch: string): SplitPair[] {
+  return splitRows(unifiedPatch(patch));
 }
 
 function FileRow({
@@ -78,7 +60,7 @@ function FileRow({
   readOnly?: boolean;
   /** Tooltip explaining why Open the file is disabled, when it cannot open. */
   openDisabledReason?: string;
-  onOpen(): void;
+  onOpen(line?: number | null): void;
   onViewed?(viewed: boolean): void;
   onDraft(comment: ReviewLineComment | { path: string; line: number; body: null }): void;
 }) {
@@ -130,7 +112,19 @@ function FileRow({
     const text = row.line.text.slice(1);
     return (
       <div className="pull-split-cell" role="cell" data-kind={kind || undefined}>
-        <span className="pull-split-num">{lineNo ?? ""}</span>
+        {side === "new" && lineNo !== null && !openDisabledReason ? (
+          <button
+            type="button"
+            className="pull-split-num"
+            aria-label={`Open ${file.path} at line ${lineNo} in Code`}
+            title={`Open ${file.path}:${lineNo} in Code`}
+            onClick={() => onOpen(lineNo)}
+          >
+            {lineNo}
+          </button>
+        ) : (
+          <span className="pull-split-num">{lineNo ?? ""}</span>
+        )}
         {side === "new" && row.newNo !== null && !readOnly ? (
           <IconButton label={`Comment on line ${row.newNo} of ${file.path}`} onClick={() => setWriting({ line: row.newNo ?? 0, text: "" })}>
             <MessageSquarePlus size={12} aria-hidden />
@@ -162,10 +156,10 @@ function FileRow({
       action={
         <>
           <IconButton
-            label={`Open the file ${file.path}`}
-            title={openDisabledReason ?? "Open the file"}
+            label={`Open in Code: ${file.path}`}
+            title={openDisabledReason ?? "Open in Code"}
             disabled={Boolean(openDisabledReason)}
-            onClick={onOpen}
+            onClick={() => onOpen(null)}
           >
             <SquarePen size={14} aria-hidden />
           </IconButton>
@@ -206,22 +200,38 @@ function FileRow({
           </div>
         ) : (
           <div className="pull-patch" role="table" aria-label={`Changes in ${file.path}`}>
-            {numberedPatch(file.patch).map((row, at) => {
-              const kind = row.text.startsWith("+") ? "add" : row.text.startsWith("-") ? "del" : row.text.startsWith("@@") ? "hunk" : "";
-              const held = row.line === null ? undefined : drafts.find((draft) => draft.line === row.line);
+            {unifiedPatch(file.patch).map((row) => {
+              const kind = row.line.kind === "add" || row.line.kind === "del" || row.line.kind === "hunk" ? row.line.kind : "";
+              const targetLine = row.newNo;
+              const held = targetLine === null ? undefined : drafts.find((draft) => draft.line === targetLine);
               return (
-                <div key={at}>
+                <div key={row.at}>
                   <div className="pull-patch-row" role="row" data-kind={kind || undefined}>
-                    {row.line !== null && !readOnly ? (
-                      <IconButton label={`Comment on line ${row.line} of ${file.path}`} onClick={() => setWriting({ line: row.line ?? 0, text: "" })}>
+                    <span className="pull-patch-num" data-side="old">{row.oldNo ?? ""}</span>
+                    {row.newNo !== null && !openDisabledReason ? (
+                      <button
+                        type="button"
+                        className="pull-patch-num"
+                        data-side="new"
+                        aria-label={`Open ${file.path} at line ${row.newNo} in Code`}
+                        title={`Open ${file.path}:${row.newNo} in Code`}
+                        onClick={() => onOpen(row.newNo)}
+                      >
+                        {row.newNo}
+                      </button>
+                    ) : (
+                      <span className="pull-patch-num" data-side="new">{row.newNo ?? ""}</span>
+                    )}
+                    {targetLine !== null && !readOnly ? (
+                      <IconButton label={`Comment on line ${targetLine} of ${file.path}`} onClick={() => setWriting({ line: targetLine, text: "" })}>
                         <MessageSquarePlus size={12} aria-hidden />
                       </IconButton>
                     ) : (
                       <span className="pull-patch-gap" />
                     )}
-                    <code>{row.text}</code>
+                    <code>{row.line.text}</code>
                   </div>
-                  {renderDraftControls(held, row.line)}
+                  {renderDraftControls(held, targetLine)}
                 </div>
               );
             })}
@@ -336,18 +346,19 @@ export function PullCode({
       },
     );
   };
-  const openFile = async (path: string) => {
+  const openFile = async (path: string, line: number | null = null) => {
     const scopedRepo = repoId && repoId !== projectId ? repoId : undefined;
     const route = parseRoute(window.location.hash);
-    if (route.name === "thread") {
-      useUi.getState().openFileTab(scopedRepo ? { kind: "thread", path, repoId: scopedRepo } : { kind: "thread", path });
-      return;
-    }
+    const activeThread = route.name === "thread" ? useWorkspace.getState().threads[route.id] : undefined;
+    const normPath = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "");
+    const activeCwd = activeThread?.project_id === projectId && activeThread.cwd ? normPath(activeThread.cwd) : null;
     try {
       const { worktrees } = await pullsApi.projectWorktrees(projectId, scopedRepo);
-      const chosen = (headBranch ? worktrees.find((entry) => entry.branch === headBranch) : undefined)
-        ?? worktrees.find((entry) => entry.is_main)
-        ?? worktrees[0];
+      const chosen =
+        (activeCwd ? worktrees.find((entry) => normPath(entry.path) === activeCwd) : undefined) ??
+        (headBranch ? worktrees.find((entry) => entry.branch === headBranch) : undefined) ??
+        worktrees.find((entry) => entry.is_main) ??
+        worktrees[0];
       if (!chosen) {
         pushToast("Couldn't open the file. No worktree found.");
         return;
@@ -355,7 +366,11 @@ export function PullCode({
       await openCodeLocation({
         project_id: projectId,
         worktreeId: chosen.id,
-        path, line: null, column: null, switch_to_ide: true,
+        worktreePath: chosen.path,
+        path,
+        line,
+        column: null,
+        switch_to_ide: true,
         ...(scopedRepo ? { repoId: scopedRepo } : {}),
       });
     } catch (failure) {
@@ -364,7 +379,7 @@ export function PullCode({
   };
   const missing = revision ? [] : drafts.filter((draft) => {
     const patch = files.data.find((file) => file.path === draft.path)?.patch;
-    return !patch || !numberedPatch(patch).some((row) => row.line === draft.line);
+    return !patch || !unifiedPatch(patch).some((row) => row.newNo === draft.line);
   });
   const reviewedHead = matchedReviewHead(detail, review?.head);
   const blocked = busy || !reviewedHead || Boolean(revision) || missing.length > 0;
@@ -486,7 +501,7 @@ export function PullCode({
             drafts={stale || uncertain ? [] : drafts.filter((draft) => draft.path === file.path)}
             readOnly={revision !== "" || !canReview || stale || uncertain || busy}
             openDisabledReason={openDisabledReason}
-            onOpen={() => void openFile(file.path)}
+            onOpen={(targetLine) => void openFile(file.path, targetLine ?? null)}
             onViewed={canMark ? (next) => mark(file, next) : undefined}
             onDraft={(comment) => {
               const rest = drafts.filter((draft) => !(draft.path === comment.path && draft.line === comment.line));

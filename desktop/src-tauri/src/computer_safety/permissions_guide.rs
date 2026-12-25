@@ -61,6 +61,10 @@ pub struct PermissionsGuideStatus {
     pub all_granted: bool,
     pub polling: bool,
     pub panes: Vec<PermissionPaneStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_recording_requires_relaunch: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ad_hoc_signed: Option<bool>,
 }
 
 /// Platform seam for checking and opening OS privacy panes.
@@ -158,6 +162,10 @@ impl PermissionsGuide {
             all_granted,
             polling: self.is_polling(),
             panes,
+            screen_recording_requires_relaunch: platform::screen_recording_requires_relaunch(
+                screen_recording,
+            ),
+            ad_hoc_signed: platform::ad_hoc_signed(),
         }
     }
 
@@ -288,6 +296,10 @@ fn build_status(
         all_granted,
         polling,
         panes,
+        screen_recording_requires_relaunch: platform::screen_recording_requires_relaunch(
+            screen_recording,
+        ),
+        ad_hoc_signed: platform::ad_hoc_signed(),
     }
 }
 
@@ -302,70 +314,7 @@ const fn current_platform() -> &'static str {
 }
 
 #[cfg(target_os = "macos")]
-mod platform {
-    use super::PermissionPane;
-    use objc2::msg_send;
-    use objc2::runtime::AnyClass;
-    use objc2_foundation::NSString;
-    use std::process::{Command, Stdio};
-
-    type Boolean = u8;
-
-    /// `AVAuthorizationStatusAuthorized == 3` in AVFoundation.
-    const AV_AUTHORIZATION_STATUS_AUTHORIZED: isize = 3;
-
-    #[link(name = "ApplicationServices", kind = "framework")]
-    unsafe extern "C" {
-        fn AXIsProcessTrusted() -> Boolean;
-    }
-
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGPreflightScreenCaptureAccess() -> Boolean;
-    }
-
-    #[link(name = "AVFoundation", kind = "framework")]
-    unsafe extern "C" {}
-
-    fn microphone_granted() -> bool {
-        let Some(cls) = AnyClass::get(c"AVCaptureDevice") else {
-            return false;
-        };
-        let media_type = NSString::from_str("soun");
-        // SAFETY: `AVCaptureDevice` is a standard AVFoundation class and
-        // `+authorizationStatusForMediaType:` takes an `NSString *` and returns `NSInteger`.
-        let status: isize =
-            unsafe { msg_send![cls, authorizationStatusForMediaType: &*media_type] };
-        status == AV_AUTHORIZATION_STATUS_AUTHORIZED
-    }
-
-    pub fn is_granted(pane: PermissionPane) -> bool {
-        match pane {
-            // SAFETY: takes no arguments and only reads the Accessibility grant.
-            PermissionPane::Accessibility => unsafe { AXIsProcessTrusted() != 0 },
-            // SAFETY: takes no arguments and only reads the Screen Recording grant.
-            PermissionPane::ScreenRecording => unsafe { CGPreflightScreenCaptureAccess() != 0 },
-            PermissionPane::Microphone => microphone_granted(),
-        }
-    }
-
-    pub fn open_pane(pane: PermissionPane) -> Result<(), String> {
-        let mut command = Command::new("/usr/bin/open");
-        crate::child_env::for_tool(&mut command);
-        let status = command
-            .arg(pane.settings_url())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .map_err(|error| format!("Failed to open System Settings: {error}"))?;
-        if !status.success() {
-            return Err(format!(
-                "System Settings open command exited with status {status}"
-            ));
-        }
-        Ok(())
-    }
-}
+use super::permissions_macos as platform;
 
 #[cfg(not(target_os = "macos"))]
 mod platform {
@@ -377,6 +326,14 @@ mod platform {
 
     pub fn open_pane(_pane: PermissionPane) -> Result<(), String> {
         Ok(())
+    }
+
+    pub const fn screen_recording_requires_relaunch(_granted: bool) -> Option<bool> {
+        None
+    }
+
+    pub const fn ad_hoc_signed() -> Option<bool> {
+        None
     }
 }
 
@@ -488,5 +445,38 @@ mod tests {
 
         guide.stop_poll();
         assert!(!guide.is_polling());
+    }
+
+    #[test]
+    fn status_exposes_relaunch_hint_and_keeps_optional_fields_backwards_compatible() {
+        let guide = PermissionsGuide::default();
+        let ungranted = FakeChecker::new(true, false, true);
+        let status = guide.status_with(&ungranted, &PermissionPane::ALL);
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(status.screen_recording_requires_relaunch, Some(true));
+            assert!(status.ad_hoc_signed.is_some());
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(status.screen_recording_requires_relaunch, None);
+            assert_eq!(status.ad_hoc_signed, None);
+        }
+
+        let granted = FakeChecker::new(true, true, true);
+        let granted_status = guide.status_with(&granted, &PermissionPane::ALL);
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            granted_status.screen_recording_requires_relaunch,
+            Some(false)
+        );
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(granted_status.screen_recording_requires_relaunch, None);
+
+        // Legacy payload without optional fields still deserializes cleanly.
+        let legacy_json = r#"{"platform":"macos","accessibility":true,"screen_recording":false,"microphone":false,"all_granted":false,"polling":false,"panes":[]}"#;
+        let parsed: PermissionsGuideStatus = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.screen_recording_requires_relaunch, None);
+        assert_eq!(parsed.ad_hoc_signed, None);
     }
 }

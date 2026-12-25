@@ -1,19 +1,19 @@
-import { execFileSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQueue";
-import type { CrewDashboard } from "../../src/generated/CrewDashboard";
-import type { FlowMap } from "../../src/generated/FlowMap";
-import type { NeedsYouList } from "../../src/generated/NeedsYouList";
+import {
+  bootCrewWorkerProject,
+  crewCount,
+  crewDashboard,
+  crewFlowMap,
+  crewNeedsYou,
+  crewReviewQueue,
+  crewTaskRun,
+  git,
+  startCrewWorkerTask,
+  type CrewWorkerCheck,
+  type CrewWorkerHarness,
+} from "./crew/needsYouHarness";
 import {
   createForge,
   forgeTip,
@@ -21,11 +21,11 @@ import {
   type ForgeStandIn,
 } from "./crew-forge-stand-in";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
-import { libraryReady, startService, type Service } from "./service";
+import type { Service } from "./service";
 
 /**
  * KC3 (M23), the two waits `crew-needs-you-mac.spec.ts` leaves out, against the real service and a real browser. Crew workers
- * run only on macOS, so this spec runs on a Mac and skips everywhere else.
+ * run on macOS and Linux, so this spec runs where confinement exists and skips on Windows and other platforms.
  *
  * THE WORKER IS THE FAKE CLAUDE, THE FORGE IS A STAND-IN, THE REST IS THE SERVICE. A lead thread (the fake Codex) calls
  * `crew_start`; the fake Claude is the worker (`[crew-worker:<file>:<summary>]` in the brief's outcome). The forge is
@@ -64,66 +64,37 @@ const CHECK = "test ! -f broken.flag";
 const MERGE_WORDS = "A merge needs your decision.";
 const MERGE_ROW_WORDS = "The merge waits for you";
 
+let harness: CrewWorkerHarness | undefined;
 let root: string;
-let project: string;
 let service: Service;
 let forge: ForgeStandIn;
 let projectId: string;
 let leadThread: string;
-const originalTmpdir = process.env.TMPDIR;
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "Crew workers run on macOS only.");
-
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 test.beforeAll(async () => {
-  // A worker is restricted to paths that resolve without a link, and macOS reaches the temp folder through /var, a link to
-  // /private/var. The service's own data folders come from this one, so it is named without the link.
-  process.env.TMPDIR = realpathSync(tmpdir());
-  root = mkdtempSync(join(tmpdir(), "orbyn-m23-merge-"));
-  project = join(root, "project");
-  mkdirSync(join(project, ".orbyn"), { recursive: true });
-  git(project, "init", "-q", "-b", "main");
-  git(project, "config", "user.email", "test@example.com");
-  git(project, "config", "user.name", "Test");
-  git(project, "config", "commit.gpgsign", "false");
-  writeFileSync(join(project, "base.txt"), "base\n");
-  // The repository's own check, read by the merge's combined-state run and by the watch on main.
-  writeFileSync(
-    join(project, ".orbyn/crew.json"),
-    JSON.stringify({ checks: [{ run: CHECK }] }),
-  );
-  git(project, "add", ".");
-  git(project, "commit", "-q", "-m", "base");
-  forge = createForge(root, project);
-
-  service = await startService({
-    crewPreview: true,
-    fakeEngines: true,
-    path: [forge.bin],
-    env: {
-      ORBYN_FAKE_CHECKOUT: project,
-      GIT_SSH_COMMAND: forge.ssh,
-      ORBYN_CREW_REQUIRED_CHECKS: '["ci"]',
-    },
-  });
-  // The service's engine config folders. A worker is restricted against them, so they must exist; the harness only names them.
-  for (const name of ["claude", "codex"])
-    mkdirSync(join(service.dataDir, "..", name), { recursive: true });
-  await libraryReady(service);
-  const added = await service.api<{ id: string }>("POST", "/api/projects/add", {
-    path: project,
-  });
-  projectId = added.id;
-  await service.api("POST", `/api/projects/${projectId}/trust`);
   // Autopilot On: a low-risk merge (docs only, small) is not held at the gate and is not reviewed by a person's release, so once it
   // lands it waits for the person's review, which is the wait this spec reads.
-  await service.api("PUT", "/api/crew/autopilot/mode", {
-    scope: "default",
-    mode: "on",
+  harness = await bootCrewWorkerProject({
+    prefix: "orbyn-m23-merge-",
+    autopilotMode: "on",
+    setupRepo(tempRoot, project) {
+      mkdirSync(join(project, ".orbyn"), { recursive: true });
+      writeFileSync(join(project, "base.txt"), "base\n");
+      // The repository's own check, read by the merge's combined-state run and by the watch on main.
+      writeFileSync(join(project, ".orbyn/crew.json"), JSON.stringify({ checks: [{ run: CHECK }] }));
+      git(project, "add", ".");
+      git(project, "commit", "-q", "-m", "base");
+      forge = createForge(tempRoot, project);
+    },
+    serviceOptions: () => ({
+      path: [forge.bin],
+      env: { GIT_SSH_COMMAND: forge.ssh, ORBYN_CREW_REQUIRED_CHECKS: '["ci"]' },
+    }),
   });
+  ({ root, service, projectId } = harness);
   const thread = await service.api<{ id: string }>("POST", "/api/threads", {
     project_id: projectId,
     engine: "codex",
@@ -133,95 +104,23 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await service?.stop();
-  if (root) rmSync(root, { recursive: true, force: true });
-  if (originalTmpdir === undefined) delete process.env.TMPDIR;
-  else process.env.TMPDIR = originalTmpdir;
+  await harness?.stop();
+  harness = undefined;
 });
 
-interface Check {
-  id: string;
-  kind: "command" | "manual";
-  params: Record<string, string>;
-  proves: string;
-}
+const startWorker = async (outcome: string, file: string, checks: CrewWorkerCheck[]) =>
+  (await startCrewWorkerTask(service, projectId, { outcome, file, checks, leadThread })).task;
 
-/** The lead thread calls `crew_start` with a worker brief, and the task it started. */
-async function startWorker(
-  outcome: string,
-  file: string,
-  checks: Check[],
-): Promise<string> {
-  const call = {
-    brief: {
-      kind: "implement",
-      outcome,
-      inputs: [],
-      files: [{ path: file, mode: "write" }],
-      allowed_effects: ["read_repo", "write_leased"],
-      stop_when: ["The note is committed."],
-      budget: { turns: 10, minutes: 10 },
-      // Codex workers are refused; the fake Claude lists `default`, not the router's worker word.
-      engine: { id: "claude", model: "default", assigned_by: "lead" },
-    },
-    answer_key: { checks, protected_paths: [] },
-  };
-  await service.api("POST", `/api/threads/${leadThread}/runs`, {
-    prompt: `[mcp-call:crew_start]${JSON.stringify(call)}[/mcp-call]`,
-  });
-  await expect
-    .poll(
-      async () =>
-        (
-          await service.api<{ last_run_state: string | null }>(
-            "GET",
-            `/api/threads/${leadThread}`,
-          )
-        ).last_run_state,
-      { timeout: 30_000 },
-    )
-    .toBe("completed");
-  const board = await service.api<{
-    columns: { cards: { id: string; name: string }[] }[];
-  }>("GET", `/api/crew/flow/board?crew=${encodeURIComponent(leadThread)}`);
-  const card = board.columns
-    .flatMap((column) => column.cards)
-    .find((one) => one.name === outcome);
-  expect(card, "the task this lead started is on its board").toBeTruthy();
-  return card!.id;
-}
-
-const run = (task: string) =>
-  service.api<{ state: string; commit: string | null }>(
-    "GET",
-    `/api/crew/flow/tasks/${task}/run`,
-  );
-const needsYou = () => service.api<NeedsYouList>("GET", "/api/crew/needs-you");
-const review = () =>
-  service.api<AutopilotReviewQueue>(
-    "GET",
-    "/api/crew/autopilot/review?limit=50&offset=0",
-  );
-const flowMap = () =>
-  service.api<FlowMap>(
-    "GET",
-    `/api/crew/flow/map?crew=${encodeURIComponent(leadThread)}`,
-  );
-const dashboard = (page: Page) =>
-  page
-    .evaluate(() => -new Date().getTimezoneOffset())
-    .then((offset) =>
-      service.api<CrewDashboard>(
-        "GET",
-        `/api/crew/dashboard?project=${encodeURIComponent(projectId)}&days=60&utc_offset_minutes=${offset}`,
-      ),
-    );
+const run = (task: string) => crewTaskRun(service, task);
+const needsYou = () => crewNeedsYou(service);
+const review = () => crewReviewQueue(service);
+const flowMap = () => crewFlowMap(service, leadThread);
+const dashboard = (page: Page) => crewDashboard(service, projectId, page);
 const mergeOp = (task: string, operation: string) =>
   service.api<unknown>("POST", `/api/crew/tasks/${task}/merge`, {
     operation,
     branch: "main",
   });
-const crewCount = (page: Page) => page.locator(".fv-nav-count");
 const inboxRows = (page: Page) =>
   page.getByRole("list", { name: "Needs you" }).getByRole("listitem");
 
@@ -324,7 +223,7 @@ test("a landed merge whose branch then fails the repository's check is one item 
   await mergeRow.getByRole("button", { name: "Open in Activity" }).click();
   await expect
     .poll(() => decodeURIComponent(new URL(page.url()).hash))
-    .toBe(`#/crew/activity?filter=reviewer&task=${mergeTask}`);
+    .toBe(`#/crew/activity?filter=reviewer&task=${mergeTask}&project=${projectId}`);
   await expect(
     page.locator('section[aria-label="Reviewer ledger"]'),
   ).toBeVisible({ timeout: PAGE_READY });
@@ -451,7 +350,7 @@ test("a worker waiting on a check only the person can make shows Waiting on you 
   await checkRow.getByRole("button", { name: /^Open the check/ }).click();
   await expect
     .poll(() => decodeURIComponent(new URL(page.url()).hash))
-    .toBe(`#/crew/activity?task=${askTask}`);
+    .toBe(`#/crew/activity?task=${askTask}&project=${projectId}`);
   const checkDrawer = page.getByRole("dialog", { name: ASK_OUTCOME });
   await expect(checkDrawer).toBeVisible({ timeout: PAGE_READY });
   await expect(
@@ -510,7 +409,7 @@ test("the person's answers end both waits, and every reader drops them on one lo
 
   await page.goto(`${service.page}#/crew/inbox`);
   await expect(
-    page.getByText("Nothing needs you", { exact: true }),
+    page.getByText("No pending requests", { exact: true }),
   ).toBeVisible({ timeout: PAGE_READY });
   await expect(crewCount(page)).toHaveCount(0);
   expect((await review()).items).toEqual([]);

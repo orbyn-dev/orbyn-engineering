@@ -68,6 +68,7 @@ export function threads(): Thread[] {
   const list: Thread[] = [
     baseThread("t-approval", "p-app", "Add approval timeout handling to the run owner", "claude", -300, {
       model: "claude-opus-5-5",
+      cwd: "/Users/dev/code/orbyn-engineering-app-wt/approval-timeout",
       active_run: run("r-approval", "t-approval", "awaiting_approval", -360),
       last_run_state: "awaiting_approval",
       worktree: {

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -8,18 +10,26 @@ use tokio::sync::mpsc;
 use tokio_util::codec::LinesCodecError;
 use tokio_util::sync::CancellationToken;
 
+pub(super) mod elicitation;
+mod frames;
+mod steer;
+
+use frames::{interrupt_request, write_frame};
+
 use super::events::StreamMapper;
-use super::workflows::Workflows;
-use super::{EXIT_GRACE, HOLD_GRACE, HOLD_IDLE, HOLD_LIMIT};
+use super::workflows::{Workflows, active_task_ids, stop_task_request};
+use super::{EXIT_GRACE, HOLD_GRACE, HOLD_IDLE, HOLD_LIMIT, INTERRUPT_GRACE};
 use crate::agents::driver::pipes::{EngineProcess, exit_message, lines};
 use crate::agents::driver::{
     EngineEvent, EngineOutcome, RunControl, RunKind, RunSpec, SteerMessage,
 };
+use steer::SteerBackground;
 
-/// What a run takes while it works: steering messages and controls.
+/// What a run takes while it works: steering messages, controls, and tracked background tasks.
 pub(super) struct Inputs {
     pub(super) steering: mpsc::UnboundedReceiver<SteerMessage>,
     pub(super) controls: mpsc::UnboundedReceiver<RunControl>,
+    pub(super) live_tasks: Arc<Mutex<HashSet<String>>>,
 }
 
 async fn sleep_until(due: Option<tokio::time::Instant>) {
@@ -68,7 +78,7 @@ impl Held {
 
 /// How the run's frame loop ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum End {
+pub(super) enum End {
     /// A turn reported its result: the prompt's, or the one that answered it.
     Finished,
     /// The engine's stream closed.
@@ -95,6 +105,7 @@ pub(super) async fn run_protocol(
     let Inputs {
         mut steering,
         mut controls,
+        live_tasks,
     } = inputs;
     // The prompt goes over stdin, never argv: it can exceed ARG_MAX and argv is
     // visible to other processes.
@@ -112,7 +123,8 @@ pub(super) async fn run_protocol(
     let mut stdin = process.stdin;
     // A slash command or skill expands into messages with uuids of their own, so no echo of ours
     // is promised; only a plain prompt is told apart from leftovers this way.
-    let plain = matches!(spec.kind, RunKind::Turn) && !spec.prompt.trim_start().starts_with('/');
+    let plain =
+        matches!(spec.kind, RunKind::Turn) && !spec.user_prompt.trim_start().starts_with('/');
     let mut mapper = if plain {
         StreamMapper::answering(&uuid)
     } else {
@@ -126,6 +138,7 @@ pub(super) async fn run_protocol(
         &events,
         &mut steering,
         &mut controls,
+        &live_tasks,
         &cancel,
     )
     .await;
@@ -189,13 +202,15 @@ pub(super) async fn run_protocol(
 /// Reads the engine's frames until the run ends: a turn reports its result, the stream closes, the
 /// hold's caps run out, the run is cancelled, or nothing is listening any more. `stdin` takes the
 /// steering messages the CLI folds into the running turn.
-async fn read_frames<S, W>(
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn read_frames<S, W>(
     mut stream: S,
     stdin: &mut W,
     mapper: &mut StreamMapper,
     events: &mpsc::Sender<EngineEvent>,
     steering: &mut mpsc::UnboundedReceiver<SteerMessage>,
     controls: &mut mpsc::UnboundedReceiver<RunControl>,
+    live_tasks: &Mutex<HashSet<String>>,
     cancel: &CancellationToken,
 ) -> End
 where
@@ -203,48 +218,103 @@ where
     W: AsyncWrite + Unpin,
 {
     let mut grace = None;
+    let mut interrupt_due = None;
     let mut hold = Held::default();
-    loop {
+    let mut background = SteerBackground::default();
+    let mut pending: std::collections::HashMap<String, CancellationToken> =
+        std::collections::HashMap::new();
+    let mut replies = elicitation::Replies::new();
+    let end = 'frames: loop {
         let (limit_due, idle_due) = hold.due();
+        let background_due = background.next_due();
         tokio::select! {
             biased;
-            () = cancel.cancelled() => return End::Cancelled,
-            () = sleep_until(grace) => return End::Grace,
-            () = sleep_until(limit_due), if limit_due.is_some() => return End::Limit,
-            () = sleep_until(idle_due), if idle_due.is_some() => return End::Idle,
-            Some(control) = controls.recv() => {
-                let RunControl::StopWorkflow { tool_call_id } = control;
-                if let Some(frame) = mapper.workflows.stop_request(&tool_call_id) {
-                    if let Err(error) = stdin.write_all(format!("{frame}\n").as_bytes()).await {
-                        tracing::debug!(%error, "could not ask Claude to stop a workflow");
-                    }
-                    let _ = stdin.flush().await;
-                } else if events.send(Workflows::already_ended(&tool_call_id)).await.is_err() {
-                    return End::Abandoned;
+            () = cancel.cancelled(), if interrupt_due.is_none() => {
+                elicitation::settle(&mut pending, stdin).await;
+                if write_frame(stdin, &interrupt_request(), "interrupt").await.is_err() {
+                    break 'frames End::Cancelled;
+                }
+                interrupt_due = Some(tokio::time::Instant::now() + INTERRUPT_GRACE);
+            }
+            () = sleep_until(interrupt_due), if interrupt_due.is_some() => break 'frames End::Cancelled,
+            Some((id, response)) = replies.next(), if !replies.is_empty() => {
+                if pending.remove(&id).is_some()
+                    && let Some(response) = response
+                {
+                    let frame = elicitation::response(&id, &response);
+                    let _ = write_frame(stdin, &frame, "answer an MCP elicitation").await;
                 }
             }
-            Some(steer) = steering.recv() => {
-                // The CLI folds a message sent mid-turn into the running turn.
-                let frame = format!("{}\n", user_frame(&steer.prompt));
-                if let Err(error) = stdin.write_all(frame.as_bytes()).await {
-                    tracing::debug!(%error, "could not steer the run");
+            () = sleep_until(grace), if interrupt_due.is_none() => break 'frames End::Grace,
+            () = sleep_until(limit_due), if interrupt_due.is_none() && limit_due.is_some() => break 'frames End::Limit,
+            () = sleep_until(idle_due), if interrupt_due.is_none() && idle_due.is_some() => break 'frames End::Idle,
+            () = sleep_until(background_due), if interrupt_due.is_none() && background_due.is_some() => {
+                for frame in background.due_requests(tokio::time::Instant::now()) {
+                    let _ = write_frame(stdin, &frame, "background a task").await;
                 }
-                let _ = stdin.flush().await;
+            }
+            Some(control) = controls.recv(), if interrupt_due.is_none() => {
+                match control {
+                    RunControl::StopWorkflow { tool_call_id } => {
+                        if let Some(frame) = mapper.workflows.stop_request(&tool_call_id) {
+                            let _ = write_frame(stdin, &frame, "stop a workflow").await;
+                        } else if events.send(Workflows::already_ended(&tool_call_id)).await.is_err() {
+                            break 'frames End::Abandoned;
+                        }
+                    }
+                    RunControl::StopTask { task_id } => {
+                        if let Some(frame) = stop_task_request(mapper, &task_id) {
+                            let _ = write_frame(stdin, &frame, "stop a background task").await;
+                        }
+                    }
+                }
+            }
+            Some(steer) = steering.recv(), if interrupt_due.is_none() => {
+                // The CLI folds a message sent mid-turn into the running turn.
+                let uuid = prompt_uuid();
+                background.on_steer(Some(uuid.clone()));
+                let _ = write_frame(stdin, &user_frame(&steer.prompt, &uuid), "steer the run").await;
             }
             line = stream.next() => {
-                let Some(line) = line else { return End::StreamEnded };
+                let Some(line) = line else {
+                    break 'frames if interrupt_due.is_some() { End::Cancelled } else { End::StreamEnded };
+                };
                 let Ok(line) = line else { continue };
                 let Ok(frame) = serde_json::from_str::<Value>(&line) else {
                     tracing::debug!("skipping a non-JSON Claude line");
                     continue;
                 };
+                match frame.get("type").and_then(Value::as_str) {
+                    Some("control_request") => {
+                        if let Some(request_id) = elicitation::request_id(&frame) {
+                            let request = frame.get("request").cloned().unwrap_or(Value::Null);
+                            let opened = elicitation::open(&request, request_id, events, &mut pending, &mut replies).await;
+                            if !opened {
+                                break 'frames End::Abandoned;
+                            }
+                        }
+                    }
+                    Some("control_cancel_request") => elicitation::cancel_request(&frame, &mut pending),
+                    Some("control_response") => background.on_response(&frame),
+                    _ => {}
+                }
+                background.on_frame(&frame);
                 for event in mapper.on_frame(&frame) {
                     if events.send(event).await.is_err() {
-                        return End::Abandoned;
+                        break 'frames End::Abandoned;
                     }
                 }
+                if matches!(frame.get("type").and_then(Value::as_str), Some("system" | "user")) {
+                    *live_tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        active_task_ids(mapper);
+                }
+                if interrupt_due.is_some()
+                    && (mapper.outcome.is_some() || frame.get("type").and_then(Value::as_str) == Some("result"))
+                {
+                    break 'frames End::Cancelled;
+                }
                 if mapper.outcome.is_some() {
-                    return End::Finished;
+                    break 'frames End::Finished;
                 }
                 if mapper.waiting_on_hold() {
                     // The background work ended; the follow-up turn has a short grace, not a cap.
@@ -261,23 +331,20 @@ where
                 }
             }
         }
-    }
+    };
+    elicitation::settle(&mut pending, stdin).await;
+    end
 }
 
 /// How the CLI reports a `--resume` id it does not have.
 pub(super) const NO_SESSION: &str = "No conversation found";
 
-/// Slash commands reach the CLI bare, or it would read them as ordinary text.
-/// On `RunKind::Goal(_)`, `spec.context` is passed through `--append-system-prompt` in
-/// `args::run_args` so Claude still parses `/goal` as a slash command without losing
-/// workspace or `<chief_of_staff_coordinator>` context.
+/// Slash commands reach the CLI bare, or it would read them as ordinary text. Context
+/// travels separately through `--append-system-prompt` on every run kind.
 fn user_message(spec: &RunSpec, uuid: &str) -> String {
     // Prompt modifiers are prompt text the person writes; the effort setting is a native
     // control only and never rewrites the prompt.
-    let text = match spec.kind {
-        RunKind::Turn => spec.prompt.clone(),
-        RunKind::Compact | RunKind::Goal(_) => spec.user_prompt.clone(),
-    };
+    let text = &spec.user_prompt;
     json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": text } })
         .to_string()
 }
@@ -297,8 +364,9 @@ pub(crate) fn prompt_uuid() -> String {
     )
 }
 
-fn user_frame(text: &str) -> String {
-    json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()
+fn user_frame(text: &str, uuid: &str) -> String {
+    json!({ "type": "user", "uuid": uuid, "message": { "role": "user", "content": text } })
+        .to_string()
 }
 
 #[cfg(test)]
@@ -354,6 +422,7 @@ mod tests {
         let cancel = CancellationToken::new();
         let mut stdin = tokio::io::sink();
         let mut mapper = StreamMapper::default();
+        let live_tasks = Mutex::new(HashSet::new());
         let began = tokio::time::Instant::now();
         let end = read_frames(
             script(steps),
@@ -362,6 +431,7 @@ mod tests {
             &events,
             &mut steering,
             &mut controls,
+            &live_tasks,
             &cancel,
         )
         .await;
@@ -477,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn user_message_keeps_slash_commands_bare_and_prepends_context_on_ordinary_turns() {
+    fn user_message_keeps_the_prompt_bare_and_puts_context_in_the_system_prompt() {
         use crate::agents::driver::GoalAction;
 
         let base = RunSpec {
@@ -503,9 +573,10 @@ mod tests {
             crew_task: None,
             result_schema: None,
             attachments: Vec::new(),
+            forge_identity: None,
         };
         let turn_msg: Value = serde_json::from_str(&user_message(&base, "u1")).unwrap();
-        assert_eq!(turn_msg["message"]["content"], base.prompt);
+        assert_eq!(turn_msg["message"]["content"], base.user_prompt);
 
         let mut goal = base.clone();
         goal.kind = RunKind::Goal(GoalAction::Set("fix bug".into()));

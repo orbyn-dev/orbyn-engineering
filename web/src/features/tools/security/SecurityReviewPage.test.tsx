@@ -1,7 +1,10 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createMockApi } from "../../../../mock/api";
+import { setViewportWidth } from "../../../test-support";
 import {
+  ApiFailure,
   securityApi,
   type SecurityReviewFinding,
   type SecurityReviewPreview,
@@ -79,6 +82,7 @@ function makeReport(overrides: Partial<SecurityReviewReport> = {}): SecurityRevi
 
 afterEach(() => {
   vi.restoreAllMocks();
+  window.location.hash = "";
 });
 
 describe("SecurityReviewPage", () => {
@@ -114,6 +118,8 @@ describe("SecurityReviewPage", () => {
     await user.click(screen.getByLabelText("src/a.ts"));
     expect(await screen.findByText('export const token = "[hidden: API key]";')).toBeInTheDocument();
     expect(screen.getByText("1 value redacted")).toBeInTheDocument();
+    expect(screen.getByText("Omitted files (1)")).toBeInTheDocument();
+    expect(screen.queryByText("Not selected")).toBeNull();
     expect(previewSpy).toHaveBeenCalledWith("proj-alpha", ["src/a.ts"], expect.any(AbortSignal));
     expect(startSpy).not.toHaveBeenCalled();
   });
@@ -314,5 +320,169 @@ describe("SecurityReviewPage", () => {
     await user.click(screen.getByRole("option", { name: "beta" }));
     expect(await screen.findByLabelText("src/beta.ts")).toBeInTheDocument();
     expect(screen.queryByLabelText("src/a.ts")).toBeNull();
+  });
+
+  it("R6: opens a deep-linked report and finding, resolves another project, and keeps the address in sync", async () => {
+    const finding = makeFinding({ id: "find-route", title: "Deep-linked finding" });
+    const report = makeReport({ id: "rep-route", findings: [finding] });
+    vi.spyOn(securityApi, "listReports").mockImplementation(async (projectId) =>
+      projectId === "proj-beta"
+        ? [{
+            id: report.id,
+            project_id: "proj-beta",
+            reviewed_head_sha: report.reviewed_head_sha,
+            status: report.status,
+            created_at: report.created_at,
+            finding_count: 1,
+            stale: false,
+          }]
+        : [],
+    );
+    const getReport = vi.spyOn(securityApi, "getReport").mockImplementation(async (projectId, reportId) => {
+      if (projectId !== "proj-beta" || reportId !== report.id) {
+        throw new ApiFailure("not_found", "Report not found.", 404);
+      }
+      return { ...report, project_id: "proj-beta", project_name: "beta" };
+    });
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview({ project_id: "proj-beta", project_name: "beta" }));
+
+    window.location.hash = `#/security-review/${report.id}/findings/${finding.id}`;
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+
+    expect(await screen.findByText("Deep-linked finding")).toBeInTheDocument();
+    expect(getReport).toHaveBeenCalledWith("proj-beta", report.id, expect.any(AbortSignal));
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Back to report" }));
+    expect(window.location.hash).toBe(`#/security-review/${report.id}`);
+    expect(await screen.findByRole("button", { name: /Deep-linked finding/ })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Deep-linked finding/ }));
+    expect(window.location.hash).toBe(`#/security-review/${report.id}/findings/${finding.id}`);
+  });
+
+  it("R7: reports a missing deep-linked report without showing a private report", async () => {
+    vi.spyOn(securityApi, "listReports").mockResolvedValue([]);
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+    const getReport = vi.spyOn(securityApi, "getReport").mockRejectedValue(
+      new ApiFailure("not_found", "Report not found.", 404),
+    );
+
+    window.location.hash = "#/security-review/missing-report";
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("That report was not found in a trusted project.");
+    expect(getReport).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Request private review" })).toBeInTheDocument();
+  });
+
+  it("R8: distinguishes a cross-project lookup failure from a missing report", async () => {
+    vi.spyOn(securityApi, "listReports").mockImplementation(async (projectId) => {
+      if (projectId === "proj-beta") {
+        throw new ApiFailure("internal", "Lookup service unavailable.", 500);
+      }
+      return [];
+    });
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+    vi.spyOn(securityApi, "getReport").mockRejectedValue(
+      new ApiFailure("not_found", "Report not found.", 404),
+    );
+
+    window.location.hash = "#/security-review/missing-report";
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Lookup service unavailable.");
+    expect(screen.queryByText("That report was not found in a trusted project.")).toBeNull();
+  });
+
+  it.each([401, 403])("R9: surfaces a %i access-loss error for a deep-linked report instead of loading forever", async (status) => {
+    vi.spyOn(securityApi, "listReports").mockResolvedValue([]);
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+    vi.spyOn(securityApi, "getReport").mockRejectedValue(
+      new ApiFailure(status === 401 ? "unauthorized" : "forbidden", "Access denied.", status),
+    );
+
+    window.location.hash = "#/security-review/rep-denied";
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+
+    expect(await screen.findByText("Access denied.")).toBeInTheDocument();
+    expect(screen.queryByText("Opening report")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Private security review" })).toBeInTheDocument();
+  });
+
+  it("R10: handles non-array or malformed listReports payloads and missing reviewed_head_sha without crashing", async () => {
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+    vi.spyOn(securityApi, "listReports").mockResolvedValueOnce({ unexpected: true } as unknown as never);
+    const first = render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+    expect(await screen.findByText("No saved reports yet.")).toBeInTheDocument();
+    first.unmount();
+
+    vi.spyOn(securityApi, "listReports").mockResolvedValueOnce([
+      { id: "not-a-summary", name: "proj-alpha", path: "/tmp/a" },
+      { id: "rep-missing-sha", project_id: "proj-alpha", reviewed_head_sha: undefined, status: "completed", created_at: "2026-12-14T02:00:00Z", finding_count: 1, stale: false },
+    ] as unknown as never);
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+    expect(await screen.findByText("—")).toBeInTheDocument();
+    expect(screen.getByText("1 concern")).toBeInTheDocument();
+  });
+
+  it("R11: renders h1 with data-page-title, tabIndex=-1, and NarrowBack on phone across start and report views", async () => {
+    setViewportWidth(390);
+    const user = userEvent.setup();
+    vi.spyOn(securityApi, "listReports").mockResolvedValue([
+      { id: "rep-1", project_id: "proj-alpha", reviewed_head_sha: "abc1234567890def", status: "completed", created_at: "2026-12-14T02:00:00Z", finding_count: 0, stale: false },
+    ]);
+    vi.spyOn(securityApi, "previewScope").mockResolvedValue(makePreview());
+    vi.spyOn(securityApi, "getReport").mockResolvedValue(makeReport());
+
+    render(<SecurityReviewPage projects={PROJECTS} initialProjectId="proj-alpha" />);
+    const startH1 = await screen.findByRole("heading", { level: 1, name: "Private security review" });
+    expect(startH1).toHaveAttribute("data-page-title");
+    expect(startH1).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("link", { name: "Back to threads" })).toHaveAttribute("href", "#/");
+
+    await user.click(await screen.findByRole("button", { name: /abc1234567/ }));
+    const reportH1 = await screen.findByRole("heading", { level: 1, name: "Private review report" });
+    expect(reportH1).toHaveAttribute("data-page-title");
+    expect(reportH1).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("link", { name: "Back to threads" })).toHaveAttribute("href", "#/");
+    setViewportWidth(1200);
+  });
+
+  it("R12: mock workspace routes answer security-reviews list, detail, and preview without falling through to projects", () => {
+    const api = createMockApi();
+    const list = api.handle("GET", "/api/projects/p-app/security-reviews");
+    expect(list.status).toBe(200);
+    const summaries = list.body as Array<{ id: string; reviewed_head_sha: string }>;
+    expect(Array.isArray(summaries)).toBe(true);
+    expect(summaries.length).toBeGreaterThan(0);
+    expect(typeof summaries[0]!.reviewed_head_sha).toBe("string");
+
+    const detail = api.handle("GET", `/api/projects/p-app/security-reviews/${summaries[0]!.id}`);
+    expect(detail.status).toBe(200);
+    expect((detail.body as { id: string }).id).toBe(summaries[0]!.id);
+
+    const preview = api.handle("POST", "/api/projects/p-app/security-reviews/preview", {
+      project_id: "p-app",
+      selected_paths: ["web/src/api/client.ts"],
+    });
+    expect(preview.status).toBe(200);
+    expect((preview.body as { selected_files: unknown[] }).selected_files).toHaveLength(1);
+
+    // Deleting a report and creating another never reuses an existing report ID.
+    const createPayload = {
+      project_id: "p-app",
+      selected_paths: ["web/src/api/client.ts"],
+      snapshot_digest: "sha256:test",
+      confirmed: true,
+      idempotency_key: "k-1",
+    };
+    const createdA = api.handle("POST", "/api/projects/p-app/security-reviews", createPayload);
+    expect(createdA.status).toBe(201);
+    const idA = (createdA.body as { id: string }).id;
+    expect(idA).not.toBe(summaries[0]!.id);
+    expect(api.handle("DELETE", `/api/projects/p-app/security-reviews/${summaries[0]!.id}`).status).toBe(204);
+    const createdB = api.handle("POST", "/api/projects/p-app/security-reviews", { ...createPayload, idempotency_key: "k-2" });
+    expect(createdB.status).toBe(201);
+    expect((createdB.body as { id: string }).id).not.toBe(idA);
   });
 });

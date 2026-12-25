@@ -281,4 +281,49 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/engines/{id}/executable",
         "returns a provider connection to Orbyn's default executable",
     ),
+    (
+        "PUT",
+        "/api/usage/billing/org/{provider}",
+        "saves an optional organization billing admin API key in the OS keychain",
+    ),
+    (
+        "DELETE",
+        "/api/usage/billing/org/{provider}",
+        "disconnects organization billing and deletes its admin API key from the OS keychain",
+    ),
+    (
+        "POST",
+        "/api/harness/discover-models",
+        "probes a direct harness endpoint's free model listing before saving",
+    ),
+    (
+        "POST",
+        "/api/harness/profiles",
+        "creates or edits a direct harness provider profile and its destination route",
+    ),
+    (
+        "DELETE",
+        "/api/harness/profiles/{id}",
+        "deletes a direct harness provider profile",
+    ),
+    (
+        "PUT",
+        "/api/harness/profiles/{id}/secret",
+        "saves a write-only API key in the OS keychain bound to a direct harness provider profile's route",
+    ),
+    (
+        "POST",
+        "/api/harness/profiles/{id}/revoke",
+        "revokes a direct harness provider profile credential and marks it restricted",
+    ),
+    (
+        "POST",
+        "/api/harness/profiles/{id}/test",
+        "runs an explicit connection probe against a direct harness provider profile",
+    ),
+    (
+        "PUT",
+        "/api/harness/effective-model",
+        "saves the person's scoped default harness provider profile and model selection",
+    ),
 ];

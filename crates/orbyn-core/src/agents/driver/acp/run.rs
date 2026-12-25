@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::compact::prepare_compact;
+use super::compact::{CompactContext, prepare_compact};
 use super::events::UpdateMapper;
 use super::handshake::{StartFailure, StartNotes, agent_label_for, open_session};
 use super::permissions::{DenialSlot, answer_request, stop_outcome_for};
@@ -85,23 +85,27 @@ pub(super) async fn run_protocol(
     };
     let mut mapper = UpdateMapper::default();
     let mut sent = 0usize;
-    if spec.kind == RunKind::Compact
-        && !prepare_compact(
-            &rpc,
+    if spec.kind == RunKind::Compact {
+        let compact_ctx = CompactContext {
+            rpc: &rpc,
+            stderr: &process.stderr,
+            session: &session,
+            init: &init,
+            family: &family,
+            events: &events,
+            cancel: &cancel,
+        };
+        if !prepare_compact(
+            &compact_ctx,
             &mut inbound,
             &mut process.child,
-            &process.stderr,
-            &session,
-            &init,
-            &family,
-            &events,
-            &cancel,
             &mut mapper,
             &mut sent,
         )
         .await
-    {
-        return;
+        {
+            return;
+        }
     }
     let prompt_text = if spec.kind == RunKind::Compact {
         &spec.user_prompt
@@ -123,13 +127,26 @@ pub(super) async fn run_protocol(
     // The re-advert correction in flight, joined before the run acts on the prompt's answer (see below).
     let mut correction: Option<tokio::task::JoinHandle<()>> = None;
     let last_denial: DenialSlot = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let mut inbound_state = RunInboundState {
+        rpc: &rpc,
+        session: &session,
+        family: &family,
+        events: &events,
+        cancel: &cancel,
+        last_denial: &last_denial,
+        async_turns,
+        mapper: &mut mapper,
+        sent: &mut sent,
+        correction: &mut correction,
+        idle: &mut idle,
+    };
     let outcome = loop {
-        if let Some(update) = idle.as_ref().filter(|_| accepted) {
-            if let Some(correction) = correction.take() {
+        if let Some(update) = inbound_state.idle.as_ref().filter(|_| accepted) {
+            if let Some(correction) = inbound_state.correction.take() {
                 let _ = tokio::time::timeout(KIRO_CORRECTION_TIMEOUT, correction).await;
             }
-            mapper.note_result_usage(update.get("usage"));
-            break stop_outcome_for(update, sent, &agent_label, spec.kind.clone());
+            inbound_state.mapper.note_result_usage(update.get("usage"));
+            break stop_outcome_for(update, *inbound_state.sent, &agent_label, spec.kind.clone());
         }
         tokio::select! {
             biased;
@@ -147,37 +164,10 @@ pub(super) async fn run_protocol(
             }
             message = inbound.recv() => {
                 match message {
-                    Some(Inbound::Notification { method, params }) => {
-                        if method == "session/update" && about_session(&params, &session) {
-                            let update = params.get("update").unwrap_or(&Value::Null);
-                            start_kiro_autopilot_correction(
-                                &rpc,
-                                &session,
-                                &family,
-                                update,
-                                &mut correction,
-                            );
-                            for event in mapper.on_update(update) {
-                                if events.send(event).await.is_err() {
-                                    return;
-                                }
-                                sent += 1;
-                            }
-                            if async_turns && sessions::is_idle_update(update) {
-                                idle = Some(update.clone());
-                            }
+                    Some(message) => {
+                        if !inbound_state.handle(message, true).await {
+                            return;
                         }
-                    }
-                    Some(Inbound::Request { id, method, params }) => {
-                        answer_request(
-                            &rpc,
-                            &events,
-                            &cancel,
-                            Some(&last_denial),
-                            id,
-                            method,
-                            params,
-                        );
                     }
                     None => {
                         if cancel.is_cancelled() {
@@ -192,60 +182,34 @@ pub(super) async fn run_protocol(
             result = &mut prompt_call, if !accepted => {
                 // Updates sent before the reply are already queued; drain them.
                 while let Ok(message) = inbound.try_recv() {
-                    // A request drained here (a permission ask) still needs its answer, or the agent waits on it.
-                    if let Inbound::Request { id, method, params } = message {
-                        answer_request(
-                            &rpc,
-                            &events,
-                            &cancel,
-                            Some(&last_denial),
-                            id,
-                            method,
-                            params,
-                        );
-                        continue;
-                    }
-                    if let Inbound::Notification { method, params } = message
-                        && method == "session/update"
-                        && about_session(&params, &session)
-                    {
-                        let update = params.get("update").unwrap_or(&Value::Null);
-                        start_kiro_autopilot_correction(
-                            &rpc,
-                            &session,
-                            &family,
-                            update,
-                            &mut correction,
-                        );
-                        for event in mapper.on_update(update) {
-                            let _ = events.send(event).await;
-                            sent += 1;
-                        }
-                        if async_turns && sessions::is_idle_update(update) {
-                            idle = Some(update.clone());
-                        }
-                    }
+                    let _ = inbound_state.handle(message, false).await;
                 }
                 // A version 2 agent that still names the stop reason in the reply (as version 1
                 // does) has ended the turn there.
-                if async_turns && result.as_ref().is_ok_and(|reply| reply.get("stopReason").is_none()) {
+                if async_turns
+                    && let Ok(reply) = &result
+                    && reply.get("stopReason").is_none()
+                {
                     // Accepted: the turn's end is the idle update, now or later.
-                    if let Ok(reply) = &result {
-                        mapper.note_result_usage(reply.get("usage"));
-                    }
+                    inbound_state.mapper.note_result_usage(reply.get("usage"));
                     accepted = true;
                     continue;
                 }
                 // A correction fired from an advert must land before the run acts on (or ends with) the prompt's
                 // answer, so it is joined here, bounded: no later prompt step can race ahead of it, and an
                 // unresponsive Kiro costs this one bounded wait, not the stream.
-                if let Some(correction) = correction.take() {
+                if let Some(correction) = inbound_state.correction.take() {
                     let _ = tokio::time::timeout(KIRO_CORRECTION_TIMEOUT, correction).await;
                 }
                 break match result {
                     Ok(reply) => {
-                        mapper.note_result_usage(reply.get("usage"));
-                        stop_outcome_for(&reply, sent, &agent_label, spec.kind.clone())
+                        inbound_state.mapper.note_result_usage(reply.get("usage"));
+                        stop_outcome_for(
+                            &reply,
+                            *inbound_state.sent,
+                            &agent_label,
+                            spec.kind.clone(),
+                        )
                     }
                     Err(error) => error_outcome(&error),
                 };
@@ -257,6 +221,61 @@ pub(super) async fn run_protocol(
     }
     let outcome = resolve_denied_outcome(outcome, cancel.is_cancelled(), &last_denial);
     let _ = events.send(EngineEvent::Finished(outcome)).await;
+}
+
+struct RunInboundState<'a> {
+    rpc: &'a RpcClient,
+    session: &'a str,
+    family: &'a str,
+    events: &'a mpsc::Sender<EngineEvent>,
+    cancel: &'a CancellationToken,
+    last_denial: &'a DenialSlot,
+    async_turns: bool,
+    mapper: &'a mut UpdateMapper,
+    sent: &'a mut usize,
+    correction: &'a mut Option<tokio::task::JoinHandle<()>>,
+    idle: &'a mut Option<Value>,
+}
+
+impl RunInboundState<'_> {
+    async fn handle(&mut self, message: Inbound, stop_on_send_err: bool) -> bool {
+        match message {
+            Inbound::Request { id, method, params } => {
+                answer_request(
+                    self.rpc,
+                    self.events,
+                    self.cancel,
+                    Some(self.last_denial),
+                    id,
+                    method,
+                    params,
+                );
+            }
+            Inbound::Notification { method, params }
+                if method == "session/update" && about_session(&params, self.session) =>
+            {
+                let update = params.get("update").unwrap_or(&Value::Null);
+                start_kiro_autopilot_correction(
+                    self.rpc,
+                    self.session,
+                    self.family,
+                    update,
+                    self.correction,
+                );
+                for event in self.mapper.on_update(update) {
+                    if self.events.send(event).await.is_err() && stop_on_send_err {
+                        return false;
+                    }
+                    *self.sent += 1;
+                }
+                if self.async_turns && sessions::is_idle_update(update) {
+                    *self.idle = Some(update.clone());
+                }
+            }
+            Inbound::Notification { .. } => {}
+        }
+        true
+    }
 }
 
 pub(super) fn error_outcome(error: &CoreError) -> EngineOutcome {

@@ -62,6 +62,7 @@ fn initial_status(forge: Forge) -> orbyn_contracts::ForgeStatus {
         signed_in: false,
         enabled: true,
         accounts: Vec::new(),
+        host_accounts: Vec::new(),
         viewer: None,
         problem: None,
     }
@@ -100,8 +101,12 @@ pub async fn forge_status(forge: Forge) -> orbyn_contracts::ForgeStatus {
         return status;
     }
     if let Ok(output) = spawn(forge, &cwd, &["auth", "status"], None).await {
+        let combined = format!("{}\n{}", output.stdout, output.stderr);
         status.signed_in = output.success;
-        status.accounts = auth_accounts(&format!("{}\n{}", output.stdout, output.stderr));
+        status.accounts = auth_accounts(&combined);
+        if forge == Forge::GitHub {
+            status.host_accounts = auth_host_accounts(&combined);
+        }
         if output.success {
             status.viewer = viewer(forge, &cwd).await;
         }
@@ -223,9 +228,14 @@ pub async fn viewer(forge: Forge, cwd: &Path) -> Option<String> {
 }
 
 /// Picks `account NAME` out of `gh auth status`; tokens are never printed by it.
+/// Failed or invalid logins are skipped so unavailable accounts are not reported as signed in.
 pub(super) fn auth_accounts(output: &str) -> Vec<String> {
     let mut accounts = Vec::new();
     for line in output.lines() {
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("failed to log in") || lower.contains("not logged in") {
+            continue;
+        }
         let words: Vec<&str> = line.split_whitespace().collect();
         if let Some(index) = words.iter().position(|word| *word == "account")
             && let Some(name) = words.get(index + 1)
@@ -237,6 +247,115 @@ pub(super) fn auth_accounts(output: &str) -> Vec<String> {
         }
     }
     accounts
+}
+
+fn parse_auth_line_host_and_account(
+    trimmed: &str,
+    current_host: &Option<String>,
+) -> Option<(String, String)> {
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    let host = words
+        .windows(2)
+        .position(|pair| pair[0].eq_ignore_ascii_case("in") && pair[1].eq_ignore_ascii_case("to"))
+        .and_then(|idx| words.get(idx + 2))
+        .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+        .filter(|host| !host.is_empty())
+        .or_else(|| current_host.clone())?;
+    let account = words
+        .iter()
+        .position(|word| word.eq_ignore_ascii_case("account"))
+        .and_then(|idx| words.get(idx + 1))
+        .map(|name| name.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_'))
+        .filter(|name| !name.is_empty())?;
+    Some((host, account.to_owned()))
+}
+
+/// Parses per-host accounts, their active flags, and availability from `gh auth status` output.
+/// Failed or invalid logins are recorded with `available: false` and `active: false` so callers
+/// never treat a host with a broken second account as an unambiguous single-account setup.
+pub fn auth_host_accounts(output: &str) -> Vec<orbyn_contracts::ForgeHostAccount> {
+    let mut current_host: Option<String> = None;
+    let mut current_account_index: Option<usize> = None;
+    let mut host_accounts: Vec<orbyn_contracts::ForgeHostAccount> = Vec::new();
+
+    for raw_line in output.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            current_account_index = None;
+            continue;
+        }
+        // Top-level host header lines have no leading whitespace and no spaces (e.g. `github.com`).
+        if !raw_line.starts_with(char::is_whitespace) && !trimmed.contains(char::is_whitespace) {
+            let host = trimmed.trim_end_matches('.').to_ascii_lowercase();
+            if host.contains('.') || host == "localhost" {
+                current_host = Some(host);
+                current_account_index = None;
+                continue;
+            }
+        }
+
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.contains("failed to log in") || lower.contains("not logged in") {
+            if let Some((host, account)) = parse_auth_line_host_and_account(trimmed, &current_host)
+            {
+                current_host = Some(host.clone());
+                if !host_accounts.iter().any(|entry| {
+                    entry.host.eq_ignore_ascii_case(&host)
+                        && entry.account.eq_ignore_ascii_case(&account)
+                }) {
+                    host_accounts.push(orbyn_contracts::ForgeHostAccount {
+                        host,
+                        account,
+                        active: false,
+                        available: false,
+                    });
+                }
+            }
+            current_account_index = None;
+            continue;
+        }
+
+        if let Some(active_rest) = lower
+            .strip_prefix("- active account:")
+            .or_else(|| lower.strip_prefix("active account:"))
+        {
+            if let Some(index) = current_account_index {
+                let value = active_rest.trim();
+                if value == "true" {
+                    host_accounts[index].active = true;
+                } else if value == "false" {
+                    host_accounts[index].active = false;
+                }
+            }
+            continue;
+        }
+
+        if lower.contains("logged in to") {
+            if let Some((host, account)) = parse_auth_line_host_and_account(trimmed, &current_host)
+            {
+                current_host = Some(host.clone());
+                if let Some(existing) = host_accounts.iter().position(|entry| {
+                    entry.host.eq_ignore_ascii_case(&host)
+                        && entry.account.eq_ignore_ascii_case(&account)
+                }) {
+                    host_accounts[existing].available = true;
+                    current_account_index = Some(existing);
+                } else {
+                    host_accounts.push(orbyn_contracts::ForgeHostAccount {
+                        host,
+                        account,
+                        active: true,
+                        available: true,
+                    });
+                    current_account_index = Some(host_accounts.len() - 1);
+                }
+            } else {
+                current_account_index = None;
+            }
+        }
+    }
+
+    host_accounts
 }
 
 /// One page of the person's starred repositories: the most a read returns.

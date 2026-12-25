@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode } from "react";
-import { useConnection } from "../../../product/state/connection";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useConnection, useConnectionKind } from "../../../product/state/connection";
 import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { REASON_MAX } from "./api";
@@ -41,22 +41,44 @@ export interface Can {
  * card's advisory flags (the service decides, and refuses what it must). Choosing an action opens a confirm; nothing is sent before
  * its confirm button is pressed, and no path but that click sends anything.
  */
-export function useTaskWrite({ id, name, allowCancel, allowRerun, allowProve = false, allowReassign = false, onDone }: { id: string; name: string; allowCancel: boolean; allowRerun: boolean; allowProve?: boolean; allowReassign?: boolean; onDone?(): void }) {
+export function useTaskWrite({ id, name, proofHead, allowCancel, allowRerun, allowProve = false, allowReassign = false, onDone }: { id: string; name: string; proofHead?: string | null; allowCancel: boolean; allowRerun: boolean; allowProve?: boolean; allowReassign?: boolean; onDone?(): void }) {
   const op = useWrites((state) => state.ops[id]);
   const anyRerun = useWrites((state) => rerunBusy(state.ops));
   const remote = useConnection((state) => state.remote);
-  const [asking, setAsking] = useState<{ kind: WriteKind; engine: string; active?: boolean } | null>(null);
+  const disconnected = useConnectionKind() !== null;
+  const [asking, setAsking] = useState<{ id: string; proofHead?: string | null; kind: WriteKind; engine: string; active?: boolean } | null>(null);
 
   const can = (kind: WriteKind): Can => {
     if (remote) return { enabled: false, why: "Not available from another computer" };
+    if (disconnected) return { enabled: false, why: "Reconnect to continue" };
     if (op?.phase === "busy") return { enabled: false, why: "Waiting for the answer" };
     if ((kind === "rerun" || kind === "prove") && anyRerun) return { enabled: false, why: kind === "prove" ? "Another check run is running" : "Another re-run is running" };
     const allowed = kind === "cancel" ? allowCancel : kind === "prove" ? allowProve : kind === "reassign" ? allowReassign : allowRerun;
     return allowed ? { enabled: true, why: null } : { enabled: false, why: null };
   };
 
-  const dialog = asking ? <ConfirmWrite kind={asking.kind} active={asking.active} name={asking.engine ? `${name} · on ${asking.engine}` : name} onClose={() => setAsking(null)} onConfirm={(reason) => { setAsking(null); void runWrite(asking.kind, id, reason, onDone, asking.engine); }} /> : null;
-  return { op, can, ask: (kind: WriteKind) => setAsking({ kind, engine: "" }), reassign: (engine: string, active = false) => setAsking({ kind: "reassign", engine, active }), dialog };
+  // A confirmation belongs to the task and full commit shown when it opened.
+  const valid = asking && asking.id === id && asking.proofHead === proofHead && can(asking.kind).enabled;
+  useEffect(() => {
+    if (asking && !valid) setAsking(null);
+  }, [asking, valid]);
+  const dialog = valid && asking ? (
+    <ConfirmWrite
+      kind={asking.kind}
+      active={asking.active}
+      name={asking.engine ? `${name} · on ${asking.engine}` : name}
+      onClose={() => setAsking(null)}
+      onConfirm={(reason) => {
+        setAsking(null);
+        void runWrite(asking.kind, asking.id, reason, onDone, asking.engine);
+      }}
+    />
+  ) : null;
+  return {
+    op, can, dialog,
+    ask: (kind: WriteKind) => setAsking({ id, proofHead, kind, engine: "" }),
+    reassign: (engine: string, active = false) => setAsking({ id, proofHead, kind: "reassign", engine, active }),
+  };
 }
 
 export function ConfirmWrite({ kind, name, active = false, onClose, onConfirm }: { kind: Ask; name: string; active?: boolean; onClose(): void; onConfirm(reason: string): void }) {

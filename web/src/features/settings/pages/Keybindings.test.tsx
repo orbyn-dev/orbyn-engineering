@@ -98,6 +98,17 @@ it("ignores modifier-only presses and cancels Escape without saving", async () =
   expect(keybindingSaves()).toHaveLength(0);
 });
 
+it("focuses capture once and cancels it when focus leaves the row", async () => {
+  mock.setKeybindings(initial);
+  render(<KeybindingsSection />);
+  fireEvent.click(await screen.findByRole("button", { name: "Change shortcut for Toggle sidebar" }));
+  const capture = screen.getByRole("button", { name: "Press keys…" });
+  expect(capture).toHaveFocus();
+  fireEvent.blur(capture);
+  expect(screen.queryByRole("button", { name: "Press keys…" })).toBeNull();
+  expect(keybindingSaves()).toHaveLength(0);
+});
+
 it("names a clash in plain words, with the context as a phrase", async () => {
   mock.setKeybindings({
     ...initial,
@@ -210,7 +221,7 @@ it("leaves Reset to default off for the person's own rule with no built-in defau
   const menu = await openMenu("Stash the draft");
   const reset = within(menu).getByRole("menuitem", { name: /Reset to default/ });
   expect(reset).toBeDisabled();
-  expect(reset).toHaveAttribute("title", "Already the default");
+  expect(reset).toHaveAttribute("title", "No built-in default");
   expect(reset.querySelector(".menu-shortcut")).toBeNull();
 });
 
@@ -357,11 +368,11 @@ it("wraps keybinding action buttons in .kb-actions and defines narrow container 
   const css = readFileSync(join(process.cwd(), "src/features/settings/pages/keybindings.css"), "utf8");
   expect(css).toMatch(/\.kb-scroll\s*\{[^}]*container-type:\s*inline-size;/);
   expect(css).toMatch(/\.kb-actions\s*\{[^}]*white-space:\s*nowrap;/);
-  expect(css).toMatch(/@container\s*\(max-width:\s*615px\)\s*\{[^}]*\.kb-table \.set-tr\.h\s*\{\s*display:\s*none;/s);
+  expect(css).toMatch(/@container\s*\(max-width:\s*720px\)\s*\{[^}]*\.kb-table \.set-tr\.h\s*\{\s*display:\s*none;/s);
   expect(css).toMatch(/@container\s*\(max-width:\s*400px\)\s*\{[^}]*\.kb-table \.set-tr\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*auto\s*!important;/s);
 });
 
-it("offers Remove shortcut on a built-in key, between Copy id and Reset to default, and not on the person's own rule", async () => {
+it("offers Remove shortcut on both built-in and custom rules, between Copy id and Reset to default", async () => {
   mock.setKeybindings({
     path: "keys.json", issues: [], conflicts: [],
     rules: [
@@ -374,7 +385,86 @@ it("offers Remove shortcut on a built-in key, between Copy id and Reset to defau
   expect(within(builtIn).getAllByRole("menuitem").map((item) => item.textContent?.replace(/\s+/g, " ").trim().replace(/ ⌘.*$/, ""))).toEqual(["Copy id", "Remove shortcut", "Reset to default"]);
   await closeMenu(builtIn);
   const own = await openMenu("Search chats");
-  expect(within(own).queryByRole("menuitem", { name: "Remove shortcut" })).toBeNull();
+  expect(within(own).getAllByRole("menuitem").map((item) => item.textContent?.replace(/\s+/g, " ").trim().replace(/(?:\s*⌘|Ctrl\+).*$/, ""))).toEqual(["Copy id", "Remove shortcut", "Reset to default"]);
+});
+
+it("removes a custom rule overriding a built-in shortcut, keeps its built-in default for Reset, and Undo restores the custom key", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  mock.setKeybindings({
+    path: "keys.json", issues: [], conflicts: [],
+    rules: [viewRule("mod+shift+p", "commandPalette.toggle", { when: "!terminalFocus", custom: true, default_keys: ["mod+k"] })],
+  });
+  render(<><KeybindingsSection /><Toasts /></>);
+  fireEvent.click(within(await openMenu("Search chats")).getByRole("menuitem", { name: "Remove shortcut" }));
+
+  await waitFor(() => expect(keybindingSaves()).toEqual([
+    { key: "mod+k", command: "commandPalette.toggle", when: "!terminalFocus", remove: true },
+  ]));
+  const row = await waitFor(async () => {
+    const found = await rowOf("Search chats");
+    expect(within(found).getByText("Not set")).toBeVisible();
+    return found;
+  });
+  expect(within(row).getByText("Default: ⌘K")).toBeVisible();
+
+  const menu = await openMenu("Search chats");
+  expect(within(menu).queryByRole("menuitem", { name: "Remove shortcut" })).toBeNull();
+  const reset = within(menu).getByRole("menuitem", { name: /Reset to default/ });
+  expect(reset).toBeEnabled();
+  expect(within(reset).getByText("⌘K")).toBeVisible();
+  await closeMenu(menu);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(keybindingSaves().at(-1)).toEqual({
+    key: "mod+shift+p", command: "commandPalette.toggle", when: "!terminalFocus", remove: false,
+  }));
+});
+
+it("removes a user-added custom rule with no built-in default directly and restores it on Undo", async () => {
+  mock.setKeybindings({
+    path: "keys.json", issues: [], conflicts: [],
+    rules: [viewRule("mod+shift+s", "composer.stash", { when: "!terminalFocus", custom: true, default_keys: [] })],
+  });
+  render(<><KeybindingsSection /><Toasts /></>);
+  fireEvent.click(within(await openMenu("Stash the draft")).getByRole("menuitem", { name: "Remove shortcut" }));
+
+  await waitFor(() => expect(keybindingSaves()).toEqual([
+    { key: "mod+shift+s", command: "composer.stash", when: "!terminalFocus", remove: true },
+  ]));
+  const row = await waitFor(async () => {
+    const found = await rowOf("Stash the draft");
+    expect(within(found).getByText("Not set")).toBeVisible();
+    return found;
+  });
+  expect(within(row).queryByText(/^Default:/)).toBeNull();
+
+  const menu = await openMenu("Stash the draft");
+  const reset = within(menu).getByRole("menuitem", { name: /Reset to default/ });
+  expect(reset).toBeDisabled();
+  expect(reset).toHaveAttribute("title", "No built-in default");
+  await closeMenu(menu);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(keybindingSaves().at(-1)).toEqual({
+    key: "mod+shift+s", command: "composer.stash", when: "!terminalFocus", remove: false,
+  }));
+});
+
+it("suppresses every built-in default key when removing a custom override of a multi-default command", async () => {
+  mock.setKeybindings({
+    path: "keys.json", issues: [], conflicts: [],
+    rules: [viewRule("mod+shift+enter", "composer.sendBackground", {
+      when: "composerFocus && draftRoute", custom: true, default_keys: ["mod+enter", "mod+alt+enter"],
+    })],
+  });
+  render(<><KeybindingsSection /><Toasts /></>);
+  fireEvent.click(within(await openMenu("Send in the background")).getByRole("menuitem", { name: "Remove shortcut" }));
+
+  await waitFor(() => expect(keybindingSaves()).toEqual([
+    { key: "mod+enter", command: "composer.sendBackground", when: "composerFocus && draftRoute", remove: true },
+    { key: "mod+alt+enter", command: "composer.sendBackground", when: "composerFocus && draftRoute", remove: true },
+  ]));
+  expect(await screen.findByText("Not set")).toBeVisible();
 });
 
 it("removes a built-in key with one save, no confirm, and a toast with Undo", async () => {

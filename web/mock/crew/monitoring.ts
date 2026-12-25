@@ -8,8 +8,6 @@ export const MONITORING_BLOCK_BYTES = 123;
 export const MONITORING_SAMPLE_AT = new Date(2026, 11, 16, 10, 40, 0).toISOString();
 export const MONITORING_DELIVERY_NOTE = "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; recorded delivery does not prove the model used it.";
 export const MONITORING_RECORD_NOTE = "Delivered to the Chief's run context as data. Nothing was cancelled, stopped, restarted or retried; a monitoring notice never starts work beyond the wake that already happened. Recorded delivery does not prove the model used or acted on it.";
-const NOTE = MONITORING_DELIVERY_NOTE;
-const RECORD_NOTE = MONITORING_RECORD_NOTE;
 
 /** The delivered and cleared entries of the sample record: one quiet-worker notice delivered, one verification notice cleared. */
 export function monitoringSampleEntries(at: string = MONITORING_SAMPLE_AT) {
@@ -50,14 +48,14 @@ export function appendMonitoringSample(events: readonly WireThreadEvent[], threa
           {
             kind: "monitoring", name: "chief_monitoring_notices", origin: "orbyn",
             version: MONITORING_BLOCK_DIGEST, bytes: MONITORING_BLOCK_BYTES, count: delivered.length,
-            evidence: "included_by_orbyn", included: true, note: NOTE,
+            evidence: "included_by_orbyn", included: true, note: MONITORING_DELIVERY_NOTE,
           },
           { kind: "context", name: "orbyn_context", origin: "orbyn", evidence: "included_by_orbyn", included: true },
         ],
         monitoring: {
           schema: 1, at, count: delivered.length,
           delivered: delivered.map((entry) => ({ code: entry.code, title: entry.title, reason: entry.reason, observed_at: entry.observed_at })),
-          no_side_effects: true, note: NOTE,
+          no_side_effects: true, note: MONITORING_DELIVERY_NOTE,
         },
       },
     },
@@ -70,7 +68,7 @@ export function appendMonitoringSample(events: readonly WireThreadEvent[], threa
         schema: 1, at, block_digest: MONITORING_BLOCK_DIGEST, block_bytes: MONITORING_BLOCK_BYTES,
         delivered, cleared, active: [],
         count: delivered.length, cleared_count: cleared.length, active_count: 0,
-        no_side_effects: true, note: RECORD_NOTE,
+        no_side_effects: true, note: MONITORING_RECORD_NOTE,
       },
     },
   };

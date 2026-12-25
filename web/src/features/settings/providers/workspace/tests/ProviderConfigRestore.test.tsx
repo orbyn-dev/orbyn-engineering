@@ -28,12 +28,12 @@ const mutations = () => wireWrites().filter((call) => !call.path.endsWith("/pref
 const restoreRequests = () => wireWrites().filter((call) => call.method === "POST" && call.path === "/api/engines/codex/config/restore");
 const configReads = () => wire().filter((call) => call.method === "GET" && call.path === "/api/engines/codex/config").length;
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
 };
 const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("tab", { name }));
+  await user.click(await screen.findByRole("tab", { name: name === "Config" ? "Advanced" : name }));
   return screen.findByRole("tabpanel");
 };
 const alertWith = async (text: RegExp) => {
@@ -51,7 +51,7 @@ describe("Restore previous version", () => {
     await openTab(user, "Config");
     // Orbyn-only defaults leaves provider files untouched: snapshot metadata is read-only and Restore waits for Edit supported profile.
     expect(await screen.findByText(`Snapshot written ${SEED_TIME} · sha256:${SHORT} · restores over generation sha256:codex-7f3a`)).toBeVisible();
-    expect(screen.getByText("Person-only · local-only · choose Edit supported profile")).toBeVisible();
+    expect(screen.getByText("Available on this device · choose Edit supported profile")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Restore previous version" })).toBeNull();
     expect(screen.queryByText("Previous version · snapshot available")).toBeNull();
     // Nothing happens by itself: no restore and no write on load.
@@ -61,7 +61,7 @@ describe("Restore previous version", () => {
     // Choosing Edit supported profile offers the snapshot and its Restore action; Cancel keeps the unsent edit and sends no request.
     await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));
     expect(await screen.findByText("Previous version · snapshot available")).toBeVisible();
-    expect(screen.getByText(`Person-only · local-only · confirm names ${SEED_TIME} · enabled`)).toBeVisible();
+    expect(screen.getByText(`Requires confirmation on this device · snapshot from ${SEED_TIME}`)).toBeVisible();
     expect(screen.getByRole("button", { name: "Restore previous version" })).toBeEnabled();
     const model = await screen.findByRole("textbox", { name: "Model value" });
     await user.clear(model);
@@ -70,7 +70,7 @@ describe("Restore previous version", () => {
     const dialog = await screen.findByRole("dialog", { name: `Restore the version from ${SEED_TIME}?` });
     expect(dialog).toHaveTextContent(`The current profile (~/.codex/config.toml) will be replaced by the snapshot taken at ${SEED_TIME}`);
     expect(dialog).toHaveTextContent(`sha256 ${SHORT}`);
-    expect(dialog).toHaveTextContent("sends generation sha256:codex-7f3a as expected_generation");
+    expect(dialog).toHaveTextContent("matches version sha256:codex-7f3a before writing");
     expect(dialog).toHaveTextContent("Nothing runs automatically");
     expect(restoreRequests()).toEqual([]);
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -258,7 +258,7 @@ describe("Restore previous version", () => {
     expect(screen.queryByText(/Previous version · snapshot available/)).toBeNull();
     expect(screen.getByText("No snapshot · nothing to restore")).toBeVisible();
     expect(screen.getByText("Not available · no snapshot")).toBeVisible();
-    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
+    await user.click(screen.getByRole("button", { name: "All providers" }));
     await openProvider(user, "OpenCode");
     await openTab(user, "Config");
     expect(await screen.findByText(/OpenCode keeps its configuration in its own JSON profile/)).toBeVisible();

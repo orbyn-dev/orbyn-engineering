@@ -53,17 +53,22 @@ const INLINE_FILE_EXTENSIONS = new Set([
 const SINGLE_LETTER_EXTS = new Set(["c", "h", "r"]);
 
 function parseLineSuffix(input: string, stripExtraHash: boolean): { base: string; line: number | null } | null {
-  const hashMatch = /#L(\d+)(?:C\d+)?$/.exec(input);
+  const hashMatch = /#L(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/.exec(input);
   const beforeHash = hashMatch ? input.slice(0, hashMatch.index) : input;
   if (!stripExtraHash && beforeHash.includes("#")) return null;
   const withoutHash = stripExtraHash ? beforeHash.replace(/#.*$/, "") : beforeHash;
-  const colonMatch = /:(\d+)(?::\d+)?$/.exec(withoutHash);
+  const colonMatch = /:(\d+)(?:(?::\d+)|(?:-(\d+)))?$/.exec(withoutHash);
   const base = colonMatch ? withoutHash.slice(0, colonMatch.index) : withoutHash;
   const rawLine = hashMatch?.[1] ?? colonMatch?.[1];
+  const rawEnd = hashMatch?.[2] ?? colonMatch?.[2];
   let line: number | null = null;
   if (rawLine !== undefined) {
     const n = Number(rawLine);
     if (!Number.isSafeInteger(n) || n < 1) return null;
+    if (rawEnd !== undefined) {
+      const end = Number(rawEnd);
+      if (!Number.isSafeInteger(end) || end < n) return null;
+    }
     line = n;
   }
   return { base, line };

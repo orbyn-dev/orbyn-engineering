@@ -1,7 +1,8 @@
 import { ArrowLeft } from "lucide-react";
-import { Component, type ReactNode } from "react";
+import { Component, type MouseEvent, type ReactNode } from "react";
 import type { PluginDescriptor } from "../../../api/types";
 import { navigate, routeHref } from "../../../product/state/route";
+import { NarrowBack } from "../../../product/ui/states";
 import { LinkButton } from "../../../ui/controls";
 import { usePluginsStore } from "../state/pluginsStore";
 import {
@@ -10,63 +11,90 @@ import {
   ProviderPluginsPage,
 } from "../surfaces/InstalledPluginPages";
 import {
-  LEGACY_PANEL_BY_ID,
   resolvePluginPanel,
-  type PanelResolutionSource,
-  type PluginDetailPanelComponent,
 } from "./pluginPanelRegistry";
 
 const EMPTY_PLUGINS: PluginDescriptor[] = [];
 
-function PluginPanelUnavailableNotice({ pluginId }: { pluginId: string }) {
+function onPluginsLinkClick(event: MouseEvent<HTMLAnchorElement>) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  navigate({ name: "plugins" });
+}
+
+function PluginFallbackShell({
+  crumb,
+  title,
+  children,
+}: {
+  crumb: string;
+  title: string;
+  children: ReactNode;
+}) {
+  const backHref = routeHref({ name: "plugins" });
   return (
-    <div className="plugins-scroll">
-      <div className="plugins-stack">
-        <div className="plugins-banner" role="status" data-plugin-panel-fallback="unavailable">
-          <span>Unable to render plugin panel for “{pluginId}”.</span>
-          <LinkButton
-            small
-            href={routeHref({ name: "plugins" })}
-            icon={<ArrowLeft size={14} aria-hidden />}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              navigate({ name: "plugins" });
-            }}
-          >
-            Back to Plugins
-          </LinkButton>
+    <>
+      <header className="plugins-detail-head">
+        <div className="plugins-crumb-bar">
+          <NarrowBack to={{ name: "plugins" }} />
+          <nav className="plugins-crumbs" aria-label="Breadcrumb">
+            <a href={backHref} onClick={onPluginsLinkClick}>
+              Plugins
+            </a>
+            <span aria-hidden>/</span>
+            <span aria-current="page">{crumb}</span>
+          </nav>
         </div>
+        <div className="plugins-detail-title-row">
+          <div className="plugins-detail-title-left">
+            <div className="plugins-title-block">
+              <h1 data-page-title tabIndex={-1}>
+                {title}
+              </h1>
+            </div>
+          </div>
+        </div>
+      </header>
+      <div className="plugins-scroll">
+        <div className="plugins-stack">{children}</div>
       </div>
-    </div>
+    </>
   );
 }
 
-class FallbackGuard extends Component<{ pluginId: string; children: ReactNode }, { failed: boolean }> {
-  override state = { failed: false };
-  static getDerivedStateFromError = () => ({ failed: true });
-  override render() {
-    return this.state.failed ? <PluginPanelUnavailableNotice pluginId={this.props.pluginId} /> : this.props.children;
-  }
+function BackToPluginsButton() {
+  return (
+    <LinkButton
+      small
+      href={routeHref({ name: "plugins" })}
+      icon={<ArrowLeft size={14} aria-hidden />}
+      onClick={onPluginsLinkClick}
+    >
+      Back to Plugins
+    </LinkButton>
+  );
+}
+
+function PluginPanelUnavailableNotice({ pluginId }: { pluginId: string }) {
+  return (
+    <PluginFallbackShell crumb="Unavailable" title="Plugin unavailable">
+      <div className="plugins-banner" role="status" data-plugin-panel-fallback="unavailable">
+        <span>Unable to render plugin panel for “{pluginId}”.</span>
+        <BackToPluginsButton />
+      </div>
+    </PluginFallbackShell>
+  );
 }
 
 export class PluginPanelBoundary extends Component<
-  { pluginId: string; descriptor: PluginDescriptor | null; source: PanelResolutionSource; children: ReactNode },
+  { pluginId: string; children: ReactNode },
   { failed: boolean }
 > {
   override state = { failed: false };
   static getDerivedStateFromError = () => ({ failed: true });
   override render() {
     if (!this.state.failed) return this.props.children;
-    const Fallback: PluginDetailPanelComponent | undefined =
-      this.props.source === "client_view" ? LEGACY_PANEL_BY_ID[this.props.pluginId] : undefined;
-    return Fallback ? (
-      <FallbackGuard pluginId={this.props.pluginId}>
-        <Fallback descriptor={this.props.descriptor} />
-      </FallbackGuard>
-    ) : (
-      <PluginPanelUnavailableNotice pluginId={this.props.pluginId} />
-    );
+    return <PluginPanelUnavailableNotice pluginId={this.props.pluginId} />;
   }
 }
 
@@ -79,10 +107,8 @@ export function PluginDetailRouter({ pluginId }: { pluginId: string }) {
     const Panel = resolution.Component;
     return (
       <PluginPanelBoundary
-        key={`${pluginId}:${resolution.source}:${descriptor?.client_view ?? ""}`}
+        key={pluginId}
         pluginId={pluginId}
-        descriptor={descriptor}
-        source={resolution.source}
       >
         <Panel descriptor={descriptor} />
       </PluginPanelBoundary>
@@ -103,29 +129,13 @@ export function PluginDetailRouter({ pluginId }: { pluginId: string }) {
   ) {
     return <ProviderPluginsPage />;
   }
-  const backHref = routeHref({ name: "plugins" });
   return (
-    <div className="plugins-scroll">
-      <div className="plugins-stack">
-        <div className="plugins-empty" role="status">
-          <h1 className="plugins-title" data-page-title tabIndex={-1}>
-            Plugin not found
-          </h1>
-          <span>No plugin with ID “{pluginId}” is registered in this workspace.</span>
-          <LinkButton
-            small
-            href={backHref}
-            icon={<ArrowLeft size={14} aria-hidden />}
-            onClick={(event) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-              event.preventDefault();
-              navigate({ name: "plugins" });
-            }}
-          >
-            Back to Plugins
-          </LinkButton>
-        </div>
+    <PluginFallbackShell crumb="Not found" title="Plugin not found">
+      <div className="plugins-empty" role="status">
+        <strong>Unknown plugin</strong>
+        <span>No plugin with ID “{pluginId}” is registered in this workspace.</span>
+        <BackToPluginsButton />
       </div>
-    </div>
+    </PluginFallbackShell>
   );
 }

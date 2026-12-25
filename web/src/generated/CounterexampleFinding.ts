@@ -2,6 +2,7 @@
 import type { Confidence } from "./Confidence";
 import type { CounterexampleSample } from "./CounterexampleSample";
 import type { FindingState } from "./FindingState";
+import type { FindingVerification } from "./FindingVerification";
 import type { ReducedFailure } from "./ReducedFailure";
 import type { RepairAssignment } from "./RepairAssignment";
 import type { ViolationKind } from "./ViolationKind";
@@ -16,6 +17,10 @@ scenarioDigest: string, runId: string,
  * run); a person's decision or verification names it so a conflicting action is refused.
  */
 digest: string, title: string, state: FindingState, confidence: Confidence, violation: ViolationKind, summary: string, earliest?: CounterexampleSample, reduced?: ReducedFailure, assignment?: RepairAssignment, 
+/**
+ * The latest independent verification check recorded for this finding.
+ */
+verification?: FindingVerification, 
 /**
  * Failed repair cycles observed for this finding; the loop guard escalates at the configured limit.
  */

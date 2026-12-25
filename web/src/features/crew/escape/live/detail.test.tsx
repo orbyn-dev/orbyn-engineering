@@ -1,27 +1,14 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
-import { useWorkspace } from "../../../../product/state/workspace";
 import { LiveEscapes } from "./LiveEscapes";
-import { bodyOf, detail, log, post, posts, project, row, stubFetch, type Answer, type Call } from "./support";
+import { bodyOf, detail, post, posts, row, setupEscapeTest, type Call, type EscapeAnswers } from "./support";
 
 let calls: Call[] = [];
-let answers: { preview: Answer; projects: Answer; log: Answer; logConfirmed: Answer; possible: Answer; detail: Answer; decide: Answer; gap: Answer; };
+let answers: EscapeAnswers;
 
 beforeEach(() => {
-  calls = [];
-  answers = {
-    preview: { status: 200, body: { enabled: true } },
-    projects: { status: 200, body: [project] },
-    log: { status: 200, body: log() },
-    logConfirmed: { status: 200, body: log() },
-    possible: { status: 200, body: { project: "p-app", as_of: 1, total: 0, rows: [] } },
-    detail: { status: 200, body: detail() },
-    decide: { status: 200, body: row({ state: "confirmed" }) },
-    gap: { status: 200, body: row({ state: "confirmed", gap: "tooling_gap" }) },
-  };
-  useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
-    stubFetch(answers, calls);
+  ({ calls, answers } = setupEscapeTest());
 });
 
 describe("one escape's own page", () => {
@@ -141,5 +128,15 @@ describe("one escape's own page", () => {
     answers.detail = { status: 500, body: { code: "unreadable", message: "The escape log on this device can’t be read." } };
     render(<LiveEscapes view="detail" id="esc-1" />);
     expect(await screen.findByText("Can’t read the escape")).toBeInTheDocument();
+  });
+
+  it("guards decide() against synchronous double-clicks with sending.current", async () => {
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "possible" }) }) };
+    answers.decide = "never";
+    render(<LiveEscapes view="detail" id="esc-1" />);
+    const confirm = await screen.findByRole("button", { name: "Confirm" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
   });
 });

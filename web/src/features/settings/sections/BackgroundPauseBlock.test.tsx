@@ -33,10 +33,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("summarises the cadence and pause rules in one concise description", () => {
-  expect(ACTIVITY_PROFILE_DESCRIPTION).toContain("Saver");
-  expect(ACTIVITY_PROFILE_DESCRIPTION).toContain("Performance");
-  expect(ACTIVITY_PROFILE_DESCRIPTION).toContain("screen lock");
+it("summarises the Activity profile concisely", () => {
+  expect(ACTIVITY_PROFILE_DESCRIPTION).toBe("Balances refresh speed and battery use.");
 });
 
 it("says why background work is paused, by rule", () => {

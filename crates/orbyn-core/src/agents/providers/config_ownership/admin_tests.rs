@@ -3,7 +3,7 @@ use super::*;
 use crate::testing::TempDir;
 use orbyn_contracts::{ConfigEdit, ProviderConfigPreviewRequest};
 
-fn edit(key: &str, value: Option<&str>) -> ConfigEdit {
+pub(super) fn edit(key: &str, value: Option<&str>) -> ConfigEdit {
     ConfigEdit {
         key: key.to_owned(),
         value: value.map(str::to_owned),
@@ -34,7 +34,7 @@ fn codex_plan(dir: &TempDir) -> ProfilePlan {
     }
 }
 
-fn config_view(plan: &ProfilePlan) -> ProviderConfigView {
+pub(super) fn config_view(plan: &ProfilePlan) -> ProviderConfigView {
     plan.preview(&ProviderConfigPreviewRequest {
         edits: Vec::new(),
         reset: false,

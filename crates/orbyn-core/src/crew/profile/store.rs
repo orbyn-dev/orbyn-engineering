@@ -92,6 +92,9 @@ impl ProjectCrewStore {
                 );
                 let changed = profile.state != prev_state || profile.stale_reasons != prev_reasons;
                 if changed {
+                    if profile.chief_wake_ceiling.is_none() {
+                        profile.chief_wake_ceiling = Some(profile.effective_chief_wake_ceiling());
+                    }
                     profile.updated_at = rfc3339(unix_now());
                 }
                 Ok((profile, changed))
@@ -152,14 +155,14 @@ impl ProjectCrewStore {
                     custom_models_by_engine,
                     &defaults,
                 );
-                // Scanning refreshes the roster, stack and checks. Keep both mode choices,
-                // including an explicit thread mode that happens to match today's default.
+                // Scanning refreshes the roster, stack and checks. Keep all mode choices,
+                // including explicit thread mode and Chief communication mode overrides.
                 proposal.profile.work_mode = current.work_mode;
                 proposal.profile.default_thread_mode = current.default_thread_mode;
+                proposal.profile.chief_comms_mode = current.chief_comms_mode;
                 // Re-probing keeps the pinned or migrated consecutive Chief wake ceiling.
-                proposal.profile.chief_wake_ceiling = current.chief_wake_ceiling;
-                // Re-probing keeps the effective execution policy: continuous stays continuous,
-                // an explicit finite policy stays finite, and a legacy record is pinned finite.
+                proposal.profile.chief_wake_ceiling = Some(current.effective_chief_wake_ceiling());
+                // Execution is always continuous version 1.
                 proposal.profile.execution_policy = Some(current.effective_execution_policy());
                 let next = proposal.profile.clone();
                 proposal_out = Some(proposal);
@@ -252,7 +255,7 @@ impl ProjectCrewStore {
                 // pinned on the stored profile; supplying one replaces it and must be positive.
                 // Zero is never a sentinel.
                 profile.chief_wake_ceiling = match profile.chief_wake_ceiling {
-                    None => current.chief_wake_ceiling,
+                    None => Some(current.effective_chief_wake_ceiling()),
                     Some(0) => {
                         return Err(CoreError::Invalid(
                             "chief_wake_ceiling must be at least 1".into(),
@@ -260,12 +263,10 @@ impl ProjectCrewStore {
                     }
                     Some(value) => Some(value),
                 };
-                // A supplied execution policy must be one this build understands: version 1 with
-                // a known finite/continuous mode. Unknown versions or modes are refused on save
-                // rather than silently treated as finite or continuous. A legacy client that
-                // omits the field keeps the stored policy (legacy reads are finite; explicit
-                // finite or continuous stay, and a stored future/unknown policy stays as stored
-                // for newer builds); a new profile that omits it pins finite v1.
+                // A supplied execution policy must be version 1 continuous (legacy `"finite"`
+                // payloads decode to continuous on deserialization). Unknown versions or modes
+                // are refused on save. A client that omits the field keeps any stored unrecognized
+                // policy or pins continuous v1.
                 if let Some(policy) = &profile.execution_policy {
                     if policy.version != EXECUTION_POLICY_VERSION {
                         return Err(CoreError::Invalid(format!(
@@ -275,7 +276,7 @@ impl ProjectCrewStore {
                     }
                     if !policy.mode.is_known() {
                         return Err(CoreError::Invalid(format!(
-                            "execution_policy mode '{}' is not supported (expected finite or continuous)",
+                            "execution_policy mode '{}' is not supported (expected continuous)",
                             policy.mode.label()
                         )));
                     }

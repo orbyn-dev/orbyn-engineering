@@ -47,4 +47,8 @@ imported_at?: string,
 /**
  * Last execution profile applied to this thread, if any and not cleared.
  */
-profile_application?: ProfileApplication, };
+profile_application?: ProfileApplication, 
+/**
+ * True when the latest run ended as a silent Chief handoff with active delegated work.
+ */
+last_run_silent_handoff?: boolean, };

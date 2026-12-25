@@ -4,17 +4,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
 import * as sse from "../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../api/types";
+import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import * as crewFeature from "../../crew";
 import { BotSessionPanel } from "./BotSessionPanel";
-import type { DelegatedBotSummaryExt } from "./botSessionTypes";
-import {
-  clearBotTranscriptCacheForTest,
-  stripDelegationPreamble,
-} from "./useBotSessionTranscript";
+import { parseWorkerPrompt } from "./drawer/workerPromptFormat";
+import { clearBotTranscriptCacheForTest } from "./useBotSessionTranscript";
 
-const ACTIVE_BOT: DelegatedBotSummaryExt = {
+const ACTIVE_BOT: DelegatedBotSummary = {
   thread_id: "thread-main",
   bot_id: "builder",
   bot_name: "Builder",
@@ -27,7 +25,7 @@ const ACTIVE_BOT: DelegatedBotSummaryExt = {
   queue_depth: 1,
 };
 
-const QUEUED_BOT: DelegatedBotSummaryExt = {
+const QUEUED_BOT: DelegatedBotSummary = {
   ...ACTIVE_BOT,
   state: "queued",
   status_label: "Queued",
@@ -35,7 +33,7 @@ const QUEUED_BOT: DelegatedBotSummaryExt = {
   queue_depth: 2,
 };
 
-const DORMANT_BOT: DelegatedBotSummaryExt = {
+const DORMANT_BOT: DelegatedBotSummary = {
   ...ACTIVE_BOT,
   state: "dormant",
   status_label: "Idle",
@@ -77,13 +75,19 @@ describe("Interactive BotSessionPanel", () => {
 
     const panel = screen.getByRole("region", { name: "Builder bot session" });
     expect(container.querySelector(".crew-drawer-scrim")).toBeNull();
-    expect(within(panel).getByRole("radio", { name: "Message Builder directly" })).toHaveAttribute("aria-checked", "true"); expect(within(panel).getByRole("radio", { name: "Ask Chief about Builder" })).toHaveAttribute("aria-checked", "false");
-    expect(within(panel).getByRole("textbox", { name: "Message Builder" })).toBeInTheDocument(); expect(within(panel).getByRole("button", {name: "Ask Chief of Staff"})).toBeDisabled();
+    expect(within(panel).queryByRole("radio")).toBeNull();
+    expect(within(panel).getByRole("button", { name: "Ask Chief instead" })).toBeInTheDocument();
+    expect(within(panel).getByRole("textbox", { name: "Message Builder" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Steer Builder" })).toHaveTextContent("Send");
     expect(within(panel).queryByRole("button", { name: "Close drawer" })).toBeNull();
+    expect(container.querySelector(".crew-dstrip")).toBeNull();
 
-    const infoBtn = within(panel).getByRole("button", { name: "Toggle session details" });
+    await user.click(within(panel).getByRole("button", { name: "More actions" }));
+    expect(screen.getByRole("menuitem", { name: "Ask Chief of Staff" })).toBeDisabled();
+    await user.keyboard("{Escape}");
+
+    const infoBtn = within(panel).getByRole("button", { name: "Details" });
     expect(infoBtn).toHaveAttribute("aria-expanded", "false");
-    expect(within(panel).getByText("Context 55%")).toBeInTheDocument();
     expect(within(panel).queryByRole("progressbar")).toBeNull();
 
     await user.click(infoBtn);
@@ -92,13 +96,15 @@ describe("Interactive BotSessionPanel", () => {
       "aria-valuenow",
       "55",
     );
+    expect(within(panel).getByRole("button", { name: /Explain execution/ })).toBeInTheDocument();
 
     await user.click(infoBtn);
     expect(infoBtn).toHaveAttribute("aria-expanded", "false");
     expect(within(panel).queryByRole("progressbar")).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /Explain execution/ })).toBeNull();
 
     // Stop button is rendered while executing.
-    const stopBtn = within(panel).getByRole("button", { name: "Stop bot" });
+    const stopBtn = within(panel).getByRole("button", { name: "Stop Builder" });
     await user.click(stopBtn);
     expect(onStop).toHaveBeenCalledWith("builder");
 
@@ -114,7 +120,7 @@ describe("Interactive BotSessionPanel", () => {
         onStop={onStop}
       />,
     );
-    expect(within(panel).queryByRole("button", { name: "Stop bot" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /^Stop / })).toBeNull();
 
     rerender(
       <BotSessionPanel
@@ -124,7 +130,7 @@ describe("Interactive BotSessionPanel", () => {
         onStop={onStop}
       />,
     );
-    expect(within(panel).queryByRole("button", { name: "Stop bot" })).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /^Stop / })).toBeNull();
   });
 
   it("shows calm queued/empty states, zero fake percentages, and surfaces last_summary and last_error", () => {
@@ -137,12 +143,11 @@ describe("Interactive BotSessionPanel", () => {
     );
 
     const panel = screen.getByRole("region", { name: "Builder bot session" });
-    expect(within(panel).getByText("Waiting to start")).toBeInTheDocument();
     expect(within(panel).queryByText("12%")).toBeNull();
     expect(within(panel).queryByText("42%")).toBeNull();
-    expect(
-      within(panel).getByText("Queued behind 2 tasks."),
-    ).toBeInTheDocument();
+    expect(within(panel).getByText("Queued behind 2 tasks.")).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Details" }));
+    expect(within(panel).getByText("Waiting to start")).toBeInTheDocument();
 
     rerender(
       <BotSessionPanel
@@ -186,9 +191,9 @@ describe("Interactive BotSessionPanel", () => {
 
   it("strips internal Crew delegation preamble from user messages and suppresses boilerplate Summary on failure", () => {
     expect(
-      stripDelegationPreamble(
+      parseWorkerPrompt(
         "You are Crew bot **Researcher** (`@research`, role: Researcher) executing delegated task `t-1`.\nExecution depth: 1\n\nTask:\nInspect README",
-      ),
+      ).task,
     ).toBe("Inspect README");
 
     let capturedHandlers: sse.StreamHandlers | null = null;
@@ -287,6 +292,7 @@ describe("Interactive BotSessionPanel", () => {
     expect(threadSpy).toHaveBeenCalledWith("worker-t-1", expect.any(AbortSignal));
     expect(followSpy).toHaveBeenCalledWith("worker-t-1", expect.any(Object));
 
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
     await waitFor(() => {
       expect(screen.getByText("wt/worker-branch")).toBeInTheDocument();
     });
@@ -787,7 +793,7 @@ describe("Interactive BotSessionPanel", () => {
     expect(within(log).getByText("Working…")).toBeInTheDocument();
   });
 
-  it("renders 14px ProviderLogo in .crew-dstrip and expanded .crew-ddetails when roleConfig is present", async () => {
+  it("renders 14px ProviderLogo in expanded .crew-ddetails without an always-on .crew-dstrip", async () => {
     const user = userEvent.setup();
     const prevProjects = crewFeature.useCrewProfiles.getState().projects;
     crewFeature.useCrewProfiles.setState((state) => ({
@@ -820,14 +826,10 @@ describe("Interactive BotSessionPanel", () => {
         />,
       );
 
-      const stripLogo = container.querySelector(".crew-dstrip .crew-dstrip-model svg.provider-logo");
-      expect(stripLogo).toHaveAttribute("data-provider", "codex");
-      expect(stripLogo).toHaveAttribute("width", "14");
-      expect(stripLogo).toHaveAttribute("height", "14");
-      expect(container.querySelector(".crew-dstrip-model")).toHaveTextContent("gpt-5.2-codex");
+      expect(container.querySelector(".crew-dstrip")).toBeNull();
 
       const panel = screen.getByRole("region", { name: "Builder bot session" });
-      await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+      await user.click(within(panel).getByRole("button", { name: "Details" }));
 
       const detailLogo = container.querySelector(".crew-ddetails .crew-dmeta-model svg.provider-logo");
       expect(detailLogo).toHaveAttribute("data-provider", "codex");
@@ -911,12 +913,8 @@ describe("Interactive BotSessionPanel", () => {
         />,
       );
 
-      const stripModel = container.querySelector(".crew-dstrip-model");
-      expect(stripModel?.textContent).toBe("Default");
-      expect(stripModel?.textContent).not.toBe("default");
-
       const panel = screen.getByRole("region", { name: "Builder bot session" });
-      await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+      await user.click(within(panel).getByRole("button", { name: "Details" }));
 
       const metaModel = container.querySelector(".crew-dmeta-model");
       expect(metaModel?.textContent).toBe("Default · Claude SDK");
@@ -930,7 +928,6 @@ describe("Interactive BotSessionPanel", () => {
         />,
       );
 
-      expect(container.querySelector(".crew-dstrip-model")?.textContent).toBe("GPT-5.2 Codex");
       expect(container.querySelector(".crew-dmeta-model")?.textContent).toBe("GPT-5.2 Codex · Codex");
     } finally {
       crewFeature.useCrewProfiles.setState({ projects: prevProjects });
@@ -971,17 +968,15 @@ describe("Interactive BotSessionPanel", () => {
         />,
       );
 
-      const stripLogo = container.querySelector(".crew-dstrip .crew-dstrip-model svg.provider-logo");
-      expect(stripLogo).toHaveAttribute("data-provider", "deepseek");
-      expect(stripLogo).toHaveAttribute("width", "14");
-      expect(stripLogo).toHaveAttribute("height", "14");
-      expect(container.querySelector(".crew-dstrip-model")).toHaveTextContent("deepseek-reasoner");
+      expect(container.querySelector(".crew-dstrip")).toBeNull();
 
       const panel = screen.getByRole("region", { name: "Builder bot session" });
-      await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+      await user.click(within(panel).getByRole("button", { name: "Details" }));
 
       const detailLogo = container.querySelector(".crew-ddetails .crew-dmeta-model svg.provider-logo");
       expect(detailLogo).toHaveAttribute("data-provider", "deepseek");
+      expect(detailLogo).toHaveAttribute("width", "14");
+      expect(detailLogo).toHaveAttribute("height", "14");
       expect(container.querySelector(".crew-dmeta-model")).toHaveTextContent("deepseek-reasoner · DeepSeek");
     } finally {
       crewFeature.useCrewProfiles.setState({ projects: prevProjects });
@@ -1016,7 +1011,7 @@ describe("Interactive BotSessionPanel", () => {
     );
 
     const panel = screen.getByRole("region", { name: "Builder bot session" });
-    await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+    await user.click(within(panel).getByRole("button", { name: "Details" }));
 
     expect(within(panel).getByText("Helpers (2)")).toBeInTheDocument();
     expect(within(panel).getByText("Inspect route guards")).toBeInTheDocument();
@@ -1061,7 +1056,7 @@ describe("Interactive BotSessionPanel", () => {
     );
 
     const panel = screen.getByRole("region", { name: "Builder bot session" });
-    await user.click(within(panel).getByRole("button", { name: "Toggle session details" }));
+    await user.click(within(panel).getByRole("button", { name: "Details" }));
 
     expect(within(panel).getByText("Helpers (1)")).toBeInTheDocument();
     expect(within(panel).getByText("Verify Crew attribution helper")).toBeInTheDocument();

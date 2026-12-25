@@ -2,44 +2,11 @@
 
 use super::settings::Settings;
 
-const BUNDLE_IDS: &[&str] = &[
-    "com.1password.1password",
-    "com.agilebits.onepassword7",
-    "com.agilebits.onepassword-osx",
-    "com.bitwarden.desktop",
-    "com.dashlane.dashlane",
-    "com.lastpass.lastpass",
-    "org.keepassxc.keepassxc",
-    "com.apple.keychainaccess",
-    "com.apple.Passwords",
-];
-
-const APP_NAMES: &[&str] = &[
-    "1Password",
-    "Bitwarden",
-    "Dashlane",
-    "LastPass",
-    "KeePass",
-    "KeePassXC",
-    "Keychain Access",
-    "Passwords",
-];
-
-fn listed(value: &str, list: &[&str]) -> bool {
-    list.iter().any(|entry| entry.eq_ignore_ascii_case(value))
-}
-
 pub fn is_excluded(app_id: &str, app_name: &str, own_bundle_id: &str, settings: &Settings) -> bool {
     if !own_bundle_id.is_empty() && app_id.eq_ignore_ascii_case(own_bundle_id) {
         return true;
     }
-    if listed(app_id, BUNDLE_IDS) || listed(app_name, APP_NAMES) {
-        return true;
-    }
-    settings
-        .snapshot_excluded_apps
-        .iter()
-        .any(|entry| entry.eq_ignore_ascii_case(app_id) || entry.eq_ignore_ascii_case(app_name))
+    orbyn_contracts::is_protected_app(app_id, app_name, &settings.snapshot_excluded_apps)
 }
 
 #[cfg(test)]
@@ -49,10 +16,17 @@ mod tests {
     #[test]
     fn every_built_in_stays_on_the_list() {
         let settings = Settings::default();
-        for &id in BUNDLE_IDS {
+        let ids = concat!(
+            "com.1password.1password|com.agilebits.onepassword7|com.agilebits.onepassword-osx|",
+            "com.bitwarden.desktop|com.dashlane.dashlane|com.lastpass.lastpass|",
+            "org.keepassxc.keepassxc|com.apple.keychainaccess|com.apple.Passwords"
+        );
+        for id in ids.split('|') {
             assert!(is_excluded(id, "", "own", &settings), "{id}");
         }
-        for &name in APP_NAMES {
+        let names =
+            "1Password|Bitwarden|Dashlane|LastPass|KeePass|KeePassXC|Keychain Access|Passwords";
+        for name in names.split('|') {
             assert!(is_excluded("unknown", name, "own", &settings), "{name}");
         }
     }

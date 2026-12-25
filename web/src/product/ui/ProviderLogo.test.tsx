@@ -1,8 +1,9 @@
-import { render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { render, waitFor } from "@testing-library/react";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   isOllamaProxyModel,
   isPreviewProvider,
+  loadExtendedBrandMarks,
   PROVIDER_BRAND_LABELS,
   ProviderLogo,
   resolveProviderBrand,
@@ -21,40 +22,172 @@ const BRANDS: ProviderBrand[] = [
   "aider",
   "kimi",
   "deepseek",
+  "pi",
+  "kiro",
+  "devin",
+  "fx",
+  "muse",
+  "grok",
+  "openrouter",
+  "copilot",
+  "cline",
+  "droid",
+  "glm",
+  "mistral-vibe",
+  "kilo",
+  "hermes",
+  "commandcode",
+  "omp",
+  "goose",
+  "qwen",
+  "minimax",
+  "amp",
+  "auggie",
+  "junie",
   "custom",
 ];
 
-const SIZES: ProviderLogoSize[] = [12, 13, 14, 16];
+const SIZES: ProviderLogoSize[] = [12, 13, 14, 16, 20];
+
+const GRADIENT_BRANDS: ProviderBrand[] = [
+  "gemini",
+  "antigravity",
+  "muse",
+  "minimax",
+  "omp",
+];
+
+const ADAPTIVE_PAINT_BRANDS: ProviderBrand[] = [
+  "opencode",
+  "qwen",
+  "aider",
+  "commandcode",
+  "omp",
+];
+
+describe("ProviderLogo lazy catalog", () => {
+  it("renders a valid fallback SVG with data-provider immediately and upgrades once extended marks load", async () => {
+    const { container } = render(<ProviderLogo provider="deepseek" size={16} />);
+    const svg = container.querySelector("svg");
+    expect(svg).not.toBeNull();
+    expect(svg).toHaveAttribute("data-provider", "deepseek");
+    expect(svg?.querySelectorAll("path").length).toBeGreaterThan(0);
+
+    await waitFor(() => {
+      const upgraded = container.querySelector("svg");
+      expect(upgraded).toHaveAttribute("viewBox", "0 0 24 24");
+    });
+  });
+
+  it("clears cached rejection so a transient extended-marks load failure can recover on retry", async () => {
+    vi.resetModules();
+    vi.doMock("./providerLogos/extendedMarks", () => ({
+      get EXTENDED_BRAND_MARKS() {
+        throw new Error("extended marks chunk unavailable");
+      },
+    }));
+    try {
+      const fresh = await import("./ProviderLogo");
+      await expect(fresh.loadExtendedBrandMarks()).rejects.toThrow("extended marks chunk unavailable");
+      vi.doUnmock("./providerLogos/extendedMarks");
+      const marks = await fresh.loadExtendedBrandMarks();
+      expect(marks.deepseek).toBeDefined();
+    } finally {
+      vi.doUnmock("./providerLogos/extendedMarks");
+      vi.resetModules();
+    }
+  });
+});
 
 describe("ProviderLogo", () => {
+  beforeAll(async () => {
+    await loadExtendedBrandMarks();
+  });
+
+  it("covers all 33 canonical brands in PROVIDER_BRAND_LABELS", () => {
+    expect(BRANDS).toHaveLength(33);
+    expect(Object.keys(PROVIDER_BRAND_LABELS).sort()).toEqual([...BRANDS].sort());
+  });
+
   it.each(BRANDS)(
-    "renders %s at every canonical size with viewBox 0 0 16 16, exact dimensions, classes, and currentColor-only paint",
+    "renders %s at every canonical size with valid viewBox, dimensions, preserveAspectRatio, and shapes",
     (brand) => {
       for (const size of SIZES) {
         const { container } = render(<ProviderLogo provider={brand} size={size} />);
         const svg = container.querySelector("svg");
         expect(svg).not.toBeNull();
-        expect(svg).toHaveAttribute("viewBox", "0 0 16 16");
+        expect(svg?.getAttribute("viewBox")).toMatch(/^-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?){3}$/);
+        expect(svg).toHaveAttribute("preserveAspectRatio", "xMidYMid meet");
         expect(svg).toHaveAttribute("data-provider", brand);
         expect(svg).toHaveAttribute("width", String(size));
         expect(svg).toHaveAttribute("height", String(size));
         expect(svg).toHaveClass("provider-logo", `provider-logo-${size}`);
 
-        const markup = svg?.innerHTML ?? "";
-        expect(markup).not.toMatch(/#[0-9a-f]{3,8}\b/i);
-        expect(markup).not.toMatch(/\brgba?\s*\(/i);
+        const shapes = Array.from(svg?.querySelectorAll("path, rect") ?? []);
+        expect(shapes.length).toBeGreaterThan(0);
 
-        const paintNodes = Array.from(svg?.querySelectorAll("[fill], [stroke]") ?? []);
-        expect(paintNodes.length).toBeGreaterThan(0);
-        for (const node of paintNodes) {
-          const fill = node.getAttribute("fill");
-          const stroke = node.getAttribute("stroke");
-          if (fill !== null) {
-            expect(["currentColor", "none"]).toContain(fill);
-          }
-          if (stroke !== null) {
-            expect(["currentColor", "none"]).toContain(stroke);
-          }
+        // No raster <image> or expensive <filter> elements anywhere in provider marks.
+        expect(svg?.querySelector("image")).toBeNull();
+        expect(svg?.querySelector("filter")).toBeNull();
+      }
+    },
+  );
+
+  it.each(GRADIENT_BRANDS)(
+    "scopes gradient IDs uniquely across sibling %s instances with matching url(#...) refs",
+    (brand) => {
+      const { container } = render(
+        <div>
+          <ProviderLogo provider={brand} size={16} />
+          <ProviderLogo provider={brand} size={16} />
+        </div>,
+      );
+      const svgs = Array.from(container.querySelectorAll("svg"));
+      expect(svgs).toHaveLength(2);
+
+      const allIds: string[] = [];
+      for (const svg of svgs) {
+        const gradients = Array.from(svg.querySelectorAll("linearGradient, radialGradient"));
+        expect(gradients.length).toBeGreaterThan(0);
+        const localIds = gradients.map((node) => node.getAttribute("id") ?? "");
+        for (const id of localIds) {
+          expect(id).not.toBe("");
+          expect(id).not.toContain(":");
+          allIds.push(id);
+        }
+
+        const urlRefs = Array.from(svg.querySelectorAll("[fill^='url(#']"))
+          .map((node) => node.getAttribute("fill") ?? "")
+          .map((fill) => /^url\(#(.+)\)$/.exec(fill)?.[1] ?? "");
+        expect(urlRefs.length).toBeGreaterThan(0);
+        for (const ref of urlRefs) {
+          expect(localIds).toContain(ref);
+        }
+      }
+
+      // Zero cross-instance ID collisions.
+      expect(new Set(allIds).size).toBe(allIds.length);
+    },
+  );
+
+  it.each(ADAPTIVE_PAINT_BRANDS)(
+    "emits adaptive light/dark CSS custom properties for %s",
+    (brand) => {
+      const { container } = render(<ProviderLogo provider={brand} size={16} />);
+      const adaptiveNodes = Array.from(
+        container.querySelectorAll('[data-logo-fill="adaptive"], [data-logo-stroke="adaptive"]'),
+      );
+      expect(adaptiveNodes.length).toBeGreaterThan(0);
+
+      for (const node of adaptiveNodes) {
+        const style = node.getAttribute("style") ?? "";
+        if (node.getAttribute("data-logo-fill") === "adaptive") {
+          expect(style).toContain("--pl-light:");
+          expect(style).toContain("--pl-dark:");
+        }
+        if (node.getAttribute("data-logo-stroke") === "adaptive") {
+          expect(style).toContain("--pl-stroke-light:");
+          expect(style).toContain("--pl-stroke-dark:");
         }
       }
     },
@@ -74,8 +207,13 @@ describe("ProviderLogo", () => {
     );
     expect(first.container.querySelector("svg")).toHaveAttribute("data-provider", "codex");
 
-    const fallback = render(
+    const knownEngine = render(
       <ProviderLogo engine={{ id: "kiro", name: "Kiro" }} provider="gemini" />,
+    );
+    expect(knownEngine.container.querySelector("svg")).toHaveAttribute("data-provider", "kiro");
+
+    const fallback = render(
+      <ProviderLogo engine={{ id: "unknown-agent", name: "Unknown Agent" }} provider="gemini" />,
     );
     expect(fallback.container.querySelector("svg")).toHaveAttribute("data-provider", "gemini");
   });
@@ -145,6 +283,20 @@ describe("resolveProviderBrand", () => {
     ).toBe("opencode");
   });
 
+  it("disambiguates cursor vs grok and omp vs pi", () => {
+    expect(resolveProviderBrand({ id: "cursor", name: "Grok Build (Cursor)" })).toBe("cursor");
+    expect(resolveProviderBrand("Grok Build (Cursor)")).toBe("cursor");
+    expect(resolveProviderBrand({ id: "grok", name: "Grok" })).toBe("grok");
+    expect(resolveProviderBrand({ id: "grok-build", name: "Grok Build" })).toBe("grok");
+    expect(resolveProviderBrand("xai")).toBe("grok");
+
+    expect(resolveProviderBrand({ id: "omp", name: "Oh My Pi" })).toBe("omp");
+    expect(resolveProviderBrand("Oh My Pi")).toBe("omp");
+    expect(resolveProviderBrand("oh-my-pi")).toBe("omp");
+    expect(resolveProviderBrand({ id: "pi", name: "Pi" })).toBe("pi");
+    expect(resolveProviderBrand("pi-acp")).toBe("pi");
+  });
+
   it.each<[string, ProviderBrand]>([
     ["claude", "claude"],
     ["Claude SDK", "claude"],
@@ -154,6 +306,7 @@ describe("resolveProviderBrand", () => {
     ["codex", "codex"],
     ["Codex", "codex"],
     ["codex-cli", "codex"],
+    ["openai", "codex"],
     ["openai-codex", "codex"],
     ["gemini", "gemini"],
     ["Gemini CLI", "gemini"],
@@ -174,6 +327,7 @@ describe("resolveProviderBrand", () => {
     ["kimi", "kimi"],
     ["kimi-cli", "kimi"],
     ["Kimi Code", "kimi"],
+    ["moonshot", "kimi"],
     ["deepseek", "deepseek"],
     ["DeepSeek", "deepseek"],
     ["deepseek-harness", "deepseek"],
@@ -183,10 +337,62 @@ describe("resolveProviderBrand", () => {
     ["Antigravity", "antigravity"],
     ["agy", "antigravity"],
     ["agy-cli", "antigravity"],
+    ["pi", "pi"],
+    ["pi-acp", "pi"],
+    ["kiro", "kiro"],
+    ["devin", "devin"],
+    ["fx", "fx"],
+    ["muse", "muse"],
+    ["muse-code", "muse"],
+    ["Muse Code", "muse"],
+    ["grok", "grok"],
+    ["grok-build", "grok"],
+    ["xai", "grok"],
+    ["openrouter", "openrouter"],
+    ["open-router", "openrouter"],
+    ["OpenRouter", "openrouter"],
+    ["copilot", "copilot"],
+    ["github-copilot", "copilot"],
+    ["GitHub Copilot", "copilot"],
+    ["cline", "cline"],
+    ["droid", "droid"],
+    ["factory-droid", "droid"],
+    ["Factory Droid", "droid"],
+    ["glm", "glm"],
+    ["glm-acp-agent", "glm"],
+    ["zai", "glm"],
+    ["z-ai", "glm"],
+    ["zhipu", "glm"],
+    ["mistral", "mistral-vibe"],
+    ["mistral-vibe", "mistral-vibe"],
+    ["Mistral Vibe", "mistral-vibe"],
+    ["vibe", "mistral-vibe"],
+    ["kilo", "kilo"],
+    ["kilocode", "kilo"],
+    ["Kilo Code", "kilo"],
+    ["hermes", "hermes"],
+    ["Hermes Agent", "hermes"],
+    ["nousresearch", "hermes"],
+    ["commandcode", "commandcode"],
+    ["command-code", "commandcode"],
+    ["Command Code", "commandcode"],
+    ["omp", "omp"],
+    ["oh-my-pi", "omp"],
+    ["Oh My Pi", "omp"],
+    ["goose", "goose"],
+    ["Goose", "goose"],
+    ["qwen", "qwen"],
+    ["qwen-code", "qwen"],
+    ["minimax", "minimax"],
+    ["minimax-code", "minimax"],
+    ["amp", "amp"],
+    ["amp-acp", "amp"],
+    ["auggie", "auggie"],
+    ["augment", "auggie"],
+    ["junie", "junie"],
     ["strategy", "custom"],
-    ["kiro", "custom"],
-    ["mistral-vibe", "custom"],
-    ["droid", "custom"],
+    ["custom-agent", "custom"],
+    ["mystery-acp", "custom"],
     ["", "custom"],
   ])("maps %j -> %s", (input, expected) => {
     expect(resolveProviderBrand(input)).toBe(expected);

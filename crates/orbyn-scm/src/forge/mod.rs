@@ -4,6 +4,7 @@
 //! or the basic `tea` commands. Bitbucket has no supported CLI.
 
 pub mod access;
+pub mod auth_context;
 mod azure;
 pub mod cache;
 mod create;
@@ -11,6 +12,7 @@ pub mod crew;
 pub use crew::review as crew_review;
 mod details;
 mod forgejo;
+pub mod identity;
 mod lifecycle;
 mod merge;
 mod parse;

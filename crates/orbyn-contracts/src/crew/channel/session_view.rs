@@ -8,9 +8,15 @@ use ts_rs::TS;
 use super::session_context::SessionContext;
 use super::session_context_restore::SessionContextRestore;
 
+mod checkpoint;
+pub use self::checkpoint::SessionCheckpoint;
 mod delegated;
 pub use self::delegated::SessionDelegatedWork;
-use super::session_monitoring::SessionMonitoringRecord;
+mod job_log;
+pub use self::job_log::CrewJobLog;
+mod workspace;
+pub use self::workspace::{SessionWorkspaceLease, SessionWorkspaceMode};
+use super::session_monitoring::{SessionMonitoringRecord, SessionWakeSuppressed};
 use super::session_plan_recovery::SessionPlanRecovery;
 use super::session_skill_inventory::SessionSkillInventory;
 use super::session_stats::{SessionDurableProgress, SessionStats};
@@ -23,6 +29,10 @@ pub struct ThreadSessionView {
     pub thread_id: String,
     pub project_id: String,
     pub generated_at: String,
+    /// Monotonic read-model revision for reconnect recovery; absent on older payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub revision: Option<u64>,
     pub environment: SessionEnvironment,
     /// The approved goal's plan-level acceptance text, when a goal exists. Steps carry no
     /// per-step acceptance today; `SessionTask::acceptance_checks` lists configured check commands.
@@ -57,12 +67,14 @@ pub struct ThreadSessionView {
     pub shared_tasks: Vec<SessionTask>,
     pub background_jobs: Vec<SessionJob>,
     pub notices: Vec<SessionNotice>,
-    /// Chief monitoring notice delivery and clearance records from service-written `crew.monitoring`
-    /// events on this thread, oldest first (bounded). Empty for threads that never delivered one;
-    /// this is the Chief-visible record of what reached its run context and what later resolved.
+    /// Chief monitoring delivery/clearance records from `crew.monitoring` events, oldest first (bounded).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub monitoring: Option<Vec<SessionMonitoringRecord>>,
+    /// Skipped CI-recheck records from `crew.wake_suppressed` events, oldest first (at most 20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub wake_suppressed: Option<Vec<SessionWakeSuppressed>>,
     /// The selected thread's latest valid service-written `skill.inventory` change, metadata only:
     /// `origin:name` identities, omitted counts and completeness; never a skill body or description.
     /// Workers keep their own pins and normally have no such event.
@@ -261,30 +273,6 @@ pub struct SessionQuestion {
     pub prompts: Vec<SessionQuestionPrompt>,
 }
 }
-wire! {
-/// The Chief's latest checkpoint request for one worker attempt and whether the worker answered.
-pub struct SessionCheckpoint {
-    /// `requested` while no worker answer has been observed; `acknowledged` only after a real
-    /// worker report or meaningful progress after the request.
-    pub state: String,
-    /// RFC 3339 time the Chief asked for the checkpoint.
-    pub requested_at: String,
-    /// The quiet/stall episode at request time: `stuck_quiet` | `possible_stall`.
-    pub episode: String,
-    /// RFC 3339 worker answer time; absent while the request is pending.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
-    pub acknowledged_at: Option<String>,
-    /// What confirmed the answer: `report` | `progress`; absent while pending.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
-    pub acknowledged_by: Option<String>,
-    /// Bounded, secret-scanned Chief note; absent when none was given.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional = nullable)]
-    pub note: Option<String>,
-}
-}
 
 wire! {
 /// One worker under this thread: a delegated bot session or a goal attempt.
@@ -411,6 +399,18 @@ pub struct SessionWorker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub stop_code: Option<CrewStopCode>,
+    /// RFC 3339 start time of the worker's active or latest attempt; absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub started_at: Option<String>,
+    /// RFC 3339 end time of the worker's active or latest attempt; absent while running or unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ended_at: Option<String>,
+    /// Isolated workspace lease bound to this worker when one exists in store/runtime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workspace: Option<SessionWorkspaceLease>,
 }
 }
 
@@ -480,6 +480,14 @@ pub struct SessionAttempt {
     pub bot_id: String,
     pub bot_name: String,
     pub state: String,
+    /// 1-based attempt number for this step when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub attempt_number: Option<u32>,
+    /// RFC 3339 time the attempt was queued, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub queued_at: Option<String>,
     /// The worker that executed it, when a run is linked to the task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
@@ -571,28 +579,5 @@ pub struct SessionNotice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub checkpoint: Option<SessionCheckpoint>,
-}
-}
-
-wire! {
-/// One bounded, redacted poll of a recorded background job's log. Only a log path recorded by a
-/// `background.task.*` event of the selected thread or its known worker threads is ever read;
-/// the request names a job, never a path.
-pub struct CrewJobLog {
-    /// Redacted UTF-8 text: the delta since the request's cursor, or the tail window on a first
-    /// poll (or on a reset when the cursor is behind the window or beyond the file).
-    pub text: String,
-    /// Raw byte offset in the log file to pass as `?cursor=` on the next poll.
-    #[ts(type = "number")]
-    pub next_cursor: u64,
-    /// True when earlier bytes were skipped (first poll of a log over 64 KiB, a cursor behind the
-    /// 64 KiB window, or a reset); replace the shown buffer with `text` instead of appending.
-    pub truncated: bool,
-    /// True when a `background.task.ended` event for this job was recorded, even when its log is
-    /// unavailable.
-    pub ended: bool,
-    /// False when no log path was recorded or the file is missing, a symlink, not regular or
-    /// unreadable; then `text` is empty and `next_cursor` is 0.
-    pub available: bool,
 }
 }

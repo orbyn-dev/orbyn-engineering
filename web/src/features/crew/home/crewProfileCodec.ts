@@ -27,9 +27,11 @@ import type {
 import {
   DEFAULT_CHIEF_WAKE_CEILING,
   EXECUTION_POLICY_VERSION,
+  continuousExecutionPolicy,
   effectiveChiefWakeCeiling,
   isSupportedExecutionPolicy,
   sanitizeChiefWakeCeiling,
+  sanitizeExecutionPolicy,
 } from "./execution/crewExecutionPolicy";
 
 const BOT_ROLE_SHAPE: Record<BotRole, BotFaceShape> = {
@@ -158,34 +160,20 @@ function fromWireCleanup(cleanup: boolean, current?: WorktreeCleanup): WorktreeC
 }
 
 const UI_TO_WIRE_PROVIDER: Record<string, string> = {
-  "claude sdk": "claude",
-  claude: "claude",
-  codex: "codex",
-  opencode: "opencode",
-  "gemini cli": "gemini",
-  gemini: "gemini",
-  deepseek: "deepseek",
-  "deepseek harness": "deepseek",
-  dsh: "deepseek",
-  cursor: "cursor",
-  antigravity: "antigravity",
-  agy: "antigravity",
-  kiro: "kiro",
-  pi: "pi",
-  fx: "fx",
+  "claude sdk": "claude", "claude code": "claude", claude: "claude",
+  codex: "codex", opencode: "opencode",
+  "gemini cli": "gemini", gemini: "gemini",
+  deepseek: "deepseek", "deepseek harness": "deepseek", dsh: "deepseek",
+  cursor: "cursor", antigravity: "antigravity", agy: "antigravity",
+  kiro: "kiro", pi: "pi", fx: "fx",
+  "orbyn harness": "orbyn-harness", "orbyn-harness": "orbyn-harness", harness: "orbyn-harness",
 };
 
 const WIRE_TO_UI_PROVIDER: Record<string, string> = {
-  claude: "Claude SDK",
-  codex: "Codex",
-  opencode: "OpenCode",
-  gemini: "Gemini CLI",
-  deepseek: "DeepSeek",
-  cursor: "Cursor",
-  antigravity: "Antigravity",
-  kiro: "Kiro",
-  pi: "Pi",
-  fx: "FX",
+  claude: "Claude SDK", codex: "Codex", opencode: "OpenCode",
+  gemini: "Gemini CLI", deepseek: "DeepSeek", cursor: "Cursor",
+  antigravity: "Antigravity", kiro: "Kiro", pi: "Pi", fx: "FX",
+  "orbyn-harness": "Orbyn Harness",
 };
 
 export function toWireProvider(provider: string): string {
@@ -206,9 +194,10 @@ export function toWireBot(role: CrewRoleConfig): CrewBotConfig {
     id: role.id,
     name: role.name,
     role: toWireRole(role.role),
-    face_shape: BOT_ROLE_SHAPE[role.role],
+    face_shape: role.savedFace?.face_shape ?? BOT_ROLE_SHAPE[role.role],
     face_style: role.faceStyle,
-    face_color: BOT_ROLE_COLOR[role.role],
+    face_color: role.savedFace?.face_color ?? BOT_ROLE_COLOR[role.role],
+    ...(role.skillProfile !== undefined ? { skill_profile: role.skillProfile } : {}),
     provider: toWireProvider(role.provider),
     model:
       !trimmed || trimmed === "Default" || trimmed === "antigravity-default"
@@ -220,16 +209,28 @@ export function toWireBot(role: CrewRoleConfig): CrewBotConfig {
   };
 }
 
+export const isLegacyDefaultBabyBoss = (defaultFaceStyle: BotFaceStyle, roles: readonly CrewRoleConfig[], explicit?: boolean) =>
+  !explicit && defaultFaceStyle === "baby_boss" && roles.every((r) => r.faceStyle === "baby_boss" && !r.savedFace && r.sunglasses === undefined);
+
+const toWireBotSunglasses = (roles: readonly CrewRoleConfig[]): Record<string, boolean> =>
+  Object.fromEntries(roles.filter((r) => typeof r.sunglasses === "boolean").map((r) => [r.id, r.sunglasses!]));
+
 function fromWireBot(
   bot: CrewBotConfig,
   existing?: CrewRoleConfig,
   fallbackStyle: BotFaceStyle = DEFAULT_BOT_FACE_STYLE,
+  wireSunglasses?: boolean,
 ): CrewRoleConfig {
   const role = fromWireRole(bot.role, bot.id);
+  const sunglasses = typeof wireSunglasses === "boolean" ? wireSunglasses : existing?.sunglasses;
   return {
     id: bot.id,
     role,
     faceStyle: isBotFaceStyle(bot.face_style) ? bot.face_style : fallbackStyle,
+    ...(bot.face_shape !== BOT_ROLE_SHAPE[role] || bot.face_color !== BOT_ROLE_COLOR[role]
+      ? { savedFace: { face_shape: bot.face_shape, face_color: bot.face_color } } : {}),
+    ...(sunglasses !== undefined ? { sunglasses } : {}),
+    ...(bot.skill_profile !== undefined ? { skillProfile: bot.skill_profile } : {}),
     name: bot.name,
     responsibility: existing?.responsibility || BOT_ROLE_RESPONSIBILITY[role],
     provider: fromWireProvider(bot.provider),
@@ -241,8 +242,10 @@ function fromWireBot(
 }
 
 export function toWireGlobalSettings(global: CrewGlobalDefaults): CrewGlobalSettings {
+  const bot_sunglasses = toWireBotSunglasses(global.roles);
   return {
     default_thread_mode: global.defaultThreadMode,
+    chief_comms_mode: global.chiefCommsMode,
     auto_setup_new_projects: global.autoSetupProjects,
     bot_animations: toWireAnim(global.botAnimations),
     default_face_style: global.defaultFaceStyle,
@@ -250,6 +253,7 @@ export function toWireGlobalSettings(global: CrewGlobalDefaults): CrewGlobalSett
     max_parallel_bots: global.maxParallelBots,
     turn_budget: global.turnLimit,
     cleanup_worktrees: global.worktreeCleanup !== "manual",
+    ...(Object.keys(bot_sunglasses).length > 0 ? { bot_sunglasses } : {}),
   };
 }
 
@@ -257,19 +261,22 @@ export function fromWireGlobalSettings(
   wire: CrewGlobalSettings,
   current: CrewGlobalDefaults,
 ): CrewGlobalDefaults {
-  const defaultFaceStyle = isBotFaceStyle(wire.default_face_style)
+  const defaultFaceStyle: BotFaceStyle = isBotFaceStyle(wire.default_face_style)
     ? wire.default_face_style
     : DEFAULT_BOT_FACE_STYLE;
   const existingById = new Map(current.roles.map((r) => [r.id, r]));
   const roles =
     wire.default_roster.length > 0
-      ? wire.default_roster.map((bot) => fromWireBot(bot, existingById.get(bot.id), defaultFaceStyle))
+      ? wire.default_roster.map((bot) => fromWireBot(bot, existingById.get(bot.id), defaultFaceStyle, wire.bot_sunglasses?.[bot.id]))
       : current.roles.map((r) => ({ ...r }));
+  const faceStyleExplicit = isBotFaceStyle(wire.default_face_style) || current.defaultFaceStyleExplicit === true;
   return {
     defaultThreadMode: wire.default_thread_mode,
+    chiefCommsMode: wire.chief_comms_mode === "tool_only" ? "tool_only" : "standard",
     autoSetupProjects: wire.auto_setup_new_projects,
     botAnimations: fromWireAnim(wire.bot_animations),
     defaultFaceStyle,
+    ...(faceStyleExplicit ? { defaultFaceStyleExplicit: true } : {}),
     maxParallelBots: Math.min(8, Math.max(1, wire.max_parallel_bots)),
     turnLimit: Math.max(1, Math.round(wire.turn_budget)),
     worktreeCleanup: fromWireCleanup(wire.cleanup_worktrees, current.worktreeCleanup),
@@ -282,13 +289,15 @@ export function toWireProjectProfile(
   global: CrewGlobalDefaults,
 ): WireProjectCrewProfile {
   const policy = isSupportedExecutionPolicy(profile.executionPolicy)
-    ? { version: profile.executionPolicy.version, mode: profile.executionPolicy.mode }
+    ? continuousExecutionPolicy()
     : null;
+  const bot_sunglasses = toWireBotSunglasses(profile.roles);
   return {
     project_id: profile.projectId,
     state: profile.status,
     stale_reasons: [...(profile.staleReasons ?? [])],
     default_thread_mode: profile.defaultThreadMode ?? null,
+    chief_comms_mode: profile.chiefCommsMode ?? null,
     work_mode: profile.workMode,
     roster: profile.roles.map(toWireBot),
     max_parallel_bots: profile.maxParallelBots,
@@ -298,8 +307,9 @@ export function toWireProjectProfile(
     cleanup_worktrees: (profile.worktreeCleanup ?? global.worktreeCleanup) !== "manual",
     max_depth: 1,
     checks: [...profile.checks],
-    detected_stack: [],
+    detected_stack: [...(profile.detectedStack ?? [])],
     updated_at: null,
+    ...(Object.keys(bot_sunglasses).length > 0 ? { bot_sunglasses } : {}),
   };
 }
 
@@ -311,20 +321,14 @@ export interface CrewEffortOption {
   unsupported?: boolean;
 }
 
-const ALL_CREW_EFFORTS: readonly CrewEffort[] = [
-  "Default",
-  "Low",
-  "Medium",
-  "High",
-  "Extra high",
-  "Max",
-];
+const ALL_CREW_EFFORTS: readonly CrewEffort[] = ["Default", "Low", "Medium", "High", "Extra high", "Max"];
 
 const FALLBACK_EFFORTS_BY_PROVIDER: Record<string, readonly CrewEffort[]> = {
   claude: ["Default", "Low", "Medium", "High", "Extra high", "Max"],
   codex: ["Default", "Low", "Medium", "High", "Extra high"],
   opencode: ["Default"],
   deepseek: ["Default", "Low", "Medium", "High", "Extra high", "Max"],
+  "orbyn-harness": ["Default", "Low", "Medium", "High"],
 };
 
 export function isDefaultCrewModel(model?: string | null): boolean {
@@ -428,12 +432,14 @@ export function buildCustomCrewRole(
   model: string,
   effort: CrewEffort,
   faceStyle: BotFaceStyle = DEFAULT_BOT_FACE_STYLE,
+  savedFace?: CrewRoleConfig["savedFace"],
 ): CrewRoleConfig {
   const index = existingRoles.length + 1;
   return {
     id: `role-${Date.now()}-${index}`,
     role,
     faceStyle,
+    ...(savedFace ? { savedFace } : {}),
     name: nextUniqueRoleName(
       role,
       existingRoles.map((entry) => entry.name),
@@ -463,6 +469,7 @@ export function roleTypeUpdatePatch(
     current.responsibility === BOT_ROLE_RESPONSIBILITY[current.role];
   return {
     role: nextRole,
+    ...(current.role !== nextRole ? { savedFace: undefined } : {}),
     isolatedWorktree,
     ...(shouldUpdateResp ? { responsibility: BOT_ROLE_RESPONSIBILITY[nextRole] } : {}),
   };
@@ -475,18 +482,17 @@ function wireMatchesDefaults(
   expectedTurnLimit: number,
   expectedCleanup: WorktreeCleanup,
 ): boolean {
-  // Policy and wake ceiling are project-only (global defaults never set them). A saved policy
-  // or ceiling that carries an override must not be mistaken for a project following global
-  // defaults on reload; defaults (finite v1 + 20 wakes) and the legacy omission still match.
+  // Wake ceiling is project-only (default 20 wakes). Continuous v1 (including legacy `"finite"`
+  // or omitted policy) matches defaults on reload; an unknown policy or overridden ceiling is a
+  // project override.
   if (wire.execution_policy != null) {
     if (wire.execution_policy.version !== EXECUTION_POLICY_VERSION) return false;
-    if (wire.execution_policy.mode === "continuous") return false;
-    if (wire.execution_policy.mode !== "finite") return false;
+    if (wire.execution_policy.mode !== "continuous" && wire.execution_policy.mode !== "finite") return false;
   }
   if (wire.chief_wake_ceiling != null && wire.chief_wake_ceiling !== DEFAULT_CHIEF_WAKE_CEILING) return false;
   // Work mode is a per-project choice with no global counterpart; it never
   // decides whether the project follows global defaults.
-  if (wire.default_thread_mode != null) return false;
+  if (wire.default_thread_mode != null || wire.chief_comms_mode != null) return false;
   if (wire.max_parallel_bots !== Math.min(8, Math.max(1, expectedParallel))) return false;
   if (Math.max(1, Math.round(wire.turn_budget)) !== Math.max(1, Math.round(expectedTurnLimit))) {
     return false;
@@ -506,7 +512,11 @@ function wireMatchesDefaults(
       && bot.effort === ref.effort
       && bot.worktree_isolated === ref.worktree_isolated
       && bot.enabled === ref.enabled
+      && bot.skill_profile === ref.skill_profile
+      && bot.face_shape === ref.face_shape
+      && bot.face_color === ref.face_color
       && (bot.face_style ?? DEFAULT_BOT_FACE_STYLE) === (ref.face_style ?? DEFAULT_BOT_FACE_STYLE)
+      && (wire.bot_sunglasses?.[bot.id] === true) === (roles[idx]?.sunglasses === true)
     );
   });
 }
@@ -520,7 +530,7 @@ export function fromWireProjectProfile(
   const existingById = new Map((existing?.roles ?? global.roles).map((r) => [r.id, r]));
   const roles =
     wire.roster.length > 0
-      ? wire.roster.map((bot) => fromWireBot(bot, existingById.get(bot.id), global.defaultFaceStyle))
+      ? wire.roster.map((bot) => fromWireBot(bot, existingById.get(bot.id), global.defaultFaceStyle, wire.bot_sunglasses?.[bot.id]))
       : global.roles.map((r) => ({ ...r }));
   const matchesGlobal = wireMatchesDefaults(
     wire,
@@ -551,12 +561,14 @@ export function fromWireProjectProfile(
     workMode: wire.work_mode ?? "isolated",
     maxParallelBots: Math.min(8, Math.max(1, wire.max_parallel_bots)),
     checks: [...wire.checks],
+    ...(wire.detected_stack?.length ? { detectedStack: [...wire.detected_stack] } : {}),
     roles,
     staleReasons: [...wire.stale_reasons],
     defaultThreadMode: wire.default_thread_mode ?? null,
+    chiefCommsMode: wire.chief_comms_mode ?? null,
     turnLimit: Math.max(1, Math.round(wire.turn_budget)),
     executionPolicy: wire.execution_policy
-      ? { version: wire.execution_policy.version, mode: wire.execution_policy.mode }
+      ? sanitizeExecutionPolicy(wire.execution_policy)
       : undefined,
     chiefWakeCeiling: sanitizeChiefWakeCeiling(wire.chief_wake_ceiling),
     worktreeCleanup: fromWireCleanup(

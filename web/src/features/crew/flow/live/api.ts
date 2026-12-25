@@ -11,11 +11,7 @@ import type { FlowRunAddedCheck } from "../../../../generated/FlowRunAddedCheck"
 import type { FlowRunLink } from "../../../../generated/FlowRunLink";
 import type { FlowRunPage } from "../../../../generated/FlowRunPage";
 import type { FlowRunVerifyResult } from "../../../../generated/FlowRunVerifyResult";
-import type { CrewTaskLedger } from "../../../../generated/CrewTaskLedger";
-import type { CrewTaskLedgerLine } from "../../../../generated/CrewTaskLedgerLine";
-import type { FlowLaneDetail } from "../../../../generated/FlowLaneDetail";
 import type { FlowTaskArtifacts } from "../../../../generated/FlowTaskArtifacts";
-import type { FlowTaskArtifactDiff } from "../../../../generated/FlowTaskArtifactDiff";
 import type { FlowTaskDetail } from "../../../../generated/FlowTaskDetail";
 import type { FlowTaskGates } from "../../../../generated/FlowTaskGates";
 import type { FlowTaskList } from "../../../../generated/FlowTaskList";
@@ -70,36 +66,9 @@ export const readRunLink = (project: string, number: number, signal?: AbortSigna
 export const readTaskArtifacts = (id: string, signal?: AbortSignal): Promise<FlowTaskArtifacts> =>
   get<FlowTaskArtifacts>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/artifacts`, signal);
 
-/** One task's pinned read-only unified diff (`base..checked_commit`), with checkout head, author, branch and lease. */
-export const readTaskArtifactDiff = (id: string, signal?: AbortSignal): Promise<FlowTaskArtifactDiff> =>
-  get<FlowTaskArtifactDiff>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/artifacts/diff`, signal);
-
 /** One task's read-only gate provenance (`code`, `finding`, or `person`) with H1-gated reasons. */
 export const readTaskGates = (id: string, signal?: AbortSignal): Promise<FlowTaskGates> =>
   get<FlowTaskGates>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/gates`, signal);
-
-/**
- * One reviewer lane in full: the row the zoom shows, what it was given, the repository rule that asked for it and its
- * findings. Both the task and the lane are encoded; the lane is the lane's own name, as the zoom shows it.
- */
-export const readLane = (id: string, lane: string, signal?: AbortSignal): Promise<FlowLaneDetail> =>
-  get<FlowLaneDetail>(`/api/crew/flow/tasks/${encodeURIComponent(id)}/lanes/${encodeURIComponent(lane)}`, signal);
-
-/** The most ledger pages one task read follows. */
-const LEDGER_PAGES = 5;
-const LEDGER_PAGE = 100;
-
-/** One task's restart history: the service's own fixed lines, oldest first, following `next_offset` for a few pages. */
-export async function readTaskLedger(id: string, signal?: AbortSignal): Promise<CrewTaskLedgerLine[]> {
-  const all: CrewTaskLedgerLine[] = [];
-  let next: number | null = 0;
-  for (let count = 0; next !== null && count < LEDGER_PAGES; count += 1) {
-    const page: CrewTaskLedger = await get<CrewTaskLedger>(`/api/crew/tasks/${encodeURIComponent(id)}/ledger?limit=${LEDGER_PAGE}&offset=${next}`, signal);
-    all.push(...page.lines);
-    next = page.next_offset ?? null;
-  }
-  return all;
-}
 
 export interface CrewFindingDismissed {
   task: string;
@@ -152,8 +121,5 @@ export const flowApi = {
   verifyRun,
   runLink: readRunLink,
   artifacts: readTaskArtifacts,
-  artifactDiff: readTaskArtifactDiff,
   gates: readTaskGates,
-  lane: readLane,
-  ledger: readTaskLedger,
 };

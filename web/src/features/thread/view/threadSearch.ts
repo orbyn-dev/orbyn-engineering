@@ -1,4 +1,5 @@
 import { markdownText } from "../../../lib/markdown";
+import { formatHandoffSummary } from "../../../product/timeline/handoff";
 import type { ThreadItem } from "../../../product/timeline/types";
 import { callFindText } from "../tools/toolCalls";
 import type { TimelineEntry } from "../../../product/timeline/timeline";
@@ -33,6 +34,8 @@ function itemText(item: ThreadItem): string {
       return [item.botName, item.taskId, item.error ?? "", item.summary ? markdownText(item.summary) : ""]
         .filter(Boolean)
         .join("\n");
+    case "context_handoff":
+      return formatHandoffSummary(item);
     default:
       return "";
   }

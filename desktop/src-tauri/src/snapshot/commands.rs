@@ -39,6 +39,10 @@ fn take_answer(id: &str, capture: Capture) -> Value {
         "window_title": capture.window_title(),
         "app_id": capture.app_id(),
     });
+    if let (Some(width), Some(height)) = (capture.width(), capture.height()) {
+        source["width"] = json!(width);
+        source["height"] = json!(height);
+    }
     if let Some(accessible_text) = capture.accessible_text() {
         source["accessible_text"] = json!(accessible_text);
     }
@@ -65,10 +69,6 @@ fn settings_from_body(body: &InvokeBody) -> Result<Settings, &'static str> {
     }
 }
 
-fn settings_from(request: Request<'_>) -> Result<Settings, &'static str> {
-    settings_from_body(request.body())
-}
-
 #[tauri::command]
 pub fn snapshot_state(
     window: WebviewWindow,
@@ -87,7 +87,7 @@ pub async fn snapshot_configure(
     request: Request<'_>,
 ) -> Result<SnapShotState, &'static str> {
     require_caller(&window)?;
-    let settings = settings_from(request)?;
+    let settings = settings_from_body(request.body())?;
     tauri::async_runtime::spawn_blocking(move || {
         let snapshot = app.state::<SnapShot>();
         snapshot.configure(&app, settings)
@@ -238,6 +238,16 @@ mod tests {
         let taken = take_capture(&mut pending, &id).unwrap();
         let answer = take_answer(&id, taken);
         assert_eq!(answer["source"]["accessible_text"].as_str(), Some(text));
+    }
+
+    #[test]
+    fn the_answer_carries_real_pixel_dimensions_when_present() {
+        let mut pending = Pending::default();
+        let id = pending.insert(capture().with_dimensions(Some(2560), Some(1600)));
+        let taken = take_capture(&mut pending, &id).unwrap();
+        let answer = take_answer(&id, taken);
+        assert_eq!(answer["source"]["width"], json!(2560));
+        assert_eq!(answer["source"]["height"], json!(1600));
     }
 
     #[test]

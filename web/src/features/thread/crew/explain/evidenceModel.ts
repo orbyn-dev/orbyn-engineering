@@ -3,7 +3,7 @@ import { callLabel, callRuns, callState, runLabel, runOutcomes, type CallKind } 
 import type { ThreadItem, ToolItem } from "../../../../product/timeline/types";
 import { callOutcome, toolFailed } from "../../../../product/timeline/toolTrace";
 import { shortClock } from "../session/sessionFormat";
-import { stripDelegationPreamble } from "../useBotSessionTranscript";
+import { parseWorkerPrompt } from "../drawer/workerPromptFormat";
 import { asNumber, asRecord, asText, safeText } from "./evidenceFormat";
 import { trustedChildDuration, trustedChildState, trustedGroupWarning, type ToolCallGroup } from "./toolGroups";
 
@@ -328,7 +328,7 @@ export function outlineOf(items: readonly ThreadItem[]): OutlineEntry[] {
   let current: OutlineEntry | null = null;
   for (const item of items) {
     if (item.kind === "message" && item.role === "user") {
-      const text = clip(stripDelegationPreamble(item.text), 220);
+      const text = clip(parseWorkerPrompt(item.text).task, 220);
       if (!text) continue;
       current = { key: item.key, kind: "question", marker: "Open", title: text, preview: null, at: item.ts };
       entries.push(current);
@@ -437,6 +437,19 @@ export interface TimelineRow {
 
 const TIMELINE_LIMIT = 40;
 
+export function trustedChildrenOf(group: ToolCallGroup): ToolChildRow[] {
+  return group.children.map((child) => {
+    const state = trustedChildState(child.status);
+    return {
+      key: child.tool_call_id,
+      label: child.tool,
+      state: state.state,
+      stateLabel: state.label,
+      meta: trustedChildDuration(child.duration_ms),
+    };
+  });
+}
+
 /**
  * Recorded checkpoints, context assembly and evidence events, in event order. When W2's trusted
  * Code Mode groups are loaded, each matched run is added as one expandable row at its recorded
@@ -504,6 +517,23 @@ export function timelineOf(
           tone: "neutral",
         });
       }
+    } else if (name === "crew.wake_suppressed" && body.schema === 1) {
+      const edge = asText(body.edge);
+      const reason = asText(body.reason);
+      const recheck = asNumber(body.recheck);
+      const next = asNumber(body.next_check_secs);
+      if (edge === "ci_recheck" && reason === "redundant_unchanged"
+        && (recheck === 1 || recheck === 2) && (next === 60 || next === 120)
+        && body.useful_work === true && body.authority_recheck === true) {
+        rows.push({
+          key: "ev:" + wire.seq,
+          seq: wire.seq,
+          clock: shortClock(asText(body.at) ?? wire.ts),
+          label: "CI recheck wake skipped",
+          detail: "Recheck " + recheck + " · redundant state · next check in " + next + " s · useful work active · authority rechecked",
+          tone: "neutral",
+        });
+      }
     }
   }
   for (const item of items) {
@@ -528,10 +558,7 @@ export function timelineOf(
     let after = latest + 1;
     for (const group of toolGroups) {
       const parent = toolByCall.get(group.parent_tool_call_id);
-      const children: ToolChildRow[] = group.children.map((child) => {
-        const state = trustedChildState(child.status);
-        return { key: child.tool_call_id, label: child.tool, state: state.state, stateLabel: state.label, meta: trustedChildDuration(child.duration_ms) };
-      });
+      const children = trustedChildrenOf(group);
       const warning = trustedGroupWarning(group.children);
       rows.push({
         key: "cg:" + group.parent_tool_call_id,

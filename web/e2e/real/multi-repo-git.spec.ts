@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openDetails, openPanelTab, startProject, type Service } from "./service";
+import { trustRepository, type TaskFolder } from "./service/multiRepo";
 
 /**
  * F70 / #1052: the repository choice in the thread's Git menu and in the branch and commit pickers, run against a real
@@ -20,17 +21,6 @@ test.setTimeout(90_000);
 
 const WINDOW = { width: 1500, height: 900 };
 
-interface RepoRow {
-  id: string;
-  name: string;
-  path: string;
-  trusted: boolean;
-}
-interface TaskFolder {
-  root: string;
-  branch: string;
-  repos: { repo_id: string; name: string; branch: string }[];
-}
 interface BranchInfo {
   name: string;
   current: boolean;
@@ -77,15 +67,6 @@ function makeRepo(parent: string, name: string): string {
   return path;
 }
 
-/** Registers and trusts one repository of the project through the real routes. */
-async function trustRepository(path: string): Promise<RepoRow> {
-  const view = await service.api<{ repositories: RepoRow[] }>("GET", `/api/projects/${projectId}/repos`);
-  const found = view.repositories.find((entry) => entry.path === path);
-  const repository = found ?? (await service.api<RepoRow>("POST", `/api/projects/${projectId}/repos/add-folder`, { path }));
-  if (!repository.trusted) await service.api("POST", `/api/projects/${projectId}/repos/${repository.id}/trust`);
-  return repository;
-}
-
 const branchesOf = (repoId?: string) =>
   service.api<BranchInfo[]>("GET", `/api/threads/${threadId}/branches${repoId === undefined ? "" : `?repo_id=${encodeURIComponent(repoId)}`}`);
 const commitsOf = (repoId?: string) =>
@@ -100,7 +81,7 @@ test.beforeAll(async () => {
   // The primary's own commit, made before the thread is cut so its worktree's history holds it.
   commit(service.repo, PRIMARY_ONLY, "primary.txt", "Only the primary repository's history has this commit.\n");
   const secondRepo = makeRepo(dirname(service.dataDir), "second-repo");
-  secondRepoId = (await trustRepository(secondRepo)).id;
+  secondRepoId = (await trustRepository(service, projectId, secondRepo)).id;
   git(secondRepo, "branch", SECOND_BRANCH);
 
   // One thread in both repositories: one task folder and one worktree per repository on the thread's branch.
@@ -226,13 +207,22 @@ test("the branch dialog reads, creates and switches in the chosen repository", a
   expect(new URL((await primaryRead).url()).searchParams.get("repo_id")).toBeNull();
   await expect(repositoryChip(dialog, primaryName)).toBeVisible();
 
+  // The portalled menu must keep the dialog stable and own the first Escape.
+  const chip = repositoryChip(dialog, primaryName);
+  const menu = dialog.getByRole("menu", { name: "Repository" });
+  await chip.click();
+  await expect(menu.getByRole("menuitem", { name: primaryName, exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(chip).toBeFocused();
+
   // Choosing the second repository in the dialog reads ITS branches: the one only it has is listed.
   const secondRead = page.waitForResponse((response) => {
     const url = new URL(response.request().url());
     return response.request().method() === "GET" && url.pathname === `/api/threads/${threadId}/branches` && url.searchParams.get("repo_id") === secondRepoId;
   });
-  await repositoryChip(dialog, primaryName).click();
-  await dialog.getByRole("menu", { name: "Repository" }).getByRole("menuitem", { name: secondName, exact: true }).click();
+  await chip.click();
+  await menu.getByRole("menuitem", { name: secondName, exact: true }).click();
   expect((await secondRead).ok()).toBe(true);
   await expect(repositoryChip(dialog, secondName)).toBeVisible();
   await expect(dialog.getByRole("list", { name: "Branches" }).getByRole("button", { name: SECOND_BRANCH, exact: true })).toBeVisible();
@@ -271,6 +261,10 @@ test("the Git menu commits in the chosen repository only", async ({ page }) => {
   await expect(repositoryChip(page.locator(".repos-scope"), secondName)).toBeVisible();
   await page.keyboard.press("Escape");
 
+  // Escape makes the panel inert before it leaves the layout. Wait for removal so
+  // the moving Git trigger cannot dismiss its menu during the panel transition.
+  await expect(page.locator('aside[aria-label="Thread context"]')).toHaveCount(0);
+
   // A change of the second repository's own for the menu to commit, and one pending in the primary that the commit must
   // leave alone: with the primary clean, an implementation that also staged it there could pass every assertion.
   writeFileSync(join(secondWorktree, "picker.txt"), "Committed through the Git menu of the chosen repository.\n");
@@ -279,7 +273,9 @@ test("the Git menu commits in the chosen repository only", async ({ page }) => {
   const primaryStatus = git(primaryWorktree, "status", "--porcelain");
   const subject = `From the picker ${randomUUID().slice(0, 6)}`;
   await page.getByRole("button", { name: "Git", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  const actions = page.getByRole("menu", { name: "Git actions" });
+  await expect(actions.locator(".menu-heading")).toHaveText([secondName]);
+  await actions.getByRole("menuitem", { name: "Commit", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Commit" });
   // The dialog says which repository it would act on, and the write names it.
   await expect(dialog).toContainText(`Acts on ${secondName} only.`);

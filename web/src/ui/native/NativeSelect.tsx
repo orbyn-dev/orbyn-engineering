@@ -104,7 +104,15 @@ export function NativeSelect({
         : selectedIdx >= 0
           ? selectedIdx
           : findNextEnabled(options, 0, 1);
-    setPortalHost(triggerRef.current?.closest<HTMLDialogElement>("dialog[open]") ?? document.body);
+    const dialog = triggerRef.current?.closest<HTMLDialogElement>("dialog[open]");
+    // A keyboard open can beat the dialog entrance. Settle its positioning before anchoring the menu.
+    for (const motion of dialog?.getAnimations?.() ?? []) {
+      if (motion.playState === "running" && "transitionProperty" in motion &&
+        (motion.transitionProperty === "scale" || motion.transitionProperty === "translate")) {
+        motion.finish();
+      }
+    }
+    setPortalHost(dialog ?? document.body);
     setActiveIndex(startIdx);
     setOpen(true);
   };

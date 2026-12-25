@@ -4,7 +4,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
 import { useConnection } from "../../../product/state/connection";
-import { runLinkClient, setRunLinkClient } from "./link";
+import * as codeNavigation from "../../../product/state/navigation/codeNavigation";
+import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
+import { isClickableCrewPath, openCrewPathInCode, runLinkClient, setRunLinkClient } from "./link";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const preview = (on: boolean) => useConnection.setState({ crewPreview: on });
@@ -57,5 +60,62 @@ describe("the service's run link", () => {
     preview(false);
     await expect(runLinkClient().forPull("p1", 142)).resolves.toBeNull();
     expect(forPull).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Crew file path Code handoff", () => {
+  it("routes file paths, line ranges, and folder globs into Code mode for the worker checkout", () => {
+    const openSpy = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
+    useWorkspace.setState({ threads: { t1: { id: "t1", project_id: "proj-1", cwd: "/repo" } as never } });
+
+    expect(isClickableCrewPath("src/auth.ts")).toBe(true);
+    expect(isClickableCrewPath("src/auth/**")).toBe(true);
+    expect(isClickableCrewPath("src/**/*.ts")).toBe(false);
+
+    expect(
+      openCrewPathInCode("src/auth.ts#L10-L15", {
+        threadId: "t1",
+        worktreePath: "/repo/wt-builder",
+      }),
+    ).toBe(true);
+    expect(openSpy).toHaveBeenCalledWith({
+      project_id: "proj-1",
+      path: "src/auth.ts",
+      line: 10,
+      endLine: 15,
+      column: null,
+      switch_to_ide: true,
+      worktreePath: "/repo/wt-builder",
+    });
+
+    openSpy.mockClear();
+    expect(openCrewPathInCode("src/auth/**", { projectId: "proj-1" })).toBe(true);
+    expect(openSpy).toHaveBeenCalledWith({
+      project_id: "proj-1",
+      path: "src/auth",
+      line: null,
+      column: null,
+      switch_to_ide: true,
+      directory: true,
+    });
+
+    openSpy.mockClear();
+    expect(openCrewPathInCode("src/**/*.ts", { projectId: "proj-1" })).toBe(false);
+    expect(openSpy).not.toHaveBeenCalled();
+
+    // Reject traversal segments and absolute paths
+    for (const unsafe of ["../secret.ts", "src/../secret.ts", "/etc/passwd", "C:\\Windows\\win.ini"]) {
+      expect(isClickableCrewPath(unsafe)).toBe(false);
+      expect(openCrewPathInCode(unsafe, { projectId: "proj-1" })).toBe(false);
+    }
+    expect(openSpy).not.toHaveBeenCalled();
+
+    // Bail with a toast when no project can be resolved instead of passing project_id: null
+    useWorkspace.setState({ threads: {}, projects: { status: "ready", data: [], error: null } } as never);
+    useUi.setState({ toasts: [] });
+    expect(openCrewPathInCode("src/auth.ts")).toBe(false);
+    expect(openSpy).not.toHaveBeenCalled();
+    expect(useUi.getState().toasts.at(-1)?.text).toBe("Open a project first to view this file.");
+    vi.restoreAllMocks();
   });
 });

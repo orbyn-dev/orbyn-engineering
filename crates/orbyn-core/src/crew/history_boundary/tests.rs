@@ -298,3 +298,53 @@ fn tool_calls_and_reasoning_never_enter_the_history_block() {
     assert!(!history.block.contains("TOOL SECRET OUTPUT"));
     assert!(!history.block.contains("shell"));
 }
+
+#[test]
+fn tool_only_chief_internal_text_never_leaks_into_captured_history() {
+    let f = Fixture::new();
+    let run = f.admit(&f.thread.id);
+    f.store
+        .set_run_chief_comms_mode(&run.id, orbyn_contracts::ChiefCommsMode::ToolOnly)
+        .unwrap();
+    f.say(&run, "user", "Ship the auth fix");
+    f.store
+        .append_run_event(
+            &run.id,
+            &orbyn_contracts::ChiefInternalTextEvent {
+                run_id: run.id.clone(),
+                internal_message_id: "internal-1".into(),
+                seq_chunk: 0,
+                text: "PRIVATE_SCRATCHPAD_SECRET_TOKEN_XYZ".into(),
+                done: true,
+                truncated: None,
+            }
+            .into_event(),
+        )
+        .unwrap();
+    let msg_id = format!("chief-msg-{}-1", run.id);
+    for ev in [
+        AgUiEvent::TextMessageStart {
+            message_id: msg_id.clone(),
+            role: "assistant".into(),
+        },
+        AgUiEvent::TextMessageContent {
+            message_id: msg_id.clone(),
+            delta: "Public user update".into(),
+        },
+        AgUiEvent::TextMessageEnd { message_id: msg_id },
+    ] {
+        f.store.append_run_event(&run.id, &ev).unwrap();
+    }
+    f.store
+        .finish_run(&run.id, RunState::Completed, None)
+        .unwrap();
+
+    let history = capture(&f.store, &f.thread, std::slice::from_ref(&run.id)).unwrap();
+    assert!(history.block.contains("Ship the auth fix"));
+    assert!(history.block.contains("Public user update"));
+    assert!(
+        !history
+            .block
+            .contains("PRIVATE_SCRATCHPAD_SECRET_TOKEN_XYZ")
+    );
+}

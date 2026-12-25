@@ -151,7 +151,7 @@ async fn simultaneous_completions_produce_one_candidate_and_one_wake() {
 }
 
 #[tokio::test]
-async fn all_stopped_is_no_candidate_and_mixed_stop_done_is_observed_changed() {
+async fn all_stopped_wakes_as_a_candidate_and_mixed_stop_done_is_observed_changed() {
     let dir = TempDir::new();
     let starts = Arc::new(AtomicUsize::new(0));
     let core = core_with_driver(
@@ -169,9 +169,14 @@ async fn all_stopped_is_no_candidate_and_mixed_stop_done_is_observed_changed() {
             .on_parent_run_ended(&parent, "batch-stop", RunState::Completed, 20);
     }
     core.record_cos_wake_outcome(&parent, &project_id, outcome("task-stop", "Stopped"));
+    wait_for_wake_runs(&core, &starts, 1, &parent).await;
     let after_all_stopped = core.wake_observation_snapshot(&project_id);
-    assert_eq!(after_all_stopped.counters.automatic_candidates, 0);
-    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert_eq!(after_all_stopped.counters.automatic_candidates, 1);
+    assert_eq!(after_all_stopped.records.len(), 1);
+    assert_eq!(after_all_stopped.records[0].edge, "batch_settlement");
+    assert_eq!(after_all_stopped.records[0].outcomes.stopped, 1);
+    assert_eq!(after_all_stopped.records[0].outcomes.total, 1);
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
 
     {
         let mut reg = core.crew.channel_runs.lock().unwrap();
@@ -183,15 +188,15 @@ async fn all_stopped_is_no_candidate_and_mixed_stop_done_is_observed_changed() {
             .on_parent_run_ended(&parent, "batch-mixed", RunState::Completed, 20);
     }
     core.record_cos_wake_outcome(&parent, &project_id, outcome("task-s", "Stopped"));
-    assert_eq!(core.wake_observation_snapshot(&project_id).records.len(), 0);
+    assert_eq!(core.wake_observation_snapshot(&project_id).records.len(), 1);
     core.record_cos_wake_outcome(&parent, &project_id, outcome("task-d", "Done"));
-    wait_for_wake_runs(&core, &starts, 1, &parent).await;
+    wait_for_wake_runs(&core, &starts, 2, &parent).await;
     let snapshot = core.wake_observation_snapshot(&project_id);
-    assert_eq!(snapshot.records.len(), 1);
-    assert_eq!(snapshot.records[0].edge, "batch_settlement");
-    assert_eq!(snapshot.records[0].outcomes.stopped, 1);
-    assert_eq!(snapshot.records[0].outcomes.done, 1);
-    assert_eq!(snapshot.records[0].outcomes.total, 2);
+    assert_eq!(snapshot.records.len(), 2);
+    assert_eq!(snapshot.records[1].edge, "batch_settlement");
+    assert_eq!(snapshot.records[1].outcomes.stopped, 1);
+    assert_eq!(snapshot.records[1].outcomes.done, 1);
+    assert_eq!(snapshot.records[1].outcomes.total, 2);
     core.runs.shutdown().await;
 }
 
@@ -213,8 +218,8 @@ async fn clear_and_stop_all_invalidate_baselines_and_helper_role_is_task_lead() 
     core.stop_all_channel_bots(&parent).unwrap();
     assert_eq!(core.wake_observation_baseline_count(), 0);
 
-    // A channel-bot child thread is observed as a Task Lead target. Its production helper flush
-    // stays guarded by crew_parent_run_ended (wake.rs); this test records that gap honestly.
+    // A channel-bot child thread is observed as a Task Lead target. When its completed run ends,
+    // `crew_parent_run_ended` settles its helper wake batch through `enqueue_cos_wake_if_ready`.
     let child = core
         .store
         .create_thread(NewThread {
@@ -235,34 +240,67 @@ async fn clear_and_stop_all_invalidate_baselines_and_helper_role_is_task_lead() 
         reg.persistent_child
             .insert((parent.clone(), "builder".into()), child.id.clone());
     }
-    let pending = core.observe_wake_before(
-        &child.id,
-        WakeEdge::BatchSettlement {
-            batch_run_id: "builder-run".into(),
-            outcomes: vec![("helper-task".into(), "Done".into())],
-        },
+    let candidates_before = core
+        .wake_observation_snapshot(&project_id)
+        .counters
+        .automatic_candidates;
+
+    // A failed Task Lead run discards its helper wake batch without creating a wake candidate.
+    let failed_run = core
+        .store
+        .admit_run(crate::store::Admission {
+            thread_id: &child.id,
+            prompt: "builder failed turn",
+            actor: "test",
+        })
+        .unwrap();
+    core.store
+        .finish_run(&failed_run.id, RunState::Failed, Some("boom"))
+        .unwrap();
+    {
+        let mut reg = core.crew.channel_runs.lock().unwrap();
+        reg.wake
+            .register_delegation(&child.id, &failed_run.id, "helper-dropped");
+    }
+    core.crew_parent_run_ended(&child.id, &failed_run.id);
+    core.record_cos_wake_outcome(&child.id, &project_id, outcome("helper-dropped", "Done"));
+    let after_failed = core.wake_observation_snapshot(&project_id);
+    assert_eq!(
+        after_failed.counters.automatic_candidates, candidates_before,
+        "failed Task Lead run must discard its helper wake batch"
     );
-    core.commit_wake_observation(pending, false);
-    let snapshot = core.wake_observation_snapshot(&project_id);
-    let task_lead = snapshot
+
+    // A completed Task Lead run settles its helper wake batch through `enqueue_cos_wake_if_ready`.
+    let lead_run = core
+        .store
+        .admit_run(crate::store::Admission {
+            thread_id: &child.id,
+            prompt: "builder turn",
+            actor: "test",
+        })
+        .unwrap();
+    core.store
+        .finish_run(&lead_run.id, RunState::Completed, None)
+        .unwrap();
+    {
+        let mut reg = core.crew.channel_runs.lock().unwrap();
+        reg.wake
+            .register_delegation(&child.id, &lead_run.id, "helper-done");
+    }
+    core.crew_parent_run_ended(&child.id, &lead_run.id);
+    core.record_cos_wake_outcome(&child.id, &project_id, outcome("helper-done", "Done"));
+    let after_done = core.wake_observation_snapshot(&project_id);
+    assert_eq!(
+        after_done.counters.automatic_candidates,
+        candidates_before + 1,
+        "completed Task Lead helper flush must reach enqueue_cos_wake_if_ready and be observed"
+    );
+    let task_lead = after_done
         .records
         .iter()
         .find(|record| record.target_role == "task_lead")
         .expect("task_lead target role record");
     assert_eq!(task_lead.edge, "batch_settlement");
-    let candidates_before = snapshot.counters.automatic_candidates;
-    {
-        let mut reg = core.crew.channel_runs.lock().unwrap();
-        reg.wake
-            .register_delegation(&child.id, "builder-gap-run", "helper-gap");
-    }
-    core.crew_parent_run_ended(&child.id, "builder-gap-run");
-    core.record_cos_wake_outcome(&child.id, &project_id, outcome("helper-gap", "Done"));
-    let after = core.wake_observation_snapshot(&project_id);
-    assert_eq!(
-        after.counters.automatic_candidates, candidates_before,
-        "current production crew_parent_run_ended guard means the Task Lead helper flush does not reach enqueue_cos_wake_if_ready"
-    );
     core.runs.shutdown().await;
 }
 

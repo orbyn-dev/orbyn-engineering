@@ -14,7 +14,6 @@ use tokio::sync::{Notify, watch};
 
 use super::{RunnerFailure, ScenarioRunner, fixture_digest};
 use crate::{Core, CoreConfig, crew::fixtures, error::CoreError, testing::TempDir};
-
 fn open(data: &Path) -> Arc<Core> {
     let mut config = CoreConfig::new(data.to_owned(), "http://127.0.0.1:1".into());
     config.crew_preview = true;
@@ -122,6 +121,7 @@ fn final_sample(seq: u32, target: &str) -> CounterexampleSample {
         actions: vec![target.into()],
         loading: false,
         completed: true,
+        mutation_boundary: false,
     }
 }
 
@@ -143,6 +143,7 @@ fn samples(request: &RunnerRequest, mismatch: bool) -> Vec<CounterexampleSample>
         actions: Vec::new(),
         loading: true,
         completed: false,
+        mutation_boundary: false,
     }];
     if mismatch {
         // The header moved to the selected item while the old body and action remained.
@@ -156,6 +157,7 @@ fn samples(request: &RunnerRequest, mismatch: bool) -> Vec<CounterexampleSample>
             actions: vec![first.clone()],
             loading: false,
             completed: false,
+            mutation_boundary: false,
         });
         frames.push(final_sample(2, &target));
     } else {
@@ -299,6 +301,7 @@ fn hostile_samples() -> Vec<CounterexampleSample> {
         actions: vec!["raw repository prose".into()],
         loading: false,
         completed: true,
+        mutation_boundary: false,
     }]
 }
 
@@ -535,6 +538,7 @@ async fn a_transient_mismatch_becomes_a_repeatable_finding_and_an_inline_thread_
                 digest: finding.digest.clone(),
                 passed: true,
                 run_id: Some(early_pass.id.clone()),
+                variation_run_id: None,
                 note: None,
             },
         )
@@ -558,6 +562,7 @@ async fn a_transient_mismatch_becomes_a_repeatable_finding_and_an_inline_thread_
                 digest: finding.digest.clone(),
                 passed: true,
                 run_id: None,
+                variation_run_id: None,
                 note: None,
             },
         )
@@ -571,6 +576,7 @@ async fn a_transient_mismatch_becomes_a_repeatable_finding_and_an_inline_thread_
                 digest: finding.digest.clone(),
                 passed: true,
                 run_id: Some(passing.id.clone()),
+                variation_run_id: None,
                 note: None,
             },
         )
@@ -590,4 +596,5 @@ async fn a_transient_mismatch_becomes_a_repeatable_finding_and_an_inline_thread_
     ));
 }
 
+mod hardening;
 mod lifecycle;

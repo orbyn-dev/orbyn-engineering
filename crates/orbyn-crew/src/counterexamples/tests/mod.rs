@@ -211,6 +211,7 @@ mod compare;
 mod explore;
 mod fixtures;
 mod judge;
+mod p6;
 mod scenario;
 mod shrink;
 mod tail;

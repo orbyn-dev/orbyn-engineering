@@ -3,7 +3,7 @@ import { useWaited } from "../../../../lib/motion";
 import { useAsync } from "../../../../lib/useAsync";
 import { api } from "../../api";
 import type { DiffSource } from "../ChangesHeader";
-import { parsePatch, withoutWhitespaceChanges, type DiffLine } from "../diffModel";
+import { parsePatch, withoutWhitespaceChanges, type DiffLine } from "../../../../product/diff";
 
 export const TEST_FILE = /(^|\/)(__tests__|tests?|e2e|spec)\/|\.(test|spec)\.[a-z]+$/i;
 /** The list draws this many rows; Show more files adds the rest. */

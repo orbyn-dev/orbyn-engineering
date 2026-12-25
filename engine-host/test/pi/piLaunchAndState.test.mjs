@@ -6,9 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkLaunchArgs, parseCompactCommand, piLaunch, recordFramer, resolveModelSlug } from "../../src/families/pi.mjs";
-import { replayPi } from "./replayPi.mjs";
 import { settle as settleMs } from "../support/harness.mjs";
-import { boot, endRun, fixture, idleState, MODEL_STATE, open, piFor, ready, recordedInventory, run, scriptedPi, startRun, synth, user } from "./piHelpers.mjs";
+import { boot, endRun, fixture, idleState, open, piFor, ready, recordedInventory, run, scriptedPi, startRun, synth } from "./piHelpers.mjs";
 
 // ---- launch --------------------------------------------------------------------------------------------------------------
 
@@ -92,7 +91,7 @@ test("models: the core's launch arguments, working folder, prefix and environmen
     {
       cwd: "/work",
       piPath: "/opt/pi",
-      options: undefined,
+      options: { env: { PLAIN_SETTING: "pi-models-plain", OPENROUTER_API_KEY: "sk-pi-models-9999" } },
       args: ["--no-extensions", "--offline"],
       confinement: { argvPrefix: ["sandbox-exec", "-p", "profile"], env: { PATH: "/bin" }, cwd: "/jail" },
     },
@@ -101,7 +100,9 @@ test("models: the core's launch arguments, working folder, prefix and environmen
   assert.deepEqual(res.result, { models: [] });
   assert.equal(seen[0].command, "sandbox-exec");
   assert.deepEqual(seen[0].args, ["-p", "profile", "/opt/pi", "--mode", "rpc", "--no-session", "--no-extensions", "--offline"], "--offline is not added twice");
-  assert.deepEqual(seen[0].env, { PATH: "/bin" });
+  assert.equal(seen[0].env.PLAIN_SETTING, "pi-models-plain");
+  assert.equal(seen[0].env.OPENROUTER_API_KEY, "sk-pi-models-9999");
+  assert.equal(seen[0].env.PATH, "/bin");
   assert.equal(seen[0].cwd, "/jail");
   const refused = await listModels({ models: [] }, { args: ["--session", "x"] });
   assert.equal(refused.res.ok, false);
@@ -450,4 +451,29 @@ test("attachments: an unreadable path, a bad entry, a huge image, too many files
   const after = await sendWith(ctx, { text: "still fine", attachments: [ok] });
   assert.equal(after.accepted.ok, true, JSON.stringify(after.accepted));
   assert.equal(after.prompts.length, 1);
+});
+
+test("applySelection tolerates nullish get_state data during send with model override", async () => {
+  let stateCalls = 0;
+  let setModelSeen;
+  const ctx = await synth(
+    (frame, p) => {
+      if (frame.type === "get_available_models") return p.ok(frame, { models: [{ provider: "openai", id: "gpt-5" }] });
+      if (frame.type === "set_model") {
+        setModelSeen = { provider: frame.provider, modelId: frame.modelId };
+        return p.ok(frame, { provider: frame.provider, id: frame.modelId });
+      }
+      if (frame.type === "prompt") {
+        startRun(frame, p);
+        endRun(p);
+      }
+    },
+    { state: () => (++stateCalls === 1 ? idleState() : null) },
+  );
+  const id = ctx.h.nextId();
+  ctx.h.send({ id, type: "send", sessionId: "s", message: "hello", options: { model: "openai/gpt-5" } });
+  const accepted = await ctx.h.until((f) => f.type === "response" && f.id === id);
+  assert.equal(accepted.ok, true, JSON.stringify(accepted));
+  await ctx.h.until((f) => f.type === "runDone" && f.sendId === id);
+  assert.deepEqual(setModelSeen, { provider: "openai", modelId: "gpt-5" });
 });

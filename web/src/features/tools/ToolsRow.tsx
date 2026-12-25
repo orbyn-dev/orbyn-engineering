@@ -1,12 +1,12 @@
 import { Plug } from "lucide-react";
 import type { Thread } from "../../api/types";
-import { api } from "./api";
+import { api } from "../../api/client";
 import { topics } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
 import { engineById, useWorkspace } from "../../product/state/workspace";
 import { useUi } from "../../product/state/ui";
 import { DRow } from "../../product/ui/DetailRows";
-import { NOT_REPORTED_CODE } from "./notReported";
+import { NOT_REPORTED_CODE } from "./toolsModel";
 import { problemLine, summarize } from "./toolsModel";
 
 /**
@@ -18,9 +18,9 @@ export function ToolsRow({ thread, onOpen }: { thread: Thread; onOpen?(): void }
   const engines = useWorkspace((state) => state.engines.data);
   const engineName = engineById(engines, thread.engine)?.name ?? thread.engine;
   const tools = useAsync(`thread-tools:${thread.id}`, (signal) => api.threadTools(thread.id, false, signal), { refreshOn: topics(`tools:${thread.id}`) });
-  const reopen = useUi((state) => state.reopenPanelTab);
+  const openTab = useUi((state) => state.openPanelTab);
   const open = () => {
-    reopen("tools");
+    openTab("tools");
     onOpen?.();
   };
   const data = tools.data;

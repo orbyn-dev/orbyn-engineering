@@ -9,13 +9,6 @@ import { SnapshotRuntime } from "./SnapshotRuntime";
 import { SnapshotSettingsSection } from "./SnapshotSettingsSection";
 import { macState } from "./snapshotFixture.test-support";
 
-// The setup entry and dialog are built for Screen Recording (docs/snapshots.md). The Accessibility allow action stays
-// off: the shell only reads the grant back, so these tests exercise the dialog without an Allow Accessibility button.
-vi.mock("./types", async (original) => {
-  const actual = await original<typeof import("./types")>();
-  return { ...actual, SNAPSHOT_SETUP_AVAILABLE: true };
-});
-
 let mock: ReturnType<typeof createSnapshotMock>;
 
 const RESTART_NOTE = "Restart Orbyn after enabling in System Settings.";
@@ -24,6 +17,7 @@ const view = () => render(<><SnapshotRuntime /><SnapshotSettingsSection /></>);
 
 beforeEach(() => {
   useUi.setState(useUi.getInitialState(), true);
+  useUi.getState().setPrefs({ snapshotEnabled: false });
   mock = createSnapshotMock({ manual: true });
   installSnapshotTransport(mock);
 });
@@ -161,5 +155,17 @@ describe("the setup dialog", () => {
     expect(within(dialog).queryByText("Planned")).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.getByRole("switch", { name: "Include accessibility text" })).toBeDisabled();
+  });
+
+  it("shows the updated Snap Shot copy and macOS local-rebuild guidance when Screen Recording is missing", async () => {
+    mock.setState(macState({ supported: true, permissions: { screen_recording: false, accessibility: false }, needs_setup: "screen_recording" }));
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    view();
+    expect(await screen.findByText("Select any window or region on screen and attach it directly to your chat.")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Screen Recording is not allowed. Allow it in System Settings, then try a capture. On a local rebuild, remove (-) and re-add (+) Orbyn Engineering.app under Privacy & Security.",
+      ),
+    ).toBeVisible();
   });
 });

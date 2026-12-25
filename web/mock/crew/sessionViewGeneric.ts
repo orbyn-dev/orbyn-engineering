@@ -18,10 +18,9 @@ import {
 import {
   DIGEST_A, DIGEST_B, DIGEST_C, DIGEST_D, DIGEST_E, DIGEST_F, REV,
   PLAN_RESTORE_AWAITING, PLAN_RESTORE_RESTORED, PLAN_RESTORE_UNAVAILABLE,
-  PLAN_E_CONTEXT, PLAN_E_EMPTY_CONTEXT, RESTORE_APPLIED_CONTEXT, SKILL_INVENTORY_SAMPLE, baseEnvironment, big, deliveryJob, iso, restoreInitialState, restoreScenarioKind, threadContext,
+  PLAN_E_CONTEXT, PLAN_E_EMPTY_CONTEXT, RESTORE_APPLIED_CONTEXT, SKILL_INVENTORY_SAMPLE, baseEnvironment, big, deliverableRow, deliveryJob, iso, restoreInitialState, restoreScenarioKind, threadContext,
   type CrewSessionMockContext,
 } from "./sessionViewShared.ts";
-export { PLAN_RESTORE_DIGEST, PLAN_RESTORE_NOTE, planRestoreWorkerLog } from "./sessionViewShared.ts";
 
 
 // ---------------------------------------------------------------------------------------------
@@ -498,10 +497,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
   })();
 
   const deliverables: SessionDeliverable[] = (() => {
-    const row = (input: Omit<SessionDeliverable, "size" | "selected_at"> & { size: number; selected_at: string }): SessionDeliverable => ({
-      ...input, size: big(input.size),
-      ...(input.current_size !== undefined && input.current_size !== null ? { current_size: big(Number(input.current_size)) } : {}),
-    });
+    const row = deliverableRow;
     switch (thread.id) {
       case "t-done":
         return [
@@ -545,7 +541,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
 
   // Round-16 sample: W5's Chief monitoring delivery/clear record is exposed on the session view
   // for the Chief thread t-done in crew/crew-goals (matching the mock crew.monitoring event).
-  const monitoringOn = thread.id === "t-done" && (ctx.scenario === "crew" || ctx.scenario === "crew-goals");
+  const monitoringOn = thread.id === "t-done" && (ctx.scenario === "crew" || ctx.scenario === "crew-goals" || ctx.scenario === "crew-wake-suppression");
   const { delivered: monitoringDelivered, cleared: monitoringCleared } = monitoringOn
     ? monitoringSampleEntries(MONITORING_SAMPLE_AT)
     : { delivered: [], cleared: [] };
@@ -579,6 +575,10 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
     notices: noticeList,
     ...(threadStats ? { stats: threadStats } : {}),
     ...(skillInventoryOn ? { skill_inventory: SKILL_INVENTORY_SAMPLE } : {}),
+    ...(thread.id === "t-done" && ctx.scenario === "crew-wake-suppression" ? {
+      wake_suppressed: [{ at: new Date(2026, 11, 16, 10, 41, 0).toISOString(), edge: "ci_recheck", reason: "redundant_unchanged",
+        recheck: 1, next_check_secs: 60, useful_work: true, authority_recheck: true }],
+    } : {}),
     ...(monitoringOn ? {
       monitoring: [{
         at: MONITORING_SAMPLE_AT,

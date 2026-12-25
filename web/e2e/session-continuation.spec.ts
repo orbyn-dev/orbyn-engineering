@@ -11,9 +11,10 @@ test("a linked continuation preserves progress and the unsent source draft witho
   const message = page.getByRole("textbox", { name: /^Message/ });
   const draft = "Unsent question about the date format";
   await message.fill(draft);
-  const open = page.getByRole("button", { name: "Session", exact: true });
+  const open = page.getByRole("button", { name: "Thread menu", exact: true });
   const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
   await open.click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   await session.getByRole("button", { name: "Continue in new session…" }).click();
   const preview = page.getByRole("dialog", { name: "Continue in new session" });
   await expect(preview).toContainText("Improve invoice exports · Revision 2");
@@ -22,12 +23,14 @@ test("a linked continuation preserves progress and the unsent source draft witho
   expect(writes).toEqual([]);
   await preview.getByRole("button", { name: "Create linked session" }).click();
   await expect(preview).toContainText("No work started");
+  await expect(preview.getByRole("button", { name: "Done" })).toBeFocused();
   await expect(page).toHaveURL(/#\/threads\/t-done$/);
   await preview.getByRole("button", { name: "Open linked session" }).click();
   await expect(page).toHaveURL(/#\/threads\/t-\d+$/);
   await expect(message).toHaveValue("");
   await page.reload();
   await open.click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   await expect(session).toContainText("Current revision 1");
   await expect(session).toContainText("1 of 3 complete");
   await expect(session).toContainText("Continued from");
@@ -35,6 +38,7 @@ test("a linked continuation preserves progress and the unsent source draft witho
   await expect(page).toHaveURL(/#\/threads\/t-done$/);
   await expect(message).toHaveValue(draft);
   await open.click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   await expect(session).toContainText("Continued in");
   await expect(session.getByRole("button", { name: "Continue in new session…" })).toHaveCount(0);
   expect(writes).toEqual(["/api/threads/t-done/session-plan/continue"]);
@@ -55,7 +59,7 @@ test("a 375px continuation preview fits and Cancel restores focus without touchi
     }
   });
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Session", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
   const trigger = session.getByRole("button", { name: "Continue in new session…", exact: true });
   await trigger.click();
@@ -82,4 +86,32 @@ test("a 375px continuation preview fits and Cancel restores focus without touchi
   await expect(message).toHaveValue(draft);
   await expect(page).toHaveURL(/#\/threads\/t-done$/);
   expect(writes).toEqual([]);
+});
+
+test("a refused continuation keeps keyboard focus in the preview without a second write", async ({ page, browserName }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  await page.goto("/__mock/scenario/invoice-plan?to=/%23/threads/t-done");
+  let attempts = 0;
+  await page.route("**/session-plan/continue", async (route) => {
+    attempts++;
+    await route.fulfill({ status: 409, json: { code: "session_plan_conflict", message: "Changed" } });
+  });
+  await page.getByRole("button", { name: "Thread menu", exact: true }).press("Enter");
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).press("Enter");
+  await page.getByRole("button", { name: "Continue in new session…" }).press("Enter");
+  const preview = page.getByRole("dialog", { name: "Continue in new session", exact: true });
+  const cancel = preview.getByRole("button", { name: "Cancel" });
+  const create = preview.getByRole("button", { name: "Create linked session" });
+  await expect(cancel).toBeFocused();
+  // macOS WebKit uses Option+Tab to include buttons in keyboard navigation.
+  await page.keyboard.press(browserName === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab");
+  await expect(create).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(preview.getByRole("alert")).toContainText("The plan or linked session changed");
+  await expect(create).toBeDisabled();
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(preview).toBeHidden();
+  await expect(page).toHaveURL(/#\/threads\/t-done$/);
+  expect(attempts).toBe(1);
 });

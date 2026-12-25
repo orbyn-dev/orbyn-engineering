@@ -49,6 +49,7 @@ tracing-subscriber.workspace = true
 windows-sys.workspace = true
 
 [dev-dependencies]
+orbyn-voice = { path = "../orbyn-voice", default-features = false }
 async-trait.workspace = true
 zeroize.workspace = true
 orbyn-core = { path = "../orbyn-core", features = ["test-support"] }

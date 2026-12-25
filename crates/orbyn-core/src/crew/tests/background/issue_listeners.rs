@@ -103,9 +103,9 @@ fn labelled(key: &str, title: &str, labels: &[&str], updated: &str) -> IssueSumm
 /// The issue reader a listener reads. It lists the issues that carry every asked label, with a count of the reads;
 /// the dependency and label feeds stand in for the tracker's own (GitHub's are tested in `issues::github`), and
 /// unreadable fails every read.
-struct Issues {
+pub(super) struct Issues {
     issues: Mutex<Vec<IssueSummary>>,
-    dependency: Mutex<DependencyFeed>,
+    pub(super) dependency: Mutex<DependencyFeed>,
     label_feed: Mutex<LabelFeed>,
     lists: AtomicUsize,
     /// How many issues one listing returns; 0 means all of them, as a tracker with a single page does.
@@ -118,7 +118,7 @@ struct Issues {
 }
 
 impl Issues {
-    fn new(issues: Vec<IssueSummary>) -> Arc<Self> {
+    pub(super) fn new(issues: Vec<IssueSummary>) -> Arc<Self> {
         Arc::new(Self {
             issues: Mutex::new(issues),
             dependency: Mutex::new(DependencyFeed::Cannot),
@@ -218,7 +218,7 @@ impl IssueSource for Issues {
 
 /// The project's origin remote names a GitLab repository, but its fetched refs still answer the start's classes
 /// read: a listener never fetches, it only maps the remote to the tracker scope.
-async fn add_tracker_origin(w: &World) {
+pub(super) async fn add_tracker_origin(w: &World) {
     add_origin(w);
     run_git(
         &w.repo,
@@ -233,7 +233,7 @@ async fn add_tracker_origin(w: &World) {
 
 /// Connects the fake GitLab reader the way a person does, with the test keychain: the host and scope are stored and
 /// the token never leaves memory.
-async fn connect_reader(w: &World, reader: Arc<Issues>) {
+pub(super) async fn connect_reader(w: &World, reader: Arc<Issues>) {
     w.core
         .issues
         .set_credentials(Credentials::new(Arc::new(Memory::default()), "test"));

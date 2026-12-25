@@ -79,6 +79,25 @@ impl Core {
                 return;
             }
         };
+        let account = self
+            .store
+            .record_channel_crew_run_turn(&item.task_id, thread_id, bot_id)
+            .map_err(|error| error.public_message())
+            .and_then(|()| {
+                self.debit_channel_background_daily(thread_id, provider)
+                    .map_err(|error| error.message)
+            });
+        if let Err(reason) = account {
+            self.fail_acquiring(
+                thread_id,
+                project_id,
+                bot_id,
+                &item.task_id,
+                Some(bot_cfg),
+                &reason,
+            );
+            return;
+        }
         // A direct human message reaches its bot session: the run slot is confirmed accepted.
         let _ = self.store.ack_direct_bot_messages_for_task(
             &item.task_id,
@@ -203,7 +222,6 @@ impl Core {
             turn_budget: profile.turn_budget,
             turns_used,
             step_count: 0,
-            turn_budget_hit: false,
         };
 
         let reusable_child =
@@ -282,8 +300,7 @@ impl Core {
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
                         reg.clear_last_launch_turns(&active_entry.task_id);
-                        reg.active_by_child
-                            .insert(child_id.clone(), active_entry.clone());
+                        reg.insert_active_child(child_id.clone(), active_entry.clone());
                         reg.last_owned_paths_by_child
                             .insert(child_id.clone(), effective_owned_paths.clone());
                     }
@@ -319,7 +336,7 @@ impl Core {
                                 .channel_runs
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            reg.active_by_child.remove(&child_id);
+                            reg.remove_active_child(&child_id);
                             Err(err)
                         }
                     }
@@ -373,8 +390,7 @@ impl Core {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     reg.clear_last_launch_turns(&active_entry.task_id);
-                    reg.active_by_child
-                        .insert(child.id.clone(), active_entry.clone());
+                    reg.insert_active_child(child.id.clone(), active_entry.clone());
                     reg.last_owned_paths_by_child
                         .insert(child.id.clone(), effective_owned_paths.clone());
                 }
@@ -431,6 +447,8 @@ impl Core {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     reg.active_by_child.retain(|_, v| v.task_id != item.task_id);
+                    reg.active_run_fence_by_child
+                        .retain(|_, fence| fence.task_id != item.task_id);
                     Err(err)
                 }
             }

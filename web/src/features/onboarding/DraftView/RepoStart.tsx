@@ -59,7 +59,7 @@ export function RepoStart({ project, engines, engine, model, effort, options = {
   const refused = refusedModes(engine);
   const unmanaged = isUnmanaged(engine);
   const startModel = model ?? (crew.chief?.model && engine.id === crew.chief.engine ? "default" : null);
-  const startEffort = effort
+  const startEffort = effort != null
     ? effort
     : effort === null && crew.chief?.effort && engine.id === crew.chief.engine && (overridden || model !== crew.chief.model)
       ? ""

@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
+import type { ChiefCommsMode } from "../../../generated/ChiefCommsMode";
 import { useModelStore } from "../../../product/state/modelStore";
-import { navigate, routeHref, useRoute } from "../../../product/state/route";
+import { navigate, useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect } from "../../../ui/native";
-import { BotFace } from "../bot-faces";
 import { CrewGoalSetup } from "./CrewGoalSetup";
-import { SetupRulesCard } from "./CrewProjectSetupRules";
 import {
-  CUSTOM_BOT_ROLE_OPTIONS,
-  isCoreRoleId,
-  type CustomBotRole,
-} from "./botRole";
+  CrewProjectSetupHeader,
+  CrewSetupProposalBanner,
+  CrewSetupStatusAlerts,
+  cloneSetupDraft as cloneDraft,
+  withInheritedGlobalDefaults,
+} from "./setup/CrewProjectSetupHeader";
+import { SetupRulesCard } from "./CrewProjectSetupRules";
+import { BOT_ROLE_LABELS, BOT_ROLE_RESPONSIBILITY, CUSTOM_BOT_ROLE_OPTIONS, isCoreRoleId, type HomeBotRole } from "./botRole";
 import { buildCustomCrewRole, toWireProvider } from "./crewProfileCodec";
+import { effectiveChiefWakeCeiling } from "./execution/crewExecutionPolicy";
 import {
   CREW_PROVIDERS,
   buildProposedProfile,
@@ -20,11 +24,14 @@ import {
   defaultModelForProvider,
   isAuthoritativeEngineModels,
   normalizeProviderName,
+  resolveConfiguredBotAvatar,
   saveTeamSetup,
   useCrewProfiles,
   type CrewRoleConfig,
+  type CrewThreadMode,
   type CrewWorkMode,
   type ProjectCrewProfile,
+  type WorktreeCleanup,
 } from "./crewProfileStore";
 import { getBotSelection } from "./crewChannelApi";
 import { CrewSetupRoleTable } from "./CrewSetupRoleTable";
@@ -40,15 +47,6 @@ import { CrewSetupReadiness } from "./readiness/CrewSetupReadiness";
 import "./crewHome.css";
 import "../redesign/crewRedesign.css";
 import "../redesign/crewSetup.css";
-
-function cloneDraft(profile: ProjectCrewProfile): ProjectCrewProfile {
-  return {
-    ...profile,
-    checks: [...profile.checks],
-    roles: profile.roles.map((role) => ({ ...role })),
-    ...(profile.staleReasons ? { staleReasons: [...profile.staleReasons] } : {}),
-  };
-}
 
 export function CrewProjectSetup({
   projectId: propProjectId,
@@ -88,12 +86,18 @@ export function CrewProjectSetup({
   );
 }
 
-function CrewProjectSetupForm({
+export function CrewProjectSetupForm({
   effectiveProjectId,
   projectName,
+  embedded = false,
+  resetRevision = 0,
+  onSaved,
 }: {
   effectiveProjectId: string;
   projectName: string;
+  embedded?: boolean;
+  resetRevision?: number;
+  onSaved?: () => void;
 }): JSX.Element {
   const engines = useWorkspace((state) => state.engines.data);
   const byEngine = useModelStore((state) => state.byEngine);
@@ -108,6 +112,7 @@ function CrewProjectSetupForm({
   const [loading, setLoading] = useState<"reading" | "failed" | "ready">("reading");
   const [readAttempt, setReadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [selectionBlocked, setSelectionBlocked] = useState("");
   const [announcement, setAnnouncement] = useState("");
@@ -183,18 +188,27 @@ function CrewProjectSetupForm({
     getBotSelection(effectiveProjectId, id),
   );
   useLegacySelectionMigration(effectiveProjectId, draft.roles, byEngine, selection.views, selection.updateView, selection.isCurrentScope, loading === "ready" && !probing && !userEditedRef.current);
-  const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
+  const [newRoleType, setNewRoleType] = useState<HomeBotRole>("build");
+  const hasChief = draft.roles.some((role) => role.id.toLowerCase() === "chief");
+  const effectiveNewRoleType: HomeBotRole = hasChief && newRoleType === "chief" ? "build" : newRoleType;
 
   useEffect(() => {
     const abort = new AbortController();
     void (async () => {
       try {
-        await hydrateGlobal(abort.signal, "require-fresh");
+        if (!embedded) {
+          await hydrateGlobal(abort.signal, "require-fresh");
+          if (abort.signal.aborted) return;
+        }
+        const cached = embedded ? useCrewProfiles.getState().projects[effectiveProjectId] : undefined;
+        const hydrated = cached ?? (await hydrateProject(effectiveProjectId, abort.signal, "require-fresh"));
         if (abort.signal.aborted) return;
-        const hydrated = await hydrateProject(effectiveProjectId, abort.signal, "require-fresh");
-        if (abort.signal.aborted) return;
-        // Only a confirmed absent profile can start from a new proposal. Keep stale custom roles.
-        const initial = hydrated.status === "unconfigured" ? await runProbe() : hydrated;
+        const initial =
+          hydrated.status === "unconfigured" && !embedded
+            ? await runProbe()
+            : hydrated.useGlobalDefaults
+              ? withInheritedGlobalDefaults(hydrated, useCrewProfiles.getState().global)
+              : hydrated;
         if (abort.signal.aborted || !initial) return;
         initialDraft.current = cloneDraft(initial);
         setDraft(initialDraft.current);
@@ -207,12 +221,31 @@ function CrewProjectSetupForm({
       abort.abort();
       rescanAbortRef.current?.abort();
     };
-  }, [effectiveProjectId, hydrateGlobal, hydrateProject, runProbe, readAttempt]);
+  }, [effectiveProjectId, embedded, hydrateGlobal, hydrateProject, runProbe, readAttempt]);
+
+  const appliedResetRef = useRef(resetRevision);
+  useEffect(() => {
+    if (resetRevision === appliedResetRef.current) return;
+    appliedResetRef.current = resetRevision;
+    const base = useCrewProfiles.getState().projects[effectiveProjectId] ?? initialDraft.current;
+    const resetProfile = cloneDraft(
+      withInheritedGlobalDefaults({ ...base, useGlobalDefaults: true }, useCrewProfiles.getState().global),
+    );
+    userEditedRef.current = false;
+    initialDraft.current = resetProfile;
+    setDraft(resetProfile);
+    setSavedNotice(false);
+    setSaveFailed(false);
+    setSelectionBlocked("");
+    setAnnouncement("");
+    for (const role of resetProfile.roles) selection.clearEffort(role.id);
+  }, [resetRevision, effectiveProjectId, selection]);
 
   // Keep an unedited non-ready draft reconciled when engine statuses / live model catalogs load.
   useEffect(() => {
     if (userEditedRef.current || probing) return;
     setDraft((current) => {
+      if (embedded && current.useGlobalDefaults) return current;
       if (current.status === "ready" || current.status === "stale") return current;
       const reconciled = buildProposedProfile(
         effectiveProjectId,
@@ -227,7 +260,7 @@ function CrewProjectSetupForm({
         checks: [...current.checks],
       };
     });
-  }, [effectiveProjectId, engines, byEngine, probing]);
+  }, [effectiveProjectId, embedded, engines, byEngine, probing]);
 
   const installedProviders = useMemo(() => {
     const detected = (engines ?? [])
@@ -245,6 +278,7 @@ function CrewProjectSetupForm({
 
   const uiAnimations = useUi((state) => state.botAnimations);
   const animated = uiAnimations && global.botAnimations !== "off";
+  const chiefAvatar = resolveConfiguredBotAvatar(global, draft, "chief_of_staff", "chief");
 
   const updateRole = (id: string, patch: Partial<CrewRoleConfig>) => {
     userEditedRef.current = true;
@@ -288,29 +322,35 @@ function CrewProjectSetupForm({
     setAnnouncement(message);
   };
 
-  const handleAddRole = (roleType: CustomBotRole) => {
+  const handleAddRole = (roleType: HomeBotRole) => {
     userEditedRef.current = true;
+    if (roleType === "chief") setNewRoleType("build");
     setDraft((current) => {
-      const provider = installedProviders[0] ?? "Claude SDK";
+      if (roleType === "chief") {
+        // The reserved id may appear only once, even if two renders click Add role.
+        if (current.roles.some((role) => role.id.toLowerCase() === "chief")) return current;
+        const configured = global.roles.find((role) => role.id.toLowerCase() === "chief");
+        const configuredProvider = configured?.provider.trim() ?? "";
+        const provider = configuredProvider || installedProviders[0] || CREW_PROVIDERS[0]!;
+        const model = configuredProvider && configured?.model.trim()
+          ? configured.model.trim()
+          : defaultModelForProvider(liveModelsFor(provider));
+        const effort = configuredProvider ? (configured?.effort ?? "Default")
+          : defaultEffortForModel(provider, model, "Default", byEngine[toWireProvider(provider)]);
+        const next: CrewRoleConfig = {
+          id: "chief", role: "chief", provider, model, effort,
+          faceStyle: configured?.faceStyle ?? global.defaultFaceStyle,
+          name: configured?.name.trim() || BOT_ROLE_LABELS.chief,
+          responsibility: configured?.responsibility.trim() || BOT_ROLE_RESPONSIBILITY.chief,
+          isolatedWorktree: false, enabled: true,
+        };
+        return { ...current, roles: [...current.roles, next] };
+      }
+      const provider = installedProviders[0] || CREW_PROVIDERS[0]!;
       const model = defaultModelForProvider(liveModelsFor(provider));
-      const effort = defaultEffortForModel(
-        provider,
-        model,
-        "Default",
-        byEngine[toWireProvider(provider)],
-      );
-      const next = buildCustomCrewRole(
-        roleType,
-        current.roles,
-        provider,
-        model,
-        effort,
-        global.defaultFaceStyle,
-      );
-      return {
-        ...current,
-        roles: [...current.roles, next],
-      };
+      const effort = defaultEffortForModel(provider, model, "Default", byEngine[toWireProvider(provider)]);
+      const next = buildCustomCrewRole(roleType, current.roles, provider, model, effort, global.defaultFaceStyle);
+      return { ...current, roles: [...current.roles, next] };
     });
   };
 
@@ -324,40 +364,33 @@ function CrewProjectSetupForm({
     }));
   };
 
-  const setWorkMode = (workMode: CrewWorkMode) => {
+  const patchDraft = (update: (current: ProjectCrewProfile) => ProjectCrewProfile) => {
     userEditedRef.current = true;
-    setDraft((current) => ({ ...current, workMode }));
+    setSavedNotice(false);
+    setDraft(update);
   };
-
-  const stepParallelBots = (delta: number) => {
-    userEditedRef.current = true;
-    setDraft((current) => ({
-      ...current,
-      maxParallelBots: Math.min(8, Math.max(1, current.maxParallelBots + delta)),
-    }));
-  };
-
-  const removeCheck = (command: string) => {
-    userEditedRef.current = true;
-    setDraft((current) => ({
-      ...current,
-      checks: current.checks.filter((item) => item !== command),
-    }));
-  };
-
-  const addCheck = (command: string) => {
-    userEditedRef.current = true;
-    setDraft((current) => ({
-      ...current,
-      checks: current.checks.includes(command) ? current.checks : [...current.checks, command],
-    }));
-  };
+  const setWorkMode = (workMode: CrewWorkMode) => patchDraft((c) => ({ ...c, workMode }));
+  const stepParallelBots = (delta: number) =>
+    patchDraft((c) => ({ ...c, maxParallelBots: Math.min(8, Math.max(1, c.maxParallelBots + delta)) }));
+  const removeCheck = (command: string) =>
+    patchDraft((c) => ({ ...c, checks: c.checks.filter((item) => item !== command) }));
+  const addCheck = (command: string) =>
+    patchDraft((c) => ({ ...c, checks: c.checks.includes(command) ? c.checks : [...c.checks, command] }));
+  const setDefaultThreadMode = (defaultThreadMode: CrewThreadMode | null) =>
+    patchDraft((c) => ({ ...c, defaultThreadMode }));
+  const setChiefCommsMode = (chiefCommsMode: ChiefCommsMode | null) =>
+    patchDraft((c) => ({ ...c, chiefCommsMode }));
+  const setChiefWakeCeiling = (chiefWakeCeiling: number) =>
+    patchDraft((c) => ({ ...c, chiefWakeCeiling: Math.max(1, chiefWakeCeiling) }));
+  const setWorktreeCleanup = (worktreeCleanup: WorktreeCleanup) =>
+    patchDraft((c) => ({ ...c, worktreeCleanup }));
 
   useEffect(() => () => rescanAbortRef.current?.abort(), []);
 
   const handleRescan = async () => {
     userEditedRef.current = false;
     setAnnouncement("");
+    setSavedNotice(false);
     setSaveFailed(false);
     setSelectionBlocked("");
     const probed = await runProbe();
@@ -366,18 +399,22 @@ function CrewProjectSetupForm({
 
   const handleCancel = () => {
     // A quick history return can reuse this mounted form before the route commits.
-    setDraft(initialDraft.current);
+    userEditedRef.current = false;
+    setDraft(cloneDraft(initialDraft.current));
+    for (const role of draft.roles) selection.clearEffort(role.id);
     setAnnouncement("");
+    setSavedNotice(false);
     setSaveFailed(false);
     setSelectionBlocked("");
     setNewRoleType("build");
-    navigate({ name: "crew", tab: "team" });
+    if (!embedded) navigate({ name: "crew", tab: "team" });
   };
 
   const handleSave = async () => {
     if (locked) return;
     userEditedRef.current = true;
     rescanAbortRef.current?.abort();
+    setSavedNotice(false);
     setSaveFailed(false);
     setSelectionBlocked("");
     // Only enabled bots can run; the backend validates only those, so a disabled bot must not
@@ -389,15 +426,21 @@ function CrewProjectSetupForm({
       return;
     }
     setSaving(true);
-    // Capture the stored profile so an unexpected selection refusal can restore the previous
-    // setup instead of leaving a half-saved change.
-    const previousProfile = await fetchProjectProfileForRollback(effectiveProjectId);
-    const saved = await saveTeamSetup({
+    const hasTouchedSelections = enabledRoles.some((role) => selection.touched[role.id]);
+    const previousProfile = hasTouchedSelections ? await fetchProjectProfileForRollback(effectiveProjectId) : null;
+    const activeTurnLimit = draft.turnLimit ?? global.turnLimit;
+    const pinnedCeiling = draft.chiefWakeCeiling ?? effectiveChiefWakeCeiling(
+      { chiefWakeCeiling: null, turnLimit: activeTurnLimit },
+      activeTurnLimit,
+    );
+    const nextProfile: ProjectCrewProfile = {
       ...draft,
+      chiefWakeCeiling: pinnedCeiling,
       projectId: effectiveProjectId,
       status: "ready",
       useGlobalDefaults: false,
-    });
+    };
+    const saved = await saveTeamSetup(nextProfile);
     if (!mounted.current) return;
     if (!saved) {
       setSaving(false);
@@ -438,103 +481,55 @@ function CrewProjectSetupForm({
     }
     // Selection PUTs mirror the legacy model/effort fields on the service; re-read the profile so
     // this store reflects that mirror before returning to the team view.
-    await hydrateProject(effectiveProjectId, undefined, "require-fresh").catch(() => undefined);
+    if (applied.length > 0 || !embedded) {
+      await hydrateProject(effectiveProjectId, undefined, "require-fresh").catch(() => undefined);
+    }
     if (!mounted.current) return;
     setSaving(false);
+    if (embedded) {
+      const synced = cloneDraft(nextProfile);
+      userEditedRef.current = false;
+      initialDraft.current = synced;
+      setDraft(synced);
+      setSavedNotice(true);
+      onSaved?.();
+      return;
+    }
     navigate({ name: "crew", tab: "team" });
   };
 
   return (
-    <div className="ch-root ch-setup">
-      <header className="topbar ch-header">
-        <div className="ch-crumbs">
-          <a
-            className="ch-crumb-link"
-            href={routeHref({ name: "crew", tab: "team" })}
-          >
-            Crew
-          </a>
-          <span className="ch-crumb-sep" aria-hidden="true">
-            /
-          </span>
-          <span>{projectName}</span>
-          <span className="ch-crumb-sep" aria-hidden="true">
-            /
-          </span>
-          <span>Team setup</span>
-        </div>
-        <div className="ch-header-actions">
-          <NativeButton
-            variant="ghost"
-            size="sm"
-            disabled={saving}
-            onClick={handleCancel}
-          >
-            Cancel
-          </NativeButton>
-          <NativeButton
-            variant="secondary"
-            size="sm"
-            disabled={locked}
-            onClick={() => void handleRescan()}
-          >
-            {probing ? "Scanning…" : "Re-scan"}
-          </NativeButton>
-          <NativeButton
-            variant="primary"
-            size="sm"
-            disabled={locked}
-            busy={saving}
-            onClick={() => void handleSave()}
-          >
-            Save team setup
-          </NativeButton>
-        </div>
-      </header>
+    <div className={embedded ? "ch-setup ch-setup-embedded" : "ch-root ch-setup"}>
+      <CrewProjectSetupHeader
+        embedded={embedded}
+        projectName={projectName}
+        saving={saving}
+        locked={locked}
+        savedNotice={savedNotice}
+        onCancel={handleCancel}
+        onSave={() => void handleSave()}
+      />
 
-      <div className="ch-body">
-        {(probing || draft.status === "stale" || draft.status === "proposed") && (
-          <section
-            className="ch-proposal-banner cr-proposal-banner"
-            aria-label="Chief of Staff proposal"
-          >
-            <BotFace
-              role="chief_of_staff"
-              faceStyle={draft.roles.find((r) => r.role === "chief")?.faceStyle}
-              phaseSeed="chief"
-              state={probing ? "thinking" : "idle"}
-              size={24}
-              halo
-              animated={animated}
-            />
-            <span className="ch-banner-line">
-              {probing
-                ? `Scanning ${projectName} for repository stack, checks, and providers…`
-                : draft.status === "stale"
-                  ? "Review unavailable providers and models, or re-scan to replace this setup."
-                  : `Chief of Staff proposal · Detected ${installedProviders.join(", ")} for ${projectName}.`}
-            </span>
-          </section>
-        )}
+      <div className={embedded ? "ch-body-embedded" : "ch-body"}>
+        <CrewSetupProposalBanner
+          probing={probing}
+          status={draft.status}
+          projectName={projectName}
+          installedProviders={installedProviders}
+          chiefAvatar={chiefAvatar}
+          animated={animated}
+        />
 
-        {loading === "reading" && !probing && <p role="status">Reading team setup…</p>}
-        {loading === "failed" && (
-          <div className="ch-partial-error" role="alert">
-            <span>Couldn’t load team setup. Reload it before editing.</span>
-            <NativeButton
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setLoading("reading");
-                setReadAttempt((attempt) => attempt + 1);
-              }}
-            >
-              Retry
-            </NativeButton>
-          </div>
-        )}
-        {selectionBlocked && <p role="alert" className="field-error">{selectionBlocked}</p>}
-        {saveFailed && <p role="alert" className="field-error">Couldn’t save team setup. Review your changes and try again.</p>}
+        <CrewSetupStatusAlerts
+          loading={loading}
+          probing={probing}
+          selectionBlocked={selectionBlocked}
+          saveFailed={saveFailed}
+          onRetry={() => {
+            setLoading("reading");
+            setReadAttempt((attempt) => attempt + 1);
+          }}
+        />
 
         <fieldset className="ch-setup-fields" disabled={locked}>
           <section
@@ -544,15 +539,18 @@ function CrewProjectSetupForm({
             <div className="ch-section-head">
               <h2>Team roles</h2>
               <div className="ch-role-add">
+                <NativeButton variant="secondary" size="sm" disabled={locked} onClick={() => void handleRescan()}>
+                  {probing ? "Scanning…" : "Re-scan"}
+                </NativeButton>
                 <NativeSelect
                   ariaLabel="New role type"
                   className="ch-role-type-add"
-                  options={CUSTOM_BOT_ROLE_OPTIONS}
-                  value={newRoleType}
+                  options={hasChief ? CUSTOM_BOT_ROLE_OPTIONS : [{ value: "chief", label: BOT_ROLE_LABELS.chief }, ...CUSTOM_BOT_ROLE_OPTIONS]}
+                  value={effectiveNewRoleType}
                   disabled={locked}
-                  onChange={(value) => setNewRoleType(value as CustomBotRole)}
+                  onChange={(value) => setNewRoleType(value as HomeBotRole)}
                 />
-                <NativeButton variant="ghost" size="sm" onClick={() => handleAddRole(newRoleType)}>
+                <NativeButton variant="ghost" size="sm" onClick={() => handleAddRole(effectiveNewRoleType)}>
                   + Add role
                 </NativeButton>
               </div>
@@ -583,10 +581,15 @@ function CrewProjectSetupForm({
 
           <SetupRulesCard
             draft={draft}
+            global={global}
             onWorkMode={setWorkMode}
             onStepParallelBots={stepParallelBots}
             onAddCheck={addCheck}
             onRemoveCheck={removeCheck}
+            onDefaultThreadMode={setDefaultThreadMode}
+            onChiefCommsMode={setChiefCommsMode}
+            onChiefWakeCeiling={setChiefWakeCeiling}
+            onWorktreeCleanup={setWorktreeCleanup}
           />
         </fieldset>
       </div>

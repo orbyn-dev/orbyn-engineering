@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { send, settled, startProject, threadIdOf, type PullFixture, type Service } from "./service";
+import { trustRepository } from "./service/multiRepo";
 
 /**
  * F70 (#2859 & #2860): second-repository pull request details, review guide, and "Work on this"
@@ -86,13 +87,6 @@ const fixtures: PullFixture[] = [
   },
 ];
 
-interface RepoRow {
-  id: string;
-  name: string;
-  path: string;
-  trusted: boolean;
-}
-
 interface PullLink {
   number: number;
   title: string;
@@ -142,17 +136,6 @@ function makeSecondRepo(parent: string, name: string, remote: string): string {
   return path;
 }
 
-/** Registers and trusts one repository of the project through the real routes. */
-async function trustRepository(path: string): Promise<RepoRow> {
-  const view = await service.api<{ repositories: RepoRow[] }>("GET", `/api/projects/${projectId}/repos`);
-  const found = view.repositories.find((row) => row.path === path);
-  const repository = found ?? (await service.api<RepoRow>("POST", `/api/projects/${projectId}/repos/add-folder`, { path }));
-  if (!repository.trusted) {
-    await service.api("POST", `/api/projects/${projectId}/repos/${encodeURIComponent(repository.id)}/trust`);
-  }
-  return repository;
-}
-
 function detailsResponseFor(
   page: Page,
   predicate: (body: PullDetailsRequestBody) => boolean,
@@ -177,7 +160,7 @@ test.beforeAll(async () => {
   const secondRemote = join(run, "github.com/o/second.git");
   mkdirSync(dirname(secondRemote), { recursive: true });
   git(run, "init", "-q", "--bare", "-b", "main", secondRemote);
-  secondRepoId = (await trustRepository(makeSecondRepo(run, "second-repo", secondRemote))).id;
+  secondRepoId = (await trustRepository(service, projectId, makeSecondRepo(run, "second-repo", secondRemote))).id;
 });
 
 test.afterAll(() => service.stop());

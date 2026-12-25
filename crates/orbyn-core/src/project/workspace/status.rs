@@ -129,7 +129,7 @@ impl Workspace {
             .map(|project| target_status(root, project))
             .collect();
         let (library, targets) = tokio::join!(
-            library_status(&state),
+            library_status(&state, self.snapshot_error()),
             stream::iter(checkouts)
                 .buffered(STATUS_PARALLEL)
                 .collect::<Vec<_>>()
@@ -161,7 +161,10 @@ pub(super) fn fallback_problem_message() -> String {
     }
 }
 
-pub(super) async fn library_status(state: &WorkspaceState) -> LibraryStatus {
+pub(super) async fn library_status(
+    state: &WorkspaceState,
+    snapshot_error: Option<String>,
+) -> LibraryStatus {
     let root = &state.root;
     let plain_snapshot = state.snapshot.is_some() && !root.join(".git").exists();
     let validate = async {
@@ -196,6 +199,7 @@ pub(super) async fn library_status(state: &WorkspaceState) -> LibraryStatus {
         path: root.to_string_lossy().into_owned(),
         adopted: state.adopted,
         snapshot: state.snapshot.is_some(),
+        snapshot_error: state.snapshot.is_some().then_some(snapshot_error).flatten(),
         revision: revision.unwrap_or_default(),
         branch,
         dirty: !dirty.is_empty(),

@@ -6,7 +6,7 @@ import type { FlowLane } from "../../../generated/FlowLane";
 import type { FlowRunPage } from "../../../generated/FlowRunPage";
 import type { FlowTaskDetail } from "../../../generated/FlowTaskDetail";
 import { Button } from "../../../ui/controls";
-import { useCrewFlag } from "../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../product/state/connection";
 import { useFlowTask, useRunPage } from "../flow/live/useFlow";
 import { useProof } from "./ProofBanners";
 import { cleanText, proofOf, utc, type RunPagePull } from "./runExport";
@@ -188,7 +188,8 @@ export function ProofFromCrewCard({
   const proof = useProof(
     proofRow,
     () => void runRead.reload(),
-    hasTask ? null : "Live task not available",
+    summary.stale ? currentHead : null,
+    hasTask && detail?.row?.id === activeTaskId ? null : "Live task not available",
     summary.stale ? `Check ${summary.stale.now}` : "Run the checks again",
   );
 

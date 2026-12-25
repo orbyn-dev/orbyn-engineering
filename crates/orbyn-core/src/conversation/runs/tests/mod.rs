@@ -17,6 +17,7 @@ mod usage_ledger;
 mod channel_bot;
 mod isolation_and_masking;
 mod lifecycle;
+mod native_skill_read;
 mod recovery_and_models;
 mod scope_hints;
 mod silence;
@@ -40,7 +41,7 @@ use crate::app::CoreConfig;
 use crate::governance::approvals::Verdict;
 use crate::testing::{TempDir, poll_until};
 
-type Script = Arc<
+pub(in crate::conversation::runs) type Script = Arc<
     dyn Fn(RunSpec, mpsc::Sender<EngineEvent>, CancellationToken) -> JoinHandle<()> + Send + Sync,
 >;
 
@@ -166,13 +167,13 @@ impl EngineDriver for ScriptDriver {
     }
 }
 
-struct Fixture {
-    core: Core,
-    thread: String,
+pub(in crate::conversation::runs) struct Fixture {
+    pub(in crate::conversation::runs) core: Core,
+    pub(in crate::conversation::runs) thread: String,
     _dir: TempDir,
 }
 
-async fn fixture(script: Script) -> Fixture {
+pub(in crate::conversation::runs) async fn fixture(script: Script) -> Fixture {
     fixture_with(script, "echo updated", Duration::from_secs(30)).await
 }
 
@@ -315,6 +316,64 @@ async fn fixture_family(id: &str, family: &str, script: Script) -> Fixture {
     .await
 }
 
+struct BoundFixture {
+    core: Arc<Core>,
+    thread: String,
+    _dir: TempDir,
+}
+
+/// Like fixture_steering_for, but keeps an Arc<Core> so the run manager can bind the
+/// Crew group (needed by event-side Crew telemetry such as native skill reads).
+async fn fixture_bound(script: Script, capabilities: EngineCapabilities) -> BoundFixture {
+    let dir = TempDir::new();
+    let root = crate::testing::library(&dir.path().join("library"));
+    let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    config.engines.update_timeout = Duration::from_secs(30);
+    let core = Arc::new(Core::open(config).unwrap());
+    core.engines.register(Arc::new(ScriptDriver {
+        id: "script".into(),
+        family: "script".into(),
+        script,
+        capabilities,
+        warms: false,
+        update_script: "echo updated".into(),
+        probes: Default::default(),
+        start_failure: None,
+        steer_log: None,
+    }));
+    core.workspace
+        .setup(orbyn_contracts::WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    core.runs.ensure_crew_bound(&core);
+    let project = core.new_project("project", false, None).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    let thread = core
+        .create_thread(CreateThread {
+            project_id: Some(project.id),
+            engine: "script".into(),
+            model: None,
+            title: None,
+            worktree: None,
+            skill_profile: None,
+            base_branch: None,
+            effort: None,
+            options: std::collections::BTreeMap::new(),
+            branch_name_seed: None,
+        })
+        .await
+        .unwrap();
+    BoundFixture {
+        _dir: dir,
+        core,
+        thread: thread.id,
+    }
+}
+
 fn set_supervised(f: &Fixture) {
     f.core
         .store
@@ -363,7 +422,7 @@ async fn until_state(core: &Core, run: &str, wanted: RunState) {
     });
 }
 
-async fn until_terminal(core: &Core, run: &str) -> RunState {
+pub(in crate::conversation::runs) async fn until_terminal(core: &Core, run: &str) -> RunState {
     poll_until(HANG_GUARD, || {
         let state = core.store.run(run).unwrap().state;
         state.is_terminal().then_some(state)
@@ -380,7 +439,11 @@ async fn until_pending(core: &Core, thread: &str) -> orbyn_contracts::Approval {
     .expect("no approval appeared")
 }
 
-async fn until_event(core: &Core, thread: &str, matches_event: impl Fn(&AgUiEvent) -> bool) {
+pub(in crate::conversation::runs) async fn until_event(
+    core: &Core,
+    thread: &str,
+    matches_event: impl Fn(&AgUiEvent) -> bool,
+) {
     poll_until(HANG_GUARD, || {
         core.store
             .events_after(thread, 0, 200)

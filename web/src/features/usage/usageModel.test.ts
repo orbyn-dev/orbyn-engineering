@@ -15,9 +15,11 @@ import {
   modelTrend,
   orderedProviderIds,
   periodDates,
+  usageSpendSummary,
   usageTotals,
 } from "./usageModel";
 import { formatTokens } from "../../lib/format";
+import { cacheHitOf } from "./usageReadings";
 
 const engine = (over: Partial<EngineUsage>): EngineUsage => ({
   engine: "codex",
@@ -215,5 +217,152 @@ describe("canonical usage providers and devices", () => {
         "tokens",
       ),
     ).toEqual(new Map([["linux", 0]]));
+  });
+});
+
+describe("cacheHitOf", () => {
+  it("computes cache hit rate when cacheWrite is null (OpenAI & DeepSeek)", () => {
+    expect(cacheHitOf(250, 750, null)).toBeCloseTo(0.75, 9);
+    expect(cacheHitOf(100, 800, 100)).toBeCloseTo(0.8, 9);
+    expect(cacheHitOf(0, 0, null)).toBeNull();
+    expect(cacheHitOf(null, 750, null)).toBeNull();
+    expect(cacheHitOf(250, null, null)).toBeNull();
+  });
+});
+
+describe("usageSpendSummary", () => {
+  it("matches usageTotals across priced models, disjoint reported + estimated costs, and unpriced providers", () => {
+    const today = new Date("2026-11-10T12:00:00Z");
+    const reports: EngineUsage[] = [
+      {
+        engine: "claude",
+        status: "scanned",
+        files_scanned: 2,
+        files_skipped: 0,
+        history_path: "~/.claude",
+        models: [
+          {
+            model: "claude-opus",
+            input_tokens: 500_000,
+            output_tokens: 100_000,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            estimated_cost: 9.5,
+            cost_split: null,
+            tiers: [],
+            unpriced_tokens: 0,
+            days: [{ date: "2026-11-10", tokens: 600_000, estimated_cost: 3.0 }],
+          },
+        ],
+        days: [
+          { date: "2026-11-09", tokens: 300_000, estimated_cost: 6.5 },
+          { date: "2026-11-10", tokens: 300_000, estimated_cost: 3.0 },
+        ],
+      },
+      {
+        engine: "codex",
+        status: "scanned",
+        files_scanned: 1,
+        files_skipped: 0,
+        history_path: "~/.codex",
+        models: [
+          {
+            model: "gpt-5.2-codex",
+            input_tokens: 200_000,
+            output_tokens: 50_000,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            estimated_cost: 1.5,
+            reported_cost: 2.1,
+            cost_split: null,
+            tiers: [],
+            unpriced_tokens: 0,
+            days: [{ date: "2026-11-10", tokens: 250_000, estimated_cost: 1.5, reported_cost: 2.1 }],
+          },
+        ],
+        days: [{ date: "2026-11-10", tokens: 250_000, estimated_cost: 1.5, reported_cost: 2.1 }],
+      },
+      {
+        engine: "cursor",
+        status: "scanned",
+        files_scanned: 1,
+        files_skipped: 0,
+        history_path: "~/.cursor",
+        models: [
+          {
+            model: "cursor-fast",
+            input_tokens: 400_000,
+            output_tokens: 250_000,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            estimated_cost: null,
+            cost_split: null,
+            tiers: [],
+            unpriced_tokens: 650_000,
+            days: [{ date: "2026-11-10", tokens: 650_000, estimated_cost: null }],
+          },
+        ],
+        days: [{ date: "2026-11-10", tokens: 650_000, estimated_cost: null }],
+      },
+    ];
+
+    const totals = usageTotals(reports, 30, today);
+    const spend = usageSpendSummary(reports, 30, today);
+    expect(spend.periodCost).toBeCloseTo(totals.cost ?? 0, 6);
+    expect(spend.periodCost).toBeCloseTo(13.1, 6);
+    expect(spend.dailyCost).toBeCloseTo(6.6, 6);
+    expect(spend.totalTokens).toBe(totals.tokens);
+    expect(spend.byProvider.find((p) => p.id === "claude")?.cost).toBeCloseTo(9.5, 6);
+    expect(spend.byProvider.find((p) => p.id === "codex")?.cost).toBeCloseTo(3.6, 6);
+    expect(spend.byProvider.find((p) => p.id === "cursor")).toMatchObject({ cost: null, unpriced: true });
+  });
+
+  it("keeps explicit JSON null costs unpriced instead of $0.00 and sorts fallback providers by tokens descending", () => {
+    const today = new Date("2026-11-10T12:00:00Z");
+    const reports: EngineUsage[] = [
+      {
+        engine: "pi",
+        status: "scanned",
+        files_scanned: 1,
+        files_skipped: 0,
+        history_path: "~/.pi",
+        estimated_cost: null as unknown as undefined,
+        reported_cost: null as unknown as undefined,
+        models: [
+          {
+            model: "pi-default",
+            input_tokens: 100_000,
+            output_tokens: 50_000,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            estimated_cost: null,
+            reported_cost: null as unknown as undefined,
+            cost_split: null,
+            tiers: [],
+            unpriced_tokens: 150_000,
+            days: [{ date: "2026-11-10", tokens: 150_000, estimated_cost: null, reported_cost: null as unknown as undefined }],
+          },
+        ],
+        days: [{ date: "2026-11-10", tokens: 150_000, estimated_cost: null, reported_cost: null as unknown as undefined }],
+      },
+      {
+        engine: "cursor",
+        status: "scanned",
+        files_scanned: 1,
+        files_skipped: 0,
+        history_path: "~/.cursor",
+        estimated_cost: null as unknown as undefined,
+        reported_cost: null as unknown as undefined,
+        models: [],
+        days: [{ date: "2026-11-10", tokens: 500_000, estimated_cost: null, reported_cost: null as unknown as undefined }],
+      },
+    ];
+
+    const spend = usageSpendSummary(reports, 30, today);
+    expect(spend.periodCost).toBe(0);
+    expect(spend.dailyCost).toBe(0);
+    expect(spend.byProvider.map((p) => p.id)).toEqual(["cursor", "pi"]);
+    expect(spend.byProvider[0]).toMatchObject({ id: "cursor", tokens: 500_000, cost: null, unpriced: true });
+    expect(spend.byProvider[1]).toMatchObject({ id: "pi", tokens: 150_000, cost: null, unpriced: true });
   });
 });

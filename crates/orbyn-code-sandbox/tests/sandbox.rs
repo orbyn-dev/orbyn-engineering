@@ -1,3 +1,6 @@
+#[path = "sandbox/cpu_accounting.rs"]
+mod cpu_accounting;
+
 use async_trait::async_trait;
 use orbyn_code_sandbox::{
     CodeExecutor, ErrorKind, Limits, QuickJsExecutor, Run, RunSeed, Step, ToolFailure, ToolHost,
@@ -117,7 +120,7 @@ async fn calls_a_tool_and_runs_calls_together() {
 
 #[tokio::test]
 async fn a_syntax_error_names_its_line() {
-    let (_, error) = match QuickJsExecutor
+    let error = match QuickJsExecutor
         .prepare(
             "const a = 1;\nconst = ;",
             Limits::default(),
@@ -126,11 +129,8 @@ async fn a_syntax_error_names_its_line() {
         )
         .await
     {
-        Ok(_) => (
-            0,
-            failed(finish("const a = 1;\nconst = ;", Limits::default()).await),
-        ),
-        Err(error) => (0, error),
+        Ok(_) => failed(finish("const a = 1;\nconst = ;", Limits::default()).await),
+        Err(error) => error,
     };
     assert_eq!(error.kind, ErrorKind::Syntax);
 }

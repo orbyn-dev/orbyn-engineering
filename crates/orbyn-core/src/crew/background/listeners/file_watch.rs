@@ -21,8 +21,8 @@ pub(in crate::crew) const WATCH_CHECKS_PER_PASS: usize = 3;
 
 impl Core {
     /// The file triggers that have no crew (decision 5): nothing starts, nothing is adopted, and the most one earns is
-    /// one diagnostic line that no screen shows. Only projects that already hold a background crew are read: a project
-    /// with no crew is never observed, so its file starts nothing on its own. The file is read from the project's
+    /// one diagnostic line that no screen shows. Only projects that already hold an enabled background crew are read: a project
+    /// with no enabled crew is never observed, so its file starts nothing on its own. The file is read from the project's
     /// committed HEAD, its names are parser-checked data, and they never leave this diagnostic.
     pub(super) async fn crew_background_file_tick(self: &Arc<Self>) {
         let projects = self.store.list_projects().unwrap_or_else(|error| {
@@ -30,11 +30,15 @@ impl Core {
             Vec::new()
         });
         for project in projects {
-            if !self
+            let (crews, _) = self
                 .store
-                .background_crews_page(Some(&project.id), 1, 0)
-                .is_ok_and(|(_, total)| total > 0)
-            {
+                .background_crews_page(
+                    Some(&project.id),
+                    crate::store::BACKGROUND_PER_PROJECT_MAX,
+                    0,
+                )
+                .unwrap_or((Vec::new(), 0));
+            if !crews.iter().any(|crew| crew.enabled) {
                 continue;
             }
             let root = Path::new(&project.path);
@@ -48,14 +52,6 @@ impl Core {
                 // parser's to report, not this listener's.
                 Err(_) => continue,
             };
-            let (crews, _) = self
-                .store
-                .background_crews_page(
-                    Some(&project.id),
-                    crate::store::BACKGROUND_PER_PROJECT_MAX,
-                    0,
-                )
-                .unwrap_or((Vec::new(), 0));
             for def in defs {
                 if !crews.iter().any(|crew| matches(&def, crew)) {
                     tracing::debug!(
@@ -193,4 +189,42 @@ fn matches(def: &TriggerDef, crew: &BackgroundRow) -> bool {
             TriggerKind::Schedule => crew.trigger_kind == "schedule",
             TriggerKind::Manual => matches!(crew.trigger_kind.as_str(), "ci_failure" | "schedule"),
         }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use orbyn_contracts as wire;
+    use serde_json::json;
+
+    use crate::crew::tests::support::harness::{Turn, world};
+
+    #[tokio::test]
+    async fn fresh_ci_crew_skips_disabled_retargeted_or_deleted_rows() {
+        let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+        let project_id = w.core.store.thread(&w.lead).unwrap().project_id;
+        let body: wire::BackgroundCrewCreate = serde_json::from_value(json!({
+            "project_id": project_id,
+            "name": "ci-watch",
+            "template": "fix_failing_ci",
+            "trigger": { "kind": "ci_failure", "branch": "main" },
+            "budget": { "turns": 10, "minutes": 30 },
+            "daily": { "runs": 100, "turns": 1000 },
+            "utc_offset_minutes": 0
+        }))
+        .unwrap();
+        let created = w.core.background_create(&body).await.unwrap();
+        w.core.background_set_enabled(&created.id, true).unwrap();
+
+        assert!(w.core.fresh_ci_crew(&created.id, "main").is_some());
+        assert!(w.core.fresh_ci_crew(&created.id, "release").is_none());
+
+        w.core.background_set_enabled(&created.id, false).unwrap();
+        assert!(w.core.fresh_ci_crew(&created.id, "main").is_none());
+
+        w.core.background_set_enabled(&created.id, true).unwrap();
+        w.core.background_delete(&created.id).unwrap();
+        assert!(w.core.fresh_ci_crew(&created.id, "main").is_none());
+    }
 }

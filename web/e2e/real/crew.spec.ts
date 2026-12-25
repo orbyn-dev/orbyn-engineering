@@ -95,8 +95,12 @@ test("Activity renders the real, empty crew list and Reviewer ledger", async ({ 
   expect(body.next_offset ?? null).toBeNull();
   await expect(page.getByRole("heading", { name: "Project activity", level: 1 })).toBeVisible({ timeout: PAGE_READY });
   await expect(workspace(page).getByRole("link", { name: "Activity", exact: true })).toHaveAttribute("aria-current", "page");
-  await expect(page.locator('section[aria-label="Reviewer ledger"]')).toBeVisible();
+  const ledger = page.getByRole("region", { name: "Reviewer ledger" });
   await expect(page.getByText("No delegated runs yet", { exact: true })).toBeVisible();
+  await expect(ledger).toHaveCount(0);
+  await page.getByRole("group", { name: "Filter activity" }).getByRole("button", { name: "Reviewer" }).click();
+  await expect(ledger).toBeVisible();
+  await expect(page.getByText("No Reviewer runs yet", { exact: true })).toBeVisible();
 });
 
 test("legacy Crew hashes redirect to the current workspace destinations", async ({ page }) => {
@@ -136,8 +140,8 @@ test("Needs you renders its empty inbox from the real sources", async ({ page })
   });
   await page.goto(`${service.page}#/crew/inbox`);
   const inbox = page.locator('section[aria-label="Needs you"]');
-  await expect(inbox.getByText("Nothing needs you", { exact: true })).toBeVisible({ timeout: PAGE_READY });
-  await expect(inbox.getByText("When something needs you, it appears here.", { exact: true })).toBeVisible();
+  await expect(inbox.getByText("No pending requests", { exact: true })).toBeVisible({ timeout: PAGE_READY });
+  await expect(inbox.getByText("When something needs you, it appears here.", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "View activity" })).toBeVisible();
   // A complete empty index rules out background reviews and refused starts without
   // fetching every crew's details. Other consumers may still read the flow list.

@@ -39,12 +39,22 @@ impl SetupPlatform for StubSetup {
 }
 
 #[cfg(windows)]
-pub fn capturer(own_bundle_id: &str, include_accessibility: bool) -> Box<dyn Capturer> {
-    super::windows::capturer(own_bundle_id, include_accessibility)
+pub fn capturer(
+    app: tauri::AppHandle,
+    own_bundle_id: &str,
+    include_accessibility: bool,
+    excluded_apps: Vec<String>,
+) -> Box<dyn Capturer> {
+    super::windows::capturer(app, own_bundle_id, include_accessibility, excluded_apps)
 }
 
 #[cfg(not(windows))]
-pub fn capturer(_own_bundle_id: &str, _include_accessibility: bool) -> Box<dyn Capturer> {
+pub fn capturer(
+    _app: tauri::AppHandle,
+    _own_bundle_id: &str,
+    _include_accessibility: bool,
+    _excluded_apps: Vec<String>,
+) -> Box<dyn Capturer> {
     Box::new(StubCapturer)
 }
 
@@ -57,6 +67,8 @@ impl Capturer for StubCapturer {
         &self,
         _is_excluded: &dyn Fn(&str, &str) -> bool,
     ) -> Result<Captured, Failure> {
-        Err(Failure::CaptureError)
+        Err(Failure::capture_error(
+            "Snap Shot capture is not supported on this platform.",
+        ))
     }
 }

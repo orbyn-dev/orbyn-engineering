@@ -11,8 +11,6 @@ import { Markdown } from "../../content";
 
 const POLL_MS = 1500;
 
-const pending = (threadId: string, signal?: AbortSignal) => pendingQuestions(threadId, signal);
-
 const normalizeLabel = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
 
 function isOtherHeaderOf(prevHeader: string, candHeader: string): boolean {
@@ -95,6 +93,9 @@ async function questionHidden(threadId: string, signal: AbortSignal): Promise<bo
   }
 }
 
+const choiceKeyOf = (index: number): string =>
+  index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
+
 function QuestionRow({
   question,
   picked,
@@ -115,15 +116,17 @@ function QuestionRow({
     <fieldset className="question">
       <legend className={question.header ? undefined : "sr-only"}>{question.header || question.question}</legend>
       {plain ? <p>{question.question}</p> : <Markdown text={question.question} remoteImages="link" />}
-      <div className="question-options">
+      <div className="question-options" data-inline-choices="abc">
         {question.options.map((option, at) => {
           const on = picked.includes(option.label);
+          const keycap = choiceKeyOf(at);
           return (
             <button
               key={option.label}
               type="button"
               aria-pressed={on}
               data-option={at + 1}
+              data-option-key={keycap.toLowerCase()}
               onClick={() =>
                 onPick(
                   question.multi_select
@@ -135,7 +138,7 @@ function QuestionRow({
               }
             >
               <kbd className="question-key" aria-hidden>
-                {at + 1}
+                {keycap}
               </kbd>
               <strong>{option.label}</strong>
               {option.description ? <span>{option.description}</span> : null}
@@ -180,7 +183,7 @@ function QuestionRow({
 export function QuestionCard({ threadId, waiting, worker }: { threadId: string; waiting: boolean; worker?: { bar: ReactNode } }) {
   const connection = useConnectionKind();
   const list = useAsync(`questions:${threadId}:${waiting}`, (signal) =>
-    waiting ? pending(threadId, signal) : Promise.resolve([]),
+    waiting ? pendingQuestions(threadId, signal) : Promise.resolve([]),
   );
   const first = list.data?.[0];
   /** What the service said about one request's text; a verdict is only ever read for the request it was asked about. */
@@ -296,6 +299,15 @@ export function QuestionCard({ threadId, waiting, worker }: { threadId: string; 
         if (/^[1-9]$/.test(event.key)) {
           const group = target.closest("fieldset") ?? event.currentTarget.querySelector("fieldset");
           const option = group?.querySelector<HTMLButtonElement>(`button[data-option="${event.key}"]`);
+          if (option) {
+            event.preventDefault();
+            option.click();
+          }
+          return;
+        }
+        if (/^[a-zA-Z]$/.test(event.key)) {
+          const group = target.closest("fieldset") ?? event.currentTarget.querySelector("fieldset");
+          const option = group?.querySelector<HTMLButtonElement>(`button[data-option-key="${event.key.toLowerCase()}"]`);
           if (option) {
             event.preventDefault();
             option.click();

@@ -225,7 +225,7 @@ impl AntigravityManager {
     }
 }
 
-fn effective_instance_id(instance_id: &str) -> &str {
+pub(super) fn effective_instance_id(instance_id: &str) -> &str {
     let trimmed = instance_id.trim();
     if trimmed.is_empty() {
         profile::DEFAULT_INSTANCE_ID
@@ -420,11 +420,32 @@ pub fn validate_initialize_response(
     Ok(())
 }
 
+/// Builds an Antigravity subprocess command with profile isolation applied first and
+/// `host::child_env::for_engine` applied last so Orbyn account, vault, and session secrets
+/// are always scrubbed and never re-injected by `build_spawn_env`.
+pub(super) fn build_isolated_command(
+    executable: &Path,
+    profile: &AntigravityProfile,
+    method: AntigravityAuthMethod,
+    args: &[String],
+) -> tokio::process::Command {
+    let base_env: Vec<(String, String)> = std::env::vars().collect();
+    let clean_env = profile::build_spawn_env(profile, &base_env, method, None);
+
+    let mut cmd = tokio::process::Command::new(executable);
+    cmd.env_clear();
+    cmd.envs(clean_env);
+    crate::host::child_env::for_engine(cmd.as_std_mut());
+    cmd.args(args)
+        .current_dir(&profile.gemini_home)
+        .kill_on_drop(true);
+    cmd
+}
+
 /// Spawns a candidate executable in an isolated temp profile and validates ACP `initialize`.
 pub async fn validate_acp_executable(executable: &Path, expected_version: &str) -> Result<()> {
     use std::process::Stdio;
     use tokio::io::AsyncBufReadExt;
-    use tokio::process::Command;
 
     let temp = profile::ScopedDir::create_in(&std::env::temp_dir(), "orbyn-antigravity-validate-")?;
     let profile_dir = temp.0.join("profile");
@@ -442,20 +463,16 @@ pub async fn validate_acp_executable(executable: &Path, expected_version: &str) 
         profile::resolve_ca_bundle(),
     )?;
     let args = profile::build_acp_args(&prof.gemini_home, None);
-    let base_env: Vec<(String, String)> = std::env::vars().collect();
-    let clean_env =
-        profile::build_spawn_env(&prof, &base_env, AntigravityAuthMethod::OauthPersonal, None);
 
-    let mut cmd = Command::new(executable);
-    crate::host::child_env::for_engine(cmd.as_std_mut());
-    cmd.env_clear();
-    cmd.envs(clean_env);
-    cmd.args(&args)
-        .current_dir(&prof.gemini_home)
-        .stdin(Stdio::piped())
+    let mut cmd = build_isolated_command(
+        executable,
+        &prof,
+        AntigravityAuthMethod::OauthPersonal,
+        &args,
+    );
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
+        .stderr(Stdio::null());
     let mut child = cmd.spawn().map_err(|err| {
         crate::error::CoreError::EngineUnavailable(format!(
             "Could not start downloaded Antigravity binary: {err}"

@@ -35,7 +35,8 @@ impl Workspace {
         old_revision: Option<&str>,
     ) -> Result<SkillLibraryRefreshOutcome> {
         self.skill_library
-            .retain_workspace_generation(root, old_revision)?;
+            .retain_workspace_generation(root, old_revision)
+            .await?;
         let source = SkillLibrarySource::Git {
             url: root.to_string_lossy().into_owned(),
         };
@@ -57,7 +58,8 @@ impl Workspace {
         old_revision: Option<&str>,
     ) -> Result<SkillLibraryRefreshOutcome> {
         self.skill_library
-            .retain_workspace_generation(old_root, old_revision)?;
+            .retain_workspace_generation(old_root, old_revision)
+            .await?;
         let source = SkillLibrarySource::Directory {
             path: staging.to_path_buf(),
         };
@@ -78,5 +80,45 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn skill_library_current_root(&self) -> Option<std::path::PathBuf> {
         self.skill_library.current_root()
+    }
+
+    pub(super) fn restore_overlay_or_clear(
+        &self,
+        restored: Result<()>,
+        ctx: &str,
+        err: crate::error::CoreError,
+    ) -> crate::error::CoreError {
+        match restored {
+            Ok(()) => err,
+            Err(re) => {
+                let _ = self.clear_skill_library_overlay();
+                crate::error::CoreError::Invalid(format!(
+                    "{ctx}; overlay cleared ({err}; restore: {re})."
+                ))
+            }
+        }
+    }
+
+    pub(super) async fn check_failed_update_merge(
+        &self,
+        root: &Path,
+        rev: &str,
+        target: &str,
+        prior_matches: bool,
+        err: &crate::error::CoreError,
+    ) -> Option<crate::error::CoreError> {
+        let actual = super::boundary::head(root).await.unwrap_or_default();
+        if actual == target {
+            return Some(crate::error::CoreError::Invalid(format!(
+                "Library at {target}, but merge failed ({err})."
+            )));
+        }
+        if actual == rev && prior_matches {
+            return None;
+        }
+        let _ = self.clear_skill_library_overlay();
+        Some(crate::error::CoreError::Invalid(format!(
+            "Merge failed; overlay cleared at {actual} ({err})."
+        )))
     }
 }

@@ -332,7 +332,7 @@ describe("one pull request as a page", () => {
   });
 
   it("renders the base branch field only after Change base branch is chosen, when the service allows it", async () => {
-    await show({ ...detail(), can_change_base: true } as never);
+    await show({ ...detail(), capabilities: ["base"] });
     const card = document.querySelector(".pull-status") as HTMLElement;
     expect(card.querySelector("input")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
@@ -542,7 +542,7 @@ describe("one pull request as a page", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Close pull request" }));
     expect(server.calls("POST", "/api/projects/p/pulls/142/action")).toHaveLength(0);
-    fireEvent.click(within(screen.getByRole("dialog", { hidden: true })).getByRole("button", { name: "Close pull request" }));
+    await flush(); fireEvent.click(within(screen.getByRole("dialog", { hidden: true })).getByRole("button", { name: "Close pull request" }));
     await flush();
     expect(server.lastCall("POST", "/api/projects/p/pulls/142/action")?.body).toEqual({ action: "close" });
   });
@@ -972,14 +972,14 @@ describe("one pull request of the project's second repository", () => {
       { id: "p", name: "orbyn-engineering", path: "/w/p", primary: true, trusted: true, is_git: true, has_remote: true, branch: "main", branches: ["main"], clone: null },
       { id: "r2", name: "orbyn-planner", path: "/w/r2", primary: false, trusted: true, is_git: true, has_remote: true, branch: "main", branches: ["main"], clone: null },
     ];
+    server.linkedThreads = [{ id: "t1", project_id: "p", title: "Thread", engine: "claude", worktree: null, active_run: null, last_run_state: "completed", updated_at: new Date().toISOString() } as never];
     await open();
     expect(document.querySelector(".pull-sub")).toHaveTextContent("#142 · orbyn-planner");
-    const status = document.querySelector(".pull-status")!;
-    expect(within(status as HTMLElement).getByText("Repository")).toBeInTheDocument();
-    expect(within(status as HTMLElement).getByText("orbyn-planner")).toBeInTheDocument();
+    const status = document.querySelector(".pull-status") as HTMLElement;
+    expect(within(status).getByText("Repository")).toBeInTheDocument();
+    expect(within(status).getByText("orbyn-planner")).toBeInTheDocument();
     expect(document.querySelector(".pull-merge-hint")).toHaveTextContent(
-      "Merge and Review act on orbyn-planner only; the other repositories’ pull requests in this thread are not touched.",
-    );
+      "No conflicts. Merge and Review act on orbyn-planner only; the other repositories’ pull requests in this thread are not touched.");
   });
 
   it("marks viewed files with that repository's repo_id", async () => {

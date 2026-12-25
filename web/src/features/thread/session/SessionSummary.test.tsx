@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -222,4 +223,65 @@ it("toggles styled disclosure rows for Latest changes, Attached sources, and Bac
     expect(details).toHaveAttribute("open");
     expect(within(details).getByText(content)).toBeVisible();
   }
+});
+
+it("exposes full long bot name via title on .sp-bot-name", () => {
+  const thread = threads().find((t) => t.id === "t-done")!;
+  useWorkspace.setState({ threads: { [thread.id]: thread } });
+  const longBotName = "ReleaseReadinessAndAccessibilityReviewerForDesktop";
+  const bots: DelegatedBotSummary[] = [
+    {
+      thread_id: thread.id,
+      bot_id: "build",
+      bot_name: longBotName,
+      role: "builder",
+      face_shape: "squircle",
+      face_color: "blue",
+      state: "executing",
+      status_label: "Working",
+      queue_depth: 0,
+    },
+  ];
+
+  render(<SessionSummary threadId={thread.id} bots={bots} onClose={vi.fn()} />);
+
+  const botBtn = screen.getByRole("button", { name: `Open ${longBotName} tab · Working` });
+  const botNameEl = botBtn.querySelector(".sp-bot-name");
+  expect(botNameEl).not.toBeNull();
+  expect(botNameEl).toHaveTextContent(longBotName);
+  expect(botNameEl).toHaveAttribute("title", longBotName);
+});
+
+it("truncates long bot names and stacks bot info vertically at narrow widths in sessionFollow.css", () => {
+  const css = readFileSync("src/features/thread/session/sessionFollow.css", "utf8");
+  const botNameRule = /\.sp-bot-name\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(botNameRule).toMatch(/min-width:\s*0;/);
+  expect(botNameRule).toMatch(/white-space:\s*nowrap;/);
+  expect(botNameRule).toMatch(/overflow:\s*hidden;/);
+  expect(botNameRule).toMatch(/text-overflow:\s*ellipsis;/);
+
+  const narrowMedia = /@media \(max-width: 480px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+  expect(narrowMedia).toMatch(/\.sp-bot-info\s*\{[^}]*flex-direction:\s*column;[^}]*align-items:\s*flex-start;[^}]*gap:\s*1px;/);
+  expect(narrowMedia).toMatch(/\.sp-bot-name,\s*\.sp-bot-sub\s*\{[^}]*max-width:\s*100%;/);
+});
+
+it("uses device-neutral helper copy in the Bots disclosure when no bots are working", () => {
+  const thread = threads().find((t) => t.id === "t-done")!;
+  useWorkspace.setState({ threads: { [thread.id]: thread } });
+  const bots: DelegatedBotSummary[] = [
+    {
+      thread_id: thread.id,
+      bot_id: "review",
+      bot_name: "Reviewer",
+      role: "reviewer",
+      face_shape: "diamond",
+      face_color: "green",
+      state: "retired",
+      status_label: "Done",
+      queue_depth: 0,
+    },
+  ];
+  render(<SessionSummary threadId={thread.id} bots={bots} onClose={vi.fn()} />);
+  expect(screen.getByText("Select a row to open its tab")).toBeVisible();
+  expect(screen.queryByText("Click row to open tab")).toBeNull();
 });

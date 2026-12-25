@@ -41,12 +41,12 @@ const MOTION_STATES: ReadonlyArray<{
   pill: string;
   spec: string;
 }> = [
-  { state: "idle", role: "researcher", title: "Idle", pill: "Idle", spec: "Squish + sprout" },
-  { state: "thinking", role: "chief_of_staff", title: "Thinking", pill: "Thinking", spec: "Head tilt + 'o'" },
-  { state: "working", role: "builder", title: "Working", pill: "Working", spec: "Hop + glint sweep" },
+  { state: "idle", role: "researcher", title: "Idle", pill: "Idle", spec: "Natural blink + hover tilt" },
+  { state: "thinking", role: "chief_of_staff", title: "Thinking", pill: "Thinking", spec: "Head tilt + ••• morph" },
+  { state: "working", role: "builder", title: "Working", pill: "Working", spec: "Hop + glance right" },
   { state: "compacting", role: "reviewer", title: "Compacting", pill: "Compacting", spec: "Compress pulse" },
-  { state: "waiting", role: "chief_of_staff", title: "Waiting on you", pill: "Waiting", spec: "Wave + surprised" },
-  { state: "failed", role: "builder", title: "Failed", pill: "Failed", spec: "Crooked × shades" },
+  { state: "waiting", role: "chief_of_staff", title: "Waiting on you", pill: "Waiting", spec: "Wide eyes + amber pulse" },
+  { state: "failed", role: "builder", title: "Failed", pill: "Failed", spec: "Concerned brow + red dot" },
 ];
 
 const SCALE_ROWS: ReadonlyArray<{ size: BotSize; label: string; role: Exclude<BotRole, "custom">; state: BotState }> = [
@@ -346,8 +346,8 @@ export default function BotFacesPreview() {
 
       <div className="bfp-card">
         <div className="bfp-card-hd">
-          <b>Small icons stay still</b>
-          <span>16 and 24 px faces keep a durable expression and text; reactions only move faces at 28 px and above</span>
+          <b>Compact micro-animations (16 &amp; 24 px)</b>
+          <span>16 and 24 px faces run tuned GPU-only micro-animations and reactions; halted under Off and reduced motion</span>
         </div>
         <div className="bfp-small-row">
           {[16, 24].map((size) => (
@@ -371,7 +371,7 @@ export default function BotFacesPreview() {
         </div>
         <span className="bfp-note">
           Under prefers-reduced-motion: reduce, or when Bot face animations is Off, every reaction keeps its static
-          alternative and no loop runs. Small icons and status pills stay still with their text and check marks.
+          alternative and no loop runs.
         </span>
       </div>
 

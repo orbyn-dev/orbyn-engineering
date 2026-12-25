@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
 import type { AgentUsagePage, UsageReport, UsageRequestPage, UsageSessionPage } from "../../src/api/types.ts";
+import type { OrgBillingOverview } from "../../src/generated/OrgBillingOverview.ts";
+import type { OrgBillingReconciliationReport } from "../../src/generated/OrgBillingReconciliationReport.ts";
 import { createMockApi } from "../api";
 
 const requestPage = (api: ReturnType<typeof createMockApi>, query: string) => {
@@ -228,4 +230,40 @@ it("serves /api/usage/agents: default rows reconcile to the report total, rich s
   }
 
   expect(api.handle("GET", "/api/usage/agents?days=0").status).toBe(400);
+});
+
+it("serves org billing overview, connect, reconcile and disconnect, and the connected scenario", () => {
+  const api = createMockApi();
+  const initial = api.handle("GET", "/api/usage/billing/org");
+  expect(initial.status).toBe(200);
+  const overview = initial.body as OrgBillingOverview;
+  expect(overview.connections.map((entry) => [entry.provider, entry.status])).toEqual([["openai", "disconnected"], ["anthropic", "disconnected"]]);
+  expect(overview.providers.filter((entry) => entry.supported).map((entry) => entry.provider)).toEqual(["openai", "anthropic"]);
+  expect(overview.providers).toHaveLength(8);
+  expect(api.handle("GET", "/api/usage/billing/org/openai/reconcile").status).toBe(404);
+  expect(api.handle("PUT", "/api/usage/billing/org/deepseek", { admin_api_key: "sk-admin-test" })).toMatchObject({ status: 400, body: { code: "unsupported_provider" } });
+  expect(api.handle("PUT", "/api/usage/billing/org/openai", { admin_api_key: "bad key" })).toMatchObject({ status: 400, body: { code: "invalid_key" } });
+  expect(api.handle("PUT", "/api/usage/billing/org/openai", { admin_api_key: "sk-admin-test", base_url: "http://example.com" })).toMatchObject({ status: 400, body: { code: "invalid_input" } });
+  const connected = api.handle("PUT", "/api/usage/billing/org/openai", { admin_api_key: "sk-admin-test", org_id: "org-mock", label: "Mock Org", base_url: "http://localhost:8787/" });
+  expect(connected.status).toBe(200);
+  expect(connected.body).toMatchObject({ provider: "openai", status: "connected", org_id: "org-mock", label: "Mock Org", base_url: "http://localhost:8787" });
+  expect(JSON.stringify(connected.body)).not.toContain("sk-admin-test");
+  const afterConnect = api.handle("GET", "/api/usage/billing/org").body as OrgBillingOverview;
+  expect(afterConnect.connections.find((entry) => entry.provider === "openai")).toMatchObject({ status: "connected", label: "Mock Org" });
+  const reconciled = api.handle("GET", "/api/usage/billing/org/openai/reconcile?since=2026-12-12&until=2026-12-19");
+  expect(reconciled.status).toBe(200);
+  const report = reconciled.body as OrgBillingReconciliationReport;
+  expect(report).toMatchObject({ provider: "openai", org_id: "org-mock", since: "2026-12-12T00:00:00Z", until: "2026-12-19T00:00:00Z" });
+  expect(report.org_statement.tokens).toBe(12400);
+  expect(report.days.map((day) => day.day)).toEqual(["2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"]);
+  expect(api.handle("DELETE", "/api/usage/billing/org/openai")).toEqual({ status: 200, body: { provider: "openai", disconnected: true } });
+  expect(api.handle("GET", "/api/usage/billing/org/openai/reconcile").status).toBe(404);
+
+  api.reset("usage-org-billing");
+  const scenario = api.handle("GET", "/api/usage/billing/org").body as OrgBillingOverview;
+  expect(scenario.connections.find((entry) => entry.provider === "openai")).toMatchObject({ status: "connected", label: "Atlas Example Org", org_id: "org-example-atlas" });
+  const scenarioReport = api.handle("GET", "/api/usage/billing/org/openai/reconcile").body as OrgBillingReconciliationReport;
+  expect(scenarioReport.org_statement.costs_by_currency).toEqual([{ currency: "USD", amount: 5 }]);
+  expect(scenarioReport.days).toHaveLength(4);
+  expect(scenarioReport.caveats).toHaveLength(5);
 });

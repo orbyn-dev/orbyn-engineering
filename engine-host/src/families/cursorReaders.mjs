@@ -5,10 +5,13 @@
 // here returns or logs it, and every failure carries a fixed message, never a response body. Nothing here
 // has run against the real Cursor service: the tests use a fake `fetch`.
 
+import { createTtlCache, digestValue } from "./shared.mjs";
+
 const CATALOG_URL = "https://api.cursor.com";
 const API_ENDPOINT = "https://api2.cursor.sh";
 const TIMEOUT_MS = 10_000;
 export const CATALOG_TTL_MS = 30 * 60_000;
+export const LIMITS_TTL_MS = 30_000;
 
 const WINDOWS = [
   { id: "totalPercentUsed", label: "Overall" },
@@ -86,13 +89,14 @@ function modelOf(item) {
 
 /** `{models, account?}`: the account label is left out when the team blocks it (HTTP 403 not plan_required), as T3 does. */
 export function createCatalogReader({ fetch: fetchImpl = globalThis.fetch, env = process.env, apiKey, resolveApiKey, now = Date.now } = {}) {
-  const baseUrl = (str(env.CURSOR_BACKEND_URL) ?? CATALOG_URL).replace(/\/$/, "");
-  let cached;
-  return async function readCatalog(opts) {
+  const cache = createTtlCache({ ttlMs: CATALOG_TTL_MS, maxEntries: 16, now });
+  async function readCatalog(opts = {}) {
+    const callEnv = opts.env ?? env;
+    const baseUrl = (str(callEnv.CURSOR_BACKEND_URL) ?? CATALOG_URL).replace(/\/$/, "");
     const activeKey = typeof resolveApiKey === "function" ? await resolveApiKey(opts) : apiKey;
     if (!activeKey) throw new ReaderError("API key required. Save a Cursor API key or sign in to load the Cursor model catalog.", "auth");
     const headers = () => ({ authorization: `Bearer ${activeKey}`, accept: "application/json" });
-    if (cached && cached.key === activeKey && cached.until > now()) return cached.value;
+    return cache.get(digestValue({ baseUrl, activeKey }), async () => {
     const [me, list] = await Promise.all([
       getJson(fetchImpl, `${baseUrl}/v1/me`, { headers: headers() }, "account").catch((error) => {
         if (error.status === 403 && error.code !== "plan_required") return undefined;
@@ -111,10 +115,11 @@ export function createCatalogReader({ fetch: fetchImpl = globalThis.fetch, env =
           ...(str(me.userLastName) ? { lastName: me.userLastName } : {}),
         }
       : undefined;
-    const value = { models, ...(account ? { account } : {}) };
-    if (models.length > 0) cached = { key: activeKey, value, until: now() + CATALOG_TTL_MS };
-    return value;
-  };
+    return { models, ...(account ? { account } : {}) };
+    }, { shouldCache: (v) => v.models.length > 0, bypass: opts.refresh === true });
+  }
+  readCatalog.invalidate = () => cache.clear();
+  return readCatalog;
 }
 
 const finiteNum = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -145,28 +150,42 @@ export function cursorUsageToLimits(response, checkedAt) {
     : { checkedAt, windows: [], unavailable: "unsupported" };
 }
 
-export function createLimitsReader({ fetch: fetchImpl = globalThis.fetch, env = process.env, apiKey, resolveApiKey, now = Date.now } = {}) {
-  return async function readLimits(opts) {
+export function createLimitsReader({ fetch: fetchImpl = globalThis.fetch, env = process.env, apiKey, resolveApiKey, now = Date.now, ttlMs = LIMITS_TTL_MS } = {}) {
+  const cache = createTtlCache({ ttlMs, maxEntries: 16, now });
+  async function readLimits(opts = {}) {
     const checkedAt = new Date(now()).toISOString();
     try {
-      const endpoint = (str(env.CURSOR_API_ENDPOINT) ?? API_ENDPOINT).replace(/\/$/, "");
-      let token = str(env.CURSOR_AUTH_TOKEN?.trim());
+      const callEnv = opts.env ?? env;
+      const endpoint = (str(callEnv.CURSOR_API_ENDPOINT) ?? API_ENDPOINT).replace(/\/$/, "");
+      let token = str(callEnv.CURSOR_AUTH_TOKEN?.trim());
       const activeKey = !token ? (typeof resolveApiKey === "function" ? await resolveApiKey(opts) : apiKey) : undefined;
-      if (!token && activeKey) {
-        if (endpoint !== API_ENDPOINT) return { checkedAt, windows: [], unavailable: "unsupported", message: "Cursor usage for an API key requires the default Cursor endpoint." };
-        const exchanged = await getJson(fetchImpl, `${API_ENDPOINT}/auth/exchange_user_api_key`, { method: "POST", headers: { authorization: `Bearer ${activeKey}`, "content-type": "application/json" }, body: "{}" }, "key exchange");
-        token = str(exchanged?.accessToken);
+      if (!token && !activeKey) return { checkedAt, windows: [], unavailable: "unsupported" };
+      if (!token && activeKey && endpoint !== API_ENDPOINT) {
+        return { checkedAt, windows: [], unavailable: "unsupported", message: "Cursor usage for an API key requires the default Cursor endpoint." };
       }
-      if (!token) return { checkedAt, windows: [], unavailable: "unsupported" };
-      const body = await getJson(
-        fetchImpl,
-        `${endpoint}/aiserver.v1.DashboardService/GetCurrentPeriodUsage`,
-        { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "connect-protocol-version": "1", "x-cursor-client-type": "cli" }, body: "{}" },
-        "usage",
+      return await cache.get(
+        digestValue({ endpoint, token, activeKey }),
+        async () => {
+          let bearer = token;
+          if (!bearer && activeKey) {
+            const exchanged = await getJson(fetchImpl, `${API_ENDPOINT}/auth/exchange_user_api_key`, { method: "POST", headers: { authorization: `Bearer ${activeKey}`, "content-type": "application/json" }, body: "{}" }, "key exchange");
+            bearer = str(exchanged?.accessToken);
+          }
+          if (!bearer) return { checkedAt, windows: [], unavailable: "unsupported" };
+          const body = await getJson(
+            fetchImpl,
+            `${endpoint}/aiserver.v1.DashboardService/GetCurrentPeriodUsage`,
+            { method: "POST", headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json", "connect-protocol-version": "1", "x-cursor-client-type": "cli" }, body: "{}" },
+            "usage",
+          );
+          return cursorUsageToLimits(body, checkedAt);
+        },
+        { shouldCache: (v) => !v.unavailable, bypass: opts.refresh === true },
       );
-      return cursorUsageToLimits(body, checkedAt);
     } catch {
       return { checkedAt, windows: [], unavailable: "probeFailed", message: "Cursor could not read usage limits." };
     }
-  };
+  }
+  readLimits.invalidate = () => cache.clear();
+  return readLimits;
 }

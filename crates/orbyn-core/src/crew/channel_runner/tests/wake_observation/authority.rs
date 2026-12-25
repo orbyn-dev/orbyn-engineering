@@ -202,7 +202,6 @@ async fn permission_approval_budget_and_scope_changes_are_named_reasons() {
         turn_budget: 20,
         turns_used: 0,
         step_count: 0,
-        turn_budget_hit: false,
     };
     {
         let mut reg = core.crew.channel_runs.lock().unwrap();
@@ -274,7 +273,6 @@ async fn progress_and_drain_state_changes_do_not_change_the_plan() {
                 turn_budget: 20,
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }
@@ -322,7 +320,6 @@ async fn progress_and_drain_state_changes_do_not_change_the_plan() {
         entry.turns_used = 7;
         entry.step_count = 3;
         entry.waiting_approval = true;
-        entry.turn_budget_hit = true;
     }
     core.crew
         .bot_drain

@@ -1,15 +1,17 @@
 import type { JSX } from "react";
 import { LinkButton } from "../../../../ui/controls";
 import { BotFace } from "../../bot-faces";
-import { routeHref } from "../../../../product/state/route";
-import { ACTIVITY_RUN_LEGEND_ENTRIES, ACTIVITY_RUN_LEGEND_GOAL, ACTIVITY_RUN_LEGEND_HEADING, ACTIVITY_RUN_LEGEND_LABEL, ACTIVITY_RUN_LEGEND_PARTIAL, ACTIVITY_RUN_LEGEND_PROJECTION } from "../../shared/continuityCopy";
+import { resolveConfiguredBotAvatar, useCrewProfiles } from "../crewProfileStore";
 import type { ActivityRunRow } from "./activityRunRowsModel";
 import "./activityRunRows.css";
 
 function RunRow({ row }: { row: ActivityRunRow }): JSX.Element {
+  const global = useCrewProfiles((state) => state.global);
+  const role = row.botRole ?? "custom";
+  const avatar = resolveConfiguredBotAvatar(global, undefined, role);
   return (
     <article className="ch-run-row" role="listitem" data-run-row={row.kind} data-run-tone={row.tone}>
-      <BotFace role="qa" phaseSeed={row.id} state={row.tone === "warn" ? "waiting" : "idle"} size={28} halo animated={false} />
+      <BotFace role={role} faceStyle={avatar.faceStyle} shape={avatar.silhouetteShape} color={avatar.color} sunglasses={avatar.sunglasses} phaseSeed={row.id} state={row.tone === "warn" ? "waiting" : "idle"} size={28} halo animated={false} />
       <div className="ch-run-main">
         <div className="ch-run-line">
           <strong>{row.title}</strong>
@@ -22,39 +24,14 @@ function RunRow({ row }: { row: ActivityRunRow }): JSX.Element {
   );
 }
 
-/** Activity run rows: stale/unknown absent facts produce no row; E1/E2 legend link is a Pass 643 target. */
-export function ActivityRunRows({ rows, projectId }: { rows: readonly ActivityRunRow[]; projectId: string }): JSX.Element | null {
+/** Activity run rows: stale/unknown absent facts produce no row. */
+export function ActivityRunRows({ rows }: { rows: readonly ActivityRunRow[] }): JSX.Element | null {
   if (rows.length === 0) return null;
   return (
     <div className="ch-run-wrap">
       <div className="ch-run-list" role="list" aria-label="Run state">
         {rows.map((row) => <RunRow key={row.id} row={row} />)}
       </div>
-      <div className="ch-run-foot">
-        <a
-          className="ch-run-legend-link"
-          href={routeHref({ name: "crew", tab: "activity", repo: projectId })}
-          onClick={(event) => {
-            event.preventDefault();
-            const target = document.getElementById("run-legend");
-            target?.scrollIntoView?.({ block: "nearest" });
-            target?.focus?.();
-          }}
-        >
-          {ACTIVITY_RUN_LEGEND_LABEL}
-        </a>
-      </div>
-      <section id="run-legend" className="ch-run-legend" tabIndex={-1} aria-label={ACTIVITY_RUN_LEGEND_HEADING} data-legend="partial">
-        <h3>{ACTIVITY_RUN_LEGEND_HEADING}</h3>
-        <p data-legend="partial"><b>Partial legend.</b> {ACTIVITY_RUN_LEGEND_PARTIAL}</p>
-        <p>{ACTIVITY_RUN_LEGEND_GOAL}</p>
-        <dl>
-          {ACTIVITY_RUN_LEGEND_ENTRIES.map((entry) => (
-            <div key={entry.label}><dt>{entry.label}</dt><dd>{entry.note}</dd></div>
-          ))}
-        </dl>
-        <p data-projection="policy-turn-budget-stop-label">{ACTIVITY_RUN_LEGEND_PROJECTION}</p>
-      </section>
     </div>
   );
 }

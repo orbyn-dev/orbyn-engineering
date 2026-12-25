@@ -11,10 +11,10 @@ use crate::assert_budget;
 
 #[test]
 fn thread_stays_within_wire_budget() {
-    // Pinned to the current 22 top-level fields on `Thread` (13 when optional
+    // Pinned to the current 23 top-level fields on `Thread` (13 when optional
     // `skip_serializing_if` fields are absent/empty/false).
     // 2 KiB per thread row keeps sidebar thread lists fast at scale.
-    const MAX_FIELDS: usize = 22;
+    const MAX_FIELDS: usize = 23;
     const MINIMAL_FIELDS: usize = 13;
     const MAX_BYTES: usize = 2048;
 
@@ -41,6 +41,8 @@ fn thread_stays_within_wire_budget() {
             error: None,
             started_at: "2026-12-14T03:00:00Z".to_owned(),
             ended_at: None,
+            chief_comms_mode: None,
+            chief_silent_handoff: false,
         }),
         last_run_state: Some(RunState::Completed),
         created_at: "2026-12-14T02:55:00Z".to_owned(),
@@ -82,6 +84,7 @@ fn thread_stays_within_wire_budget() {
             customized: false,
             applied_at: "2026-12-14T02:56:00Z".to_owned(),
         }),
+        last_run_silent_handoff: Some(true),
     };
     assert_budget(
         "Thread (representative)",
@@ -113,6 +116,7 @@ fn thread_stays_within_wire_budget() {
         source: None,
         imported_at: None,
         profile_application: None,
+        last_run_silent_handoff: None,
     };
     let minimal_val = serde_json::to_value(&minimal).unwrap();
     let minimal_obj = minimal_val.as_object().unwrap();
@@ -126,6 +130,7 @@ fn thread_stays_within_wire_budget() {
         "source",
         "imported_at",
         "profile_application",
+        "last_run_silent_handoff",
     ] {
         assert!(
             !minimal_obj.contains_key(omitted),

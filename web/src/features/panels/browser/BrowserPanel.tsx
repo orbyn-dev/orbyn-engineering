@@ -1,4 +1,5 @@
-import { AppWindow, ArrowLeft, ArrowRight, Clock, CloudOff, Crosshair, EyeOff, Hand, Lock, LockOpen, MoreHorizontal, Plus, RotateCw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Clock, CloudOff, Crosshair, EyeOff, Hand, Lock, LockOpen, MoreHorizontal, Plus, RotateCw, X } from "lucide-react";
+import "../../../styles/browser.css";
 import { useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import { changePreviewView, clearPreview, clearPreviewConsole, closePreview, listPreviewTabs, navigatePreview, openPreview, popOutPreview, previewRecordingEndpoint, reloadPreview, resizePreview, setPreviewControl, stepPreviewHistory, stopPreview } from "../api";
 import type { PickedElement, PreviewTab } from "../../../api/types";
@@ -46,13 +47,13 @@ function OfflineNotice({ onRetry }: { onRetry(): void }) {
 /** Only the primary embedded view remembers its selected service tab across tool switches. */
 type PreviewSelection = RefObject<{ threadId: string; id: string } | null>;
 
-export function BrowserPanel({ threadId, selection }: { threadId: string; selection?: PreviewSelection }) {
+export function BrowserPanel({ threadId, selection, inPanelHost = false }: { threadId: string; selection?: PreviewSelection; inPanelHost?: boolean }) {
   const moved = useBrowserPanels((state) => state.moved[threadId]);
   const move = useBrowserPanels((state) => state.move);
   return (
     <div className="browser-panels">
       <section className="browser-view" aria-label="Browser panel">
-        <BrowserView threadId={threadId} selection={selection} excludedTabId={moved} onMove={(id) => move(threadId, id)} />
+        <BrowserView threadId={threadId} selection={selection} excludedTabId={moved} inPanelHost={inPanelHost} onMove={(id) => move(threadId, id)} />
       </section>
       {moved ? <section className="browser-view" aria-label="Second Browser panel">
         <BrowserView threadId={threadId} onlyTabId={moved} onMove={() => move(threadId, null)} />
@@ -61,13 +62,15 @@ export function BrowserPanel({ threadId, selection }: { threadId: string; select
   );
 }
 
-export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onMove, detached = false }: {
+export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onMove, detached = false, inPanelHost = false }: {
   threadId: string;
   selection?: PreviewSelection;
   onlyTabId?: string;
   excludedTabId?: string;
   onMove?(tabId: string): void;
   detached?: boolean;
+  /** True when mounted inside PanelHost, which already provides the Browser tab header. */
+  inPanelHost?: boolean;
 }) {
   const chrome = useRef<HTMLDivElement>(null);
   const ownsFocus = () => Boolean(chrome.current?.contains(document.activeElement)) ||
@@ -95,6 +98,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   const [sizeProblem, setSizeProblem] = useState<string | null>(null);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [clearedConsoleIds, setClearedConsoleIds] = useState<Record<string, number>>({});
+  const consoleClears = useRef(new Map<string, { confirmed: number; pending: Map<symbol, number> }>());
   /** What is being confirmed, with the tab the menu was opened for: a tab list change must not move it to another tab. */
   const [confirming, setConfirming] = useState<{ kind: ClearKind; tabId: string } | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -124,9 +128,36 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
   const consoleErrorCount = consoleEntries.filter((entry) => entry.level === "error").length;
   const clearConsoleForActive = () => {
     if (!active) return;
+    const tabId = active.id;
     const latestId = consoleEntries.at(-1)?.id ?? 0;
-    if (latestId > 0) setClearedConsoleIds((all) => ({ ...all, [active.id]: latestId }));
-    void clearPreviewConsole(threadId, active.id).then(reload, () => undefined);
+    const key = `${threadId}:${tabId}`;
+    let state = consoleClears.current.get(key);
+    if (!state) {
+      state = { confirmed: 0, pending: new Map() };
+      consoleClears.current.set(key, state);
+    }
+    const token = Symbol();
+    const syncWatermark = () => {
+      const next = Math.max(state.confirmed, ...state.pending.values());
+      setClearedConsoleIds((all) => (all[tabId] === next ? all : { ...all, [tabId]: next }));
+    };
+    if (latestId > 0) {
+      state.pending.set(token, latestId);
+      syncWatermark();
+    }
+    void clearPreviewConsole(threadId, tabId).then(
+      () => {
+        state.pending.delete(token);
+        state.confirmed = Math.max(state.confirmed, latestId);
+        syncWatermark();
+        reload();
+      },
+      (failure: unknown) => {
+        state.pending.delete(token);
+        syncWatermark();
+        pushToast(`Couldn't clear console. ${toFailure(failure).message}`, "failed");
+      },
+    );
   };
 
   const remember = (url: string) => {
@@ -303,7 +334,6 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
       ],
     },
     { label: toolbar ? "Hide device toolbar" : "Show device toolbar", separatorBefore: true, onSelect: () => setToolbar(!toolbar) },
-    ...(!detached ? [{ label: "Float over chat", onSelect: () => useUi.getState().setPreviewFloat({ threadId, tabId: tab.id }) }] : []),
     ...(onMove ? [{ label: onlyTabId ? "Move to Browser panel" : "Move to another panel", onSelect: () => onMove(tab.id) }] : []),
     { label: "Open in separate window", disabled: !inDesktopApp(), onSelect: () => void act(() => popOutPreview(threadId, tab.id)) },
     { label: "Clear cookies", separatorBefore: true, destructive: true, onSelect: () => setConfirming({ kind: "cookies", tabId: tab.id }) },
@@ -357,9 +387,17 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
     reload();
   };
 
+  const hideRedundantTabs = inPanelHost && !onlyTabId && list.length <= 1 && !draftTab;
+  const startNewTab = (priv: boolean) => {
+    setAddress("");
+    setProfile("");
+    setPrivate(priv);
+    setDraftTab(true);
+  };
+
   return (
-    <div ref={chrome} className="browser-panel">
-      {waitsForNetwork && list.length === 0 ? null : <div className="browser-tabs" role="tablist" aria-label="Browser tabs">
+    <div ref={chrome} className="browser-panel" data-panel-host={inPanelHost ? "true" : undefined}>
+      {(waitsForNetwork && list.length === 0) || hideRedundantTabs ? null : <div className="browser-tabs" role="tablist" aria-label="Browser tabs">
         {list.map((tab) => (
           <span key={tab.id} className="surface-tab" data-selected={tab.id === active?.id || undefined}>
             <button
@@ -368,6 +406,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
               aria-selected={tab.id === active?.id}
               onClick={() => {
                 setDraftTab(false);
+                setPrivate(false);
                 setActiveId(tab.id);
               }}
             >
@@ -382,46 +421,20 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
             </IconButton>
           </span>
         ))}
-        {!onlyTabId ? <><IconButton
-          label="New tab"
-          onClick={() => {
-            setAddress("");
-            setProfile("");
-            setPrivate(false);
-            setDraftTab(true);
-          }}
-        >
+        {!onlyTabId ? <><IconButton label="New tab" onClick={() => startNewTab(false)}>
           <Plus size={14} aria-hidden />
         </IconButton>
-        <IconButton
-          label="New private tab"
-          onClick={() => {
-            setAddress("");
-            setProfile("");
-            setPrivate(true);
-            setDraftTab(true);
-          }}
-        >
+        <IconButton label="New private tab" onClick={() => startNewTab(true)}>
           <EyeOff size={14} aria-hidden />
         </IconButton></> : null}
-        {active && !detached && inDesktopApp() ? (
-          <span className="browser-popout">
-            <IconButton
-              label="Open in separate window"
-              onClick={() => void act(() => popOutPreview(threadId, active.id))}
-            >
-              <AppWindow size={14} aria-hidden />
-            </IconButton>
-          </span>
-        ) : null}
         {onlyTabId && onMove ? <IconButton label="Close second Browser panel" onClick={() => onMove(onlyTabId)}><X size={14} aria-hidden /></IconButton> : null}
       </div>}
       {waitsForNetwork ? <OfflineNotice onRetry={retryNetwork} /> : <>
       <div className="browser-bar">
-        <IconButton label="Back" disabled={!active?.can_go_back} onClick={() => step(true)}>
+        <IconButton label="Page back" disabled={!active?.can_go_back} onClick={() => step(true)}>
           <ArrowLeft size={14} aria-hidden />
         </IconButton>
-        <IconButton label="Forward" disabled={!active?.can_go_forward} onClick={() => step(false)}>
+        <IconButton label="Page forward" disabled={!active?.can_go_forward} onClick={() => step(false)}>
           <ArrowRight size={14} aria-hidden />
         </IconButton>
         <IconButton label="Reload" disabled={!active} onClick={() => go(shown)}>
@@ -445,6 +458,16 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
             <option key={url} value={url} />
           ))}
         </datalist>
+        {hideRedundantTabs && active ? (
+          <IconButton label="New tab" onClick={() => startNewTab(false)}>
+            <Plus size={14} aria-hidden />
+          </IconButton>
+        ) : null}
+        {hideRedundantTabs ? (
+          <IconButton label="New private tab" pressed={isPrivate && !active} onClick={() => startNewTab(true)}>
+            <EyeOff size={14} aria-hidden />
+          </IconButton>
+        ) : null}
         {active ? (
           <>
             {!detached ? <IconButton label={disconnected ? "Pick element, unavailable" : "Pick an element"} pressed={picking && !disconnected} disabled={disconnected} onClick={() => setPicking(!picking)}>

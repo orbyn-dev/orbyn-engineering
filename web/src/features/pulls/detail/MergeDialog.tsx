@@ -7,6 +7,7 @@ import { pullsApi, pullsIn } from "../api";
 import { PullRepoScope, repoPart, usePullRepo } from "./pullRepo";
 import type { PullRequestDetail } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { ForgeIdentityBanner } from "../../../product/ui/forge-identity/ForgeIdentityBanner";
 import { Button, Field } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { NativeSelect } from "../../../ui/native";
@@ -51,6 +52,7 @@ export function MergeDialog({
   const stripping = chosen ?? credits.data === true;
   const [body, setBody] = useState(detail.body);
   const [busy, setBusy] = useState(false);
+  const [identityBlocked, setIdentityBlocked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   // The head the person was looking at when the dialog opened, whatever the page reads since.
@@ -135,12 +137,18 @@ export function MergeDialog({
           <Button data-dialog-focus onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button tone="primary" busy={busy} onClick={() => void merge()}>
+          <Button tone="primary" busy={busy} disabled={identityBlocked} onClick={() => void merge()}>
             {auto ? "Enable auto-merge" : "Merge"}
           </Button>
         </>
       }
     >
+      <ForgeIdentityBanner
+        projectId={projectId}
+        repoId={repoId}
+        onBlockedChange={setIdentityBlocked}
+        onManageAccounts={onClose}
+      />
       <p className="field-hint">
         {METHOD_WORDS[method] ?? "Squash and merge"} #{number} into {detail.pull.base}.
       </p>

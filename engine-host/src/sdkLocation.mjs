@@ -1,10 +1,10 @@
-// Where the host loads the Claude and Cursor SDKs from. They are dependencies shipped as a `node_modules` folder beside the
+// Where the host loads the Cursor SDK from. It is a dependency shipped as a `node_modules` folder beside the
 // host (engine-host/scripts/prepare-sdks.mjs, docs/sdk-default-plan.md step 4), because the single executable cannot hold their
 // native files. Order: an override env var, then `sdk/node_modules/<pkg>` beside the executable, then `../Resources/sdk/...`
 // (the macOS app bundle: Contents/MacOS/<host> next to Contents/Resources), else the bare package name (development).
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 /** Candidate folders that may hold `node_modules/<package>`, first match wins. */
 export const sdkRoots = (execPath) => {
@@ -55,6 +55,40 @@ export function findSdkEntry(name, { execPath = process.execPath, exists = exist
     if (exists(entry)) return entry;
   }
   return undefined;
+}
+
+function hasNodeModuleEntry(name, startDir, { exists, readText }) {
+  let dir = resolve(startDir);
+  while (true) {
+    const pkgDir = join(dir, "node_modules", name);
+    const manifestPath = join(pkgDir, "package.json");
+    if (exists(manifestPath)) {
+      try {
+        return exists(packageEntry(pkgDir, JSON.parse(readText(manifestPath))));
+      } catch {
+        return false;
+      }
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+}
+
+/** Fast O(1) non-importing check for whether `name` (or `override`) resolves to an existing entry on disk. */
+export function sdkPresent(override, name, options = {}) {
+  const exists = options.exists ?? existsSync;
+  const readText = options.readText ?? ((p) => readFileSync(p, "utf8"));
+  const start = options.startDir ?? (process.argv[1] ? dirname(resolve(process.argv[1])) : process.cwd());
+  if (override) {
+    if (override.startsWith("file://")) {
+      try { return exists(fileURLToPath(override)); } catch { return false; }
+    }
+    if (isAbsolute(override)) return exists(override);
+    return hasNodeModuleEntry(override, start, { exists, readText }) || hasNodeModuleEntry(override, process.cwd(), { exists, readText });
+  }
+  if (findSdkEntry(name, options) !== undefined) return true;
+  return hasNodeModuleEntry(name, start, { exists, readText }) || hasNodeModuleEntry(name, process.cwd(), { exists, readText });
 }
 
 /**

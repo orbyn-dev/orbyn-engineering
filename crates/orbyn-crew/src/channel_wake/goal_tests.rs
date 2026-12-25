@@ -105,7 +105,7 @@ fn goal_progress_requires_a_ready_successor_and_an_active_goal_with_budget() {
     goal::control(&mut goal, "pause", None).unwrap();
     assert!(wake.take_goal_progress("parent", &goal, 2).is_none());
     goal::control(&mut goal, "resume", None).unwrap();
-    assert!(wake.reserve_goal_wake("parent", 1));
+    assert!(wake.reserve_batch_wake("parent", 1));
     assert!(wake.take_goal_progress("parent", &goal, 1).is_none());
     claim(&mut goal, "c");
     assert!(wake.take_goal_progress("parent", &goal, 2).is_none());
@@ -127,4 +127,27 @@ fn goal_progress_enqueue_failure_restores_results_without_reviving_cancelled_wor
     wake.rollback_failed_wake("parent", retry, true);
     assert!(!wake.has_pending_batches("parent"));
     assert!(!wake.on_bot_settled("parent", done("b"), 1).changed);
+}
+
+#[test]
+fn goal_followup_and_batch_wakes_have_separate_persisted_counters() {
+    let mut wake = ChannelWakeCoordinator::default();
+    assert!(wake.reserve_goal_wake("parent", 1));
+    assert!(!wake.reserve_goal_wake("parent", 1));
+    assert_eq!(wake.goal_wakes_for("parent"), 1);
+    assert_eq!(wake.batch_wakes_for("parent"), 0);
+    wake.register_delegation("parent", "lead", "work");
+    wake.on_parent_run_ended("parent", "lead", RunState::Completed, 1);
+    let batch = wake.on_bot_settled("parent", done("work"), 1).ready;
+    assert!(
+        batch.is_some(),
+        "a goal follow-up wake must not consume the batch allowance"
+    );
+    assert_eq!(wake.batch_wakes_for("parent"), 1);
+    let mut restored = ChannelWakeCoordinator::from_persisted(wake.snapshot());
+    assert_eq!(restored.goal_wakes_for("parent"), 1);
+    assert_eq!(restored.batch_wakes_for("parent"), 1);
+    assert!(restored.on_human_message("parent"));
+    assert_eq!(restored.goal_wakes_for("parent"), 0);
+    assert_eq!(restored.batch_wakes_for("parent"), 0);
 }

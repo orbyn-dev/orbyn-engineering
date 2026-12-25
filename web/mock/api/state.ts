@@ -21,6 +21,7 @@ import type { InstallOutcome } from "../../src/generated/InstallOutcome.ts";
 import type { ProviderEntry } from "../../src/generated/ProviderEntry.ts";
 import type { RecentRequests } from "../../src/generated/RecentRequests.ts";
 import type { AntigravityStatus } from "../../src/features/settings/providers/antigravity/antigravityApi.ts";
+import type { OrgBillingConnection } from "../../src/generated/OrgBillingConnection.ts";
 import { createAccountMock } from "../account.ts";
 import { createBackgroundMock } from "../background.ts";
 import { createBacktestMock } from "../backtest.ts";
@@ -28,7 +29,7 @@ import { boardCardState } from "../board.ts";
 import { createCapacityMock } from "../capacity.ts";
 import { createCodeModeMock } from "../codemode.ts";
 import { createCrewMock } from "../crew.ts";
-import { createCrewBriefMock } from "../crewBrief.ts";
+import { createCrewBriefMock, createCrewNextgenMock } from "../crewBrief.ts";
 import { createCrewChannelMock } from "../crewChannel.ts";
 import { createDeviceToolsMock } from "../deviceTools.ts";
 import { createEscapesMock } from "../escapes.ts";
@@ -45,9 +46,13 @@ import type { UploadedAttachment } from "../crew/directAttachments.ts";
 import { createOracleMock } from "../oracle.ts";
 import { preferenceCatalog } from "../preferenceCatalog.ts";
 import { createPluginsMock } from "./plugins.ts";
+import { createHarnessMock } from "./harness/store.ts";
+import { createMemoryMock } from "./memory/store.ts";
+import { createDigestScheduleMock, createEngineHostMock } from "./qa/tools.ts";
 import { createQuestionsMock } from "../questions.ts";
 import { createReviewControlsMock } from "../reviewControls.ts";
 import { createSecretsMock } from "../secrets.ts";
+import { createVaultMock } from "../vault/index.ts";
 import { createSemMock } from "../sem.ts";
 import { createSessionPlansMock } from "../sessionPlans.ts";
 import { createSkillProposalsMock } from "../skillProposals.ts";
@@ -59,6 +64,7 @@ export function createMockContext(options: MockOptions = {}) {
   const stepMs = options.stepMs ?? 90;
   const lessonsMock = createLessonsMock();
   const sessionPlans = createSessionPlansMock();
+  const needsYouMock = createNeedsYouMock();
 
   const ctx = {
     stepMs,
@@ -101,6 +107,7 @@ export function createMockContext(options: MockOptions = {}) {
     idCounter: 0,
     preferenceValues: {} as Record<string, JsonValue>,
     preferenceOverrides: {} as Record<string, Record<string, JsonValue>>,
+    orgBillingConnections: [] as OrgBillingConnection[],
     preferenceDefaults: {
       ...preferenceCatalog,
       default_thread_env_mode: "local",
@@ -151,18 +158,24 @@ export function createMockContext(options: MockOptions = {}) {
     stepWatches: createStepWatchesMock(),
     foldersMock: createFoldersMock(),
     keybindingsMock: createKeybindingsMock(),
-    needsYouMock: createNeedsYouMock(),
-    crewNotifyMock: null as unknown as ReturnType<typeof createCrewNotifyMock>,
+    needsYouMock,
+    crewNotifyMock: createCrewNotifyMock(needsYouMock),
     workflowsMock: null as unknown as ReturnType<typeof createWorkflowsMock>,
     deviceToolsMock: createDeviceToolsMock(),
+    vaultMock: createVaultMock(),
     semMock: createSemMock(),
     pluginsMock: createPluginsMock(),
 
     // Wired below after `ctx` exists so closures see live `ctx.projects` / `ctx.threads`.
     explorerRoute: null as unknown as ReturnType<typeof createExplorerMock>,
     crewBriefMock: null as unknown as ReturnType<typeof createCrewBriefMock>,
+    crewNextgenMock: createCrewNextgenMock(),
     proposalsMock: null as unknown as ReturnType<typeof createSkillProposalsMock>,
     secretsMock: null as unknown as ReturnType<typeof createSecretsMock>,
+    memoryMock: createMemoryMock(),
+    harnessMock: null as unknown as ReturnType<typeof createHarnessMock>,
+    digestScheduleMock: createDigestScheduleMock(),
+    engineHostMock: createEngineHostMock(),
 
     nextId(prefix: string): string {
       return `${prefix}-${++ctx.idCounter}`;
@@ -356,7 +369,6 @@ export function createMockContext(options: MockOptions = {}) {
   };
 
   // Wired after ctx exists so the session-view and job-log mock reads see live threads/projects.
-  ctx.crewNotifyMock = createCrewNotifyMock(ctx.needsYouMock);
   ctx.workflowsMock = createWorkflowsMock(() => ctx.projects.map((project) => project.id));
   ctx.crewChannelMock = createCrewChannelMock({
     threads: () => ctx.threads,
@@ -373,6 +385,18 @@ export function createMockContext(options: MockOptions = {}) {
     knownRepo: (repo) => ctx.projects.some((one) => one.id === repo),
   });
   ctx.secretsMock = createSecretsMock(() => ctx.projects.map((project) => ({ id: project.id, name: project.name })));
+  ctx.harnessMock = createHarnessMock({
+    now: () => ctx.now(),
+    onCatalogChanged: (models) => {
+      ctx.modelLists["orbyn-harness"] = models;
+      const harness = ctx.engines.find((engine) => engine.id === "orbyn-harness");
+      if (harness) {
+        const ready = models.models.length > 0;
+        harness.auth = ready ? "logged_in" : "logged_out";
+        harness.problem = ready ? null : fixtures.ORBYN_HARNESS_SETUP_PROBLEM;
+      }
+    },
+  });
 
   return ctx;
 }

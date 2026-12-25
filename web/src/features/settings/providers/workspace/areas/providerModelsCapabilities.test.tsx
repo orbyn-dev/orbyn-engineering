@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../../../mock/api";
 import { useConnection } from "../../../../../product/state/connection";
 import { useModelStore } from "../../../../../product/state/modelStore";
-import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
 import { installMockFetch } from "../../../../../test-support";
 import { ProvidersSection } from "../../Providers";
@@ -15,16 +14,15 @@ beforeEach(() => {
   mock = installMockFetch();
   useConnection.setState({ offline: false });
   useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
-  useUi.setState({ modelHidden: [], modelOrder: [] });
 });
 afterEach(() => {
   useConnection.setState({ offline: false });
 });
 
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
 };
 
 async function show(scenario: string, provider: string, ids: string[]) {

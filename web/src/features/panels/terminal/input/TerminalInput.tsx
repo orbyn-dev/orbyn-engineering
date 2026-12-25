@@ -1,7 +1,9 @@
 import { History, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { api } from "../../../../api/client";
+import { isMacClient } from "../../../../lib/platform";
 import { toFailure } from "../../../../lib/useAsync";
+import { formatShortcutChord } from "../../../../product/shell/shortcutLabels";
 import { routeHref } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -97,7 +99,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   // Tab on a word nothing matches says so in one quiet row, once a folder listing is no longer being waited for.
   const noMatch = explicit && word !== "" && completion === null && searching === null && held === null && !dismissed && route.target !== "engine" && listing !== "loading" && !waitingOnPath;
 
-  // A new thread or terminal starts clean; the timer ends the Undo offer.
+  // The timer ends the Undo offer.
   useEffect(() => {
     if (!sent) return;
     const timer = setTimeout(() => setSent(null), UNDO_MS);
@@ -236,7 +238,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
     const meta = event.metaKey || event.ctrlKey;
-    const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
+    const isMac = isMacClient();
     const clearMod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     if (clearMod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
       event.preventDefault();
@@ -437,7 +439,7 @@ export function TerminalInput({ threadId, keyOf }: { threadId: string; keyOf: st
           </button>
         ) : null}
         <span className="term-input-hints">
-          {route.target === "engine" ? "↵ Send" : "↵ Run"} · {typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⌘K Clear" : "Ctrl+K Clear"}
+          {route.target === "engine" ? "↵ Send" : "↵ Run"} · {`${formatShortcutChord("mod+k")} Clear`}
         </span>
       </p>
     </div>

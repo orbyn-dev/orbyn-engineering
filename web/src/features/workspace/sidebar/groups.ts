@@ -1,4 +1,8 @@
-import type { Project, Thread, UpdateThread } from "../../../api/types";
+import type { Project, RunState, Thread, UpdateThread } from "../../../api/types";
+
+/** The server's current state for a thread. The UI derives nothing further. */
+export const threadRunState = (thread: Thread): RunState | null =>
+  thread.active_run?.state ?? thread.last_run_state;
 
 const DAY_MS = 86_400_000;
 
@@ -394,4 +398,96 @@ export function drawnOrder(input: {
     ...(input.groupOpen("snoozed") ? sections.snoozed : []),
     ...(input.groupOpen("settled") ? input.settled : []),
   ];
+}
+
+const STAMP_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+function compact24Stamp(iso: string, includeSeconds: boolean, now = new Date()): string | null {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  const hhmm = `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
+  const clock = includeSeconds ? `${hhmm}:${pad2(at.getSeconds())}` : hhmm;
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+  if (days === 0) return clock;
+  if (days === 1) return `Yesterday ${clock}`;
+  return `${at.getDate()} ${STAMP_MONTHS[at.getMonth()]} ${clock}`;
+}
+
+/** Disambiguate threads that share an identical visible title within the same folder or section. */
+export function collectDuplicateDisambiguators(lists: readonly (readonly Thread[])[]): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  for (const list of lists) {
+    const byTitle = new Map<string, Thread[]>();
+    for (const thread of list) {
+      const group = byTitle.get(thread.title);
+      if (group) group.push(thread);
+      else byTitle.set(thread.title, [thread]);
+    }
+    for (const group of byTitle.values()) {
+      if (group.length < 2) continue;
+      const minStamps = new Map<string, string>();
+      const minCounts = new Map<string, number>();
+      for (const thread of group) {
+        const stamp = compact24Stamp(thread.updated_at, false);
+        if (!stamp) continue;
+        minStamps.set(thread.id, stamp);
+        minCounts.set(stamp, (minCounts.get(stamp) ?? 0) + 1);
+      }
+      const resolved = new Map<string, string>();
+      const resolvedCounts = new Map<string, number>();
+      for (const thread of group) {
+        const base = minStamps.get(thread.id);
+        if (!base) continue;
+        const stamp = (minCounts.get(base) ?? 0) > 1 ? compact24Stamp(thread.updated_at, true) ?? base : base;
+        resolved.set(thread.id, stamp);
+        resolvedCounts.set(stamp, (resolvedCounts.get(stamp) ?? 0) + 1);
+      }
+      const createdById = new Map<string, string>();
+      const createdCounts = new Map<string, number>();
+      for (const thread of group) {
+        const stamp = resolved.get(thread.id);
+        if (!stamp || (resolvedCounts.get(stamp) ?? 0) < 2) continue;
+        const created = compact24Stamp(thread.created_at, true);
+        if (!created || created === stamp) continue;
+        createdById.set(thread.id, created);
+        const key = `${stamp}\0${created}`;
+        createdCounts.set(key, (createdCounts.get(key) ?? 0) + 1);
+      }
+      const usedFinal = new Set<string>();
+      const dupIndex = new Map<string, number>();
+      for (const thread of group) {
+        const stamp = resolved.get(thread.id);
+        if (!stamp) continue;
+        if ((resolvedCounts.get(stamp) ?? 0) === 1) {
+          usedFinal.add(stamp);
+          out.set(thread.id, stamp);
+          continue;
+        }
+        const created = createdById.get(thread.id);
+        const createdUnique = created !== undefined && (createdCounts.get(`${stamp}\0${created}`) ?? 0) === 1;
+        const createdLabel = createdUnique ? `${stamp} · ${created}` : null;
+        const branch = thread.worktree?.branch?.trim();
+        const branchLabel = branch ? `${stamp} · ${branch}` : null;
+        const candidate =
+          createdLabel && !usedFinal.has(createdLabel)
+            ? createdLabel
+            : branchLabel && !usedFinal.has(branchLabel)
+              ? branchLabel
+              : null;
+        if (candidate) {
+          usedFinal.add(candidate);
+          out.set(thread.id, candidate);
+          continue;
+        }
+        const n = (dupIndex.get(stamp) ?? 0) + 1;
+        dupIndex.set(stamp, n);
+        const finalLabel = n === 1 && !usedFinal.has(stamp) ? stamp : `${stamp} #${n}`;
+        usedFinal.add(finalLabel);
+        out.set(thread.id, finalLabel);
+      }
+    }
+  }
+  return out;
 }

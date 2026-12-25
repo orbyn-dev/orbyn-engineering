@@ -67,8 +67,10 @@ pub(super) fn record_one(
              security_passed = ?9,
              evidence_uri = ?10,
              metrics_json = ?11,
-             updated_at = ?12
-         WHERE id = ?13 AND run_id = ?14 AND project_id = ?15",
+             offline_compatible_measured = ?12,
+             accessibility_passed_measured = ?13,
+             updated_at = ?14
+         WHERE id = ?15 AND run_id = ?16 AND project_id = ?17",
         params![
             p.status.as_str(),
             i64::from(p.functional_passed),
@@ -76,11 +78,13 @@ pub(super) fn record_one(
             p.latency_p95_ms.map(i64::from),
             p.memory_peak_mb.map(i64::from),
             i64::from(p.migration_compatible),
-            i64::from(p.offline_compatible),
-            i64::from(p.accessibility_passed),
+            i64::from(p.offline_compatible.unwrap_or(false)),
+            i64::from(p.accessibility_passed.unwrap_or(false)),
             i64::from(p.security_passed),
             p.evidence_uri,
             metrics_json,
+            i64::from(p.offline_compatible.is_some()),
+            i64::from(p.accessibility_passed.is_some()),
             p.now_ts,
             p.candidate_id,
             p.run_id,

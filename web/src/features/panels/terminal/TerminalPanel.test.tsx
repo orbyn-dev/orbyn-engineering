@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../api";
 import { useComposerChips } from "../../../product/state/composerChipStore";
+import * as codeNavigation from "../../../product/state/navigation/codeNavigation";
 import { useUi } from "../../../product/state/ui";
+import { useWorkspace } from "../../../product/state/workspace";
 import { Toasts } from "../../../product/ui/Toasts";
 import { TerminalPanel } from "./TerminalPanel";
 import { controlsOf, fitAllTerminals, terminalKey } from "./terminalControls";
@@ -41,6 +43,7 @@ const fake = vi.hoisted(() => {
             ? {
                 isWrapped: line.wrapped,
                 line: row,
+                getCell: (x: number) => ({ getWidth: () => 1, getChars: () => line.text.charAt(x) }),
                 translateToString: (_trim?: boolean, from = 0) => line.text.slice(from),
               }
             : undefined;
@@ -261,7 +264,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  document.documentElement.style.removeProperty("--color-raised");
+  document.documentElement.style.removeProperty("--color-background");
   document.documentElement.style.removeProperty("--color-text");
   document.documentElement.style.removeProperty("--color-selected");
 });
@@ -341,6 +344,12 @@ describe("a terminal's connection", () => {
       socket.message("hello");
       socket.message(new TextEncoder().encode("array").buffer);
     });
+    expect(socket.url).toContain("browser=true");
+    const control = JSON.stringify({ type: "browser.open", threadId: "th", terminalId: "t2", url: "https://example.org/" });
+    act(() => socket.message(new TextEncoder().encode(control).buffer));
+    expect(new TextDecoder().decode(terminal.written[2] as Uint8Array)).toBe(control);
+    act(() => socket.message(control));
+    expect(terminal.written).toHaveLength(3);
     expect(terminal.written[0]).toBe("hello");
     expect(terminal.written[1]).toBeInstanceOf(Uint8Array);
     expect(new TextDecoder().decode(terminal.written[1] as Uint8Array)).toBe("array");
@@ -380,11 +389,11 @@ describe("a terminal's connection", () => {
   });
 
   it("repaints the terminal with the selected theme", async () => {
-    document.documentElement.style.setProperty("--color-raised", "#101010");
+    document.documentElement.style.setProperty("--color-background", "#101010");
     document.documentElement.style.setProperty("--color-text", "#eeeeee");
     const { terminal } = await show();
     expect(terminal.options.theme).toMatchObject({ background: "#101010", foreground: "#eeeeee" });
-    document.documentElement.style.setProperty("--color-raised", "#202020");
+    document.documentElement.style.setProperty("--color-background", "#202020");
     act(() => useUi.getState().setTheme("light"));
     expect(terminal.options.theme).toMatchObject({ background: "#202020" });
   });
@@ -396,7 +405,7 @@ describe("a terminal's connection", () => {
       selectionBackground: "#808080",
     });
 
-    document.documentElement.style.setProperty("--color-raised", "#ffffff");
+    document.documentElement.style.setProperty("--color-background", "#ffffff");
     document.documentElement.style.setProperty("--color-selected", "rgba(0, 0, 0, 0.2)");
     fireFrame();
     expect(terminal.options.theme).toMatchObject({
@@ -476,6 +485,7 @@ describe("what the terminal controls do", () => {
     const { socket, controls } = await show({ observe: true });
     act(() => socket.open());
     expect(socket.url).toContain("observe=true");
+    expect(socket.url).not.toContain("browser=true");
     expect(screen.queryByRole("button", { name: "Add selection" })).toBeNull();
     expect(screen.queryByText("Terminal input")).toBeNull();
     controls.write("ignored");
@@ -484,15 +494,17 @@ describe("what the terminal controls do", () => {
     expect(socket.sent).toEqual([]);
   });
 
-  it("opens an in-app address and a workspace file, and says when the file cannot open", async () => {
+  it("opens an in-app address and routes a workspace file:line:col link to Code, and says when it cannot open", async () => {
+    useWorkspace.setState({ threads: { th: { id: "th", project_id: "p1", cwd: "/repo" } as never } });
+    const openCode = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
     const { terminal, socket } = await show();
     act(() => socket.open());
-    terminal.lines = [{ text: "see https://example.com/a and src/main.ts:12", wrapped: false }];
+    terminal.lines = [{ text: "see https://example.com/a and src/main.ts:12:4", wrapped: false }];
     const links: { text: string; activate(): void }[] = [];
     terminal.linkProviders[0]!.provideLinks(1, (found) => {
       if (Array.isArray(found)) links.push(...(found as { text: string; activate(): void }[]));
     });
-    expect(links.map((link) => link.text)).toEqual(["https://example.com/a", "src/main.ts:12"]);
+    expect(links.map((link) => link.text)).toEqual(["https://example.com/a", "src/main.ts:12:4"]);
 
     const opened = vi.spyOn(window, "open").mockReturnValue(null);
     links[0]!.activate();
@@ -504,11 +516,12 @@ describe("what the terminal controls do", () => {
     expect(useUi.getState().panelTab).toBe("browser");
 
     const preview = vi.spyOn(api, "openPreviewFile").mockResolvedValue({} as never);
+    const resolve = vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "src/main.ts", repository_path: "src/main.ts" });
     await act(async () => links[1]!.activate());
-    expect(preview).toHaveBeenCalledWith("th", "src/main.ts");
-    expect(useUi.getState().previewRequest).toBe("");
+    expect(preview).not.toHaveBeenCalled();
+    expect(openCode).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p1", path: "src/main.ts", line: 12, column: 4, worktreePath: "/repo", switch_to_ide: true }));
 
-    preview.mockRejectedValue(new ApiFailure("not_found", "The file is gone.", 404));
+    resolve.mockRejectedValue(new ApiFailure("not_found", "The file is gone.", 404));
     render(<Toasts />);
     await act(async () => links[1]!.activate());
     expect(await screen.findByText("Couldn't open it. The file is gone.")).toBeVisible();

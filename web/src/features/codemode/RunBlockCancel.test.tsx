@@ -1,11 +1,15 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
-import { codeRun } from "../../../mock/codemode";
-import type { ToolItem } from "../../product/timeline/types";
 import { installMockFetch } from "../../test-support";
-import { CodeRunBlock } from "./RunBlock";
+import {
+  CODE_RUN_ID as RUN,
+  codeRunCancelButton as cancelButton,
+  codeRunFooter as footer,
+  makeCodeRunRecord as record,
+  showCodeRun as show,
+} from "./tests/test-support";
 import type { CodeRunRecord, CodeRunStatus } from "./types";
 import { resetCodeRuns } from "./useCodeRun";
 
@@ -16,45 +20,13 @@ vi.mock("../../api/personKey", async (importOriginal) => ({
   canSendPersonKey: () => canCancel,
 }));
 
-const NAME = "mcp__orbyn_engineering__orbyn_code_run";
-const STARTED = "2026-11-21T10:00:00.000Z";
-const RUN = "run_7c41e2";
 const CANCEL_PATH = `/api/code-runs/${RUN}/cancel`;
-
-const record = (extra: Partial<CodeRunRecord> = {}): CodeRunRecord =>
-  codeRun({
-    run_id: RUN,
-    status: "running",
-    script: "return 1;",
-    started_at: STARTED,
-    ended_at: null,
-    ...extra,
-  });
 
 const settled: Partial<Record<CodeRunStatus, Partial<CodeRunRecord>>> = {
   completed: { ended_at: "2026-11-21T10:00:03.100Z" },
   error: { ended_at: "2026-11-21T10:00:03.100Z", error: { kind: "runtime", message: "It broke." } },
 };
 
-const item = (run: CodeRunRecord): ToolItem => ({
-  kind: "tool",
-  key: `tool:${run.run_id}`,
-  callId: "c",
-  seq: 1,
-  runId: "r",
-  ts: run.started_at,
-  endedAt: run.ended_at ?? undefined,
-  name: NAME,
-  args: JSON.stringify({ code: run.script ?? "return 1;" }),
-  output: "",
-  result: JSON.stringify({ status: run.status, runId: run.run_id }),
-  done: run.status === "completed" || run.status === "error",
-  exitCode: null,
-});
-
-const show = (run: CodeRunRecord) => render(<CodeRunBlock item={item(run)} live={false} inspect={null} />);
-const footer = () => document.querySelector(".cf .tfm");
-const cancelButton = () => screen.queryByRole("button", { name: "Cancel run" });
 const posts = () => vi.mocked(fetch).mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST");
 const reads = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => ((init as RequestInit | undefined)?.method ?? "GET") === "GET" && String(url) === `/api/code-runs/${RUN}`);
 

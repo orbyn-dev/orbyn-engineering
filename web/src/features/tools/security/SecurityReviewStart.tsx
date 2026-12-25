@@ -1,4 +1,5 @@
 import { shortSha } from "../../../lib/format";
+import { NarrowBack } from "../../../product/ui/states";
 import { NativeSelect } from "../../../ui/native";
 import type { SecurityReviewPreview } from "./securityApi";
 
@@ -48,9 +49,17 @@ export function SecurityReviewStart({
   onCancelRequest,
 }: SecurityReviewStartProps) {
   const untrusted = selectedProject !== null && !selectedProject.trusted;
-  const hasSelectedFiles = (preview?.selected_files.length ?? 0) > 0;
-  const hasRetentionTerms = Boolean(preview?.retention_terms.trim());
-  const hasSnapshot = Boolean(preview?.snapshot_digest);
+  const availableFiles = Array.isArray(preview?.available_files) ? preview.available_files : [];
+  const selectedFiles = Array.isArray(preview?.selected_files) ? preview.selected_files : [];
+  const availableSet = new Set(availableFiles);
+  const omittedFiles = (Array.isArray(preview?.omitted_files) ? preview.omitted_files : []).filter(
+    (item) => !availableSet.has(item.path),
+  );
+  const hasSelectedFiles = selectedFiles.length > 0;
+  const hasRetentionTerms = typeof preview?.retention_terms === "string" && preview.retention_terms.trim().length > 0;
+  const hasSnapshot = typeof preview?.snapshot_digest === "string" && preview.snapshot_digest.length > 0;
+  const headShaLabel = typeof preview?.head_sha === "string" && preview.head_sha.length > 0 ? shortSha(preview.head_sha) : "—";
+  const snapshotDigestLabel = hasSnapshot && preview ? shortSha(preview.snapshot_digest) : "—";
 
   const disabledReason = (() => {
     if (!selectedProject) return "Choose a project to review.";
@@ -70,8 +79,13 @@ export function SecurityReviewStart({
     <section className="psr-start" aria-label="Start private security review">
       <div className="psr-card">
         <div className="psr-card-head">
-          <div>
-            <h2 className="psr-title">Private security review</h2>
+          <div className="psr-card-head-main">
+            <div className="psr-title-row">
+              <NarrowBack />
+              <h1 className="psr-title" data-page-title tabIndex={-1}>
+                Private security review
+              </h1>
+            </div>
             <p className="psr-subtitle">
               Choose exact changed text files to review. Nothing runs automatically, and results stay in owner-only local storage.
             </p>
@@ -128,26 +142,26 @@ export function SecurityReviewStart({
               <div>
                 <dt>Head revision</dt>
                 <dd className="psr-mono" title={preview.head_sha}>
-                  {shortSha(preview.head_sha)}
+                  {headShaLabel}
                 </dd>
               </div>
               <div>
                 <dt>Eligible files</dt>
-                <dd>{preview.available_files.length}</dd>
+                <dd>{availableFiles.length}</dd>
               </div>
               <div>
                 <dt>Selected</dt>
-                <dd>{preview.selected_files.length}</dd>
+                <dd>{selectedFiles.length}</dd>
               </div>
             </dl>
 
             <div className="psr-section">
               <h3 className="psr-section-title">Changed text files</h3>
-              {preview.available_files.length === 0 ? (
+              {availableFiles.length === 0 ? (
                 <p className="psr-muted">No eligible changed text files found in this revision.</p>
               ) : (
                 <ul className="psr-file-list">
-                  {preview.available_files.map((path) => {
+                  {availableFiles.map((path) => {
                     const checked = selectedPaths.includes(path);
                     const id = `psr-file-${path.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
                     return (
@@ -169,13 +183,13 @@ export function SecurityReviewStart({
               )}
             </div>
 
-            {preview.omitted_files.length > 0 && (
+            {omittedFiles.length > 0 && (
               <div className="psr-section">
                 <h3 className="psr-section-title">
-                  Omitted files ({preview.omitted_files.length})
+                  Omitted files ({omittedFiles.length})
                 </h3>
                 <ul className="psr-omitted-list">
-                  {preview.omitted_files.map((item) => (
+                  {omittedFiles.map((item) => (
                     <li key={item.path} className="psr-omitted-item">
                       <span className="psr-mono">{item.path}</span>
                       <span className="psr-omitted-reason">{item.reason}</span>
@@ -187,13 +201,13 @@ export function SecurityReviewStart({
 
             <div className="psr-section">
               <h3 className="psr-section-title">Exact redacted material preview</h3>
-              {preview.selected_files.length === 0 ? (
+              {selectedFiles.length === 0 ? (
                 <p className="psr-muted">
                   Select one or more changed text files above to inspect the exact redacted material before confirming.
                 </p>
               ) : (
                 <div className="psr-preview-list">
-                  {preview.selected_files.map((file) => (
+                  {selectedFiles.map((file) => (
                     <div key={file.path} className="psr-preview-file">
                       <div className="psr-preview-file-head">
                         <span className="psr-mono">{file.path}</span>
@@ -234,7 +248,7 @@ export function SecurityReviewStart({
                   <div>
                     <dt>Snapshot digest</dt>
                     <dd className="psr-mono" title={preview.snapshot_digest}>
-                      {shortSha(preview.snapshot_digest)}
+                      {snapshotDigestLabel}
                     </dd>
                   </div>
                 </dl>
@@ -269,7 +283,7 @@ export function SecurityReviewStart({
                   <span>
                     {cancelRequested
                       ? "Stopped local waiting. If any scoped data was already submitted, cancellation is not confirmed until the host acknowledges it."
-                      : `Reviewing ${preview.selected_files.length} confirmed ${preview.selected_files.length === 1 ? "file" : "files"} at ${shortSha(preview.head_sha)}.`}
+                      : `Reviewing ${selectedFiles.length} confirmed ${selectedFiles.length === 1 ? "file" : "files"} at ${headShaLabel}.`}
                   </span>
                 </div>
                 <button

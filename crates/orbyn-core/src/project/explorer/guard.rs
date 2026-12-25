@@ -168,7 +168,7 @@ impl Guard {
 
     /// True when a listing may show the entry `name` of the folder `dir`.
     pub fn lists(&self, dir: &Path, name: &str) -> bool {
-        !reserved(name, false) && self.allows(&dir.join(name))
+        !reserved(name, cfg!(windows)) && self.allows(&dir.join(name))
     }
 
     /// Opens the folder `real` without following a link at the last step and checks the
@@ -290,11 +290,9 @@ impl Guard {
         Ok(Resolved { rel, real })
     }
 
-    /// Opens the file without following a link at the last step, so a name swapped
-    /// for a link after the check cannot lead elsewhere, then checks the path the
-    /// handle names where the system can say. Reads at most `cap` bytes; `None` means
-    /// the file is larger. A folder, device, pipe or socket is refused.
-    pub fn read(&self, raw: &str, cap: u64) -> Result<(Resolved, u64, Option<Vec<u8>>)> {
+    /// Opens a regular file without following a link at the last step, then checks the
+    /// path the handle names where the system can say. A folder, device, pipe or socket is refused.
+    pub fn open_file(&self, raw: &str) -> Result<(Resolved, std::fs::File, std::fs::Metadata)> {
         let resolved = self.resolve(raw)?;
         let mut options = std::fs::OpenOptions::new();
         options.read(true);
@@ -325,6 +323,12 @@ impl Guard {
         {
             return Err(refused());
         }
+        Ok((resolved, file, meta))
+    }
+
+    /// Reads at most `cap` bytes via [`Self::open_file`]; `None` means the file is larger.
+    pub fn read(&self, raw: &str, cap: u64) -> Result<(Resolved, u64, Option<Vec<u8>>)> {
+        let (resolved, file, meta) = self.open_file(raw)?;
         let size = meta.len();
         if size > cap {
             return Ok((resolved, size, None));
@@ -399,6 +403,16 @@ mod tests {
         assert!(windows_device("com1.txt"));
         assert!(!windows_device("console"));
         assert!(!windows_device("com10"));
+    }
+
+    #[test]
+    fn lists_agrees_with_platform_reserved_names() {
+        let dir = crate::testing::TempDir::new();
+        let root = crate::util::canonicalize(dir.path()).unwrap();
+        let guard = Guard::new(&root, &root.join("data"), None).unwrap();
+        assert!(!guard.lists(&root, ".git"));
+        assert_eq!(guard.lists(&root, "CON"), !cfg!(windows));
+        assert_eq!(guard.lists(&root, "a:stream"), !cfg!(windows));
     }
 
     #[cfg(unix)]

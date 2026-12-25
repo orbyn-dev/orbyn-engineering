@@ -5,40 +5,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { SCRIPTED_ENGINE } from "./engine-scripts";
 import { desktopPerson } from "./desktop-person";
+import { firstLine, stopChild as stop } from "./service/helpers";
 
 const web = resolve(import.meta.dirname, "../..");
-
-function firstLine(child: ChildProcess, accepts: (line: string) => boolean): Promise<string> {
-  return new Promise((done, fail) => {
-    if (!child.stdout) return fail(new Error("No startup stream"));
-    const lines = createInterface({ input: child.stdout });
-    const timer = setTimeout(() => finish(new Error("Startup timed out")), 20_000);
-    const exited = () => finish(new Error("Process exited before ready"));
-    const finish = (error?: Error, line?: string) => {
-      clearTimeout(timer); lines.close();
-      child.off("error", finish); child.off("exit", exited);
-      if (error) fail(error); else done(line ?? "");
-    };
-    child.once("error", finish); child.once("exit", exited);
-    lines.on("line", (line) => { if (accepts(line)) finish(undefined, line); });
-  });
-}
-
-async function stop(child: ChildProcess) {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
-  const ended = once(child, "exit");
-  if (child.stdin) child.stdin.end(); else child.kill("SIGTERM");
-  const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
-  let deadline: NodeJS.Timeout | undefined;
-  try {
-    await Promise.race([ended, new Promise<never>((_, fail) => {
-      deadline = setTimeout(() => fail(new Error(`Process ${child.pid} did not stop`)), 10_000);
-    })]);
-  } finally { clearTimeout(timer); clearTimeout(deadline); }
-}
 
 test("selected routes follow lifecycle sections and limit recovery keeps snooze independent", async ({ page }, info) => {
   test.setTimeout(60_000);
@@ -99,7 +70,7 @@ test("selected routes follow lifecycle sections and limit recovery keeps snooze 
     await expect.poll(async () => (await thread(running.id)).active_run?.state).toBe("running");
     const row = (id: string) => page.locator(`li[data-thread-item="${id}"]`);
     await page.goto(`http://localhost:${port}/?token=${ready.token}#/threads/${running.id}`);
-    const live = row(running.id).getByRole("link", { name: "Selected running thread Working" });
+    const live = row(running.id).getByRole("link", { name: /Selected running thread.*Working/ });
     await expect(live).toBeVisible();
     await expect(row(running.id)).toHaveCount(1);
     await expect(row(running.id)).toHaveAttribute("data-section", "active");

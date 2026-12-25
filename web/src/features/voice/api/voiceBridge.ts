@@ -1,57 +1,58 @@
-import { bridge } from "../../../api/bridge";
-import { ApiFailure, api } from "../../../api/client";
+import { api } from "../../../api/client";
 import type {
-  ComputerUseConfig,
-  VoiceConfig,
   VoiceStartRequest,
   VoiceStartResponse,
   VoiceStatus,
   VoiceStopResponse,
-  VoiceTranscriptEvent,
 } from "../../../api/types";
-import { toFailure } from "../../../lib/useAsync";
-import { DRAFT_KEY } from "../../../product/state/draftStore";
-import { parseRoute } from "../../../product/state/route";
-import { useUi } from "../../../product/state/ui";
+import { isMacClient } from "../../../lib/platform";
+import {
+  VOICE_HOTKEY_EVENT,
+  VOICE_TRANSCRIPT_EVENT,
+  configureNativeVoiceHotkey,
+  invokeNativeVoiceStart,
+  invokeNativeVoiceStatus,
+  invokeNativeVoiceStop,
+  isNativeVoiceBridgeAvailable,
+  subscribeNativeVoiceHotkey,
+  subscribeNativeVoiceTranscripts,
+  type VoiceHotkeyAction,
+} from "./voiceBridgeDesktop";
+import {
+  buildVoiceStartPayload,
+  deliverVoiceTranscript,
+  isTransportFailure,
+  loadVoiceBootstrapSnapshotWithStatus,
+  resolveTargetThreadId,
+  startHttpVoiceSession,
+  stopHttpVoiceSession,
+  stopVoiceTts,
+  subscribeHttpVoiceEvents,
+  toVoiceErrorMessage,
+  type VoiceActiveWindow,
+  type VoiceBootstrapSnapshot,
+  type VoiceStreamCallbacks,
+  type VoiceTranscriptDeliverResult,
+} from "./voiceBridgeHttp";
+import { DEFAULT_VOICE_HOTKEY } from "./voiceHotkey";
 
-export const VOICE_TRANSCRIPT_EVENT = "orbyn://voice-transcript";
-export const DEFAULT_VOICE_HOTKEY = "Option+Space";
-
-export interface VoiceActiveWindow {
-  active_app_id?: string;
-  active_window_id?: string;
-  app_name?: string;
-  window_title?: string;
-}
-
-export interface VoiceBootstrapSnapshot {
-  loaded: boolean;
-  voiceEnabled: boolean;
-  floatingPillEnabled: boolean;
-  hotkey: string;
-  computerUseEnabled: boolean;
-  includeActiveWindowDefault: boolean;
-  modelReady: boolean;
-  status: VoiceStatus | null;
-}
-
-export interface VoiceStreamCallbacks {
-  onStatus?: (status: VoiceStatus) => void;
-  onTranscript?: (event: VoiceTranscriptEvent) => void;
-  onError?: (error: unknown) => void;
-  onClose?: () => void;
-}
-
-export interface VoiceTranscriptDeliverResult {
-  delivered: boolean;
-  mode: "run" | "draft" | "callback" | "none";
-  threadId: string | null;
-}
-
-type TauriEventBridge = {
-  invoke?: (command: string, args?: Record<string, unknown>) => unknown;
-  transformCallback?: (callback: (event: unknown) => void, once?: boolean) => number;
-  unregisterCallback?: (id: number) => void;
+export {
+  DEFAULT_VOICE_HOTKEY,
+  VOICE_HOTKEY_EVENT,
+  VOICE_TRANSCRIPT_EVENT,
+  configureNativeVoiceHotkey,
+  deliverVoiceTranscript,
+  isNativeVoiceBridgeAvailable,
+  resolveTargetThreadId,
+  stopVoiceTts,
+  subscribeNativeVoiceHotkey,
+  subscribeNativeVoiceTranscripts,
+  toVoiceErrorMessage,
+  type VoiceActiveWindow,
+  type VoiceBootstrapSnapshot,
+  type VoiceHotkeyAction,
+  type VoiceStreamCallbacks,
+  type VoiceTranscriptDeliverResult,
 };
 
 export type VoiceCaptureOwner = "http" | "native" | null;
@@ -71,7 +72,7 @@ export function matchesVoiceHotkey(event: KeyboardEvent, hotkey: string): boolea
     .filter(Boolean);
   if (parts.length === 0) return false;
 
-  const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
+  const isMac = typeof navigator !== "undefined" && isMacClient();
   let needAlt = false;
   let needMeta = false;
   let needCtrl = false;
@@ -116,176 +117,68 @@ export function matchesVoiceHotkey(event: KeyboardEvent, hotkey: string): boolea
   return event.key.toLowerCase() === keyPart || event.code.toLowerCase() === keyPart;
 }
 
-function isTransportFailure(error: unknown): boolean {
-  if (error instanceof DOMException && error.name === "AbortError") return false;
-  if (error instanceof ApiFailure) return error.status === 0;
-  if (error instanceof Error && error.name === "HttpError") return false;
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    typeof (error as { status: unknown }).status === "number" &&
-    (error as { status: number }).status > 0
-  ) {
-    return false;
-  }
-  return true;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function getBridge(): TauriEventBridge | undefined {
-  if (typeof window === "undefined") return undefined;
-  return bridge() as TauriEventBridge | undefined;
-}
-
-function unwrapEventPayload(message: unknown): unknown {
-  if (isRecord(message) && "payload" in message) {
-    return message.payload;
-  }
-  return message;
-}
-
-function parseVoiceStatus(raw: unknown): VoiceStatus | null {
-  if (!isRecord(raw)) return null;
-  if (typeof raw.ready !== "boolean" || typeof raw.listening !== "boolean") return null;
-  const engine = raw.engine === "os_native" ? "os_native" : raw.engine === "builtin_sherpa" ? "builtin_sherpa" : null;
-  if (!engine) return null;
-  return {
-    ready: raw.ready,
-    engine,
-    model_installed: raw.model_installed === true,
-    listening: raw.listening,
-    ...(typeof raw.model_name === "string" ? { model_name: raw.model_name } : {}),
-    ...(typeof raw.error === "string" ? { error: raw.error } : {}),
-  };
-}
-
-function parseVoiceStartResponse(raw: unknown): VoiceStartResponse | null {
-  if (!isRecord(raw)) return null;
-  if (typeof raw.session_id !== "string" || typeof raw.listening !== "boolean") return null;
-  const engine = raw.engine === "os_native" ? "os_native" : "builtin_sherpa";
-  return {
-    session_id: raw.session_id,
-    listening: raw.listening,
-    engine,
-    ready: raw.ready !== false,
-    error: typeof raw.error === "string" ? raw.error : null,
-  };
-}
-
-function parseVoiceStopResponse(raw: unknown): VoiceStopResponse | null {
-  if (!isRecord(raw)) return null;
-  if (typeof raw.stopped !== "boolean") return null;
-  return {
-    stopped: raw.stopped,
-    session_id: typeof raw.session_id === "string" ? raw.session_id : null,
-    last_transcript: typeof raw.last_transcript === "string" ? raw.last_transcript : null,
-  };
-}
-
-function parseTranscriptEvent(raw: unknown): VoiceTranscriptEvent | null {
-  if (!isRecord(raw) || typeof raw.text !== "string") return null;
-  return {
-    session_id: typeof raw.session_id === "string" ? raw.session_id : "",
-    text: raw.text,
-    is_final: raw.is_final === true,
-    vad_active: raw.vad_active === true,
-    ...(typeof raw.active_app_id === "string" ? { active_app_id: raw.active_app_id } : {}),
-    ...(typeof raw.active_window_id === "string" ? { active_window_id: raw.active_window_id } : {}),
-    ...(typeof raw.error === "string" || raw.error === null ? { error: raw.error } : {}),
-    ...(typeof raw.route_error === "string" || raw.route_error === null
-      ? { route_error: raw.route_error }
-      : {}),
-    ...(typeof raw.routed_thread_id === "string" || raw.routed_thread_id === null
-      ? { routed_thread_id: raw.routed_thread_id }
-      : {}),
-    ...(typeof raw.routed_turn_id === "string" || raw.routed_turn_id === null
-      ? { routed_turn_id: raw.routed_turn_id }
-      : {}),
-  };
-}
-
-/** Formats an unknown HTTP or desktop bridge error into a user-facing message. */
-export function toVoiceErrorMessage(error: unknown): string {
-  if (error instanceof Error && error.message.trim()) return error.message.trim();
-  if (typeof error === "string" && error.trim()) return error.trim();
-  return toFailure(error).message;
-}
-
-/** Returns whether the Tauri desktop IPC bridge is present on `window`. */
-export function isNativeVoiceBridgeAvailable(): boolean {
-  return typeof getBridge()?.invoke === "function";
-}
-
-async function invokeBridge(command: string, args?: Record<string, unknown>): Promise<unknown> {
-  const internals = getBridge();
-  if (typeof internals?.invoke !== "function") return null;
-  return Promise.resolve(internals.invoke.call(internals, command, args));
-}
-
-/** Reads voice readiness via `api.voiceStatus()`, falling back to Tauri `voice_status` only on transport failure. */
+/** Reads voice readiness, preferring Tauri `voice_status` when the desktop bridge is available. */
 export async function readVoiceStatus(signal?: AbortSignal): Promise<VoiceStatus> {
-  try {
-    return await api.voiceStatus(signal);
-  } catch (error) {
-    if (isTransportFailure(error) && isNativeVoiceBridgeAvailable()) {
-      try {
-        const parsed = parseVoiceStatus(await invokeBridge("voice_status"));
-        if (parsed) return parsed;
-      } catch {
-        // Surface the primary HTTP status error when native fallback also fails.
-      }
+  if (isNativeVoiceBridgeAvailable()) {
+    try {
+      const parsed = await invokeNativeVoiceStatus();
+      if (parsed) return parsed;
+    } catch {
+      // Fall back to HTTP when native voice_status fails.
     }
-    throw error;
   }
+  return api.voiceStatus(signal);
 }
 
-/** Starts Streaming Voice capture via `api.voiceStart()`, falling back to Tauri `voice_start` only on transport failure. */
+/** Starts Streaming Voice capture, using Tauri `voice_start` exclusively on desktop so TCC & SFSpeechRecognizer stay in-app. */
 export async function startVoiceSession(req: VoiceStartRequest = {}): Promise<VoiceStartResponse> {
-  try {
-    const response = await api.voiceStart(req);
-    activeCaptureOwner = response.listening ? "http" : null;
-    return response;
-  } catch (error) {
-    if (isTransportFailure(error) && isNativeVoiceBridgeAvailable()) {
-      try {
-        const parsed = parseVoiceStartResponse(
-          await invokeBridge("voice_start", { options: req }),
-        );
-        if (parsed) {
-          activeCaptureOwner = parsed.listening ? "native" : null;
-          return parsed;
-        }
-      } catch {
-        // Surface the primary voiceStart error below when native fallback also fails.
-      }
+  const payload = buildVoiceStartPayload(req);
+  if (isNativeVoiceBridgeAvailable()) {
+    const parsed = await invokeNativeVoiceStart(payload);
+    if (!parsed) {
+      throw new Error("Desktop voice bridge returned an invalid start response.");
     }
-    throw error;
+    activeCaptureOwner = parsed.listening ? "native" : null;
+    if (parsed.listening) {
+      void stopVoiceTts();
+    }
+    return parsed;
   }
+  const response = await startHttpVoiceSession(payload);
+  activeCaptureOwner = response.listening ? "http" : null;
+  return response;
 }
 
-/** Stops Streaming Voice capture on whichever owner (`http` or `native`) started it. */
-export async function stopVoiceSession(): Promise<VoiceStopResponse> {
+/** Stops or cancels Streaming Voice capture on whichever owner (`native` or `http`) started it. */
+export async function stopVoiceSession(opts?: { cancel?: boolean }): Promise<VoiceStopResponse> {
+  const cancel = opts?.cancel === true;
   const owner = activeCaptureOwner;
-  if (owner === "native") {
+
+  if (owner === "native" || (owner === null && isNativeVoiceBridgeAvailable())) {
     activeCaptureOwner = null;
-    const parsed = parseVoiceStopResponse(await invokeBridge("voice_stop"));
-    if (parsed) return parsed;
-    throw new Error("Desktop voice bridge failed to stop capture.");
+    try {
+      const parsed = await invokeNativeVoiceStop(cancel);
+      if (parsed) return parsed;
+    } catch (error) {
+      if (owner === "native") {
+        throw error;
+      }
+      // Fall back to HTTP if ownership was unknown and native stop failed.
+    }
+    if (owner === "native") {
+      throw new Error("Desktop voice bridge failed to stop capture.");
+    }
   }
 
   try {
-    const response = await api.voiceStop();
+    const response = await stopHttpVoiceSession(cancel);
     activeCaptureOwner = null;
     return response;
   } catch (error) {
     activeCaptureOwner = null;
     if (isTransportFailure(error) && isNativeVoiceBridgeAvailable()) {
       try {
-        const parsed = parseVoiceStopResponse(await invokeBridge("voice_stop"));
+        const parsed = await invokeNativeVoiceStop(cancel);
         if (parsed) return parsed;
       } catch {
         // Surface the primary voiceStop error below when native fallback also fails.
@@ -295,99 +188,14 @@ export async function stopVoiceSession(): Promise<VoiceStopResponse> {
   }
 }
 
-/**
- * Subscribes to `"orbyn://voice-transcript"` Tauri events via `__TAURI_INTERNALS__`
- * without importing `@tauri-apps/*`. Safely no-ops when running in browser or Vitest.
- */
-export function subscribeNativeVoiceTranscripts(
-  handler: (event: VoiceTranscriptEvent) => void,
-): () => void {
-  const internals = getBridge();
-  const invoke = internals?.invoke;
-  const transform = internals?.transformCallback;
-  if (typeof invoke !== "function" || typeof transform !== "function") {
-    return () => undefined;
-  }
-
-  let disposed = false;
-  let unregistered = false;
-  let resolvedEventId: number | null = null;
-
-  const callbackId = transform.call(internals, (message) => {
-    if (disposed) return;
-    const parsed = parseTranscriptEvent(unwrapEventPayload(message));
-    if (parsed) handler(parsed);
-  });
-
-  const unregisterCallback = internals?.unregisterCallback;
-  const unregister = () => {
-    if (unregistered) return;
-    unregistered = true;
-    if (typeof unregisterCallback === "function") {
-      try {
-        unregisterCallback.call(internals, callbackId);
-      } catch {
-        // Ignore bridge cleanup failures after teardown.
-      }
-    }
-  };
-
-  const detach = (eventId: number) => {
-    unregister();
-    void Promise.resolve(
-      invoke.call(internals, "plugin:event|unlisten", {
-        event: VOICE_TRANSCRIPT_EVENT,
-        eventId,
-      }),
-    ).catch(() => undefined);
-  };
-
-  void Promise.resolve(
-    invoke.call(internals, "plugin:event|listen", {
-      event: VOICE_TRANSCRIPT_EVENT,
-      target: { kind: "Any" },
-      handler: callbackId,
-    }),
-  )
-    .then((result) => {
-      const eventId = typeof result === "number" ? result : callbackId;
-      if (disposed) {
-        detach(eventId);
-      } else {
-        resolvedEventId = eventId;
-      }
-    })
-    .catch(() => {
-      unregister();
-    });
-
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    if (resolvedEventId !== null) {
-      detach(resolvedEventId);
-    } else {
-      unregister();
-    }
-  };
-}
-
-/** Subscribes to both the HTTP voice SSE stream and optional Tauri native transcript events. */
+/** Share the window stream, keeping the standalone route for services without the voice topic. */
 export function subscribeVoiceEvents(callbacks: VoiceStreamCallbacks): () => void {
-  let stopStream: (() => void) | null = null;
-  if (typeof api.subscribeVoiceStream === "function") {
-    stopStream = api.subscribeVoiceStream({
-      onStatus: callbacks.onStatus,
-      onTranscript: callbacks.onTranscript,
-      onError: callbacks.onError,
-      onClose: callbacks.onClose,
-    });
-  }
+  const stopHttp = subscribeHttpVoiceEvents(callbacks);
   const stopNative = subscribeNativeVoiceTranscripts((event) => {
     callbacks.onTranscript?.(event);
   });
   return () => {
-    stopStream?.();
+    stopHttp();
     stopNative();
   };
 }
@@ -396,111 +204,8 @@ export function subscribeVoiceEvents(callbacks: VoiceStreamCallbacks): () => voi
  * Loads plugin overview, voice config/status, and Computer Use flag without throwing
  * when unauthenticated or offline.
  */
-export async function loadVoiceBootstrapSnapshot(
+export function loadVoiceBootstrapSnapshot(
   signal?: AbortSignal,
 ): Promise<VoiceBootstrapSnapshot> {
-  const [overviewResult, statusResult] = await Promise.allSettled([
-    typeof api.pluginsOverview === "function" ? api.pluginsOverview(signal) : Promise.reject(new Error("unavailable")),
-    readVoiceStatus(signal),
-  ]);
-
-  let voiceConfig: VoiceConfig | null = null;
-  let computerConfig: ComputerUseConfig | null = null;
-  let loaded = false;
-
-  if (overviewResult.status === "fulfilled") {
-    voiceConfig = overviewResult.value.voice;
-    computerConfig = overviewResult.value.computer_use;
-    loaded = true;
-  } else {
-    const [voiceCfgResult, computerCfgResult] = await Promise.allSettled([
-      typeof api.voiceConfig === "function" ? api.voiceConfig(signal) : Promise.reject(new Error("unavailable")),
-      typeof api.computerConfig === "function" ? api.computerConfig(signal) : Promise.reject(new Error("unavailable")),
-    ]);
-    if (voiceCfgResult.status === "fulfilled") {
-      voiceConfig = voiceCfgResult.value;
-      loaded = true;
-    }
-    if (computerCfgResult.status === "fulfilled") {
-      computerConfig = computerCfgResult.value;
-      loaded = true;
-    }
-  }
-
-  const status = statusResult.status === "fulfilled" ? statusResult.value : null;
-  if (status) loaded = true;
-
-  const voiceEnabled = voiceConfig ? voiceConfig.enabled : true;
-  const computerUseEnabled = computerConfig ? computerConfig.enabled : false;
-  const hotkey = voiceConfig?.hotkey?.trim() || DEFAULT_VOICE_HOTKEY;
-
-  return {
-    loaded,
-    voiceEnabled,
-    floatingPillEnabled: voiceConfig ? voiceConfig.floating_pill : true,
-    hotkey,
-    computerUseEnabled,
-    includeActiveWindowDefault: computerUseEnabled && (voiceConfig?.include_active_window_default ?? false),
-    modelReady: status ? status.ready : voiceEnabled,
-    status,
-  };
-}
-
-/**
- * Resolves the target thread for a voice turn: explicit thread ID, active thread route,
- * or last active thread (unless currently composing a new draft route).
- */
-export function resolveTargetThreadId(explicitThreadId?: string | null): string | null {
-  const trimmed = explicitThreadId?.trim();
-  if (trimmed) return trimmed;
-
-  if (typeof window !== "undefined") {
-    const route = parseRoute(window.location.hash);
-    if (route.name === "thread") return route.id;
-    if (route.name === "trust" && route.threadId) return route.threadId;
-    if (
-      route.name === "new" ||
-      route.name === "project" ||
-      route.name === "home" ||
-      route.name === "welcome"
-    ) {
-      return null;
-    }
-  }
-
-  const lastThreadId = useUi.getState().lastThreadId?.trim();
-  return lastThreadId || null;
-}
-
-/**
- * Delivers a finalized transcript to the active thread via `api.startRun`,
- * falling back to the Composer draft (and optional callback) when no thread is active.
- */
-export async function deliverVoiceTranscript(
-  text: string,
-  options?: {
-    threadId?: string | null;
-    onTranscriptFinal?: ((text: string, threadId: string | null) => void) | null;
-  },
-): Promise<VoiceTranscriptDeliverResult> {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return { delivered: false, mode: "none", threadId: null };
-  }
-
-  const targetThreadId = resolveTargetThreadId(options?.threadId);
-  if (targetThreadId) {
-    await api.startRun(targetThreadId, trimmed, []);
-    return { delivered: true, mode: "run", threadId: targetThreadId };
-  }
-
-  options?.onTranscriptFinal?.(trimmed, null);
-  const ui = useUi.getState();
-  const existing = ui.drafts[DRAFT_KEY] ?? "";
-  ui.setDraft(DRAFT_KEY, existing.trim() ? `${existing.trimEnd()} ${trimmed}` : trimmed);
-  return {
-    delivered: true,
-    mode: options?.onTranscriptFinal ? "callback" : "draft",
-    threadId: null,
-  };
+  return loadVoiceBootstrapSnapshotWithStatus(readVoiceStatus, signal);
 }

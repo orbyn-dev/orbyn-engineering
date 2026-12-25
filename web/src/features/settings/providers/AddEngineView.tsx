@@ -3,25 +3,21 @@ import { useEffect, useRef, useState } from "react";
 import type { AcpRegistryEntry, EngineStatus, ProviderEntry, ProviderList } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useConnection } from "../../../product/state/connection";
+import { navigate, routeHref } from "../../../product/state/route";
 import { useWorkspace } from "../../../product/state/workspace";
-import { isPreviewProvider, ProviderLogo } from "../../../product/ui/ProviderLogo";
+import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { Empty, Loading } from "../../../product/ui/states";
 import { NativeButton, StatusPill, type StatusPillTone } from "../../../ui/native";
 import { addRegistryEntry, api, listRegistry } from "../api";
 import { SettingsBanner } from "../rows/SettingsBanner";
 import "../engineHost/engineHost.css";
 import "./providersUnified.css";
-import { InstallProviderButton, MissingProviderRow, ProviderSetupSubline } from "./AddEngineRows";
+import { InstallProviderButton, MissingProviderRow, ProviderSetupSubline, RegistryProviderRow } from "./AddEngineRows";
 import { hasProviderDetail, SUPPORTED_PROVIDER_FAMILIES } from "./providerDetailFamily";
 import { LABEL_TEXT, type VisibleProviderLabel } from "./providerLabels";
 import { useProviderList } from "./ProviderTable";
 import { BackBar } from "./ProviderViews";
-
-const HOW_PILL: Record<string, { pill: string; line: string }> = {
-  binary: { pill: "Binary", line: "Checksummed binary" },
-  npx: { pill: "npx", line: "Runs with npx · downloads when you start it" },
-  uvx: { pill: "uvx", line: "Runs with uvx · downloads when you start it" },
-};
+import { isBuiltinHarness, ORBYN_HARNESS_ENGINE_ID } from "./workspace/providerWorkspaceData";
 
 const EXTRA_LABELS = new Set<VisibleProviderLabel>(["unmanaged", "not_verified", "limited_support"]);
 
@@ -82,20 +78,22 @@ function detectedState(engine: EngineStatus, entry?: ProviderEntry): {
 const SUPPORTED_FAMILY_IDS = new Set(SUPPORTED_PROVIDER_FAMILIES.map((family) => family.id));
 
 /**
- * Settings › Providers › Add provider: unified view of detected engines, supported provider
- * families, custom local ACP command, and ACP registry entries.
+ * Settings › Providers › Add provider: unified view of external detected engines, supported
+ * provider families, custom local ACP command, and ACP registry entries.
  */
 export function AddProviderView({
   onBack,
   onOpen,
   onAddInstance,
   onAddLocalAcp,
+  onOpenRegistry,
   catalogOverride,
 }: {
   onBack(): void;
   onOpen(id: string): void;
   onAddInstance?(engine: EngineStatus): void;
   onAddLocalAcp?(): void;
+  onOpenRegistry?(): void;
   /** Test seam for passing a pre-built catalog when needed. */
   catalogOverride?: ProviderList | null;
 }) {
@@ -117,7 +115,7 @@ export function AddProviderView({
   const remote = useConnection((state) => state.remote);
   const enginesData = useWorkspace((state) => state.engines.data) ?? [];
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
-  const baseEngines = enginesData.filter((engine) => !engine.instance_of);
+  const baseEngines = enginesData.filter((engine) => !engine.instance_of && !isBuiltinHarness(engine));
   const baseEngineIds = new Set(baseEngines.map((engine) => engine.id));
   const { catalog: fetchedCatalog, reload: reloadCatalog } = useProviderList(enginesData);
   const catalog = catalogOverride !== undefined ? catalogOverride : fetchedCatalog;
@@ -160,7 +158,8 @@ export function AddProviderView({
 
   const extraCatalogRows = (catalog?.providers ?? []).filter(
     (entry) =>
-      !entry.registered
+      entry.id !== ORBYN_HARNESS_ENGINE_ID
+      && !entry.registered
       && entry.group !== "planned"
       && !entry.labels.includes("planned")
       && !baseEngineIds.has(entry.id)
@@ -190,7 +189,7 @@ export function AddProviderView({
   };
 
   const runInstall = async (key: string, action: () => Promise<unknown>) => {
-    if (installingRef.current.has(key) || installingRef.current.size > 0) return;
+    if (installingRef.current.size > 0) return;
     installingRef.current.add(key);
     setInstallingIds(new Set(installingRef.current));
     setInstallErrors((prev) => {
@@ -228,7 +227,13 @@ export function AddProviderView({
     || showLocalAcp
     || extraCatalogRows.length > 0;
 
-  const hasAny = hasProviderRows || registryEntries.length > 0;
+  const showHarnessLink =
+    needle === ""
+    || matchesNeedle("orbyn harness direct api keys local model servers openai anthropic deepseek gemini openrouter ollama custom endpoint");
+
+  const hasTableRows = hasProviderRows || registryEntries.length > 0;
+  const hasAny = hasTableRows || showHarnessLink;
+  const harnessHref = routeHref({ name: "settings", section: "providers", row: "harness-providers" });
 
   return (
     <>
@@ -239,7 +244,7 @@ export function AddProviderView({
           busy={rechecking || (registry.refreshing && registry.status === "ready")}
           onClick={() => void recheck()}
         >
-          Check again
+          Recheck
         </NativeButton>
       </BackBar>
 
@@ -283,7 +288,9 @@ export function AddProviderView({
           <Empty title="No providers available" />
         )
       ) : (
-        <div className="set-tbl eh-table" role="table" aria-label="Add provider">
+        <>
+          {hasTableRows ? (
+            <div className="set-tbl eh-table" role="table" aria-label="Add provider">
           {hasProviderRows ? (
             <div role="rowgroup" aria-label="Providers">
               <div role="row" className="set-grp-row">
@@ -312,7 +319,6 @@ export function AddProviderView({
                     <span role="cell">
                       <span className="prov-name-row">
                         <span className="name">{engine.name}</span>
-                        {isPreviewProvider(engine) ? <StatusPill tone="preview" label="Preview" /> : null}
                       </span>
                       {(engine.instance_of ?? engine.id) === "deepseek" ? (
                         <>
@@ -378,6 +384,17 @@ export function AddProviderView({
                           Add instance
                         </NativeButton>
                       ) : null}
+                      {!installCommand && !openable && !canAddInstance ? (
+                        <NativeButton
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Recheck ${engine.name}`}
+                          busy={rechecking}
+                          onClick={() => void recheck()}
+                        >
+                          Recheck
+                        </NativeButton>
+                      ) : null}
                     </span>
                   </div>
                 );
@@ -391,7 +408,6 @@ export function AddProviderView({
                     key={family.id}
                     id={family.id}
                     name={name}
-                    preview={isPreviewProvider({ id: family.id, name })}
                     note={note}
                     isCantStart={isCantStart}
                     emptyLabel="Not installed"
@@ -401,6 +417,8 @@ export function AddProviderView({
                     offline={offline}
                     remote={remote}
                     onInstall={(id) => void installProvider(id)}
+                    onRecheck={() => void recheck()}
+                    rechecking={rechecking}
                   />
                 );
               })}
@@ -431,7 +449,6 @@ export function AddProviderView({
                   key={entry.id}
                   id={entry.id}
                   name={entry.name}
-                  preview={isPreviewProvider({ id: entry.id, name: entry.name })}
                   note={entry.note ?? null}
                   isCantStart={entry.labels.includes("cant_start")}
                   emptyLabel={LABEL_TEXT.not_found}
@@ -441,6 +458,8 @@ export function AddProviderView({
                   offline={offline}
                   remote={remote}
                   onInstall={(id) => void installProvider(id)}
+                  onRecheck={() => void recheck()}
+                  rechecking={rechecking}
                 />
               ))}
             </div>
@@ -448,106 +467,61 @@ export function AddProviderView({
 
           {registryEntries.length > 0 ? (
             <div role="rowgroup" aria-label="ACP registry">
-              <div role="row" className="set-grp-row">
+              <div role="row" className="set-grp-row prov-grp-row">
                 <span role="rowheader" className="set-grp">ACP registry</span>
+                {onOpenRegistry ? (
+                  <span role="cell" className="prov-grp-action">
+                    <NativeButton size="sm" variant="ghost" onClick={onOpenRegistry}>
+                      Manage registry…
+                    </NativeButton>
+                  </span>
+                ) : null}
               </div>
               {registryEntries.map((entry) => {
                 const linked = entry.engine ? enginesData.find((engine) => engine.id === entry.engine) : undefined;
-                const how = HOW_PILL[entry.installable[0] ?? ""];
-                const busy = installingIds.has(entry.id);
-                const installLocked = installingIds.size > 0;
-                const installError = installErrors[entry.id];
                 const linkedCatalog = linked ? catalogById.get(linked.id) : undefined;
                 const linkedState = linked ? detectedState(linked, linkedCatalog) : null;
                 const linkedOpenable = Boolean(linked && hasProviderDetail(linked) && (linkedCatalog?.openable ?? true));
-
                 return (
-                  <div key={entry.id} role="row" className="set-tr">
-                    <span role="cell">
-                      <span className="set-mark set-mark-logo" title={entry.name}>
-                        <ProviderLogo engine={linked ?? { id: entry.engine ?? entry.id, name: entry.name }} size={16} decorative />
-                      </span>
-                    </span>
-                    <span role="cell">
-                      <span className="prov-name-row">
-                        <span className="name">{entry.name}</span>
-                        {isPreviewProvider(linked ?? { id: entry.engine ?? entry.id, name: entry.name }) ? <StatusPill tone="preview" label="Preview" /> : null}
-                      </span>
-                      {(entry.engine ?? entry.id) === "deepseek" ? (
-                        <>
-                          <br />
-                          <span className="sub mono" title="DeepSeek Harness (dsh) over ACP">dsh · ACP</span>
-                        </>
-                      ) : null}
-                      {installError ? (
-                        <>
-                          <br />
-                          <span className="sub field-error" role="alert">{installError}</span>
-                        </>
-                      ) : linkedState?.error ? (
-                        <>
-                          <br />
-                          <span className="sub field-error" role="alert">{linkedState.error}</span>
-                        </>
-                      ) : (
-                        <>
-                          <br />
-                          <span className="sub">
-                            {linked
-                              ? `Found${linked.version ? ` · ${linked.version}` : ""}`
-                              : entry.engine
-                                ? "Found"
-                                : how
-                                  ? how.line
-                                  : entry.description}
-                          </span>
-                        </>
-                      )}
-                      {linked?.sign_in_command && linkedState?.pill.label === "Needs sign-in" ? (
-                        <>
-                          <br />
-                          <span className="mono t3">{linked.sign_in_command}</span>
-                        </>
-                      ) : null}
-                    </span>
-                    <span role="cell" className="eh-chips">
-                      {installError ? (
-                        <StatusPill tone="failed" label="Error" />
-                      ) : linkedState ? (
-                        <StatusPill tone={linkedState.pill.tone} label={linkedState.pill.label} />
-                      ) : entry.engine ? (
-                        <StatusPill tone="done" label="Found" />
-                      ) : (
-                        <>
-                          <StatusPill tone="idle" label="Not found" />
-                          <StatusPill tone="idle" label={how ? how.pill : "Not available"} />
-                        </>
-                      )}
-                    </span>
-                    <span role="cell" className="row-actions prov-add-actions">
-                      {!entry.engine && entry.installable.length > 0 ? (
-                        <NativeButton
-                          size="sm"
-                          aria-label={`Install ${entry.name}`}
-                          busy={busy}
-                          disabled={installLocked || offline}
-                          onClick={() => void install(entry)}
-                        >
-                          {busy ? "Installing…" : "Install"}
-                        </NativeButton>
-                      ) : !entry.engine ? (
-                        <span className="t3">Can’t be installed here</span>
-                      ) : linkedOpenable && linked ? (
-                        <NativeButton size="sm" onClick={() => onOpen(linked.id)}>Open</NativeButton>
-                      ) : null}
-                    </span>
-                  </div>
+                  <RegistryProviderRow
+                    key={entry.id}
+                    entry={entry}
+                    linked={linked}
+                    linkedState={linkedState}
+                    linkedOpenable={linkedOpenable}
+                    installingIds={installingIds}
+                    installError={installErrors[entry.id]}
+                    offline={offline}
+                    onInstall={(target) => void install(target)}
+                    onOpen={onOpen}
+                    onOpenRegistry={onOpenRegistry}
+                  />
                 );
               })}
             </div>
           ) : null}
 
-        </div>
+            </div>
+          ) : null}
+          {showHarnessLink ? (
+            <p className="prov-harness-note">
+              Looking for direct API keys or local model servers?{" "}
+              <a
+                className="prov-harness-link"
+                href={harnessHref}
+                onClick={(event) => {
+                  if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                    event.preventDefault();
+                    navigate({ name: "settings", section: "providers", row: "harness-providers" });
+                  }
+                }}
+              >
+                Configure Orbyn Harness
+              </a>
+              .
+            </p>
+          ) : null}
+        </>
       )}
     </>
   );

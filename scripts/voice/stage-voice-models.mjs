@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFile
 import { join } from "node:path";
 
 export const VOICE_MODELS_ENV_VAR = "ORBYN_VOICE_MODELS_DIR";
+export const REQUIRE_VOICE_MODELS_ENV_VAR = "ORBYN_REQUIRE_VOICE_MODELS";
 export const PLACEHOLDER_TEXT =
   "No bundled voice models in this build. Run scripts/voice/prepare-voice-models.sh to stage offline voice weights.\n";
 
@@ -35,6 +36,10 @@ function hasModelFiles(dir) {
  * 1. `env.ORBYN_VOICE_MODELS_DIR` (if set, exists, and contains files)
  * 2. `<root>/desktop/src-tauri/resources/models/voice` (if exists and contains files)
  * 3. Placeholder `<buildDir>/models/README.txt`
+ *
+ * With `env.ORBYN_REQUIRE_VOICE_MODELS=1` the placeholder is refused: release packaging
+ * sets it so a missing download fails the build instead of shipping a build without voice
+ * models.
  */
 export function stageVoiceModels({ root, buildDir = join(root, "build"), env = process.env }) {
   const modelsOutDir = join(buildDir, "models");
@@ -51,6 +56,12 @@ export function stageVoiceModels({ root, buildDir = join(root, "build"), env = p
   } else if (hasModelFiles(defaultResourcesDir)) {
     source = "resources";
     sourceDir = defaultResourcesDir;
+  }
+
+  if (!sourceDir && env?.[REQUIRE_VOICE_MODELS_ENV_VAR] === "1") {
+    throw new Error(
+      `No voice models were staged (ORBYN_REQUIRE_VOICE_MODELS=1). Run scripts/voice/prepare-voice-models.sh --dest desktop/src-tauri/resources/models/voice or set ${VOICE_MODELS_ENV_VAR} to a folder with the model files.`,
+    );
   }
 
   rmSync(modelsOutDir, { recursive: true, force: true });

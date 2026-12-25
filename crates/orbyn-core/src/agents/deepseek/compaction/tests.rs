@@ -9,7 +9,6 @@ use orbyn_contracts::AgUiEvent;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::super::runtime::{Bundled, Launch};
 use super::*;
 use crate::agents::driver::host::HostAcpAgent;
 use crate::agents::driver::{EngineEvent, EngineOutcome};
@@ -19,7 +18,7 @@ const SESSION: &str = "b2c31325-f830-4e5f-a421-85847d366f2f";
 const CWD: &str = "/Users/me/project";
 const SUMMARY_TEXT: &str = "fixture-only summary must never leave the reader";
 
-fn header(id: &str) -> String {
+pub(super) fn header(id: &str) -> String {
     serde_json::to_string(&json!({
         "type": "session", "version": 4, "id": id, "createdAt": 1u64,
         "cwd": CWD, "isSeeded": false, "delegationDepth": 0
@@ -27,7 +26,7 @@ fn header(id: &str) -> String {
     .unwrap()
 }
 
-fn event(kind: &str, seq: u64, data: Value) -> String {
+pub(super) fn event(kind: &str, seq: u64, data: Value) -> String {
     serde_json::to_string(&json!({"type": kind, "seq": seq, "time": 1000 + seq, "data": data}))
         .unwrap()
 }
@@ -69,7 +68,7 @@ fn prune_row(seq: u64, shadowed: &[u64], tokens: u64) -> String {
     )
 }
 
-fn write_log(
+pub(super) fn write_log(
     dsh_home: &Path,
     cwd: &Path,
     session_id: &str,
@@ -92,10 +91,6 @@ fn write_log(
         fs::write(&path, body).unwrap();
         path
     }
-}
-
-fn read(dsh_home: &Path, cwd: &Path, session_id: &str) -> Option<SessionLog> {
-    read_session_log(dsh_home, cwd, session_id)
 }
 
 #[test]
@@ -128,7 +123,7 @@ fn reads_exact_items_and_estimated_tokens_from_generated_logs() {
             ),
         ];
         write_log(&home, cwd, SESSION, &rows, compressed);
-        let log = read(&home, cwd, SESSION).expect("the synthetic log is readable");
+        let log = read_session_log(&home, cwd, SESSION).expect("the synthetic log is readable");
         assert_eq!(log.last_seq, Some(20), "highest event seq");
         assert_eq!(log.compactions.len(), 2);
 
@@ -190,7 +185,7 @@ fn auto_summary_without_a_command_is_auto() {
         summary_row(7, "comp-auto", false, &[1], 42),
     ];
     write_log(&home, cwd, SESSION, &rows, true);
-    let log = read(&home, cwd, SESSION).unwrap();
+    let log = read_session_log(&home, cwd, SESSION).unwrap();
     assert_eq!(log.compactions.len(), 1);
     assert_eq!(log.compactions[0].trigger, "auto");
     assert_eq!(log.compactions[0].covered_items, 1);
@@ -204,11 +199,11 @@ fn missing_malformed_and_unmapped_logs_do_not_invent_counts() {
     let cwd = Path::new(CWD);
 
     // Missing session: nothing.
-    assert!(read(&home, cwd, "no-such-session").is_none());
+    assert!(read_session_log(&home, cwd, "no-such-session").is_none());
 
     // Header-only log: readable, no compactions, no last seq.
     let only = write_log(&home, cwd, "header-only", &[header("header-only")], true);
-    let log = read(&home, cwd, "header-only").unwrap();
+    let log = read_session_log(&home, cwd, "header-only").unwrap();
     assert_eq!(log.last_seq, None);
     assert!(log.compactions.is_empty());
     assert!(only.ends_with("session.v4.jsonl.zstd"));
@@ -221,7 +216,7 @@ fn missing_malformed_and_unmapped_logs_do_not_invent_counts() {
         "{\"type\":\"compaction/summary\",\"seq\":12,\"data\":{\"shadowedSeqs\":[".to_owned(),
     ];
     write_log(&home, cwd, SESSION, &rows, true);
-    let log = read(&home, cwd, SESSION).unwrap();
+    let log = read_session_log(&home, cwd, SESSION).unwrap();
     assert_eq!(log.last_seq, Some(10));
     assert_eq!(log.compactions.len(), 1);
     assert_eq!(log.compactions[0].covered_items, 2);
@@ -233,7 +228,7 @@ fn missing_malformed_and_unmapped_logs_do_not_invent_counts() {
         summary_row(13, "good", false, &[4, 5, 6], 300),
     ];
     write_log(&home, cwd, SESSION, &rows, true);
-    let log = read(&home, cwd, SESSION).unwrap();
+    let log = read_session_log(&home, cwd, SESSION).unwrap();
     assert_eq!(log.last_seq, Some(13));
     assert_eq!(log.compactions.len(), 1);
     assert_eq!(log.compactions[0].compaction_id.as_deref(), Some("good"));
@@ -242,24 +237,24 @@ fn missing_malformed_and_unmapped_logs_do_not_invent_counts() {
     // A header id that does not match the requested session is not read.
     let wrong = write_log(&home, cwd, "wrong-id", &[header("another-session")], true);
     assert!(wrong.exists());
-    assert!(read(&home, cwd, "wrong-id").is_none());
+    assert!(read_session_log(&home, cwd, "wrong-id").is_none());
 
     // Corrupt compressed bytes and an unsupported format version are refused.
     let dir = home.join("sessions").join(project_key(cwd)).join("corrupt");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("session.v4.jsonl.zstd"), b"not a zstd frame").unwrap();
-    assert!(read(&home, cwd, "corrupt").is_none());
+    assert!(read_session_log(&home, cwd, "corrupt").is_none());
     let mut future = json!({"type": "session", "version": 9, "id": "future", "createdAt": 1u64});
     future["cwd"] = json!(CWD);
     let rows = vec![future.to_string(), summary_row(1, "c", false, &[1], 1)];
     write_log(&home, cwd, "future", &rows, true);
-    assert!(read(&home, cwd, "future").is_none());
+    assert!(read_session_log(&home, cwd, "future").is_none());
 
     // The project key is lossy; the session id still finds the one session directory.
     let fallback_cwd = Path::new("/somewhere/else");
     let rows = vec![header(SESSION), summary_row(3, "c", false, &[1, 2], 9)];
     write_log(&home, cwd, SESSION, &rows, true);
-    let log = read(&home, fallback_cwd, SESSION).unwrap();
+    let log = read_session_log(&home, fallback_cwd, SESSION).unwrap();
     assert_eq!(log.compactions.len(), 1);
     assert_eq!(log.compactions[0].covered_items, 2);
 
@@ -281,7 +276,7 @@ fn missing_malformed_and_unmapped_logs_do_not_invent_counts() {
         summary_row(9, "new", false, &[1, 2, 3], 90),
     ];
     write_log(&home, cwd, "older", &rows, true);
-    let log = read(&home, cwd, "older").unwrap();
+    let log = read_session_log(&home, cwd, "older").unwrap();
     assert_eq!(
         log.compactions.len(),
         1,
@@ -303,7 +298,7 @@ fn compacted_values(events: &[EngineEvent]) -> Vec<Value> {
         .collect()
 }
 
-async fn forward(events: &mut mpsc::Receiver<EngineEvent>) -> Vec<EngineEvent> {
+pub(super) async fn forward(events: &mut mpsc::Receiver<EngineEvent>) -> Vec<EngineEvent> {
     let mut seen = Vec::new();
     while let Some(event) = events.recv().await {
         seen.push(event);
@@ -433,21 +428,6 @@ async fn watch_emits_nothing_without_a_session_event() {
     assert!(compacted_values(&events).is_empty());
 }
 
-fn launch_at(home: &Path) -> Launch {
-    Launch {
-        runtime_dir: home.to_path_buf(),
-        node: home.join("node"),
-        entry: home.join("entry.js"),
-        version: "0.3.0-rc.4".to_owned(),
-        profile: "acp".to_owned(),
-        dsh_home: home.to_path_buf(),
-        profile_dir: home.join("profiles/acp"),
-        overlay: home.join("privacy.patch.yml"),
-        args: Vec::new(),
-        env: Vec::new(),
-    }
-}
-
 async fn run_once(
     proxy: mpsc::Sender<EngineEvent>,
     mut rx: mpsc::Receiver<EngineEvent>,
@@ -474,18 +454,18 @@ async fn run_once(
 }
 
 #[tokio::test]
-async fn bundled_and_hosted_hooks_wrap_only_the_deepseek_agent() {
+async fn external_and_hosted_hooks_wrap_only_the_deepseek_agent() {
     let temp = TempDir::new();
     let home = temp.path().join("dsh-home");
     let cwd = PathBuf::from(CWD);
     write_log(&home, &cwd, SESSION, &[header(SESSION)], true);
     let appended = vec![header(SESSION), summary_row(10, "comp", false, &[1, 2], 55)];
 
-    // Native hook: a ready bundled launch wraps the run's events.
+    // External ACP DeepSeek run resolves DSH_HOME from launch_env.
     let (tx, rx) = mpsc::channel(64);
-    let bundled = Bundled::Ready(Box::new(launch_at(&home)));
+    let launch_env = vec![("DSH_HOME".to_owned(), home.to_string_lossy().into_owned())];
     let events = run_once(
-        watch_bundled(Some(&bundled), tx, &cwd),
+        watch_acp("deepseek", &launch_env, tx, &cwd),
         rx,
         &home,
         &cwd,
@@ -495,6 +475,18 @@ async fn bundled_and_hosted_hooks_wrap_only_the_deepseek_agent() {
     let customs = compacted_values(&events);
     assert_eq!(customs.len(), 1);
     assert_eq!(customs[0]["coveredItems"], 2);
+
+    // Non-DeepSeek external ACP family is untouched.
+    let (tx, rx) = mpsc::channel(64);
+    let events = run_once(
+        watch_acp("codex", &launch_env, tx, &cwd),
+        rx,
+        &home,
+        &cwd,
+        &appended,
+    )
+    .await;
+    assert!(compacted_values(&events).is_empty());
 
     // Hosted hook: the DeepSeek agent with DSH_HOME is wrapped, another family is not.
     let deepseek = HostAcpAgent::new(
@@ -535,24 +527,38 @@ async fn bundled_and_hosted_hooks_wrap_only_the_deepseek_agent() {
         compacted_values(&events).is_empty(),
         "non-DeepSeek hosted agents are untouched"
     );
+}
 
-    // An unavailable runtime is untouched too.
+#[tokio::test(flavor = "current_thread")]
+async fn watch_offloads_zstd_session_log_reads_off_tokio_worker() {
+    let worker_tid = std::thread::current().id();
+    let temp = TempDir::new();
+    let home = temp.path().join("dsh-home");
+    let cwd = temp.path().join("repo");
+    fs::create_dir_all(&cwd).unwrap();
+    write_log(&home, &cwd, SESSION, &[header(SESSION)], true);
+    let appended = vec![header(SESSION), summary_row(2, "c-offload", true, &[1], 50)];
+
+    *LAST_WATCH_READ_THREAD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     let (tx, rx) = mpsc::channel(64);
-    let unavailable = Bundled::Unavailable {
-        problem: "missing".to_owned(),
-    };
     let events = run_once(
-        watch_bundled(Some(&unavailable), tx, &cwd),
+        watch(tx, home.clone(), cwd.clone()),
         rx,
         &home,
         &cwd,
         &appended,
     )
     .await;
-    assert!(compacted_values(&events).is_empty());
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, EngineEvent::Finished(_)))
+    assert_eq!(compacted_values(&events).len(), 1);
+    let read_tid = *LAST_WATCH_READ_THREAD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(read_tid.is_some(), "watch must read session log");
+    assert_ne!(
+        read_tid,
+        Some(worker_tid),
+        "watch must offload zstd log I/O off the Tokio worker thread"
     );
 }

@@ -68,7 +68,7 @@ it("does not steal focus when a user interaction leaves main focused during the 
   expect(main).toHaveFocus();
 });
 
-it("serializes a large edit once, preserves undo and selection, and accepts external text", async () => {
+it("updates a large edit without serializing the whole document, preserves undo and selection, and accepts external text", async () => {
   const text = "a".repeat(1024 * 1024) + "\r\nb";
   read.mockResolvedValueOnce({ path: request.path, content: text, revision: "base", read_only: false });
   await session.open(request.path, true);
@@ -77,7 +77,7 @@ it("serializes a large edit once, preserves undo and selection, and accepts exte
   const serialize = vi.spyOn(EditorState.prototype, "sliceDoc");
   try {
     act(() => view.dispatch({ changes: { from: 0, insert: "z" }, selection: { anchor: 1 } }));
-    expect(serialize.mock.calls.filter(args => !args.length)).toHaveLength(1);
+    expect(serialize.mock.calls.filter(args => !args.length)).toHaveLength(0);
     expect(session.find(request.path)?.text).toBe("z" + text);
     expect(view.state.selection.main.head).toBe(1);
     act(() => { undo(view); });
@@ -86,5 +86,83 @@ it("serializes a large edit once, preserves undo and selection, and accepts exte
     expect(session.find(request.path)?.text).toBe("z" + text);
     act(() => session.update(request.path, { text: "external" }));
     expect(view.state.sliceDoc()).toBe("external");
+    // External sync must not pollute the undo stack.
+    act(() => { undo(view); });
+    expect(view.state.sliceDoc()).not.toBe("z" + text);
   } finally { serialize.mockRestore(); }
+});
+
+it("defers external text replacement during active IME composition until composition ends", async () => {
+  read.mockResolvedValueOnce({ path: request.path, content: "hello", revision: "base", read_only: false });
+  await session.open(request.path, true);
+  render(<Host opening={false} />);
+  const input = screen.getByRole("textbox", { name: request.path });
+  const view = EditorView.findFromDOM(input)!;
+
+  act(() => { fireEvent.compositionStart(view.contentDOM); });
+  act(() => session.update(request.path, { text: "external reload" }));
+  // Must not interrupt active IME composition.
+  expect(view.state.doc.toString()).toBe("hello");
+
+  await act(async () => {
+    fireEvent.compositionEnd(view.contentDOM);
+    await Promise.resolve();
+  });
+  expect(view.state.doc.toString()).toBe("external reload");
+});
+
+it("flushes deferred external sync even when view.composing stays true across the compositionend microtask", async () => {
+  vi.useFakeTimers();
+  try {
+    read.mockResolvedValueOnce({ path: request.path, content: "hello", revision: "base", read_only: false });
+    await session.open(request.path, true);
+    render(<Host opening={false} />);
+    const input = screen.getByRole("textbox", { name: request.path });
+    const view = EditorView.findFromDOM(input)!;
+
+    let stillComposing = true;
+    Object.defineProperty(view, "composing", { configurable: true, get: () => stillComposing });
+
+    act(() => { fireEvent.compositionStart(view.contentDOM); });
+    act(() => session.update(request.path, { text: "after delayed ime" }));
+    expect(view.state.doc.toString()).toBe("hello");
+
+    // compositionend fires while view.composing is still true across the microtask.
+    await act(async () => {
+      fireEvent.compositionEnd(view.contentDOM);
+      await Promise.resolve();
+    });
+    expect(view.state.doc.toString()).toBe("hello");
+
+    // Once CM6 finishes composition on the next tick, the bounded retry flushes cleanly without polluting undo.
+    stillComposing = false;
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    expect(view.state.doc.toString()).toBe("after delayed ime");
+    expect(undo(view)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("evicts cached EditorState snapshots immediately when an inactive tab is closed", async () => {
+  read.mockImplementation(async (path: string) => ({ path, content: "base", revision: "r1", read_only: false }));
+  await session.open("a.ts", true);
+  await session.open("b.ts", true);
+
+  // Mount a.ts, edit it (building undo history), then unmount by switching to b.ts.
+  const first = render(<CodeEditor doc={session.find("a.ts")!} session={session} locked={false} onFocus={() => {}} />);
+  const viewA = EditorView.findFromDOM(screen.getByRole("textbox", { name: "a.ts" }))!;
+  act(() => viewA.dispatch({ changes: { from: 4, insert: " edit" } }));
+  expect(session.find("a.ts")?.text).toBe("base edit");
+  first.unmount();
+
+  // Close inactive a.ts while it is unmounted, then reopen a.ts cleanly.
+  session.close("a.ts");
+  await session.open("a.ts", true);
+  render(<CodeEditor doc={session.find("a.ts")!} session={session} locked={false} onFocus={() => {}} />);
+  const reopenedView = EditorView.findFromDOM(screen.getByRole("textbox", { name: "a.ts" }))!;
+  // Stale undo history from before closing must NOT resurrect.
+  expect(undo(reopenedView)).toBe(false);
 });

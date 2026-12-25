@@ -45,12 +45,10 @@ describe("the on settings frame", () => {
     await expectPage(
       "Settings",
       "Desktop app · applies to this computer",
-      "Capture the window in front of Orbyn and add it to a draft. You send it yourself.",
+      "Select any window or region on screen and attach it directly to your chat.",
       "Press it in any app to capture. At least one modifier key.",
       "Also read the window's text and attach it.",
-      "Played when a window is captured.",
       "Flash the screen once when a window is captured.",
-      "Animate the capture into the draft. Off when Reduce motion is on.",
       "Orbyn and password managers are skipped. Add other apps here.",
       "None added",
       "Screen Recording is allowed. Check the shortcut and try a capture.",
@@ -103,7 +101,7 @@ describe("the three macOS setup frames", () => {
     draw("snapshot-setup-mac");
     const dialog = await screen.findByRole("dialog", { name: "Set up Snap Shot" });
     expect(within(dialog).getByText("Granted by macOS")).toBeVisible();
-    expect(within(dialog).getByText("⌘⇧9 is registered.")).toBeVisible();
+    expect(within(dialog).getByText("⌥ Space is registered.")).toBeVisible();
     expect(within(dialog).queryByText(RESTART_NOTE)).toBeNull();
     expect(within(dialog).queryByRole("button", { name: "Allow Screen Recording" })).toBeNull();
     expect(within(dialog).getByRole("button", { name: "Test capture" })).toBeEnabled();
@@ -157,8 +155,8 @@ describe("the composer button frame", () => {
     draw(frame);
     const button = await screen.findByRole("button", { name: "Snap Shot" });
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
-    expect(button).toHaveAttribute("title", "Snap Shot · ⌘⇧9");
-    expect(button).toHaveTextContent("⌘⇧9");
+    expect(button).toHaveAttribute("title", "Snap Shot · ⌥ Space");
+    expect(button).toHaveTextContent("⌥ Space");
     expect(screen.getByPlaceholderText("How can Orbyn help you today?")).toBeVisible();
     expect(screen.getByRole("button", { name: "Attach files" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Send" })).toBeVisible();
@@ -191,7 +189,6 @@ describe("the toast and chip frames at both widths", () => {
 
   it.each(["snapshot-draft", "snapshot-narrow"])("%s draws the draft chip with its source line", async (frame) => {
     draw(frame);
-    await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
     await waitFor(() => expect(screen.getByText("Snap Shot · Safari")).toBeVisible(), { timeout: 2000 });
     expect(document.title).toBe(`Snap Shot preview · ${frame}`);
     expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
@@ -203,7 +200,7 @@ describe("the failure toast frames", () => {
   it.each([
     ["snapshot-failed-error", "Could not capture. Something went wrong while capturing the window. Try again, or check the setup.", "Set up Snap Shot…"],
     ["snapshot-failed-no-window", "No window to capture. There is no other app's window in front of Orbyn. Bring the window you want to the front, then try again.", null],
-    ["snapshot-failed-timeout", "The capture timed out. The window did not answer within 10 seconds, so the capture was stopped and nothing was kept. Try again.", null],
+    ["snapshot-failed-timeout", "The capture timed out. The capture did not finish within 2 minutes, so it was stopped and nothing was kept. Try again.", null],
     ["snapshot-failed-too-large", "That window is too large. The window is bigger than a capture can be. Make it smaller, then try again.", null],
   ])("%s draws its failure toast title and body, its action only where it has one, and no chip", async (frame, toast, action) => {
     draw(frame);
@@ -218,7 +215,7 @@ describe("the failure toast frames", () => {
 describe("the capturing, captured, no-thread and details frames", () => {
   it("snapshot-capturing draws the capturing chip with its time limit and a cancel action and no toast", async () => {
     draw("snapshot-capturing");
-    await expectPage("Capturing · gives up after 10 seconds");
+    await expectPage("Capturing · gives up after 2 minutes");
     expect(screen.getByRole("button", { name: "Cancel capture" })).toBeVisible();
     expect(page()).not.toContain("Not sent yet");
     expect(page()).not.toContain("Captured Safari");
@@ -226,7 +223,6 @@ describe("the capturing, captured, no-thread and details frames", () => {
 
   it("snapshot-captured draws the thread toast and the draft chip with its source line", async () => {
     draw("snapshot-captured");
-    await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
     await expectPage("Captured Safari · it is a draft in Fix login redirect. Nothing is sent until you send it.");
     await waitFor(() => expect(screen.getByText("Snap Shot · Safari")).toBeVisible(), { timeout: 2000 });
     expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
@@ -235,7 +231,6 @@ describe("the capturing, captured, no-thread and details frames", () => {
 
   it("snapshot-no-thread draws the new-thread composer toast and the draft chip", async () => {
     draw("snapshot-no-thread");
-    await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
     await expectPage("Captured Safari · no thread is open, so it is a draft in the new-thread composer. Nothing is sent.");
     await waitFor(() => expect(screen.getByText("Snap Shot · Safari")).toBeVisible(), { timeout: 2000 });
     expect(screen.getByText(/Not sent yet · Acme · Sign in · 1280 × 800/)).toBeVisible();
@@ -245,7 +240,6 @@ describe("the capturing, captured, no-thread and details frames", () => {
   it("snapshot-details opens the details dialog from the chip with every row label and the captured line", async () => {
     const user = userEvent.setup();
     draw("snapshot-details");
-    await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
     await user.click(await screen.findByRole("button", { name: "Show Snap Shot details" }, { timeout: 2000 }));
     const dialog = await screen.findByRole("dialog", { name: "Snap Shot details" });
     for (const label of ["App name", "Window title", "App id", "Size and time"]) expect(within(dialog).getByText(label)).toBeVisible();
@@ -269,7 +263,6 @@ describe("the capturing, captured, no-thread and details frames", () => {
     it("snapshot-details draws the Accessibility text heading, the full text, the untrusted-text warning and Remove text", async () => {
       const user = userEvent.setup();
       draw("snapshot-details");
-      await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
       const dialog = await openDetails(user);
       expect(within(dialog).getByText("Accessibility text", { selector: "b" })).toBeVisible();
       const block = dialog.querySelector("pre");
@@ -281,7 +274,6 @@ describe("the capturing, captured, no-thread and details frames", () => {
     it("snapshot-details Remove text drops the block and keeps the chip and the image details", async () => {
       const user = userEvent.setup();
       draw("snapshot-details");
-      await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
       const dialog = await openDetails(user);
       await user.click(within(dialog).getByRole("button", { name: "Remove text" }));
       expect(within(dialog).queryByText("Accessibility text")).toBeNull();
@@ -301,7 +293,6 @@ describe("the capturing, captured, no-thread and details frames", () => {
     it("snapshot-draft carries no text, so its details dialog draws no Accessibility block", async () => {
       const user = userEvent.setup();
       draw("snapshot-draft");
-      await userEvent.click(await screen.findByRole("button", { name: "Attach to draft" }, { timeout: 2000 }));
       const dialog = await openDetails(user);
       expect(within(dialog).getByText("App name")).toBeVisible();
       expect(within(dialog).queryByText("Accessibility text")).toBeNull();

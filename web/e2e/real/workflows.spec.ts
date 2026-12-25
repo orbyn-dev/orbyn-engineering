@@ -50,11 +50,11 @@ test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 })
 
 test("a snooze preset joins the thread menu, and a message wakes a snoozed thread", async ({ page }) => {
   const made = await thread("Snoozy");
-  await page.goto(`${service.page}#/settings/threads`);
-  await page.getByLabel("Preset name").fill("After lunch");
-  await page.getByLabel("Preset minutes").fill("90");
-  await page.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Remove After lunch" })).toBeVisible();
+  const current = await service.api<{ snooze_presets: { label: string; minutes: number }[] }>("GET", "/api/settings");
+  await service.api("PUT", "/api/settings", {
+    ...current,
+    snooze_presets: [...current.snooze_presets, { label: "After lunch", minutes: 90 }],
+  });
   await page.goto(`${service.page}#/threads/${made.id}`);
   await page.reload();
   await row(page, "Snoozy").click({ button: "right" });
@@ -75,7 +75,7 @@ test("a snoozed row wakes from its own button", async ({ page }) => {
   await service.api("PATCH", `/api/threads/${made.id}`, { snoozed_until: later });
   await page.goto(service.page);
   await row(page, "Sleeper").hover();
-  await row(page, "Sleeper").getByRole("button", { name: "Wake thread now" }).click();
+  await row(page, "Sleeper").getByRole("button", { name: "Wake chat now" }).click();
   await expect.poll(async () => (await service.api<{ lifecycle: { snoozed_until: string | null } }>("GET", `/api/threads/${made.id}`)).lifecycle.snoozed_until).toBeNull();
 });
 
@@ -239,7 +239,8 @@ test("a local ACP command becomes a provider", async ({ page }) => {
     .find((entry) => entry.name === "House agent");
   expect(saved).toMatchObject({ installed: true, instance_of: "_local_acp" });
   expect(saved?.path?.toLowerCase()).toBe(FAKE.toLowerCase());
-  await page.goto(`${service.page}#/settings/general`);
+  await page.goto(`${service.page}#/settings/providers`);
+  await page.locator(".settings-main").getByRole("button", { name: /^Advanced/ }).click();
   await expect(page.getByRole("switch", { name: "Check providers for updates" })).toBeVisible();
   await expect(page.getByRole("switch", { name: "Prefer saved login" })).toHaveCount(0);
 });

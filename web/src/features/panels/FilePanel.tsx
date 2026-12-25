@@ -1,8 +1,22 @@
 import { X } from "lucide-react";
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import "../../styles/thread-ask.css";
+import "../../styles/thread-panels.css";
+import "../../styles/documents.css";
+import "../../styles/panels/panel-surface.css";
+import "../../styles/rich-content.css";
+import "../../styles/diff.css";
+import "../../styles/toolcalls.css";
+import "../../styles/detailsCard.css";
+import "../../styles/panelTabs.css";
+import "../../styles/panelStrip.css";
+import "../../styles/review.css";
+import "../../styles/explorer.css";
+import "./files/viewer/readOnlyCodeView.css";
+import "../../styles/pages.css";
+import { useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";
 import { isFileTab, parseFileTab, useUi, type FileTabId } from "../../product/state/ui";
-import { Button, IconButton } from "../../ui/controls";
+import { IconButton } from "../../ui/controls";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 import { useFileTabNames } from "../workspace";
 import { FileTab } from "./files/FileTab";
@@ -87,20 +101,10 @@ export function FilePanelAside({ files }: { files: FileTabId[] }) {
           onClick={closePanel}
         />
       ) : null}
-      <aside className="context" aria-label="Files" data-mode={mode} style={!sheet && !readingDrawer ? { width: width ?? PANEL_DEFAULT } : undefined}>
+      <aside className="context" aria-label="Files" data-mode={mode} data-moves={!sheet && !readingDrawer ? "true" : undefined}
+        style={!sheet && !readingDrawer ? { width: width ?? PANEL_DEFAULT, "--panel-request": `${width ?? PANEL_DEFAULT}px` } as CSSProperties : undefined}>
         {sheet || readingDrawer ? null : <PanelResizer />}
-        {sheet ? (
-          <header className="drawer-head">
-            <Button small onClick={closePanel}>
-              Back to thread
-            </Button>
-            <span className="end">
-              <IconButton label="Close side panel" onClick={closePanel}>
-                <X size={16} aria-hidden />
-              </IconButton>
-            </span>
-          </header>
-        ) : null}
+        {sheet ? <h1 className="sr-only">{tabOf(tab).label}</h1> : null}
         <PanelTabBar
           listRef={list}
           shown={files}
@@ -112,11 +116,9 @@ export function FilePanelAside({ files }: { files: FileTabId[] }) {
           onCloseTab={(id) => closeTab(id)}
           onTabKey={onTabKey}
           endControls={
-            sheet ? undefined : (
-              <IconButton label="Close side panel" onClick={closePanel}>
-                <X size={14} aria-hidden />
-              </IconButton>
-            )
+            <IconButton label="Close side panel" onClick={closePanel}>
+              <X size={14} aria-hidden />
+            </IconButton>
           }
         />
         <Title tab={tab} />

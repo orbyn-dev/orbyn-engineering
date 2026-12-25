@@ -39,7 +39,7 @@ export class ScreenBoundary extends Component<
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="page">
+      <div className="page screen-boundary">
         <ScreenFailure screenKey={this.props.screenKey} onScreen={this.props.onScreen} onClose={this.props.onClose} />
       </div>
     );

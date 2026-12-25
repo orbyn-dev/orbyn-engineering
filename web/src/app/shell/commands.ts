@@ -1,14 +1,24 @@
 import { api } from "../../api/client";
 import type { Thread } from "../../api/types";
-import { arrangeThreads, excludeNestedSubagents, copyReference, pinThreads, settleThreads, threadsFlat, unpinThreads, unsettleThreads, useDrawnOrder } from "../../features/workspace";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the full workspace barrel into initial boot
+import { useDrawnOrder } from "../../features/workspace/sidebar/drawnOrder";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the full workspace barrel into initial boot
+import { arrangeThreads, threadsFlat } from "../../features/workspace/sidebar/groups";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the full workspace barrel into initial boot
+import { copyReference, pinThreads, settleThreads, unpinThreads, unsettleThreads } from "../../features/workspace/sidebar/threadActions";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the full workspace barrel into initial boot
+import { excludeNestedSubagents } from "../../features/workspace/sidebar/threadBots";
 import { toFailure } from "../../lib/useAsync";
 import { layoutForWidth } from "../../lib/useLayout";
 import { navigate, type Route } from "../../product/state/route";
-import { useIdeMode } from "../../features/ide";
+// eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling the full ide barrel into initial boot
+import { useIdeMode } from "../../features/ide/ideModeStore";
 import { useUi, type ContextTab, type ThemeChoice } from "../../product/state/ui";
+import { beginStopRun } from "../../product/runs/stopRunRegistry";
 import { useWorkspace } from "../../product/state/workspace";
 import { canFocusChat, useFocusView } from "../../product/shell/focusView";
-import { togglePhoneSidebar, toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";
+import { toggleSidebarDrawer } from "../../product/shell/sidebarDrawer";
+import { toggleScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 import { acceptsCommand } from "./navigation/surface";
 
 const NEXT_THEME: Record<ThemeChoice, ThemeChoice> = { system: "light", light: "dark", dark: "system" };
@@ -66,14 +76,17 @@ export function runShellCommand(command: string, route: Route): boolean {
   }
   switch (command) {
     case "sidebar.toggle": {
-      if (route.name === "settings") return false;
+      if (route.name === "settings") {
+        if (window.innerWidth <= 767) return false;
+        ui.toggleSidebar();
+        return true;
+      }
       const width = layoutForWidth(window.innerWidth);
       if (useFocusView.getState().active) {
         useFocusView.getState().leave();
         if (width !== "phone" && width !== "small" && !ui.sidebarCollapsed) return true;
       }
-      if (width === "phone") togglePhoneSidebar(false);
-      else if (width === "small") toggleSidebarDrawer();
+      if (width === "phone" || width === "small") toggleSidebarDrawer();
       else ui.toggleSidebar();
       return true;
     }
@@ -132,10 +145,19 @@ export function runShellCommand(command: string, route: Route): boolean {
     case "ide.toggleMode":
       void useIdeMode.getState().toggleMode();
       return true;
+    case "ide.toggleChat":
+      if (route.name === "settings" || document.querySelector(".main-view[hidden]")) return false;
+      useIdeMode.getState().toggleThreadDock();
+      return true;
     case "focus.toggle":
       if (route.name !== "thread" || !canFocusChat(thread, layoutForWidth(window.innerWidth))) return false;
       useFocusView.getState().toggle(route.id);
       return true;
+    case "privacy.toggle": {
+      const enabled = toggleScreenSharePrivacy();
+      ui.pushToast(enabled ? "Screen-sharing privacy mode on" : "Screen-sharing privacy mode off");
+      return true;
+    }
     default:
       break;
   }
@@ -162,10 +184,15 @@ export function runShellCommand(command: string, route: Route): boolean {
     case "threadPanel.toggle":
       ui.setPanelOpen(ui.panelOpen !== true);
       return true;
-    case "thread.stop":
-      if (!thread?.active_run) return false;
-      void api.cancelRun(thread.active_run.id);
+    case "thread.stop": {
+      const runId = thread?.active_run?.id;
+      if (!runId) return false;
+      const ticket = beginStopRun(runId);
+      if (ticket) {
+        void api.cancelRun(runId).then(ticket.complete, ticket.fail);
+      }
       return true;
+    }
     case "thread.settle":
       if (!thread) return false;
       void (thread.lifecycle?.settled_at ? unsettleThreads([thread]) : settleThreads([thread]));
@@ -192,7 +219,9 @@ const FOCUS_AREAS = [
 ];
 
 function cycleFocus(step: number): boolean {
-  const areas = FOCUS_AREAS.map((selector) => document.querySelector<HTMLElement>(selector)).filter((area) => area !== null);
+  const areas = FOCUS_AREAS.map((selector) => document.querySelector<HTMLElement>(selector)).filter(
+    (area): area is HTMLElement => area !== null && !area.closest("[hidden]"),
+  );
   if (areas.length === 0) return false;
   const current = areas.findIndex((area, at) => {
     const selector = FOCUS_AREAS[at] ?? "";

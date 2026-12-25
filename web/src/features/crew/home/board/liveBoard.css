@@ -1,0 +1,570 @@
+/* #4435 Live Crew Board & Worker Strip — uses semantic tokens for Light, Dark, and Dim themes. */
+
+.lcb-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  overflow: hidden;
+  container-type: inline-size;
+}
+
+.lcb-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-sidebar);
+  font-size: var(--text-small);
+}
+
+.lcb-title {
+  font-weight: 600;
+  color: var(--color-text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.lcb-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lcb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lcb-muted {
+  color: var(--color-textSoft);
+  font-size: var(--text-caption);
+  margin: 0;
+  line-height: 1.4;
+}
+
+.lcb-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Strict 6-state evidence pills + lease/mode badges */
+.lcb-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-borderStrong);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.lcb-pill[data-evidence-state="queued"] { color: var(--color-textSoft); background: var(--color-sunken); }
+.lcb-pill[data-evidence-state="executing"] { border-color: var(--color-blue, var(--tint-1)); color: var(--color-blue, var(--tint-1)); }
+.lcb-pill[data-evidence-state="waiting"] { border-color: var(--color-warnBorder); color: var(--color-warnText, var(--color-warn)); background: var(--color-warnSoft); }
+.lcb-pill[data-evidence-state="failed"] { border-color: var(--color-dangerBorder); color: var(--color-danger); background: var(--color-dangerSoft); }
+.lcb-pill[data-evidence-state="verified"] { border-color: var(--color-green, var(--tint-3)); color: var(--color-green, var(--tint-3)); background: var(--color-diffAdd); }
+.lcb-pill[data-evidence-state="unknown"], .lcb-pill.unknown { border-style: dashed; border-color: var(--color-muted); color: var(--color-muted); }
+.lcb-pill.lease, .lcb-pill.mode { font-family: var(--font-mono); font-size: 11px; background: var(--color-chip); color: var(--color-chipText); }
+
+.lcb-dep-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-size: 11px;
+  font-weight: 500;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.lcb-btn,
+.lcb-btn-subtle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-size: var(--text-meta);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.lcb-btn { border: 1px solid var(--color-borderStrong); background: var(--color-surface); color: var(--color-text); }
+.lcb-btn:hover:not(:disabled) { background: var(--color-hover); }
+.lcb-btn[aria-pressed="true"], .lcb-btn[aria-expanded="true"] { background: var(--color-selected); border-color: var(--color-blue, var(--color-focus)); }
+.lcb-btn:disabled, .lcb-btn-subtle:disabled { opacity: 0.55; cursor: not-allowed; }
+.lcb-btn-subtle { border: 1px solid transparent; background: transparent; color: var(--color-textSoft); }
+.lcb-btn-subtle:hover:not(:disabled) { background: var(--color-hover); color: var(--color-text); }
+
+.lcb-btn:focus-visible,
+.lcb-btn-subtle:focus-visible,
+.lcb-task:focus-visible,
+.lcb-worker-select:focus-visible,
+.lcb-stage-pill:focus-visible,
+.lcb-inspector:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Single Pause menu */
+.lcb-pause-menu {
+  position: relative;
+}
+
+.lcb-pause-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  width: min(260px, 85vw);
+  padding: 6px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-lg);
+  background: var(--color-raised, var(--color-surface));
+  box-shadow: 0 8px 24px var(--color-panelShadow);
+  display: grid;
+  gap: 3px;
+}
+
+.lcb-pause-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  font: inherit;
+  font-size: var(--text-meta);
+  cursor: pointer;
+}
+
+.lcb-pause-item:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+
+.lcb-pause-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.lcb-pause-item small {
+  color: var(--color-textSoft);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.lcb-pause-item.danger b {
+  color: var(--color-danger);
+}
+
+/* Status banners */
+.lcb-banner {
+  padding: 8px 14px;
+  font-size: var(--text-meta);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.lcb-banner-stale {
+  background: var(--color-warnSoft);
+  color: var(--color-warnText, var(--color-warn));
+}
+
+.lcb-banner-paused {
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+}
+
+/* Narrow stage filter pills (shown on narrow viewports / containers) */
+.lcb-narrow-stages {
+  display: none;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-sidebar);
+}
+
+.lcb-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lcb-stage-pill[aria-pressed="true"] {
+  background: var(--color-selected);
+  border-color: var(--color-blue, var(--color-focus));
+}
+
+/* Workspace split: Lead drawer | Board + Worker Strip | #4412 Inspector */
+.lcb-workspace {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  align-items: stretch;
+}
+
+.lcb-lead-drawer {
+  width: 220px;
+  flex: none;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-sidebar);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  overflow: auto;
+  font-size: var(--text-meta);
+}
+
+.lcb-lead-list {
+  display: grid;
+  gap: 8px;
+}
+
+.lcb-lead-msg {
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  line-height: 1.4;
+  display: grid;
+  gap: 4px;
+}
+
+.lcb-link,
+.lcb-deep-link {
+  color: var(--color-blue, var(--tint-1));
+  text-decoration: none;
+  font-size: var(--text-caption);
+  font-weight: 600;
+}
+
+.lcb-link:hover,
+.lcb-deep-link:hover {
+  text-decoration: underline;
+}
+
+.lcb-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.lcb-empty {
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--color-textSoft);
+}
+
+.lcb-board-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+/* Wide (>=1024px): 5-column board */
+.lcb-board {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(156px, 1fr));
+  gap: 8px;
+  align-items: start;
+  min-width: 0;
+}
+
+.lcb-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-sidebar);
+  min-width: 0;
+}
+
+.lcb-col-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 2px 6px;
+  background: var(--color-sidebar);
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--text-meta);
+  font-weight: 600;
+}
+
+.lcb-col-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-textSoft);
+}
+
+.lcb-col-empty {
+  margin: 4px 2px;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.lcb-col-cards {
+  display: grid;
+  gap: 6px;
+}
+
+.lcb-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 8px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  font-size: var(--text-meta);
+  line-height: 1.35;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.lcb-task:hover {
+  background: var(--color-hover);
+}
+
+.lcb-task.selected {
+  border-color: var(--color-blue, var(--tint-1));
+  box-shadow: inset 0 0 0 1px var(--color-blue, var(--tint-1));
+  background: var(--color-selected);
+}
+
+.lcb-task-title {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.lcb-elapsed {
+  color: var(--color-textSoft);
+}
+
+.lcb-worker-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-caption);
+  color: var(--color-textSoft);
+}
+
+.lcb-links {
+  padding-top: 2px;
+}
+
+/* #4412 Inspector region */
+.lcb-inspector {
+  width: 300px;
+  flex: none;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lcb-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-sidebar);
+  font-size: var(--text-meta);
+}
+
+.lcb-inspector-body {
+  padding: 10px 12px;
+  overflow: auto;
+  display: grid;
+  gap: 8px;
+}
+
+/* Collapsible bottom Worker Strip */
+.lcb-worker-strip {
+  flex: none;
+  border-top: 1px solid var(--color-borderStrong);
+  background: var(--color-sidebar);
+  padding: 8px 12px 12px;
+}
+
+.lcb-worker-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lcb-worker-strip-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lcb-strip-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-meta);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lcb-strip-toggle:hover {
+  background: var(--color-hover);
+}
+
+.lcb-strip-toggle:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.lcb-strip-empty {
+  margin-top: 8px;
+}
+
+.lcb-worker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.lcb-worker-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid var(--color-borderStrong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  min-width: 0;
+}
+
+.lcb-worker-card.selected {
+  border-color: var(--color-blue, var(--tint-1));
+  box-shadow: inset 0 0 0 1px var(--color-blue, var(--tint-1));
+}
+
+.lcb-worker-select { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--color-text); font: inherit; font-weight: 600; cursor: pointer; min-width: 0; }
+.lcb-worker-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcb-code-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; min-width: 0; }
+.lcb-snippet { margin: 0; padding: 6px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-sunken); font: 11px/1.45 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.lcb-browser-slot { border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-sunken); padding: 7px 9px; display: grid; gap: 6px; }
+.lcb-browser-chrome { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--color-textSoft); border-bottom: 1px solid var(--color-border); padding-bottom: 4px; }
+.lcb-worker-foot, .lcb-compare-actions { display: flex; justify-content: flex-end; }
+
+/* 2-worker comparison panel */
+.lcb-compare-panel { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--color-borderStrong); border-radius: var(--radius-md); background: var(--color-surface); display: grid; gap: 10px; }
+.lcb-compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.lcb-compare-col { padding: 8px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-sidebar); display: grid; gap: 8px; min-width: 0; }
+.lcb-compare-dl { margin: 0; display: grid; gap: 4px; font-size: var(--text-caption); }
+.lcb-compare-dl dt { color: var(--color-textSoft); font-weight: 600; }
+.lcb-compare-dl dd { margin: 0 0 4px; color: var(--color-text); overflow-wrap: anywhere; }
+.lcb-file-list { grid-column: 1 / -1; flex-wrap: wrap; gap: 4px 8px; }
+.lcb-file-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-blue, var(--tint-1));
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  text-align: left;
+  cursor: pointer;
+}
+.lcb-file-link:hover { text-decoration: underline; }
+.lcb-file-link:focus-visible { outline: 2px solid var(--color-blue, var(--tint-1)); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+/* Compact (768px–1023px): horizontally scrollable 5-column board with sticky stage headers */
+@container (max-width: 1023px) and (min-width: 768px) {
+  .lcb-workspace { flex-direction: column; }
+  .lcb-lead-drawer { width: auto; border-right: 0; border-bottom: 1px solid var(--color-border); }
+  .lcb-board { grid-template-columns: repeat(5, minmax(210px, 1fr)); width: max-content; min-width: 100%; }
+  .lcb-inspector { width: auto; border-left: 0; border-top: 1px solid var(--color-border); }
+}
+
+/* Narrow (<768px / 360px / 200% zoom): vertical list with stage count pills + detail sheet */
+@container (max-width: 767px) {
+  .lcb-narrow-stages { display: flex; }
+  .lcb-workspace { flex-direction: column; }
+  .lcb-lead-drawer { width: auto; border-right: 0; border-bottom: 1px solid var(--color-border); }
+  .lcb-board, .lcb-code-split, .lcb-compare-grid { grid-template-columns: minmax(0, 1fr); }
+  .lcb-inspector { display: none; width: auto; border-left: 0; border-top: 2px solid var(--color-borderStrong); }
+  .lcb-inspector.open { display: flex; }
+}
+
+@media (max-width: 767px) {
+  .lcb-narrow-stages { display: flex; }
+  .lcb-workspace { flex-direction: column; }
+  .lcb-board, .lcb-code-split, .lcb-compare-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lcb-shell *, .lcb-shell *::before, .lcb-shell *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

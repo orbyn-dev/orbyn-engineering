@@ -1,5 +1,5 @@
-import { AlertCircle, Check, ChevronDown, ChevronRight, CircleDashed, Loader2 } from "lucide-react";
-import { useId, useState } from "react";
+import { AlertCircle, Check, ChevronDown, ChevronRight, CircleDashed, Loader2, X } from "lucide-react";
+import { useEffect, useId, useState, type ComponentType } from "react";
 import type { UpdateStatus } from "../../../api/types";
 import {
   appHasUpdate,
@@ -9,9 +9,15 @@ import {
   type UpdateRunStep,
 } from "../../../product/state/workspace";
 import { NativeButton } from "../../../ui/native";
-import { Markdown } from "../../content";
+import { IconButton } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { Logo, LogoTile } from "../../../product/ui/Logo";
+
+let loadedMarkdown: ComponentType<{ text: string }> | null = null;
+const preloadMarkdown = () => import("../../content").then((module) => {
+  loadedMarkdown = module.Markdown;
+  return module.Markdown;
+}).catch(() => null);
 
 const short = (value: string | null) =>
   value && /^[0-9a-f]{12,}$/.test(value) ? value.slice(0, 8) : (value ?? "Unknown");
@@ -87,7 +93,14 @@ export function UpdateEverythingDialog({ onClose }: { onClose(): void }) {
   const engineList = useWorkspace((state) => state.engines.data);
   const runAllUpdates = useWorkspace((state) => state.runAllUpdates);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [MarkdownSync, setMarkdownSync] = useState<ComponentType<{ text: string }> | null>(() => loadedMarkdown);
   const notesId = useId();
+  useEffect(() => {
+    if (MarkdownSync) return;
+    let live = true;
+    void preloadMarkdown().then((component) => { if (live && component) setMarkdownSync(() => component); });
+    return () => { live = false; };
+  }, [MarkdownSync]);
 
   if (!status) return null;
   const applying = run?.running === true;
@@ -202,9 +215,9 @@ export function UpdateEverythingDialog({ onClose }: { onClose(): void }) {
                         ))}
                       </ul>
                     </>
-                  ) : (
-                    <Markdown text={appNotes} />
-                  )}
+                  ) : MarkdownSync ? (
+                    <MarkdownSync text={appNotes} />
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -223,6 +236,7 @@ export function UpdateEverythingDialog({ onClose }: { onClose(): void }) {
 export function UpdatePill() {
   const status = useWorkspace((state) => state.updates.data);
   const run = useWorkspace((state) => state.updateRun);
+  const dismissUpdateRun = useWorkspace((state) => state.dismissUpdateRun);
   const [open, setOpen] = useState(false);
   if (!status) return null;
   const { app, library, engines } = availableSources(status);
@@ -245,10 +259,15 @@ export function UpdatePill() {
   return (
     <>
       {failed ? (
-        <button type="button" className="nav-row" data-failed aria-label="Update failed" title="Update failed — open Update everything" onClick={() => setOpen(true)}>
-          <AlertCircle size={14} aria-hidden />
-          <span className="nav-row-label">Update failed</span>
-        </button>
+        <div className="update-pill-failed">
+          <button type="button" className="nav-row" data-failed aria-label="Update failed" title="Update failed — open Update everything" onClick={() => setOpen(true)}>
+            <AlertCircle size={14} aria-hidden />
+            <span className="nav-row-label">Update failed</span>
+          </button>
+          <IconButton label="Dismiss update failure" onClick={() => { dismissUpdateRun(); setOpen(false); }}>
+            <X size={14} aria-hidden />
+          </IconButton>
+        </div>
       ) : run?.running ? (
         <button type="button" className="nav-row" data-running aria-label={`Updating ${done + 1}/${steps.length}`} title={`Updating ${done + 1}/${steps.length}`} onClick={() => setOpen(true)}>
           <Loader2 size={14} className="spin" aria-hidden />

@@ -16,7 +16,7 @@ use orbyn_contracts::{
 };
 
 use crate::agents::engines::known::KNOWN_ENGINES;
-use crate::agents::providers::adapter::{self, KernelProviderSelector, ProviderAdapterRegistry};
+use crate::agents::providers::adapter::{KernelProviderSelector, ProviderAdapterRegistry};
 use crate::app::Core;
 use crate::error::Result;
 
@@ -137,9 +137,8 @@ fn tested_version(engine: &str) -> Option<String> {
         "opencode" => Some("2.5.1".to_owned()),
         // Antigravity 1.5.31: real-install ACP/usage probes (rounds 19 and 24); unchanged.
         "antigravity" => Some("1.5.31".to_owned()),
-        // DeepSeek Harness 0.3.0-rc.4 (dsh-v0.3.0-rc.4): candidate pin plus real rc.3→rc.4 upgrade,
-        // rollback and session rehearsal and offline ACP smoke (rounds 22–30). This is the
-        // shipped candidate baseline (`production: null`), not a production qualification.
+        // DeepSeek Harness 0.3.0-rc.4: recorded from the real ACP probe and offline smoke
+        // (rounds 22–30). It is the external `dsh` adapter baseline, not a qualification.
         "deepseek" => Some("0.3.0-rc.4".to_owned()),
         _ => None,
     }
@@ -383,7 +382,6 @@ const BUILT_IN_NATIVE: &[&str] = &["claude", "codex"];
 
 fn catalog_row(
     id: &str,
-    tier: EngineTier,
     engines: &[EngineStatus],
     registry: &ProviderAdapterRegistry,
 ) -> EngineControlMatrixEntry {
@@ -392,7 +390,7 @@ fn catalog_row(
     {
         return adapter.capabilities(status);
     }
-    declaration(id, Some(tier))
+    declaration(id, None)
 }
 
 /// The capability matrix for the live registry plus every known engine. A known engine is
@@ -409,10 +407,10 @@ pub fn capability_matrix_with_registry(
 ) -> EngineControlMatrix {
     let mut entries: Vec<EngineControlMatrixEntry> = Vec::new();
     for engine in BUILT_IN_NATIVE {
-        entries.push(catalog_row(engine, EngineTier::Native, engines, registry));
+        entries.push(catalog_row(engine, engines, registry));
     }
     for known in KNOWN_ENGINES {
-        entries.push(catalog_row(known.id, EngineTier::Acp, engines, registry));
+        entries.push(catalog_row(known.id, engines, registry));
     }
     for status in engines {
         if entries.iter().any(|entry| entry.engine == status.id) {
@@ -424,8 +422,6 @@ pub fn capability_matrix_with_registry(
         } else {
             let mut row = declaration(family, Some(status.tier));
             row.engine = status.id.clone();
-            row.tested_version = tested_version(family);
-            row.unverified = row.tested_version.is_none();
             row
         };
         entries.push(row);
@@ -439,17 +435,7 @@ impl Core {
     pub async fn engine_capabilities(&self) -> Result<EngineControlMatrix> {
         let statuses = self.engines.statuses(false).await?;
         let registry = self.engines.provider_registry();
-        if !self.kernel_read_selected(adapter::kernel_read::QUERY_KEY) {
-            return Ok(capability_matrix_with_registry(&statuses, registry));
-        }
-        let reader = adapter::kernel_read::CapabilityReader::for_device(&statuses, registry);
-        static FALLBACK_WARNED: std::sync::Once = std::sync::Once::new();
-        self.invoke_or_original::<adapter::kernel_read::CapabilityQuery>(
-            reader,
-            (),
-            &FALLBACK_WARNED,
-            || Ok(capability_matrix_with_registry(&statuses, registry)),
-        )
+        Ok(capability_matrix_with_registry(&statuses, registry))
     }
 }
 

@@ -20,20 +20,21 @@ import type { CrewTaskLedger } from "../../src/generated/CrewTaskLedger";
 import type { CrewTaskLedgerLine } from "../../src/generated/CrewTaskLedgerLine";
 import type { FlowTaskDetail } from "../../src/generated/FlowTaskDetail";
 import type { NeedsYouList } from "../../src/generated/NeedsYouList";
+import { cancelOneWorker, cancelQuestion, expectCancelled, startWorker } from "./crew/restartWorker";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
 
 /**
- * M28 (KC8), restart history, `GET /api/crew/tasks/{id}/ledger`, and the `worker_stopped_twice` Inbox row against the
- * real service and a real browser. A crew worker runs only on macOS, so this spec runs on a Mac and skips everywhere else.
+ * M28 (KC8), restart history, `GET /api/crew/tasks/{id}/ledger`, and the manual recovery Inbox row against the
+ * real service and a real browser. Crew workers run on macOS and Linux, so this spec runs where confinement exists and skips on unsupported platforms.
  *
- * The worker is the fake Claude with `ORBYN_FAKE_HANG_ALL=1`, so the worker turn stays `running` across `SIGKILL`:
+ * The interruption test runs fake Claude with `ORBYN_FAKE_HANG_ALL=1`, so the worker turn stays `running` across `SIGKILL`:
  * - Start `orbynd` #1 on a fresh `--data-dir`, start a worker task via `crew_start`, wait for `running`, kill #1 (`SIGKILL`).
  * - Restart `orbynd` #2 on the same `--data-dir`: recovery excuses downtime and resumes the task once (`round: 1`).
- * - Kill #2 (`SIGKILL`) and restart `orbynd` #3 on the same `--data-dir`: recovery excuses downtime and stops the task
- *   (`already_resumed` / `worker_stopped_twice`).
+ * - Kill #2 (`SIGKILL`) and restart `orbynd` #3 on the same `--data-dir`: recovery excuses downtime and holds the task
+ *   (`already_resumed` / `needs_person`).
  * - Assert `GET /api/crew/tasks/{id}/ledger` (200 oldest-first safe fields, 404 `not_found` for unknown task id),
  *   the legacy `#/crew/flow/task/{id}` redirect to `#/crew/activity?task={id}` opening `CrewTaskDetailDrawer`, and the
- *   Inbox `"Stopped: its worker stopped twice"` row + `Dismiss` persistence.
+ *   Inbox hold that survives a refused dismissal and reload.
  */
 
 const WEB = resolve(import.meta.dirname, "../..");
@@ -41,8 +42,7 @@ const BIN = process.env.ORBYN_BIN ?? resolve(WEB, "../target/debug/orbynd");
 const FAKE_ENGINE = resolve(BIN, "../orbyn-fake-engine");
 const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;
-const OUTCOME =
-  "Write restart.txt, commit it and report it. [crew-worker:restart.txt:the file is committed]";
+const OUTCOME = "Write restart.txt, commit it and report it. [crew-worker:restart.txt:the file is committed]";
 const SAFE_LEDGER_FIELDS = new Set(["id", "at", "kind", "round", "secs", "why"]);
 
 let root: string;
@@ -51,8 +51,8 @@ let project: string;
 let dataDir: string;
 const originalTmpdir = process.env.TMPDIR;
 
-test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "A crew worker runs on macOS only.");
+test.describe.configure({ mode: "serial", timeout: 180_000 });
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
@@ -129,19 +129,12 @@ interface DaemonHandle {
   stop(): Promise<void>;
 }
 
-async function startOrbynd(withUi: boolean): Promise<DaemonHandle> {
+async function startOrbynd(withUi: boolean, worker: "hang" | "ask" = "hang"): Promise<DaemonHandle> {
   if (!existsSync(BIN)) {
     throw new Error(`Build the service first: cargo build -p orbynd (${BIN})`);
   }
   const inherited: NodeJS.ProcessEnv = {};
-  for (const name of [
-    "PATH",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
-    "LANG",
-    "LC_ALL",
-  ]) {
+  for (const name of ["PATH", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL"]) {
     if (process.env[name] !== undefined) inherited[name] = process.env[name];
   }
   const profile = {
@@ -188,7 +181,7 @@ async function startOrbynd(withUi: boolean): Promise<DaemonHandle> {
         ORBYN_CLAUDE_BIN: FAKE_ENGINE,
         ORBYN_CODEX_BIN: FAKE_ENGINE,
         ORBYN_FAKE_CHECKOUT: project,
-        ORBYN_FAKE_HANG_ALL: "1",
+        ...(worker === "hang" ? { ORBYN_FAKE_HANG_ALL: "1" } : {}),
         ORBYN_CREW_PREVIEW: "1",
         ORBYN_KNOWN_ENGINE_IDS: "[]",
         ORBYN_BROWSER_HEADLESS: "1",
@@ -298,7 +291,7 @@ async function startOrbynd(withUi: boolean): Promise<DaemonHandle> {
 
 let activeDaemon: DaemonHandle | null = null;
 
-test.beforeAll(() => {
+test.beforeEach(() => {
   process.env.TMPDIR = realpathSync(tmpdir());
   root = mkdtempSync(join(tmpdir(), "orbyn-m28-restart-"));
   dataDir = join(root, "data");
@@ -314,7 +307,7 @@ test.beforeAll(() => {
   git(project, "commit", "-q", "-m", "base");
 });
 
-test.afterAll(async () => {
+test.afterEach(async () => {
   await activeDaemon?.stop();
   activeDaemon = null;
   if (root) rmSync(root, { recursive: true, force: true });
@@ -332,7 +325,7 @@ function assertSafeLedgerLine(line: CrewTaskLedgerLine) {
   expect(Number.isNaN(Date.parse(line.at))).toBe(false);
 }
 
-test("real worker resumes once, stops on second restart, opens task detail drawer, and dismisses worker_stopped_twice", async ({
+test("real worker resumes once, waits for manual recovery on second restart, and stays in Inbox after a refused dismissal", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -340,90 +333,7 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
 
   // Start orbynd #1 on fresh dataDir.
   activeDaemon = await startOrbynd(false);
-  const workspace = await activeDaemon.api<{
-    library?: { snapshot?: boolean };
-  }>("GET", "/api/workspace");
-  if (workspace.library?.snapshot) {
-    await activeDaemon.api("POST", "/api/workspace/setup", {});
-  }
-  const added = await activeDaemon.api<{ id: string }>(
-    "POST",
-    "/api/projects/add",
-    { path: project },
-  );
-  await activeDaemon.api("POST", `/api/projects/${added.id}/trust`);
-  await activeDaemon.api("PUT", "/api/crew/autopilot/mode", {
-    scope: "default",
-    mode: "off",
-  });
-
-  // Start a real worker task via the lead thread (Codex) calling crew_start.
-  const lead = await activeDaemon.api<{ id: string }>("POST", "/api/threads", {
-    project_id: added.id,
-    engine: "codex",
-    title: "Crew lead",
-  });
-  const call = {
-    brief: {
-      kind: "implement",
-      outcome: OUTCOME,
-      inputs: [],
-      files: [{ path: "restart.txt", mode: "write" }],
-      allowed_effects: ["read_repo", "write_leased"],
-      stop_when: ["The file is committed."],
-      budget: { turns: 10, minutes: 30 },
-      engine: { id: "claude", model: "default", assigned_by: "lead" },
-    },
-    answer_key: {
-      checks: [
-        {
-          id: "chk-ok",
-          kind: "command",
-          params: { run: "true" },
-          proves: "The command exits 0.",
-        },
-      ],
-      protected_paths: [],
-    },
-  };
-  await activeDaemon.api("POST", `/api/threads/${lead.id}/runs`, {
-    prompt: `[mcp-call:crew_start]${JSON.stringify(call)}[/mcp-call]`,
-  });
-  await expect
-    .poll(
-      async () =>
-        (
-          await activeDaemon!.api<{ last_run_state: string | null }>(
-            "GET",
-            `/api/threads/${lead.id}`,
-          )
-        ).last_run_state,
-      { timeout: 30_000 },
-    )
-    .toBe("completed");
-
-  const board = await activeDaemon.api<{
-    columns: { cards: { id: string; name: string }[] }[];
-  }>("GET", `/api/crew/flow/board?crew=${encodeURIComponent(lead.id)}`);
-  const card = board.columns
-    .flatMap((column) => column.cards)
-    .find((one) => one.name === OUTCOME);
-  expect(card, "task started by crew_start is on the board").toBeTruthy();
-  const taskId = card!.id;
-
-  // Wait until the worker is live and running (ORBYN_FAKE_HANG_ALL=1 holds the fake Claude turn open).
-  await expect
-    .poll(
-      async () =>
-        (
-          await activeDaemon!.api<FlowTaskDetail>(
-            "GET",
-            `/api/crew/flow/tasks/${encodeURIComponent(taskId)}`,
-          )
-        ).row.state,
-      { timeout: 30_000 },
-    )
-    .toBe("running");
+  const { added, taskId } = await startWorker(activeDaemon, project, OUTCOME);
 
   // Crash orbynd #1 with SIGKILL so shutdown does not cancel the active worker run.
   await activeDaemon.crash();
@@ -469,7 +379,7 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
   activeDaemon = null;
   await sleep(2_000);
 
-  // Restart #2 (orbynd #3) on the same dataDir (with UI): task should stop as worker_stopped_twice.
+  // Restart #2 (orbynd #3) on the same dataDir (with UI): a second interruption requires manual recovery.
   activeDaemon = await startOrbynd(true);
   await expect
     .poll(
@@ -488,8 +398,9 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
     "GET",
     `/api/crew/flow/tasks/${encodeURIComponent(taskId)}`,
   );
-  expect(detailAfterSecondRestart.row.state).toBe("stopped");
-  expect(detailAfterSecondRestart.row.stop_detail).toBe("worker_stopped_twice");
+  expect(detailAfterSecondRestart.row.state).toBe("needs_person");
+  expect(detailAfterSecondRestart.row.stop_detail ?? null).toBeNull();
+  const pause = "Automatic resume paused after 2 interruptions.";
   expect(detailAfterSecondRestart.row.resumed).toBe(true);
 
   // Verify GET /api/crew/tasks/{id}/ledger (200) oldest-first entries and safe fields only.
@@ -556,10 +467,8 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
   );
   const drawer = page.getByRole("dialog");
   await expect(drawer).toBeVisible({ timeout: PAGE_READY });
-  await expect(drawer.getByRole("alert")).toContainText(
-    "Worker stopped again after resuming once.",
-    { timeout: PAGE_READY },
-  );
+  await expect(drawer).toContainText("Waiting on you", { timeout: PAGE_READY });
+  await expect(drawer).not.toContainText("Worker stopped again after resuming once.");
   await expect(drawer.getByRole("region", { name: "Progress" })).toBeVisible();
   await expect(drawer.locator("details.ch-drawer-tech")).toHaveJSProperty(
     "open",
@@ -575,20 +484,22 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
   expect(needs.items).toHaveLength(1);
   const item = needs.items[0]!;
   expect([item.kind, item.id, item.dismissible, item.reason]).toEqual([
-    "worker_stopped_twice",
+    "task_needs_person",
     taskId,
-    true,
-    "The worker stopped twice.",
+    false,
+    expect.stringContaining(pause),
   ]);
+  expect(item.reason).toContain("Last durable progress:");
+  expect(item.reason).toContain("Resume is manual.");
   expectTitled(item, OUTCOME);
 
-  // Verify Review waiting_elsewhere and Dashboard live.needs_you APIs before Inbox dismissal.
+  // Verify Review waiting_elsewhere and Dashboard live.needs_you APIs before attempting dismissal.
   const reviewBefore = await activeDaemon.api<AutopilotReviewQueue>(
     "GET",
     "/api/crew/autopilot/review?limit=50&offset=0",
   );
   expect(reviewBefore.waiting_elsewhere).toEqual([
-    { kind: "worker_stopped_twice", count: 1 },
+    { kind: "task_needs_person", count: 1 },
   ]);
 
   const utcOffset = await page.evaluate(() => -new Date().getTimezoneOffset());
@@ -597,81 +508,53 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
     `/api/crew/dashboard?project=${encodeURIComponent(added.id)}&days=60&utc_offset_minutes=${utcOffset}`,
   );
   expect(dashBefore.live.needs_you).toEqual([
-    { kind: "worker_stopped_twice", count: 1 },
+    { kind: "task_needs_person", count: 1 },
   ]);
 
   await page.goto(`${activeDaemon.page}#/crew/inbox`);
   const filterBar = page.getByRole("group", { name: "Filter the inbox" });
-  const stopsChip = filterBar.getByRole("button", { name: "Stops 1" });
-  await expect(stopsChip).toBeVisible({ timeout: PAGE_READY });
-  await stopsChip.click();
+  const questionsChip = filterBar.getByRole("button", { name: "Questions 1" });
+  await expect(questionsChip).toBeVisible({ timeout: PAGE_READY });
+  await questionsChip.click();
 
   const rows = page
     .getByRole("list", { name: "Needs you" })
     .getByRole("listitem");
   await expect(rows).toHaveCount(1);
   const row = rows.first();
-  await expect(row).toHaveAttribute("data-kind", "stopped");
-  await expect(row).toContainText("Stopped: its worker stopped twice");
-  await expect(row).toContainText("The worker stopped twice.");
-  await expect(row).toContainText("Dismiss hides this stop on this device.");
+  await expect(row).toHaveAttribute("data-kind", "questions");
+  await expect(row).toContainText("Asked you a question");
+  await expect(row).toContainText(pause);
+  await expect(row.getByRole("button", { name: "Open thread" })).toBeVisible();
+  await expect(row.getByRole("button", { name: /Dismiss/ })).toHaveCount(0);
   await expect(row).toContainText(
     OUTCOME.split(/\s+/).join(" ").slice(0, 60),
   );
   await expectNoRawId(rows, item);
   await expect(
-    page.getByText("Resumed tasks are running again; see Activity."),
-  ).toBeVisible();
+    page.getByText("See Activity for task history."),
+  ).toHaveCount(0);
   await expect(page.locator(".fv-nav-count")).toHaveAttribute(
     "aria-label",
     "1 thing waits for you",
   );
 
-  // Click Dismiss -> POST /api/crew/needs-you/dismiss { kind: "worker_stopped_twice", id } and verify persistence across reload.
-  const dismissRequestPromise = page.waitForRequest(
-    (req) =>
-      req.method() === "POST" &&
-      new URL(req.url()).pathname === "/api/crew/needs-you/dismiss",
-  );
-  const dismissResponsePromise = page.waitForResponse(
-    (res) =>
-      res.request().method() === "POST" &&
-      new URL(res.url()).pathname === "/api/crew/needs-you/dismiss",
-  );
-  await row
-    .getByRole("button", { name: "Dismiss: Stopped: its worker stopped twice" })
-    .click();
-  const dismissReq = await dismissRequestPromise;
-  const dismissRes = await dismissResponsePromise;
-  expect(dismissReq.postDataJSON()).toEqual({
-    kind: "worker_stopped_twice",
+  // A held task needs a decision. Even a direct dismissal request must leave the wait intact.
+  const refused = await activeDaemon.raw("POST", "/api/crew/needs-you/dismiss", {
+    kind: item.kind,
     id: taskId,
   });
-  expect(dismissRes.status()).toBe(200);
-  expect(await dismissRes.json()).toEqual({ dismissed: true });
+  expect(refused.status).toBe(400);
+  expect(refused.body).toMatchObject({ code: "invalid_input" });
 
-  await expect(
-    page.getByText("Nothing needs you", { exact: true }),
-  ).toBeVisible({ timeout: PAGE_READY });
-  await expect(
-    page.getByText("Stopped: its worker stopped twice"),
-  ).toHaveCount(0);
-  await expect(page.locator(".fv-nav-count")).toHaveCount(0);
-  expect(
-    await page.evaluate(() =>
-      window.localStorage.getItem("orbyn.needsyou.dismissedStops"),
-    ),
-  ).toBeNull();
-
-  // Confirm it stays dismissed across reload, and Review and Dashboard APIs clear together.
   await page.reload();
-  await expect(
-    page.getByText("Nothing needs you", { exact: true }),
-  ).toBeVisible({ timeout: PAGE_READY });
-  await expect(
-    page.getByText("Stopped: its worker stopped twice"),
-  ).toHaveCount(0);
-  await expect(page.locator(".fv-nav-count")).toHaveCount(0);
+  await expect(rows).toHaveCount(1, { timeout: PAGE_READY });
+  await expect(row).toContainText(pause);
+  await expect(row.getByRole("button", { name: /Dismiss/ })).toHaveCount(0);
+  await expect(page.locator(".fv-nav-count")).toHaveAttribute(
+    "aria-label",
+    "1 thing waits for you",
+  );
   expect(
     await page.evaluate(() =>
       window.localStorage.getItem("orbyn.needsyou.dismissedStops"),
@@ -679,17 +562,39 @@ test("real worker resumes once, stops on second restart, opens task detail drawe
   ).toBeNull();
   expect(
     (await activeDaemon.api<NeedsYouList>("GET", "/api/crew/needs-you")).items,
-  ).toEqual([]);
+  ).toEqual([item]);
 
   const reviewAfter = await activeDaemon.api<AutopilotReviewQueue>(
     "GET",
     "/api/crew/autopilot/review?limit=50&offset=0",
   );
-  expect(reviewAfter.waiting_elsewhere ?? []).toEqual([]);
+  expect(reviewAfter.waiting_elsewhere).toEqual(reviewBefore.waiting_elsewhere);
 
   const dashAfter = await activeDaemon.api<CrewDashboard>(
     "GET",
     `/api/crew/dashboard?project=${encodeURIComponent(added.id)}&days=60&utc_offset_minutes=${utcOffset}`,
   );
-  expect(dashAfter.live.needs_you).toEqual([]);
+  expect(dashAfter.live.needs_you).toEqual(dashBefore.live.needs_you);
+});
+
+test("cancelling one worker leaves its sibling on the original run", async () => {
+  activeDaemon = await startOrbynd(false);
+  await cancelOneWorker(activeDaemon, project, OUTCOME);
+});
+
+test("an accepted worker cancellation survives restart without a new turn or question", async ({ page }) => {
+  await page.setViewportSize(WINDOW);
+  activeDaemon = await startOrbynd(false, "ask");
+  const cancelled = await cancelQuestion(activeDaemon, project, OUTCOME);
+  // Crash immediately after the HTTP acknowledgement, before any further reads.
+  await activeDaemon.crash();
+  activeDaemon = null;
+  activeDaemon = await startOrbynd(true, "ask");
+  await page.goto(`${activeDaemon.page}#/threads/${encodeURIComponent(cancelled.workerId)}`);
+  const bar = page.getByRole("status").filter({ hasText: "Runs on its own" });
+  await expect(bar).toBeVisible({ timeout: PAGE_READY });
+  await expect(page.getByRole("region", { name: "Question from the agent" })).toHaveCount(0);
+  await bar.getByRole("button", { name: "Open parent" }).click();
+  await expect.poll(() => new URL(page.url()).hash).toBe(`#/threads/${cancelled.leadId}`);
+  await expectCancelled(activeDaemon, cancelled);
 });

@@ -1,19 +1,20 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ApiFailure } from "../../api/client";
+import { ApiFailure, api } from "../../api/client";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
-import type { EngineStatus, Project } from "../../api/types";
+import type { EngineStatus, Project, Thread } from "../../api/types";
 import { DRAFT_KEY, useDraftStore } from "../../product/state/draftStore";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../test-support";
+import { useDictationStore, useLiveVoiceCallStore, useVoiceStore } from "../voice";
 import { DraftView } from "./DraftView";
 import { useDraftModelDefaults } from "./useDraftModelDefaults";
 
-vi.mock("../../product/shell/shortcuts", () => ({ useCommand: () => undefined }));
+vi.mock("../../product/shell/shortcuts", async (original) => ({ ...(await original<typeof import("../../product/shell/shortcuts")>()), useCommand: () => undefined }));
 vi.mock("../workspace/app-chrome/GitHubStarPrompt", () => ({ recordUserPrompt: () => undefined }));
 vi.mock("./useDraftCheckout", () => ({ useDraftCheckout: () => ({ worktree: null, setWorktree: () => undefined, loading: false, error: null }) }));
 vi.mock("./useDraftModelDefaults", () => ({ useDraftModelDefaults: vi.fn() }));
@@ -34,8 +35,18 @@ const noDefaults = {
 let mock: MockApi;
 beforeEach(() => {
   // The real model store reads the lists the composer's picker asks for; the service is the only fake.
+  window.location.hash = "#/new";
   mock = installMockFetch();
   vi.mocked(useDraftModelDefaults).mockReturnValue(noDefaults);
+  useVoiceStore.getState().reset();
+  useDictationStore.getState().reset();
+  useLiveVoiceCallStore.getState().reset();
+  useDraftStore.setState({ files: [], snapShots: [], launch: null, missingAttachments: false });
+  useUi.getState().setDraft(DRAFT_KEY, "");
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 it("keeps the draft frame mounted and unseen until projects and engines arrive, so nothing shifts", () => {
@@ -212,7 +223,7 @@ it("restores an unsent draft and its file in the selected project after returnin
   }
 });
 
-it("omits the redundant topbar on desktop and shows a compact phone topbar with NarrowBack under 600px", () => {
+it("omits the redundant draft topbar on both desktop and phone so the shell owns the single 44px top bar (UX-007)", () => {
   useWorkspace.setState({
     projects: { data: [{ id: "a", name: "Fixture", trusted: true, is_git: true, path: "/fixture/a" } as Project], loading: false, error: null },
     engines: { data: [{ id: "codex", name: "Codex", installed: true } as EngineStatus], loading: false, error: null },
@@ -227,11 +238,8 @@ it("omits the redundant topbar on desktop and shows a compact phone topbar with 
 
   setViewportWidth(390);
   const phone = render(<DraftView projectId="a" />);
-  const topbar = phone.container.querySelector(".topbar.draft-topbar");
-  expect(topbar).not.toBeNull();
-  expect(within(topbar as HTMLElement).getByRole("link", { name: "Back to threads" })).toBeVisible();
-  expect(topbar?.querySelector(".draft-topbar-title")).toHaveTextContent("New chat");
-  expect(topbar?.querySelector(".crumb-title")).toBeNull();
+  expect(phone.container.querySelector(".topbar.draft-topbar")).toBeNull();
+  expect(within(phone.container).queryByRole("link", { name: "Back to threads" })).toBeNull();
   setViewportWidth(1200);
 });
 
@@ -270,4 +278,155 @@ it("renders the Suggestions disclosure with a Lucide chevron, single-row compose
   expect(draftCss).toMatch(/\.draft-stage\s+\.composer-bar\s*\{[^}]*flex-wrap:\s*nowrap;/s);
   expect(draftCss).toMatch(/\.draft-topbar-title\s*\{[^}]*font-size:\s*13\.5px;/s);
   expect(draftCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+});
+
+it("scopes flex-column box layout and padded textarea sizing to .draft-stage so the toolbar stays anchored at the bottom", () => {
+  const draftCss = readFileSync(join(process.cwd(), "src/features/onboarding/styles/draftView.css"), "utf8");
+  expect(draftCss).toMatch(/\.draft-stage\s+\.composer-box\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;/s);
+  expect(draftCss).toMatch(/\.draft-stage\s+\.composer\s+\.composer-box\s+textarea\s*\{[^}]*min-height:\s*64px;[^}]*padding:\s*14px\s+16px\s+8px;/s);
+});
+
+const voiceCodex = { id: "codex", name: "Codex", installed: true, capabilities: { managed: true, permission_modes: ["supervised", "full_access"], approvals: true, skill_delivery: [] } } as unknown as EngineStatus;
+const makeVoiceThread = (id = "t-voice-1", projectId = "a"): Thread => ({
+  id, project_id: projectId, title: "Voice chat", engine: "codex", model: "gpt-5", cwd: `/fixture/${projectId}`,
+  worktree: null, skill_profile: null, scratch: false, active_run: null, last_run_state: null,
+  created_at: "2026-12-24T00:00:00Z", updated_at: "2026-12-24T00:00:00Z",
+});
+const setupVoiceDraft = (project: Project = { id: "a", name: "Fixture", trusted: true, is_git: true, path: "/fixture/a" } as Project, withEngine = true) => {
+  vi.mocked(useDraftModelDefaults).mockReturnValue(withEngine ? { ...noDefaults, installed: [voiceCodex], engine: voiceCodex, model: "gpt-5" } : noDefaults);
+  useWorkspace.setState({ projects: { data: [project], loading: false, error: null }, engines: { data: withEngine ? [voiceCodex] : [], loading: false, error: null }, threads: {}, managed: { data: null, loading: false, error: null } });
+};
+
+it("renders dual Dictate + empty-input Start voice chat waveform on DraftView, creates a bound thread on click, morphs to Send on text or file, and opens LiveVoiceCallOverlay without stacking", async () => {
+  const user = userEvent.setup();
+  setupVoiceDraft();
+  useVoiceStore.setState({ voiceEnabled: true, modelReady: true, error: "Stale mic error" });
+  render(<DraftView projectId="a" />);
+  expect(screen.getByTestId("composer-dictate-btn")).toBeVisible();
+  const startVoice = screen.getByRole("button", { name: "Start voice chat" });
+  expect(startVoice).toHaveAttribute("data-composer-action", "voice");
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+
+  const created = makeVoiceThread("t-voice-1", "a");
+  const createSpy = vi.spyOn(api, "createThread").mockResolvedValue(created);
+  vi.spyOn(api, "subscribeVoiceLiveStream").mockImplementation(() => () => undefined);
+  const liveStartSpy = vi.spyOn(api, "voiceLiveStart").mockResolvedValue({ active: true, session_id: "live-draft", provider: "local_hybrid", thread_id: created.id, locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, last_announcement: null, error: null });
+  await act(async () => { await useLiveVoiceCallStore.getState().startCall({ threadId: "t-1" }); await useLiveVoiceCallStore.getState().stopCall(); });
+  liveStartSpy.mockClear();
+
+  await waitFor(() => expect(startVoice).toBeEnabled());
+  await user.click(startVoice);
+  expect(await screen.findByTestId("live-voice-call-overlay")).toBeVisible();
+  expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ project_id: "a", engine: "codex", model: "gpt-5", title: "Voice chat", worktree: null, skill_profile: null }));
+  await waitFor(() => expect(liveStartSpy).toHaveBeenCalledWith(expect.objectContaining({ thread_id: created.id })));
+  expect(useLiveVoiceCallStore.getState().threadId).toBe(created.id);
+  expect(useWorkspace.getState().threads[created.id]).toEqual(created);
+  expect(window.location.hash).toBe(`#/threads/${created.id}`);
+  expect(screen.queryByTestId("live-voice-header")).toBeNull();
+
+  await act(async () => { await useLiveVoiceCallStore.getState().stopCall(); });
+  expect(screen.queryByTestId("live-voice-call-overlay")).toBeNull();
+  expect(screen.queryByTestId("live-voice-header")).toBeNull();
+
+  act(() => useDraftStore.getState().setFiles([new File(["a"], "spec.md")]));
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  act(() => useDraftStore.getState().setFiles([]));
+  expect(screen.getByRole("button", { name: "Start voice chat" })).toBeVisible();
+
+  act(() => { useDictationStore.getState().startDictation(DRAFT_KEY, "toggle"); useDictationStore.getState().setInterimText("Draft via dictation"); });
+  expect(screen.getByTestId("composer-dictation-bar")).toHaveTextContent("Draft via dictation");
+  await user.click(screen.getByRole("button", { name: "Insert dictation" }));
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft via dictation");
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+});
+
+it("handles createThread failure, untrusted project, and missing engine when starting live voice from DraftView", async () => {
+  const user = userEvent.setup();
+  const startCallSpy = vi.spyOn(useLiveVoiceCallStore.getState(), "startCall");
+
+  setupVoiceDraft();
+  const createSpy = vi.spyOn(api, "createThread").mockRejectedValueOnce(new ApiFailure("server_error", "Thread storage unavailable", 500));
+  const first = render(<DraftView projectId="a" />);
+  await waitFor(() => expect(screen.getByTestId("composer-start-voice-btn")).toBeEnabled());
+  await user.click(screen.getByTestId("composer-start-voice-btn"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Thread storage unavailable");
+  expect(createSpy).toHaveBeenCalledTimes(1);
+  expect(startCallSpy).not.toHaveBeenCalled();
+  expect(screen.getByTestId("composer-start-voice-btn")).toBeEnabled();
+  first.unmount();
+
+  createSpy.mockClear();
+  setupVoiceDraft({ id: "untrusted-proj", name: "Untrusted", trusted: false, is_git: true, path: "/fixture/u" } as Project);
+  const second = render(<DraftView projectId="untrusted-proj" />);
+  await waitFor(() => expect(screen.getByTestId("composer-start-voice-btn")).toBeEnabled());
+  await user.click(screen.getByTestId("composer-start-voice-btn"));
+  expect(window.location.hash).toBe("#/trust/untrusted-proj");
+  expect(createSpy).not.toHaveBeenCalled();
+  expect(startCallSpy).not.toHaveBeenCalled();
+  second.unmount();
+
+  setupVoiceDraft(undefined, false);
+  render(<DraftView projectId="a" />);
+  await waitFor(() => expect(screen.getByTestId("composer-start-voice-btn")).toBeEnabled());
+  await user.click(screen.getByTestId("composer-start-voice-btn"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Select an installed agent before starting voice chat.");
+  expect(createSpy).not.toHaveBeenCalled();
+  expect(startCallSpy).not.toHaveBeenCalled();
+  expect(useLiveVoiceCallStore.getState().active).toBe(false);
+});
+
+it("patches non-default permission_mode on draft voice threads, deletes on patch failure, and aborts cleanly on unmount", async () => {
+  const user = userEvent.setup();
+  setupVoiceDraft();
+  mock.handle("PUT", "/api/preferences", { values: { default_permission_mode: "supervised" } });
+  vi.spyOn(api, "subscribeVoiceLiveStream").mockImplementation(() => () => undefined);
+  const liveStartSpy = vi.spyOn(api, "voiceLiveStart").mockResolvedValue({ active: true, session_id: "live-sup", provider: "local_hybrid", thread_id: "t-sup", locale: "en-US", tools: [], screen_frames_enabled: false, key_configured: true, last_announcement: null, error: null });
+
+  const createdSup = { ...makeVoiceThread("t-sup", "a"), lifecycle: { permission_mode: "full_access" } } as unknown as Thread;
+  const patchedSup = { ...createdSup, lifecycle: { permission_mode: "supervised" } } as unknown as Thread;
+  const createSpy = vi.spyOn(api, "createThread").mockResolvedValueOnce(createdSup);
+  const patchSpy = vi.spyOn(api, "patchThread").mockResolvedValueOnce(patchedSup);
+  const deleteSpy = vi.spyOn(api, "deleteThread").mockResolvedValue(undefined);
+  const v1 = render(<DraftView projectId="a" />);
+  await waitFor(() => expect(screen.getByTestId("composer-start-voice-btn")).toBeEnabled());
+  await user.click(screen.getByTestId("composer-start-voice-btn"));
+  await waitFor(() => expect(liveStartSpy).toHaveBeenCalledWith(expect.objectContaining({ thread_id: "t-sup" })));
+  expect(patchSpy).toHaveBeenCalledWith("t-sup", { permission_mode: "supervised" });
+  expect(useWorkspace.getState().threads["t-sup"]).toEqual(patchedSup);
+  expect(window.location.hash).toBe("#/threads/t-sup");
+  expect(useDraftStore.getState().launch).toBeNull();
+  await act(async () => { await useLiveVoiceCallStore.getState().stopCall(); });
+  v1.unmount();
+
+  window.location.hash = "#/new";
+  liveStartSpy.mockClear();
+  createSpy.mockResolvedValueOnce({ ...makeVoiceThread("t-fail", "a"), lifecycle: { permission_mode: "full_access" } } as unknown as Thread);
+  patchSpy.mockRejectedValueOnce(new ApiFailure("denied", "Permission mode denied", 403));
+  const v2 = render(<DraftView projectId="a" />);
+  await waitFor(() => expect(screen.getByTestId("composer-start-voice-btn")).toBeEnabled());
+  await user.click(screen.getByTestId("composer-start-voice-btn"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Permission mode denied");
+  expect(deleteSpy).toHaveBeenCalledWith("t-fail");
+  expect(useWorkspace.getState().threads["t-fail"]).toBeUndefined();
+  expect(liveStartSpy).not.toHaveBeenCalled();
+  expect(window.location.hash).toBe("#/new");
+  expect(useDraftStore.getState().launch).toBeNull();
+  v2.unmount();
+
+  deleteSpy.mockClear();
+  patchSpy.mockClear();
+  let resolvePending!: (thread: Thread) => void;
+  createSpy.mockImplementationOnce(() => new Promise<Thread>((resolve) => { resolvePending = resolve; }));
+  const v3 = render(<DraftView projectId="a" />);
+  await waitFor(() => expect(screen.getByTestId("composer-start-voice-btn")).toBeEnabled());
+  await user.click(screen.getByTestId("composer-start-voice-btn"));
+  expect(useDraftStore.getState().launch).toEqual({ phase: "sending", threadId: null });
+  v3.unmount();
+  await act(async () => { resolvePending(makeVoiceThread("t-abandoned", "a")); await Promise.resolve(); });
+  await waitFor(() => expect(deleteSpy).toHaveBeenCalledWith("t-abandoned"));
+  expect(patchSpy).not.toHaveBeenCalled();
+  expect(liveStartSpy).not.toHaveBeenCalled();
+  expect(useWorkspace.getState().threads["t-abandoned"]).toBeUndefined();
+  expect(window.location.hash).toBe("#/new");
+  expect(useDraftStore.getState().launch).toBeNull();
 });

@@ -5,10 +5,15 @@
 //! resolves cumulative snapshots (latest wins per session/attempt), replacement corrections
 //! and context readings (never billable) without rewriting stored history.
 
+use std::sync::atomic::Ordering;
+
+use orbyn_contracts::ThreadEvent;
 use rusqlite::{OptionalExtension, params};
 
 use crate::Store;
+use crate::db::events_batch::{UsageLedgerWrite, UsageSnapshotWrite, apply_usage, exec_if_valid};
 use crate::error::{CoreError, Result};
+use crate::runs::lifecycle::guard_active;
 use crate::util::now;
 
 /// A request-level usage event to record. Missing splits stay `None` (unknown), never zero.
@@ -148,13 +153,13 @@ pub struct RunUsageContext {
     pub runtime_version: Option<String>,
 }
 
-const COLUMNS: &str = "id, request_key, workspace, account, harness, backend, endpoint, runtime_version, session, run, bot, attempt, request_id, sequence, at, day, evidence, activity, model, tier, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, prompt_tokens, reasoning_tokens, reasoning_in_output, total_tokens, semantics, operation, replaces_key, reported_cost, reported_currency, parent_key, overlap, raw_usage, created_at";
+pub(super) const COLUMNS: &str = "id, request_key, workspace, account, harness, backend, endpoint, runtime_version, session, run, bot, attempt, request_id, sequence, at, day, evidence, activity, model, tier, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, prompt_tokens, reasoning_tokens, reasoning_in_output, total_tokens, semantics, operation, replaces_key, reported_cost, reported_currency, parent_key, overlap, raw_usage, created_at";
 
 fn u64_from_i64(value: Option<i64>) -> Option<u64> {
     value.and_then(|count| u64::try_from(count).ok())
 }
 
-fn row_to_request(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredUsageRequest> {
+pub(super) fn row_to_request(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredUsageRequest> {
     Ok(StoredUsageRequest {
         id: row.get(0)?,
         request_key: row.get(1)?,
@@ -200,24 +205,80 @@ fn opt_u64_to_i64(value: Option<u64>) -> Option<i64> {
     value.and_then(|count| i64::try_from(count).ok())
 }
 
+fn validate_req(r: &NewUsageRequest) -> Result<()> {
+    if r.request_key.trim().is_empty() {
+        return Err(CoreError::Invalid(
+            "a usage request needs a request key".into(),
+        ));
+    }
+    if r.account.trim().is_empty() || r.harness.trim().is_empty() {
+        return Err(CoreError::Invalid(
+            "a usage request needs an account and a harness".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl Store {
-    /// Records one request-level usage event. Returns `false` when the same request key was
-    /// already stored (a repeated terminal frame, a reconnect retry of the same snapshot or
-    /// the same request seen again in imported history).
+    /// Records one request-level usage event, returning `false` when deduplicated.
     pub fn record_usage_request(&self, request: &NewUsageRequest) -> Result<bool> {
-        if request.request_key.trim().is_empty() {
-            return Err(CoreError::Invalid(
-                "a usage request needs a request key".into(),
-            ));
+        let empty = UsageSnapshotWrite::default();
+        let (w, _) = self.usage_commit(None, Some(request), &empty, None, None)?;
+        Ok(w == UsageLedgerWrite::Inserted)
+    }
+
+    /// Atomically checks `run_id`, records an optional savepoint-isolated usage row,
+    /// applies matching snapshot updates, and emits an optional `usage` event.
+    pub fn record_usage_and_emit(
+        &self,
+        run_id: &str,
+        request: Option<&NewUsageRequest>,
+        on_ins: &UsageSnapshotWrite<'_>,
+        on_dup: Option<&UsageSnapshotWrite<'_>>,
+        on_err: Option<&UsageSnapshotWrite<'_>>,
+    ) -> Result<(UsageLedgerWrite, Option<ThreadEvent>)> {
+        self.usage_commit(Some(run_id), request, on_ins, on_dup, on_err)
+    }
+
+    fn usage_commit(
+        &self,
+        run_id: Option<&str>,
+        request: Option<&NewUsageRequest>,
+        on_ins: &UsageSnapshotWrite<'_>,
+        on_dup: Option<&UsageSnapshotWrite<'_>>,
+        on_err: Option<&UsageSnapshotWrite<'_>>,
+    ) -> Result<(UsageLedgerWrite, Option<ThreadEvent>)> {
+        if request.is_none() && on_ins.is_noop() {
+            return Ok((UsageLedgerWrite::Skipped, None));
         }
-        if request.account.trim().is_empty() || request.harness.trim().is_empty() {
-            return Err(CoreError::Invalid(
-                "a usage request needs an account and a harness".into(),
-            ));
+        if run_id.is_none()
+            && let Some(r) = request
+        {
+            validate_req(r)?;
         }
-        let created_at = now();
-        let inserted = self.commit(|tx, _| {
-            let changed = tx.execute(
+        let out = self.commit(|tx, app| {
+            let g = run_id
+                .map(|id| guard_active(tx, &self.epoch, id))
+                .transpose()?;
+            let tid = g.as_ref().map(|g| g.thread_id.as_str());
+            let Some(request) = request else {
+                let ev = match tid.zip(run_id) {
+                    Some((t, r)) if !on_ins.is_noop() => apply_usage(tx, app, t, r, on_ins)?,
+                    _ => None,
+                };
+                return Ok((UsageLedgerWrite::Skipped, ev));
+            };
+            let created_at = now();
+            let prune = self
+                .usage_prune_count
+                .load(Ordering::Relaxed)
+                .is_multiple_of(64);
+            if run_id.is_some() {
+                tx.execute_batch("SAVEPOINT usage_ledger")?;
+            }
+            let changed = exec_if_valid(
+                tx,
+                validate_req(request),
                 "INSERT OR IGNORE INTO usage_requests (
                     request_key, workspace, account, harness, backend, endpoint, runtime_version,
                     session, run, bot, attempt, request_id, sequence, at, day, evidence, activity,
@@ -268,48 +329,51 @@ impl Store {
                     request.raw_usage,
                     created_at,
                 ],
-            )?;
-            if changed == 1 {
-                link_request_parents(tx, request)?;
-            }
-            Ok(changed == 1)
+            );
+            let res = changed.and_then(|c| {
+                if c == 1 {
+                    link_request_parents(tx, request)?;
+                    if prune {
+                        super::usage_retention::prune_expired_on_record(
+                            tx,
+                            &super::usage_retention::retention_cutoff(&created_at)?,
+                        )?;
+                    }
+                }
+                Ok(c == 1)
+            });
+            let (ledger, snap) = match res {
+                Ok(ins) => {
+                    if run_id.is_some() {
+                        tx.execute_batch("RELEASE SAVEPOINT usage_ledger")?;
+                    }
+                    if ins {
+                        (UsageLedgerWrite::Inserted, Some(on_ins))
+                    } else {
+                        (UsageLedgerWrite::Duplicate, on_dup)
+                    }
+                }
+                Err(e) => {
+                    let Some(rid) = run_id else {
+                        return Err(e);
+                    };
+                    let _ = tx.execute_batch(
+                        "ROLLBACK TO SAVEPOINT usage_ledger; RELEASE SAVEPOINT usage_ledger",
+                    );
+                    tracing::warn!(run_id = rid, error = %e, "usage ledger write failed");
+                    (UsageLedgerWrite::Failed, on_err)
+                }
+            };
+            let ev = match (tid.zip(run_id), snap) {
+                (Some((t, r)), Some(s)) if !s.is_noop() => apply_usage(tx, app, t, r, s)?,
+                _ => None,
+            };
+            Ok((ledger, ev))
         })?;
-        Ok(inserted)
-    }
-
-    /// Every stored request event from `since` (a UTC day) onward, oldest first.
-    pub fn usage_requests_since(&self, since: Option<&str>) -> Result<Vec<StoredUsageRequest>> {
-        let conn = self.reader();
-        let mut rows = Vec::new();
-        match since {
-            Some(day) => {
-                let mut statement = conn.prepare(&format!(
-                    "SELECT {COLUMNS} FROM usage_requests WHERE day >= ?1 ORDER BY id ASC"
-                ))?;
-                let mapped = statement.query_map([day], row_to_request)?;
-                for row in mapped {
-                    rows.push(row?);
-                }
-            }
-            None => {
-                let mut statement = conn.prepare(&format!(
-                    "SELECT {COLUMNS} FROM usage_requests ORDER BY id ASC"
-                ))?;
-                let mapped = statement.query_map([], row_to_request)?;
-                for row in mapped {
-                    rows.push(row?);
-                }
-            }
+        if out.0 == UsageLedgerWrite::Inserted {
+            self.usage_prune_count.fetch_add(1, Ordering::Relaxed);
         }
-        Ok(rows)
-    }
-
-    /// Effective request rows from `since` onward: replacement corrections supersede the
-    /// rows they name, cumulative snapshots collapse to the latest row per
-    /// `(account, harness, session, attempt, operation)`, and every row stays in the result
-    /// so the caller can show attribution-only rows (context, included children/history).
-    pub fn effective_usage_requests(&self, since: Option<&str>) -> Result<Vec<StoredUsageRequest>> {
-        Ok(resolve_effective(self.usage_requests_since(since)?))
+        Ok(out)
     }
 
     /// One request row by its key.
@@ -457,7 +521,8 @@ fn link_request_parents(tx: &rusqlite::Transaction<'_>, request: &NewUsageReques
 }
 
 /// Resolves stored request rows into the rows that contribute to totals, without dropping
-/// attribution-only rows from the result.
+/// attribution-only rows from the result. Mirrors the SQL paged reader for tests.
+#[cfg(test)]
 pub fn resolve_effective(rows: Vec<StoredUsageRequest>) -> Vec<StoredUsageRequest> {
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -466,9 +531,7 @@ pub fn resolve_effective(rows: Vec<StoredUsageRequest>) -> Vec<StoredUsageReques
         .filter(|row| row.semantics == "replacement")
         .filter_map(|row| row.replaces_key.clone())
         .collect();
-    // A cumulative snapshot is a running total, not a new billable request: keep the latest
-    // row of each (account, harness, session, attempt, operation) group. Rows with a sequence
-    // order by (sequence, id); a later snapshot with the same sequence still wins by id.
+    // Keep session, run and row identities distinct even when their values coincide.
     let mut cumulative: BTreeMap<(String, String, String, u32, String), usize> = BTreeMap::new();
     for (index, row) in rows.iter().enumerate() {
         if row.semantics != "cumulative" {
@@ -477,7 +540,11 @@ pub fn resolve_effective(rows: Vec<StoredUsageRequest>) -> Vec<StoredUsageReques
         let key = (
             row.account.clone(),
             row.harness.clone(),
-            row.session.clone().unwrap_or_default(),
+            match (row.session.as_deref(), row.run.as_deref()) {
+                (Some(session), _) if !session.trim().is_empty() => format!("session:{session}"),
+                (_, Some(run)) if !run.trim().is_empty() => format!("run:{run}"),
+                _ => format!("row:{}", row.id),
+            },
             row.attempt,
             row.operation.clone(),
         );

@@ -27,7 +27,7 @@ const MOCK_DEFAULT_MODEL: Record<string, string> = {
   deepseek: "deepseek-reasoner",
 };
 
-const KNOWN_PROVIDERS = ["antigravity", "claude", "codex", "cursor", "deepseek", "fx", "gemini", "kiro", "muse", "opencode", "pi"];
+const KNOWN_PROVIDERS = ["antigravity", "claude", "codex", "cursor", "deepseek", "fx", "gemini", "kiro", "muse", "opencode", "orbyn-harness", "pi"];
 const ALL_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 export function isDefaultModel(model: string | undefined): boolean {
@@ -46,6 +46,10 @@ function wireProvider(provider: string): string {
       return "antigravity";
     case "gemini cli":
       return "gemini";
+    case "orbyn harness":
+    case "orbyn-harness":
+    case "harness":
+      return "orbyn-harness";
     default:
       return provider.trim().toLowerCase();
   }
@@ -164,7 +168,7 @@ export function mockSelectionError(
 
 function recordResolved(record: SelectionRecord): BotSelectionView {
   const effortId = record.effort?.id;
-  const offers = mockOffers(record.model, record.provider);
+  const offers = mockOffers(record.model, wireProvider(record.provider));
   if (effortId && !offers.includes(effortId)) {
     const label = record.effort?.label ?? legacyLabelOf(effortId);
     return {
@@ -196,7 +200,7 @@ function recordResolved(record: SelectionRecord): BotSelectionView {
 export function resolveMockSelection(bot: CrewBotConfig, record: SelectionRecord | undefined): BotSelectionView {
   const legacyEffort = bot.effort ?? "default";
   const legacy = legacyEffort !== "default";
-  const legacyOffers = mockOffers(bot.model, bot.provider);
+  const legacyOffers = mockOffers(bot.model, wireProvider(bot.provider));
   const legacyMatched = legacy && legacyOffers.includes(legacyEffort) ? legacyEffort : undefined;
   const legacyOriginal = legacy && legacyMatched === undefined ? legacyLabelOf(legacyEffort) : undefined;
   if (record) {

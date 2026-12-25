@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dataChanged } from "../api/shell";
 import { COALESCE_MS, startDataRefresh, topics } from "./dataRefresh";
 import { readKept, writeKept } from "./keptData";
-import { type LoadContext, useAsync } from "./useAsync";
+import { sameJson, type LoadContext, useAsync } from "./useAsync";
 
 describe("useAsync", () => {
   it("keeps fresh data cleared while a queued event follows a foreground read", async () => {
@@ -127,6 +127,23 @@ describe("useAsync", () => {
       act(() => { void result.current.refreshQuietly(); });
       await act(async () => reads[1]?.reject(new Error("down")));
       expect(result.current).toMatchObject({ status: "ready", data: "one", error: null, refreshing: false });
+    });
+
+    it("keeps the same state object when an equal answer or a failed quiet read changes nothing", async () => {
+      const { reads, load } = deferred();
+      const { result } = renderHook(() => useAsync("q", load, { equal: sameJson }));
+      await shown(reads, result);
+      const before = result.current;
+      act(() => { void result.current.refreshQuietly(); });
+      await act(async () => reads[1]?.resolve("one"));
+      expect(result.current).toBe(before);
+      act(() => { void result.current.refreshQuietly(); });
+      await act(async () => reads[2]?.reject(new Error("down")));
+      expect(result.current).toBe(before);
+      act(() => { void result.current.refreshQuietly(); });
+      await act(async () => reads[3]?.resolve("two"));
+      expect(result.current.data).toBe("two");
+      expect(result.current).not.toBe(before);
     });
 
     it("waits behind a person's read and reads once more after it", async () => {

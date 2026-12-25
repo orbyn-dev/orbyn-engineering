@@ -22,18 +22,6 @@ export interface SnapShotSettings {
 export type SnapShotPlatform = "macos" | "windows";
 export type SnapShotNeedsSetup = "screen_recording" | "accessibility" | null;
 
-/**
- * Screen Recording setup is built (docs/snapshots.md): the shell's `snapshot_setup` allow action prompts once and opens the
- * System Settings pane, so the setup entry and dialog show. Flip this to false if the shell stops answering it.
- */
-export const SNAPSHOT_SETUP_AVAILABLE = true;
-
-/**
- * The shell's `allow_accessibility` only reads the grant back (accessible text is Planned), so no Allow Accessibility button
- * is offered. Flip this when the shell prompts for it.
- */
-export const SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE = false;
-
 export interface SnapShotState {
   supported: boolean;
   platform: SnapShotPlatform;
@@ -51,6 +39,7 @@ export type SnapShotFailureReason = "permission" | "no_window" | "too_large" | "
 export interface SnapShotEventPayload {
   id?: string;
   reason?: SnapShotFailureReason;
+  message?: string;
   app_name?: string;
 }
 
@@ -58,6 +47,7 @@ export type SnapShotEventName =
   | "snapshot://requested"
   | "snapshot://started"
   | "snapshot://ready"
+  | "snapshot://cancelled"
   | "snapshot://failed"
   | "snapshot://excluded"
   | "snapshot://state_changed";
@@ -66,6 +56,7 @@ export const SNAPSHOT_EVENTS: readonly SnapShotEventName[] = [
   "snapshot://requested",
   "snapshot://started",
   "snapshot://ready",
+  "snapshot://cancelled",
   "snapshot://failed",
   "snapshot://excluded",
   "snapshot://state_changed",
@@ -108,18 +99,9 @@ export interface SnapShotTarget {
   receive(draft: SnapShotDraft): Promise<void>;
   /** Shows or clears the capturing chip. */
   phase(phase: "capturing" | null): void;
+  /** Focuses the composer input after a capture attaches directly to the draft. */
+  focus?(): void;
 }
-
-export const DEFAULT_SNAPSHOT_SETTINGS: SnapShotSettings = {
-  snapshot_enabled: false,
-  snapshot_shortcut: { kind: "chord", key: "9", mod: true, shift: true, alt: false, ctrl: false },
-  snapshot_include_accessibility: false,
-  snapshot_play_sound: true,
-  snapshot_sound: "soft-pop",
-  snapshot_flash: true,
-  snapshot_animations: true,
-  snapshot_excluded_apps: [],
-};
 
 export const MAX_EXCLUDED_APPS = 64;
 export const MAX_EXCLUDED_APP_LENGTH = 255;
@@ -234,20 +216,20 @@ export function attachmentSourceOf(attachment: SnapShotAttachment | null | undef
   return isSnapShotSource(attachment?.source) ? attachment.source : null;
 }
 
-/** Decodes the one take answer into a File. The base64 string is never logged, stored or put in a URL. */
+/** Decodes the one take answer into a File. Throws on invalid base64; the base64 string is never logged, stored or put in a URL. */
 export function fileOfTake(take: SnapShotTake): File {
-  let bytes: Uint8Array;
-  try {
-    const raw = atob(take.png_base64);
-    bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
-  } catch {
-    bytes = new Uint8Array();
-  }
+  const raw = atob(take.png_base64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
   return new File([bytes.buffer as ArrayBuffer], take.name, { type: take.mime_type });
 }
 
 export interface ShortcutKey { label: string; aria: string }
+
+const displayShortcutKey = (key: string): string => {
+  if (key === " " || key.toLowerCase() === "space") return "Space";
+  return key.length === 1 ? key.toUpperCase() : key;
+};
 
 /** The keys as the person's keyboard names them: Cmd on macOS, Ctrl on Windows. */
 export function shortcutKeys(shortcut: SnapShotShortcut, platform: SnapShotPlatform): ShortcutKey[] {
@@ -256,17 +238,20 @@ export function shortcutKeys(shortcut: SnapShotShortcut, platform: SnapShotPlatf
   if (shortcut.ctrl && !(platform === "windows" && shortcut.mod)) keys.push(platform === "macos" ? { label: "⌃", aria: "Control" } : { label: "Ctrl", aria: "Control" });
   if (shortcut.alt) keys.push(platform === "macos" ? { label: "⌥", aria: "Option" } : { label: "Alt", aria: "Alt" });
   if (shortcut.shift) keys.push(platform === "macos" ? { label: "⇧", aria: "Shift" } : { label: "Shift", aria: "Shift" });
-  keys.push({ label: shortcut.key.length === 1 ? shortcut.key.toUpperCase() : shortcut.key, aria: shortcut.key });
+  const key = displayShortcutKey(shortcut.key);
+  keys.push({ label: key, aria: key });
   return keys;
 }
 
 /** The chord in one line, for a toast, a tooltip or a message. */
-export const shortcutText = (shortcut: SnapShotShortcut, platform: SnapShotPlatform): string =>
-  shortcutKeys(shortcut, platform).map((key) => key.label).join(platform === "macos" ? "" : "+");
-
-/** The chord the button's hint names, with a space between plain-letter modifiers on Windows. */
-export const shortcutHint = (shortcut: SnapShotShortcut, platform: SnapShotPlatform): string =>
-  platform === "macos" ? shortcutText(shortcut, platform) : shortcutKeys(shortcut, platform).map((key) => key.label).join("+");
+export function shortcutText(shortcut: SnapShotShortcut, platform: SnapShotPlatform): string {
+  const caps = shortcutKeys(shortcut, platform);
+  if (platform !== "macos") return caps.map((key) => key.label).join("+");
+  const last = caps.at(-1)?.label ?? "";
+  const mods = caps.slice(0, -1).map((key) => key.label).join("");
+  if (!mods) return last;
+  return last === "Space" ? `${mods} ${last}` : `${mods}${last}`;
+}
 
 export interface FailureCopy { title: string; body: string; action: "allow_screen_recording" | "setup" | null }
 
@@ -288,7 +273,7 @@ export const FAILURE_COPY: Record<SnapShotFailureReason, FailureCopy> = {
   },
   timeout: {
     title: "The capture timed out",
-    body: "The window did not answer within 10 seconds, so the capture was stopped and nothing was kept. Try again.",
+    body: "The capture did not finish within 2 minutes, so it was stopped and nothing was kept. Try again.",
     action: null,
   },
   capture_error: {
@@ -315,8 +300,6 @@ export const BUILT_IN_EXCLUDED_APPS = [
   "Keychain Access",
   "Passwords",
 ] as const;
-
-export const SNAPSHOT_BUTTON_LABEL = "Snap Shot";
 
 /** The design frame ids the preview draws through the mock (docs/match-kit.md). */
 export const SNAPSHOT_FRAMES = [

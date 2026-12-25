@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import { installFrameObserver, resetFrameObserver, stopFrameObserver } from "./counterexamples/observer";
+import { expectWarmSwitch, holdDetailReplies, painted } from "./counterexamples/phase1Helpers";
 import { settled, startProject, threadIdOf, type Service } from "./service";
 
 /**
@@ -44,6 +46,50 @@ test.beforeAll(async () => {
 test.afterAll(() => service.stop());
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize(WINDOW);
+});
+
+test("warm Issues keep the selected row and detail visible when the previous read is released last", async ({ page }) => {
+  const first = "Retry the queue";
+  const second = "Tidy the docs";
+  const firstBody = "The queue stalls when the worker restarts.";
+  const secondBody = "The Getting started page names the old command.";
+  await page.addInitScript(installFrameObserver, {
+    surface: "issues" as const,
+    keyMap: { [first]: "7", [firstBody]: "7", [second]: "12", [secondBody]: "12" },
+  });
+  await page.goto(`${service.page}#/issues/github/o%2Fr/7`);
+  const rail = page.getByRole("region", { name: "Issues list" });
+  const select = (name: string) => rail.getByRole("button", { name, exact: true }).click();
+  const body = page.getByRole("region", { name: "Issue details" }).locator(".iss-body").first();
+  await expect(body).toContainText(firstBody);
+  await select(second);
+  await expect(body).toContainText(secondBody);
+
+  const replies = await holdDetailReplies(page, ["7", "12"], "issues");
+  await resetFrameObserver(page);
+  await painted(page);
+  await select(first);
+  await replies.arrived("7");
+  await expect(body).toContainText(firstBody);
+  await painted(page);
+  await select(second);
+  await replies.arrived("12");
+  await expect(body).toContainText(secondBody);
+  await painted(page);
+  const fresh = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/issues/item" && url.searchParams.get("key") === "12";
+  });
+  replies.release("12");
+  expect((await fresh).ok()).toBe(true);
+  await replies.settled("12");
+  replies.release("7");
+  await replies.settled("7");
+  await painted(page);
+  const observed = await stopFrameObserver(page);
+  expect(observed.violations).toEqual([]);
+  expectWarmSwitch(observed, "12", "7");
+  await expect(body).toContainText(secondBody);
 });
 
 test("the list shows the tracker's issues with counts, state tabs and the filters", async ({ page }) => {

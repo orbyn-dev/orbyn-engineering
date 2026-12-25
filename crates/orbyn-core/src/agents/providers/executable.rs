@@ -1,7 +1,6 @@
 //! Provider executable location and the person's per-connection executable override. The
 //! chosen path is validated, saved, then applied wherever a driver is resolved; a file that is
-//! missing or cannot run is saved and explained rather than silently ignored. DeepSeek runs
-//! Orbyn's bundled runtime and cannot be pointed elsewhere.
+//! missing or cannot run is saved and explained rather than silently ignored.
 
 use std::collections::BTreeMap;
 
@@ -148,23 +147,14 @@ impl Core {
     }
 
     /// Saves an absolute executable path for a connection, then answers with what the runtime
-    /// probe saw. DeepSeek is bundled and refused with `409 bundled_runtime`; a relative or empty
-    /// path is `422 invalid_executable`; a changed `expected_current` is `409 executable_conflict`.
+    /// probe saw. A relative or empty path is `422 invalid_executable`; a changed
+    /// `expected_current` is `409 executable_conflict`.
     pub async fn put_provider_executable(
         &self,
         engine_id: &str,
         request: &ProviderExecutableRequest,
     ) -> Result<ProviderExecutableView> {
         let (engine, family) = self.executable_target(engine_id)?;
-        if family == "deepseek" || family == "ds" || engine == "deepseek" {
-            return Err(CoreError::Refused {
-                status: 409,
-                code: "bundled_runtime",
-                message: "DeepSeek runs Orbyn's bundled runtime and cannot be pointed at another executable."
-                    .to_owned(),
-                detail: json!({ "engine": engine }),
-            });
-        }
         let path = request.path.trim();
         if path.is_empty()
             || path.contains('\0')

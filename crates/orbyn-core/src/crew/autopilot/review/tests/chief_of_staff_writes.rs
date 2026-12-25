@@ -84,6 +84,7 @@ async fn team_mode_chief_of_staff_enforces_small_edit_cap_with_solo_and_no_build
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         max_parallel_bots: 2,
         turn_budget: 20,
@@ -95,6 +96,7 @@ async fn team_mode_chief_of_staff_enforces_small_edit_cap_with_solo_and_no_build
         detected_stack: Vec::new(),
         roster: vec![builder.clone(), reviewer.clone()],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     core.store
         .save_project_crew_profile(&profile, "test")
@@ -293,6 +295,7 @@ async fn approval_gate_holds_env_and_ci_under_full_access_and_releases_denied_co
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         max_parallel_bots: 2,
         turn_budget: 20,
@@ -317,6 +320,7 @@ async fn approval_gate_holds_env_and_ci_under_full_access_and_releases_denied_co
             skill_profile: None,
         }],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     core.store
         .save_project_crew_profile(&profile, "test")
@@ -360,7 +364,6 @@ async fn approval_gate_holds_env_and_ci_under_full_access_and_releases_denied_co
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

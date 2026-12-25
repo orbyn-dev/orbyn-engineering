@@ -1,15 +1,23 @@
 import { usePullChecks, withCurrentChecks } from "./usePullChecks";
 import { allows, hostLink, hostName, openHostLabel, PullHost, reviewHead, scopedHost } from "./pullHost";
 import { Ellipsis, EllipsisVertical, ExternalLink, X } from "lucide-react";
+import "../../../styles/thread-ask.css";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
+import "../../../styles/toolcalls.css";
+import "../../../styles/detailsCard.css";
+import "../../../styles/panelStrip.css";
+import "../../../styles/pages.css";
 import "../pulls.css";
 import "../pullsWorkspace.css";
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePageLabel } from "./pageLabel";
 import type { PullRequestDetail } from "../../../api/types";
 import { agoWords } from "../../../lib/format";
 import { topics } from "../../../lib/dataRefresh";
 import { pullChanged } from "../model/pullTopics";
 import { useAsync } from "../../../lib/useAsync";
+import { readKept, writeKept } from "../../../lib/keptData";
 import { useUi } from "../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { IconButton } from "../../../ui/controls";
@@ -29,13 +37,15 @@ import { fixCheckInThread } from "./fixCheckThread";
 import { OfflineLine, PullStateBanner } from "./PullDetailBlocks";
 import { approvalWords, baseChangeAllowed, bodyOpensWith, mergeGate, ownPull, pageState, requestedByMeHint, reviewAskedOf } from "../model/pullModel";
 import { Description, PullPeople } from "./PullSummaryCards";
+import { usePullConversation } from "./PullConversation";
 import { Timeline, type TimelineRead, useTimelineEvents } from "./PullTimeline";
 import { Stack } from "./PullStack";
 import { BaseBranch, pullDetailError, pullDetailLoading, PullPageHead, TAB_LABELS, TitleForm, pullMenuItems, type Tab } from "./PullDetailParts";
 import { createPullActions } from "./sections/usePullActions";
 import { PullDialogs } from "./sections/PullDialogs";
 import { PullPanelLayout } from "./sections/PullPanelLayout";
-import { PullPageBody } from "./sections/PullPageBody";
+import { MarkdownPreview } from "../../content";
+import { PullPageBody, PullPageTabs } from "./sections/PullPageBody";
 import { PullSideColumn } from "./sections/PullSideColumn";
 
 /** One pull request: Summary, Guide, Timeline and Code, with merge and review. */
@@ -52,13 +62,15 @@ interface PullDetailProps {
   layout?: "page" | "panel";
   /** The tab to open on, when the way in named one: the list's Crew run marker asks for the Run page. */
   initialTab?: Tab;
+  /** Optional workspace notice rendered right below the page header. */
+  topNotice?: ReactNode;
   /** In the panel: back to the thread's linked pull requests. */
   onClose?(): void;
   /** Moves to another pull request in the same stack. */
   onOpen?(number: number): void;
 }
 
-function PullDetailView({ projectId, number, layout = "panel", initialTab, onClose, onOpen }: PullDetailProps) {
+function PullDetailView({ projectId, number, layout = "panel", initialTab, topNotice, onClose, onOpen }: PullDetailProps) {
   const changed = pullChanged(projectId, number);
   const repoId = usePullRepo(), api = pullsIn(repoId);
   // Quiet refreshes normally preserve the previous result, even on error. Keep the page
@@ -82,11 +94,41 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const scoped = scopedHost(detail.data);
   const checkList = usePullChecks(projectId, number, !!detail.data && (page || scoped), detail.reloadNow, scoped ? detail.data?.head_sha ?? "" : undefined);
   const revision = detail.data?.pull.updated_at ?? null;
-  const extras = useAsync(`pull-extras:${projectId}${repoPart(repoId)}:${number}:${page}:${detail.data ? "loaded" : "pending"}:${revision}`, (signal, how) =>
-    page && detail.data ? api.details({ pulls: [{ project_id: projectId, number, updated_at: revision }], fresh: how.force }, signal) : Promise.resolve({ details: [], paused: [] }),
-    { refreshOn: changed },
-  );
+  const layoutKey = JSON.stringify(["pull-layout", projectId, repoId, number, head, revision]);
+  const lastExtras = useRef<{ head: string; revision: string | null; ambiguous: boolean } | null>(null);
+  const extras = useAsync(`pull-extras:${page}:${layoutKey}`, async (signal, how) => {
+    if (!page || !detail.data) return null;
+    // The service cache keys on updated_at alone. Two heads can share that timestamp.
+    // Remember the request before awaiting it. Even a cancelled read can populate the host cache.
+    const previous = lastExtras.current;
+    const ambiguous = previous?.revision === revision && (previous.ambiguous || previous.head !== head);
+    lastExtras.current = { head, revision, ambiguous };
+    const fresh = how.force || ambiguous;
+    const { details } = await api.details({ pulls: [{ project_id: projectId, number, updated_at: revision }], fresh }, signal);
+    const row = details.find((one) => one.project_id === projectId && one.number === number && (one.repo_id ?? undefined) === (repoId && repoId !== projectId ? repoId : undefined));
+    return { layoutKey, row };
+  }, { enabled: page && !!detail.data, refreshOn: changed });
   const forges = useAsync("pulls:forges", (signal) => pullsApi.forges(signal), { refreshOn: topics("forges") });
+  const viewers = (forges.data ?? []).flatMap((one) => (one.signed_in && one.viewer ? [one.viewer] : []));
+  const mine = extras.data?.layoutKey === layoutKey ? extras.data.row : undefined;
+  // Keep only layout hints for the same revision. Never feed them into review or merge decisions.
+  const hint = readKept<{ reviewer?: string; comments?: number }>(layoutKey);
+  // A previous visit may have ended before both reads settled. A known login
+  // from this repository can size a neutral placeholder, never an action.
+  const isGitHub = detail.data?.forge == null ? hostName(detail.data) === "GitHub" : detail.data.forge === "github";
+  const viewerKey = JSON.stringify(["pull-layout-github-viewer", projectId, repoId]);
+  const github = forges.data?.find((one) => one.id === "github" && one.signed_in)?.viewer;
+  useEffect(() => {
+    if (page && validated && isGitHub && forges.status === "ready") {
+      writeKept(viewerKey, github ?? null);
+    }
+  }, [page, validated, isGitHub, forges.status, viewerKey, github]);
+  const reviewer = viewers.find((login) => reviewAskedOf(mine, [login]));
+  useEffect(() => {
+    if (page && validated && extras.data?.layoutKey === layoutKey && extras.status === "ready" && forges.status === "ready") {
+      writeKept(layoutKey, { reviewer, comments: mine?.comment_count });
+    }
+  }, [page, validated, extras.data, extras.status, forges.status, layoutKey, reviewer, mine?.comment_count]);
   const repoName = usePullRepoName(projectId, repoId, page);
   const connection = useConnectionKind();
   const projects = useVisibleProjects();
@@ -121,10 +163,18 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     if (tab === "timeline") setActivityWanted(true);
   }, [tab]);
   const activity = useTimelineEvents(projectId, number, activityWanted);
+  const conversation = usePullConversation(projectId, number, page && activityWanted, reviewHead(detail.data));
   const { review, reviewNotice, reviewing, setReviewing, requested, card } = usePullReview(
     detail.data, detail.reloadNow, page ? [checkList.reloadNow, fileList.reloadNow] : [],
     () => { void detail.reload(); void extras.reloadNow(); },
-    () => activityWanted ? void activity.reloadNow() : setActivityWanted(true),
+    () => {
+      if (activityWanted) {
+        void activity.reloadNow();
+        if (page) void conversation.reloadNow();
+      } else {
+        setActivityWanted(true);
+      }
+    },
     JSON.stringify([projectId, repoId, number]),
   );
   const setPageLabel = usePageLabel((state) => state.set);
@@ -144,7 +194,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
   const pageHead = (title: ReactNode, pill?: ReactNode) => (
     <PullPageHead
       title={title}
-      mark={runMark}
+      mark={validated ? runMark : null}
       sub={
         <>
           <span className="pull-sub-meta" title={loadingMeta}>{loadingMeta}</span>
@@ -153,30 +203,94 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
       }
     />
   );
-  if (detail.status === "loading") return pullDetailLoading({ page, number, pageHead });
-  if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, signedOut, forgeLabel, failure: detail.error, onRetry: () => {
+  if (detail.status === "loading") return pullDetailLoading({ page, number, pageHead, topNotice });
+  if (detail.status === "error" && !detail.data) return pullDetailError({ page, number, pageHead, topNotice, signedOut, forgeLabel, failure: detail.error, onRetry: () => {
     void detail.reloadNow();
     void extras.reloadNow();
   } });
   const loaded = detail.data as PullRequestDetail;
-  if (page && !validated) {
-    return (
-      <article className="pull-page" aria-label={loaded.pull.title}>
-        {pageHead(<h1 tabIndex={-1} data-page-title>{loaded.pull.title}</h1>)}
-        <div className="pull-page-body">
-          {detail.status === "error" || quietRead === "unknown" ? (
-            <div role="alert">Couldn’t refresh this review. <button className="btn btn-small" type="button" onClick={() => void detail.reloadNow()}>Retry</button></div>
-          ) : <div role="status">Checking for updates…</div>}
-          <p className="pull-summary">{loaded.body}</p>
-        </div>
-      </article>
-    );
-  }
   // A cached approval must not enable either Merge surface during a fresh dependency check.
   const pending = detail.refreshing ? "checking" : detail.status === "error" ? "unknown" : quietRead;
   const current = loaded.forge === "forgejo" && pending ? { ...loaded, mergeable: pending } : loaded;
   const { mergeable, additions, deletions, changed_files: files } = current;
   const pull = scoped ? withCurrentChecks(current.pull, checkList.data) : current.pull;
+  const reviewAsked = reviewAskedOf(mine, viewers);
+  const own = ownPull(pull, viewers);
+  const state = pageState(pull, mergeable, reviewAsked);
+  const pageOrder = (runTask === null && !runPending ? ["summary", "guide", "timeline", "code", "checks"] : ["summary", "guide", "timeline", "code", "checks", "run"]) as readonly Tab[];
+  const fallbackTimelineCount = extras.status === "loading" ? hint?.comments : mine?.comment_count;
+  const timelineCount = (() => {
+    if (!activityWanted || (!activity.data && !conversation.data)) return fallbackTimelineCount;
+    const timelineLoading = activity.status === "loading" || (activity.status === "ready" && activity.data === null);
+    const conversationLoading = page && conversation.status === "loading";
+    // Hold the prior count while either parallel read is still in flight so the badge never dips prematurely.
+    if ((timelineLoading || conversationLoading) && fallbackTimelineCount !== undefined) return fallbackTimelineCount;
+    const events = activity.data ?? [];
+    if (page && conversation.status === "error" && events.length === 0 && fallbackTimelineCount !== undefined) return fallbackTimelineCount;
+    const eventIds = new Set(events.map((event) => event.id).filter(Boolean));
+    const hasEventId = (id: string) =>
+      Boolean(id) && (eventIds.has(id) || (id.startsWith("review:") && eventIds.has(id.slice("review:".length))));
+    const extraComments = (conversation.data?.comments ?? []).filter((comment) => !hasEventId(comment.id)).length;
+    const threadComments = (conversation.data?.threads ?? []).reduce(
+      (sum, thread) =>
+        sum + (thread.comments.length === 0 ? 1 : thread.comments.filter((comment) => !hasEventId(comment.id)).length),
+      0,
+    );
+    return events.length + extraComments + threadComments;
+  })();
+  const counts: Partial<Record<Tab, number | null | undefined>> = {
+    // What the tab lists: timeline events, issue comments and review threads alike. Until loaded, comment_count.
+    timeline: timelineCount,
+    code: files === null ? undefined : Number(files),
+    checks: scoped ? checkList.data?.length : pull.checks?.total,
+  };
+  const summaryHeading = bodyOpensWith(current.body, "Summary") ? null : <b>Summary</b>;
+  const known = forges.status === "loading" ? readKept<string | null>(viewerKey) : github;
+  const matchesDetail = isGitHub && known && loaded.reviewers.some((name) => name.toLowerCase() === known.toLowerCase());
+  const candidate = hint?.reviewer ?? (matchesDetail ? known : undefined);
+  const ownBannerState = ["open", "running", "review", "approved"].includes(state);
+  const checkingOwn = ownBannerState && !own && allows(current, "review")
+    && isGitHub && Boolean(known) && forges.status === "loading" && ownPull(pull, known ? [known] : []);
+  const checkingReviewers = state === "open" && !own && allows(current, "review") && candidate
+    && (extras.status === "loading" || forges.status === "loading")
+    && (extras.status === "loading" || (extras.status === "ready" && reviewAskedOf(mine, [candidate])))
+    && (forges.status === "loading" || (forges.status === "ready" && viewers.includes(candidate)));
+  const checkingBanner = checkingOwn || checkingReviewers;
+  const actionSpace = <span aria-hidden style={{ height: "var(--button-h-sm)" }} />;
+  const checking = <span role="status">Checking for updates…</span>;
+  if (page && !validated) {
+    // Match the summary's reading column without activating cached content or decisions.
+    const failed = !detail.refreshing && (detail.status === "error" || quietRead === "unknown");
+    const notice = failed ? (
+      <span role="alert">Couldn’t refresh this review. <button className="btn btn-small" type="button" onClick={() => void detail.reloadNow()}>Retry</button></span>
+    ) : checking;
+    const ownBanner = own && allows(current, "review") && ownBannerState;
+    const banner = ownBanner || checkingBanner || (state !== "open" && state !== "running");
+    const actionHeight = ownBanner || checkingBanner || state === "closed" || state === "failed"
+      || (state === "review" && allows(current, "review")) || (state === "draft" && allows(current, "draft"))
+      || (state === "merged" && allows(current, "delete_branch"));
+    return (
+      <article className="pull-page" aria-label={pull.title}>
+        {pageHead(<h1 tabIndex={-1} data-page-title>{pull.title}</h1>)}
+        {topNotice}
+        {banner && <PullsBanner icon={null} actions={actionHeight && actionSpace}>{notice}</PullsBanner>}
+        <PullPageTabs tab="summary" tabsId={tabsId} pageOrder={pageOrder} counts={counts} additions={additions} deletions={deletions} />
+        <div className="pull-page-body" data-tab="summary" role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-summary`}>
+          <div className="pull-cols">
+            <div className="pull-main">
+              <div className="pull-card pull-summary">
+                <div className="pull-summary-header" style={{ minHeight: "var(--hit)" }}>
+                  {summaryHeading}
+                  {!banner && notice}
+                </div>
+                {loaded.body ? <MarkdownPreview text={loaded.body} /> : <p className="muted">No description provided.</p>}
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+    );
+  }
   const link = hostLink(current);
   const auto = allows(current, "auto_merge") && savedAuto;
   const canMerge = allows(current, "merge");
@@ -236,7 +350,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     <Description
       detail={current}
       projectId={projectId}
-      heading={page ? (bodyOpensWith(current.body, "Summary") ? null : <b>Summary</b>) : undefined}
+      heading={page ? summaryHeading : undefined}
       onSave={(body) => update({ body }, "Description saved")}
     />
   );
@@ -286,11 +400,6 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
     );
   }
 
-  const viewers = (forges.data ?? []).flatMap((one) => (one.signed_in && one.viewer ? [one.viewer] : []));
-  const mine = extras.data?.details.find((row) => row.project_id === projectId && row.number === number && (row.repo_id ?? undefined) === (repoId && repoId !== projectId ? repoId : undefined));
-  const reviewAsked = reviewAskedOf(mine, viewers);
-  const own = ownPull(pull, viewers);
-  const state = pageState(pull, mergeable, reviewAsked);
   // A known zero cannot sit beside an approved state, so it reads as unknown.
   const approvals = mine?.approval_count ? mine.approval_count : undefined;
   const mergeHint = state === "approved" && approvals !== undefined && gate.hint === "No conflicts"
@@ -308,13 +417,6 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
       <ExternalLink size={15} aria-hidden /><span>{forgeAction}</span>
     </a>
   );
-  const pageOrder = (runTask === null && !runPending ? ["summary", "guide", "timeline", "code", "checks"] : ["summary", "guide", "timeline", "code", "checks", "run"]) as readonly Tab[];
-  const counts: Partial<Record<Tab, number | null | undefined>> = {
-    // What the tab lists: comments, reviews and commits alike. Until it has loaded, the comments alone.
-    timeline: activity.data ? activity.data.length : mine?.comment_count,
-    code: files === null ? undefined : Number(files),
-    checks: scoped ? checkList.data?.length : pull.checks?.total,
-  };
   const statusTone: StatusPillTone = open && !pull.draft ? "working" : pull.state === "merged" ? "done" : "idle";
   const statusWord = open && pull.draft ? "Draft" : pull.state[0]!.toUpperCase() + pull.state.slice(1);
   const failing = pull.checks?.failing ?? 0;
@@ -349,6 +451,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           </>
         }
       />
+      {topNotice}
       <PullHost.Provider value={current}>
         {offline ? (
           <OfflineLine
@@ -363,7 +466,9 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           <PullsBanner tone="err" icon={<X size={14} aria-hidden />} actions={null}>
             {failing} {failing === 1 ? "check" : "checks"} failed
           </PullsBanner>
-        ) : requested !== null ? null : (
+        ) : requested !== null ? null : checkingBanner ? (
+          <PullsBanner icon={null} actions={actionSpace}>{checking}</PullsBanner>
+        ) : (
           <PullStateBanner
             pull={pull} state={state} failed={failedCheck} own={own} reviewing={reviewing} approvalCount={approvals}
             actions={{
@@ -382,7 +487,7 @@ function PullDetailView({ projectId, number, layout = "panel", initialTab, onClo
           projectId={projectId} number={number} repoId={repoId} page={page} tab={tab} setTab={setTab}
           tabsId={tabsId} pageOrder={pageOrder} counts={counts} current={current} pull={pull} head={head} files={files}
           additions={additions} deletions={deletions} scoped={scoped} fileList={fileList}
-          checkList={checkList} review={review} requested={requested} activity={activity as TimelineRead}
+          checkList={checkList} review={review} requested={requested} activity={activity as TimelineRead} conversation={conversation}
           runTask={runTask} runPending={runPending} runResolved={runResolved} description={description}
           side={side} reloadDetail={detail.reload} reloadDetailNow={detail.reloadNow}
         />

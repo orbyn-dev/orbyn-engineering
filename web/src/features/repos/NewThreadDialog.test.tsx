@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -53,13 +55,22 @@ it("does not start in one repository: the service wants two or more, so the butt
   expect(mock.writes).toEqual([]);
 });
 
-it("draws the Engine and Permission rows the host hands in, and starts with that engine and permission, in one write", async () => {
+it("draws the Model and Permission rows the host hands in, styles First message as a dialog-field, and starts in one write", async () => {
   const { mock, dialog } = await open(createReposMock(), "Cursor does not ask before acting, so Supervised is not available here.");
-  expect(within(dialog).getByText("Engine")).toBeVisible();
+  expect(within(dialog).getByText("Model")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Claude Code · Opus" })).toBeVisible();
   expect(within(dialog).getByText("Permission")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Auto-accept edits" })).toBeVisible();
   expect(within(dialog).getByText(/Supervised is not available here/)).toBeVisible();
+  const textarea = within(dialog).getByRole("textbox", { name: "First message" });
+  expect(textarea).toHaveClass("dialog-field");
+  expect(within(dialog).getAllByRole("checkbox")[0]!.closest(".repos-pick-check")).not.toBeNull();
+  const fieldsCss = readFileSync(join(process.cwd(), "src/product/ui/styles/fields-dialogs.css"), "utf8");
+  expect(fieldsCss).toMatch(/\.dialog \.dialog-body textarea\.dialog-field\s*\{[^}]*border:\s*1px solid var\(--color-border\);[^}]*border-radius:\s*var\(--radius-10\);[^}]*background:\s*var\(--color-background\);/s);
+  const draftCss = readFileSync(join(process.cwd(), "src/features/onboarding/styles/draftView.css"), "utf8");
+  expect(draftCss).toMatch(/\.draft-stage \.composer \.composer-box textarea\s*\{/);
+  const reposCss = readFileSync(join(process.cwd(), "src/features/repos/repos.css"), "utf8");
+  expect(reposCss).toMatch(/\.repos-pick-check\s*\{[^}]*width:\s*24px;[^}]*height:\s*24px;/s);
   await userEvent.dblClick(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
   await waitFor(() => expect(mock.writes).toHaveLength(1));
   expect(mock.starts).toEqual([{ engine: "claude", model: "opus", permission_mode: "auto_edits" }]);

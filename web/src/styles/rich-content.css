@@ -29,7 +29,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 100%;
+  max-width: calc(100% - 0.6em);
+  overflow-wrap: anywhere;
   padding: 1px 8px;
   border: 0;
   border-radius: var(--radius-pill);
@@ -352,6 +353,10 @@ button.context-meter[aria-expanded="true"] {
   align-items: center;
   justify-content: space-between;
 }
+.composer-panel header .limits-age {
+  margin-left: auto;
+  margin-right: 8px;
+}
 .composer-panel ul {
   display: flex;
   flex-direction: column;
@@ -457,6 +462,18 @@ button.context-meter[aria-expanded="true"] {
 .context-pop-error {
   margin: 0;
   color: var(--color-danger);
+  font-size: var(--text-meta);
+  line-height: 1.4;
+}
+.context-pop-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+.context-pop-note {
+  margin: 0;
+  color: var(--color-muted);
   font-size: var(--text-meta);
   line-height: 1.4;
 }

@@ -12,8 +12,15 @@ export const THEMES = ["light", "dark", "dim"];
 const VIEWPORT = { width: 1400, height: 760 };
 /** No single screen may hold the run: a shot that takes longer than this is given up on and reported. */
 const SHOT_MS = 60_000;
-const within = (work, ms, what) =>
-  Promise.race([work, new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} took longer than ${ms / 1000} s`)), ms))]);
+const within = (work, ms, what) => {
+  let timer;
+  return Promise.race([
+    work,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms / 1000} s`)), ms);
+    }),
+  ]).finally(() => globalThis.clearTimeout(timer));
+};
 
 const freePort = () =>
   new Promise((resolve, reject) => {
@@ -111,7 +118,11 @@ async function fileDrag(page, step, drop) {
 async function run(page, step) {
   switch (step.do) {
     case "click":
-      await (step.within ? page.getByRole("region", { name: step.within }) : page).getByRole(step.role, { name: nameOf(step), exact: step.exact }).first().click();
+      if (!step.within && step.selector) {
+        await page.locator(step.selector, step.text ? { hasText: step.text } : {}).first().click();
+      } else {
+        await (step.within ? page.getByRole("region", { name: step.within }) : page).getByRole(step.role, { name: nameOf(step), exact: step.exact }).first().click();
+      }
       await page.waitForTimeout(400);
       return;
     case "hover":

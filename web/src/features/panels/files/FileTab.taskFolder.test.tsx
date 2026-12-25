@@ -4,8 +4,21 @@ import userEvent from "@testing-library/user-event";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { useEditorSessions } from "../editor/editorSessions";
+import { useExplorer } from "../../workspace";
+import { SidebarNav } from "../../workspace/sidebar/SidebarChrome";
+import { api } from "../../../api/client";
+import { installMockFetch, setViewportWidth } from "../../../test-support";
+import { App } from "../../../app/App";
+import { WithFilePanel } from "../FilePanel";
+import { PanelHost } from "../PanelHost";
 import { FileTab } from "./FileTab";
+import { Viewer } from "./FileViewer";
+
+const openLocation = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("../../../product/state/navigation/codeNavigation", async (original) => ({
+  ...(await original<typeof import("../../../product/state/navigation/codeNavigation")>()),
+  openCodeLocation: openLocation,
+}));
 
 // #1581: a task-folder reference names a repository by its first segment, and the answer's repo_id is that
 // repository, so the file opens as that repository's tab, whose read carries its repo_id.
@@ -13,7 +26,7 @@ const REPO = "planner";
 
 beforeEach(() => {
   window.location.hash = "#/threads/t";
-  useEditorSessions.setState({ sessions: {}, locked: {} });
+  useExplorer.setState({ worktrees: {}, levels: {} } as never);
   useUi.setState({ fileReveal: null });
   useWorkspace.setState({ threads: { t: { id: "t", project_id: "p", cwd: "/task" } as never } });
 });
@@ -58,7 +71,7 @@ it("opens the repository's tab for a task-folder reference that names another re
   // Its read names the repository, so the bytes are that worktree's file and never the primary's.
   const asked = serve(REPO);
   render(<FileTab id={repoTab} threadId="t" />);
-  expect(await screen.findByRole("textbox", { name: "Edit notes.ts" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Read notes.ts" })).toBeInTheDocument();
   expect(readPath(asked).get("repo_id")).toBe(REPO);
   expect(readPath(asked).get("path")).toBe("notes.ts");
 });
@@ -69,7 +82,7 @@ it("keeps the thread's own tab when the reference resolves in its own checkout",
   const asked = serve("p");
   render(<FileTab id={taskFolderTab} threadId="t" />);
 
-  expect(await screen.findByRole("textbox", { name: "Edit notes.ts" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Read notes.ts" })).toBeInTheDocument();
   expect(useUi.getState().panelTabOrder).not.toContain(fileTabId({ kind: "thread", path: "notes.ts", repoId: "p" }));
   expect(readPath(asked).has("repo_id")).toBe(false);
 });
@@ -87,4 +100,153 @@ it("names the primary repository on a file chip as Changes names it, so one file
   render(<FileTab id={tab} threadId="t" repoName={"orbyn\u0007-app"} />);
   await userEvent.click(await screen.findByRole("button", { name: "Add file to message" }));
   expect(useComposerChips.getState().chips.t![0]).toMatchObject({ kind: "file", path: "README.md", repoName: "orbyn -app" });
+});
+
+it("dedupes a read-only preview and exposes Open in Code inside an active thread", async () => {
+  useWorkspace.setState({ threads: { t: { id: "t", project_id: "p", cwd: "/task", worktree: null } as never } });
+  useExplorer.setState({
+    worktrees: {
+      p: {
+        data: {
+          project_id: "p", git: true,
+          worktrees: [{ id: "w-other", path: "/other", name: "other", branch: "main", detached: false, head: "abc", is_main: false, is_subfolder: false, read_only: false, read_only_reason: null, dirty: null, threads: [] }],
+        },
+        loading: false, error: null,
+      },
+    },
+  } as never);
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = String(input);
+    if (url.includes("/file?")) return new Response(JSON.stringify({ worktree_id: "w-other", path: "src/a.ts", kind: "text", content: "const a = 1;\n", size: 13, read_only: false }));
+    return new Response("{}");
+  }));
+  openLocation.mockClear();
+  const tab = fileTabId({ kind: "explorer", projectId: "p", worktreeId: "w-other", path: "src/a.ts" });
+  render(<FileTab id={tab} threadId="t" />);
+  const open = await screen.findByRole("button", { name: "Edit in Code" });
+  expect(screen.getAllByText(/Read-only/)).toHaveLength(1);
+  expect(screen.queryByText("Read-only", { selector: ".ed-end" })).toBeNull();
+  expect(screen.queryByText("a.ts")).toBeNull();
+  expect(await screen.findByRole("region", { name: "Read src/a.ts" })).toBeInTheDocument();
+  await userEvent.click(open);
+  expect(openLocation).toHaveBeenCalledWith(expect.objectContaining({
+    project_id: "p", worktreeId: "w-other", path: "src/a.ts", switch_to_ide: true,
+  }));
+});
+
+it("gives the docked file aside its requested width token and movement marker", () => {
+  serve("p");
+  setViewportWidth(1160);
+  const tab = fileTabId({ kind: "thread", path: "notes.ts" });
+  useUi.setState({
+    ideIntegrated: false,
+    workspaceLayout: "console",
+    panelOpen: true,
+    panelTabOrder: [tab],
+    panelTab: tab,
+    panelWidth: 520,
+  });
+  const { container } = render(
+    <WithFilePanel>
+      <div>Page content</div>
+    </WithFilePanel>,
+  );
+  const aside = container.querySelector<HTMLElement>("aside.context")!;
+  expect(aside).toHaveAttribute("data-moves", "true");
+  expect(aside.style.width).toBe("520px");
+  expect(aside.style.getPropertyValue("--panel-request")).toBe("520px");
+});
+
+it("shows a read-only viewer for a permission read-only file with zero textarea", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = String(input);
+    if (url.includes("/files/content")) return new Response(JSON.stringify({ path: "notes.ts", revision: "r1", content: "one\n", size: 4, binary: false, truncated: false, read_only: true }));
+    return new Response("{}");
+  }));
+  const { container } = render(<Viewer threadId="t" tabId="tab" path="notes.ts" line={null} />);
+  expect(await screen.findByRole("region", { name: "Read notes.ts" })).toHaveTextContent("one");
+  expect(container.querySelector("textarea")).toBeNull();
+  expect(screen.getByText("Read-only")).toBeVisible();
+});
+
+it("opens a foreign repository's read-only preview in Code", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+    const url = String(input);
+    if (url.includes("/files/content")) return new Response(JSON.stringify({ path: "notes.ts", revision: "r1", content: "one\n", size: 4, binary: false, truncated: false, read_only: true }));
+    return new Response("{}");
+  }));
+  openLocation.mockClear();
+  render(<Viewer threadId="t" tabId="planner" path="notes.ts" repoId={REPO} repoName="orbyn-planner" line={null} />);
+  expect(await screen.findByRole("region", { name: "Read notes.ts" })).toHaveTextContent("one");
+  await userEvent.click(screen.getByRole("button", { name: "Edit in Code" }));
+  expect(openLocation).toHaveBeenCalledWith(expect.objectContaining({
+    project_id: "p", path: "notes.ts", repoId: REPO, worktreePath: "/task/orbyn-planner", switch_to_ide: true,
+  }));
+});
+
+it("omits editor save and lock toolbar extras from the panel file tab header", async () => {
+  installMockFetch();
+  vi.spyOn(api, "diff").mockResolvedValue([]);
+  vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
+  const thread = { id: "thread-1", project_id: "p", cwd: "/task", engine: "claude" };
+  useWorkspace.setState({
+    threads: { "thread-1": thread as never },
+    projects: { data: [{ id: "p", name: "app", is_git: true, trusted: true } as never], loading: false, error: null },
+  });
+  useExplorer.setState({
+    worktrees: {
+      p: {
+        data: {
+          project_id: "p", git: true,
+          worktrees: [{ id: "w", path: "/task", name: "main", branch: "main", detached: false, head: "abc", is_main: true, is_subfolder: false, read_only: false, read_only_reason: null, dirty: null, threads: [] }],
+        },
+        loading: false, error: null,
+      },
+    },
+    levels: {},
+  } as never);
+  const FILE = fileTabId({ kind: "explorer", projectId: "p", worktreeId: "w", path: "notes.md" });
+  useUi.setState({ panelOpen: true, panelTab: "diff", panelTabOrder: ["diff", FILE], panelTabsClosed: [] });
+  render(<PanelHost thread={thread as never} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => undefined} onReturn={() => undefined} />);
+  await userEvent.click(screen.getByRole("tab", { name: "notes.md" }));
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(document.querySelector(".ed-pill")).toBeNull();
+});
+
+it("does not render a Back to Chat or Back to project link in SidebarNav", () => {
+  render(<SidebarNav route={{ name: "pulls" }} />);
+  expect(screen.queryByRole("link", { name: "Back to project" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Back to Chat" })).toBeNull();
+});
+
+it("puts a visible Exit Focus control in the title bar and returns focus to the composer", async () => {
+  useWorkspace.setState(useWorkspace.getInitialState(), true);
+  installMockFetch();
+  setViewportWidth(1160);
+  window.location.hash = "#/threads/t-done";
+  useUi.getState().setPrefs({ welcomeDone: true });
+  useUi.setState({ panelOpen: false, terminalOpen: false });
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByRole("textbox", { name: /^Message/ }, { timeout: 8000 });
+  await user.click(await screen.findByRole("button", { name: "Search chats" }, { timeout: 8000 }));
+  await user.click(await screen.findByRole("option", { name: /^Focus view/ }));
+  expect(screen.queryByRole("navigation", { name: "Workspace" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Exit Focus" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Exit Focus" }));
+  expect(screen.getByRole("navigation", { name: "Workspace" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: /^Message/ })).toHaveFocus();
+});
+
+it("keeps Search reachable from the title bar on a narrow window", async () => {
+  useWorkspace.setState(useWorkspace.getInitialState(), true);
+  installMockFetch();
+  setViewportWidth(375);
+  window.location.hash = "#/threads/t-done";
+  useUi.getState().setPrefs({ welcomeDone: true });
+  render(<App />);
+  const search = await screen.findByRole("button", { name: "Search chats" }, { timeout: 8000 });
+  expect(search).toBeVisible();
+  await userEvent.click(search);
+  expect(await screen.findByRole("dialog", { name: "Search chats" })).toBeVisible();
 });

@@ -1,11 +1,13 @@
-import { act, render, renderHook } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import type { EngineStatus, Project, Thread } from "../../api/types";
 import { useConnection } from "../../product/state/connection";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useWorkspace } from "../../product/state/workspace";
 import { installMockFetch } from "../../test-support";
+import * as crew from "../crew";
+import { clearLiveHumanStop, clearLiveHumanStopsForTest, markLiveHumanStop } from "../crew";
 import { RECONNECT_BANNER_GRACE_MS, ThreadView } from "./ThreadView";
 import { isVisitedCurrent, useVisit } from "./useVisit";
 
@@ -17,68 +19,10 @@ vi.mock("../../product/state/threadLogs", async (importOriginal) => {
   };
 });
 
-const project: Project = {
-  id: "p-conn",
-  name: "Conn",
-  path: "/repo/conn",
-  trusted: true,
-  is_git: true,
-  created_at: "2026-12-08T00:00:00Z",
-  managed: false,
-  scratch: false,
-};
+import { makeClaudeEngine, makeTestProject, makeTestThread as makeThread } from "./tests/threadFixtures";
 
-const claudeEngine = {
-  id: "claude",
-  name: "Claude Code",
-  tier: "managed",
-  installed: true,
-  auth: "logged_in",
-  capabilities: {
-    managed: true,
-    approvals: true,
-    permission_modes: ["supervised"],
-    skill_delivery: [],
-    streaming: true,
-    resume: true,
-    mcp: true,
-    sandbox: true,
-    goal_control: false,
-    decline_feedback: true,
-  },
-} as unknown as EngineStatus;
-
-function makeThread(patch: Partial<Thread> = {}, visitedAt: string | null = null): Thread {
-  return {
-    id: "t-conn",
-    project_id: "p-conn",
-    title: "Connection test thread",
-    engine: "claude",
-    model: null,
-    cwd: "/repo/conn",
-    worktree: null,
-    skill_profile: null,
-    active_run: null,
-    last_run_state: null,
-    scratch: false,
-    created_at: "2026-12-08T08:00:00Z",
-    updated_at: "2026-12-08T08:59:35.408251Z",
-    lifecycle: {
-      pinned_at: null,
-      archived_at: null,
-      settled_at: null,
-      snoozed_until: null,
-      unread: false,
-      auto_settle: null,
-      position: 0,
-      parent_thread_id: null,
-      relation: null,
-      permission_mode: "supervised",
-      ...(visitedAt !== null ? { visited_at: visitedAt } : {}),
-    },
-    ...patch,
-  };
-}
+const project = makeTestProject({ id: "p-conn", name: "Conn", path: "/repo/conn" });
+const claudeEngine = makeClaudeEngine();
 
 describe("ThreadView connection grace period and visit deduplication", () => {
   beforeEach(() => {
@@ -91,7 +35,8 @@ describe("ThreadView connection grace period and visit deduplication", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.useRealTimers();
-    useConnection.setState({ offline: false, serviceDown: false, restarting: false, remote: false });
+    clearLiveHumanStopsForTest();
+    useConnection.setState({ offline: false, serviceDown: false, restarting: false, remote: false, crewPreview: false });
     useThreadLogs.setState({ logs: {}, streams: {}, prompts: {} });
   });
 
@@ -185,5 +130,69 @@ describe("ThreadView connection grace period and visit deduplication", () => {
     });
     needed.unmount();
     expect(patchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("maintains hook and render stability across loading -> loaded -> cancelled transitions without render-phase setState warnings", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const onRender = vi.fn();
+    useWorkspace.setState({
+      threads: {},
+      projects: { data: [project], loading: false, error: null },
+      engines: { data: [claudeEngine], loading: false, error: null },
+    });
+    vi.spyOn(api, "thread").mockResolvedValue(makeThread());
+
+    const { rerender } = render(
+      <Profiler id="thread-view" onRender={onRender}>
+        <ThreadView id="t-conn" />
+      </Profiler>,
+    );
+
+    act(() => {
+      useWorkspace.setState({
+        threads: { "t-conn": makeThread({ last_run_state: "cancelled" }) },
+      });
+    });
+
+    const rendersAfterLoad = onRender.mock.calls.length;
+    rerender(
+      <Profiler id="thread-view" onRender={onRender}>
+        <ThreadView id="t-conn" />
+      </Profiler>,
+    );
+    expect(onRender.mock.calls.length).toBe(rendersAfterLoad + 1);
+
+    const reactSetStateErrors = errorSpy.mock.calls.filter((args) =>
+      String(args[0]).includes("Cannot update a component") || String(args[0]).includes("Too many re-renders"),
+    );
+    expect(reactSetStateErrors).toHaveLength(0);
+  });
+
+  it("updates StoppedRunCard when markLiveHumanStop/clearLiveHumanStop fires after ThreadView mounts", async () => {
+    vi.useRealTimers();
+    useConnection.setState({ crewPreview: true });
+    vi.spyOn(api, "thread").mockResolvedValue(makeThread({ last_run_state: "cancelled" }));
+    vi.spyOn(crew, "getThreadBots").mockResolvedValue({
+      thread_id: "t-conn",
+      bots: [{ bot_id: "builder", bot_name: "Builder", role: "builder", state: "retired", status_label: "Stopped", stop_code: "stopped", worker_thread_id: "w-1" } as never],
+      policy: { saved_policy: { mode: "continuous", version: 2 }, effective_policy: { mode: "continuous", version: 2 }, fallback: false, turn_budget: 20, chief_wake_ceiling: 4 },
+      goal: null,
+      goal_status: { state: "stopped", stop_code: "stopped" } as never,
+    } as never);
+    useWorkspace.setState({
+      threads: { "t-conn": makeThread({ last_run_state: "cancelled" }) },
+      projects: { data: [project], loading: false, error: null },
+      engines: { data: [claudeEngine], loading: false, error: null },
+    });
+
+    render(<ThreadView id="t-conn" />);
+    const card = await screen.findByRole("status", { name: "Stopped run · Changes kept" });
+    expect(card).toHaveTextContent("Stop label: Stopped (");
+
+    act(() => { markLiveHumanStop("t-conn", "builder"); });
+    expect(card).toHaveTextContent("Stop label: Stopped · Stopped by you");
+
+    act(() => { clearLiveHumanStop("t-conn", "builder"); });
+    expect(card).not.toHaveTextContent("Stopped by you");
   });
 });

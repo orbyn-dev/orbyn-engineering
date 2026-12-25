@@ -1,8 +1,9 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BotSelectionView } from "../../../../generated/BotSelectionView";
-import type { EngineModels, EngineStatus, Project } from "../../../../api/types";
+import type { SelectionRecord } from "../../../../generated/SelectionRecord";
+import type { EngineModels, Project } from "../../../../api/types";
 import { useModelStore } from "../../../../product/state/modelStore";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
@@ -10,6 +11,7 @@ import * as channel from "../crewChannelApi";
 import { CrewProjectSetup } from "../CrewProjectSetup";
 import { CrewSetupRoleTable } from "../CrewSetupRoleTable";
 import { useCrewProfiles, useCrewProfileWrites, type CrewRoleConfig } from "../crewProfileStore";
+import { makeEngineStatus } from "../tests/test-support";
 import { CrewSettingsPage } from "../../settings/CrewSettingsPage";
 
 const project: Project = {
@@ -23,27 +25,21 @@ const project: Project = {
   created_at: "2026-11-01T00:00:00Z",
 };
 
-const engine = (id: string, name: string): EngineStatus =>
-  ({
-    id,
-    name,
-    tier: "cli",
-    installed: true,
-    path: `/usr/local/bin/${id}`,
-    version: "1.0.0",
-    auth: "logged_in",
-    installer: "npm",
-    latest: null,
-    support: "supported",
-    update_command: null,
-    manual_hint: null,
-    sign_in_command: null,
-    updating: false,
-    problem: null,
-    capabilities: {},
-  }) as unknown as EngineStatus;
+const engine = makeEngineStatus;
 
-const claudeModels = {
+const resolvedSelectionView = (selection: SelectionRecord): BotSelectionView => ({
+  record: selection,
+  resolved: {
+    provider: selection.provider,
+    model: selection.model,
+    effort: selection.effort?.id,
+    options: selection.options ?? {},
+    ambiguous: false,
+    from_record: true,
+  },
+});
+
+const claudeModels: EngineModels = {
   favorites: [],
   engine: "claude",
   source: "engine",
@@ -63,17 +59,17 @@ const claudeModels = {
           id: "effort",
           label: "Reasoning effort",
           values: [
-            { id: "low", label: "Low", default: false, description: null },
-            { id: "medium", label: "Medium", default: true, description: null },
-            { id: "high", label: "High", default: false, description: null },
-            { id: "max", label: "Max", default: false, description: null },
-            { id: "ultracode", label: "Ultracode", default: false, description: null },
+            { id: "low", label: "Low", default: false },
+            { id: "medium", label: "Medium", default: true },
+            { id: "high", label: "High", default: false },
+            { id: "max", label: "Max", default: false },
+            { id: "ultracode", label: "Ultracode", default: false },
           ],
         },
       ],
     },
   ],
-} as unknown as EngineModels;
+};
 
 const ambiguousView: BotSelectionView = {
   record: null,
@@ -110,9 +106,21 @@ describe("Crew selection in the role table", () => {
     const user = userEvent.setup();
     const onEffortChange = vi.fn();
     const onUpdateRole = vi.fn();
-    const { rerender } = render(
-      <CrewSetupRow onEffortChange={onEffortChange} onUpdateRole={onUpdateRole} />,
+    const tableWith = (selectionEfforts: Record<string, string | null>) => (
+      <CrewSetupRoleTable
+        roles={[role]}
+        providerOptions={["Claude SDK"]}
+        byEngine={{ claude: claudeModels }}
+        animated={false}
+        liveModelsFor={() => claudeModels.models}
+        onUpdateRole={onUpdateRole}
+        onRemoveRole={vi.fn()}
+        selectionViews={{ chief: ambiguousView }}
+        selectionEfforts={selectionEfforts}
+        onEffortChange={onEffortChange}
+      />
     );
+    const { rerender } = render(tableWith({}));
 
     expect(screen.getByRole("status")).toHaveTextContent("Choose effort/model");
     const effort = screen.getByLabelText("Chief of Staff effort");
@@ -126,47 +134,11 @@ describe("Crew selection in the role table", () => {
     // The live pick goes through the guarded v2 action only; the parent updates legacy after it succeeds.
     expect(onUpdateRole).not.toHaveBeenCalled();
 
-    rerender(
-      <CrewSetupRoleTable
-        roles={[role]}
-        providerOptions={["Claude SDK"]}
-        byEngine={{ claude: claudeModels }}
-        animated={false}
-        liveModelsFor={() => claudeModels.models}
-        onUpdateRole={onUpdateRole}
-        onRemoveRole={vi.fn()}
-        selectionViews={{ chief: ambiguousView }}
-        selectionEfforts={{ chief: "high" }}
-        onEffortChange={onEffortChange}
-      />,
-    );
+    rerender(tableWith({ chief: "high" }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("High");
   });
 });
-
-function CrewSetupRow({
-  onEffortChange,
-  onUpdateRole,
-}: {
-  onEffortChange: (id: string, effortId: string | null) => void;
-  onUpdateRole: (id: string, patch: Partial<CrewRoleConfig>) => void;
-}) {
-  return (
-    <CrewSetupRoleTable
-      roles={[role]}
-      providerOptions={["Claude SDK"]}
-      byEngine={{ claude: claudeModels }}
-      animated={false}
-      liveModelsFor={() => claudeModels.models}
-      onUpdateRole={onUpdateRole}
-      onRemoveRole={vi.fn()}
-      selectionViews={{ chief: ambiguousView }}
-      selectionEfforts={{}}
-      onEffortChange={onEffortChange}
-    />
-  );
-}
 
 describe("Crew setup selection save", () => {
   let mock: ReturnType<typeof installMockFetch>;
@@ -183,6 +155,10 @@ describe("Crew setup selection save", () => {
     });
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("blocks a silent save while ambiguous, then saves the profile and PUTs a v2 record with the chosen effort", async () => {
     const user = userEvent.setup();
     const getSelection = vi.spyOn(channel, "getBotSelection").mockImplementation(async (_project, botId) =>
@@ -190,17 +166,7 @@ describe("Crew setup selection save", () => {
     );
     const putProfile = vi.spyOn(channel, "putProjectCrewProfile");
     const putSelection = vi.spyOn(channel, "putBotSelection").mockImplementation(
-      async (_project, _botId, selection) => ({
-        record: selection,
-        resolved: {
-          provider: selection.provider,
-          model: selection.model,
-          effort: selection.effort?.id,
-          options: selection.options ?? {},
-          ambiguous: false,
-          from_record: true,
-        },
-      }),
+      async (_project, _botId, selection) => resolvedSelectionView(selection),
     );
 
     render(<CrewProjectSetup projectId="p-app" />);
@@ -302,17 +268,7 @@ describe("Crew setup selection save", () => {
       botId === "chief" ? legacyChief : plainView("codex"),
     );
     const putSelection = vi.spyOn(channel, "putBotSelection").mockImplementation(
-      async (_project, _botId, selection) => ({
-        record: selection,
-        resolved: {
-          provider: selection.provider,
-          model: selection.model,
-          effort: selection.effort?.id,
-          options: selection.options ?? {},
-          ambiguous: false,
-          from_record: true,
-        },
-      }),
+      async (_project, _botId, selection) => resolvedSelectionView(selection),
     );
 
     render(<CrewProjectSetup projectId="p-app" />);
@@ -340,17 +296,7 @@ describe("Crew setup selection save", () => {
     // A fresh proposal has no selection views yet: the bots did not exist when the screen loaded.
     vi.spyOn(channel, "getBotSelection").mockRejectedValue(new Error("not found"));
     const putSelection = vi.spyOn(channel, "putBotSelection").mockImplementation(
-      async (_project, _botId, selection) => ({
-        record: selection,
-        resolved: {
-          provider: selection.provider,
-          model: selection.model,
-          effort: selection.effort?.id,
-          options: selection.options ?? {},
-          ambiguous: false,
-          from_record: true,
-        },
-      }),
+      async (_project, _botId, selection) => resolvedSelectionView(selection),
     );
 
     render(<CrewProjectSetup projectId="p-app" />);
@@ -392,23 +338,42 @@ describe("Crew settings global default-roster selection", () => {
     });
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("only migrates a legacy global selection after leaving an unavailable project for All projects", async () => {
+    const previous = useCrewProfiles.getState();
+    const user = userEvent.setup();
+    mock.setEngineModels("claude", claudeModels);
+    const legacy: CrewRoleConfig = { ...role, effort: "Medium" };
+    useCrewProfiles.setState({
+      global: { ...previous.global, roles: [legacy] },
+      hydrateGlobal: async () => {},
+    });
+    const read = vi.spyOn(channel, "getGlobalBotSelection").mockResolvedValue(plainView("claude"));
+    const write = vi.spyOn(channel, "putGlobalBotSelection").mockResolvedValue(plainView("claude"));
+    try {
+      const view = render(<CrewSettingsPage projectId="missing" onProjectChange={() => view.rerender(<CrewSettingsPage />)} />);
+      await waitFor(() => expect(read).toHaveBeenCalledWith("chief"));
+      expect(screen.getByRole("alert")).toHaveTextContent("This project is unavailable");
+      expect(write).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "Open All projects" }));
+      await waitFor(() => expect(write).toHaveBeenCalledWith("chief", expect.objectContaining({ provider: "claude", model: "sonnet-4.6" })));
+    } finally {
+      useCrewProfiles.setState(previous, true);
+      read.mockRestore();
+      write.mockRestore();
+    }
+  });
+
   it("saves a global default-roster bot's effort as a v2 selection record", async () => {
     const user = userEvent.setup();
     vi.spyOn(channel, "getGlobalBotSelection").mockImplementation(async (botId) =>
       botId === "chief" ? ambiguousView : plainView("codex"),
     );
     const putGlobal = vi.spyOn(channel, "putGlobalBotSelection").mockImplementation(
-      async (_botId, selection) => ({
-        record: selection,
-        resolved: {
-          provider: selection.provider,
-          model: selection.model,
-          effort: selection.effort?.id,
-          options: selection.options ?? {},
-          ambiguous: false,
-          from_record: true,
-        },
-      }),
+      async (_botId, selection) => resolvedSelectionView(selection),
     );
 
     render(<CrewSettingsPage />);

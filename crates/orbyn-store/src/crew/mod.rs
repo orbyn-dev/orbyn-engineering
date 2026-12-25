@@ -19,10 +19,14 @@ mod crew_bus;
 #[cfg(test)]
 #[path = "core/crew_bus_tests.rs"]
 mod crew_bus_tests;
+#[path = "core/crew_chief_comms.rs"]
+mod crew_chief_comms;
 #[path = "core/crew_dispatch_intents.rs"]
 mod crew_dispatch_intents;
 #[path = "core/crew_flow.rs"]
 mod crew_flow;
+#[path = "core/crew_flow_batch.rs"]
+mod crew_flow_batch;
 #[cfg(test)]
 #[path = "core/crew_formats_tests.rs"]
 mod crew_formats_tests;
@@ -183,8 +187,12 @@ mod crew_added_lanes;
 mod crew_checkpoint_requests;
 #[path = "planning/crew_counterexample_comparisons.rs"]
 mod crew_counterexample_comparisons;
+#[path = "planning/crew_counterexample_findings.rs"]
+mod crew_counterexample_findings;
 #[path = "planning/crew_counterexample_reality.rs"]
 mod crew_counterexample_reality;
+#[path = "planning/crew_counterexample_retention.rs"]
+mod crew_counterexample_retention;
 #[path = "planning/crew_counterexamples.rs"]
 mod crew_counterexamples;
 pub use crew_counterexample_comparisons::{ComparisonRuleWrite, counterexample_comparison_digest};
@@ -215,7 +223,7 @@ mod crew_oracle_tests;
 pub(super) mod crew_plan_steps;
 #[path = "planning/crew_workflows.rs"]
 mod crew_workflows;
-pub use crew_workflows::MAX_CREW_WORKFLOWS;
+pub use crew_workflows::{MAX_CREW_WORKFLOWS, crew_workflow_revision};
 
 pub(super) use crew::read_object;
 pub use crew::{CrewPinnedRef, CrewTask};
@@ -263,6 +271,7 @@ pub use crew_flow::last_events_sql;
 pub use crew_flow::{
     DELIVERY_WINDOW, LIVE_WORKERS_MAX, LiveWorker, MESSAGE_WINDOW, MemberTimes, SubagentThreadRow,
 };
+pub use crew_flow_batch::SQL_IN_CHUNK;
 pub use crew_guard::ENTRIES_MAX as GUARD_ENTRIES_MAX;
 pub use crew_head_proofs::{HeadProof, ProofOutcome};
 pub use crew_lessons::{CrewLesson, EVIDENCE_MAX, LessonEvidence, NewCrewLesson, UNDO_SECS};

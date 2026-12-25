@@ -36,6 +36,7 @@ async fn failed_repairs_escalate_after_the_limit_and_a_person_can_reauthorize_or
                 digest: assigned.digest.clone(),
                 passed: false,
                 run_id: None,
+                variation_run_id: None,
                 note: Some("Still fails the unchanged case.".into()),
             },
         )
@@ -68,6 +69,7 @@ async fn failed_repairs_escalate_after_the_limit_and_a_person_can_reauthorize_or
                 digest: assigned.digest.clone(),
                 passed: false,
                 run_id: None,
+                variation_run_id: None,
                 note: Some("Still fails after the second repair.".into()),
             },
         )
@@ -439,6 +441,7 @@ async fn a_verified_finding_allows_a_new_record_and_an_active_recurrence_keeps_i
                 digest: first.digest.clone(),
                 passed: true,
                 run_id: Some(passing.id.clone()),
+                variation_run_id: None,
                 note: None,
             },
         )
@@ -489,6 +492,7 @@ async fn a_verified_finding_allows_a_new_record_and_an_active_recurrence_keeps_i
                 digest: recurrence.digest.clone(),
                 passed: false,
                 run_id: None,
+                variation_run_id: None,
                 note: Some("Still fails.".into()),
             },
         )

@@ -1,0 +1,109 @@
+.file-link-preview-dialog {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.file-link-preview-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.file-link-preview-path {
+  font-family: var(--font-mono);
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.file-link-preview-range {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-chip);
+  color: var(--color-chipText);
+  font-family: var(--font-mono);
+}
+
+.file-link-preview-body {
+  max-height: min(460px, 60vh);
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+}
+
+.file-link-preview-code {
+  margin: 0;
+  padding: 8px 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  color: var(--code-text);
+  tab-size: 2;
+}
+
+.file-link-preview-line {
+  display: flex;
+  gap: 12px;
+  padding: 0 12px;
+}
+
+.file-link-preview-line-hit {
+  background: var(--color-selected);
+}
+
+.file-link-preview-num {
+  flex: 0 0 3.5ch;
+  text-align: right;
+  color: var(--color-muted);
+  user-select: none;
+}
+
+.file-link-preview-text {
+  white-space: pre;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.file-link-preview-status {
+  margin: 0;
+  padding: 16px 12px;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.file-link-preview-error {
+  margin: 0;
+  padding: 16px 12px;
+  font-size: var(--text-caption);
+  color: var(--color-danger);
+}
+
+.file-link-preview-note {
+  margin: 8px 0 0;
+  font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+
+.file-link-preview-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.file-link-preview-footer-secondary,
+.file-link-preview-footer-primary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}

@@ -95,6 +95,8 @@ function defaultProjectProfile(projectId: string, settings: CrewGlobalSettings):
     roster: structuredClone(settings.default_roster),
     max_parallel_bots: settings.max_parallel_bots,
     turn_budget: settings.turn_budget,
+    chief_wake_ceiling: 20,
+    execution_policy: { version: 1, mode: "continuous" },
     cleanup_worktrees: settings.cleanup_worktrees,
     max_depth: 1,
     checks: ["npm test", "cargo test"],
@@ -172,13 +174,13 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
     profiles.set(projectId, created);
     return created;
   };
-
   const getThread = (threadId: string): ThreadBotsResponse => {
     const existing = threads.get(threadId);
     if (existing) return existing;
     const created = defaultThreadBots(threadId);
     const scenario = options.scenario?.();
     if (scenario === "crew-g11-complete" || scenario === "crew-g11-none") created.bots = [];
+    if (scenario === "crew-continuity" && threadId === "t-tools-live") created.bots.filter((bot) => bot.bot_id !== "chief").forEach((bot) => { bot.last_summary = "Stopped"; });
     if (scenario === "crew-g11-waiting") created.bots = created.bots.filter((bot) => bot.bot_id === "review");
     threads.set(threadId, created);
     return created;
@@ -401,12 +403,12 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
         }
       }
 
-
-      const globalSelectionMatch = /^\/api\/crew\/settings\/default-roster\/bots\/([^/]+)\/selection$/.exec(path);
-      if (globalSelectionMatch) {
-        const botId = decodeURIComponent(globalSelectionMatch[1] ?? "");
-        const key = `global|${botId}`;
-        const bot = settings.default_roster.find((candidate) => candidate.id === botId);
+      const handleSelectionRoute = (
+        key: string,
+        botId: string,
+        bot: CrewBotConfig | undefined,
+        saveMirrored: (mirrored: CrewBotConfig) => void,
+      ): MockResponse | null => {
         if (!bot) return { status: 404, body: { code: "not_found", message: `No Crew bot '${botId}'.` } };
         if (method === "GET") return { status: 200, body: structuredClone(resolveMockSelection(bot, selectionRecords.get(key))) };
         if (method === "DELETE") {
@@ -419,40 +421,39 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
           if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
           selectionRecords.set(key, structuredClone(selection));
           const mirrored = mirroredLegacyFields(bot, selection);
+          saveMirrored(mirrored);
+          return { status: 200, body: structuredClone(resolveMockSelection(mirrored, selectionRecords.get(key))) };
+        }
+        return null;
+      };
+
+      const globalSelectionMatch = /^\/api\/crew\/settings\/default-roster\/bots\/([^/]+)\/selection$/.exec(path);
+      if (globalSelectionMatch) {
+        const botId = decodeURIComponent(globalSelectionMatch[1] ?? "");
+        const bot = settings.default_roster.find((candidate) => candidate.id === botId);
+        const answered = handleSelectionRoute(`global|${botId}`, botId, bot, (mirrored) => {
           settings = {
             ...settings,
             default_roster: settings.default_roster.map((candidate) => (candidate.id === botId ? mirrored : candidate)),
           };
-          return { status: 200, body: structuredClone(resolveMockSelection(mirrored, selectionRecords.get(key))) };
-        }
+        });
+        if (answered) return answered;
       }
 
       const projectSelectionMatch = /^\/api\/crew\/projects\/([^/]+)\/bots\/([^/]+)\/selection$/.exec(path);
       if (projectSelectionMatch) {
         const projectId = decodeURIComponent(projectSelectionMatch[1] ?? "");
         const botId = decodeURIComponent(projectSelectionMatch[2] ?? "");
-        const key = `project|${projectId}|${botId}`;
         const profile = getProfile(projectId);
         const bot = profile.roster.find((candidate) => candidate.id === botId);
-        if (!bot) return { status: 404, body: { code: "not_found", message: `No Crew bot '${botId}'.` } };
-        if (method === "GET") return { status: 200, body: structuredClone(resolveMockSelection(bot, selectionRecords.get(key))) };
-        if (method === "DELETE") {
-          selectionRecords.delete(key);
-          return { status: 200, body: structuredClone(resolveMockSelection(bot, undefined)) };
-        }
-        if (method === "PUT" && body && typeof body === "object") {
-          const selection = (body as { selection?: SelectionRecord }).selection;
-          const refusal = mockSelectionError(selection, bot);
-          if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
-          selectionRecords.set(key, structuredClone(selection));
-          const mirrored = mirroredLegacyFields(bot, selection);
+        const answered = handleSelectionRoute(`project|${projectId}|${botId}`, botId, bot, (mirrored) => {
           profiles.set(projectId, {
             ...profile,
             roster: profile.roster.map((candidate) => (candidate.id === botId ? mirrored : candidate)),
             updated_at: new Date().toISOString(),
           });
-          return { status: 200, body: structuredClone(resolveMockSelection(mirrored, selectionRecords.get(key))) };
-        }
+        });
+        if (answered) return answered;
       }
 
       const botsMatch = /^\/api\/crew\/threads\/([^/]+)\/bots$/.exec(path);
@@ -504,11 +505,7 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
               }
             : bot,
         );
-        const updated: ThreadBotsResponse = {
-          thread_id: threadId,
-          state: current.state,
-          bots: nextBots,
-        };
+        const updated: ThreadBotsResponse = { ...current, thread_id: threadId, state: current.state, bots: nextBots };
         threads.set(threadId, updated);
         emit(threadId, updated.state, updated.bots);
         return { status: 200, body: structuredClone(updated) };
@@ -527,11 +524,7 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
           owned_paths: [],
           active_tool_calls: [],
         }));
-        const updated: ThreadBotsResponse = {
-          thread_id: threadId,
-          state: "idle",
-          bots: nextBots,
-        };
+        const updated: ThreadBotsResponse = { ...current, thread_id: threadId, state: "idle", bots: nextBots };
         threads.set(threadId, updated);
         emit(threadId, updated.state, updated.bots);
         return { status: 200, body: structuredClone(updated) };

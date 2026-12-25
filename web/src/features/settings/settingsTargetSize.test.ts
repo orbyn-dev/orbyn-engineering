@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { tokenPx } from "./tests/test-support";
 
 /**
  * Target size (WCAG 2.2 AA 2.5.8): every interactive target is at least 24 x 24 px. Settings takes its sizes from the
@@ -10,8 +11,6 @@ import { describe, expect, it } from "vitest";
 const WCAG_MINIMUM_PX = 24;
 
 const read = (path: string) => readFileSync(join(process.cwd(), "src", path), "utf8");
-
-const tokens = read("styles/tokens.css");
 
 const SETTINGS_DESIGN_CSS = [
   "features/settings/styles/design-layout.css",
@@ -27,7 +26,6 @@ const SETTINGS_CSS = [
   ...SETTINGS_DESIGN_CSS,
   "features/settings/ProviderInstances.css",
   "features/settings/ScheduledTasks.css",
-  "features/settings/browser/browserProfiles.css",
   "features/settings/secrets/Secrets.css",
   "product/ui/ProjectIconPicker.css",
   "features/settings/ProjectImagePicker.css",
@@ -43,16 +41,8 @@ const SMALL_CONTROLS = [
   ".set-row-open",
   ".tg-toggle",
   ".tg-open-skills",
-  ".settings-crumbs a",
   ".setting-inheritance-actions .icon-btn",
 ];
-
-/** A px token from tokens.css. */
-function tokenPx(name: string): number {
-  const found = new RegExp(`--${name}:\\s*(\\d+(?:\\.\\d+)?)px`).exec(tokens)?.[1];
-  if (found === undefined) throw new Error(`--${name} is not a pixel token`);
-  return Number(found);
-}
 
 /** The declaration bodies of every rule whose selector list names `selector`, comments removed. */
 function bodies(text: string, selector: string): string[] {

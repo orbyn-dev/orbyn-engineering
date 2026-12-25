@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("Session keeps an unconfirmed Crew handoff through reload and detachment", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
-  await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+  await page.goto("/__mock/scenario/crew-empty?to=/%23/threads/t-done");
   const starts: string[] = [];
   page.on("request", (request) => {
     if (request.method() === "POST" && new URL(request.url()).pathname === "/api/crew/tasks") {
@@ -13,9 +13,10 @@ test("Session keeps an unconfirmed Crew handoff through reload and detachment", 
   const draft = "Leave this question unsent while I check the CSV.";
   const message = page.getByRole("textbox", { name: /^Message/ });
   await message.fill(draft);
-  const open = page.getByRole("button", { name: "Session", exact: true });
+  const open = page.getByRole("button", { name: "Thread menu", exact: true });
   const session = page.getByRole("dialog", { name: "Explain how the event log resumes", exact: true });
   await open.click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   await session.getByRole("button", { name: "Attach plan" }).click();
   const editor = page.getByRole("dialog", { name: "Attach plan", exact: true });
   await editor.getByLabel("Title", { exact: true }).fill("Review invoice exports");
@@ -46,20 +47,21 @@ test("Session keeps an unconfirmed Crew handoff through reload and detachment", 
   await page.reload();
   await expect(message).toHaveValue(draft);
   await open.click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   const handoffs = session.getByRole("region", { name: "Crew handoffs" });
   await expect(handoffs).toContainText("No dispatch claim reported");
-  await expect(handoffs).toContainText("doesn’t confirm worker acceptance");
+  await expect(handoffs).toContainText("Dispatch and acceptance don’t mark a step verified");
   await expect(handoffs).toContainText("Worker acceptance unconfirmed");
   await expect(handoffs.getByRole("link", { name: "View Crew task task-mock-1" })).toHaveAttribute("href", board);
   await expect(session).toContainText("0 of 1 complete");
   await expect(session.getByRole("button", { name: "Hand off to Crew" })).toHaveCount(0);
   await session.getByRole("button", { name: "Detach plan" }).click();
   const detach = page.getByRole("dialog", { name: "Detach plan?", exact: true });
-  await expect(detach.getByRole("alert")).toContainText("1 active Crew task is linked to this plan");
+  await expect(detach.getByRole("alert")).toContainText("1 active Crew task linked; detaching won’t cancel running work");
   await detach.getByRole("button", { name: "Detach plan" }).click();
   await expect(session).toContainText("No plan attached");
   await expect(handoffs).toContainText("Earlier handoff · Revision 1");
-  await expect(handoffs).toContainText("New dispatch is blocked");
+  await expect(handoffs).toContainText("Outdated revision; new dispatch is blocked");
   await session.getByRole("button", { name: "Compare revisions" }).click();
   const history = page.getByRole("dialog", { name: "Compare revisions" });
   await expect(history.getByLabel("From revision")).toHaveText("Revision 1");
@@ -74,7 +76,7 @@ test("Session keeps an unconfirmed Crew handoff through reload and detachment", 
 
 test("refresh shows a worker’s explicit acceptance without completing or reissuing the step", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 820 });
-  await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+  await page.goto("/__mock/scenario/crew-empty?to=/%23/threads/t-done");
   const path = "/api/threads/t-done/session-plan";
   const step = { id: "header", title: "Check the CSV header", completed: false };
   const seed = await page.request.post(path, { data: { expected_revision: 0, plan: {
@@ -95,7 +97,7 @@ test("refresh shows a worker’s explicit acceptance without completing or reiss
     }] });
   });
   await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Session", exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
   const session = page.getByRole("dialog", { name: "Explain how the event log resumes", exact: true });
   const handoffs = session.getByRole("region", { name: "Crew handoffs" });
   const stepDetails = session.getByLabel("Step details for Check the CSV header", { exact: true });

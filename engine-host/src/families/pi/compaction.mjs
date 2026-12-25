@@ -39,6 +39,15 @@ const chainFrom = (byId, leafId) => {
 /** The remembered active branch, oldest first, following parentId from the current leaf. */
 export const branchEntries = (session) => chainFrom(session.branch, session.leaf);
 
+/** Walks parentId from `data.leafId` across `data.entries`, returning the active branch oldest first. */
+export const branchEntriesFrom = (data) => {
+  const incoming = Array.isArray(data?.entries) ? data.entries : [];
+  const byId = new Map(
+    incoming.filter((entry) => isObject(entry) && typeof entry.id === "string").map((entry) => [entry.id, entry]),
+  );
+  return chainFrom(byId, typeof data?.leafId === "string" ? data.leafId : undefined);
+};
+
 const indexOfId = (entries, id) => entries.findIndex((entry) => entry.id === id);
 
 export const committedCompaction = (event) => isObject(event) && isObject(event.result) && event.aborted !== true && !(typeof event.errorMessage === "string" && event.errorMessage.trim() !== "");
@@ -95,8 +104,7 @@ export const coveredItemsForCompaction = (session, event) => {
   if (firstKept === undefined) return undefined;
   const probe = session.compactionProbe;
   if (Array.isArray(probe?.entries)) {
-    const byId = new Map(probe.entries.filter((entry) => isObject(entry) && typeof entry.id === "string").map((entry) => [entry.id, entry]));
-    const count = indexOfId(chainFrom(byId, probe.leafId), firstKept);
+    const count = indexOfId(branchEntriesFrom(probe), firstKept);
     if (count >= 0) return count;
   }
   const count = indexOfId(branchEntries(session), firstKept);

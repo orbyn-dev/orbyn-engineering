@@ -1,10 +1,9 @@
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
-use super::kernel::{NeedsYouReader, check_cancelled};
+use super::reader::{NeedsYouReader, check_cancelled};
 use super::{
     CAP, QUESTION_MAX, REASON_MAX, Scope, WORKER_STOPPED_TWICE, dismissible, fixed_reason, line,
     self_stop, stop_words,
@@ -36,14 +35,19 @@ impl NeedsYouReader<'_> {
         if !gate.is_empty() {
             let task_ids: Vec<String> = gate.iter().map(|entry| entry.task_id.clone()).collect();
             let projects = self.store.crew_projects_of_tasks(&task_ids)?;
-            for entry in gate {
+            let kept_gate: Vec<_> = gate
+                .into_iter()
+                .filter(|e| {
+                    scope.keeps(projects.get(&e.task_id).map(String::as_str), &e.crew_id)
+                        && seen.insert(e.task_id.clone())
+                })
+                .collect();
+            let gate_ids: Vec<String> = kept_gate.iter().map(|e| e.task_id.clone()).collect();
+            let gate_briefs = self.store.crew_briefs_by_tasks(&gate_ids)?;
+            for entry in kept_gate {
                 let project = projects.get(&entry.task_id).cloned();
-                if !scope.keeps(project.as_deref(), &entry.crew_id)
-                    || !seen.insert(entry.task_id.clone())
-                {
-                    continue;
-                }
-                let name = self.needs_you_title(person, scrubs, &entry.task_id, &entry.crew_id)?;
+                let name =
+                    self.title_from_brief(scrubs, gate_briefs.get(&entry.task_id), &entry.crew_id)?;
                 items.push(wire::NeedsYouItem {
                     kind: wire::NeedsYouKind::MergeGateWaiting,
                     id: entry.task_id,
@@ -65,6 +69,7 @@ impl NeedsYouReader<'_> {
                     code: None,
                     free_bytes: None,
                     floor_gb: None,
+                    version: None,
                 });
             }
         }
@@ -77,24 +82,25 @@ impl NeedsYouReader<'_> {
         check_cancelled(cancel)?;
         let mut bus_question_tasks = BTreeSet::new();
         let mut seen_questions = BTreeSet::new();
-        for wait in self
+        let bus_waits: Vec<_> = self
             .store
             .crew_bus_questions(scope.crew(), scope.project())?
-        {
-            if !scope.keeps(wait.project_id.as_deref(), &wait.task.crew_id)
-                || seen.contains(&wait.task.id)
-                || !seen_questions.insert(wait.message.id.as_str().to_owned())
-            {
-                continue;
-            }
+            .into_iter()
+            .filter(|w| {
+                scope.keeps(w.project_id.as_deref(), &w.task.crew_id)
+                    && !seen.contains(&w.task.id)
+                    && seen_questions.insert(w.message.id.as_str().to_owned())
+            })
+            .collect();
+        let bus_ids: Vec<String> = bus_waits.iter().map(|w| w.task.id.clone()).collect();
+        let bus_briefs = self.store.crew_briefs_by_tasks(&bus_ids)?;
+        for wait in bus_waits {
             bus_question_tasks.insert(wait.task.id.clone());
             let kind = wire::NeedsYouKind::TaskNeedsPerson;
             let asked = wait.message.body.as_str();
-            let name = self.needs_you_title(person, scrubs, &wait.task.id, &wait.task.crew_id)?;
-            let scrub = match scrubs.entry(wait.task.crew_id.clone()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(self.scrub(&wait.task.crew_id)?),
-            };
+            let name =
+                self.title_from_brief(scrubs, bus_briefs.get(&wait.task.id), &wait.task.crew_id)?;
+            let scrub = self.scrub_for(scrubs, &wait.task.crew_id)?;
             // The scan decides for the whole text: when it hides a secret neither the question nor the reason is given.
             let (question, hidden) = scrub.marked(asked, QUESTION_MAX);
             let (reason, question) = if hidden {
@@ -149,6 +155,7 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
         seen.extend(bus_question_tasks);
@@ -190,6 +197,7 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
 
@@ -251,6 +259,7 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
 
@@ -261,13 +270,31 @@ impl NeedsYouReader<'_> {
             scope.project(),
         )?;
         let now = self.now();
-        for place in stopped {
-            if !(tripwire.contains(&place.task.id) || self_stop(&place.task, now))
-                || !seen.insert(place.task.id.clone())
-            {
-                continue;
-            }
-            let name = self.needs_you_title(person, scrubs, &place.task.id, &place.task.crew_id)?;
+        let stop_tripwire: Vec<_> = stopped
+            .iter()
+            .filter(|p| {
+                (tripwire.contains(&p.task.id) || self_stop(&p.task, now))
+                    && seen.insert(p.task.id.clone())
+            })
+            .collect();
+        let stop_twice: Vec<_> = stopped
+            .iter()
+            .filter(|p| {
+                // A second death keeps `stop_reason = 'engine_error'` for every old reader; the typed detail names it.
+                p.task.stop_reason.as_deref() == Some("engine_error")
+                    && p.task.stop_detail.as_deref() == Some(WORKER_STOPPED_TWICE)
+                    && seen.insert(p.task.id.clone())
+            })
+            .collect();
+        let mut stop_ids: Vec<String> = stop_tripwire.iter().map(|p| p.task.id.clone()).collect();
+        stop_ids.extend(stop_twice.iter().map(|p| p.task.id.clone()));
+        let stop_briefs = self.store.crew_briefs_by_tasks(&stop_ids)?;
+        for place in stop_tripwire {
+            let name = self.title_from_brief(
+                scrubs,
+                stop_briefs.get(&place.task.id),
+                &place.task.crew_id,
+            )?;
             items.push(wire::NeedsYouItem {
                 id: place.task.id.clone(),
                 kind: wire::NeedsYouKind::TripwireStop,
@@ -289,16 +316,15 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
         }
-        for place in stopped {
-            // A second death keeps `stop_reason = 'engine_error'` for every old reader; the typed detail names it.
-            let stopped_twice = place.task.stop_reason.as_deref() == Some("engine_error")
-                && place.task.stop_detail.as_deref() == Some(WORKER_STOPPED_TWICE);
-            if !stopped_twice || !seen.insert(place.task.id.clone()) {
-                continue;
-            }
-            let name = self.needs_you_title(person, scrubs, &place.task.id, &place.task.crew_id)?;
+        for place in stop_twice {
+            let name = self.title_from_brief(
+                scrubs,
+                stop_briefs.get(&place.task.id),
+                &place.task.crew_id,
+            )?;
             items.push(wire::NeedsYouItem {
                 id: place.task.id.clone(),
                 kind: wire::NeedsYouKind::WorkerStoppedTwice,
@@ -320,7 +346,71 @@ impl NeedsYouReader<'_> {
                 code: None,
                 free_bytes: None,
                 floor_gb: None,
+                version: None,
             });
+        }
+
+        // An escalated Counterexamples finding whose repair went to a channel-delegated task
+        // (not a formal Crew task row) needs the person. It is a decision row: not dismissible, and
+        // its Open thread action returns to the finding's Chief thread. Re-assigning or dismissing
+        // the finding clears the item; a linked Crew task row is already shown by its own rule.
+        check_cancelled(cancel)?;
+        if scope.crew().is_none() {
+            let escalated: Vec<_> = self
+                .store
+                .counterexample_escalated_findings()?
+                .into_iter()
+                .filter_map(|finding| {
+                    if !scope.keeps(Some(&finding.project_id), "") {
+                        return None;
+                    }
+                    let task_id = finding.assignment.as_ref()?.task_id.clone()?;
+                    Some((finding, task_id))
+                })
+                .collect();
+            let esc_ids: Vec<String> = escalated.iter().map(|(_, id)| id.clone()).collect();
+            let existing = self.store.crew_tasks_by_ids(&esc_ids)?;
+            for (finding, task_id) in escalated {
+                if existing.contains_key(&task_id) || !seen.insert(task_id.clone()) {
+                    continue;
+                }
+                let safe_title = crate::crew::guard::redact(&finding.title);
+                let name = line(crate::redaction::cut_safely(
+                    &person.dotted(&safe_title),
+                    REASON_MAX,
+                ));
+                let sentence = format!(
+                    "Counterexample '{}' still failed verification after {} repairs. Automatic work stopped; a person decides next.",
+                    safe_title, finding.attempts
+                );
+                let reason = line(crate::redaction::cut_safely(
+                    &person.dotted(&sentence),
+                    REASON_MAX,
+                ));
+                items.push(wire::NeedsYouItem {
+                    id: task_id,
+                    kind: wire::NeedsYouKind::TaskNeedsPerson,
+                    project_id: Some(finding.project_id.clone()),
+                    crew_id: None,
+                    since: finding.updated_at.clone(),
+                    dismissible: false,
+                    reason,
+                    name,
+                    engine: None,
+                    model: None,
+                    task_kind: None,
+                    question: None,
+                    question_hidden: false,
+                    checks_undecided: Some(true),
+                    thread_id: finding.thread_id.clone(),
+                    question_id: None,
+                    worker_role: None,
+                    code: None,
+                    free_bytes: None,
+                    floor_gb: None,
+                    version: None,
+                });
+            }
         }
 
         // Live low-disk pause: surface any scoped project whose volume is below crew_min_free_gb
@@ -371,12 +461,47 @@ impl NeedsYouReader<'_> {
                             code: Some("disk_low".to_owned()),
                             free_bytes: Some(free),
                             floor_gb: Some(floor_gb),
+                            version: None,
                         });
                     }
                 }
             }
         }
 
+        // Open bounded maintenance repair proposals are durable Inbox waits. They are
+        // project-scoped (no crew), so a crew-scoped board read skips them.
+        check_cancelled(cancel)?;
+        if !matches!(scope, Scope::Crew(_)) {
+            let project = scope.project();
+            for proposal in self.store.open_crew_feature_repair_proposals(project)? {
+                if !seen.insert(proposal.id.clone()) {
+                    continue;
+                }
+                items.push(wire::NeedsYouItem {
+                    id: proposal.id,
+                    kind: wire::NeedsYouKind::RepairProposal,
+                    project_id: Some(proposal.project_id),
+                    crew_id: None,
+                    since: proposal.created_at,
+                    dismissible: false,
+                    reason: fixed_reason(wire::NeedsYouKind::RepairProposal).map(str::to_owned),
+                    name: line(person.labelled(proposal.title.trim())),
+                    engine: None,
+                    model: None,
+                    task_kind: None,
+                    question: None,
+                    question_hidden: false,
+                    checks_undecided: None,
+                    thread_id: None,
+                    question_id: None,
+                    worker_role: None,
+                    code: None,
+                    free_bytes: None,
+                    floor_gb: None,
+                    version: None,
+                });
+            }
+        }
         Ok(())
     }
 }

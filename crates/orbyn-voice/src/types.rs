@@ -21,20 +21,6 @@ pub enum VoiceEngineKind {
     Fake,
 }
 
-impl VoiceEngineKind {
-    /// A model or OS framework alone does not provide a working live stream.
-    /// Remove each restriction when its production recognizer is wired up.
-    pub fn live_stream_error(self) -> Option<&'static str> {
-        match self {
-            Self::BuiltinSherpa => {
-                Some("The built-in speech recognizer is unavailable in this build.")
-            }
-            Self::OsNative => Some("OS speech recognition is unavailable in this build."),
-            Self::Fake => None,
-        }
-    }
-}
-
 impl fmt::Display for VoiceEngineKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -139,6 +125,10 @@ pub struct VoiceConfig {
     pub hotkey: String,
     pub floating_pill: bool,
     pub tts_replies: bool,
+    #[serde(default)]
+    pub continuous: bool,
+    #[serde(default)]
+    pub manual_stop: bool,
     pub chunk_ms: u32,
     pub silence_hangover_ms: u32,
     pub vad_threshold: f32,
@@ -148,12 +138,14 @@ pub struct VoiceConfig {
 impl Default for VoiceConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             engine: VoiceEngineKind::BuiltinSherpa,
             locale: "en-US".to_string(),
-            hotkey: "Alt+Space".to_string(),
+            hotkey: "Option+Shift+Space".to_string(),
             floating_pill: true,
             tts_replies: false,
+            continuous: false,
+            manual_stop: false,
             chunk_ms: CHUNK_DURATION_MS,
             silence_hangover_ms: 640,
             vad_threshold: 0.015,
@@ -187,12 +179,14 @@ mod tests {
     #[test]
     fn default_config_matches_expected_defaults() {
         let cfg = VoiceConfig::default();
-        assert!(cfg.enabled);
+        assert!(!cfg.enabled);
         assert_eq!(cfg.engine, VoiceEngineKind::BuiltinSherpa);
         assert_eq!(cfg.locale, "en-US");
-        assert_eq!(cfg.hotkey, "Alt+Space");
+        assert_eq!(cfg.hotkey, "Option+Shift+Space");
         assert!(cfg.floating_pill);
         assert!(!cfg.tts_replies);
+        assert!(!cfg.continuous);
+        assert!(!cfg.manual_stop);
         assert_eq!(cfg.chunk_ms, 160);
         assert_eq!(cfg.silence_hangover_ms, 640);
         assert!((cfg.vad_threshold - 0.015).abs() < f32::EPSILON);

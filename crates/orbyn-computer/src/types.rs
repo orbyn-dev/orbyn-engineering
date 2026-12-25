@@ -24,6 +24,14 @@ pub struct NativeWindow {
     pub is_minimized: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NativeDisplay {
+    pub id: u32,
+    pub bounds: Rect,
+    pub is_main: bool,
+    pub scale_factor: f64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: f64,

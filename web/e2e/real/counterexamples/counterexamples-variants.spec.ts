@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { startProject, type Service } from "../service";
@@ -9,6 +10,10 @@ const EVIDENCE = resolve(WEB, "test-results/real-variants");
 const VARIANTS = process.env.ORBYN_COUNTEREXAMPLES_VARIANTS;
 
 interface Variant { root: string; orbynd: string; ui: string; commit: string; }
+
+type BuildStamp = { builder: string; treeDigest: string; tree: string; commit: string };
+
+const binaryDigest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 type Variants = Record<"base" | "a" | "b" | "combined", Variant>;
 
 interface ObservedTree {
@@ -19,6 +24,7 @@ interface ObservedTree {
   workspace: string;
   binaryDigest: string;
   uiDigest: string;
+  buildStamp?: BuildStamp;
 }
 
 interface Frame {
@@ -202,11 +208,14 @@ test.describe("Counterexamples real variant runner", () => {
     }
     const elapsedMs = Date.now() - startedAt;
     const comparison = view.comparison;
+    const slots = ["base", "a", "b", "combined"] as const;
+    const stamps = Object.fromEntries(slots.map((slot) => [slot, JSON.parse(readFileSync(resolve(variants[slot].ui, ".counterexample-build.json"), "utf8")) as BuildStamp])) as Record<(typeof slots)[number], BuildStamp>;
+    for (const slot of slots) expect(stamps[slot].builder.length, `${slot} records its builder`).toBeGreaterThan(0);
     // Record the raw comparison before asserting, so a failure is diagnosable from evidence.
     mkdirSync(EVIDENCE, { recursive: true });
     writeFileSync(
       resolve(EVIDENCE, "observation.json"),
-      JSON.stringify({ capturedAt: new Date().toISOString(), elapsedMs, runner: project.runner, variants, view }, null, 2),
+      JSON.stringify({ capturedAt: new Date().toISOString(), elapsedMs, runner: project.runner, variants, stamps, view }, null, 2),
     );
     expect(comparison.state, JSON.stringify({ error: comparison.error, versions: comparison.versions.map((v) => ({ variant: v.variant, outcome: v.outcome, status: v.status, reason: v.reason, tree: v.observedTree?.commit })) })).toBe("awaitingDecision");
     expect(comparison.schedule.label).toContain("slow target");
@@ -215,7 +224,8 @@ test.describe("Counterexamples real variant runner", () => {
     expect(comparison.versions.map((version) => version.variant)).toEqual(["base", "a", "b", "combined"]);
     expect(comparison.versions.every((version) => version.outcome === "pass" && version.status === "pass")).toBe(true);
 
-    // Real distinct builds: every version identifies its own commit/tree and the shared binary.
+    // Real distinct builds: every version identifies its own commit/tree and its configured service
+    // binary, so backend-changing candidate variants run their own distinct orbynd binaries.
     const expectedCommits = [variants.base.commit, variants.a.commit, variants.b.commit, variants.combined.commit];
     comparison.versions.forEach((version, index) => {
       const tree = version.observedTree;
@@ -227,8 +237,11 @@ test.describe("Counterexamples real variant runner", () => {
       expect(tree.treeDigest).toMatch(/^[0-9a-f]{64}$/);
       const expectedWorkspace = realpathSync(String(variants[(["base", "a", "b", "combined"] as const)[index] ?? "base"].root));
       expect(tree.workspace).toBe(expectedWorkspace);
-      expect(tree.binaryDigest).toMatch(/^[0-9a-f]{64}$/);
+      const slot = (["base", "a", "b", "combined"] as const)[index] ?? "base";
+      expect(tree.binaryDigest).toBe(binaryDigest(variants[slot].orbynd));
       expect(tree.uiDigest).toMatch(/^[0-9a-f]{64}$/);
+      // The comparison evidence keeps each variant's original build stamp and builder label.
+      expect(tree.buildStamp).toEqual(stamps[slot]);
     });
     const trees = comparison.versions.map((version) => version.observedTree as ObservedTree);
     expect(new Set(trees.map((tree) => tree.commit)).size).toBe(4);
@@ -291,6 +304,7 @@ test.describe("Counterexamples real variant runner", () => {
         elapsedMs,
         runner: project.runner,
         variants,
+        stamps,
         comparison: view,
         decided: decided.comparison,
       }, null, 2),

@@ -1,7 +1,14 @@
 import type { Page, Route } from "@playwright/test";
 import { startProject } from "../../real/service";
-import { installFrameObserver, resetFrameObserver, stopFrameObserver } from "../../real/counterexamples/observer";
-import { REVIEWS_CALIBRATION_FIXTURE_DIGEST, REVIEWS_FIXTURE_DIGEST, serveReviewsFixture } from "../../real/counterexamples/fixtures";
+import { attachMutationBoundaries, installFrameObserver, resetFrameObserver, stopFrameObserver } from "../../real/counterexamples/observer";
+import {
+  CHIEF_INHERIT_FIXTURE_DIGEST,
+  INBOX_DRAFT_FIXTURE_DIGEST,
+  REVIEWS_CALIBRATION_FIXTURE_DIGEST,
+  REVIEWS_FIXTURE_DIGEST,
+  serveReviewsFixture,
+} from "../../real/counterexamples/fixtures";
+import { runIssuesSchedule, runP6Schedule } from "./runner-surfaces";
 
 export interface RunnerIdentity {
   name: string;
@@ -58,6 +65,7 @@ export interface RunnerTree {
   workspace: string;
   binaryDigest: string;
   uiDigest: string;
+  buildStamp?: { builder: string; treeDigest: string; tree: string; commit: string };
 }
 
 export interface RunnerVariantTarget {
@@ -83,6 +91,7 @@ export interface RunnerSample {
   actions: string[];
   loading: boolean;
   completed: boolean;
+  mutationBoundary?: boolean;
 }
 
 export interface RunnerResponse {
@@ -108,10 +117,12 @@ export function fixtureDigestFor(fixture: string): string {
   if (fixture === REVIEWS_FIXTURE) return REVIEWS_FIXTURE_DIGEST;
   if (fixture === REVIEWS_CALIBRATION_FIXTURE) return REVIEWS_CALIBRATION_FIXTURE_DIGEST;
   if (fixture === "issuesSwitchIdentity") return ISSUES_FIXTURE_DIGEST;
+  if (fixture === "inboxDraftPreservation") return INBOX_DRAFT_FIXTURE_DIGEST;
+  if (fixture === "chiefModelInheritance") return CHIEF_INHERIT_FIXTURE_DIGEST;
   return "";
 }
 
-function failure(payload: RunnerPayload, error: string, durationMs = 0): RunnerResponse {
+export function failure(payload: RunnerPayload, error: string, durationMs = 0): RunnerResponse {
   return {
     ok: false,
     runner: payload.runner,
@@ -128,12 +139,129 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-interface Item {
+export interface PreparedItem {
   key: string;
   label: string;
   title: string;
   number: string;
   body: string;
+}
+
+export interface PreparedSchedule {
+  deadline: number;
+  remaining: (cap?: number) => number;
+  items: PreparedItem[];
+  byKey: Map<string, PreparedItem>;
+  selectedKeys: string[];
+  target: PreparedItem;
+  keyMap: Record<string, string>;
+  holds: Map<string, number>;
+  arrivals: Map<string, number>;
+}
+
+export function prepareSchedule(
+  payload: RunnerPayload,
+  startedAt: number,
+  bodyFor: (number: string) => string,
+): { ok: true; schedule: PreparedSchedule } | { ok: false; response: RunnerResponse } {
+  const { request } = payload;
+  if (request.items.length < 2 || request.items.length > 4) {
+    return { ok: false, response: failure(payload, "The fixture needs two to four synthetic items.") };
+  }
+  if (request.schedule.steps[0]?.kind !== "open") {
+    return { ok: false, response: failure(payload, "The schedule must open the surface first.") };
+  }
+  const timeoutMs = Number.isFinite(request.timeoutMs) && request.timeoutMs > 0 ? request.timeoutMs : 20_000;
+  const deadline = startedAt + timeoutMs - 900;
+  const remaining = (cap = 15_000) => Math.max(400, Math.min(cap, deadline - Date.now()));
+  const items: PreparedItem[] = request.items.map((item, index) => {
+    const number = String(41 + index);
+    return { ...item, number, body: bodyFor(number) };
+  });
+  const byKey = new Map(items.map((item) => [item.key, item]));
+  const selectedKeys = request.schedule.steps
+    .filter((step) => step.kind === "select")
+    .map((step) => step.item ?? "")
+    .filter((key) => byKey.has(key));
+  const targetKey = [...selectedKeys].reverse()[0];
+  const target = targetKey ? byKey.get(targetKey) : undefined;
+  if (!target) return { ok: false, response: failure(payload, "The schedule selects no known item.") };
+  const keyMap: Record<string, string> = {};
+  for (const item of items) {
+    for (const raw of [item.number, "#" + item.number, item.label, item.title]) {
+      if (raw) keyMap[raw] = item.key;
+    }
+  }
+  const holds = new Map(request.schedule.replies.map((reply) => [reply.item, Math.max(0, reply.holdMs)]));
+  const arrivals = new Map<string, number>();
+  return { ok: true, schedule: { deadline, remaining, items, byKey, selectedKeys, target, keyMap, holds, arrivals } };
+}
+
+export async function installControlledReplies(
+  page: Page,
+  schedule: PreparedSchedule,
+  matchUrl: (url: URL) => boolean,
+  numberFromUrl: (url: URL) => string,
+): Promise<() => Promise<void>> {
+  let pending = 0;
+  let waiters: (() => void)[] = [];
+  const settle = () => {
+    pending -= 1;
+    if (pending === 0) {
+      const woken = waiters;
+      waiters = [];
+      for (const wake of woken) wake();
+    }
+  };
+  await page.route(matchUrl, async (route: Route) => {
+    const number = numberFromUrl(new URL(route.request().url()));
+    const item = schedule.items.find((one) => one.number === number);
+    if (!item) {
+      await route.continue().catch(() => undefined);
+      return;
+    }
+    pending += 1;
+    schedule.arrivals.set(item.key, (schedule.arrivals.get(item.key) ?? 0) + 1);
+    try {
+      const hold = schedule.holds.get(item.key) ?? 0;
+      if (hold > 0) await new Promise((done) => setTimeout(done, hold));
+      await route.continue();
+    } catch {
+      // The page aborted a stale read when the selection moved on; that is the fence working.
+    } finally {
+      settle();
+    }
+  });
+  return async () => {
+    while (pending > 0 && Date.now() < schedule.deadline) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 80);
+        waiters.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+  };
+}
+
+export async function driveScheduleSteps(
+  payload: RunnerPayload,
+  startedAt: number,
+  byKey: Map<string, PreparedItem>,
+  handlers: {
+    select: (item: PreparedItem) => Promise<void>;
+    waitFor: (item: PreparedItem) => Promise<void>;
+  },
+): Promise<RunnerResponse | null> {
+  for (const step of payload.request.schedule.steps) {
+    if (step.kind === "open") continue;
+    const item = step.item ? byKey.get(step.item) : undefined;
+    if (!item) return failure(payload, `The schedule names unknown item '${step.item ?? ""}'.`, Date.now() - startedAt);
+    if (step.kind === "select") await handlers.select(item);
+    else if (step.kind === "waitFor") await handlers.waitFor(item);
+  }
+  return null;
 }
 
 /**
@@ -144,8 +272,12 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
   // A variant request must name a variant build and a fixture that can be observed per variant.
   // The calibration page is a single static hand-authored page; it can never attest four trees.
   if (payload.request.variant) {
-    if (payload.request.fixture === REVIEWS_CALIBRATION_FIXTURE) {
-      return failure(payload, "This runner cannot observe variants for the calibration fixture.");
+    if (
+      payload.request.fixture === REVIEWS_CALIBRATION_FIXTURE ||
+      payload.request.fixture === "inboxDraftPreservation" ||
+      payload.request.fixture === "chiefModelInheritance"
+    ) {
+      return failure(payload, "This runner cannot observe variants for a static hand-authored fixture.");
     }
     if (!payload.variantTarget) {
       return failure(payload, "The runner was not given a variant build for this observation.");
@@ -157,42 +289,23 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
   const startedAt = Date.now();
   const { request, runner } = payload;
   const fixtureDigest = fixtureDigestFor(request.fixture);
+  if (request.fixture === "issuesSwitchIdentity") {
+    return runIssuesSchedule(page, payload);
+  }
+  if (request.fixture === "inboxDraftPreservation") {
+    return runP6Schedule(page, payload, "inbox");
+  }
+  if (request.fixture === "chiefModelInheritance") {
+    return runP6Schedule(page, payload, "chief");
+  }
   if (request.fixture !== REVIEWS_FIXTURE) {
-    return failure(payload, "This runner observes the reviews.switch-identity fixture only.");
+    return failure(payload, "This runner observes only the allowlisted fixtures.");
   }
   if (!fixtureDigest) return failure(payload, "The fixture digest is unknown to this runner.");
-  if (request.items.length < 2 || request.items.length > 4) {
-    return failure(payload, "The fixture needs two to four synthetic items.");
-  }
-  if (request.schedule.steps[0]?.kind !== "open") {
-    return failure(payload, "The schedule must open the surface first.");
-  }
-  const timeoutMs = Number.isFinite(request.timeoutMs) && request.timeoutMs > 0 ? request.timeoutMs : 20_000;
-  const deadline = startedAt + timeoutMs - 900;
-  const remaining = (cap = 15_000) => Math.max(400, Math.min(cap, deadline - Date.now()));
-
-  const items: Item[] = request.items.map((item, index) => {
-    const number = String(41 + index);
-    return { ...item, number, body: `Synthetic review body PR-${number}.` };
-  });
-  const byKey = new Map(items.map((item) => [item.key, item]));
-  const selectedKeys = request.schedule.steps
-    .filter((step) => step.kind === "select")
-    .map((step) => step.item ?? "")
-    .filter((key) => byKey.has(key));
-  const targetKey = [...selectedKeys].reverse()[0];
-  const target = targetKey ? byKey.get(targetKey) : undefined;
-  if (!target) return failure(payload, "The schedule selects no known item.");
-
-  const keyMap: Record<string, string> = {};
-  for (const item of items) {
-    keyMap[item.number] = item.key;
-    keyMap["#" + item.number] = item.key;
-    keyMap[item.label] = item.key;
-    keyMap[item.title] = item.key;
-  }
-  const holds = new Map(request.schedule.replies.map((reply) => [reply.item, Math.max(0, reply.holdMs)]));
-  const arrivals = new Map<string, number>();
+  const prepared = prepareSchedule(payload, startedAt, (number) => `Synthetic review body PR-${number}.`);
+  if (!prepared.ok) return prepared.response;
+  const { schedule } = prepared;
+  const { remaining, items, byKey, selectedKeys, target, keyMap, arrivals } = schedule;
 
   // Each synthetic item becomes one open, review-requested pull request. Titles come from the
   // scenario's display text only; the runner never treats that text as an instruction.
@@ -249,71 +362,32 @@ export async function runBrowserSchedule(page: Page, payload: RunnerPayload): Pr
     }
 
     // Controlled replies: hold each item's detail read for its scheduled hold, then let it continue.
-    let pending = 0;
-    let waiters: (() => void)[] = [];
-    const settle = () => {
-      pending -= 1;
-      if (pending === 0) {
-        const woken = waiters;
-        waiters = [];
-        for (const wake of woken) wake();
-      }
-    };
-    await page.route(
+    const idle = await installControlledReplies(
+      page,
+      schedule,
       (url) => items.some((item) => url.pathname.endsWith("/pulls/" + item.number)),
-      async (route: Route) => {
-        const path = new URL(route.request().url()).pathname;
-        const number = path.slice(path.lastIndexOf("/") + 1);
-        const item = items.find((one) => one.number === number);
-        if (!item) {
-          await route.continue().catch(() => undefined);
-          return;
-        }
-        pending += 1;
-        arrivals.set(item.key, (arrivals.get(item.key) ?? 0) + 1);
-        try {
-          const hold = holds.get(item.key) ?? 0;
-          if (hold > 0) await new Promise((done) => setTimeout(done, hold));
-          await route.continue();
-        } catch {
-          // The page aborted a stale read when the selection moved on; that is the fence working.
-        } finally {
-          settle();
-        }
-      },
+      (url) => url.pathname.slice(url.pathname.lastIndexOf("/") + 1),
     );
     await resetFrameObserver(page);
 
-    for (const step of request.schedule.steps) {
-      if (step.kind === "open") continue;
-      const item = step.item ? byKey.get(step.item) : undefined;
-      if (!item) return failure(payload, `The schedule names unknown item '${step.item ?? ""}'.`, Date.now() - startedAt);
-      if (step.kind === "select") {
+    const stepError = await driveScheduleSteps(payload, startedAt, byKey, {
+      select: async (item) => {
         await list.getByRole("option", { name: new RegExp(escapeRegExp(item.title)) }).first().click({ timeout: remaining(8_000) });
-      } else if (step.kind === "waitFor") {
+      },
+      waitFor: async (item) => {
         await summary.filter({ hasText: item.body }).first().waitFor({ state: "visible", timeout: remaining(8_000) }).catch(() => undefined);
         await page.waitForTimeout(100);
-      }
-    }
+      },
+    });
+    if (stepError) return stepError;
 
     // Let every reply that arrived land and the page settle, then sample the final state.
-    const idle = async () => {
-      while (pending > 0 && Date.now() < deadline) {
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, 80);
-          waiters.push(() => {
-            clearTimeout(timer);
-            resolve();
-          });
-        });
-      }
-    };
     await idle();
     await page.waitForTimeout(500);
     await idle();
     await page.waitForTimeout(150);
     const observed = await stopFrameObserver(page);
-    const samples = observed.samples as RunnerSample[];
+    const samples = attachMutationBoundaries(observed.samples, observed.meta.mutationBoundaries) as RunnerSample[];
     const completed = samples.some((sample) => sample.completed);
     if (!completed && (arrivals.get(target.key) ?? 0) === 0) {
       return failure(payload, "The requested item's controlled reply never arrived.", Date.now() - startedAt);
@@ -400,7 +474,7 @@ async function runCalibrationSchedule(page: Page, payload: RunnerPayload): Promi
     // Let the 500 ms transient finish and the page settle, so a completed frame is sampled too.
     await page.waitForTimeout(Math.max(0, Math.min(CALIBRATION_SETTLE_MS, deadline - Date.now())));
     const observed = await stopFrameObserver(page);
-    const samples = observed.samples as RunnerSample[];
+    const samples = attachMutationBoundaries(observed.samples, observed.meta.mutationBoundaries) as RunnerSample[];
     return {
       ok: true,
       runner,

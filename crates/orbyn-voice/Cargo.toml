@@ -11,15 +11,21 @@ default = ["live-audio"]
 live-audio = ["dep:cpal"]
 
 [dependencies]
+async-trait.workspace = true
+base64 = "0.22"
 cpal = { version = "0.15", optional = true }
+futures-util.workspace = true
 libc.workspace = true
 orbyn-host = { path = "../orbyn-host" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tempfile = "3"
 thiserror.workspace = true
 tokio.workspace = true
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 tracing.workspace = true
+zeroize.workspace = true
 
-[dev-dependencies]
-tempfile = "3"
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"

@@ -89,15 +89,16 @@ fn missing_runtime_is_the_first_failure_and_offers_locate_only_for_external() {
         ReadinessStageStatus::NotChecked
     );
 
-    let bundled = status(json!({ "id": "deepseek", "name": "DeepSeek", "installed": false }));
-    let deepseek = provider_readiness_with(&bundled, None, None, 0, "local", "t");
-    assert_eq!(deepseek.runtime.source, RuntimeSource::Bundled);
+    let deepseek_missing =
+        status(json!({ "id": "deepseek", "name": "DeepSeek", "installed": false }));
+    let deepseek = provider_readiness_with(&deepseek_missing, None, None, 0, "local", "t");
+    assert_eq!(deepseek.runtime.source, RuntimeSource::External);
     assert_eq!(
         deepseek.actions,
-        vec![ReadinessAction::Repair, ReadinessAction::Recheck]
+        vec![ReadinessAction::LocateExecutable, ReadinessAction::Recheck]
     );
     assert!(
-        !deepseek
+        deepseek
             .actions
             .contains(&ReadinessAction::LocateExecutable)
     );
@@ -385,7 +386,7 @@ fn mirrored_signed_out_start_issue_fails_authenticated_not_runtime_reachable() {
         }
     }));
     let record = provider_readiness_with(&deepseek, None, None, 0, "local", "t");
-    assert_eq!(record.runtime.source, RuntimeSource::Bundled);
+    assert_eq!(record.runtime.source, RuntimeSource::External);
     assert_eq!(
         record.first_failing_step,
         Some(ReadinessStep::Authenticated)
@@ -506,3 +507,6 @@ fn unknown_auth_allows_live_models_ready_but_never_stamps_last_good_at() {
         "Unknown auth must not stamp last_good_at"
     );
 }
+
+#[path = "readiness_cancel_tests.rs"]
+mod cancel_tests;

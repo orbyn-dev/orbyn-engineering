@@ -1,38 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { MockApi } from "../../../../../mock/api";
-import { useConnection } from "../../../../product/state/connection";
+import { describe, expect, it } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { installMockFetch } from "../../../../test-support";
 import { wire, wireWrites } from "../../../../wire.test-support";
 import { ProvidersSection } from "../Providers";
+import { installProvidersMockLifecycle, mutationWrites as writes, openProvider, openWorkspaceTab as openTab } from "./tests/test-support";
 
 /** provider-config, provider-config-conflict: real config ownership read/preview/write/reset and the 409 conflict state. */
-let mock: MockApi;
-beforeEach(async () => {
-  mock = installMockFetch();
-  mock.reset("providers");
-  useConnection.setState({ offline: false });
-  await useWorkspace.getState().refreshEngines();
-});
-afterEach(() => {
-  useConnection.setState({ offline: false });
-});
-
-const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
-};
-
-const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("tab", { name }));
-  return screen.findByRole("tabpanel");
-};
-
-/** Writes only: preference queries are POST reads and are not mutations. */
-const writes = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query"));
+const mock = installProvidersMockLifecycle();
 
 describe("config ownership and conflict", () => {
   it("provider-config: reads Codex's supported profile, previews a managed-key edit, writes atomically and resets", async () => {
@@ -112,12 +87,12 @@ describe("config ownership and conflict", () => {
     expect(wireWrites().filter((call) => call.path.includes("/config"))).toEqual([]);
     expect(wire().some((call) => call.path === "/api/engines/opencode/config")).toBe(true);
 
-    // DeepSeek's bundled profile cannot be reopened natively: the reason names the bundled runtime.
-    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
+    // DeepSeek is a standard external CLI with no editable profile: Orbyn says so and points to its own config.
+    await user.click(screen.getByRole("button", { name: "All providers" }));
     await openProvider(user, "DeepSeek Harness");
     await openTab(user, "Config");
-    expect(await screen.findByText(/runs from Orbyn's bundled runtime/)).toBeVisible();
-    expect(screen.getByText("There is no separate native configuration file to open for this provider.")).toBeVisible();
+    expect(await screen.findByText(/Orbyn does not edit DeepSeek Harness's configuration yet/)).toBeVisible();
+    expect(screen.getByText(/Open native configuration:/)).toBeVisible();
   });
 
   it("provider-config: Antigravity's own setup keeps profile ownership; no profile read is attempted", async () => {
@@ -215,7 +190,7 @@ describe("config ownership and conflict", () => {
     await user.click(screen.getByRole("button", { name: "Apply changes" }));
     await screen.findByText("Conflict: model differs");
 
-    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
+    await user.click(screen.getByRole("button", { name: "All providers" }));
     await openProvider(user, "Codex");
     await openTab(user, "Config");
     expect(await screen.findByRole("radio", { name: /Orbyn-only defaults/ })).toBeVisible();
@@ -241,7 +216,7 @@ describe("config ownership and conflict", () => {
     await user.click(screen.getByRole("button", { name: "Apply changes" }));
     expect(await screen.findByText("Written · 1 change")).toBeVisible();
 
-    await user.click(within(screen.getByRole("navigation", { name: "Providers" })).getByRole("button", { name: "All providers" }));
+    await user.click(screen.getByRole("button", { name: "All providers" }));
     await openProvider(user, "Codex");
     await openTab(user, "Config");
     expect(await screen.findByRole("radio", { name: /Orbyn-only defaults/ })).toBeVisible();
@@ -270,7 +245,7 @@ describe("config ownership and conflict", () => {
     // Backend notes are shown as plain text (markdown backticks stripped).
     expect(screen.getByText(/Codex admin requirements set new-thread defaults: model gpt-6-astra, reasoning effort high; explicit profile values override them, so these keys stay editable\./)).toBeVisible();
     expect(screen.getByText("Cloud-managed or macOS MDM requirements", { selector: "b" })).toBeVisible();
-    expect((document.body.textContent ?? "").replaceAll("`mcp_servers`", "")).not.toContain("`");
+    expect((document.querySelector(".pw-config")?.textContent ?? "").replaceAll("`mcp_servers`", "")).not.toContain("`");
 
     // Edit: model is disabled with locked_by + reason; reasoning effort stays editable.
     await user.click(screen.getByRole("radio", { name: /Edit supported profile/ }));
@@ -326,7 +301,7 @@ describe("config ownership and conflict", () => {
     expect(screen.getByText("This is the shared Codex config used by Codex connections without their own isolated home. Edits here can change those other connections.")).toBeVisible();
     expect(screen.getByText("Yes — edits are refused; all managed keys are non-editable")).toBeVisible();
     expect(screen.getByText("Unknown — admin requirements exist but could not be read")).toBeVisible();
-    expect(screen.getByText("409 config_read_only / config_locks_unknown — nothing is written")).toBeVisible();
+    expect(screen.getByText("Blocked — admin requirements could not be read; nothing is written")).toBeVisible();
     expect(screen.getByText("Not applied while admin requirements are unreadable")).toBeVisible();
     expect(screen.getByText("Cloud-managed or macOS MDM requirements", { selector: "b" })).toBeVisible();
     expect(screen.queryByText("No local admin file")).toBeNull();
@@ -341,7 +316,7 @@ describe("config ownership and conflict", () => {
     expect(screen.getByRole("textbox", { name: "Reasoning effort value" })).toBeDisabled();
     expect(document.querySelector("[data-config-key=\"model\"]")).toHaveAttribute("data-editable", "false");
     expect(document.querySelector("[data-config-key=\"model_reasoning_effort\"]")).toHaveAttribute("data-editable", "false");
-    expect(screen.getByText(/Read-only here: every managed key is non-editable/)).toBeVisible();
+    expect(screen.getByText(/Read-only here: every managed key is non-editable in this view/)).toBeVisible();
     expect(writes()).toEqual([]);
   });
 
@@ -359,7 +334,7 @@ describe("config ownership and conflict", () => {
     expect(screen.getByText("No — this connection's own Codex home could not be isolated")).toBeVisible();
     expect(screen.getByText("None reported")).toBeVisible();
     expect(screen.getByText("Yes — edits are refused; all managed keys are non-editable")).toBeVisible();
-    expect(screen.getByText("409 config_read_only — nothing is written")).toBeVisible();
+    expect(screen.getByText("Blocked — read-only shared config; nothing is written")).toBeVisible();
     expect(screen.queryByText("Isolated Codex home", { selector: "b" })).toBeNull();
     expect(screen.queryByText("No local admin file")).toBeNull();
     expect(screen.queryByRole("radio")).toBeNull();

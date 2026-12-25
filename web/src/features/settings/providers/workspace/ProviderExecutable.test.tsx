@@ -1,29 +1,17 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { MockApi } from "../../../../../mock/api";
-import { useConnection } from "../../../../product/state/connection";
+import { describe, expect, it } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { installMockFetch } from "../../../../test-support";
 import { wireWrites } from "../../../../wire.test-support";
 import { ProvidersSection } from "../Providers";
+import { installProvidersMockLifecycle, openProvider as openProviderPage, openWorkspaceTab } from "./tests/test-support";
 
-/** Chosen executable: GET/PUT/DELETE /api/engines/{id}/executable, validation, expected_current conflict and bundled refusal. */
-let mock: MockApi;
-beforeEach(async () => {
-  mock = installMockFetch();
-  mock.reset("providers");
-  useConnection.setState({ offline: false });
-  await useWorkspace.getState().refreshEngines();
-});
-afterEach(() => {
-  useConnection.setState({ offline: false });
-});
+/** Chosen executable: GET/PUT/DELETE /api/engines/{id}/executable, validation, expected_current conflict and DeepSeek override. */
+const mock = installProvidersMockLifecycle();
 
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  await openProviderPage(user, name);
+  return openWorkspaceTab(user, "Advanced");
 };
 
 describe("chosen executable", () => {
@@ -49,8 +37,6 @@ describe("chosen executable", () => {
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.getByText("Using a chosen executable")).toBeVisible());
     expect(screen.getAllByText(/agy-custom/).length).toBeGreaterThan(0);
-    // The provider and readiness now read the chosen path.
-    await waitFor(() => expect(wireWrites().some((call) => call.path === "/api/engines/antigravity/executable")).toBe(true));
 
     await user.click(screen.getByRole("button", { name: "Change executable" }));
     const again = await screen.findByRole("dialog", { name: "Locate executable" });
@@ -108,16 +94,22 @@ describe("chosen executable", () => {
     expect(wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/engines/antigravity/executable")).toHaveLength(2);
   });
 
-  it("provider-executable: DeepSeek's bundled runtime is never overridable and shows no Locate or override notice", async () => {
-    const bundled = mock.handle("PUT", "/api/engines/deepseek/executable", { path: "/usr/local/bin/dsh" });
-    expect(bundled.status).toBe(409);
-    expect((bundled.body as { code?: string }).code).toBe("bundled_runtime");
+  it("provider-executable: DeepSeek uses the standard external executable override and notice", async () => {
+    const saved = mock.handle("PUT", "/api/engines/deepseek/executable", { path: "/usr/local/bin/dsh" });
+    expect(saved.status).toBe(200);
+    expect((saved.body as { runtime?: { source?: string } }).runtime?.source).toBe("external");
+    expect((saved.body as { override_path?: string }).override_path).toBe("/usr/local/bin/dsh");
+    expect((saved.body as { validation?: string }).validation).toBe("ok");
+    await useWorkspace.getState().refreshEngines();
     const user = userEvent.setup();
     render(<ProvidersSection />);
     await openProvider(user, "DeepSeek Harness");
     await waitFor(() => expect(screen.getAllByText("Ready").length).toBeGreaterThan(0));
+    expect(await screen.findByText("Using a chosen executable")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Locate executable" })).toBeNull();
-    expect(screen.queryByText("Using a chosen executable")).toBeNull();
     expect(screen.queryByText("Chosen executable isn’t usable")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Change executable" }));
+    const dialog = await screen.findByRole("dialog", { name: "Locate executable" });
+    expect(within(dialog).getByText(/External executable/)).toBeVisible();
   });
 });

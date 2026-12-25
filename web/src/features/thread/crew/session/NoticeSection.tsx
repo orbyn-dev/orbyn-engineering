@@ -1,5 +1,5 @@
 import { shortClock } from "./sessionFormat";
-import type { SessionMonitoringRecord } from "./sessionTypes";
+import type { SessionMonitoringRecord, SessionWakeSuppressed } from "./sessionTypes";
 import type { NoticeCopy, RecoveryRow } from "./sessionNotices";
 
 const NOTICE_SYMBOL: Record<string, string> = {
@@ -61,7 +61,7 @@ export function RecoverySection({
           {rows.map((row) => (
             <li key={row.botId ?? row.name}>
               <span className="crew-sp-recovery-name">{row.name}</span>
-              <span>{row.status}{row.taskTitle ? " · " + row.taskTitle : ""}{row.lastProgress ? " · last durable progress: " + row.lastProgress : crashLoop ? " · last durable progress: not recorded" : ""}{row.lastActivity ? " · last activity " + row.lastActivity : " · last activity Unknown"}</span>
+              <span>{row.status}{row.taskTitle ? " · " + row.taskTitle : ""}{row.lastProgress ? " · last durable progress: " + row.lastProgress : crashLoop ? " · last durable progress: not recorded" : ""}{row.lastActivity ? " · last activity " + row.lastActivity : " · last activity not recorded"}</span>
               {row.botId ? (
                 <button type="button" className="crew-sp-link" onClick={() => onOpenBot(row.botId ?? "")}>
                   Open conversation
@@ -124,6 +124,27 @@ export function MonitoringRecordSection({ records }: { records: readonly Session
         </ul>
       ) : null}
       {note ? <p className="crew-sp-note">{note}</p> : null}
+    </div>
+  );
+}
+
+/** Skipped automatic CI-recheck wake records; closed fields only, no budget was consumed. */
+export function WakeSuppressedSection({ records }: { records: readonly SessionWakeSuppressed[] }) {
+  if (records.length === 0) return null;
+  return (
+    <div className="crew-sp-monitoring-record">
+      <ul className="crew-sp-mlist" aria-label="Wake suppression record">
+        {records.map((record, index) => (
+          <li key={"wake:" + index} className="crew-sp-mrow" data-state="skipped">
+            <div className="crew-sp-mrow-head">
+              <b>{"CI recheck wake skipped · " + (shortClock(record.at) ?? "Unknown")}</b>
+              <span className="crew-sp-pill muted">Skipped</span>
+            </div>
+            <p>{"Recheck " + record.recheck + " · redundant state · next check in " + record.next_check_secs + " s · useful work active · authority rechecked. No wake was consumed."}</p>
+          </li>
+        ))}
+      </ul>
+      <p className="crew-sp-note">Skipped only after the live goal, useful work, lease and authority checks passed. Nothing was cancelled or stopped.</p>
     </div>
   );
 }

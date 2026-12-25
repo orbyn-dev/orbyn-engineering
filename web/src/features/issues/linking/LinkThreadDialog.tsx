@@ -5,6 +5,7 @@ import { Button } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import type { IssueDetail } from "../contract";
 import { reasonOf } from "../model/model";
+import { moveListboxOption } from "./LinkIssueDialog";
 import "../issues.css";
 
 /**
@@ -52,12 +53,7 @@ export function LinkThreadDialog({ issue, link, onClose, onLinked }: { issue: Is
       pending.current = false;
     }
   };
-  const move = (event: KeyboardEvent<HTMLElement>, step: number) => {
-    const items = [...(list.current?.querySelectorAll<HTMLElement>("[role=option]") ?? [])];
-    const at = items.indexOf(event.currentTarget);
-    event.preventDefault();
-    items[Math.max(0, Math.min(items.length - 1, at + step))]?.focus();
-  };
+  const move = (event: KeyboardEvent<HTMLElement>, step: number) => moveListboxOption(list.current, event, step);
   return (
     <Dialog title="Link a thread" busy={busy} onClose={onClose} className="iss-dialog"
       footer={<><Button disabled={busy} onClick={onClose}>Cancel</Button><Button tone="primary" busy={busy} disabled={!chosen} onClick={() => void linkIt()}>Link</Button></>}>

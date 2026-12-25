@@ -1,7 +1,21 @@
 //! Computer use plugin configuration, app consent, permissions, overlay, and history contracts.
 
+pub mod protected_apps;
+
+pub use protected_apps::{is_protected_app, is_protected_credential_app};
+
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+/// Tag written to `kCGEventSourceUserData` (field 42) on every synthetic `CGEvent` posted by
+/// Orbyn (`"ORBYNSYN"` in ASCII) so safety monitors and the live pill ignore agent input.
+pub const ORBYN_SYNTHETIC_EVENT_TAG: i64 = 0x4F52_4259_4E53_594E;
+
+/// Canonical macOS bundle identifier for the privileged `Orbyn Computer Use.app` helper.
+pub const COMPUTER_HELPER_BUNDLE_ID: &str = "com.kinqsradio.orbyn.computer-use";
+
+/// Maximum interval between two `Esc` presses to trigger a double-`Esc` panic abort.
+pub const DOUBLE_ESC_WINDOW_MS: u64 = 1_000;
 
 wire_enum! {
 #[derive(Default)]
@@ -75,6 +89,24 @@ pub struct SystemPermissionStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub helper_running: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub helper_bundle_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub helper_bundle_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub helper_installed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ad_hoc_signed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub screen_recording_requires_relaunch: Option<bool>,
 }
 }
 
@@ -113,6 +145,14 @@ pub enum DesktopOverlayCommand {
         #[ts(optional)]
         label: Option<String>,
     },
+    Circle {
+        x: f64,
+        y: f64,
+        radius: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        label: Option<String>,
+    },
     Arrow {
         from: OverlayPoint,
         to: OverlayPoint,
@@ -122,6 +162,14 @@ pub enum DesktopOverlayCommand {
     },
     Landmarks {
         items: Vec<OverlayLandmark>,
+    },
+    AnswerCard {
+        x: f64,
+        y: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        title: Option<String>,
+        body: String,
     },
     PreClickRipple {
         x: f64,
@@ -203,10 +251,23 @@ mod tests {
             microphone: true,
             platform: "macos".into(),
             detail: Some("Screen recording requires restart".into()),
+            helper_running: Some(true),
+            helper_bundle_id: Some(COMPUTER_HELPER_BUNDLE_ID.into()),
+            helper_bundle_path: Some("/Applications/Orbyn Computer Use.app".into()),
+            helper_installed: Some(true),
+            ad_hoc_signed: Some(false),
+            screen_recording_requires_relaunch: Some(true),
         };
         let encoded = serde_json::to_string(&perms).unwrap();
         let decoded: SystemPermissionStatus = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, perms);
+
+        let minimal: SystemPermissionStatus = serde_json::from_str(
+            r#"{"accessibility":false,"screen_recording":false,"microphone":false,"platform":"linux"}"#,
+        )
+        .unwrap();
+        assert!(minimal.helper_running.is_none());
+        assert!(minimal.helper_installed.is_none());
 
         let history = ComputerHistoryEntry {
             id: "hist_1".into(),
@@ -266,6 +327,15 @@ mod tests {
                 "mark",
             ),
             (
+                DesktopOverlayCommand::Circle {
+                    x: 120.0,
+                    y: 80.0,
+                    radius: 28.0,
+                    label: Some("Click here".into()),
+                },
+                "circle",
+            ),
+            (
                 DesktopOverlayCommand::Arrow {
                     from: OverlayPoint { x: 0.0, y: 0.0 },
                     to: OverlayPoint { x: 50.0, y: 50.0 },
@@ -287,6 +357,15 @@ mod tests {
                     }],
                 },
                 "landmarks",
+            ),
+            (
+                DesktopOverlayCommand::AnswerCard {
+                    x: 240.0,
+                    y: 160.0,
+                    title: Some("Step 1".into()),
+                    body: "Open Preferences to continue.".into(),
+                },
+                "answer_card",
             ),
             (
                 DesktopOverlayCommand::PreClickRipple { x: 42.0, y: 84.0 },

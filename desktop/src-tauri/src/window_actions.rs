@@ -1,5 +1,6 @@
 //! Native menu ownership, independent of the platform event loop.
 
+pub mod drop;
 pub mod quit;
 
 #[derive(Debug, PartialEq)]
@@ -21,6 +22,19 @@ pub fn target<'a>(id: &str, focused: Option<&'a str>) -> Target<'a> {
         "palette" => Target::MainCommand("commandPalette.toggle"),
         "nav-back" => Target::MainCommand("navigation.back"),
         "nav-forward" => Target::MainCommand("navigation.forward"),
+        "ide-open-folder" => Target::MainCommand("ide.openFolder"),
+        "ide-save" => Target::MainCommand("ide.save"),
+        "ide-save-all" => Target::MainCommand("ide.saveAll"),
+        "ide-close-tab" => Target::MainCommand("ide.closeTab"),
+        "ide-reveal" => Target::MainCommand("ide.reveal"),
+        "ide-find" => Target::MainCommand("ide.find"),
+        "ide-replace" => Target::MainCommand("ide.replace"),
+        "ide-toggle-explorer" => Target::MainCommand("ide.toggleExplorer"),
+        "ide-toggle-terminal" => Target::MainCommand("ide.toggleTerminal"),
+        "ide-toggle-chat" => Target::MainCommand("ide.toggleChat"),
+        "ide-split-editor" => Target::MainCommand("ide.splitEditor"),
+        "ide-go-to-file" => Target::MainCommand("ide.goToFile"),
+        "ide-go-to-line" => Target::MainCommand("ide.goToLine"),
         "speech-start" | "speech-stop" => Target::Responder,
         #[cfg(any(debug_assertions, feature = "devtools"))]
         "devtools" => focused.map_or(Target::None, Target::Window),
@@ -95,6 +109,19 @@ mod tests {
                 ("palette", "commandPalette.toggle"),
                 ("nav-back", "navigation.back"),
                 ("nav-forward", "navigation.forward"),
+                ("ide-open-folder", "ide.openFolder"),
+                ("ide-save", "ide.save"),
+                ("ide-save-all", "ide.saveAll"),
+                ("ide-close-tab", "ide.closeTab"),
+                ("ide-reveal", "ide.reveal"),
+                ("ide-find", "ide.find"),
+                ("ide-replace", "ide.replace"),
+                ("ide-toggle-explorer", "ide.toggleExplorer"),
+                ("ide-toggle-terminal", "ide.toggleTerminal"),
+                ("ide-toggle-chat", "ide.toggleChat"),
+                ("ide-split-editor", "ide.splitEditor"),
+                ("ide-go-to-file", "ide.goToFile"),
+                ("ide-go-to-line", "ide.goToLine"),
             ] {
                 assert_eq!(target(id, focused), Target::MainCommand(command));
             }

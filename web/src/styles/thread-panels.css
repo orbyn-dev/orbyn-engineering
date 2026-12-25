@@ -290,18 +290,10 @@
 .context[data-mode="sheet"] {
   padding: 0 env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
-/* Docked inspector floats as a calm 14px card (zero dead gap when unmounted); never squeezes thread below 360px. */
+/* Docked inspector sits flush to the top, right and bottom edges with a shared 44px hairline; never squeezes thread below 360px. */
 .context[data-mode="docked"]:not([data-maximized]) {
   min-width: min(var(--panel-min-w), 100%);
-  max-width: min(60vw, calc(100% - 368px));
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-14);
-  box-shadow: 0 2px 10px color-mix(in srgb, var(--color-shadow) 32%, transparent);
-}
-.context[data-mode="docked"]:not([data-maximized]) > .ctx-strip { border-radius: var(--radius-13) var(--radius-13) 0 0; }
-.context[data-mode="docked"]:not([data-maximized]) > .context-body { overflow: clip; border-radius: 0 0 var(--radius-13) var(--radius-13); }
-:root:not([data-workspace="reading"]) .context[data-mode="docked"]:not([data-maximized]) {
-  margin: 8px 8px 8px 0;
+  max-width: min(60vw, calc(100% - 360px));
 }
 .context-scrim {
   position: absolute;
@@ -327,7 +319,7 @@
     opacity: 0;
   }
 }
-/* Medium and small windows: floats over the right of the thread under the header with a dismiss scrim. */
+/* Medium and small windows: floats flush under the 44px header with a dismiss scrim. */
 .context[data-mode="overlay"]:not([data-maximized]) {
   position: absolute;
   z-index: 10;
@@ -336,14 +328,9 @@
   bottom: 0;
   min-width: min(var(--panel-min-w), 60vw, 100%);
   max-width: min(60vw, 100%);
-  border-top: 1px solid var(--color-border);
   border-left: 0;
-  border-top-left-radius: var(--radius-14);
   overflow: clip;
   box-shadow: -14px 0 32px var(--color-panelShadow), -1px 0 0 var(--color-borderStrong);
-}
-.context[data-mode="overlay"][data-maximized] {
-  border-left: 0;
 }
 /* The drawer's own row above the tabs: Back to thread at the left, Maximise and Close at the right. */
 .drawer-head {
@@ -438,8 +425,8 @@
   padding: 0 2px 0 8px;
 }
 .surface-tab .icon-btn {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   flex: none;
 }
 .surface-tab:not([data-selected]):hover,
@@ -535,11 +522,21 @@
   gap: 4px;
 }
 .terminal-host {
+  display: flex;
+  flex-direction: column;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   padding: 8px;
   border-radius: var(--radius-md);
-  background: var(--color-raised);
+  background: var(--color-background);
+  overflow: hidden;
+}
+.terminal-fit {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
   overflow: hidden;
 }
 
@@ -566,29 +563,6 @@
 .code-lang {
   color: var(--color-muted);
   font-size: var(--text-meta);
-}
-/* The welcome steps sit above home, which fills only the height left under them. */
-.home-stack {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-.home-stack > * {
-  flex: 1 1 0;
-  min-height: 0;
-}
-.home-stack > .welcome-wizard {
-  flex: 1 0 auto;
-}
-.home-stack > .welcome-wizard:not([data-step="0"]) {
-  flex: none;
-  width: 100%;
-}
-/* Centred content never shrinks, so none of it ends up above the scroll start. */
-.home-stack > .no-projects,
-.home-stack > .welcome-page {
-  flex: 1 0 auto;
-  height: auto;
 }
 .activity-failed {
   margin-top: 4px;

@@ -2,11 +2,12 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
 import { clearChatHints } from "./api/endpoints/chatHints";
-import { resetSharedReadsForTests } from "./api/singleFlight";
+import { forgetSharedReads } from "./api/singleFlight";
 import { forgetKept } from "./lib/keptData";
 import { resetLimitsStore } from "./lib/limitsStore";
 import { resetHistoryImportForTests } from "./features/onboarding/historyImport";
 import { useThreadLogs } from "./product/state/threadLogs";
+import { resetStopRunRegistry } from "./product/runs/stopRunRegistry";
 import { useConnection } from "./product/state/connection";
 import { useUi } from "./product/state/ui";
 import { useWorkspace } from "./product/state/workspace";
@@ -21,11 +22,12 @@ configure({ asyncUtilTimeout: 5_000 });
 
 afterEach(() => {
   if (hasDom) cleanup();
-  resetSharedReadsForTests();
+  forgetSharedReads();
   clearChatHints();
   forgetKept();
   resetLimitsStore();
   resetHistoryImportForTests();
+  resetStopRunRegistry();
   useWorkspace.setState(useWorkspace.getInitialState(), true);
   useThreadLogs.setState(useThreadLogs.getInitialState(), true);
   useUi.setState(useUi.getInitialState(), true);

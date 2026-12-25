@@ -1,24 +1,25 @@
 /** Settings → Providers → Models: live lists per account, advertised reasoning values, custom IDs and preserved stale choices (frame provider-codex). */
 import { useEffect, useState } from "react";
+import { ArrowDown, ArrowUp, Star } from "lucide-react";
 import type { EngineStatus, ModelInfo } from "../../../../../api/types";
+import type { EngineControlMatrixEntry } from "../../../../../generated/EngineControlMatrixEntry";
 import type { ProviderInstanceRecord } from "../../providerInstanceData";
 import { toFailure } from "../../../../../lib/useAsync";
-import { effortOption, favouritesFact, favouritesLimitError, favouritesOf, nextModelFavourites, staleFavourites, staleFavouritesFact, useEngineModels, useModelStore } from "../../../../../product/state/modelStore";
-import { useUi } from "../../../../../product/state/ui";
+import { arrangeModels, effortOption, favouritesFact, favouritesLimitError, favouritesOf, modelKey, nextModelFavourites, staleFavourites, staleFavouritesFact, useEngineModels, useModelStore } from "../../../../../product/state/modelStore";
+import { IconButton } from "../../../../../ui/controls";
 import { NativeButton, StatusPill, ToggleSwitch } from "../../../../../ui/native";
 import { Callout, Facts, SummaryStrip } from "../providerReadinessUi";
-import { familyOf, formatProbeTime, relativeFrom } from "../providerWorkspaceData";
-import { useCustomModels } from "../../ProviderParts";
-import type { MatrixEntry } from "../providerWorkspaceData";
+import { familyOf, formatProbeTime, instanceLabel, relativeFrom } from "../providerWorkspaceData";
+import { useCustomModels, useModelListPreferences } from "../../ProviderParts";
+import { listEngineModelsIncludingHidden } from "../../../api";
 
 export interface ModelsAreaProps {
   engine: EngineStatus;
   engines: readonly EngineStatus[];
   instances: readonly ProviderInstanceRecord[];
-  matrix: MatrixEntry | null;
+  matrix: EngineControlMatrixEntry | null;
   onOpenConnections(): void;
   onOpenBehavior(): void;
-  onOpenShared(): void;
 }
 
 function effortText(model: ModelInfo | null): { values: string; note: string; advertised: string | null } {
@@ -61,24 +62,27 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
   const accounts = [...(showBase ? [engine] : []), ...instanceEngines];
   const [selectedId, setSelectedId] = useState(accounts[0]?.id ?? engine.id);
   const account = accounts.find((entry) => entry.id === selectedId) ?? accounts[0] ?? engine;
-  const accountName = instances.find((entry) => entry.id === account.id)?.name ?? account.name;
+  const accountName = instances.find((entry) => entry.id === account.id)?.name ?? (account.instance_of ? instanceLabel(account) : account.name);
   const models = useEngineModels(account.id);
+  const labels = useModelStore((state) => state.labels);
   const refreshing = useModelStore((state) => state.loading[account.id] ?? false);
   const storeError = useModelStore((state) => state.errors[account.id] ?? null);
   const reload = useModelStore((state) => state.reload);
   const custom = useCustomModels(account);
-  const hidden = useUi((state) => state.modelHidden);
-  const setPrefs = useUi((state) => state.setPrefs);
+  const visibility = useModelListPreferences();
+  const hidden = visibility.hidden;
+  const order = visibility.order;
   const [modelId, setModelId] = useState("");
   const [adding, setAdding] = useState(false);
   const saveFavorites = useModelStore((state) => state.saveFavorites);
   const [favouriteError, setFavouriteError] = useState<string | null>(null);
   const [savingFavourite, setSavingFavourite] = useState<string | null>(null);
 
-  const list = models?.models ?? [];
+  const listed = models?.models ?? [];
+  const list = arrangeModels(account.id, listed, hidden, order);
   const remembered = models?.remembered ?? null;
-  const staleModel = remembered?.model && !list.some((model) => model.id === remembered.model) ? remembered.model : null;
-  const rememberedModel = remembered?.model ? list.find((model) => model.id === remembered.model) ?? null : null;
+  const staleModel = remembered?.model && !listed.some((model) => model.id === remembered.model) ? remembered.model : null;
+  const rememberedModel = remembered?.model ? listed.find((model) => model.id === remembered.model) ?? null : null;
   const defaultModel = list.find((model) => model.is_default) ?? list[0] ?? null;
   const favourites = favouritesOf(models);
   const favouritesKnown = favourites !== null;
@@ -99,24 +103,64 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
   const sourceText = models
     ? models.fallback || models.error ? "Stand-in list" : models.source === "engine" ? "Live list" : models.source === "documented" ? "Documented list" : "No list"
     : "Not read yet";
-  const modelKeyOf = (model: ModelInfo) => `${account.id}:${model.id}`;
+  const modelKeyOf = (model: ModelInfo) => modelKey(account.id, model.id);
   const isShown = (model: ModelInfo) => !hidden.includes(modelKeyOf(model));
   const toggle = (model: ModelInfo) => {
     const key = modelKeyOf(model);
-    setPrefs({ modelHidden: isShown(model) ? [...hidden, key] : hidden.filter((entry) => entry !== key) });
+    const next = isShown(model) ? [...hidden, key] : hidden.filter((entry) => entry !== key);
+    void visibility.setHidden(next).then((saved) => { if (saved) void reload(account.id); });
   };
+  const showHidden = (key: string) => {
+    void visibility.setHidden(hidden.filter((entry) => entry !== key)).then((saved) => { if (saved) void reload(account.id); });
+  };
+  const move = (model: ModelInfo, step: number) => {
+    const keys = list.map((entry) => modelKeyOf(entry));
+    const at = keys.indexOf(modelKeyOf(model));
+    const to = at + step;
+    if (at < 0 || to < 0 || to >= keys.length) return;
+    const [moved] = keys.splice(at, 1);
+    if (!moved) return;
+    keys.splice(to, 0, moved);
+    const next = [...order.filter((entry) => !keys.includes(entry)), ...keys];
+    void visibility.setOrder(next).then((saved) => { if (saved) void reload(account.id); });
+  };
+  const hiddenModels = hidden.filter((entry) => entry.startsWith(`${account.id}:`));
+  const hiddenKey = hiddenModels.join("\n");
+  const [hiddenLabels, setHiddenLabels] = useState<readonly ModelInfo[]>([]);
+  const [hiddenLabelsError, setHiddenLabelsError] = useState<string | null>(null);
+  useEffect(() => {
+    if (hiddenKey === "") {
+      setHiddenLabels([]);
+      setHiddenLabelsError(null);
+      return;
+    }
+    setHiddenLabels([]);
+    setHiddenLabelsError(null);
+    const abort = new AbortController();
+    void listEngineModelsIncludingHidden(account.id, abort.signal).then(
+      (listing) => {
+        if (!abort.signal.aborted) setHiddenLabels(listing.models);
+      },
+      (failure: unknown) => {
+        if (abort.signal.aborted) return;
+        setHiddenLabels([]);
+        setHiddenLabelsError(toFailure(failure).message);
+      },
+    );
+    return () => abort.abort();
+  }, [account.id, hiddenKey]);
   const favouriteButton = (id: string, label: string, favorited: boolean) => (
-    <button
-      type="button"
-      className="pw-link-button pw-favourite-toggle"
+    <IconButton
+      label={favorited ? "Remove favourite" : `Favourite ${label}`}
+      pressed={favorited}
+      className="pw-favourite-toggle"
       data-favourite-toggle={id}
       data-favourite-state={favorited ? "favourited" : "not-favourited"}
-      aria-pressed={favorited}
       disabled={!favouritesKnown || savingFavourite !== null}
       onClick={() => void toggleFavourite(id)}
     >
-      {favorited ? "Remove favourite" : `Favourite ${label}`}
-    </button>
+      <Star size={14} fill={favorited ? "currentColor" : "none"} aria-hidden />
+    </IconButton>
   );
   // Favourites are per account/connection: read from this account's EngineModels, write a full ordered replace.
   const toggleFavourite = async (id: string) => {
@@ -156,7 +200,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
               aria-pressed={entry.id === account.id}
               onClick={() => setSelectedId(entry.id)}
             >
-              {instances.find((candidate) => candidate.id === entry.id)?.name ?? entry.name}
+              {instances.find((candidate) => candidate.id === entry.id)?.name ?? (entry.instance_of ? instanceLabel(entry) : entry.name)}
             </button>
           ))}
         </div>
@@ -167,6 +211,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
         <span>Default effort <b>{note.advertised ?? "—"}</b></span>
       </SummaryStrip>
       {favouriteError ? <p className="pw-error" role="alert" data-favourites-error>{favouriteError}</p> : null}
+      {visibility.error ? <p className="pw-error" role="alert">{visibility.error} {visibility.retry ? <NativeButton size="sm" onClick={visibility.retry}>Retry</NativeButton> : null}</p> : null}
       {storeError ? <p className="pw-error" role="alert">Couldn’t refresh models. {storeError} {list.length > 0 ? "Showing the last available list." : "Try refreshing again."}</p> : null}
       {models && models.error && !storeError ? <p className="pw-error" role="alert">Model discovery said: {models.error}</p> : null}
       {models === null ? <p className="pw-muted" role="status">Reading models…</p> : null}
@@ -188,6 +233,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
             <thead>
               <tr>
                 <th scope="col">Model</th>
+                <th scope="col">Order</th>
                 <th scope="col">Favourite</th>
                 <th scope="col">Source</th>
                 <th scope="col">Input</th>
@@ -213,26 +259,30 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                       {isFavourite ? <StatusPill tone="done" label="Favourited" className="pw-inline-pill" /> : null}
                       {model.id !== model.label ? <small>{model.id}</small> : null}
                     </th>
-                    <td>{favouriteButton(model.id, model.label, isFavourite)}</td>
-                    <td>
+                    <td className="pw-model-order" data-label="Order">
+                      <IconButton label={`Move ${model.label} up`} disabled={visibility.disabled || list.indexOf(model) === 0} onClick={() => move(model, -1)}><ArrowUp size={14} aria-hidden /></IconButton>
+                      <IconButton label={`Move ${model.label} down`} disabled={visibility.disabled || list.indexOf(model) === list.length - 1} onClick={() => move(model, 1)}><ArrowDown size={14} aria-hidden /></IconButton>
+                    </td>
+                    <td className="pw-model-fav" data-label="Favourite">{favouriteButton(model.id, model.label, isFavourite)}</td>
+                    <td data-label="Source">
                       <b>{isCustom ? "Custom ID" : sourceText}</b>
                       <small>
                         {isCustom ? "Unverified" : models?.fallback || models?.error ? "Last known list" : `Refreshed ${formatProbeTime(models?.checked_at)}`}
                       </small>
                     </td>
-                    <td data-capability="input" data-tools-state={toolsState}>
+                    <td data-label="Input" data-capability="input" data-tools-state={toolsState}>
                       <b>{model.input_modalities?.length ? model.input_modalities.map((item) => item.charAt(0).toUpperCase() + item.slice(1)).join(", ") : "Unknown"}</b>
                       <small>{toolsLine(toolsState)}</small>
                     </td>
-                    <td data-capability="context" data-context-window={contextWindow === null ? undefined : String(contextWindow)}>
+                    <td data-label="Context" data-capability="context" data-context-window={contextWindow === null ? undefined : String(contextWindow)}>
                       <b>{contextWindow === null ? "Unknown" : contextWindowText(contextWindow)}</b>
                       <small>{contextWindow === null ? "Not reported" : "Reported by provider"}</small>
                     </td>
-                    <td>
+                    <td data-label="Reasoning values">
                       <b>{values.values}</b>
                       <small>{values.note}</small>
                     </td>
-                    <td>
+                    <td data-label="Default">
                       {isDefault ? (
                         <>
                           <b>{accountName} · Default model</b>
@@ -247,11 +297,11 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                         <><b>Available</b><small>Not a default</small></>
                       )}
                     </td>
-                    <td>
+                    <td data-label="Picker">
                       {isCustom ? (
                         <button type="button" className="pw-link-button" aria-label={`Remove ${model.label}`} disabled={custom.disabled} onClick={() => void custom.remove(model.id)}>Remove</button>
                       ) : (
-                        <ToggleSwitch checked={isShown(model)} onChange={() => toggle(model)} label={`Show ${model.label}`} className="setting-toggle-bare" />
+                        <ToggleSwitch checked={isShown(model)} onChange={() => toggle(model)} label={`Show ${model.label}`} hideLabel disabled={visibility.disabled} />
                       )}
                     </td>
                   </tr>
@@ -265,16 +315,17 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                     {staleModelFavourite ? <StatusPill tone="done" label="Favourited" className="pw-inline-pill" /> : null}
                     <small>Not in the current list</small>
                   </th>
-                  <td>{favouriteButton(staleModel, staleModel, staleModelFavourite)}</td>
-                  <td><b>Stale</b><small>Not in the last refresh</small></td>
-                  <td><b>—</b></td>
-                  <td><b>—</b></td>
-                  <td><b>—</b></td>
-                  <td>
+                  <td className="pw-model-order" data-label="Order"><b>—</b></td>
+                  <td className="pw-model-fav" data-label="Favourite">{favouriteButton(staleModel, staleModel, staleModelFavourite)}</td>
+                  <td data-label="Source"><b>Stale</b><small>Not in the last refresh</small></td>
+                  <td data-label="Input"><b>—</b></td>
+                  <td data-label="Context"><b>—</b></td>
+                  <td data-label="Reasoning values"><b>—</b></td>
+                  <td data-label="Default">
                     <b>Saved choice preserved</b>
                     <small>Ask for a replacement before sending</small>
                   </td>
-                  <td><b>—</b></td>
+                  <td data-label="Picker"><b>—</b></td>
                 </tr>
               ) : null}
               {staleFavouriteRows.map((id) => (
@@ -284,18 +335,45 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
                     <StatusPill tone="done" label="Favourited" className="pw-inline-pill" />
                     <small>Not in the current list</small>
                   </th>
-                  <td>{favouriteButton(id, id, true)}</td>
-                  <td><b>Saved favourite kept</b><small>Not in the last refresh</small></td>
-                  <td><b>—</b></td>
-                  <td><b>—</b></td>
-                  <td><b>—</b></td>
-                  <td><b>—</b></td>
-                  <td><b>—</b></td>
+                  <td className="pw-model-order" data-label="Order"><b>—</b></td>
+                  <td className="pw-model-fav" data-label="Favourite">{favouriteButton(id, id, true)}</td>
+                  <td data-label="Source"><b>Saved favourite kept</b><small>Not in the last refresh</small></td>
+                  <td data-label="Input"><b>—</b></td>
+                  <td data-label="Context"><b>—</b></td>
+                  <td data-label="Reasoning values"><b>—</b></td>
+                  <td data-label="Default"><b>—</b></td>
+                  <td data-label="Picker"><b>—</b></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      ) : null}
+      {hiddenModels.length > 0 ? (
+        <section className="pw-hidden-models" aria-label="Hidden models">
+          <h3 className="pw-h">Hidden models</h3>
+          {hiddenLabelsError ? <p className="pw-error" role="alert">Couldn’t read hidden model names: {hiddenLabelsError}</p> : null}
+          <div className="pw-table-wrap">
+            <table className="pw-table" aria-label={`Hidden models for ${accountName}`}>
+              <tbody>
+                {hiddenModels.map((key) => {
+                  const id = key.slice(account.id.length + 1);
+                  const known = listed.find((model) => model.id === id);
+                  const label = known?.label ?? hiddenLabels.find((model) => model.id === id)?.label
+                    ?? custom.mine.find((model) => model.id === id)?.label ?? labels[modelKey(account.id, id)] ?? id;
+                  return (
+                    <tr key={key} data-hidden-model={id}>
+                      <th scope="row"><b>{label}</b>{label !== id ? <small>{id}</small> : null}</th>
+                      <td>
+                        <button type="button" className="pw-link-button" disabled={visibility.disabled} aria-label={`Show ${label}`} onClick={() => showHidden(key)}>Show</button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
       ) : null}
       {favouritesKnown && staleFavouriteIds.length > 0 ? (
         <div className="pw-favourites-stale" data-favourites-stale>
@@ -311,7 +389,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
         <Callout
           title={`Saved choice ${savedEffortLabel ?? savedEffort} isn’t offered for ${effortSource?.label ?? "this model"}`}
           tone="warn"
-          actions={<NativeButton size="sm" variant="primary" onClick={onOpenBehavior}>Review behavior</NativeButton>}
+          actions={<NativeButton size="sm" variant="primary" onClick={onOpenBehavior}>Advanced</NativeButton>}
         >
           <p>
             {savedEffortLabel ?? savedEffort} stays preserved and visible. Orbyn will not downgrade it to another level. Choose a replacement before
@@ -354,7 +432,7 @@ export function ModelsArea({ engine, engines, instances, matrix, onOpenConnectio
       </details>
       <div className="pw-row-actions">
         <NativeButton size="sm" busy={refreshing} onClick={() => void reload(account.id)}>Refresh models</NativeButton>
-        <NativeButton size="sm" onClick={onOpenConnections}>Connection and binding</NativeButton>
+        <NativeButton size="sm" onClick={onOpenConnections}>Account &amp; Connection</NativeButton>
       </div>
     </div>
   );

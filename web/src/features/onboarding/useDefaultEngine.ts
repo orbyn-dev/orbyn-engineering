@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { ApiFailure } from "../../api/client";
 import { queryPreferences, updatePreferences } from "./api";
 import { toFailure } from "../../lib/useAsync";
 import { useUi } from "../../product/state/ui";
@@ -14,20 +15,28 @@ interface Row { key: string; value: unknown; revision: string }
  */
 export function useDefaultEngine() {
   const [state, setState] = useState<{ engine: string | null; version: string; rows: Row[] } | null>(null);
+  const [error, setError] = useState<ApiFailure | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const revision = useUi((ui) => ui.preferencesRevision);
   useEffect(() => {
     const abort = new AbortController();
+    setError(null);
     queryPreferences({ scope: {}, keys: [...KEYS] }, abort.signal).then(
       (result) => {
         if (abort.signal.aborted) return;
         const rows = (result.rows ?? []) as Row[];
         const engine = rows.find((row) => row.key === "default_engine")?.value;
         setState({ engine: typeof engine === "string" && engine !== "" ? engine : null, version: result.catalog.version, rows });
+        setError(null);
       },
-      () => undefined,
+      (failure: unknown) => {
+        if (abort.signal.aborted) return;
+        setError(toFailure(failure));
+      },
     );
     return () => abort.abort();
-  }, [revision]);
+  }, [revision, attempt]);
+  const retry = useCallback(() => setAttempt((count) => count + 1), []);
   const choose = useCallback(
     async (engine: string) => {
       if (!state || KEYS.some((key) => !state.rows.some((row) => row.key === key))) throw new Error("Defaults are unavailable.");
@@ -51,5 +60,5 @@ export function useDefaultEngine() {
     },
     [state],
   );
-  return { engine: state?.engine ?? null, loaded: state !== null, choose };
+  return { engine: state?.engine ?? null, loaded: state !== null, error, retry, choose };
 }

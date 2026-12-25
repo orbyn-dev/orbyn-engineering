@@ -1,7 +1,5 @@
-import { TriangleAlert } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiFailure, api, listProjectThreads, queryProjectScopes } from "../api";
-import type { LibraryStatus } from "../../../api/types";
 import type { ProjectScopeCatalog } from "../../../generated/ProjectScopeCatalog";
 import type { ProjectScopeGroup } from "../../../generated/ProjectScopeGroup";
 import type { ProjectScopeCheckout } from "../../../generated/ProjectScopeCheckout";
@@ -14,153 +12,14 @@ import { ConfirmFacts } from "../rows/ConfirmFacts";
 import { ProjectActions } from "./ProjectActions";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
+import { settingsLabel } from "../settingsSearch";
 import { Button } from "../../../ui/controls";
-import { StatusPill } from "../../../ui/native";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Loading } from "../../../product/ui/states";
+import { BaseDirectoryDialog } from "./BaseDirectoryDialog";
 import { ProjectIconSetting } from "./ProjectIconSetting";
 import { FallbackModel, ProjectModelDefaults } from "./ProjectModelDefaults";
-import { RepositoriesSection } from "../../repos";
-
-const short = (revision: string | null) => revision?.slice(0, 8) ?? "Unknown";
-
-const WINDOWS_SYMLINKS_ADVICE =
-  /\s*On Windows, enable Developer Mode and set core\.symlinks to true, then clone again\./;
-
-function libraryProblemText(problem: string): string {
-  if (typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent)) {
-    return problem;
-  }
-  return problem.replace(WINDOWS_SYMLINKS_ADVICE, "").trim();
-}
-
-export function FallbackNotice() {
-  return (
-    <p className="banner banner-warn">
-      <TriangleAlert size={16} aria-hidden />
-      Skill links didn't materialize here, so skills are reaching engines through the fallback route.
-    </p>
-  );
-}
-
-export function Library({ library }: { library: LibraryStatus }) {
-  const updates = useWorkspace((state) => state.updates.data);
-  const refreshManaged = useWorkspace((state) => state.refreshManaged);
-  const refreshUpdates = useWorkspace((state) => state.refreshUpdates);
-  const [dialog, setDialog] = useState<"update" | "rollback" | null>(null);
-  const blocked =
-    updates?.library.blocked_reason ??
-    (library.dirty ? "The library has local changes. Commit or discard them first." : null);
-  const canUpdate = blocked === null && library.behind > 0;
-  const refresh = () => Promise.all([refreshManaged({ force: true }), refreshUpdates({ force: true })]).then(() => undefined);
-  const problem = library.problem ? libraryProblemText(library.problem) : null;
-
-  return (
-    <div className="set-library-block">
-      {problem ? (
-        <p className="banner banner-warn">
-          <TriangleAlert size={16} aria-hidden />
-          {problem}
-        </p>
-      ) : null}
-      <dl className="facts facts-block">
-        <div>
-          <dt>Skills library</dt>
-          <dd>
-            <code>{library.path}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>Revision</dt>
-          <dd>
-            <code>{short(library.revision)}</code>
-          </dd>
-        </div>
-        <div>
-          <dt>Branch</dt>
-          <dd>{library.branch ?? "Detached"}</dd>
-        </div>
-        <div>
-          <dt>Changes</dt>
-          <dd>
-            {library.dirty ? (
-              <StatusPill
-                tone="waiting"
-                label={library.dirty_files.length === 1 ? "1 modified file" : `${library.dirty_files.length} modified files`}
-              />
-            ) : (
-              "None"
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>Remote</dt>
-          <dd>
-            {library.ahead} ahead, {library.behind} behind
-          </dd>
-        </div>
-      </dl>
-      <div className="form-actions">
-        <Button tone="primary" small disabled={!canUpdate} onClick={() => setDialog("update")}>
-          Review update
-        </Button>
-        <Button
-          small
-          disabled={blocked !== null || !library.previous_revision}
-          onClick={() => setDialog("rollback")}
-        >
-          Roll back
-        </Button>
-      </div>
-      {blocked ? (
-        <p className="update-reason">{blocked}</p>
-      ) : library.behind === 0 ? (
-        <p className="update-reason">The library is up to date.</p>
-      ) : null}
-      {dialog === "update" ? (
-        <ConfirmDialog
-          title="Update the library?"
-          confirmLabel="Update"
-          onClose={() => setDialog(null)}
-          onConfirm={async () => {
-            await api.updateLibrary(true);
-            await refresh();
-          }}
-        >
-          <p>
-            {updates?.library.incoming.length === 1
-              ? "1 incoming commit:"
-              : `${updates?.library.incoming.length ?? library.behind} incoming commits:`}
-          </p>
-          <ul className="commit-list">
-            {(updates?.library.incoming ?? []).map((commit) => (
-              <li key={commit.sha}>
-                <code>{short(commit.sha)}</code>
-                <span>{commit.subject}</span>
-              </li>
-            ))}
-          </ul>
-        </ConfirmDialog>
-      ) : null}
-      {dialog === "rollback" ? (
-        <ConfirmDialog
-          title="Roll back the library?"
-          confirmLabel="Roll back"
-          onClose={() => setDialog(null)}
-          onConfirm={async () => {
-            await api.rollbackLibrary();
-            await refresh();
-          }}
-        >
-          <p>
-            The library returns to <code>{short(library.previous_revision)}</code>. New runs use that
-            revision.
-          </p>
-        </ConfirmDialog>
-      ) : null}
-    </div>
-  );
-}
+import { RepositoriesSection, useRepos } from "../../repos";
 
 type NameRead = {
   catalog: ProjectScopeCatalog;
@@ -375,8 +234,48 @@ export function ProjectRemoval({ query, group, members, disabled, reload, clearS
   </>;
 }
 
+const normPath = (value: string) => value.replace(/[\\/]+$/, "");
+
+/** A text field with the folder browser beside it, for All projects › Base directory. */
+function BaseDirectoryControl({ value, save, disabled }: { value: unknown; save(next: unknown): void; disabled: boolean }) {
+  const stored = typeof value === "string" ? value : "";
+  const [choosing, setChoosing] = useState(false);
+  const [draft, setDraft] = useState(stored);
+  useEffect(() => { setDraft(stored); }, [stored]);
+  return (
+    <>
+      <input aria-label="Base directory" placeholder="Not set (default folder)" value={draft} disabled={disabled} spellCheck={false}
+        onChange={(event) => setDraft(event.target.value)} onBlur={() => { if (draft !== stored) save(draft); }} />
+      <Button small disabled={disabled} onClick={() => setChoosing(true)}>Choose…</Button>
+      {choosing ? (
+        <BaseDirectoryDialog onClose={() => setChoosing(false)} onChoose={(path) => { setDraft(path); save(path); setChoosing(false); }} />
+      ) : null}
+    </>
+  );
+}
+
+/** Hides the read-only Checkouts row when Repositories directly below shows the exact same single folder. */
+function ProjectCheckoutsRow({ group, primaryProjectId }: { group: ProjectScopeGroup; primaryProjectId: string }) {
+  const { view, settled } = useRepos(primaryProjectId);
+  const project = useWorkspace((state) => state.projects.data?.find((entry) => entry.id === primaryProjectId) ?? null);
+  const onlyMember = group.members.length === 1 ? group.members[0] : null;
+  if (onlyMember?.path) {
+    const memberPath = normPath(onlyMember.path);
+    const sameSingleRepo = view !== null && view.repositories.length === 1 && normPath(view.repositories[0]!.path) === memberPath;
+    const sameOwnFolder = view === null && settled && project?.trusted === true && !project.is_git && normPath(project.path) === memberPath;
+    if (sameSingleRepo || sameOwnFolder) return null;
+  }
+  return (
+    <SettingRow title="Checkouts" description="Folders for this project">
+      <div className="set-checkouts">
+        {group.members.map((member) => <span key={member.physical_key} className="mono" title={member.path ?? undefined}>{member.path ?? member.name}</span>)}
+      </div>
+    </SettingRow>
+  );
+}
+
 /** Retain a read only within this mounted selection, with all writes disabled on read failure. */
-function ProjectSelection() {
+function ProjectSelection({ hideModelDefaults }: { hideModelDefaults: boolean }) {
   const scope = useSettingsScope();
   const lastCatalog = useRef<ProjectScopeCatalog | null>(null);
   if (scope?.catalog) lastCatalog.current = scope.catalog;
@@ -404,7 +303,11 @@ function ProjectSelection() {
         : "This project is no longer available."}</p> : !group ?
       <><p className="setting-line-desc">Choose a project to manage its name, icon, checkouts and actions.</p>
         {catalog.groups.length > 0 ? (
-          <SettingGroup title="Projects">
+          <SettingGroup
+            id={catalog.groups.length > 1 ? "projects-actions" : undefined}
+            tabIndex={catalog.groups.length > 1 ? -1 : undefined}
+            ariaLabel="Projects"
+          >
             {catalog.groups.map((entry) => {
               const desc = entry.members.length === 1 ? (entry.members[0]?.path ?? undefined) : `${entry.members.length} checkouts`;
               return (
@@ -422,32 +325,49 @@ function ProjectSelection() {
             })}
           </SettingGroup>
         ) : null}
-        <ProjectModelDefaults query={scope.query} disabled={blocked} />
-        <FallbackModel disabled={blocked} /></> : <>
+        <PreferenceGroups groups={[{ title: "", rows: [{
+          key: "add_project_base_directory",
+          title: "Base directory",
+          description: "Default folder where new projects are created.",
+          render: (value, save, control) => <BaseDirectoryControl value={value} save={save} disabled={control.disabled || blocked} />,
+        }] }]} />
+        {catalog.groups.length <= 1 ? (
+          <SettingGroup>
+            <SettingRow settingId="projects-actions" title={settingsLabel("projects-actions")} description={catalog.groups.length === 1 ? "Reusable commands and scripts are configured per project." : "Add a project to configure reusable commands and scripts."}>
+              {catalog.groups.length === 1 ? <Button small tone="quiet" onClick={() => scope.select({ kind: "project_group", group_key: catalog.groups[0]!.key })}>Open {catalog.groups[0]!.label}</Button> : null}
+            </SettingRow>
+          </SettingGroup>
+        ) : null}
+        {!hideModelDefaults ? (
+          <>
+            <ProjectModelDefaults query={scope.query} disabled={blocked} />
+            <FallbackModel disabled={blocked} />
+          </>
+        ) : null}</> : <>
         <ProjectName query={scope.query} catalog={catalog} group={group} members={members} disabled={blocked} reload={scope.reload}
           before={<ProjectIconSetting query={scope.query} catalog={catalog} members={members} projectName={group.label} disabled={blocked} loading={scope.loading} reload={scope.reload} />}>
-          <SettingRow title="Checkouts" description="Folders for this project">
-            <div className="set-checkouts">
-              {group.members.map((member) => <span key={member.physical_key} className="mono" title={member.path ?? undefined}>{member.path ?? member.name}</span>)}
-            </div>
-          </SettingRow>
+          {members[0] ? <ProjectCheckoutsRow group={group} primaryProjectId={members[0].project_id} /> : null}
         </ProjectName>
         {members[0] ? <RepositoriesSection projectId={members[0].project_id} projectName={group.label} disabled={blocked} /> : null}
         <fieldset className="preference-control" disabled={blocked}>
-          <PreferenceGroups groups={[{ title: "", rows: [{ key: "default_project_scripts", title: "Actions", stacked: true, inheritance: true,
+          <PreferenceGroups groups={[{ title: "", rows: [{ key: "default_project_scripts", title: settingsLabel("projects-actions"), stacked: true, inheritance: true,
             render: (value, _save, control) => <ProjectActions value={value} control={control} /> }] }]} />
         </fieldset>
-        <ProjectModelDefaults query={scope.query} disabled={blocked} />
-        <FallbackModel disabled={blocked} />
+        {!hideModelDefaults ? (
+          <>
+            <ProjectModelDefaults query={scope.query} disabled={blocked} />
+            <FallbackModel disabled={blocked} />
+          </>
+        ) : null}
         <ProjectRemoval query={scope.query} group={group} members={members} disabled={blocked} reload={scope.reload}
           clearSelection={() => scope.select(undefined)} />
       </>}
   </>;
 }
 
-export function ProjectsSection() {
+export function ProjectsSection({ hideModelDefaults = false }: { hideModelDefaults?: boolean } = {}) {
   const scope = useSettingsScope();
   return <>
-    <ProjectSelection key={JSON.stringify(scope?.query ?? {})} />
+    <ProjectSelection key={JSON.stringify(scope?.query ?? {})} hideModelDefaults={hideModelDefaults} />
   </>;
 }

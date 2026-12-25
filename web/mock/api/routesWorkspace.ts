@@ -8,10 +8,14 @@ import { multiRepoRepos, multiRepoTaskFolder, projectReposView } from "../multiR
 import { providerList } from "../providers.ts";
 import { providerMatrix, providerReadiness } from "../providers/providerWorkspace.ts";
 import { noteSetupProbe } from "../providers/workspaceSetup.ts";
+import { handleOrgBillingRoute } from "../orgBilling/handler.ts";
+import { handleProjectForgeIdentity, mockForgesResponse } from "./forge/identities.ts";
+import { handleSecurityReviewRoute } from "./security/reviews.ts";
 import type { MockContext } from "./state.ts";
 import { err, INSTALLABLE_PROVIDERS, type MockResponse } from "./types.ts";
 import { threadFamily } from "./workspaceHelpers.ts";
 import { capabilityMatrix, readinessFor } from "./readiness.ts";
+import { threadBranches } from "./workspaceHelpers.ts";
 
 
 // Round-23 model favourites: service-owned preference keyed by connection id (base engine or account instance).
@@ -94,6 +98,10 @@ export function handleWorkspaceRoutes(
   query: URLSearchParams,
   data: Record<string, unknown>,
 ): MockResponse | null {
+  const orgBilling = handleOrgBillingRoute(ctx, key, seg, data);
+  if (orgBilling) return orgBilling;
+  const securityReview = handleSecurityReviewRoute(ctx, key, seg, data);
+  if (securityReview) return securityReview;
   switch (key) {
       case "GET /api/fs": {
         const given = ctx.foldersMock.list(query.get("path"));
@@ -123,6 +131,9 @@ export function handleWorkspaceRoutes(
         };
       }
       case "GET /api/projects": {
+        if (seg[3] === "forge-identity" && seg.length === 4) {
+          return handleProjectForgeIdentity(ctx, "GET", seg[2] ?? "", query.get("repo_id"), data);
+        }
         if (seg[3] === "icon") {
           const project = ctx.projects.find((entry) => entry.id === seg[2]);
           return project ? { status: 200, body: { project_id: project.id, project_path: project.path, image: null } }
@@ -130,7 +141,7 @@ export function handleWorkspaceRoutes(
         }
         // The project's repositories (docs/multi-repo.md): a ReposView, not the plain project list the fallthrough answers.
         if (seg[3] === "repos" && !seg[4]) {
-          const project = ctx.projects.find((entry) => entry.id === seg[2]);
+          const project = ctx.projects.find((entry) => entry.id === seg[2] || entry.name === seg[2]);
           if (!project) return err(404, "not_found", "Project not found.");
           const view = projectReposView(project);
           if (ctx.scenario === "crew-step-watch-secondary" && project.id === "p-app") view.repositories.push(ctx.stepWatches.secondary);
@@ -216,18 +227,8 @@ export function handleWorkspaceRoutes(
           },
         };
       }
-      case "GET /api/forges": {
-        const off = (ctx.preferenceValues.disabled_source_control_hosts ?? []) as string[];
-        const enabled = !off.includes("github");
-        return {
-          status: 200,
-          body: [
-            ctx.scenario === "pulls-signed-out"
-              ? { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: false, enabled, accounts: [], problem: null }
-              : { id: "github", name: "GitHub", program: "gh", installed: true, version: "2.60.0", signed_in: true, enabled, accounts: ["you"], viewer: "you", problem: null },
-          ],
-        };
-      }
+      case "GET /api/forges":
+        return mockForgesResponse(ctx);
       case "GET /api/clones":
         return { status: 200, body: ctx.clones };
       case "POST /api/clones": {
@@ -319,7 +320,7 @@ export function handleWorkspaceRoutes(
         if (seg[2]) {
           if (seg[3] === "terminals") return { status: 200, body: [] };
           if (seg[3] === "tools") return { status: 200, body: fixtures.engineTools(ctx.threads.find((t) => t.id === seg[2])?.engine ?? "claude") };
-          if (seg[3] === "branches") return { status: 200, body: [{ name: "main", current: true, remote: false }] };
+          if (seg[3] === "branches") return { status: 200, body: threadBranches(ctx, seg[2]) };
           if (seg[3] === "scripts") return { status: 200, body: { path: null, file: null, problem: null, scripts: [] } satisfies ProjectFileView };
           if (seg[3] === "mentions") {
             const needle = (query.get("q") ?? "").toLowerCase();
@@ -452,7 +453,9 @@ export function handleWorkspaceRoutes(
           const missing = ctx.engines.find((e) => e.id === id)?.installed === false;
           const vendorPage = id === "gemini"
             ? { url: "https://geminicli.com/docs/", domain: "geminicli.com" }
-            : { url: `https://${id}.example/install`, domain: `${id}.example` };
+            : id === "deepseek"
+              ? { url: "https://github.com/deepseek-ai/deepseek-harness", domain: "github.com" }
+              : { url: `https://${id}.example/install`, domain: `${id}.example` };
           const plan = INSTALLABLE_PROVIDERS[id];
           return {
             status: 200,
@@ -475,7 +478,20 @@ export function handleWorkspaceRoutes(
           const custom = (Array.isArray(ctx.preferenceValues.custom_models) ? ctx.preferenceValues.custom_models : [])
             .flatMap((entry) => entry && typeof entry === "object" && !Array.isArray(entry) && entry.engine === seg[2] && typeof entry.id === "string"
               ? [{ id: entry.id, label: typeof entry.label === "string" ? entry.label : entry.id, description: null, is_default: false, custom: true, options: [] }] : []);
-          return { status: 200, body: { ...listing, models: [...listed, ...custom], favorites: favoritesFor(ctx, seg[2] ?? "") } };
+          const id = seg[2] ?? "";
+          const includeHidden = query.get("include_hidden") === "true";
+          const hidden = Array.isArray(ctx.preferenceValues.hidden_models) ? ctx.preferenceValues.hidden_models : [];
+          const order = Array.isArray(ctx.preferenceValues.model_order) ? ctx.preferenceValues.model_order : [];
+          const rank = (model: ModelInfo) => {
+            const at = order.indexOf(`${id}:${model.id}`);
+            return at < 0 ? Number.MAX_SAFE_INTEGER : at;
+          };
+          const models = [...listed, ...custom]
+            .filter((model) => includeHidden || !hidden.includes(`${id}:${model.id}`))
+            .map((model, index) => ({ model, index }))
+            .sort((a, b) => rank(a.model) - rank(b.model) || a.index - b.index)
+            .map((entry) => entry.model);
+          return { status: 200, body: { ...listing, models, favorites: favoritesFor(ctx, id) } };
         }
         if (seg[2] === "capabilities" && seg.length === 3) return { status: 200, body: capabilityMatrix(ctx.engines) };
         if (seg[3] === "readiness") {

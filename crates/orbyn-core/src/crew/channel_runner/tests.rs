@@ -16,6 +16,7 @@ mod retire;
 mod reuse_effort;
 mod reuse_recovery;
 mod review_gate;
+mod run_ended_fence;
 mod session_plan_sync;
 mod solo_mode;
 mod stall;
@@ -35,8 +36,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orbyn_contracts::{
     AgUiEvent, AuthState, BotEffort, BotFaceShape, BotSessionState, CrewBotConfig, CrewBotRole,
-    CrewThreadMode, CrewWorkMode, EngineCapabilities, EngineTier, ModelInfo, PermissionMode,
-    ProjectCrewProfile, ProjectCrewProfileState,
+    CrewExecutionPolicy, CrewThreadMode, CrewWorkMode, EngineCapabilities, EngineTier, ModelInfo,
+    PermissionMode, ProjectCrewProfile, ProjectCrewProfileState,
 };
 use tokio::sync::mpsc;
 
@@ -152,17 +153,19 @@ pub(super) fn test_profile(project_id: &str, bot: CrewBotConfig) -> ProjectCrewP
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![bot],
         max_parallel_bots: 4,
         turn_budget: 20,
         chief_wake_ceiling: None,
-        execution_policy: None,
+        execution_policy: Some(CrewExecutionPolicy::continuous()),
         cleanup_worktrees: true,
         max_depth: 1,
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     }
 }
 

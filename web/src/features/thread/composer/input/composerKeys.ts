@@ -96,7 +96,7 @@ export function handleComposerKey(
     }
     return;
   }
-  if (event.key === "Tab" && !menuOpen) {
+  if (event.key === "Tab") {
     const code = indentCodeLines(draft, element.selectionStart, element.selectionEnd, event.shiftKey);
     if (code) {
       event.preventDefault();

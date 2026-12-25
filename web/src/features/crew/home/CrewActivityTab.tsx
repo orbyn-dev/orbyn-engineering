@@ -1,8 +1,9 @@
 import "./styles/activityReports.css";
-import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { usageLimitCopy } from "../../../lib/format";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
+import { useActivityReconnect, visibleTaskWrite } from "../writes/useActivityReconnect";
 import { useConnection } from "../../../product/state/connection";
 import { SemReviewCertificate } from "../../../product/sem/SemReviewCertificate";
 import { navigate, routeHref, useRoute } from "../../../product/state/route";
@@ -10,44 +11,34 @@ import { useUi } from "../../../product/state/ui";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
+import { BackgroundTab } from "../autopilot/approvals/Background";
 import { useBackground } from "../autopilot/approvals/useBackground";
+import { useWatchFocus } from "../autopilot/approvals/watchFocus";
 import { BotFace, useBotSessionFocus, type BotReaction } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { runWrite, useWrites } from "../writes/store";
 import { StepWatchHistory } from "../stepWatch/StepWatches";
-import { ProjectReturnBriefing } from "../nextgen";
-import { ActivityRecords } from "../nextgen/ActivityRecords";
+import { ActivityRecords, RecordDestination, type RecordDestination as RecordDestinationId } from "../nextgen/ActivityRecords";
 import { CrewGoalActivity } from "./CrewGoalActivity";
 import { RunDiagramAction } from "./RunDiagram";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
 import {
   OUTCOME_FOR_STATUS,
-  buildActivityItems,
   type ActivityBot,
   type ActivityFilter,
   type ActivityItem,
-  type ActivityOutcome,
-  type BuildActivityOptions,
 } from "./crewActivityModel";
 import { PLAIN_STATUS, botStateForPlainStatus } from "./crewFormat";
-import { resolveConfiguredFaceStyle } from "./crewProfileModel";
-import { useCrewProfiles } from "./crewProfileStore";
+import { resolveConfiguredBotAvatar } from "./crewProfileModel";
+import { useCrewProfiles, type CrewGlobalDefaults, type ProjectCrewProfile } from "./crewProfileStore";
 import { useCrewActivityData, type CrewActivityData } from "./useCrewActivityData";
 import { ActivityProofRows } from "./proof/ProofRows";
 import type { ProofRow } from "./proof/proofRowsModel";
 import { ActivityRunRows } from "./continuity/ActivityRunRows";
 import { liveBotIdsFromItems, type ActivityRunRow } from "./continuity/activityRunRowsModel";
 import { useActivityRunRows } from "./continuity/useActivityRunRows";
-import { liveHumanStopOf } from "../shared/liveStop";
+import { liveHumanStopOf, useLiveHumanStopsRevision } from "../shared/liveStop";
 import { useProjectProofRows } from "./proof/useProjectProofRows";
-
-export {
-  buildActivityItems,
-  type ActivityFilter,
-  type ActivityItem,
-  type ActivityOutcome,
-  type BuildActivityOptions,
-};
 
 export function BackgroundActivityReader({
   projectId,
@@ -77,7 +68,7 @@ export interface CrewActivityTabProps {
   bgError?: ApiFailure | null;
   activityData?: CrewActivityData;
   onRetryBackground?: () => void;
-  initialFilter?: ActivityFilter;
+  initialFilter?: ActivityFilter | "watches";
   initialTaskId?: string;
   /** Test/preview override: rows already built from proofSummary; omit to use the bounded project reads. */
   proofRows?: readonly ProofRow[];
@@ -93,13 +84,15 @@ function readHashTaskId(): string | null {
   return trimmed || null;
 }
 
-function buildActivityHash(nextFilter: ActivityFilter, taskId: string | null): string {
+type ActivityViewFilter = ActivityFilter | "watches";
+
+function buildActivityHash(nextFilter: ActivityViewFilter, taskId: string | null): string {
   const old = new URLSearchParams(window.location.hash.split("?")[1]);
   const repo = old.get("project") ?? old.get("repo") ?? undefined;
   const goal = old.get("goal")?.trim() || undefined;
   return routeHref({
     name: "crew", tab: "activity", repo, goal, task: taskId ?? undefined,
-    filter: nextFilter === "reviewer" ? "reviewer" : undefined,
+    filter: nextFilter === "reviewer" || nextFilter === "watches" ? nextFilter : undefined,
   });
 }
 
@@ -211,19 +204,22 @@ function useActivityFailureReactions(items: readonly ActivityItem[]): Record<str
   return reactions;
 }
 
-function BotReports({ bots, error }: { bots: ActivityBot[]; error: string | null }) {
+function BotReports({ bots, error, global, projectProfile }: { bots: ActivityBot[]; error: string | null; global: CrewGlobalDefaults; projectProfile?: ProjectCrewProfile }) {
   return (
     <div className="ch-assignment-bots">
-      {bots.map((bot) => (
-        <div key={JSON.stringify([bot.threadId, bot.id])} className="ch-assignment-bot">
-          <BotFace role={bot.botRole} faceStyle={bot.faceStyle} phaseSeed={bot.id} state={botStateForPlainStatus(bot.status)} size={24} animated={false} />
-          <span className="ch-report-copy">
-            <strong>{bot.name}</strong> · {PLAIN_STATUS[bot.status].label}
-            {bot.summary && bot.summary !== error ? <span className="ch-bot-result">{usageLimitCopy(bot.summary) ?? bot.summary}</span> : null}
-          </span>
-          <EvidenceButton bot={bot} />
-        </div>
-      ))}
+      {bots.map((bot) => {
+        const avatar = resolveConfiguredBotAvatar(global, projectProfile, bot.botRole, bot.id, { face_style: bot.faceStyle, botName: bot.name });
+        return (
+          <div key={JSON.stringify([bot.threadId, bot.id])} className="ch-assignment-bot">
+            <BotFace role={bot.botRole} faceStyle={avatar.faceStyle} shape={avatar.silhouetteShape} color={avatar.color} sunglasses={avatar.sunglasses} phaseSeed={bot.id} state={botStateForPlainStatus(bot.status)} size={24} animated={false} />
+            <span className="ch-report-copy">
+              <strong>{bot.name}</strong> · {PLAIN_STATUS[bot.status].label}
+              {bot.summary && bot.summary !== error ? <span className="ch-bot-result">{usageLimitCopy(bot.summary) ?? bot.summary}</span> : null}
+            </span>
+            <EvidenceButton bot={bot} />
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -250,33 +246,79 @@ function CrewActivityContent({
   onInternalBgError(err: ApiFailure | null): void;
 }): JSX.Element {
   const route = useRoute();
+  const hasWatchFocus = useWatchFocus((state) => state.id !== null || state.project !== null);
   // An omitted filter on Activity explicitly means All. The legacy entry hint may
   // still say Reviewer after a local filter change replaces the current hash.
-  const routeFilter: ActivityFilter = route.name === "crew" && route.tab === "activity"
+  const routeFilter: ActivityViewFilter = route.name === "crew" && route.tab === "activity"
     ? route.filter ?? "all"
     : initialFilter ?? "all";
-  const [filter, setFilter] = useState(routeFilter);
+  const remote = useConnection((state) => state.remote);
+  const [filter, setFilter] = useState<ActivityViewFilter>(() => (hasWatchFocus ? "watches" : routeFilter));
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(() => initialTaskId ?? readHashTaskId());
   const [drawerTrigger, setDrawerTrigger] = useState<HTMLElement | null>(null);
+  const [recordDestination, setRecordDestination] = useState<{ projectId: string; destination: RecordDestinationId } | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const savedScroll = useRef(0);
+  const allFilter = useRef<HTMLButtonElement>(null);
+  const returning = useRef<typeof recordDestination>(null);
+  const restoreOpener = (destination: RecordDestinationId, button: HTMLButtonElement) => {
+    const target = returning.current;
+    if (!target || target.projectId !== project?.id || target.destination !== destination) return;
+    returning.current = null;
+    // Receipts reload on return. Don't steal focus if the person has already moved on.
+    if (document.activeElement !== allFilter.current) return;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView?.({ block: "nearest" });
+  };
+  const openRecord = (destination: RecordDestinationId) => {
+    if (!project) return;
+    savedScroll.current = bodyRef.current?.scrollTop ?? 0;
+    setRecordDestination({ projectId: project.id, destination });
+  };
+  const activeDestination = recordDestination && recordDestination.projectId === project?.id
+    && project?.trusted && !remote && filter === "all" ? recordDestination.destination : null;
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    if (activeDestination) {
+      body.scrollTop = 0;
+    } else if (returning.current && returning.current.projectId === project?.id && filter === "all" && project.trusted && !remote) {
+      body.scrollTop = savedScroll.current;
+      allFilter.current?.focus({ preventScroll: true });
+    } else {
+      returning.current = null;
+    }
+  }, [activeDestination, project?.id, project?.trusted, filter, remote]);
+
+  useEffect(() => {
+    if (recordDestination && (!project?.trusted || remote || filter !== "all" || recordDestination.projectId !== project?.id)) { setRecordDestination(null); savedScroll.current = 0; }
+  }, [project?.trusted, project?.id, remote, filter, recordDestination]);
 
   useEffect(() => {
     setFilter(routeFilter);
   }, [routeFilter]);
 
   useEffect(() => {
+    if (!hasWatchFocus) return;
+    setFilter("watches");
+    window.history.replaceState(window.history.state, "", buildActivityHash("watches", selectedTaskId));
+  }, [hasWatchFocus, selectedTaskId]);
+
+  useEffect(() => {
     if (initialTaskId !== undefined) setSelectedTaskId(initialTaskId || null);
   }, [initialTaskId]);
 
-  const remote = useConnection((state) => state.remote);
   const global = useCrewProfiles((state) => state.global);
   const projectProfile = useCrewProfiles((state) => (project ? state.projects[project.id] : undefined));
   const botAnimations = global.botAnimations;
-  const reviewerFaceStyle = resolveConfiguredFaceStyle(global, projectProfile, "reviewer");
+  const reviewerAvatar = resolveConfiguredBotAvatar(global, projectProfile, "reviewer");
   const uiAnimations = useUi((state) => state.botAnimations);
   const ops = useWrites((state) => state.ops);
   const animated = uiAnimations && botAnimations !== "off";
 
   const { items, flowTasksError, reload: reloadActivity } = activityData;
+  const refreshTasks = () => reloadActivity("all");
+  const offline = useActivityReconnect(refreshTasks);
   const { rows: fetchedProofRows } = useProjectProofRows(
     project?.id ?? null,
     items,
@@ -294,7 +336,9 @@ function CrewActivityContent({
     }
     return next;
   }, [items]);
-  const runLiveBotIds = useMemo(() => liveBotIdsFromItems(items, liveHumanStopOf), [items]);
+  // Subscribe so a live human stop re-renders Activity and rebuilds its run rows.
+  useLiveHumanStopsRevision();
+  const runLiveBotIds = liveBotIdsFromItems(items, liveHumanStopOf);
   const fetchedRunRows = useActivityRunRows(
     project?.id ?? null,
     runThreadIds,
@@ -330,7 +374,7 @@ function CrewActivityContent({
   };
   const setupHref = routeHref({ name: "crew", tab: "setup", ...(project ? { repo: project.id } : {}) });
 
-  const pickFilter = (next: ActivityFilter) => {
+  const pickFilter = (next: ActivityViewFilter) => {
     setFilter(next);
     window.history.replaceState(window.history.state, "", buildActivityHash(next, selectedTaskId));
   };
@@ -352,8 +396,28 @@ function CrewActivityContent({
     (flowTasksError?.status === 404 ? null : flowTasksError) ?? meaningfulBgError;
   const remoteWhy = remote ? "Not available from another computer" : undefined;
 
+  if (activeDestination && project) {
+    return (
+      <div className="ch-body" ref={bodyRef}>
+        <RecordDestination key={`${project.id}-${activeDestination}`} projectId={project.id} destination={activeDestination} proofRows={proofRows} runRows={runRows} onBack={() => { returning.current = recordDestination; setRecordDestination(null); }} />
+      </div>
+    );
+  }
+
+  const requestedGoal = route.name === "crew" && route.tab === "activity" ? route.goal : undefined;
+  const projectRecordsBlock = project?.trusted && filter === "all" && !remote ? (
+    <ActivityRecords key={`activity-${project.id}`} projectId={project.id} onOpenDestination={openRecord} onOpenerReady={restoreOpener} />
+  ) : null;
+  const goalActivityBlock = filter === "all" && project ? (
+    <CrewGoalActivity
+      projectId={project.id}
+      goals={activityData.goals}
+      requested={requestedGoal}
+    />
+  ) : null;
+
   return (
-    <div className="ch-body">
+    <div className="ch-body" ref={bodyRef}>
       {renderBgReader && project ? (
         <BackgroundActivityReader key={backgroundAttempt} projectId={project.id} onData={onInternalBg} onError={onInternalBgError} />
       ) : null}
@@ -370,28 +434,24 @@ function CrewActivityContent({
         </div>
       ) : null}
       <div className="ch-filter-bar" role="group" aria-label="Filter activity">
-        <button type="button" className="ch-filter-pill" aria-pressed={filter === "all"} onClick={() => pickFilter("all")}>All</button>
+        <button ref={allFilter} type="button" className="ch-filter-pill" aria-pressed={filter === "all"} onClick={() => pickFilter("all")}>All</button>
         <button type="button" className="ch-filter-pill" aria-pressed={filter === "reviewer"} onClick={() => pickFilter("reviewer")}>Reviewer</button>
+        <button type="button" className="ch-filter-pill" aria-pressed={filter === "watches"} onClick={() => pickFilter("watches")}>Watches</button>
       </div>
 
-      {project?.trusted && filter === "all" && !remote && (
-        <ProjectReturnBriefing key={`briefing-${project.id}`} projectId={project.id} proofRows={proofRows} runRows={runRows} />
-      )}
+      {filter === "watches" ? <BackgroundTab /> : null}
+      {filter === "watches" ? null : <>
+
+      {requestedGoal ? goalActivityBlock : projectRecordsBlock}
       {project?.is_git && filter === "all" && !remote && <StepWatchHistory key={`steps-${project.id}`} project={project.id} />}
       {filter === "all" && !remote ? <ActivityProofRows rows={proofRows} /> : null}
-      {filter === "all" && !remote && project ? <ActivityRunRows rows={runRows} projectId={project.id} /> : null}
-      {filter === "all" && project && (
-        <CrewGoalActivity
-          projectId={project.id}
-          goals={activityData.goals}
-          requested={route.name === "crew" && route.tab === "activity" ? route.goal : undefined}
-        />
-      )}
+      {filter === "all" && !remote && project ? <ActivityRunRows rows={runRows} /> : null}
+      {requestedGoal ? projectRecordsBlock : goalActivityBlock}
 
-      {filter === "reviewer" || reviewerItems.length > 0 ? (
+      {filter === "reviewer" || finishedCount + blockedCount + attentionCount > 0 ? (
         <section className="ch-reviewer-ledger" aria-label="Reviewer ledger">
           <div className="ch-ledger-head">
-            <BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
+            <BotFace role="reviewer" faceStyle={reviewerAvatar.faceStyle} shape={reviewerAvatar.silhouetteShape} color={reviewerAvatar.color} sunglasses={reviewerAvatar.sunglasses} phaseSeed="reviewer" state={attentionCount > 0 ? "waiting" : "idle"} size={24} halo animated={animated} />
             <strong>Reviewer ledger</strong>
           </div>
           <div className="ch-ledger-counts">
@@ -405,8 +465,7 @@ function CrewActivityContent({
       {project?.is_git && (filter === "all" || filter === "reviewer") ? (
         <SemReviewCertificate
           projectId={project.id}
-          animated={animated}
-          icon={<BotFace role="reviewer" faceStyle={reviewerFaceStyle} phaseSeed="reviewer" size={24} halo animated={animated} />}
+          icon={<BotFace role="reviewer" faceStyle={reviewerAvatar.faceStyle} shape={reviewerAvatar.silhouetteShape} color={reviewerAvatar.color} sunglasses={reviewerAvatar.sunglasses} phaseSeed="reviewer" size={24} halo animated={animated} />}
         />
       ) : null}
 
@@ -430,15 +489,17 @@ function CrewActivityContent({
       ) : (
         <div className="ch-pv-list" role="list" aria-label="Crew activity">
           {visibleItems.map((item) => {
-            const op = item.taskId ? ops[item.taskId] : undefined;
+            const op = item.taskId ? visibleTaskWrite(ops[item.taskId], item.staleTask ? undefined : item.taskState) : undefined;
             const busy = op?.phase === "busy";
+            const stopReason = remoteWhy ?? (offline ? "Reconnect to continue" : item.staleTask ? "Refresh task status before stopping" : undefined);
             const single = item.bots?.length === 1 ? item.bots[0] : undefined;
             const summary = single?.summary;
             const quota = item.errorMessage && usageLimitCopy(item.errorMessage);
             const canOpen = Boolean(item.threadId || item.taskId);
+            const itemAvatar = resolveConfiguredBotAvatar(global, projectProfile, item.botRole, item.bots?.[0]?.id, { face_style: item.faceStyle, botName: item.botName });
             return (
               <article key={item.id} className="ch-pv-row" role="listitem">
-                <BotFace role={item.botRole} faceStyle={item.faceStyle} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo
+                <BotFace role={item.botRole} faceStyle={itemAvatar.faceStyle} shape={itemAvatar.silhouetteShape} color={itemAvatar.color} sunglasses={itemAvatar.sunglasses} phaseSeed={item.bots?.[0]?.id ?? item.botName} state={item.botState} size={28} halo
                   animated={animated && (item.active || Boolean(failureReactions[item.id]))} reaction={failureReactions[item.id]} />
                 <div className="ch-pv-main">
                   <div className="ch-pv-title">
@@ -460,7 +521,7 @@ function CrewActivityContent({
                     <span className="ch-status-pill" data-tone={item.plainStatus}>{item.statusLabel}</span>
                   </div>
                   <span className="ch-pv-meta">{item.meta}</span>
-                  {!single && item.bots?.length ? <BotReports bots={item.bots} error={item.errorMessage} /> : null}
+                  {!single && item.bots?.length ? <BotReports bots={item.bots} error={item.errorMessage} global={global} projectProfile={projectProfile} /> : null}
                   {summary && summary !== item.errorMessage && summary !== item.statusLabel && summary !== item.meta
                     ? <span className="ch-bot-result">{usageLimitCopy(summary) ?? summary}</span> : null}
                   {item.errorMessage ? (
@@ -485,7 +546,7 @@ function CrewActivityContent({
                     <Button tone="quiet" small onClick={(event) => openTaskDetail(item.taskId!, event.currentTarget)}>Details</Button>
                   ) : null}
                   {item.active && item.taskId ? (
-                    <Button tone="quiet" small disabled={busy || remote} title={remoteWhy} aria-description={remoteWhy} onClick={() => void runWrite("cancel", item.taskId!, "", reloadActivity)}>Stop</Button>
+                    <Button tone="danger" small disabled={busy || !!stopReason} title={stopReason} aria-description={stopReason} onClick={() => void runWrite("cancel", item.taskId!, "", refreshTasks)}>Stop</Button>
                   ) : null}
                 </div>
               </article>
@@ -497,12 +558,6 @@ function CrewActivityContent({
       {activityData.hasMore ? (
         <Button small tone="quiet" disabled={activityData.loading} onClick={activityData.loadOlder}>Load older</Button>
       ) : null}
-      {project?.trusted && filter === "all" && !remote && (
-        <details className="ch-records-disclosure">
-          <summary>Project records</summary>
-          <ActivityRecords key={`activity-${project.id}`} projectId={project.id} />
-        </details>
-      )}
       <CrewTaskDetailDrawer
         taskId={selectedTaskId}
         projectId={project?.id ?? null}
@@ -512,8 +567,9 @@ function CrewActivityContent({
         botName={selectedItem?.botName}
         triggerEl={drawerTrigger}
         onClose={closeTaskDetail}
-        onReload={reloadActivity}
+        onReload={refreshTasks}
       />
+      </>}
     </div>
   );
 }

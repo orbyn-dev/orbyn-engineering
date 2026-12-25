@@ -150,20 +150,20 @@ describe("App against the mock API", () => {
     const row = (await within(nav).findByText(title)).closest("a")!;
     row.focus();
     await user.keyboard("{F2}");
-    const dialog = await screen.findByRole("dialog", { name: "Rename thread" });
-    expect(within(dialog).getByRole("textbox", { name: "Thread title" })).toHaveValue(title);
+    const dialog = await screen.findByRole("dialog", { name: "Rename chat" });
+    expect(within(dialog).getByRole("textbox", { name: "Chat title" })).toHaveValue(title);
     // The browser turns Escape into the dialog's cancel event; jsdom does not.
     fireEvent(dialog, new Event("cancel", { cancelable: true }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Rename thread" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Rename chat" })).toBeNull());
     expect(within(nav).getByText(title)).toBeInTheDocument();
 
     row.focus();
     await user.keyboard("{F2}");
-    const again = await screen.findByRole("dialog", { name: "Rename thread" });
-    await user.clear(within(again).getByRole("textbox", { name: "Thread title" }));
-    await user.type(within(again).getByRole("textbox", { name: "Thread title" }), "Tokio upgrade{Enter}");
+    const again = await screen.findByRole("dialog", { name: "Rename chat" });
+    await user.clear(within(again).getByRole("textbox", { name: "Chat title" }));
+    await user.type(within(again).getByRole("textbox", { name: "Chat title" }), "Tokio upgrade{Enter}");
     expect(await within(nav).findByText("Tokio upgrade")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog", { name: "Rename thread" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Rename chat" })).toBeNull();
   });
 
   describe("updates", () => {
@@ -302,10 +302,10 @@ describe("App against the mock API", () => {
       await user.click(await screen.findByRole("button", { name: "Check for updates" }));
       await waitFor(() => expect(mock.updates.checked_at).not.toBe(before));
       expect(mock.updates.engines[0]?.current).toBe("2.1.14");
-      const background = screen.getByRole("switch", { name: "Background checks" });
-      await waitFor(() => expect(background).toBeEnabled());
-      await user.click(background);
-      await waitFor(() => expect(background).not.toBeChecked());
+      const manual = within(screen.getByRole("radiogroup", { name: "Update mode" })).getByRole("radio", { name: "Manual" });
+      await waitFor(() => expect(manual).toBeEnabled());
+      await user.click(manual);
+      await waitFor(() => expect(manual).toBeChecked());
     });
 
     it("offers no app update without a channel, even if a previous version check is still present", async () => {
@@ -523,7 +523,7 @@ describe("App against the mock API", () => {
     expect(screen.queryByRole("region", { name: "Projects" })).toBeNull();
     await user.keyboard("{Control>}k{/Control}");
     const palette = await screen.findByRole("dialog", { name: "Search chats" });
-    await user.click(within(palette).getByRole("button", { name: "Welcome" }));
+    await user.click(within(palette).getByRole("option", { name: "Welcome" }));
     expect(await screen.findByRole("region", { name: "Projects" })).toBeInTheDocument();
     expect(window.location.hash).toBe("#/welcome");
   });
@@ -551,9 +551,10 @@ describe("App against the mock API", () => {
     expect(screen.queryByRole("link", { name: "Skill library settings" })).toBeNull();
   });
 
-  it("adopts another library from Settings", async () => {
+  const renderSkills = () => { window.location.hash = "#/skills"; render(<App />); };
+  it("adopts another library from Skills", async () => {
     const user = userEvent.setup();
-    renderSettings("maintenance"); await user.click(await screen.findByRole("button", { name: "Skills library" }));
+    renderSkills(); await user.click(await screen.findByRole("button", { name: "Skills library" }));
     await screen.findByRole("button", { name: "Review update" });
     const advanced = await screen.findAllByText("Advanced");
     await user.click(advanced.at(-1)!);
@@ -565,7 +566,7 @@ describe("App against the mock API", () => {
   it("reviews incoming commits before updating the library", async () => {
     for (const thread of mock.threads) thread.active_run = null;
     const user = userEvent.setup();
-    renderSettings("maintenance"); await user.click(await screen.findByRole("button", { name: "Skills library" }));
+    renderSkills(); await user.click(await screen.findByRole("button", { name: "Skills library" }));
     await user.click(await screen.findByRole("button", { name: "Review update" }));
     const dialog = await screen.findByRole("dialog", { name: "Update the library?" });
     expect(within(dialog).getByText("Add statechart review guidance")).toBeInTheDocument();
@@ -575,16 +576,14 @@ describe("App against the mock API", () => {
   });
 
   it("disables library updates while runs are active", async () => {
-    renderSettings("maintenance"); await userEvent.setup().click(await screen.findByRole("button", { name: "Skills library" }));
+    renderSkills(); await userEvent.setup().click(await screen.findByRole("button", { name: "Skills library" }));
     expect(await screen.findByText(/runs are active/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review update" })).toBeDisabled();
   });
 
   it("disables library changes with the reason", async () => {
-    mock.patchWorkspace({
-      library: { ...mock.workspace.library!, dirty: true, dirty_files: ["skills/a.md"] },
-    });
-    renderSettings("maintenance"); await userEvent.setup().click(await screen.findByRole("button", { name: "Skills library" }));
+    mock.patchWorkspace({ library: { ...mock.workspace.library!, dirty: true, dirty_files: ["skills/a.md"] } });
+    renderSkills(); await userEvent.setup().click(await screen.findByRole("button", { name: "Skills library" }));
     expect(await screen.findByText(/local changes/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review update" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Roll back" })).toBeDisabled();
@@ -632,7 +631,7 @@ describe("App against the mock API", () => {
     mock.reset("offline");
     const user = userEvent.setup();
     render(<App />);
-    expect(await screen.findByText("Can't reach Orbyn")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Can't reach Orbyn" })).toBeInTheDocument();
     mock.reset("default");
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("navigation", { name: "Workspace" })).toBeInTheDocument();
@@ -685,8 +684,6 @@ describe("App against the mock API", () => {
 
   it("sends a refused run to trust and comes back to the thread", async () => {
     const user = userEvent.setup();
-    const { threads } = mock;
-    expect(threads.length).toBeGreaterThan(0);
     const created = mock.handle("POST", "/api/threads", {
       project_id: "p-new",
       engine: "claude",
@@ -709,14 +706,14 @@ describe("App against the mock API", () => {
     const notice = failure.closest<HTMLElement>('[role="alert"]');
     if (!notice) throw new Error("Expected an actionable provider error");
     await user.click(within(notice).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByRole("button", { name: "Claude Code" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Open Claude Code" })).toBeInTheDocument();
   });
 
   it("confirms an engine update and refuses during an active run", async () => {
     const user = userEvent.setup();
     renderSettings("providers");
-    await user.click(await screen.findByRole("button", { name: "Claude Code" }));
-    await user.click(await screen.findByRole("button", { name: "Update to 2.1.20" }));
+    await user.click(await screen.findByRole("button", { name: "Open Claude Code" }));
+    await user.click(await screen.findByRole("tab", { name: "Advanced" })); await user.click(await screen.findByRole("button", { name: "Update to 2.1.20" }));
     const dialog = await screen.findByRole("dialog", { name: "Update Claude Code?" });
     expect(within(dialog).getByText("npm install -g @anthropic-ai/claude-code")).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Update" }));
@@ -727,9 +724,9 @@ describe("App against the mock API", () => {
   it("keeps native sign-in separate from the explicit Codex API key choice", async () => {
     const user = userEvent.setup();
     renderSettings("providers");
-    await user.click(await screen.findByRole("button", { name: "Codex" }));
-    await screen.findByRole("heading", { name: "Codex" });
-    await user.click(await screen.findByRole("tab", { name: "Connections" }));
+    await user.click(await screen.findByRole("button", { name: "Open Codex" }));
+    await screen.findByRole("heading", { name: "Codex", level: 2 });
+    await user.click(await screen.findByRole("tab", { name: "Account & Connection" }));
     expect(screen.getByRole("button", { name: "Copy sign-in command" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign in with ChatGPT" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Use device code" })).toBeInTheDocument();
@@ -752,21 +749,21 @@ describe("App against the mock API", () => {
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.getByRole("button", { name: "Add provider" })).toHaveFocus());
     expect(window.location.hash).toBe("#/settings/providers");
-    const codex = await screen.findByRole("button", { name: "Codex" });
+    const codex = await screen.findByRole("button", { name: "Open Codex" });
     codex.focus();
     await user.keyboard("{Enter}");
-    const heading = await screen.findByRole("heading", { name: "Codex" });
+    const heading = await screen.findByRole("heading", { name: "Codex", level: 2 });
     await waitFor(() => expect(heading).toHaveFocus());
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Codex" })).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open Codex" })).toHaveFocus());
     expect(window.location.hash).toBe("#/settings/providers");
   });
 
   it("keeps Codex terminal login separate from optional API key sign-in", async () => {
     const user = userEvent.setup();
     renderSettings("providers");
-    await user.click(await screen.findByRole("button", { name: "Codex" }));
-    await user.click(await screen.findByRole("tab", { name: "Connections" }));
+    await user.click(await screen.findByRole("button", { name: "Open Codex" }));
+    await user.click(await screen.findByRole("tab", { name: "Account & Connection" }));
     const copy = screen.getByRole("button", { name: "Copy sign-in command" });
     expect(copy).toBeEnabled();
     const login = copy.closest(".pw-row-actions");
@@ -929,7 +926,7 @@ describe("App against the mock API", () => {
     const nav = await screen.findByRole("navigation", { name: "Workspace" });
     const row = (await within(nav).findByText("Explain how the event log resumes")).closest("a");
     fireEvent.contextMenu(row as HTMLElement);
-    await user.click(await screen.findByRole("menuitem", { name: "Settle thread" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Settle chat" }));
     await waitFor(() => expect(mock.threads.find((t) => t.id === "t-done")?.lifecycle?.settled_at).not.toBeNull());
   });
 
@@ -950,7 +947,7 @@ describe("App against the mock API", () => {
     touch("pointerdown");
     await act(async () => { await vi.advanceTimersByTimeAsync(650); });
     expect(screen.getByRole("menu")).toBeInTheDocument();
-    expect(screen.getByRole("menuitem", { name: "Settle thread" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Settle chat" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Snooze" })).toBeInTheDocument();
     touch("pointerup");
   });
@@ -1025,15 +1022,18 @@ describe("App against the mock API", () => {
     expect(screen.getByText("Current checkout")).toBeInTheDocument();
   });
 
-  it("sets the panel animation duration from Appearance", async () => {
-    renderSettings("appearance"); await userEvent.setup().click(await screen.findByRole("button", { name: "More appearance" }));
-    const slider = await screen.findByRole("spinbutton", { name: /Panel animations/ });
-    expect(slider).toHaveValue(300);
-    fireEvent.change(slider, { target: { value: "240" } });
-    expect(localStorage.getItem("orbyn.prefs.v1")).toContain('"panelAnimationMs":240');
+  it("toggles reduced panel motion from Appearance", async () => {
+    const user = userEvent.setup();
+    renderSettings("appearance");
+    const motion = await screen.findByRole("switch", { name: "Reduce motion" });
+    expect(motion).toHaveAttribute("aria-checked", "false");
+    await user.click(motion);
+    expect(localStorage.getItem("orbyn.prefs.v1")).toContain('"panelAnimationMs":0');
+    await user.click(motion);
+    expect(localStorage.getItem("orbyn.prefs.v1")).toContain('"panelAnimationMs":300');
   });
 
-  it("switches and remembers the theme", async () => {
+  it("switches and remembers the theme and dark preset", async () => {
     const user = userEvent.setup();
     renderSettings("appearance");
     const theme = await screen.findByRole("radiogroup", { name: "Theme" });
@@ -1041,26 +1041,17 @@ describe("App against the mock API", () => {
     await user.click(within(theme).getByRole("radio", { name: "Light" }));
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(localStorage.getItem("orbyn.prefs.v1")).toContain('"theme":"light"');
-    await user.click(within(theme).getByRole("radio", { name: "Dim" }));
+    await user.click(within(theme).getByRole("radio", { name: "Dark" }));
+    const darkPresets = await screen.findByRole("radiogroup", { name: "Dark theme" });
+    await user.click(within(darkPresets).getByRole("radio", { name: "Dim" }));
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(document.documentElement.dataset.preset).toBe("dim");
-    expect(within(theme).getByRole("radio", { name: "Dim" })).toBeChecked();
-    await user.click(within(theme).getByRole("radio", { name: "Dark" }));
+    expect(within(darkPresets).getByRole("radio", { name: "Dim" })).toBeChecked();
+    await user.click(within(darkPresets).getByRole("radio", { name: "Orbyn Dark" }));
     expect(document.documentElement.dataset.preset).toBeUndefined();
   });
 
-  it("keeps the page behind settings mounted but hidden", async () => {
-    const { container } = renderSettings("appearance");
-    await screen.findByRole("region", { name: "Settings" });
-    const behind = container.querySelector(".main-view");
-    expect(behind).not.toBeNull();
-    expect(behind).toHaveAttribute("hidden");
-    // Not inert: the theme editor's element picker shows this page again and cannot point at inert content.
-    expect(behind).not.toHaveAttribute("inert");
-    expect(behind?.childElementCount).toBeGreaterThan(0);
-  });
-
-  it("toggles data-inspecting while keeping the covered thread mounted in .main-view", async () => {
+  it("keeps the page behind settings mounted in .main-view while hidden", async () => {
     const user = userEvent.setup();
     go("#/threads/t-done");
     const { container } = render(<App />);
@@ -1068,21 +1059,14 @@ describe("App against the mock API", () => {
 
     const nav = screen.getByRole("navigation", { name: "Workspace" });
     await user.click(nav.querySelector<HTMLAnchorElement>('a[href="#/settings"]')!);
-    const settingsRegion = await screen.findByRole("region", { name: "Settings" });
-    await user.click(within(settingsRegion).getByRole("link", { name: "Appearance" })); await user.click(await screen.findByRole("button", { name: "More appearance" }));
-    await user.click(await screen.findByRole("button", { name: "Edit…" }));
-    await user.click(await screen.findByRole("button", { name: "Inspect" }));
+    await screen.findByRole("region", { name: "Settings" });
 
-    expect(document.documentElement.dataset.inspecting).toBe("true");
     const behind = container.querySelector(".main-view");
     expect(behind).not.toBeNull();
     expect(behind).toHaveAttribute("hidden");
     expect(behind).not.toHaveAttribute("inert");
+    expect(behind?.childElementCount).toBeGreaterThan(0);
     expect(within(behind as HTMLElement).getByRole("button", { name: "Show side panel", hidden: true })).toBeInTheDocument();
-
-    await user.keyboard("{Escape}");
-    expect(document.documentElement.dataset.inspecting).toBeUndefined();
-    expect(await screen.findByText("Nothing picked. The colours are as they were.")).toBeInTheDocument();
   });
 
   it("says an address names no screen instead of drawing another page", async () => {

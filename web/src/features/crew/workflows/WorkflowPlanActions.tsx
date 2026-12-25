@@ -16,10 +16,11 @@ import "./workflows.css";
 
 type Notice = { kind: "pending" | "saved" | "request"; text: string };
 
-export function WorkflowPlanActions({ threadId, projectId, plan }: {
+export function WorkflowPlanActions({ threadId, projectId, plan, showingLiveSteps = false }: {
   threadId: string;
   projectId: string;
   plan: SessionPlan;
+  showingLiveSteps?: boolean;
 }) {
   const [open, setOpen] = useState<"none" | "save" | "list">("none");
   const [useTarget, setUseTarget] = useState<WorkflowView | null>(null);
@@ -31,9 +32,9 @@ export function WorkflowPlanActions({ threadId, projectId, plan }: {
     state.setDraft(threadId, appendInstruction(existing, instruction));
   };
   const requestSave = (request: SaveWorkflowRequest) => {
-    placeInstruction(saveWorkflowInstruction(request.name, request.includePrompts));
+    placeInstruction(saveWorkflowInstruction(request.name, request.includePrompts, showingLiveSteps));
     setPendingSave(request.name);
-    setNotice({ kind: "pending", text: `Save request for “${request.name}” is in the Chief composer. Send it to save this plan.` });
+    setNotice({ kind: "pending", text: `Save request for “${request.name}” is in the Chief composer. Send it to save ${showingLiveSteps ? "the attached plan" : "this plan"}.` });
     setOpen("none");
   };
   const requestUse = (workflow: WorkflowView, objective: string) => {
@@ -48,7 +49,9 @@ export function WorkflowPlanActions({ threadId, projectId, plan }: {
   return (
     <div className="crew-workflow-actions">
       <div className="crew-workflow-links" role="group" aria-label="Reusable workflows">
-        <button type="button" className="crew-workflow-link" onClick={() => setOpen("save")}>Save as workflow</button>
+        <button type="button" className="crew-workflow-link" onClick={() => setOpen("save")}>
+          {showingLiveSteps ? "Save attached plan as workflow" : "Save as workflow"}
+        </button>
         <button type="button" className="crew-workflow-link" onClick={() => setOpen("list")}>Workflows</button>
       </div>
       {notice ? (
@@ -60,7 +63,7 @@ export function WorkflowPlanActions({ threadId, projectId, plan }: {
         </div>
       ) : null}
       {open === "save" ? (
-        <SaveWorkflowDialog projectId={projectId} plan={plan} onRequest={requestSave} onClose={() => setOpen("none")} />
+        <SaveWorkflowDialog projectId={projectId} plan={plan} showingLiveSteps={showingLiveSteps} onRequest={requestSave} onClose={() => setOpen("none")} />
       ) : null}
       {open === "list" ? (
         <WorkflowsDialog

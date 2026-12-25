@@ -1,4 +1,5 @@
 import { Book, Search, X } from "lucide-react";
+import "../../styles/pages.css";
 import { useEffect, useRef, useState } from "react";
 import type { SkillSummary } from "../../generated/SkillSummary";
 import { useWaited } from "../../lib/motion";
@@ -11,7 +12,8 @@ import { ErrorState, NarrowBack } from "../../product/ui/states";
 import { useSkills } from "./skillsStore";
 import { useCrewSkills } from "./crewSkills";
 import { AddedGroup, ProposedGroup } from "./AddedSkillsSection";
-import { PersonalSkillView } from "./PersonalSkillView";
+import { PersonalSkillView, SkillsCrumbs } from "./PersonalSkillView";
+import { SkillsLibraryPanel } from "./library/SkillsLibrary";
 import "./skills.css";
 
 /**
@@ -112,28 +114,6 @@ export function SkillsPage({ skill }: { skill?: string }) {
     }
   }, [skill, ready, known, opened]);
 
-  // The phone has no persistent sidebar: keep a way out even while the catalog cannot load.
-  if (phone && !result.data) {
-    return <section className="skills-page" aria-label={skill === undefined ? "Skills" : "Skill"}>
-      <header className="skills-heading">
-        <NarrowBack to={skill === undefined ? undefined : { name: "skills", projectId }} />
-        <h1 tabIndex={-1} data-page-title>{skill ?? "Skills"}</h1>
-      </header>
-      {result.error ? <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />
-        : slow ? <div className="skills-loading" role="status" aria-label="Loading skills">
-          {Array.from({ length: 6 }, (_, index) => <div className="skills-placeholder" key={index} />)}
-        </div> : null}
-    </section>;
-  }
-  if (!result.data && !result.error) {
-    return slow ? (
-      <div className="skills-loading" role="status" aria-label="Loading skills">
-        {Array.from({ length: 6 }, (_, index) => (
-          <div className="skills-placeholder" key={index} />
-        ))}
-      </div>
-    ) : null;
-  }
   if (!result.data && result.error) {
     return (
       <section className="skills-page" aria-label={skill === undefined ? "Skills" : "Skill"}>
@@ -145,11 +125,37 @@ export function SkillsPage({ skill }: { skill?: string }) {
         </header>
         <div className="skills-content">
           <ErrorState title="Couldn't load skills" failure={result.error} onRetry={() => void result.reload()} />
+          {skill === undefined ? <SkillsLibraryPanel /> : null}
         </div>
       </section>
     );
   }
-  if (!result.data || !entries) return null;
+  // The phone has no persistent sidebar: keep a way out even while the catalog is loading.
+  if (phone && !result.data) {
+    return (
+      <section className="skills-page" aria-label={skill === undefined ? "Skills" : "Skill"}>
+        <header className="skills-heading">
+          <NarrowBack to={skill === undefined ? undefined : { name: "skills", projectId }} />
+          <h1 tabIndex={-1} data-page-title>{skill ?? "Skills"}</h1>
+        </header>
+        {slow ? (
+          <div className="skills-loading" role="status" aria-label="Loading skills">
+            {Array.from({ length: 6 }, (_, index) => <div className="skills-placeholder" key={index} />)}
+          </div>
+        ) : null}
+      </section>
+    );
+  }
+  if (!result.data) {
+    return slow ? (
+      <div className="skills-loading" role="status" aria-label="Loading skills">
+        {Array.from({ length: 6 }, (_, index) => (
+          <div className="skills-placeholder" key={index} />
+        ))}
+      </div>
+    ) : null;
+  }
+  if (!entries) return null;
   const selected = skill === undefined ? undefined : entries.find((entry) => entry.name === skill);
   const query = search.trim().toLowerCase();
   const shown = entries.filter(
@@ -174,11 +180,14 @@ export function SkillsPage({ skill }: { skill?: string }) {
       if (!crewSettled)
         return (
           <section className="skills-page" aria-label="Skill">
-            <header className="skills-heading">
-              <NarrowBack to={{ name: "skills", projectId }} />
-              <h1 ref={heading} tabIndex={-1} data-page-title>
-                {skill}
-              </h1>
+            <header className="skills-heading skills-heading-detail">
+              <SkillsCrumbs current={skill} projectId={projectId} />
+              <div className="skills-heading-row">
+                <NarrowBack to={{ name: "skills", projectId }} />
+                <h1 ref={heading} tabIndex={-1} data-page-title>
+                  {skill}
+                </h1>
+              </div>
             </header>
             <div className="skills-loading" role="status" aria-label="Loading skills">
               <div className="skills-placeholder" />
@@ -190,13 +199,16 @@ export function SkillsPage({ skill }: { skill?: string }) {
     const label = selected.category.trim();
     return (
       <section className="skills-page" aria-label="Skill">
-        <header className="skills-heading">
-          <NarrowBack to={{ name: "skills", projectId }} />
-          <h1 ref={heading} tabIndex={-1} data-page-title>
-            {selected.name}
-          </h1>
-          <span className="skills-subtitle">{label ? `Built in · ${label}` : "Built in"}</span>
-          {selected.enabled ? <SkillDraftAction name={selected.name} projectId={projectId} /> : <span className="skills-subtitle">Disabled</span>}
+        <header className="skills-heading skills-heading-detail">
+          <SkillsCrumbs current={selected.name} projectId={projectId} />
+          <div className="skills-heading-row">
+            <NarrowBack to={{ name: "skills", projectId }} />
+            <h1 ref={heading} tabIndex={-1} data-page-title>
+              {selected.name}
+            </h1>
+            <span className="skills-subtitle">{label ? `Built in · ${label}` : "Built in"}</span>
+            {selected.enabled ? <SkillDraftAction name={selected.name} projectId={projectId} /> : <span className="skills-subtitle">Disabled</span>}
+          </div>
         </header>
         <div className="skills-detail skills-detail-one">
           {selected.description ? <section>
@@ -232,6 +244,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
             <Book size={16} strokeWidth={1.5} aria-hidden />
             <p role="status">No skills in this workspace yet.</p>
           </div>
+          <SkillsLibraryPanel />
         </div>
       </section>
     );
@@ -314,6 +327,7 @@ export function SkillsPage({ skill }: { skill?: string }) {
             </button>
           ))}
         </div>
+        <SkillsLibraryPanel />
       </div>
     </section>
   );

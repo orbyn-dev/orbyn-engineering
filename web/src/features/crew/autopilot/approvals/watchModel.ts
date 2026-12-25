@@ -189,11 +189,7 @@ export function watchBanner(crew: WatchCrew, status: BackgroundWatchStatus, chan
   const at = status.last_checked_at;
   const newest = changes[0];
   const raised = changeOf(changes, "failing");
-  const previousFailing = (() => {
-    if (!newest) return undefined;
-    const where = changes.findIndex((one) => one.id === newest.id);
-    return where < 0 ? undefined : changes.slice(where + 1).find((one) => one.kind === "failing");
-  })();
+  const previousFailing = changes.slice(1).find((one) => one.kind === "failing");
   const turned = sameMoment(newest?.at, at);
   const clock = at ? clockOf(at) : "";
   if (!crew.enabled) {

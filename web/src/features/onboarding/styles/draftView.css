@@ -27,7 +27,16 @@
 
 /* Keep the draft composer bar single-row on narrow widths, matching composerBar.css. */
 .draft-stage .composer-box {
+  display: flex;
+  flex-direction: column;
   container-type: inline-size;
+}
+.draft-stage .composer .composer-box textarea {
+  flex: 1 0 auto;
+  min-height: 64px;
+  padding: 14px 16px 8px;
+  line-height: 1.625;
+  border-radius: var(--radius-20) var(--radius-20) 0 0;
 }
 .draft-stage .composer-bar {
   flex-wrap: nowrap;
@@ -37,6 +46,12 @@
   flex: 1 1 auto;
   min-width: 0;
   gap: 4px;
+}
+.draft-stage .draft-composer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
 }
 @container (max-width: 480px) {
   .draft-stage .composer-bar {
@@ -70,6 +85,9 @@
   background: var(--color-dangerSoft);
   box-shadow: inset 0 0 0 1px var(--color-dangerBorder);
   color: var(--color-danger);
+}
+.draft-fallback-banner {
+  margin-bottom: 6px;
 }
 
 /* Suggestions disclosure toggle: secondary pill with animated Lucide chevron. */

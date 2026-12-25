@@ -91,7 +91,7 @@ function knownCounts(source: Record<string, unknown> | null): { counts: Delegate
  * non-Chief threads do not grow a speculative section or footer.
  */
 export function delegatedWorkOf(view: unknown): DelegatedWorkStatus | null {
-  const root = asRecord(view as never);
+  const root = asRecord(view);
   if (!root) return null;
   const raw = root.delegated_work ?? root.delegatedWork ?? root.completion ?? root.work_status ?? null;
   if (raw === null || raw === undefined) return null;
@@ -110,9 +110,9 @@ export function delegatedWorkOf(view: unknown): DelegatedWorkStatus | null {
       at: null,
     };
   }
-  const body = asRecord(raw as never);
+  const body = asRecord(raw);
   if (!body) return null;
-  const countsSource = asRecord(body.counts as never) ?? body;
+  const countsSource = asRecord(body.counts) ?? body;
   const { counts, known } = knownCounts(countsSource);
   const explicit = normalizeState(body.state ?? body.status ?? body.completion_state);
   const allVerified = body.all_verified_complete === true || body.verified_complete === true;
@@ -132,7 +132,7 @@ export function delegatedWorkOf(view: unknown): DelegatedWorkStatus | null {
     : known ? counts
       : state === "open" ? counts
         : { runningWorkers: 0, waitingWorkers: 0, openTasks: 0, awaitingVerification: 0, blocked: 0, ready: 0, queuedDirectMessages: 0, runningJobs: 0 };
-  const reply = asRecord((body.reply ?? body.last_reply ?? body.reply_status) as never);
+  const reply = asRecord(body.reply ?? body.last_reply ?? body.reply_status);
   const replyFinishedRaw = reply?.finished ?? reply?.done ?? body.reply_finished ?? body.replyFinished;
   const replyFinished = typeof replyFinishedRaw === "boolean" ? replyFinishedRaw : null;
   return {
@@ -185,7 +185,11 @@ export function delegatedWorkReplyText(status: DelegatedWorkStatus): string {
   switch (status.state) {
     case "open": {
       const segments = delegatedWorkSegments(status.counts);
-      return segments.length > 0 ? "Last reply finished · Work still open — " + segments.join(" · ") : "Last reply finished · Work still open — counts not reported";
+      if (segments.length === 0) return "Last reply finished · Work still open — counts not reported";
+      const summary = segments.length > 3
+        ? `${segments.slice(0, 2).join(" · ")} · +${segments.length - 2} more`
+        : segments.join(" · ");
+      return "Last reply finished · Work still open — " + summary;
     }
     case "complete": return "Last reply finished · All delegated work finished and verified";
     case "none": return "Last reply finished · No delegated work";
@@ -204,7 +208,7 @@ function unknownReasonLabel(reason: string): string {
 
 export function delegatedWorkDetail(status: DelegatedWorkStatus): string {
   switch (status.state) {
-    case "open": return "Counts are derived once from this session record: running and waiting workers match Workers, open/awaiting/blocked/ready tasks match Shared tasks, and running jobs match Background jobs. The task buckets are disjoint; zero counts are omitted.";
+    case "open": return "";
     case "complete": return "No worker is running, no task is open, and every completed task is verified.";
     case "none": return "This thread has no delegated workers, shared tasks, background jobs or queued work.";
     case "unknown": return "The session record does not report delegated-work status; nothing is inferred."
@@ -237,27 +241,66 @@ export function delegatedWorkAttrs(status: DelegatedWorkStatus, surface: "reply"
   return attrs;
 }
 
+type RunSpanLike = {
+  startedAt?: string;
+  endedAt?: string | null;
+  chiefSilentHandoff?: boolean;
+};
+
+function latestFinishedRunId(runs: Readonly<Record<string, RunSpanLike>> | undefined): string | null {
+  if (!runs) return null;
+  let bestId: string | null = null;
+  let bestTs = "";
+  for (const [id, span] of Object.entries(runs)) {
+    if (!span || span.endedAt == null) continue;
+    const stamp = span.endedAt || span.startedAt || "";
+    if (bestId === null || stamp >= bestTs) {
+      bestId = id;
+      bestTs = stamp;
+    }
+  }
+  return bestId;
+}
+
 /**
  * Finds the finished Chief reply the footer belongs to: the last message must be a finished
  * assistant reply (a newer user message means a new turn, so no footer), and W5's optional reply
- * run id, when present, must match it. Returns null while streaming or when no reply finished.
+ * run id, when present, must match it. Returns null while streaming, when no reply finished, or
+ * when the latest finished run was a silent Chief handoff with no visible reply (unless W5
+ * explicitly targets an earlier reply run).
  */
 export function replyFooterTargetOf(
-  items: readonly { kind: string; key: string; role?: string; done?: boolean; runId?: string | null }[],
+  items: readonly { kind: string; key: string; role?: string; done?: boolean; runId?: string | null; implicitRunId?: string }[],
   status: DelegatedWorkStatus,
   chiefRunActive = false,
+  runs?: Readonly<Record<string, RunSpanLike>>,
+  lastRunSilentHandoff = false,
 ): { itemKey: string; runId: string | null } | null {
   // W5: attach to the latest finished Chief reply; while a Chief run is active/streaming there is no footer.
   if (chiefRunActive) return null;
   if (status.replyFinished === false) return null;
+  const runOf = (item: { runId?: string | null; implicitRunId?: string }): string | null =>
+    item.runId ?? item.implicitRunId ?? null;
   const messages = items.filter((item) => item.kind === "message");
   const last = messages[messages.length - 1];
   if (!last || last.role !== "assistant" || last.done !== true) return null;
-  if (status.replyRunId && last.runId !== status.replyRunId) {
-    const match = [...messages].reverse().find((item) => item.role === "assistant" && item.done === true && item.runId === status.replyRunId);
-    return match ? { itemKey: match.key, runId: match.runId ?? null } : null;
+  const latestFinished = latestFinishedRunId(runs);
+  const latestSilent = Boolean(latestFinished && runs?.[latestFinished]?.chiefSilentHandoff === true);
+  if (latestSilent) {
+    const latestHasReply = messages.some((item) => item.role === "assistant" && runOf(item) === latestFinished);
+    if (!latestHasReply) {
+      if (!status.replyRunId || status.replyRunId === latestFinished) return null;
+      const match = [...messages].reverse().find((item) => item.role === "assistant" && item.done === true && runOf(item) === status.replyRunId);
+      return match ? { itemKey: match.key, runId: runOf(match) } : null;
+    }
+  } else if (lastRunSilentHandoff && !status.replyRunId) {
+    return null;
   }
-  return { itemKey: last.key, runId: last.runId ?? null };
+  if (status.replyRunId && runOf(last) !== status.replyRunId) {
+    const match = [...messages].reverse().find((item) => item.role === "assistant" && item.done === true && runOf(item) === status.replyRunId);
+    return match ? { itemKey: match.key, runId: runOf(match) } : null;
+  }
+  return { itemKey: last.key, runId: runOf(last) };
 }
 
 /** Chief reply footer row, rendered directly under the finished Chief reply when delegated work is open or unknown. */
@@ -298,6 +341,7 @@ export function G11ReplyFooter({
 export function DelegatedWorkSection({ view }: { view: unknown }) {
   const status = delegatedWorkOf(view);
   if (!status) return null;
+  const detail = delegatedWorkDetail(status);
   return (
     <section className="crew-sp-section crew-g11-section" aria-label="Delegated work" {...delegatedWorkAttrs(status, "session")}>
       <div className="crew-sp-section-head">
@@ -305,7 +349,7 @@ export function DelegatedWorkSection({ view }: { view: unknown }) {
       </div>
       <div className="crew-g11-body">
         <p className="crew-g11-text" data-g11-status-text="true">{delegatedWorkPanelText(status)}</p>
-        <small className="crew-g11-detail">{delegatedWorkDetail(status)}</small>
+        {detail ? <small className="crew-g11-detail">{detail}</small> : null}
         {status.note ? <small className="crew-g11-note">{status.note}</small> : null}
       </div>
     </section>

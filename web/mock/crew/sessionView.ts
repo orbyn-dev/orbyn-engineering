@@ -2,8 +2,10 @@
 // POST /session/deliverables (+ /remove), and the Local job-log read. Fixtures are invented for
 // the app's mock scenarios; nothing here is recorded service data.
 import type { CrewJobLog } from "../../src/generated/CrewJobLog.ts";
+import type { CrewPolicyRead } from "../../src/generated/CrewPolicyRead.ts";
 import type { SessionDeliverable } from "../../src/generated/SessionDeliverable.ts";
 import type { SessionJob } from "../../src/generated/SessionJob.ts";
+import type { SessionWorker } from "../../src/generated/SessionWorker.ts";
 import type { Thread } from "../../src/generated/Thread.ts";
 import type { ThreadSessionView } from "../../src/generated/ThreadSessionView.ts";
 import { genericView } from "./sessionViewGeneric.ts";
@@ -24,24 +26,57 @@ const isInvoiceThread = (thread: Thread, scenario: string): boolean =>
 function exactSourceJobs(): SessionJob[] {
   const job = (over: Partial<SessionJob> & Pick<SessionJob, "task_id" | "title">): SessionJob => ({
     kind: "shell", state: "finished", started_at: "2026-12-17T10:00:00.000Z", ended_at: "2026-12-17T10:00:38.000Z",
-    elapsed_secs: 38 as unknown as bigint, stoppable: false, ...over,
+    elapsed_secs: big(38), stoppable: false, ...over,
   });
   return [
-    job({ task_id: "job-k2", title: "npm test -- keyboard", state: "running", ended_at: null, elapsed_secs: 120 as unknown as bigint, stoppable: true, worker_thread_id: "w-trace-replay-1" }),
-    job({ task_id: "job-k5", title: "vitest run settings", state: "running", ended_at: null, elapsed_secs: 240 as unknown as bigint, stoppable: true }),
-    job({ task_id: "job-k6", title: "docs link check", state: "running", ended_at: null, elapsed_secs: 360 as unknown as bigint }),
-    ...Array.from({ length: 6 }, (_, index) => job({ task_id: "job-c" + index, title: "job " + (index + 1), elapsed_secs: (38 + index) as unknown as bigint })),
-    ...Array.from({ length: 2 }, (_, index) => job({ task_id: "job-f" + index, title: "lint workspace " + (index + 1), state: "failed", elapsed_secs: 12 as unknown as bigint, exit_code: (index === 0 ? 1 : 2) as unknown as bigint, failure_reason: index === 0 ? "vitest: settings.spec.ts expected Escape to return focus" : "eslint: 2 errors in settings.ts", output_available: index === 0, output_tail: index === 0 ? "FAIL src/settings.spec.ts\n  Escape returns focus to the trigger\n  expected: trigger, received: dialog" : null })),
-    job({ task_id: "job-s0", title: "fixture upload", state: "stopped", elapsed_secs: 180 as unknown as bigint }),
+    job({ task_id: "job-k2", title: "npm test -- keyboard", state: "running", ended_at: null, elapsed_secs: big(120), stoppable: true, worker_thread_id: "w-trace-replay-1" }),
+    job({ task_id: "job-k5", title: "vitest run settings", state: "running", ended_at: null, elapsed_secs: big(240), stoppable: true }),
+    job({ task_id: "job-k6", title: "docs link check", state: "running", ended_at: null, elapsed_secs: big(360) }),
+    ...Array.from({ length: 6 }, (_, index) => job({ task_id: "job-c" + index, title: "job " + (index + 1), elapsed_secs: big(38 + index) })),
+    ...Array.from({ length: 2 }, (_, index) => job({ task_id: "job-f" + index, title: "lint workspace " + (index + 1), state: "failed", elapsed_secs: big(12), exit_code: big(index === 0 ? 1 : 2), failure_reason: index === 0 ? "vitest: settings.spec.ts expected Escape to return focus" : "eslint: 2 errors in settings.ts", output_available: index === 0, output_tail: index === 0 ? "FAIL src/settings.spec.ts\n  Escape returns focus to the trigger\n  expected: trigger, received: dialog" : null })),
+    job({ task_id: "job-s0", title: "fixture upload", state: "stopped", elapsed_secs: big(180) }),
   ];
 }
 
 function viewOf(thread: Thread, ctx: CrewSessionMockContext): ThreadSessionView {
+  if (ctx.scenario === "crew-continuity") {
+    const continuity = continuityView(thread, ctx);
+    if (continuity) return continuity;
+  }
   const base = isInvoiceThread(thread, ctx.scenario) ? invoiceView(thread, ctx) : genericView(thread, ctx);
   const withG11 = g11ViewOf(ctx.scenario, base, ctx.now);
   const withExplain = ctx.scenario === "crew-explain-delegated-work" ? delegatedWorkExplainView(withG11) : withG11;
   // Synthetic-exact source fixture: t-done carries 10 plan steps + 8 shared tasks + these 12 jobs.
   return ctx.scenario === "crew-exact-source" && thread.id === "t-done" ? { ...withExplain, background_jobs: exactSourceJobs() } : withExplain;
+}
+
+/** Capture fixture: a non-goal Team thread with stopped siblings and a long-running Continuous run. */
+function continuityView(thread: Thread, ctx: CrewSessionMockContext): ThreadSessionView | null {
+  const base = genericView(thread, ctx);
+  const template = base.workers.find((worker) => worker.bot_id === "build") ?? base.workers[0];
+  if (!template) return null;
+  const continuous: CrewPolicyRead = {
+    saved_policy: { version: 1, mode: "continuous" }, effective_policy: { version: 1, mode: "continuous" },
+    fallback: false, turn_budget: 20, chief_wake_ceiling: 20,
+  };
+  const worker = (over: Partial<SessionWorker>): SessionWorker => ({
+    ...template, worker_thread_id: "w-build", task_id: "task-build", bot_id: "build", bot_name: "Builder", role: "builder",
+    group: "settled", status_label: "Stopped", last_activity_at: ctx.now, queue_depth: 0, source: "channel",
+    attempt_id: "task-build", plan: [], ...over,
+  });
+  if (thread.id === "t-tools-live") {
+    return { ...base, policy: continuous, workers: [
+      worker({ group: "settled", status_label: "Stopped", stop_code: "stopped" }),
+      worker({ worker_thread_id: "w-qa", task_id: "task-qa", bot_id: "qa", bot_name: "QA", role: "tester", group: "waiting", status_label: "Stopped · stalled", stop_code: "stalled", turns_used: 20, policy: continuous }),
+      worker({ worker_thread_id: "w-review", task_id: "task-review", bot_id: "review", bot_name: "Reviewer", role: "reviewer", stop_code: "stopped" }),
+    ] };
+  }
+  if (thread.id === "t-approval") {
+    return { ...base, policy: continuous, workers: [
+      worker({ worker_thread_id: "w-build", task_id: "task-build", group: "running", status_label: "Working", turns_used: 24, policy: continuous }),
+    ] };
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -86,13 +121,11 @@ export function createCrewSessionMock() {
   let extraDeliverables = new Map<string, SessionDeliverable[]>();
   let removedPaths = new Map<string, Set<string>>();
   let restoreOverrides = new Map<string, Record<string, unknown>>();
-  let restoreSelectionSeq = 0;
 
   const reset = () => {
     extraDeliverables = new Map();
     removedPaths = new Map();
     restoreOverrides = new Map();
-    restoreSelectionSeq = 0;
   };
 
   const restoreStateFor = (threadId: string, scenario: string, workerId: string): Record<string, unknown> | null => {
@@ -260,7 +293,7 @@ export function createCrewSessionMock() {
         if (totalBytes > 12288) return restoreError(422, "restore_over_cap", "Selection is " + totalBytes.toLocaleString("en-US") + " bytes; the limit is 12,288 bytes. Nothing was trimmed.");
         const items = restoreItemsFor(ids);
         const requested = {
-          state: "requested", episode: RESTORE_EPISODE, selection_id: selectionId || "sel-restore-" + (++restoreSelectionSeq), actor: "person",
+          state: "requested", episode: RESTORE_EPISODE, selection_id: selectionId, actor: "person",
           requested_at: ctx.now, applied_at: null, item_count: items.length, bytes: totalBytes, items, reason: null, note: RESTORE_NOTE,
         };
         restoreOverrides.set(thread.id + ":" + workerId, requested);

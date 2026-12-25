@@ -67,11 +67,9 @@ const model = (id: string, label: string, options: ModelOption[], extra: Partial
   id, label, description: null, is_default: false, custom: false, options, ...extra,
 });
 
-const repairMessage = "Orbyn’s bundled DeepSeek runtime is missing. Repair Orbyn to restore it.";
-
 /** The MCP-style six priority harnesses, a limited custom adapter and two OpenCode accounts. */
 export function workspaceEngines(scenario: string): EngineStatus[] {
-  const repair = scenario === "providers-repair";
+  const missing = scenario === "providers-deepseek-missing";
   const antigravityReady = scenario === "providers-antigravity-behavior";
   const setupRecovery = scenario === "providers-setup-recovery";
   const executableMissing = scenario === "providers-executable-missing";
@@ -79,11 +77,11 @@ export function workspaceEngines(scenario: string): EngineStatus[] {
     id: "deepseek",
     name: "DeepSeek Harness",
     tier: "acp",
-    version: repair ? null : "0.3.0-rc.2",
-    path: null,
-    installed: !repair,
-    problem: repair ? repairMessage : null,
-    auth: "not_applicable",
+    version: missing ? null : "0.3.0-rc.4",
+    path: missing ? null : "/opt/homebrew/bin/dsh",
+    installed: !missing,
+    problem: missing ? "DeepSeek was not found." : null,
+    auth: missing ? "unknown" : "logged_in",
     support: "untested",
     capabilities: caps({ steer: false, skill_delivery: ["prompt_bootstrap"] }),
   });
@@ -331,7 +329,6 @@ export const WORKSPACE_BINDING_SECRETS = [{ instance: "opencode_work", keys: ["O
 
 // ---------------------------------------------------------------- capability matrix (mirror of core declaration)
 
-const reasoning = (value: ReasoningControl): ReasoningControl => value;
 const values = (pairs: [string, string, boolean?][]): ModelOptionValue[] => pairs.map(([id, label, isDefault]) => level(id, label, isDefault === true));
 const enumControl = (optionId: string | undefined, label: string, pairs: [string, string, boolean?][], defaultId?: string): ReasoningControl => ({
   kind: "enumeration",
@@ -346,7 +343,7 @@ function matrixEntry(engineId: string, row: Omit<EngineControlMatrixEntry, "engi
 }
 
 const unknownRow = (engineId: string): EngineControlMatrixEntry => matrixEntry(engineId, {
-  reasoning: reasoning({ kind: "none", label: "", values: [] }),
+  reasoning: { kind: "none", label: "", values: [] },
   readback: "none",
   billing: "unknown",
   missing: ["reasoning", "service_tier", "model_readback"],
@@ -397,7 +394,7 @@ export function providerMatrix(engines: EngineStatus[]): EngineControlMatrix {
       missing: ["service_tier", "numeric_budget"],
     }, "1.5.31"),
     matrixEntry("opencode", {
-      reasoning: reasoning({ kind: "named_variant", option_id: "effort", label: "Variant", values: [] }),
+      reasoning: { kind: "named_variant", option_id: "effort", label: "Variant", values: [] },
       readback: "confirmed",
       billing: "unknown",
       missing: ["service_tier", "numeric_budget"],
@@ -422,7 +419,7 @@ export function providerMatrix(engines: EngineStatus[]): EngineControlMatrix {
 const runtimeOf = (entry: EngineStatus): ReadinessRuntime => {
   const family = entry.instance_of ?? entry.id;
   return {
-    source: family === "deepseek" ? "bundled" : family === "fake" || family === "stand-in" ? "unknown" : "external",
+    source: family === "fake" || family === "stand-in" ? "unknown" : "external",
     ...(entry.path === null ? {} : { path: entry.path }),
     ...(entry.version === null ? {} : { version: entry.version }),
   };
@@ -448,7 +445,6 @@ const actionsFor = (source: ReadinessRuntime["source"], first: ReadinessStep | u
   if (!first) return actions;
   if (first === "runtime_installed" || first === "runtime_reachable") {
     if (source === "external") push("locate_executable");
-    if (source === "bundled") push("repair");
     push("recheck");
   } else if (first === "authenticated") {
     push("sign_in");
@@ -458,7 +454,6 @@ const actionsFor = (source: ReadinessRuntime["source"], first: ReadinessStep | u
     push("recheck");
   } else {
     if (entry.start_issue?.kind === "signed_out") push("sign_in");
-    else if (source === "bundled") push("repair");
     push("recheck");
   }
   return actions;
@@ -496,7 +491,8 @@ export function providerReadiness(entry: EngineStatus, models: EngineModels | nu
           : stageOf("session_startable", "unknown", "No session has been started since the last probe."));
   const first = stages.find((stage) => stage.status !== "ready")?.step;
   const account = entry.account?.trim() ? entry.account.trim() : undefined;
-  const profile = entry.instance_of ? entry.id : undefined;
+  const splitName = entry.name.indexOf(" · ");
+  const profile = entry.instance_of ? (splitName >= 0 ? entry.name.slice(splitName + 3).trim() || entry.name : entry.name) : undefined;
   const key = `${entry.id}@local:${runtime.source}:${runtime.version ?? runtime.path ?? "-"}:${profile ?? "-"}:-:g1`;
   const evidence = models !== null && !models.fallback && models.error === null ? "live" : models !== null ? "cached" : "unverified";
   // Core sets last_good_at only for a live probe with no failed stage; a failing provider records none.
@@ -518,4 +514,3 @@ export function providerReadiness(entry: EngineStatus, models: EngineModels | nu
     evidence,
   };
 }
-

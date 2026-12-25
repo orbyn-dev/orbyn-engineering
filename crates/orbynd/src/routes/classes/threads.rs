@@ -321,4 +321,9 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "/api/projects/{id}/security-reviews/{report_id}/findings/{finding_id}",
         "updates the owner's local disposition on one private security review finding",
     ),
+    (
+        "POST",
+        "/api/threads/{id}/handoff-pin",
+        "pins a constraint that carries into future context handoffs",
+    ),
 ];

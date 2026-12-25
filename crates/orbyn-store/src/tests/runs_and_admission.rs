@@ -276,6 +276,50 @@ fn failed_result_and_sign_in_guidance_commit_together() {
 }
 
 #[test]
+fn deepseek_sign_in_required_emits_bundled_false() {
+    let f = fixture();
+    let project = f.store.thread(&f.thread).unwrap().project_id;
+    for engine in ["deepseek", "deepseek:chat"] {
+        let thread = f
+            .store
+            .create_thread(NewThread {
+                project_id: project.clone(),
+                title: engine.into(),
+                engine: engine.into(),
+                model: None,
+                cwd: "/repo".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap()
+            .id;
+        let run = running(&f.store, &thread);
+        let (closed, _) = f
+            .store
+            .finish_run_with_sign_in(
+                &run,
+                RunState::Failed,
+                Some("not signed in"),
+                Some(&json!({ "command": "dsh login" })),
+            )
+            .unwrap();
+        assert_eq!(closed.state, RunState::Failed);
+        let events = f.store.events_after(&thread, 0, 100).unwrap();
+        assert!(matches!(
+            &events[events.len() - 2].event,
+            AgUiEvent::Custom { name, value }
+                if name == "engine.sign_in_required"
+                    && value["engine"] == engine
+                    && value["bundled"] == false
+                    && value["command"] == "dsh login"
+        ));
+    }
+}
+
+#[test]
 fn stop_cannot_mark_a_terminal_or_foreign_owner_run() {
     let f = fixture();
     let run = running(&f.store, &f.thread);

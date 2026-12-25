@@ -26,7 +26,7 @@ fn sum_line(label: &str, left: u32, right: u32) -> Message {
 
 async fn socket(service: &Service, thread: &str, terminal: &str, observe: bool) -> Socket {
     let url = format!(
-        "{}/ws/terminal/{thread}/{terminal}?token={}&observe={observe}",
+        "{}/ws/terminal/{thread}/{terminal}?token={}&observe={observe}&browser=true",
         service.url.replacen("http", "ws", 1),
         service.token
     );
@@ -38,6 +38,7 @@ async fn until_seen(socket: &mut Socket, text: &str) -> bool {
     // PowerShell takes a while to start on a shared runner.
     tokio::time::timeout(Duration::from_secs(45), async {
         while let Some(Ok(frame)) = socket.next().await {
+            assert!(!frame.is_text(), "unexpected control frame");
             if let Message::Binary(bytes) = frame {
                 seen.push_str(&String::from_utf8_lossy(&bytes));
                 if seen.contains(text) {
@@ -302,4 +303,69 @@ async fn open_attention_items_are_read_for_a_known_thread_only() {
         .await
         .unwrap();
     assert_eq!(missing.status(), 404);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn browser_requests_follow_the_owning_shell_and_skip_observers() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, Options::default(), "codex").await;
+    let route = format!("/api/threads/{thread}/terminals");
+    let (status, named) = service
+        .send(&format!("{route}?browser=true"), json!({}))
+        .await;
+    assert_eq!(status, 201);
+    let id = named["id"].as_str().unwrap();
+    let second = TempDir::new();
+    let (other, other_thread) = setup(&second, Options::default(), "codex").await;
+    assert_ne!(thread, other_thread);
+    let host = other.url.replacen("http", "ws", 1);
+    let url = format!(
+        "{host}/ws/terminal/{other_thread}?token={}&browser=true",
+        other.token
+    );
+    let missing = connect_async(format!("{url}&observe=true")).await;
+    assert!(
+        matches!(missing, Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 404)
+    );
+    let mut main = connect_async(url).await.unwrap().0;
+    let mut split = socket(&service, &thread, id, false).await;
+    let mut observer = socket(&service, &thread, id, true).await;
+    for (socket, terminal, owner) in [
+        (&mut main, "main", &other_thread),
+        (&mut split, id, &thread),
+    ] {
+        let line = "case \"$BROWSER\" in /tmp/orbyn-*/orbyn-browser) \"$BROWSER\" 'https://user:pwd@localhost/' ; \"$BROWSER\" 'http://localhost:8123/a?b=1&c=2' ;; esac\r";
+        socket
+            .send(Message::binary(line.as_bytes().to_vec()))
+            .await
+            .unwrap();
+        let frame = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+                    break serde_json::from_str::<Value>(&text).unwrap();
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            frame,
+            json!({"type":"browser.open", "threadId":owner, "terminalId":terminal,
+            "url":"http://localhost:8123/a?b=1&c=2"})
+        );
+    }
+    split.send(sum_line("complete", 2, 3)).await.unwrap();
+    assert!(until_seen(&mut observer, "complete-5").await);
+
+    // Socket negotiation alone cannot change an older client's shell environment.
+    let legacy = open(&service, &thread, json!({})).await;
+    let mut plain = socket(&service, &thread, legacy["id"].as_str().unwrap(), false).await;
+    plain
+        .send(Message::binary(b"echo legacy-${BROWSER-unset}\r".to_vec()))
+        .await
+        .unwrap();
+    assert!(until_seen(&mut plain, "legacy-unset").await);
+    other.stop().await;
+    service.stop().await;
 }

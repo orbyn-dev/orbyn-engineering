@@ -216,7 +216,9 @@ impl EngineManager {
             run_id: None,
             detail: json!({ "engine": id, "from": before }),
         })?;
-        let result = self.run_update(id, plan, env_overrides, ran).await;
+        let result = self
+            .run_plan_command(id, &plan.program, &plan.args, env_overrides, "update", ran)
+            .await;
         let after = driver.probe().await;
         self.store.append_audit(&AuditRecord {
             actor: "system:update".into(),
@@ -237,23 +239,19 @@ impl EngineManager {
             }),
         })?;
         result?;
-        if after.version.is_none() {
+        let Some(after_version) = after.version else {
             return Err(CoreError::UpdateFailed(
                 "The update ran, but the engine no longer reports a version.".into(),
             ));
-        }
+        };
         // An installer's exit code says it finished, not that anything changed.
-        if after.version == before {
+        if Some(&after_version) == before.as_ref() {
             self.invalidate().await;
             return Err(CoreError::UpdateFailed(format!(
-                "The update ran, but this is still version {}.",
-                after.version.unwrap_or_default()
+                "The update ran, but this is still version {after_version}."
             )));
         }
         self.invalidate().await;
-        // Instances may share the installation, so every engine's list is read again.
-        self.model_reads.invalidate_all();
-        self.model_reads.announce("models");
         self.status(id).await
     }
 
@@ -403,19 +401,6 @@ impl EngineManager {
             }),
         })?;
         outcome.map(|(status, _)| status)
-    }
-
-    /// Runs the installer to the end, sending each line it prints as progress. It is
-    /// never stopped partway by a person: that could leave a half-written engine.
-    async fn run_update(
-        &self,
-        id: &str,
-        plan: &UpdatePlan,
-        env_overrides: &[(String, Option<String>)],
-        ran: &mut Ran,
-    ) -> Result<String> {
-        self.run_plan_command(id, &plan.program, &plan.args, env_overrides, "update", ran)
-            .await
     }
 
     async fn run_plan_command(

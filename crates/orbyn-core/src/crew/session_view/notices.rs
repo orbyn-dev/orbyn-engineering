@@ -15,9 +15,8 @@ use orbyn_contracts::{
 use super::monitor::{
     PlanHealth, QuietPolicy, classify_worker_plan, notice_of_progress, scan_progress,
 };
-use super::redistribute::{eligible_work_via_registry, role_label};
-use super::supervision_kernel::overlapping_writes_via_registry;
-use super::writes::{WriteScope, observed_changes};
+use super::redistribute::{eligible_work, role_label};
+use super::writes::{WriteScope, append_bot_write_scopes, observed_changes, overlapping_writes};
 use crate::app::Core;
 use crate::crew::plan_restore::plan_recovery;
 use crate::util::{parse_time, unix_now};
@@ -89,27 +88,8 @@ pub(super) fn f3_f4_f5_notices(
             observed,
         });
     }
-    for bot in bots {
-        if !matches!(
-            bot.state,
-            BotSessionState::Executing | BotSessionState::Acquiring | BotSessionState::Compacting
-        ) || bot.owned_paths.is_empty()
-        {
-            continue;
-        }
-        let worker = bot.worker_thread_id.as_deref();
-        let task_id = bot.active_task_id.as_deref().unwrap_or(bot.bot_id.as_str());
-        scopes.push(WriteScope {
-            owner: &bot.bot_name,
-            step_id: None,
-            task_id,
-            bot_id: &bot.bot_id,
-            worker_thread_id: worker,
-            declared: bot.owned_paths.clone(),
-            observed: observed_changes(core, worker),
-        });
-    }
-    for conflict in overlapping_writes_via_registry(core.integration_registry(), &scopes) {
+    append_bot_write_scopes(core, bots, &mut scopes);
+    for conflict in overlapping_writes(&scopes) {
         let first = &scopes[conflict.first];
         let second = &scopes[conflict.second];
         let reason = format!(
@@ -152,8 +132,7 @@ pub(super) fn f3_f4_f5_notices(
             })
             .map(|bot| bot.bot_id.to_ascii_lowercase())
             .collect();
-        for candidate in eligible_work_via_registry(
-            core.integration_registry(),
+        for candidate in eligible_work(
             &goal.plan,
             &goal.attempts,
             &goal.state,

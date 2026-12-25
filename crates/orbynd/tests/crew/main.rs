@@ -1,6 +1,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod counterexamples_routes;
 mod crew_accessibility_audit;
 mod crew_comment_fix;
 mod crew_digest_claim;

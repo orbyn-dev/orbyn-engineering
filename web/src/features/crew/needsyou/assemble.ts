@@ -6,26 +6,33 @@ import type { AutopilotSecondEngineNotice } from "../../../generated/AutopilotSe
 import type { AutopilotReviewItem } from "../../../generated/AutopilotReviewItem";
 import type { BackgroundCrew } from "../../../generated/BackgroundCrew";
 import type { BackgroundRun } from "../../../generated/BackgroundRun";
-import { modeName, plural } from "../autopilot/approvals/areas";
+import { plural } from "../../../lib/format";
+import { modeName } from "../autopilot/approvals/areas";
 import { stopOf } from "../autopilot/approvals/ledger";
 import type { ApprovalRow, Risk } from "../autopilot/approvals/model";
 import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
 import { SECRET_WHY, type TerminalWait } from "../../../product/state/terminalWaits";
 import { whenLong } from "../autopilot/approvals/when";
 import { friendlyBotName, looksLikeInternalId } from "../home/crewFormat";
-import { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard } from "./lowDisk";
+import { couldNotStartItems, couldNotStartNeedsSummaryItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard } from "./lowDisk";
 import { type NeedsItem } from "./model";
 export { only, rank, viewOf } from "./rank";
 
-export { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard };
+export { couldNotStartItems, couldNotStartNeedsSummaryItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard };
 
 const time = (text: string | null | undefined) => {
   const at = text ? Date.parse(text) : Number.NaN;
   return Number.isNaN(at) ? null : at;
 };
 
-/** The service's own kind, id and dismissible flag a shared-read row keeps, so its Dismiss can address the route. */
-const shared = (item: NeedsYouItem) => ({ serviceKind: item.kind, serviceId: item.id, dismissible: item.dismissible });
+/** The service's own kind, id, version tokens and dismissible flag a shared-read row keeps, so its Dismiss can address the route safely. */
+const shared = (item: NeedsYouItem) => ({
+  serviceKind: item.kind,
+  serviceId: item.id,
+  serviceSince: item.since,
+  ...(item.version ? { serviceVersion: item.version } : {}),
+  dismissible: item.dismissible,
+});
 
 /** What a row says when the service sent no name for its task or merge. A raw id is never a title: ids stay in `ref` and `serviceId`. */
 export const A_TASK = "A task";
@@ -174,6 +181,31 @@ export function manualCheckItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
       ref: item.id,
       ...(item.project_id ? { project: item.project_id } : {}),
     }));
+}
+
+/** The service's own sentence for a bounded repair proposal, when its item carries none. */
+export const REPAIR_PROPOSAL = "A watched feature has a bounded repair proposal waiting.";
+
+/**
+ * A watched feature with an open bounded repair proposal (`repair_proposal`): one row with the feature name, the
+ * proposal's reason and Open feature health, which goes to the project's Activity tab. Not dismissible: the proposal
+ * closes when passing revalidation restores the feature.
+ */
+export function repairProposalItems(read: { items: NeedsYouItem[] }): NeedsItem[] {
+  return read.items.map((item) => ({
+    id: "repair:" + item.id,
+    kind: "repair" as const,
+    title: nameOf(item) ?? "A watched feature",
+    risk: null,
+    undo: null,
+    from: "Feature health",
+    cost: item.reason?.trim() || REPAIR_PROPOSAL,
+    since: time(item.since),
+    ...shared(item),
+    actions: [{ key: "open" as const, label: "View feature health", primary: true }],
+    ref: item.id,
+    ...(item.project_id ? { project: item.project_id } : {}),
+  }));
 }
 
 /** How long a terminal has been silent, in the frames' words: "38 s", "1 min", "2 h". */
@@ -459,7 +491,7 @@ export function backgroundItems(runs: { crew: BackgroundCrew; runs: BackgroundRu
           cost: daily
             ? reason
             : run.stop_reason === "budget"
-              ? "The run stopped at its budget. The budget cannot be changed; turn the crew off, or create a new crew with a bigger budget."
+              ? "Budget limit reached (fixed at creation). Turn this crew off or create a new one with a higher budget."
               : (reason || "A command is held for your approval before the run can go on."),
           // The next step of a daily stop is to wait; the time is the one the sentence carries, never one made up here.
           hint: daily
@@ -503,8 +535,8 @@ export function watchItems(read: { items: NeedsYouItem[]; names: Record<string, 
         ? `Watch · ${name} · turned failing ${whenLong(item.since)}`
         : `Watch · ${name} · ${streak ? `${streak} checks in a row · one row since` : "one row since"} ${whenLong(item.since)}`,
       cost: failing
-        ? `${reason} This is raised once for this change and is meant not to repeat while the check keeps failing. It resolves itself when a check passes.`
-        : `${reason} One row for the whole stretch: it is updated at each later check, not repeated, and it resolves itself when a check passes.`,
+        ? `${reason} Raised once for this change; clears automatically when a check passes.`
+        : `${reason} Updates in place on later checks; clears automatically when a check passes.`,
       since: time(item.since),
       ...shared(item),
       actions: [{ key: "open" as const, label: "Open", primary: true }],

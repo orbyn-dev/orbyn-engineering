@@ -1,4 +1,5 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { expectDialogFits } from "./support/layout";
 
 const path = "/api/threads/t-done/session-plan";
 const secret = "PRIVATE source CSV observation";
@@ -11,21 +12,13 @@ const steps = [
   { id: "share", title: "Share export", completed: false, depends_on: ["review"] },
 ];
 
-async function fits(dialog: Locator) {
-  const clipped = await dialog.evaluate((root) => {
-    const boxes = [root, ...root.querySelectorAll(".dialog-body, .dialog-foot, details[open], li, button")];
-    return boxes.filter((box) => {
-      const rect = box.getBoundingClientRect();
-      return rect.left < -1 || rect.right > innerWidth + 1 || box.scrollWidth > box.clientWidth + 1;
-    }).map((box) => box.className || box.tagName);
-  });
-  expect(clipped).toEqual([]);
-}
+const fits = (dialog: Parameters<typeof expectDialogFits>[0]) =>
+  expectDialogFits(dialog, ".dialog-body, .dialog-foot, details[open], li, button");
 
 for (const width of [375, 1280]) {
   test(`Plan summary and linked progress preview are keyboard accessible at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 820 });
-    await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
+    await page.goto("/__mock/scenario/crew-empty?to=/%23/threads/t-done");
     const seed = await page.request.post(path, { data: {
       expected_revision: 0, plan: { id: "", title: "Invoice exports", markdown: "Review CSV.", constraints: "", steps },
     } });
@@ -43,10 +36,8 @@ for (const width of [375, 1280]) {
         writes.push(request.method() + " " + url);
       }
     });
-    if (width === 375) {
-      await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Session", exact: true }).click();
-    } else await page.getByRole("button", { name: "Session", exact: true }).click();
+    await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
     const session = page.getByRole("dialog", { name: "Explain how the event log resumes", exact: true });
     const toggle = session.getByText("Plan summary", { exact: true });
     await toggle.focus();

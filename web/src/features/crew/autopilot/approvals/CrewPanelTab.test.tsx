@@ -7,18 +7,18 @@ import type { CapacityState } from "../../../../generated/CapacityState";
 import type { Project } from "../../../../generated/Project";
 import type { ReviewCoverage } from "../../../../generated/ReviewCoverage";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { installMockFetch } from "../../../../test-support";
 import { CrewPanelTab } from "./CrewPanelTab";
 import { useCrewPanelFocus } from "./crewPanelFocus";
 import { useWatchFocus } from "./watchFocus";
-
 const project = { id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project;
 const planner = { id: "p-planner", name: "orbyn-planner", trusted: true, is_git: true, path: "/fixture/planner" } as Project;
 let mock: MockApi;
 
 beforeEach(() => {
   mock = installMockFetch();
-  window.location.hash = "";
+  window.location.hash = ""; useConnection.setState({ crewPreview: true });
   window.localStorage.clear();
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
   useWatchFocus.getState().clear();
@@ -48,7 +48,7 @@ describe("the Crew tab body", () => {
   it("says there is no git project instead of reading crews", async () => {
     useWorkspace.setState({ projects: { data: [], loading: false, error: null } });
     render(<CrewPanelTab />);
-    expect(await screen.findByText("No git project")).toBeVisible();
+    expect(await screen.findByText("Open a Git project")).toBeVisible();
     expect(screen.queryByRole("list", { name: "Background crews" })).toBeNull();
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
@@ -78,10 +78,10 @@ describe("the Crew tab body", () => {
     await screen.findByRole("list", { name: "Background crews" });
 
     await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-    expect(window.location.hash).toBe("#/crew/activity");
+    expect(window.location.hash).toBe("#/crew/activity?filter=watches");
 
     await user.click(screen.getByRole("button", { name: /^Fix failing CI/ }));
-    expect(window.location.hash).toBe("#/crew/activity");
+    expect(window.location.hash).toBe("#/crew/activity?filter=watches");
     expect(crewWrites()).toEqual([]);
     expect(vi.mocked(fetch).mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
   });
@@ -93,7 +93,7 @@ describe("the Crew tab body", () => {
     const list = await screen.findByRole("list", { name: "Background crews" });
     await user.click(within(list).getByText("Docs links").closest("button")!);
     expect(useWatchFocus.getState()).toMatchObject({ id: "bg-watch-docs", project: "p-app" });
-    expect(window.location.hash).toBe("#/crew/activity");
+    expect(window.location.hash).toBe("#/crew/activity?filter=watches");
     expect(crewWrites()).toEqual([]);
   });
 
@@ -110,7 +110,7 @@ describe("the Crew tab body", () => {
     expect(document.querySelector(".ap-error")).toBeNull();
   });
 
-  it("switches between Background and Merge queue via click and arrow keys, and navigates Open in Crew + cards to #/crew/review/merge-queue", async () => {
+  it("switches between Background and Merge queue via click and arrow keys, and keeps the merge queue view when opening Crew", async () => {
     mock.reset("crew-review-queue");
     const user = userEvent.setup();
     render(<CrewPanelTab />);
@@ -127,18 +127,18 @@ describe("the Crew tab body", () => {
     expect(bgTab).toHaveAttribute("aria-selected", "false");
 
     const queue = await screen.findByRole("region", { name: "Merge queue" });
-    expect(within(queue).getByText("task-keys")).toBeVisible();
+    expect(within(queue).getByText("Keys")).toBeVisible();
     expect(within(queue).getByText("Re-checking combined")).toBeVisible();
-    expect(within(queue).getByText("task-docs")).toBeVisible();
+    expect(within(queue).getByText("Docs")).toBeVisible();
     expect(screen.queryByRole("region", { name: "How the queue works" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Merging is code" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-    expect(window.location.hash).toBe("#/crew/activity?filter=reviewer");
+    expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&view=merge-queue");
 
     window.location.hash = "";
-    await user.click(within(queue).getByText("task-redirect").closest("button")!);
-    expect(window.location.hash).toBe("#/crew/activity?filter=reviewer");
+    await user.click(within(queue).getByText("Redirect").closest("button")!);
+    expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&view=merge-queue");
     expect(crewWrites()).toEqual([]);
 
     mqTab.focus();
@@ -170,7 +170,7 @@ describe("the Crew tab body", () => {
       expect(alert).toHaveTextContent("Can’t read the merge queue");
       failing = false;
       await user.click(within(alert).getByRole("button", { name: "Retry" }));
-      expect(await screen.findByText("task-keys")).toBeVisible();
+      expect(await screen.findByText("Keys")).toBeVisible();
       expect(screen.queryByRole("alert")).toBeNull();
       unmount();
     } finally {
@@ -184,7 +184,7 @@ describe("the Crew tab body", () => {
     render(<CrewPanelTab />);
     expect(screen.getByRole("tab", { name: "Merge queue" })).toHaveAttribute("aria-selected", "true");
     expect(useCrewPanelFocus.getState().view).toBeNull();
-    expect(await screen.findByText("task-keys")).toBeVisible();
+    expect(await screen.findByText("Keys")).toBeVisible();
 
     act(() => {
       useCrewPanelFocus.getState().ask("background");
@@ -302,7 +302,7 @@ describe("the Crew tab body", () => {
       expect(window.location.hash).toBe("");
 
       await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&project=p-planner");
+      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&view=dashboard&project=p-planner");
       expect(crewWrites()).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
@@ -405,7 +405,7 @@ describe("the Crew tab body", () => {
       expect(within(panel).getByRole("link", { name: "Limit settings" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
       expect(within(panel).getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer");
       await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer");
+      expect(window.location.hash).toBe("#/settings/crew/capacity?repo=p-app");
       expect(crewWrites()).toEqual([]);
       first.unmount();
 
@@ -590,7 +590,7 @@ describe("the Crew tab body", () => {
       const first = render(<CrewPanelTab />);
       expect(await screen.findByText("71%")).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&project=p-app");
+      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&view=dashboard&project=p-app");
       first.unmount();
 
       window.location.hash = "";
@@ -613,7 +613,7 @@ describe("the Crew tab body", () => {
       expect(await screen.findByText("86%")).toBeVisible();
       expect(screen.getByRole("radio", { name: "30 days" })).toHaveAttribute("aria-checked", "true");
       await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&project=p-planner");
+      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&view=dashboard&project=p-planner");
     } finally {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();

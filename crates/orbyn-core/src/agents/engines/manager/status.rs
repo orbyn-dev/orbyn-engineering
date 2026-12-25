@@ -1,3 +1,9 @@
+#[path = "latest_swr.rs"]
+mod latest_swr;
+#[cfg(test)]
+#[path = "status_tests.rs"]
+mod status_tests;
+
 use orbyn_contracts::{
     AuthState, EngineCompatibility, EngineInstalls, EngineStartIssueKind, EngineStatus, EngineTier,
     InstallOutcome,
@@ -8,7 +14,7 @@ use super::super::manifest::TestedManifest;
 use super::super::{
     EngineManager, install, lock, maintenance, notice, probe, start_issue, vendor_pages,
 };
-use super::latest_versions::{LookupOptions, ProviderLatestVersions};
+use super::latest_versions::ProviderLatestVersions;
 use crate::agents::driver::{EngineDriver, UpdatePlan};
 use crate::error::{CoreError, Result};
 
@@ -70,10 +76,22 @@ impl EngineManager {
     }
 
     pub async fn statuses(&self, refresh: bool) -> Result<Vec<EngineStatus>> {
-        let mut cached = self.statuses.lock().await;
-        if refresh || cached.is_none() {
-            // With provider checks off, only an asked-for refresh looks up the latest version.
-            let lookup = refresh || self.provider_checks_on();
+        let lookup = refresh || self.provider_checks_on();
+        let cached_statuses = {
+            let cached = self.statuses.lock().await;
+            if !refresh
+                && latest_swr::is_fresh(&self.native_operations)
+                && let Some(existing) = cached.as_ref()
+            {
+                Some(existing.clone())
+            } else {
+                None
+            }
+        };
+        let mut statuses = if let Some(existing) = cached_statuses {
+            existing
+        } else {
+            let start_gen = latest_swr::probe_gen(&self.native_operations);
             let drivers = self.all_drivers()?;
             if lookup
                 && self.config.lookup_latest
@@ -97,17 +115,36 @@ impl EngineManager {
                     );
                 }
             }
-            let mut statuses = Vec::new();
-            for driver in drivers {
-                // The cache holds what the probe saw: the start issue is overlaid on
-                // every read, so a start that failed since then still shows at once.
-                statuses.push(self.probe_status(driver.as_ref(), lookup).await);
+            // Probe drivers concurrently outside the mutex so reads and invalidations never block on I/O.
+            let probed = futures_util::future::join_all(
+                drivers
+                    .iter()
+                    .map(|driver| self.probe_status(driver.as_ref(), lookup)),
+            )
+            .await;
+            let mut cached = self.statuses.lock().await;
+            if latest_swr::commit_if_current(&self.native_operations, start_gen) {
+                *cached = Some(probed.clone());
+                probed
+            } else if !refresh
+                && latest_swr::is_fresh(&self.native_operations)
+                && let Some(fresh) = cached.as_ref()
+            {
+                fresh.clone()
+            } else {
+                probed
             }
-            *cached = Some(statuses);
-        }
-        let mut statuses = cached.clone().unwrap_or_default();
+        };
         let updating = lock(&self.updating);
         for status in &mut statuses {
+            if lookup
+                && self.config.lookup_latest
+                && status.installed
+                && let Some(latest) =
+                    latest_swr::overlay_last_known(&self.native_operations, &status.id)
+            {
+                status.latest = Some(latest);
+            }
             status.updating = updating.contains(&status.id);
             if status.tier == EngineTier::Acp
                 && !(status.id == "cursor"
@@ -154,9 +191,32 @@ impl EngineManager {
 
     /// Drops the cached list so the next read sees a changed engine set.
     pub async fn invalidate(&self) {
+        latest_swr::bump_and_clear(&self.native_operations, true);
         *self.statuses.lock().await = None;
         ProviderLatestVersions::global().clear();
         // An engine added, removed or updated: its old model list no longer holds.
+        self.model_reads.invalidate_all();
+        self.model_reads.announce("models");
+        lock(&self.variant_probes).clear();
+        self.changes.send_modify(|count| *count += 1);
+    }
+
+    /// Drops one engine's cached model catalog and known-models snapshot along with
+    /// the shared engine status/SWR caches so mutations (such as harness profile
+    /// edits or deletions) are visible immediately.
+    pub async fn invalidate_engine_catalog(&self, engine_id: &str) {
+        self.models.lock().await.remove(engine_id);
+        lock(&self.known_models).remove(engine_id);
+        self.invalidate().await;
+    }
+
+    /// Synchronous counterpart for credential mutations: drops cached statuses without awaiting
+    /// and bumps the probe generation so subsequent non-refresh reads re-probe even if locked.
+    pub(crate) fn invalidate_statuses_sync(&self) {
+        latest_swr::bump_and_clear(&self.native_operations, false);
+        if let Ok(mut cached) = self.statuses.try_lock() {
+            *cached = None;
+        }
         self.model_reads.invalidate_all();
         self.model_reads.announce("models");
         lock(&self.variant_probes).clear();
@@ -200,6 +260,48 @@ impl EngineManager {
         Ok(self
             .status_of(driver.as_ref(), self.provider_checks_on())
             .await)
+    }
+
+    /// Resolves non-secret usage identity (`backend`, `endpoint`, `runtime_version`) from
+    /// the cached engine status, configured instance, and driver family without probing.
+    pub(crate) async fn run_usage_context(
+        &self,
+        engine_id: &str,
+        driver: &dyn EngineDriver,
+        model: Option<String>,
+    ) -> crate::store::RunUsageContext {
+        let cached = self
+            .statuses
+            .lock()
+            .await
+            .as_ref()
+            .and_then(|list| list.iter().find(|s| s.id == engine_id).cloned());
+        let instance = self
+            .instances()
+            .ok()
+            .and_then(|list| list.into_iter().find(|one| one.id == engine_id));
+        let family = driver.family();
+        let backend = instance
+            .as_ref()
+            .map(|one| one.driver.trim().to_owned())
+            .filter(|text| !text.is_empty())
+            .or_else(|| cached.as_ref().and_then(|s| s.instance_of.clone()))
+            .or_else(|| (!family.trim().is_empty()).then_some(family));
+        let endpoint = instance
+            .as_ref()
+            .and_then(|one| one.base_url.as_deref().or(one.server_url.as_deref()))
+            .and_then(sanitize_endpoint_origin)
+            .or_else(|| cached.as_ref().and_then(|s| s.endpoint_origin.clone()));
+        let runtime_version = cached
+            .as_ref()
+            .and_then(|s| s.version.clone())
+            .filter(|v| !v.trim().is_empty());
+        crate::store::RunUsageContext {
+            model,
+            backend,
+            endpoint,
+            runtime_version,
+        }
     }
 
     /// The driver's status with the last start issue over it.
@@ -271,7 +373,15 @@ impl EngineManager {
             let program = path.to_string_lossy();
             if matches!(
                 family.as_str(),
-                "opencode" | "kiro" | "fx" | "antigravity" | "muse" | "pi" | "grok" | "gemini"
+                "opencode"
+                    | "kiro"
+                    | "fx"
+                    | "antigravity"
+                    | "muse"
+                    | "pi"
+                    | "grok"
+                    | "gemini"
+                    | "deepseek"
             ) && probe.version.is_none()
             {
                 probe.version = probe::probe_cli(&program, &["--version"]).await.version;
@@ -327,28 +437,21 @@ impl EngineManager {
                 None if descriptor.id.starts_with("acp-") => {
                     crate::agents::acp_registry::cached_latest_version(&descriptor.id)
                 }
-                None if self.config.lookup_latest && installed => {
-                    let source = resolved.latest_source.or_else(|| {
+                None if self.config.lookup_latest && installed => resolved
+                    .latest_source
+                    .or_else(|| {
                         driver
                             .npm_package()
                             .map(|pkg| maintenance::LatestVersionSource::Npm(pkg.to_owned()))
-                    });
-                    match source {
-                        Some(source) => {
-                            ProviderLatestVersions::global()
-                                .fetch_latest(
-                                    &self.http,
-                                    &source,
-                                    LookupOptions {
-                                        fresh: false,
-                                        fallback_to_stale: true,
-                                    },
-                                )
-                                .await
-                        }
-                        None => None,
-                    }
-                }
+                    })
+                    .and_then(|source| {
+                        latest_swr::fetch_latest_swr(
+                            &self.http,
+                            &source,
+                            &self.native_operations,
+                            &descriptor.id,
+                        )
+                    }),
                 None => None,
             }
         } else {
@@ -461,4 +564,36 @@ pub(in crate::agents::engines) fn compatibility(
         recommended_version: recommended,
         recommended_command,
     })
+}
+
+fn sanitize_endpoint_origin(raw: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(raw.trim()).ok()?;
+    let host = parsed.host_str()?;
+    let scheme = parsed.scheme();
+    if !matches!(scheme, "http" | "https") {
+        return None;
+    }
+    match parsed.port() {
+        Some(port) => Some(format!("{scheme}://{host}:{port}")),
+        None => Some(format!("{scheme}://{host}")),
+    }
+}
+
+#[cfg(test)]
+mod run_usage_context_tests {
+    use super::sanitize_endpoint_origin;
+
+    #[test]
+    fn sanitize_endpoint_origin_strips_userinfo_path_and_query() {
+        assert_eq!(
+            sanitize_endpoint_origin("https://user:secret@api.example.com:8443/v1/chat?key=1#frag"),
+            Some("https://api.example.com:8443".to_owned())
+        );
+        assert_eq!(
+            sanitize_endpoint_origin("http://127.0.0.1:4096/session"),
+            Some("http://127.0.0.1:4096".to_owned())
+        );
+        assert_eq!(sanitize_endpoint_origin("ftp://example.com/file"), None);
+        assert_eq!(sanitize_endpoint_origin("not-a-url"), None);
+    }
 }

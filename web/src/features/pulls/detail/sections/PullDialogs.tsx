@@ -1,8 +1,11 @@
+import { useState } from "react";
 import type { PullRequest, PullRequestDetail } from "../../../../api/types";
+import { ForgeIdentityBanner } from "../../../../product/ui/forge-identity/ForgeIdentityBanner";
 import { ConfirmDialog } from "../../../../ui/Dialog";
 import { Menu, type MenuItem } from "../../../../ui/Menu";
 import { Presence } from "../../../../ui/Presence";
 import { MergeDialog } from "../MergeDialog";
+import { usePullRepo } from "../pullRepo";
 
 export interface PullDialogsProps {
   projectId: string;
@@ -41,18 +44,27 @@ export function PullDialogs({
   onStale,
   onMerged,
 }: PullDialogsProps) {
+  const repoId = usePullRepo();
+  const [confirmBlocked, setConfirmBlocked] = useState(false);
   return (
     <>
       {confirm ? (
         <ConfirmDialog
-          title={confirm === "close" ? `Close #${number}?` : "Delete the branch?"}
+          title={confirm === "close" ? `Close #${number} without merging?` : "Delete the branch?"}
           confirmLabel={confirm === "close" ? "Close pull request" : "Delete branch"}
           tone="danger"
+          confirmDisabled={confirmBlocked}
           cancelFocus
           onClose={() => setConfirm(null)}
           onConfirm={() => onConfirmAction(confirm)}
         >
-          <p>{confirm === "close" ? `${pull.title} is closed without merging. It can be reopened.` : `${pull.head} is deleted from the forge.`}</p>
+          <ForgeIdentityBanner
+            projectId={projectId}
+            repoId={repoId}
+            onBlockedChange={setConfirmBlocked}
+            onManageAccounts={() => setConfirm(null)}
+          />
+          <p>{confirm === "close" ? `“${pull.title}” can be reopened later.` : `${pull.head} is deleted from the forge.`}</p>
         </ConfirmDialog>
       ) : null}
       {merging ? (

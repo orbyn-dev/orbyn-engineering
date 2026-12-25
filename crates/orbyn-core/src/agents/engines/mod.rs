@@ -41,6 +41,7 @@ use crate::agents::driver::{ModelCatalog, UpdatePlan};
 use crate::error::{CoreError, Result};
 use crate::host::terminal::TerminalManager;
 use crate::store::Store;
+use catalog::is_builtin_engine;
 use catalog_cache::CatalogCache;
 use known::known_engine;
 use manifest::TestedManifest;
@@ -70,20 +71,31 @@ pub struct EngineConfig {
     pub engine_host: Option<crate::agents::driver::host::HostConfig>,
     /// Where Option B per-instance Cursor browser auth files live (`<data_dir>/cursor-auth`).
     pub cursor_auth_dir: Option<PathBuf>,
-    /// The bundled DeepSeek Harness runtime folder this package ships, from
-    /// `ORBYN_DEEPSEEK_RUNTIME` (`deepseek` in the app resources). `None` means this
-    /// build ships no runtime, so DeepSeek is not offered at all; `Some` always uses
-    /// that folder and never PATH.
-    pub deepseek_runtime: Option<PathBuf>,
     /// Trusted local selector for compiled Kernel driver factories (`ORBYN_KERNEL_DRIVERS`).
     /// Defaults to `Legacy`, which keeps every legacy driver path unchanged.
     pub kernel_drivers: factory::KernelDriverSelector,
     /// Trusted local selector for compiled Kernel provider adapters (`ORBYN_KERNEL_PROVIDERS`).
     pub kernel_providers: crate::agents::providers::adapter::KernelProviderSelector,
+    /// Opt-in registration of the scripted `orbyn-harness` test driver
+    /// (`ORBYN_HARNESS_SCRIPTED_TEST=1`). Off by default; requires `harness-test-driver`.
+    pub harness_scripted_test: bool,
+    /// Native Orbyn Harness engine registration (`ORBYN_HARNESS_BETA=0` opts out). Default: true.
+    pub harness_beta: bool,
+    /// Opt-in registration of the read-only Orbyn Harness local fallback (`None` by default).
+    pub harness_readonly_beta: Option<crate::agents::driver::harness::OrbynHarnessConfig>,
+    /// Governed coding mode (`ORBYN_HARNESS_CODING_MODE=0` opts out). Default: true.
+    pub harness_coding_mode: bool,
+    /// Predeclared non-shell verification profiles for coding mode.
+    pub harness_verification_profiles:
+        Vec<crate::agents::driver::harness::ApprovedVerificationProfile>,
+    /// Lead-only Crew delegation policy (`ORBYN_HARNESS_CREW_DELEGATION=0` opts out).
+    pub harness_crew_delegation:
+        Option<crate::agents::driver::harness::crew_delegation::CrewDelegationPolicy>,
 }
 
 impl Default for EngineConfig {
     fn default() -> Self {
+        use crate::agents::driver::harness::default_crew_delegation_policy;
         Self {
             claude_program: "claude".into(),
             codex_program: "codex".into(),
@@ -96,11 +108,14 @@ impl Default for EngineConfig {
             approval_timeout: crate::app::DEFAULT_APPROVAL_TIMEOUT,
             engine_host: None,
             cursor_auth_dir: None,
-            deepseek_runtime: std::env::var_os("ORBYN_DEEPSEEK_RUNTIME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from),
-            kernel_drivers: factory::KernelDriverSelector::from_env(),
-            kernel_providers: crate::agents::providers::adapter::KernelProviderSelector::from_env(),
+            kernel_drivers: factory::KernelDriverSelector::Legacy,
+            kernel_providers: crate::agents::providers::adapter::KernelProviderSelector::Legacy,
+            harness_scripted_test: false,
+            harness_beta: true,
+            harness_readonly_beta: None,
+            harness_coding_mode: true,
+            harness_verification_profiles: Vec::new(),
+            harness_crew_delegation: Some(default_crew_delegation_policy()),
         }
     }
 }
@@ -117,9 +132,7 @@ pub struct EngineManager {
     http: reqwest::Client,
     config: EngineConfig,
     manifest: TestedManifest,
-    drivers: Mutex<Vec<Arc<dyn EngineDriver>>>,
-    registered_drivers: Mutex<Vec<Arc<dyn EngineDriver>>>,
-    legacy_drivers: Vec<Arc<dyn EngineDriver>>,
+    drivers: Mutex<Vec<DriverSlot>>,
     driver_registry: factory::DriverFactoryRegistry,
     provider_registry: crate::agents::providers::adapter::ProviderAdapterRegistry,
     /// The engine host's pools, when the service uses the host.
@@ -156,6 +169,12 @@ pub struct EngineManager {
     progress: tokio::sync::broadcast::Sender<EngineUpdateProgress>,
 }
 
+struct DriverSlot {
+    current: Arc<dyn EngineDriver>,
+    legacy: Option<Arc<dyn EngineDriver>>,
+    registered: bool,
+}
+
 impl EngineManager {
     pub fn new(
         store: Arc<Store>,
@@ -175,34 +194,12 @@ impl EngineManager {
             ClaudeDriver::new(config.claude_program.clone(), config.approval_timeout)
                 .with_task_tools(config.claude_task_tools),
         );
-        let claude = match &host {
-            Some(hub) => {
-                let settings = store.clone();
-                // Decided per run, with no restart; a read that fails fails the run rather than picking a path.
-                let path: crate::agents::driver::host::PathSetting = Arc::new(move || {
-                    crate::agents::driver::host::EnginePath::from_preference(
-                        &crate::settings::preferences::stored_preference(
-                            &settings,
-                            crate::settings::preferences::CLAUDE_ENGINE_PATH,
-                            None,
-                        )?,
-                    )
-                });
-                hub.wrap_claude(
-                    claude,
-                    config.claude_program.clone(),
-                    path,
-                    config.claude_task_tools,
-                )
-            }
-            None => claude,
-        };
         let data_dir = config
             .cache_dir
             .as_deref()
             .and_then(std::path::Path::parent)
             .map(std::path::Path::to_path_buf);
-        let mut drivers: Vec<Arc<dyn EngineDriver>> = vec![
+        let mut builtins: Vec<Arc<dyn EngineDriver>> = vec![
             claude,
             Arc::new(
                 CodexDriver::new(config.codex_program.clone(), config.codex_sandbox.clone())
@@ -220,7 +217,7 @@ impl EngineManager {
             && let Some(known) = known_engine("cursor")
         {
             let rust: Arc<dyn EngineDriver> = Arc::new(AcpDriver::known(known.as_custom(), known));
-            drivers.push(
+            builtins.push(
                 hub.wrap(
                     "cursor",
                     rust,
@@ -233,7 +230,85 @@ impl EngineManager {
                 ),
             );
         }
-        let legacy_drivers = drivers.clone();
+        let mut drivers: Vec<DriverSlot> = builtins
+            .into_iter()
+            .map(|driver| DriverSlot {
+                legacy: Some(Arc::clone(&driver)),
+                current: driver,
+                registered: false,
+            })
+            .collect();
+        if let Some(harness_cfg) = config.harness_readonly_beta.as_ref() {
+            let id = crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID;
+            let collides = drivers.iter().any(|s| s.current.descriptor().id == id)
+                || store
+                    .list_custom_engines()
+                    .map_or(true, |r| r.iter().any(|row| row.id == id));
+            if collides {
+                tracing::warn!(
+                    engine_id = id,
+                    "custom or existing engine already uses '{id}'; skipping Orbyn Harness registration"
+                );
+            } else {
+                match crate::agents::driver::harness::OrbynHarnessDriver::new(
+                    harness_cfg.clone(),
+                    Arc::clone(&store),
+                ) {
+                    Ok(driver) => {
+                        let coding = config.harness_coding_mode || harness_cfg.coding_enabled;
+                        let profiles = if harness_cfg.verification_profiles.is_empty() {
+                            config.harness_verification_profiles.clone()
+                        } else {
+                            harness_cfg.verification_profiles.clone()
+                        };
+                        let crew = harness_cfg
+                            .crew_delegation
+                            .clone()
+                            .or_else(|| config.harness_crew_delegation.clone());
+                        let driver = driver
+                            .with_coding_enabled(coding)
+                            .with_verification_profiles(profiles)
+                            .with_crew_delegation(crew);
+                        drivers.push(DriverSlot {
+                            current: Arc::new(driver),
+                            legacy: None,
+                            registered: true,
+                        });
+                    }
+                    Err(err) => {
+                        tracing::warn!(engine_id = id, error = %err, "invalid Orbyn Harness configuration; skipping")
+                    }
+                }
+            }
+        }
+        if config.harness_scripted_test {
+            #[cfg(any(test, feature = "harness-test-driver"))]
+            {
+                let id = crate::agents::driver::harness::SCRIPTED_HARNESS_ID;
+                let collides = drivers
+                    .iter()
+                    .any(|slot| slot.current.descriptor().id == id)
+                    || store
+                        .list_custom_engines()
+                        .is_ok_and(|rows| rows.iter().any(|row| row.id == id));
+                if !collides {
+                    drivers.push(DriverSlot {
+                        current: Arc::new(
+                            crate::agents::driver::harness::ScriptedHarnessDriver::from_prompt_directives()
+                                .with_store(Arc::clone(&store)),
+                        ),
+                        legacy: None,
+                        registered: true,
+                    });
+                }
+            }
+            #[cfg(not(any(test, feature = "harness-test-driver")))]
+            {
+                tracing::warn!(
+                    "ORBYN_HARNESS_SCRIPTED_TEST is set, but orbyn-core was built without the harness-test-driver feature; skipping registration"
+                );
+            }
+        }
         let driver_registry =
             factory::DriverFactoryRegistry::shipped(config.kernel_drivers.clone());
         let provider_registry = crate::agents::providers::adapter::ProviderAdapterRegistry::shipped(
@@ -253,8 +328,6 @@ impl EngineManager {
             config,
             manifest: TestedManifest::embedded(),
             drivers: Mutex::new(drivers),
-            registered_drivers: Mutex::new(Vec::new()),
-            legacy_drivers,
             driver_registry,
             provider_registry,
             host,
@@ -315,7 +388,17 @@ impl EngineManager {
 
     /// Adds a driver alongside the built-ins (takes precedence over compiled factories).
     pub fn register(&self, driver: Arc<dyn EngineDriver>) {
-        lock(&self.registered_drivers).push(driver);
+        lock(&self.drivers).push(DriverSlot {
+            current: driver,
+            legacy: None,
+            registered: true,
+        });
+    }
+
+    /// Stops new compiled factory and provider-adapter lookups at Core shutdown.
+    pub fn shutdown(&self) {
+        self.driver_registry.shutdown();
+        self.provider_registry.shutdown();
     }
 
     pub fn with_driver_registry(mut self, registry: factory::DriverFactoryRegistry) -> Self {
@@ -352,11 +435,9 @@ impl EngineManager {
     pub fn force_legacy_drivers(&self) {
         self.driver_registry.force_legacy_for_new_sessions();
         let mut slots = lock(&self.drivers);
-        for legacy in &self.legacy_drivers {
-            let id = legacy.descriptor().id;
-            match slots.iter_mut().find(|d| d.descriptor().id == id) {
-                Some(slot) => *slot = legacy.clone(),
-                None => slots.push(legacy.clone()),
+        for slot in slots.iter_mut() {
+            if let Some(legacy) = &slot.legacy {
+                slot.current = Arc::clone(legacy);
             }
         }
     }
@@ -365,22 +446,26 @@ impl EngineManager {
         &self,
         id: &str,
     ) -> Option<Arc<dyn EngineDriver>> {
-        let guard = lock(&self.registered_drivers);
-        guard.iter().find(|d| d.descriptor().id == id).cloned()
+        lock(&self.drivers)
+            .iter()
+            .find(|slot| slot.registered && slot.current.descriptor().id == id)
+            .map(|slot| Arc::clone(&slot.current))
     }
 
     pub(in crate::agents::engines) fn custom_shadow_for_factory(
         &self,
         id: &str,
     ) -> crate::error::Result<Option<orbyn_contracts::CustomEngine>> {
-        let hosted = lock(&self.drivers).iter().any(|d| d.descriptor().id == id);
-        if matches!(id, "claude" | "codex" | "deepseek") || hosted {
+        let hosted = lock(&self.drivers)
+            .iter()
+            .any(|slot| !slot.registered && slot.current.descriptor().id == id);
+        if is_builtin_engine(id) || hosted {
             return Ok(None);
         }
         let rows = self.store.list_custom_engines()?;
         Ok(rows
             .into_iter()
-            .find(|e| e.id == id && !known::is_bundled(&e.id)))
+            .find(|e| e.id == id && !is_builtin_engine(&e.id)))
     }
 
     pub(in crate::agents::engines) fn resolve_custom_driver(
@@ -441,7 +526,11 @@ impl EngineManager {
         custom_ids: &HashSet<String>,
         is_installed: &mut dyn FnMut(&known::KnownEngine) -> bool,
     ) -> crate::error::Result<Vec<Arc<dyn EngineDriver>>> {
-        let mut drivers = lock(&self.registered_drivers).clone();
+        let mut drivers: Vec<Arc<dyn EngineDriver>> = lock(&self.drivers)
+            .iter()
+            .filter(|slot| slot.registered)
+            .map(|slot| Arc::clone(&slot.current))
+            .collect();
         let ctx = self.factory_context();
         for family in self.driver_registry.active_families() {
             if drivers.iter().any(|d| d.descriptor().id == family) {
@@ -465,17 +554,6 @@ impl EngineManager {
             }
         }
         Ok(drivers)
-    }
-
-    pub(in crate::agents::engines) fn deepseek_bundled(
-        &self,
-    ) -> crate::agents::deepseek::runtime::Bundled {
-        let cache = self.config.cache_dir.as_deref();
-        let data = cache.and_then(std::path::Path::parent);
-        crate::agents::deepseek::runtime::resolve(self.config.deepseek_runtime.as_deref(), data)
-            .unwrap_or_else(|| crate::agents::deepseek::runtime::Bundled::Unavailable {
-                problem: "This Orbyn build does not include the DeepSeek runtime. Install a release build of Orbyn to use DeepSeek.".to_owned(),
-            })
     }
 
     /// The Cursor engine-host pool, when the Cursor host is active.

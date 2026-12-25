@@ -16,6 +16,7 @@ fn attempt(
     CrewGoalAttempt {
         task_id: task.into(),
         step_id: step.into(),
+        attempt_number: None,
         bot_id: "U2".into(),
         bot_name: "U2".into(),
         reason: "Owns it.".into(),

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch, setViewportWidth } from "../test-support";
 import { ApiFailure, api } from "../api/client";
-import type { EngineStatus } from "../api/types";
+import type { EngineStatus, FileDiff, LocalServer, ProjectFileView, PullRequest, PullRequestDetail } from "../api/types";
 import { createCursorThreadMock } from "../../mock/cursorThread";
 import { engines as fixtureEngines, engineTools, projects as fixtureProjects, threads as fixtureThreads } from "../../mock/fixtures";
 import { setCursorThreadApi } from "../features/cursorthread";
@@ -36,6 +36,25 @@ afterEach(() => {
 });
 
 const wait = { timeout: 8000 };
+const fileDiff = (path: string, additions: number, deletions: number): FileDiff => ({ path, status: "modified", additions, deletions, patch: "" });
+const twoDiffs: FileDiff[] = [fileDiff("a.ts", 3, 1), fileDiff("b.ts", 1, 2)];
+const samplePull: PullRequest = {
+  number: 142, title: "Return to the page people came from", url: "https://github.com/acme/orbyn/pull/142", state: "open", head: "fix/login", base: "main",
+  author: "ada", draft: false, updated_at: null, labels: [], review_state: null, checks_state: "pass",
+  checks: { total: 4, passing: 4, failing: 0, running: 0, failing_names: [] },
+};
+const samplePullDetail: PullRequestDetail = {
+  pull: samplePull, body: "", checks: null, comments: null, mergeable: "mergeable", reviewers: [],
+  head_sha: null, base_sha: null, additions: null, deletions: null, changed_files: null, maintainer_can_modify: null, auto_merge: false,
+};
+const sampleServer: LocalServer = { port: 5173, pid: 1, process: "node", in_checkout: true };
+const scriptsView = (entries: Array<[name: string, command: string]>): ProjectFileView => ({
+  path: "orbyn.toml", file: null, problem: null,
+  scripts: entries.map(([name, command]) => ({
+    id: null, name, command, icon: null, run_on_worktree_create: false, async: false, run_on_settle: false, preview_url: null, auto_open_preview: false,
+  })),
+});
+const fourScripts = scriptsView([["dev", "vite --port 5173"], ["typecheck", "tsc --noEmit"], ["lint", "eslint ."], ["build", "vite build"]]);
 /** The failure `client.ts` throws when the service cannot answer a read: the service’s code, status and sentence. */
 const readFailed = () => new ApiFailure("internal", "Orbyn hit an internal error. Check the service log.", 500);
 const threadMenu = () => screen.findByRole("button", { name: "Thread menu" }, wait);
@@ -144,14 +163,15 @@ describe("the Thread menu Details item and the right panel shell", () => {
     expect(activityTab()).toHaveAttribute("aria-selected", "true");
   });
 
-  it("opens inside the full-screen sheet with Back to thread on a phone-width window (500 px)", async () => {
+  it("opens inside the full-screen sheet with Close in the strip on a phone-width window (500 px)", async () => {
     setViewportWidth(500);
     const user = userEvent.setup();
     const { container } = render(<App />);
     await openDetails(user);
     expect(panel()).toHaveAttribute("data-mode", "sheet");
     expect(activityTab()).toHaveAttribute("aria-selected", "true");
-    expect(within(panel()!).getByRole("button", { name: "Back to thread" })).toBeVisible();
+    expect(within(panel()!).getByRole("button", { name: "Close side panel" })).toBeVisible();
+    expect(within(panel()!).queryByRole("button", { name: "Back to thread" })).toBeNull();
     expect(container.querySelector(".details-grab")).toBeNull();
     expect(screen.queryByRole("dialog", { name: "Thread details" })).toBeNull();
   });
@@ -165,17 +185,12 @@ describe("the Thread menu Details item and the right panel shell", () => {
     expect(activityTab()).toBeNull();
   });
 
-  it("closes the phone sheet when Back to thread or Close side panel is clicked", async () => {
+  it("closes the phone sheet when Close side panel is clicked", async () => {
     setViewportWidth(500);
     const user = userEvent.setup();
     render(<App />);
     await openDetails(user);
     expect(panel()).toHaveAttribute("data-mode", "sheet");
-    await user.click(within(panel()!).getByRole("button", { name: "Back to thread" }));
-    await waitFor(() => expect(panel()).toBeNull());
-
-    await openDetails(user);
-    expect(activityTab()).toHaveAttribute("aria-selected", "true");
     await user.click(within(panel()!).getByRole("button", { name: "Close side panel" }));
     await waitFor(() => expect(panel()).toBeNull());
   });
@@ -220,7 +235,7 @@ describe("the Thread menu Details item and the right panel shell", () => {
     await user.click(await threadMenu());
     const menu = await screen.findByRole("menu", { name: "Thread menu" });
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-      "Session", "Details", "Terminal", "Memory", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread",
+      "Session", "Linked threads", "Details", "Terminal", "Memory", "Settle", "Snooze…", "Rename", "Copy folder path", "Export transcript", "Archive", "Delete thread",
     ]);
     await user.click(within(menu).getByRole("menuitem", { name: "Delete thread" }));
     expect(await screen.findByRole("dialog", { name: /Delete “/ })).toBeInTheDocument();
@@ -281,7 +296,7 @@ describe("DetailsPanel rows", () => {
   });
 
   it("keeps the Changes counts already read when a later read of the diff fails", async () => {
-    const diff = vi.spyOn(api, "diff").mockResolvedValue([{ path: "a.ts", additions: 4, deletions: 3 }] as never);
+    const diff = vi.spyOn(api, "diff").mockResolvedValue([fileDiff("a.ts", 4, 3)]);
     renderDetails();
     expect(await within(card()!).findByText("· 1 file", { exact: false }, wait)).toBeInTheDocument();
     diff.mockRejectedValue(readFailed());
@@ -320,7 +335,7 @@ describe("DetailsPanel rows", () => {
   it("thread-details-empty: says so in quiet words, with no chevron, for a row with nothing to show", async () => {
     vi.spyOn(api, "diff").mockResolvedValue([]);
     vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([]);
-    vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({ scripts: [] } as never);
+    vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue(scriptsView([]));
     vi.spyOn(threadApi, "listScheduledTasks").mockResolvedValue([]);
     vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
     vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
@@ -337,7 +352,7 @@ describe("DetailsPanel rows", () => {
 
   it("thread-details-scripts: expands Scripts on Enter to each script with a Run button", async () => {
     const user = userEvent.setup();
-    vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({ scripts: [{ name: "dev", command: "vite --port 5173" }, { name: "lint", command: "eslint ." }] } as never);
+    vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue(scriptsView([["dev", "vite --port 5173"], ["lint", "eslint ."]]));
     renderDetails();
     const row = await within(card()!).findByRole("button", { name: /Scripts/ }, wait);
     expect(row).toHaveAttribute("aria-expanded", "false");
@@ -362,25 +377,12 @@ describe("DetailsPanel rows", () => {
   });
 
   it("thread-details: lists Changes, Pull requests, Local servers, Limits and Scripts in the card's order with what each reads", async () => {
-    vi.spyOn(api, "diff").mockResolvedValue([{ path: "a.ts", additions: 3, deletions: 1 }, { path: "b.ts", additions: 1, deletions: 2 }] as never);
-    vi.spyOn(pullsApi, "linked").mockResolvedValue([
-      {
-        number: 142, title: "Return to the page people came from", url: "https://github.com/acme/orbyn/pull/142", state: "open", head: "fix/login", base: "main",
-        author: "ada", draft: false, updated_at: null, labels: [], review_state: null, checks_state: "pass",
-        checks: { total: 4, passing: 4, failing: 0, running: 0, failing_names: [] },
-      },
-    ] as never);
+    vi.spyOn(api, "diff").mockResolvedValue(twoDiffs);
+    vi.spyOn(pullsApi, "linked").mockResolvedValue([samplePull]);
     vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
-    vi.spyOn(pullsApi, "detail").mockResolvedValue({ mergeable: "mergeable" } as never);
-    vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([{ port: 5173, pid: 1, process: "node", in_checkout: true }] as never);
-    vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({
-      scripts: [
-        { name: "dev", command: "vite --port 5173" },
-        { name: "typecheck", command: "tsc --noEmit" },
-        { name: "lint", command: "eslint ." },
-        { name: "build", command: "vite build" },
-      ],
-    } as never);
+    vi.spyOn(pullsApi, "detail").mockResolvedValue(samplePullDetail);
+    vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([sampleServer]);
+    vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue(fourScripts);
     renderDetails();
     expect(await within(card()!).findByText("4 scripts", {}, wait)).toBeInTheDocument();
     expect(within(card()!).getByText("dev · typecheck · lint · build")).toBeInTheDocument();
@@ -433,25 +435,12 @@ describe("DetailsPanel rows", () => {
         items: group.items.map((item) => ({ ...item, state: "ready" as const, reason: undefined, sign_in_url: undefined })),
       })),
     };
-    vi.spyOn(api, "diff").mockResolvedValue([{ path: "a.ts", additions: 3, deletions: 1 }, { path: "b.ts", additions: 1, deletions: 2 }] as never);
-    vi.spyOn(pullsApi, "linked").mockResolvedValue([
-      {
-        number: 142, title: "Return to the page people came from", url: "https://github.com/acme/orbyn/pull/142", state: "open", head: "fix/login", base: "main",
-        author: "ada", draft: false, updated_at: null, labels: [], review_state: null, checks_state: "pass",
-        checks: { total: 4, passing: 4, failing: 0, running: 0, failing_names: [] },
-      },
-    ] as never);
+    vi.spyOn(api, "diff").mockResolvedValue(twoDiffs);
+    vi.spyOn(pullsApi, "linked").mockResolvedValue([samplePull]);
     vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
-    vi.spyOn(pullsApi, "detail").mockResolvedValue({ mergeable: "mergeable" } as never);
-    vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([{ port: 5173, pid: 1, process: "node", in_checkout: true }] as never);
-    vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({
-      scripts: [
-        { name: "dev", command: "vite --port 5173" },
-        { name: "typecheck", command: "tsc --noEmit" },
-        { name: "lint", command: "eslint ." },
-        { name: "build", command: "vite build" },
-      ],
-    } as never);
+    vi.spyOn(pullsApi, "detail").mockResolvedValue(samplePullDetail);
+    vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([sampleServer]);
+    vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue(fourScripts);
     vi.spyOn(api, "threadTools").mockResolvedValue(readyTools);
 
     renderDetails(created, appProject(), [...fixtureEngines, goose]);
@@ -498,11 +487,11 @@ describe("DetailsPanel rows", () => {
     };
     setCursorThreadApi(createCursorThreadMock({ acknowledged: true, engines: ["kiro"] }));
     const created = { ...doneThread(), id: "t-kiro", engine: "kiro", title: "Fix login redirect", worktree: { path: "/repo/orbyn", branch: "fix/login", base: "main" } };
-    vi.spyOn(api, "diff").mockResolvedValue([{ path: "a.ts", additions: 3, deletions: 1 }, { path: "b.ts", additions: 1, deletions: 2 }] as never);
+    vi.spyOn(api, "diff").mockResolvedValue(twoDiffs);
     vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
     vi.spyOn(pullsApi, "watches").mockResolvedValue([]);
     vi.spyOn(threadApi, "listThreadServers").mockResolvedValue([]);
-    vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue({ scripts: [] } as never);
+    vi.spyOn(threadApi, "listThreadScripts").mockResolvedValue(scriptsView([]));
     vi.spyOn(api, "threadTools").mockResolvedValue({
       engine: "kiro",
       source: "check",
@@ -566,7 +555,8 @@ describe("Updates no-channel truth (packaged R31/R32)", () => {
       expect(within(tracks).getByRole("radio", { name: /^Stable/ })).toHaveTextContent("Current");
       expect(within(tracks).getByRole("radio", { name: /^Stable/ })).toHaveAttribute("aria-disabled", "true");
       expect(within(tracks).getByRole("radio", { name: /Nightly/ })).toHaveAttribute("aria-disabled", "true");
-      expect(screen.getByRole("switch", { name: "Background checks" })).toBeDisabled();
+      const mode = within(group).getByRole("radiogroup", { name: "Update mode" });
+      for (const radio of within(mode).getAllByRole("radio")) expect(radio).toBeDisabled();
       // The R31 API shape really is the legacy one; the UI treats its exact error as no-channel.
       expect(mock.updates.app.unconfigured).toBe(false);
       expect(mock.updates.error).toBe("This build has no update channel.");

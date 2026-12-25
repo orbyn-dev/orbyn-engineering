@@ -110,7 +110,8 @@ export function displayColour(value: string): string {
   const [r, g, b] = [match[1], match[2], match[3]].map(Number) as [number, number, number];
   const raw = match[4] === undefined ? 1 : match[5] ? Number(match[4]) / 100 : Number(match[4]);
   if (!(raw >= 0 && raw <= 1) || [r, g, b].some((channel) => channel > 255)) return value.trim();
-  if (raw === 1) return `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
-  const alpha = Number(raw.toFixed(3)).toString().replace(/^0/, "").padEnd(3, "0");
+  const rounded = Number(raw.toFixed(3));
+  if (rounded >= 1) return `#${[r, g, b].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+  const alpha = rounded === 0 ? "0" : rounded.toString().replace(/^0/, "").padEnd(3, "0");
   return `rgba(${r},${g},${b},${alpha})`;
 }

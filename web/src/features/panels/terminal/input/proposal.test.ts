@@ -39,7 +39,7 @@ describe("typed terminal proposal", () => {
     expect(acceptTypedProposal({ command: "export OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwx" })?.secret).toBe(true);
   });
   it("does not read text: a tagged string is not a proposal", () => {
-    expect(acceptTypedProposal("<proposed_command>ls</proposed_command>" as never)).toBeNull();
+    expect(acceptTypedProposal("<proposed_command>ls</proposed_command>")).toBeNull();
   });
 });
 

@@ -117,7 +117,7 @@ pub struct ShellCli {
 
 wire! {
 pub struct ShellPermission {
-    /// `accessibility` or `screen_recording`.
+    /// `accessibility`, `screen_recording`, or `microphone`.
     pub id: String,
     pub granted: bool,
 }

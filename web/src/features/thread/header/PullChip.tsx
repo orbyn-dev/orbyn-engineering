@@ -123,7 +123,7 @@ export function LinkForm({ thread, host = "The host", onDone, onCancel }: { thre
   );
 }
 
-function Row({ thread, row, onOpen, stepWatch, canWatch }: { thread: Thread; row: PullRow; onOpen(): void; stepWatch?: StepWatch; canWatch: boolean }) {
+function Row({ thread, row, onOpen, stepWatch, canWatch, keepOpenWhenEmpty }: { thread: Thread; row: PullRow; onOpen(): void; stepWatch?: StepWatch; canWatch: boolean; keepOpenWhenEmpty?: boolean }) {
   const { pull, repo } = row;
   const entry = useThreadPullEntry(thread.id);
   const setWatch = useThreadPulls((state) => state.setWatch);
@@ -139,12 +139,12 @@ function Row({ thread, row, onOpen, stepWatch, canWatch }: { thread: Thread; row
   const name = repo.name ? `${repo.name} ` : "";
   const unlink = async (from: HTMLElement) => {
     // Focus goes to the next row's first control, else the previous row's, else "Link a pull request…";
-    // the last row takes the chip with it, so then it goes to a stable element, the Details button.
+    // when the last row unmounts the header chip itself, focus returns to a stable header control.
     const row = from.closest(".pr-row");
     const sibling = (step: "nextElementSibling" | "previousElementSibling") =>
       row?.[step]?.matches(".pr-row") ? row[step]!.querySelector<HTMLElement>(".pr-open") : null;
     const last = (entry.pulls?.length ?? 0) <= 1;
-    const target = last
+    const target = last && !keepOpenWhenEmpty
       ? document.querySelector<HTMLElement>("[data-details-toggle], [aria-label='Thread menu']")
       : (sibling("nextElementSibling") ?? sibling("previousElementSibling") ?? row?.closest(".pr-pop")?.querySelector<HTMLElement>(".pr-link") ?? null);
     // Inside an open list the shared rule would refuse the target, so a row or "Link…" takes focus directly.
@@ -218,7 +218,7 @@ function Row({ thread, row, onOpen, stepWatch, canWatch }: { thread: Thread; row
  * Refresh and when it was read. The chip's popover and the details card's Pull requests row both
  * show this, so a change in one is a change in the other.
  */
-export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread: Thread; onOpen(): void; focusFirst?: boolean; sheet?: boolean }) {
+export function PullList({ thread, onOpen, focusFirst, sheet = false, keepOpenWhenEmpty = false }: { thread: Thread; onOpen(): void; focusFirst?: boolean; sheet?: boolean; keepOpenWhenEmpty?: boolean }) {
   const entry = useThreadPullEntry(thread.id);
   const refresh = useThreadPulls((state) => state.refresh);
   const load = useThreadPulls((state) => state.load);
@@ -246,7 +246,7 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread
     }
   }, [linking]);
   useEffect(() => {
-    if (focusFirst) root.current?.querySelector<HTMLElement>(".pr-open, .pr-retry")?.focus();
+    if (focusFirst) root.current?.querySelector<HTMLElement>(".pr-open, .pr-retry, .pr-link")?.focus();
   }, [focusFirst, loaded]);
   // Opening the list reads it again, so what it shows is current.
   useEffect(() => {
@@ -306,7 +306,7 @@ export function PullList({ thread, onOpen, focusFirst, sheet = false }: { thread
           </>
         ) : null
       ) : (
-        rows.map((row) => <Row key={rowKey(row)} thread={thread} row={row} onOpen={onOpen}
+        rows.map((row) => <Row key={rowKey(row)} thread={thread} row={row} onOpen={onOpen} keepOpenWhenEmpty={keepOpenWhenEmpty}
           canWatch={!remote && watches.data !== null && (row.repo.primary || !!row.repo.id)}
           stepWatch={watches.data?.find((watch) => watch.active && watch.thread_id === thread.id &&
             watch.project_id === thread.project_id && watch.repo_id === (row.repo.primary ? thread.project_id : row.repo.id) &&
@@ -347,6 +347,7 @@ export function PullChip({ thread }: { thread: Thread }) {
     void navigator.clipboard?.writeText(`#${first.number}`).then(() => pushToast(`Copied #${first.number}`));
   });
   if (pulls.length === 0 && !failed) return null;
+  const label = failed ? "PRs" : chipLabel(pulls);
   const heading = pulls.length === 1 ? "Pull requests" : pulls.length > 1 ? `${pulls.length} linked pull requests` : "Linked pull requests";
   return (
     <>
@@ -360,11 +361,11 @@ export function PullChip({ thread }: { thread: Thread }) {
         onClick={(event) => setOpen(open ? null : { anchor: event.currentTarget, sheet })}
       >
         {failed ? <TriangleAlert size={14} aria-hidden /> : <GitPullRequest size={14} aria-hidden />}
-        {failed ? "PRs" : chipLabel(pulls)}
+        {label}
         {failed ? null : <span className="pr-dot" data-tone={chipDot(pulls)} aria-hidden />}
       </button>
       {open ? (
-        <ToolbarPopover anchor={open.anchor} label="Pull requests" layout={open.sheet ? "sheet" : "popover"} width={392} closeNow={open.sheet && !sheet} onClose={() => setOpen(null)}>
+        <ToolbarPopover anchor={open.anchor} triggerLabel={label} label="Pull requests" layout={open.sheet ? "sheet" : "popover"} width={392} closeNow={open.sheet && !sheet} onClose={() => setOpen(null)}>
           {(dismiss) =>
             open.sheet ? (
               <>

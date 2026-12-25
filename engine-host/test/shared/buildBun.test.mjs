@@ -22,7 +22,7 @@ test("bunBuildArgs enables compile, minify, bytecode, package.json autoload, and
     "--no-compile-autoload-dotenv",
     "--no-compile-autoload-bunfig",
   ]);
-  const expectedExternalSdks = ["@anthropic-ai/claude-agent-sdk", "@cursor/sdk"];
+  const expectedExternalSdks = ["@cursor/sdk"];
   const actualExternalSdks = [];
   for (let i = 0; i < args.length - 1; i += 1) {
     if (args[i] === "--external") actualExternalSdks.push(args[i + 1]);

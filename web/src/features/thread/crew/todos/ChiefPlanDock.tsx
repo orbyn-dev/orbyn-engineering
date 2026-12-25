@@ -1,11 +1,11 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import type { SessionPlan } from "../../../../generated/SessionPlan";
-import { AWAKE, topics } from "../../../../lib/dataRefresh";
-import { useAsync } from "../../../../lib/useAsync";
+import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { onSessionPlanChanged, readSessionPlan } from "../../api";
+import { useSharedSessionPlan } from "../../session-plan/threadSessionStore";
 import { WorkflowPlanActions } from "../../../crew";
 import { ToDoDock, type TodoStep } from "./ToDoDock";
+import { latestLivePlan } from "./livePlan";
 import "./todos.css";
 
 /** Converts the attached SessionPlan's steps into the dock's to-do list, keeping source order. */
@@ -24,30 +24,30 @@ export function planTodoSteps(plan: SessionPlan | null | undefined): TodoStep[] 
   });
 }
 
-/** The Chief's attached plan above the Chief composer; absent or empty plans reserve no space. */
+/**
+ * One composer-tucked To-do pill for Solo and Chief threads. The live provider plan is shown
+ * while present; the attached SessionPlan is the fallback and still owns the workflow actions.
+ * Live and attached plans stay separate records and are never merged.
+ */
 export function ChiefPlanDock({ threadId }: { threadId: string }) {
-  const read = useAsync(
-    "crew-plan:" + threadId,
-    (signal) => readSessionPlan(threadId, signal),
-    { refreshOn: topics(AWAKE, "session-plan:" + threadId) },
+  const read = useSharedSessionPlan(threadId);
+  const logItems = useThreadLogs((state) => state.logs[threadId]?.items);
+  const liveSteps = useMemo(
+    () => latestLivePlan(logItems).map((step) => ({ text: step.text, status: step.status ?? null })),
+    [logItems],
   );
-  const reload = read.reloadNow;
-  useEffect(() => {
-    return onSessionPlanChanged((id) => {
-      if (id === threadId) void reload();
-    });
-  }, [threadId, reload]);
-  const steps = useMemo(() => planTodoSteps(read.data?.plan), [read.data]);
+  const attachedSteps = useMemo(() => planTodoSteps(read.data?.plan), [read.data]);
+  const steps = liveSteps.length > 0 ? liveSteps : attachedSteps;
   const plan = read.data?.plan ?? null;
   const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
   if (steps.length === 0) return null;
   const actions =
     plan && plan.steps.length > 0 && projectId ? (
-      <WorkflowPlanActions threadId={threadId} projectId={projectId} plan={plan} />
+      <WorkflowPlanActions threadId={threadId} projectId={projectId} plan={plan} showingLiveSteps={liveSteps.length > 0} />
     ) : null;
   return (
     <div className="crew-chief-plan">
-      <ToDoDock steps={steps} title="To-dos" actions={actions} />
+      <ToDoDock steps={steps} title="To-dos" footer={actions} />
     </div>
   );
 }

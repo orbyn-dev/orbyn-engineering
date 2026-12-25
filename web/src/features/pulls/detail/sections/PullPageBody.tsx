@@ -5,13 +5,14 @@ import { tabKeys } from "../../../../ui/tabKeys";
 import { ProofFromCrewCard, RunTab } from "../../../crew";
 import { ProviderNotice } from "../ProviderNotice";
 import { PullCode } from "../PullCode";
-import { PullConversation } from "../PullConversation";
+import { PullConversation, type PullConversationRead } from "../PullConversation";
 import { FilesCard } from "../PullDetailBlocks";
 import { PAGE_LABELS, type Tab } from "../PullDetailParts";
 import { PullGuide } from "../PullGuide";
 import { ChangeBreakdownCard } from "../PullLinkedCards";
 import type { useFileList } from "../pullRepo";
 import { Checks } from "../PullSummaryCards";
+import { PullArtifacts } from "./PullArtifacts";
 import { TimelineList, type TimelineRead } from "../PullTimeline";
 import { RequestedChangesEntry } from "../RequestChanges";
 import type { usePullChecks } from "../usePullChecks";
@@ -39,6 +40,7 @@ export interface PullPageBodyProps {
   review: ReturnType<typeof usePullReview>["review"];
   requested: ReturnType<typeof usePullReview>["requested"];
   activity: TimelineRead;
+  conversation: PullConversationRead;
   runTask: string | null;
   runPending: boolean;
   runResolved: boolean;
@@ -46,6 +48,40 @@ export interface PullPageBodyProps {
   side: ReactNode;
   reloadDetail: () => void;
   reloadDetailNow: () => void;
+}
+
+type TabBarProps = Pick<PullPageBodyProps, "tab" | "tabsId" | "pageOrder" | "counts" | "additions" | "deletions">
+  & Partial<Pick<PullPageBodyProps, "setTab">>;
+
+export function PullPageTabs({ tab, setTab, tabsId, pageOrder, counts, additions, deletions }: TabBarProps) {
+  return (
+    <div className="pull-page-tabbar">
+      <div className="pull-page-tabs" role="tablist" aria-label="Pull request" onKeyDown={setTab && ((event) => tabKeys(event, (at) => setTab(pageOrder[at] ?? "summary")))}>
+        {pageOrder.map((entry) => (
+          <button
+            key={entry}
+            type="button"
+            role="tab"
+            id={`${tabsId}-${entry}`}
+            aria-controls={`${tabsId}-panel`}
+            aria-selected={tab === entry}
+            tabIndex={tab === entry ? 0 : -1}
+            disabled={!setTab}
+            onClick={setTab && (() => setTab(entry))}
+          >
+            {PAGE_LABELS[entry]}
+            {counts[entry] !== undefined && counts[entry] !== null ? ` \u00b7 ${counts[entry]}` : ""}
+          </button>
+        ))}
+      </div>
+      {additions !== null ? (
+        <span className="pull-tab-diff pull-tab-diff-end" aria-label={`${Number(additions)} additions, ${Number(deletions ?? 0)} deletions`}>
+          <span className="pull-tab-add">+{Number(additions)}</span>
+          <span className="pull-tab-del">−{Number(deletions ?? 0)}</span>
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 export function PullPageBody({
@@ -70,6 +106,7 @@ export function PullPageBody({
   review,
   requested,
   activity,
+  conversation,
   runTask,
   runPending,
   runResolved,
@@ -80,31 +117,7 @@ export function PullPageBody({
 }: PullPageBodyProps) {
   return (
     <>
-      <div className="pull-page-tabbar">
-        <div className="pull-page-tabs" role="tablist" aria-label="Pull request" onKeyDown={(event) => tabKeys(event, (at) => setTab(pageOrder[at] ?? "summary"))}>
-          {pageOrder.map((entry) => (
-            <button
-              key={entry}
-              type="button"
-              role="tab"
-              id={`${tabsId}-${entry}`}
-              aria-controls={`${tabsId}-panel`}
-              aria-selected={tab === entry}
-              tabIndex={tab === entry ? 0 : -1}
-              onClick={() => setTab(entry)}
-            >
-              {PAGE_LABELS[entry]}
-              {counts[entry] !== undefined && counts[entry] !== null ? ` \u00b7 ${counts[entry]}` : ""}
-            </button>
-          ))}
-        </div>
-        {additions !== null ? (
-          <span className="pull-tab-diff pull-tab-diff-end" aria-label={`${Number(additions)} additions, ${Number(deletions ?? 0)} deletions`}>
-            <span className="pull-tab-add">+{Number(additions)}</span>
-            <span className="pull-tab-del">−{Number(deletions ?? 0)}</span>
-          </span>
-        ) : null}
-      </div>
+      <PullPageTabs {...{ tab, setTab, tabsId, pageOrder, counts, additions, deletions }} />
       <div className="pull-page-body" data-tab={tab} role="tabpanel" id={`${tabsId}-panel`} aria-labelledby={`${tabsId}-${tab}`}>
       {tab === "guide" || tab === "code" || tab === "timeline" || tab === "checks" || (tab === "run" && (runTask !== null || runPending)) ? (
         <div className="pull-cols">
@@ -115,15 +128,25 @@ export function PullPageBody({
               <PullCode review={review} projectId={projectId} number={number} headBranch={pull.head} head={head} expected={files} shared={fileList} onReviewed={reloadDetail} onStale={reloadDetailNow} />
             ) : tab === "timeline" ? (
               <>
-                <PullConversation review={review} projectId={projectId} number={number} />
-                <TimelineList events={activity} />
+                <PullConversation review={review} projectId={projectId} number={number} shared={conversation} />
+                <TimelineList
+                  events={activity}
+                  hasConversation={
+                    conversation.status === "loading"
+                    || (conversation.data?.comments.length ?? 0) > 0
+                    || (conversation.data?.threads.length ?? 0) > 0
+                  }
+                />
               </>
             ) : tab === "run" && runTask !== null ? (
               <RunTab task={runTask} pull={number} currentHead={current.head_sha} />
             ) : tab === "run" ? (
               <Loading label="Opening the run page" />
             ) : (
-              <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
+              <>
+                <Checks shared={scoped ? checkList : undefined} projectId={projectId} number={number} pull={pull} />
+                <PullArtifacts projectId={projectId} number={number} pullUrl={pull.url} forge={current.forge} headSha={current.head_sha} />
+              </>
             )}
           </div>
           <div className="pull-side">{side}</div>

@@ -11,8 +11,20 @@ use serde_json::json;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::store::MAX_CREW_WORKFLOWS;
+use crate::store::{MAX_CREW_WORKFLOWS, crew_workflow_revision};
 use crate::util::{new_id, now};
+
+#[path = "workflows/binding.rs"]
+mod binding;
+
+#[path = "workflows/change_proposals.rs"]
+pub mod change_proposals;
+
+#[path = "workflows/change_proposals_guard.rs"]
+mod change_proposals_guard;
+
+#[path = "workflows/change_proposals_types.rs"]
+mod change_proposals_types;
 
 /// One workflow name, label, prompt, check command and step count are bounded; the name is unique
 /// per project (case-insensitive) and every field is secret-scanned before it is stored.
@@ -315,10 +327,13 @@ pub(crate) fn workflow_from_goal(
     }
     validate_workflow(&name, &steps, &goal.plan)?;
     let stamp = now();
+    let revision = crew_workflow_revision(&name, &steps);
     Ok(CrewWorkflow {
         id: new_id(),
         project_id: String::new(),
         name,
+        version: 1,
+        revision,
         steps,
         created_at: stamp.clone(),
         updated_at: stamp,
@@ -408,6 +423,8 @@ pub(crate) fn summary(workflow: CrewWorkflow) -> CrewWorkflowSummary {
         id: workflow.id,
         project_id: workflow.project_id,
         name: workflow.name,
+        version: workflow.version,
+        revision: workflow.revision,
         step_count: u32::try_from(workflow.steps.len()).unwrap_or(u32::MAX),
         counts,
         steps: workflow.steps,
@@ -503,3 +520,19 @@ impl Core {
 #[cfg(test)]
 #[path = "workflows/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "workflows/binding_tests.rs"]
+mod binding_tests;
+
+#[cfg(test)]
+#[path = "workflows/change_proposals_tests.rs"]
+mod change_proposals_tests;
+
+#[cfg(test)]
+#[path = "workflows/change_proposals_guard_tests.rs"]
+mod change_proposals_guard_tests;
+
+#[cfg(test)]
+#[path = "workflows/supervised_bugfix_e2e_tests.rs"]
+mod supervised_bugfix_e2e_tests;

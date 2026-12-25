@@ -23,10 +23,10 @@ import { libraryReady, startService, type Service } from "./service";
  * Not covered: escape and revert lessons (they need a crew task merged through Review and a person's logged escape or
  * revert; the only seam, `seed-merges`, stores rows no task made).
  *
- * The crew worker runs on macOS only, so this spec skips elsewhere.
+ * Crew workers need macOS sandbox-exec or Linux Landlock/bwrap, so this spec skips on unsupported platforms.
  */
 
-test.skip(process.platform !== "darwin", "A crew worker runs on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const WINDOW = { width: 1280, height: 792 };
 const PAGE_READY = 30_000;
@@ -152,7 +152,7 @@ test("the lesson two real crew tasks wrote draws a link to each task, and each l
   await expect(page.getByRole("heading", { name: `This repository · ${projectName}` })).toBeVisible({ timeout: PAGE_READY });
   const row = page.locator(".cx-lsrow");
   await expect(row).toHaveCount(1, { timeout: PAGE_READY });
-  await row.getByRole("button", { name: "Open", exact: true }).click();
+  await row.getByRole("button", { name: /^Open lesson:/ }).click();
   await expect(page.getByRole("heading", { name: /^Crew › Lesson/ })).toBeVisible({ timeout: PAGE_READY });
 
   // The card's Source row names both tasks, each a link.

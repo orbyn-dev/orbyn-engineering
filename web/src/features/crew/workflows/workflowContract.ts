@@ -5,7 +5,6 @@
  * immediately drops prompt templates and check commands, so the UI only ever holds a safe view
  * (step label, kind, role and whether a prompt exists). Prompt text/commands never reach the DOM.
  */
-import type { CrewWorkflowCheck } from "../../../generated/CrewWorkflowCheck";
 import type { CrewWorkflowCounts } from "../../../generated/CrewWorkflowCounts";
 import type { CrewWorkflowRole } from "../../../generated/CrewWorkflowRole";
 import type { CrewWorkflowStepKind } from "../../../generated/CrewWorkflowStepKind";
@@ -74,7 +73,7 @@ function stepView(raw: unknown, index: number): WorkflowStepView | null {
   const kind: WorkflowStepKind = isKind(raw.kind) ? raw.kind : "work";
   const role: WorkflowRole = isRole(raw.role) ? raw.role : "builder";
   const depends = Array.isArray(raw.depends_on) ? raw.depends_on.filter((item): item is string => typeof item === "string") : [];
-  const check: CrewWorkflowCheck | null = isRecord(raw.check) ? (raw.check as unknown as CrewWorkflowCheck) : null;
+  const check = isRecord(raw.check) ? raw.check : null;
   const prompt = typeof raw.prompt_template === "string" ? raw.prompt_template : null;
   return {
     id,
@@ -200,8 +199,9 @@ export function validateWorkflowObjective(text: string): { ok: true; objective: 
   return { ok: true, objective: trimmed };
 }
 
-export function saveWorkflowInstruction(name: string, includePrompts: boolean): string {
-  return "Save this plan as a reusable workflow named " + JSON.stringify(name.trim()) + ". Include step prompts: " + (includePrompts ? "yes" : "no") + ".";
+export function saveWorkflowInstruction(name: string, includePrompts: boolean, showingLiveSteps = false): string {
+  const source = showingLiveSteps ? "the attached plan" : "this plan";
+  return "Save " + source + " as a reusable workflow named " + JSON.stringify(name.trim()) + ". Include step prompts: " + (includePrompts ? "yes" : "no") + ".";
 }
 
 export function workflowUseInstruction(workflow: Pick<WorkflowView, "name" | "id">, objective: string): string {

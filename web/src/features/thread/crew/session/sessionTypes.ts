@@ -39,8 +39,9 @@ export function sessionCheckpointOf(value: unknown): SessionCheckpoint | null {
 
 import type { SessionMonitoringEntry } from "../../../../generated/SessionMonitoringEntry";
 import type { SessionMonitoringRecord } from "../../../../generated/SessionMonitoringRecord";
+import type { SessionWakeSuppressed } from "../../../../generated/SessionWakeSuppressed";
 
-export type { SessionMonitoringEntry, SessionMonitoringRecord };
+export type { SessionMonitoringEntry, SessionMonitoringRecord, SessionWakeSuppressed };
 
 /**
  * Reads the optional Chief monitoring delivery/clear record from the session view. Malformed
@@ -118,4 +119,22 @@ export function sessionPlanRecoveryOf(worker: { plan_recovery?: unknown } | null
     ...(digest ? { plan_digest: digest } : {}),
     note,
   };
+}
+
+/** Reads the optional bounded skip records; malformed rows are ignored, never guessed. */
+export function sessionWakeSuppressedOf(value: unknown): SessionWakeSuppressed[] {
+  if (!Array.isArray(value)) return [];
+  const rows: SessionWakeSuppressed[] = [];
+  for (const raw of value) {
+    if (rows.length >= 20) break;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+    const row = raw as Record<string, unknown>;
+    const at = typeof row.at === "string" && row.at.trim() ? row.at : null;
+    const recheck = row.recheck === 1 || row.recheck === 2 ? row.recheck : null;
+    const next = row.next_check_secs === 60 || row.next_check_secs === 120 ? row.next_check_secs : null;
+    if (!at || row.edge !== "ci_recheck" || row.reason !== "redundant_unchanged" || !recheck || !next
+      || row.useful_work !== true || row.authority_recheck !== true) continue;
+    rows.push({ at, edge: "ci_recheck", reason: "redundant_unchanged", recheck, next_check_secs: next, useful_work: true, authority_recheck: true });
+  }
+  return rows;
 }

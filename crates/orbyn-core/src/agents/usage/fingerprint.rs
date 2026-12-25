@@ -2,9 +2,11 @@
 //! Reads only local credential files in-process to compute SHA-256 digests and
 //! never logs, stores, or returns raw tokens, emails, or file contents.
 
+#[cfg(test)]
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+#[cfg(test)]
 use orbyn_contracts::EngineLimits;
 use serde_json::Value;
 
@@ -149,7 +151,7 @@ pub(super) fn resolve_engine_fingerprint(
 }
 
 /// Returns `true` when at least two engines in `engines` share a non-empty `credential_fingerprint`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn has_shared_fingerprint_data(engines: &[EngineLimits]) -> bool {
     let mut seen = HashSet::new();
     for engine in engines {

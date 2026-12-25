@@ -70,7 +70,7 @@ export function forgeName(url: string | undefined): string {
 }
 
 export const WATCH_TIP =
-  "Tells you when a check fails, all checks pass, the branch conflicts with its base, or there are new comments or reviews. Yours are skipped.";
+  "Alerts on check failures, all checks passing, base conflicts, and others’ comments or reviews.";
 
 /** What a pull request's checks say, from the counts the service carries. */
 export interface ChecksWord {

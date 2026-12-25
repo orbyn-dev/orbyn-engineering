@@ -41,7 +41,9 @@ pub fn next_after_fire(
             let next = if previous_due > now {
                 previous_due
             } else {
-                previous_due + ((now - previous_due) / step + 1) * step
+                let elapsed = now.saturating_sub(previous_due);
+                let steps = (elapsed / step).saturating_add(1);
+                previous_due.saturating_add(steps.saturating_mul(step))
             };
             Ok(Some(next))
         }
@@ -49,7 +51,7 @@ pub fn next_after_fire(
             if previous_due > now {
                 Ok(Some(previous_due))
             } else {
-                next_fixed(schedule, now).map(Some)
+                next_fixed_after(schedule, now, Some(previous_due)).map(Some)
             }
         }
         _ => next_run(schedule, now),
@@ -57,6 +59,14 @@ pub fn next_after_fire(
 }
 
 fn next_fixed(schedule: &TaskSchedule, from: i64) -> Result<i64> {
+    next_fixed_after(schedule, from, None)
+}
+
+/// Computes the next wall-clock occurrence strictly after `from`. When `previous_due` is
+/// supplied (post-fire advancement), candidates on the same local calendar date in
+/// `schedule.utc_offset_minutes` are skipped so a DST fall-back offset shift cannot
+/// double-fire the same day's wall-clock slot.
+fn next_fixed_after(schedule: &TaskSchedule, from: i64, previous_due: Option<i64>) -> Result<i64> {
     let invalid = || CoreError::Invalid("Use a time like 09:30.".into());
     let (hour, minute) = schedule
         .time
@@ -65,12 +75,19 @@ fn next_fixed(schedule: &TaskSchedule, from: i64) -> Result<i64> {
         .ok_or_else(invalid)?;
     let hour: u8 = hour.parse().map_err(|_| invalid())?;
     let minute: u8 = minute.parse().map_err(|_| invalid())?;
-    let offset = UtcOffset::from_whole_seconds(schedule.utc_offset_minutes * 60)
+    let offset_secs = schedule
+        .utc_offset_minutes
+        .checked_mul(60)
+        .ok_or_else(|| CoreError::Invalid("That time zone offset is not valid.".into()))?;
+    let offset = UtcOffset::from_whole_seconds(offset_secs)
         .map_err(|_| CoreError::Invalid("That time zone offset is not valid.".into()))?;
     let start = OffsetDateTime::from_unix_timestamp(from)
         .map_err(|_| invalid())?
         .to_offset(offset);
-    for ahead in 0..8 {
+    let previous_date = previous_due
+        .and_then(|ts| OffsetDateTime::from_unix_timestamp(ts).ok())
+        .map(|dt| dt.to_offset(offset).date());
+    for ahead in 0..9 {
         let day = start + time::Duration::days(ahead);
         let at = day
             .replace_hour(hour)
@@ -80,12 +97,20 @@ fn next_fixed(schedule: &TaskSchedule, from: i64) -> Result<i64> {
             .map_err(|_| invalid())?;
         let weekday = at.weekday().number_days_from_sunday();
         if at.unix_timestamp() > from
+            && previous_date.is_none_or(|prev| at.date() > prev)
             && (schedule.weekdays.is_empty() || schedule.weekdays.contains(&weekday))
         {
             return Ok(at.unix_timestamp());
         }
     }
     Err(CoreError::Invalid("Choose at least one valid day.".into()))
+}
+
+pub(crate) fn rfc3339(unix: i64) -> Option<String> {
+    OffsetDateTime::from_unix_timestamp(unix)
+        .ok()?
+        .format(&time::format_description::well_known::Rfc3339)
+        .ok()
 }
 
 #[cfg(test)]
@@ -207,5 +232,45 @@ mod tests {
             rfc3339(next_run(&fixed(600), tuesday - 3600).unwrap().unwrap()).unwrap(),
             "2026-12-14T23:00:00Z"
         );
+    }
+
+    #[test]
+    fn dst_spring_forward_and_fall_back_never_double_fire_or_loop() {
+        let fixed = |time: &str, offset: i32, weekdays: Vec<u8>| TaskSchedule {
+            kind: "fixed_time".into(),
+            every_minutes: None,
+            time: Some(time.into()),
+            weekdays,
+            utc_offset_minutes: offset,
+            after_thread: None,
+            only_on_success: false,
+        };
+
+        // Fall-back repeated hour (US 2026-11-01): task fires at 01:30 EDT (-04:00 = 05:30Z).
+        // Thirty minutes later (06:00Z) clocks fall back to 01:00 EST (-05:00).
+        // next_after_fire must advance to 2026-11-02T01:30:00-05:00 (06:30Z next day)
+        // instead of double-firing at 2026-11-01T01:30:00-05:00 (06:30Z same day).
+        let fired_edt = parse_time("2026-11-01T01:30:00-04:00").unwrap();
+        let after_fallback = parse_time("2026-11-01T01:00:00-05:00").unwrap();
+        let next = next_after_fire(&fixed("01:30", -300, vec![]), fired_edt, after_fallback)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rfc3339(next).unwrap(), "2026-11-02T06:30:00Z");
+
+        // Sunday-only weekly schedule across fall-back advances cleanly to next Sunday (7 days).
+        let next_sunday =
+            next_after_fire(&fixed("01:30", -300, vec![0]), fired_edt, after_fallback)
+                .unwrap()
+                .unwrap();
+        assert_eq!(rfc3339(next_sunday).unwrap(), "2026-11-08T06:30:00Z");
+
+        // Spring-forward skipped hour (US 2026-03-08): task fired at 02:30 EST (-05:00 = 07:30Z);
+        // offset shifts to EDT (-04:00). 02:30 EDT (06:30Z) is already past, so next slot lands
+        // cleanly on 2026-03-09T02:30:00-04:00 (06:30Z) without looping.
+        let fired_est = parse_time("2026-03-08T02:30:00-05:00").unwrap();
+        let next_spring = next_after_fire(&fixed("02:30", -240, vec![]), fired_est, fired_est)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rfc3339(next_spring).unwrap(), "2026-03-09T06:30:00Z");
     }
 }

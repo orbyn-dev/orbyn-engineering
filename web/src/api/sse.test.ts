@@ -380,4 +380,70 @@ describe("followThread on the shared stream", () => {
     expect(statuses.at(-1)).toBe("live");
     stop();
   });
+
+  it("stays reconnecting and retries when onReconnect rejects instead of marking stream live", async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const encoder = new TextEncoder();
+    let push: (frame: unknown) => void = () => undefined;
+    let closeStream: () => void = () => undefined;
+    let streamCount = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        if (input === "/api/stream") {
+          streamCount += 1;
+          const id = `st-fail-${streamCount}`;
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              push = (frame) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+              closeStream = () => controller.close();
+              init?.signal?.addEventListener("abort", () => controller.error(new DOMException("Aborted", "AbortError")));
+              push({ stream_id: id, version: 1, epoch: "e1" });
+            },
+          });
+          return new Response(body, { status: 200 });
+        }
+        return new Response(null, { status: 204 });
+      }),
+    );
+
+    const received: number[] = [];
+    const statuses: StreamStatus[] = [];
+    let reconnectCalls = 0;
+
+    const stop = followThread("t-reconcile-fail", {
+      onEvents: (events) => received.push(...events.map((e) => e.seq)),
+      onStatus: (status) => statuses.push(status),
+      onReconnect: async () => {
+        reconnectCalls += 1;
+        if (reconnectCalls === 1) throw new Error("temporary reconcile error");
+      },
+      lastSeq: () => received.at(-1) ?? 0,
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses.at(-1)).toBe("live");
+
+    closeStream();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(reconnectCalls).toBe(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(statuses.at(-1)).toBe("reconnecting");
+
+    // Buffered events stay held while waiting for retry backoff.
+    push({ topic: "thread:t-reconcile-fail", seq: 2, event: { seq: 2, thread_id: "t-reconcile-fail", run_id: "r1", ts: "", event: { type: "RAW" } } });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(received).toEqual([]);
+    expect(statuses.at(-1)).toBe("reconnecting");
+
+    // Backoff fires -> retry succeeds -> buffered events drain and status turns live.
+    await vi.advanceTimersByTimeAsync(400);
+    expect(reconnectCalls).toBe(2);
+    expect(received).toEqual([2]);
+    expect(statuses.at(-1)).toBe("live");
+    stop();
+    warnSpy.mockRestore();
+  });
 });

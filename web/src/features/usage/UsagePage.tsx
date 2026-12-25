@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import "./usage.css";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { tabKeys } from "../../ui/tabKeys";
 import { api } from "./api";
 import { useCommand } from "../../product/shell/shortcuts";
@@ -17,6 +17,7 @@ import { ErrorState, Loading } from "../../product/ui/states";
 import { useUsageReport } from "./useUsageReport";
 import { useUsageScan } from "./useUsageScan";
 import { USAGE_PERIODS, USAGE_PREFS_KEY, defaultProviderLabel, formatOsLabel, orderedProviderIds, type UsageDays, type UsageMetric } from "./usageModel";
+import { UsageBudgetEditor } from "./budgets/UsageBudgetEditor";
 import { UsageAccounts, UsageView } from "./UsageView";
 import { UsageAgents } from "./agents/UsageAgents";
 import { UsageBilling } from "./UsageBilling";
@@ -39,21 +40,13 @@ const PREFS_KEY = USAGE_PREFS_KEY;
 /** Set once a usage report has loaded, so only the first visit says the history is being read. */
 const SEEN_KEY = "orbyn.usage.seen.v1";
 
-const TABS: { id: UsageMetric; label: string; title: string }[] = [
-  { id: "tokens", label: "Tokens", title: "Usage" },
-  { id: "cost", label: "Cost", title: "Usage · Cost" },
-  { id: "limits", label: "Limits", title: "Usage · Limits" },
-  { id: "billing", label: "Account billing", title: "Usage · Account billing" },
-  { id: "session", label: "Sessions", title: "Usage · Session" },
+const TABS: { id: UsageMetric; label: string }[] = [
+  { id: "tokens", label: "Tokens" },
+  { id: "cost", label: "Cost" },
+  { id: "limits", label: "Limits" },
+  { id: "billing", label: "Account billing" },
+  { id: "session", label: "Sessions" },
 ];
-
-const TITLES: Record<UsageMetric, string> = {
-  tokens: "Usage",
-  cost: "Usage · Cost",
-  limits: "Usage · Limits",
-  billing: "Usage · Account billing",
-  session: "Usage · Session",
-};
 
 /** What agents used, by day, provider and model, and the limits that matter most. */
 export function UsagePage() {
@@ -63,6 +56,8 @@ export function UsagePage() {
   const [device, setDevice] = useState<string>(saved?.device ?? "all");
   const [only, setOnly] = useState<string | null>(null);
   const tabsId = useId();
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [tabsScrollRight, setTabsScrollRight] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [envMenu, setEnvMenu] = useState<{ x: number; y: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -98,6 +93,31 @@ export function UsagePage() {
   useEffect(() => {
     writeJson(PREFS_KEY, { days, metric, device });
   }, [days, metric, device]);
+
+  const updateTabsScroll = useCallback(() => {
+    const el = tabsRef.current;
+    if (!el) {
+      setTabsScrollRight(false);
+      return;
+    }
+    setTabsScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
+  }, []);
+
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    el.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+    updateTabsScroll();
+  }, [metric, updateTabsScroll]);
+
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateTabsScroll);
+    observer.observe(el);
+    updateTabsScroll();
+    return () => observer.disconnect();
+  }, [updateTabsScroll]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -179,13 +199,16 @@ export function UsagePage() {
         }
       >
         <h1 tabIndex={-1} data-page-title>
-          {TITLES[metric] ?? "Usage"}
+          Usage
         </h1>
       </PageBar>
       <div
+        ref={tabsRef}
         className="usage-tabs"
         role="tablist"
         aria-label="Usage readings"
+        data-scroll-right={tabsScrollRight ? "true" : undefined}
+        onScroll={updateTabsScroll}
         onKeyDown={(event) => tabKeys(event, (at) => { const tab = TABS[at]; if (tab) setMetric(tab.id); })}
       >
         {TABS.map((tab) => (
@@ -317,7 +340,7 @@ export function UsagePage() {
               {usage.data ? (
                 <div className="usage-data" data-reveal={revealed || undefined}>
                   {metric === "billing" ? (
-                    <UsageBilling report={usage.data} days={days} only={only} now={now} nameOf={nameOf} onTab={setMetric} />
+                    <UsageBilling report={usage.data} days={days} only={only} now={now} nameOf={nameOf} />
                   ) : metric === "session" ? (
                     <UsageSessions
                       page={sessions.data}
@@ -333,15 +356,13 @@ export function UsagePage() {
                     />
                   ) : (
                     <>
+                      <UsageBudgetEditor engines={usage.data.engines} days={days} />
                       {metric === "cost" ? (
                         <UsageCostDetails
                           report={usage.data}
                           requests={requests.data}
-                          days={days}
                           only={only}
-                          now={now}
                           nameOf={nameOf}
-                          onTab={setMetric}
                           loadMore={() => void requests.loadMore()}
                         />
                       ) : (
@@ -352,7 +373,6 @@ export function UsagePage() {
                           only={only}
                           now={now}
                           nameOf={nameOf}
-                          onTab={setMetric}
                         />
                       )}
                       <UsageView

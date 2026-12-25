@@ -18,11 +18,11 @@ import { startService, type Service } from "./service";
  * #2742 (`flow-artifact-pruned`): closed-task artifact pruning end to end against the real
  * `orbynd` service, fake Claude worker, and Playwright UI.
  *
- * Crew workers run only on macOS, so this spec skips on every other platform.
+ * Crew workers run on macOS and Linux (Windows and other platforms refuse them), so this spec skips there.
  */
 
 test.describe.configure({ mode: "serial" });
-test.skip(process.platform !== "darwin", "A crew worker runs on macOS only.");
+test.skip(process.platform !== "darwin" && process.platform !== "linux", "Crew workers run on macOS and Linux only (Windows and other platforms refuse them).");
 
 const WINDOW = { width: 1500, height: 1000 };
 const PAGE_READY = 30_000;
@@ -236,7 +236,8 @@ test("retains log artifact on closed task, enforces person key on manual prune, 
   const drawer = page.getByRole("dialog");
   await expect(drawer).toBeVisible({ timeout: PAGE_READY });
   await expect(drawer).toContainText(outcome, { timeout: PAGE_READY });
-  await expect(drawer).toContainText("Failed");
+  await expect(drawer.locator("header").getByText("Stopped", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("region", { name: "Progress" })).toContainText("Failed");
 
   // Person key required: calling without x-orbyn-person is refused with 403 person_required.
   const denied = await rawCall(

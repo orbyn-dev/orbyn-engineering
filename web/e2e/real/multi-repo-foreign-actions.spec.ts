@@ -1,8 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openPanelTab, send, settled, startProject, type Service } from "./service";
+import { makeRepo, trustRepository, type TaskFolder } from "./service/multiRepo";
+import { openTabMenu, tabMenuAction } from "../support/workspacePanel";
 
 /**
  * F70 / #1060: a multi-repository thread's file tab of ANOTHER repository, through a real `orbynd` and the real page.
@@ -42,17 +44,6 @@ const PRIMARY_PNG = Buffer.from(
 const FOREIGN_SIZE = { width: 2, height: 3 };
 const PRIMARY_SIZE = { width: 3, height: 2 };
 
-interface RepoRow {
-  id: string;
-  name: string;
-  path: string;
-  trusted: boolean;
-}
-interface TaskFolder {
-  root: string;
-  branch: string;
-  repos: { repo_id: string; name: string; branch: string; trusted: boolean }[];
-}
 interface ThreadView {
   id: string;
   cwd: string;
@@ -69,27 +60,6 @@ let secondName = "";
 
 const git = (folder: string, ...args: string[]) => execFileSync("git", args, { cwd: folder, stdio: "ignore" });
 
-/** A real Git repository with one commit on main, beside the fixture project, holding the same-named files the primary also has. */
-function makeRepo(parent: string, name: string): string {
-  const path = join(parent, name);
-  mkdirSync(path);
-  writeFileSync(join(path, "notes.txt"), "# second base\n");
-  writeFileSync(join(path, "README.md"), `# ${name}\n`);
-  for (const args of [["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "First"]]) {
-    execFileSync("git", args, { cwd: path, stdio: "ignore" });
-  }
-  return path;
-}
-
-/** Registers and trusts one repository of the project through the real routes; a retry finds what it made already. */
-async function trustRepository(path: string): Promise<RepoRow> {
-  const view = await service.api<{ repositories: RepoRow[] }>("GET", `/api/projects/${projectId}/repos`);
-  const found = view.repositories.find((entry) => entry.path === path);
-  const repository = found ?? (await service.api<RepoRow>("POST", `/api/projects/${projectId}/repos/add-folder`, { path }));
-  if (!repository.trusted) await service.api("POST", `/api/projects/${projectId}/repos/${repository.id}/trust`);
-  return repository;
-}
-
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true }));
   // The same-named file is in both repositories before the thread is cut, so each worktree starts with it. The primary's
@@ -97,8 +67,8 @@ test.beforeAll(async () => {
   writeFileSync(join(service.repo, "notes.txt"), "primary base\n");
   git(service.repo, "add", "notes.txt");
   git(service.repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "A same-named file");
-  secondRepo = makeRepo(dirname(service.dataDir), "second-repo");
-  secondRepoId = (await trustRepository(secondRepo)).id;
+  secondRepo = makeRepo(dirname(service.dataDir), "second-repo", { extraFiles: { "notes.txt": "# second base\n" } });
+  secondRepoId = (await trustRepository(service, projectId, secondRepo)).id;
 
   // One thread in both repositories: one task folder, one worktree per repository on the thread's branch.
   const thread = await service.api<{ id: string }>("POST", `/api/projects/${projectId}/repo-threads`, {
@@ -228,7 +198,7 @@ test("a foreign tab's line comment, file chip and Copy path name its repository"
   await expect(fileChip).toHaveText(`${secondName}/README.md`);
 
   // Copy path is the file's absolute path: the thread's task folder, the repository's worktree folder, then the file.
-  await page.getByRole("button", { name: "Tab menu", exact: true }).click();
+  await openTabMenu(page);
   const copy = page.getByRole("menuitem", { name: "Copy path" });
   await expect(copy).toBeEnabled();
   await copy.click();
@@ -322,11 +292,11 @@ test("the primary repository's file tab names it, while an ordinary thread's tab
   const foreignGroup = await pickRepository(page, secondName, "second-only.txt");
   await openFile(foreignGroup, "README.md");
   // Give Changes and both same-named file tabs room outside the overflow menu.
-  await page.getByRole("button", { name: "Maximise panel", exact: true }).click();
+  await tabMenuAction(page, "Maximise panel");
   await expect(page.getByRole("tab", { name: `README.md (${secondName})`, exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: `README.md (${primaryName})`, exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "Restore", exact: true }).click();
+  await tabMenuAction(page, "Restore");
 
   // An ordinary thread in the same project keeps the file tab it always had: the command palette opens its file as the
   // thread's own tab, named by the file alone, and there is no repository chooser because it works in one repository.
@@ -337,7 +307,7 @@ test("the primary repository's file tab names it, while an ordinary thread's tab
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill("README.md");
-  await palette.getByRole("button", { name: /README\.md/ }).first().click();
+  await palette.getByRole("option", { name: /README\.md/ }).first().click();
   await expect(page.getByRole("tab", { name: "README.md", exact: true })).toBeVisible();
   await expect(page.locator(".ctx-title b")).toHaveText("README.md");
   await expect(page.locator(".files-viewer").getByRole("heading", { name: "Repo" })).toBeVisible();

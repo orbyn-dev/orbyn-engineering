@@ -15,12 +15,7 @@ const PANEL = {
   lineHeight: 1.55,
 } as const;
 
-/**
- * The named control that opens the notice, shared by Settings → About and the Welcome
- * page. It is a plain button, so the keyboard and a screen reader reach it the same way
- * as the open-source licence row's View, and `aria-expanded` says whether the document
- * below is showing. Each screen keeps its own open state and draws the panel itself.
- */
+/** Settings → About owns the open state and renders the notice below this button. */
 export function AppDataNoticeButton({ open, onToggle, label = "Read" }: { open: boolean; onToggle(): void; label?: string }) {
   return (
     <Button

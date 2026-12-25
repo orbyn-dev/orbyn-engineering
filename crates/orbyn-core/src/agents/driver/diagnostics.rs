@@ -141,10 +141,10 @@ pub fn is_limit_failure(text: &str) -> bool {
     .any(|phrase| lower.contains(phrase))
 }
 
-/// Auth failure message for bundled DeepSeek, pointing to connection settings rather than a CLI.
+/// Auth failure message for built-in DeepSeek API key storage, pointing to connection settings rather than a CLI.
 pub const BUNDLED_DEEPSEEK_AUTH_MESSAGE: &str = "DeepSeek isn't connected. Open connection settings to sign in or check your API key, then try again.";
 
-/// True for engines bundled into Orbyn (DeepSeek and its profiles).
+/// True for DeepSeek and its profiles, which use Orbyn's built-in API key storage.
 pub fn is_bundled_engine(engine_id: &str) -> bool {
     engine_id == "deepseek" || engine_id.starts_with("deepseek:")
 }
@@ -152,26 +152,30 @@ pub fn is_bundled_engine(engine_id: &str) -> bool {
 /// True for how the engines say they have no usable login.
 pub fn is_sign_in_failure(text: &str) -> bool {
     let lower = text.to_lowercase();
-    [
-        "not logged in",
-        "not signed in",
-        "please run /login",
-        "login required",
-        "authentication required",
-        "authentication_error",
-        "auth required",
-        "authrequired",
-        "invalid api key",
-        "unauthorized",
-        "status 401",
-        "401 unauthorized",
-        "token has expired",
-        "token expired",
-        "fx needs access to vercel ai gateway",
-        "isn't connected. open connection settings",
-    ]
-    .iter()
-    .any(|phrase| lower.contains(phrase))
+    let no_api_key = lower.contains("no api key") && !lower.contains("no api key required");
+    no_api_key
+        || [
+            "not logged in",
+            "not signed in",
+            "please run /login",
+            "login required",
+            "authentication required",
+            "authentication_error",
+            "auth required",
+            "authrequired",
+            "invalid api key",
+            "missing api key",
+            "missing_credential",
+            "unauthorized",
+            "status 401",
+            "401 unauthorized",
+            "token has expired",
+            "token expired",
+            "fx needs access to vercel ai gateway",
+            "isn't connected. open connection settings",
+        ]
+        .iter()
+        .any(|phrase| lower.contains(phrase))
 }
 
 /// The patterns a URL uses to carry a login or a credential: `scheme://user:pass@` and the values of
@@ -294,7 +298,7 @@ pub fn failure_message(text: &str, sign_in: Option<&str>) -> String {
     failure_message_for(text, sign_in, None)
 }
 
-/// Engine-aware variant of [`failure_message`]: bundled DeepSeek points to connection
+/// Engine-aware variant of [`failure_message`]: DeepSeek points to connection
 /// settings instead of generic CLI sign-in advice.
 pub fn failure_message_for(text: &str, sign_in: Option<&str>, engine_id: Option<&str>) -> String {
     let cleaned = outward(text);
@@ -507,6 +511,21 @@ mod tests {
             assert!(!msg.contains("dsh login"));
             assert!(is_sign_in_failure(&msg));
         }
+
+        // Exact raw dsh missing-credential errors must classify as sign-in failures.
+        for raw in [
+            r#"no API key for provider route "deepseek-official""#,
+            "missing api key for deepseek",
+            "error: missing_credential",
+        ] {
+            assert!(is_sign_in_failure(raw), "{raw}");
+            assert_eq!(
+                failure_message_for(raw, None, Some("deepseek")),
+                BUNDLED_DEEPSEEK_AUTH_MESSAGE,
+                "{raw}"
+            );
+        }
+        assert!(!is_sign_in_failure("no api key required for local model"));
 
         // External CLI engines keep their command or CLI wording.
         assert_eq!(

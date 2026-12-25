@@ -3,11 +3,14 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionPlan } from "../../../../generated/SessionPlan";
 import type { Thread } from "../../../../api/types";
+import { useThreadLogs } from "../../../../product/state/threadLogs";
+import { emptyLog } from "../../../../product/timeline/projection";
 import { useUi } from "../../../../product/state/ui";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { ChiefPlanDock } from "../../../thread/crew/todos/ChiefPlanDock";
 import { WorkflowPlanActions } from "../WorkflowPlanActions";
 import { WORKFLOW_COPY } from "../workflowContract";
+import { bugFixWorkflow, step } from "./test-support";
 
 interface Call { method: string; url: string; body?: unknown; }
 
@@ -26,19 +29,7 @@ const parent: Thread = {
   created_at: "2026-12-16T09:00:00Z", updated_at: "2026-12-16T10:00:00Z", active_run: null, last_run_state: null,
 };
 
-const step = (over: Record<string, unknown> = {}) => ({
-  id: "step-fix", label: "Reproduce the failing case", kind: "work", role: "builder", depends_on: [], review: false, ...over,
-});
-const bugFix = () => ({
-  id: "wf-qa-1", project_id: "p1", name: "Bug fix", step_count: 3,
-  counts: { work: 1, check: 1, review: 1, delivery: 0 },
-  steps: [
-    step(),
-    step({ id: "step-check", label: "Run the focused checks", kind: "check", role: "tester", depends_on: ["step-fix"], check: { kind: "command", commands: ["SECRET COMMAND"] } }),
-    step({ id: "step-review", label: "Review the fix", kind: "review", role: "reviewer", review: true, review_kind: "independent", depends_on: ["step-fix", "step-check"], prompt_template: "SECRET PROMPT {objective}" }),
-  ],
-  created_at: "2026-12-16T09:00:00Z", updated_at: "2026-12-16T10:00:00Z",
-});
+const bugFix = () => bugFixWorkflow({}, { reviewDependsOn: ["step-fix", "step-check"] });
 const release = () => ({
   id: "wf-qa-2", project_id: "p1", name: "Release", step_count: 4,
   counts: { work: 1, check: 1, review: 1, delivery: 1 },
@@ -94,6 +85,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useThreadLogs.setState({ logs: {} });
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   deleteStatus = 200;
@@ -322,16 +314,48 @@ describe("use workflow request", () => {
 });
 
 describe("Chief plan dock mount", () => {
-  it("shows Save as workflow and Workflows only when a current plan has steps and the thread's project is known", async () => {
+  it("names the attached plan as the workflow source while the dock shows live steps", async () => {
+    const user = userEvent.setup();
+    useWorkspace.setState({ threads: { lead: parent } });
+    useThreadLogs.setState({ logs: { lead: { ...emptyLog, items: [{
+      kind: "plan", key: "live", seq: 1, ts: parent.created_at, runId: "run-1",
+      steps: [{ text: "Review reconnect handling", status: "in_progress" }],
+    }] } } });
+    render(<ChiefPlanDock threadId="lead" />);
+    await user.click(await screen.findByRole("button", { name: /^To-dos/ }));
+    const dock = screen.getByRole("region", { name: "To-dos" });
+    expect(dock).toHaveTextContent("Review reconnect handling");
+    expect(dock).not.toHaveTextContent("Reproduce the approval timeout");
+    await user.click(await screen.findByRole("button", { name: "Save attached plan as workflow" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save attached plan as workflow" });
+    expect(dialog).toHaveTextContent("Steps from the attached plan");
+    expect(dialog).toHaveTextContent("Reproduce the approval timeout");
+    expect(dialog).not.toHaveTextContent("Review reconnect handling");
+    await user.type(within(dialog).getByLabelText("Workflow name"), "Approval triage");
+    await user.click(within(dialog).getByRole("button", { name: "Ask Chief to save" }));
+    expect(await screen.findByText(/Send it to save the attached plan/)).toBeVisible();
+    expect(useUi.getState().drafts["lead"]).toBe('Save the attached plan as a reusable workflow named "Approval triage". Include step prompts: yes.');
+    expect(nonGetCalls()).toHaveLength(0);
+  });
+
+  it("tucks Save as workflow and Workflows inside the expanded To-do dock only when a current plan has steps and the thread's project is known", async () => {
+    const user = userEvent.setup();
     useWorkspace.setState({ threads: { lead: parent } });
     const view = render(<ChiefPlanDock threadId="lead" />);
-    expect(await screen.findByRole("button", { name: "Workflows" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save as workflow" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^To-dos/ })).toBeInTheDocument();
+    const toggle = await screen.findByRole("button", { name: /^To-dos/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save as workflow" })).toBeNull();
+    await user.click(toggle);
+    const pill = screen.getByRole("region", { name: "To-dos" });
+    expect(within(pill).getByRole("button", { name: "Workflows" })).toBeInTheDocument();
+    expect(within(pill).getByRole("button", { name: "Save as workflow" })).toBeInTheDocument();
     view.unmount();
 
     useWorkspace.setState({ threads: {} });
     render(<ChiefPlanDock threadId="lead" />);
+    const noProjectToggle = await screen.findByRole("button", { name: /^To-dos/ });
+    await user.click(noProjectToggle);
     await waitFor(() => expect(screen.queryByRole("button", { name: "Workflows" })).toBeNull());
     expect(screen.queryByRole("button", { name: "Save as workflow" })).toBeNull();
   });

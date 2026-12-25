@@ -1,5 +1,7 @@
 import { ApiFailure, authHeaders, failureFrom, NETWORK_ERROR, request } from "./transport.ts";
+import { sha256Hex } from "./sha256.ts";
 import { serviceUrl } from "../origin.ts";
+import type { EditQueuedMessage } from "../../generated/EditQueuedMessage";
 import type { CreateBranch } from "../../generated/CreateBranch";
 import type { JjStatus } from "../../generated/JjStatus";
 import type { McpAppToolInfo } from "../../generated/McpAppToolInfo";
@@ -7,19 +9,22 @@ import type { ResolvedThreadPath } from "../../generated/ResolvedThreadPath";
 import type { ResolveThreadPath } from "../../generated/ResolveThreadPath";
 import type { RetryPreparation } from "../../generated/RetryPreparation";
 import type { RewindResult } from "../../generated/RewindResult";
+import type { SessionPlanAssignment } from "../../generated/SessionPlanAssignment";
 import type { StartRun } from "../../generated/StartRun";
 import type { SteerResult } from "../../generated/SteerResult";
 import type { SwitchBranch } from "../../generated/SwitchBranch";
 import type { TerminalAnswerYesNo } from "../../generated/TerminalAnswerYesNo";
 import type { TerminalAttentionAnswer } from "../../generated/TerminalAttentionAnswer";
 import type { TerminalAttentionOpen } from "../../generated/TerminalAttentionOpen";
+import type { ThreadBotsResponse } from "../../generated/ThreadBotsResponse";
 import type { ThreadSetup } from "../../generated/ThreadSetup";
+import type { ThreadTurnTotals } from "../../generated/ThreadTurnTotals";
 import type { WorkflowScript } from "../../generated/WorkflowScript";
 import type { WorkflowStop } from "../../generated/WorkflowStop";
 import type {
   Approval,
+  Attachment,
   AttachmentSource,
-  AttachmentWithSource,
   BranchInfo,
   Checkpoint,
   CommitInfo,
@@ -70,9 +75,14 @@ export const threadEndpoints = {
       confirmed: true,
     }),
   /** An MCP App's latest note for the model, sent with the thread's next turn. */
+  pendingMcpAppContext: (threadId: string) =>
+    request<{ pending: { render_id: string; note_id: string } | null }>("GET", `/api/threads/${q(threadId)}/mcp-app-context`),
   mcpAppContext: (threadId: string, renderId: string, text: string) =>
-    request<void>("PUT", `/api/threads/${q(threadId)}/mcp-apps/${q(renderId)}/context`, { text }),
-  clearMcpAppContext: (threadId: string) => request<void>("DELETE", `/api/threads/${q(threadId)}/mcp-app-context`),
+    request<{ render_id: string; note_id: string }>("PUT", `/api/threads/${q(threadId)}/mcp-apps/${q(renderId)}/context`, { receipt_text: text }),
+  clearFrameContext: (threadId: string, renderId: string, noteId: string) =>
+    request<void>("PUT", `/api/threads/${q(threadId)}/mcp-apps/${q(renderId)}/context`, { receipt_text: "", note_id: noteId }),
+  clearMcpAppContext: (threadId: string, renderId: string, noteId: string) =>
+    request<void>("DELETE", `/api/threads/${q(threadId)}/mcp-app-context?render_id=${q(renderId)}&note_id=${q(noteId)}`),
   queue: (threadId: string, signal?: AbortSignal) =>
     request<QueuedMessage[]>("GET", `/api/threads/${q(threadId)}/queue`, undefined, signal),
   enqueue: (threadId: string, prompt: string, attachmentIds: string[]) =>
@@ -93,7 +103,24 @@ export const threadEndpoints = {
   recoverSession: (threadId: string, runId: string, fresh: boolean) =>
     request<Run>("POST", `/api/threads/${q(threadId)}/runs/${q(runId)}/recover-session`, { fresh }),
   resumeQueue: (threadId: string) => request<void>("POST", `/api/threads/${q(threadId)}/queue/resume`),
-  removeQueued: (id: string) => request<void>("DELETE", `/api/queue/${q(id)}`),
+  reorderQueue: (threadId: string, id: string, beforeId: string | null, expectedIds: string[]) =>
+    request<QueuedMessage[]>("POST", `/api/threads/${q(threadId)}/queue/reorder`, {
+      id,
+      before_id: beforeId,
+      expected_ids: expectedIds,
+    }),
+  editQueued: (id: string, prompt: string, expectedPrompt?: string) =>
+    request<QueuedMessage>("PATCH", `/api/queue/${q(id)}`, {
+      prompt,
+      ...(expectedPrompt !== undefined ? { expected_prompt: expectedPrompt } : {}),
+    } satisfies EditQueuedMessage),
+  removeQueued: (id: string, expectedPrompt?: string) =>
+    request<void>(
+      "DELETE",
+      expectedPrompt === undefined
+        ? `/api/queue/${q(id)}`
+        : `/api/queue/${q(id)}?expected_prompt_sha256=${sha256Hex(expectedPrompt)}`,
+    ),
   sendQueuedNow: (id: string) => request<void>("POST", `/api/queue/${q(id)}/send-now`),
   steer: (threadId: string, prompt: string, messageId?: string) =>
     request<SteerResult>("POST", `/api/threads/${q(threadId)}/steer`, messageId ? { prompt, message_id: messageId } : { prompt }),
@@ -142,7 +169,7 @@ export const threadEndpoints = {
     request<JsonValue | null>("GET", `/api/threads/${q(threadId)}/usage`, undefined, signal),
   commands: (threadId: string, signal?: AbortSignal) =>
     request<SlashCommand[]>("GET", `/api/threads/${q(threadId)}/commands`, undefined, signal, { share: true }),
-  uploadAttachment: async (threadId: string, file: File): Promise<AttachmentWithSource> => {
+  uploadAttachment: async (threadId: string, file: File): Promise<Attachment> => {
     let response: Response;
     try {
       response = await fetch(serviceUrl(`/api/threads/${q(threadId)}/attachments?name=${q(file.name)}`), {
@@ -155,7 +182,7 @@ export const threadEndpoints = {
       throw new ApiFailure(NETWORK_ERROR, "Can't reach the Orbyn service.", 0);
     }
     if (!response.ok) throw await failureFrom(response);
-    return (await response.json()) as AttachmentWithSource;
+    return (await response.json()) as Attachment;
   },
 
   /**
@@ -210,6 +237,9 @@ export const threadEndpoints = {
     request<ResolvedThreadPath>("POST", `/api/threads/${q(threadId)}/paths/resolve`, body, signal),
   checkpoints: (threadId: string, signal?: AbortSignal) =>
     request<Checkpoint[]>("GET", `/api/threads/${q(threadId)}/checkpoints`, undefined, signal),
+  /** One lightweight read of each turn's added/removed lines and changed files across the thread's trusted repositories. */
+  turnTotals: (threadId: string, signal?: AbortSignal) =>
+    request<ThreadTurnTotals[]>("GET", `/api/threads/${q(threadId)}/turn-totals`, undefined, signal),
   runChanges: (threadId: string, runId: string, signal?: AbortSignal) =>
     request<RunChanges>("GET", `/api/threads/${q(threadId)}/runs/${q(runId)}/changes`, undefined, signal),
   rewindThread: (threadId: string, runId: string, restoreFiles: boolean) =>
@@ -242,3 +272,35 @@ export const threadEndpoints = {
   restoreWorkspace: (threadId: string, runId: string, point: RestorePoint) =>
     request<void>("POST", `/api/threads/${q(threadId)}/restore`, { run_id: runId, point }),
 };
+
+export function readAssignments(threadId: string, signal?: AbortSignal) {
+  return request<SessionPlanAssignment[]>("GET", `/api/threads/${q(threadId)}/session-plan/assignments`, undefined, signal);
+}
+
+export type ThreadBotsSummaryResult =
+  | { status: "ok"; threads: Record<string, ThreadBotsResponse> }
+  | { status: "not_found" }
+  | { status: "unavailable" };
+
+/** Fetches delegated bot summaries for up to 50 threads in one GET; `not_found` lets callers fall back. */
+export async function readCrewThreadBotsSummarySafe(
+  threadIds: readonly string[],
+  signal?: AbortSignal,
+): Promise<ThreadBotsSummaryResult> {
+  const unique = [...new Set(threadIds.map((id) => id.trim()).filter(Boolean))].slice(0, 50);
+  if (unique.length === 0) return { status: "ok", threads: {} };
+  try {
+    const query = unique.map(encodeURIComponent).join(",");
+    const data = await request<{ threads: Record<string, ThreadBotsResponse> }>(
+      "GET",
+      `/api/crew/threads/bots-summary?ids=${query}`,
+      undefined,
+      signal,
+      { share: true },
+    );
+    return { status: "ok", threads: data?.threads ?? {} };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    return error instanceof ApiFailure && error.status === 404 ? { status: "not_found" } : { status: "unavailable" };
+  }
+}

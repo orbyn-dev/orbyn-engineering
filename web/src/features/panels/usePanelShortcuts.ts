@@ -13,7 +13,7 @@ export function panelMenuRect(button: HTMLButtonElement) {
   return button.getBoundingClientRect();
 }
 
-/** Returns the plus button's ref. The keyboard routes to what the strip's buttons do: the plus button's list, and the maximise toggle (absent in the phone's sheet). */
+/** Returns the plus button's ref. The keyboard routes to the plus button's list and the maximise command (not available in the phone's sheet). */
 export function usePanelShortcuts(
   openList: (at: { x: number; y: number }) => void,
   toggleMaximize: (() => void) | null,

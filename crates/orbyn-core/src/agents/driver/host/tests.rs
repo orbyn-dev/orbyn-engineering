@@ -15,11 +15,10 @@ mod pi_attachments;
 mod pi_parity;
 mod pi_rollback;
 mod pool;
-mod real;
 mod runs;
 mod secrets;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -114,16 +113,6 @@ pub(super) fn driver(pool: &Arc<Pool>) -> HostDriver {
         Arc::new(ClaudeDriver::new("claude".into(), Duration::from_secs(1))),
         pool.clone(),
         "claude".into(),
-    )
-}
-
-/// A host driver whose Claude program is `node`, so a test of the real `claude` family
-/// never needs the person's engine binary. The stand-in is the host either way.
-pub(super) fn driver_on_node(pool: &Arc<Pool>, node: &Path) -> HostDriver {
-    HostDriver::new(
-        Arc::new(ClaudeDriver::new("claude".into(), Duration::from_secs(1))),
-        pool.clone(),
-        node.to_string_lossy().into_owned(),
     )
 }
 
@@ -239,6 +228,32 @@ impl Started {
         assert_eq!(finished.len(), 1, "exactly one Finished: {finished:?}");
         (events, finished.remove(0))
     }
+}
+
+pub(super) fn text_deltas(events: &[EngineEvent]) -> String {
+    use orbyn_contracts::AgUiEvent;
+    events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Agui(AgUiEvent::TextMessageContent { delta, .. }) => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(super) fn raw_requests(rig: &Rig) -> Vec<Value> {
+    rig.raw()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+pub(super) fn pi_spec_in(prompt: &str, prefix: &str) -> RunSpec {
+    let mut run = spec(prompt);
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    (run.run_dir, run.mcp_url) = (dir, None);
+    run
 }
 
 pub(super) async fn wait_for(pool: &Arc<Pool>, want: impl Fn(&HostState) -> bool, what: &str) {

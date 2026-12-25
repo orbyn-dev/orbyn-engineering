@@ -5,23 +5,26 @@
 mod checkout;
 mod diff_parse;
 mod exec;
+mod hardening_cache;
+mod restore;
 mod snapshot;
 mod unstage;
 mod worktree;
 
 pub use checkout::{checkout_changes, set_checkout_stage};
 pub use exec::is_git_repo;
+pub use restore::{preview_missing_worktree, restore_missing_worktree};
 pub use worktree::{RegisteredWorktree, WorktreeOptions};
 
 pub use diff_parse::{patch_chunk_is_for, per_file_patch_byte_exact, split_git_patch};
 pub use exec::{
     checkout_root, command, git, git_byte_exact, git_byte_exact_capped, git_hardened,
     git_hardened_capped, git_hardened_output_capped, git_raw, git_user, git_version,
-    primary_checkout, reads_attributes_from_source, text,
+    head_commit_blocking, primary_checkout, reads_attributes_from_source, text,
 };
 pub use snapshot::{
-    branch_diff, commit_diff, diff, diff_between, is_revision, recent_commits, restore_worktree,
-    same_tree, snapshot, staged_diff,
+    branch_diff, commit_diff, diff, diff_between, diff_between_totals, is_revision, recent_commits,
+    restore_worktree, same_tree, snapshot, staged_diff,
 };
 pub use unstage::{unstage_hunk, validate_unstage_hunk};
 #[allow(unused_imports)]

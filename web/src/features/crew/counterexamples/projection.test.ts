@@ -109,6 +109,9 @@ describe("crew.counterexample_finding projection", () => {
     ]);
     expect(withFallback.items).toHaveLength(1);
     expect(withFallback.items.some((one) => one.kind === "message" && one.text.includes("Fallback text"))).toBe(false);
+    // A comparison card also stays visible as its own row after the timeline is arranged.
+    const rows = arrangeTimeline(withFallback.items, withFallback.runs, null);
+    expect(rows.map((row) => row.kind)).toEqual(["counterexample_comparison"]);
     // A malformed payload is ignored so the plain fallback message stands.
     expect(readCounterexampleComparison({ comparisonId: "c1" }, { seq: 0, ts: "t", runId: null })).toBeNull();
     const malformed = applyEvents("t1", emptyLog, [

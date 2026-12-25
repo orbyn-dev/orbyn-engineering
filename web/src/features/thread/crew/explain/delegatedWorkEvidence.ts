@@ -1,6 +1,5 @@
 // G11 Phase 2: the dedicated Explain row for the authenticated `delegated_work` context source.
 // Only recorded metadata is shown; the W5 note already carries at/state/reason and the 8 counts.
-import type { JsonValue } from "../../../../api/types";
 import { asNumber, asRecord, asText, type EvidenceLevel, type EvidenceTone } from "./evidenceFormat";
 
 export const DELEGATED_WORK_SOURCE_NAME = "Delegated work status";
@@ -23,7 +22,7 @@ type DelegatedRowBase = {
   note: string | null;
 };
 
-function fallbackDetail(body: Record<string, JsonValue>): string {
+function fallbackDetail(body: Record<string, unknown>): string {
   const state = asText(body.state) ?? "unknown";
   const reason = asText(body.reason);
   const at = asText(body.at) ?? "time unknown";
@@ -40,7 +39,7 @@ function fallbackDetail(body: Record<string, JsonValue>): string {
 
 /** One dedicated Explain row for the recorded delegated-work source; raw fallback is not used for this kind. */
 export function delegatedWorkRow(base: DelegatedRowBase, declared: string | null, origin: string, record: unknown, index: number) {
-  const body = (asRecord(record as JsonValue | undefined) ?? {}) as Record<string, JsonValue>;
+  const body = asRecord(record) ?? {};
   const state = asText(body.state) ?? "unknown";
   const reason = asText(body.reason) ?? null;
   const counts = COUNT_KEYS.map((key) => asNumber(body[key]) ?? 0);

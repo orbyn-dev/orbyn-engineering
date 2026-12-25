@@ -327,7 +327,6 @@ describe("ExplainPanel", () => {
 
   it("shows a since-previous-checkpoint progress report in the Timeline tab from the loaded records only", async () => {
     const user = userEvent.setup();
-    const event = (seq: number, name: string, value: unknown, ts: string): WireThreadEvent => custom(seq, name, value, ts);
     const tool = (key: string, seq: number, ts: string, name: string, args: unknown, over: Record<string, unknown> = {}): ThreadItem => ({
       kind: "tool", key, callId: key, seq, ts, runId: "r1", name,
       args: typeof args === "string" ? args : JSON.stringify(args),
@@ -356,10 +355,10 @@ describe("ExplainPanel", () => {
     setup({
       items: progressItems,
       evidenceEvents: [
-        event(2, "context.compacting", {}, at(10, 0, 59)),
-        event(2, "context.compacted", { beforeTokens: 18100, afterTokens: 10420 }, at(10, 1)),
-        event(3, "context.injection", { instructions: { complete: false, omitted: ["docs/CLAUDE.md"] } }, at(10, 2)),
-        event(10, "context.compaction_failed", { message: "provider closed" }, at(10, 8)),
+        custom(2, "context.compacting", {}, at(10, 0, 59)),
+        custom(2, "context.compacted", { beforeTokens: 18100, afterTokens: 10420 }, at(10, 1)),
+        custom(3, "context.injection", { instructions: { complete: false, omitted: ["docs/CLAUDE.md"] } }, at(10, 2)),
+        custom(10, "context.compaction_failed", { message: "provider closed" }, at(10, 8)),
       ],
       questions,
     });

@@ -2,9 +2,11 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { PreviewNav } from "../../shared/preview-nav";
 import { LiveEscapes } from "./LiveEscapes";
-import { log, posts, project, row, stubFetch, type Answer, type Call } from "./support";
+import { LiveRouteCounts } from "./LiveRouteCounts";
+import { areaCounts, log, posts, project, row, stubFetch, stubWidth, type Answer, type Call } from "./support";
 
 let calls: Call[] = [];
 let answers: {
@@ -16,10 +18,12 @@ let answers: {
   detail: Answer;
   decide: Answer;
   gap: Answer;
+  counts?: Answer;
 };
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = {
     preview: { status: 200, body: { enabled: true } },
     projects: { status: 200, body: [project] },
@@ -35,14 +39,17 @@ beforeEach(() => {
 });
 
 describe("the escape log on the real routes", () => {
-  it("counts the three states apart, never adds them, and shows no rate", async () => {
+  it("counts the three states apart, never adds them, and omits unbuilt Not measured tiles and rate stubs", async () => {
     render(<LiveEscapes view="log" />);
     expect(await screen.findByText("Escapes")).toBeInTheDocument();
     expect(screen.getByText(/2 possible · 1 dismissed, counted apart and never added/)).toBeInTheDocument();
-    expect(screen.getByText(/of 38 merges · last 60 days · Rate: Not measured/)).toBeInTheDocument();
+    expect(screen.getByText(/of 38 merges · last 60 days$/)).toBeInTheDocument();
     expect(screen.getByText(/2 · 1 · 1 of 21/)).toBeInTheDocument();
     expect(screen.getByText(/0 · 0 · 0 of 5 · low sample/)).toBeInTheDocument();
     expect(screen.getByText("Last 60 days")).toBeInTheDocument();
+    expect(screen.queryByText("Why it got through")).toBeNull();
+    expect(screen.queryByText("Checks from escapes")).toBeNull();
+    expect(screen.queryByText(/Not measured/)).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
   });
 
@@ -67,7 +74,7 @@ describe("the escape log on the real routes", () => {
   it("flags the whole log low sample when the window holds fewer merges than a rate needs", async () => {
     answers.log = { status: 200, body: log({ merges: 6, low_sample: true, total: 1, possible: 0, confirmed: 1, dismissed: 0, engines: [{ engine: "claude", merges: 4, possible: 0, confirmed: 1, dismissed: 0, low_sample: true }], rows: [row({ state: "confirmed", decided_unix: 1_762_501_000, decided_by: "person" })] }) };
     render(<LiveEscapes view="log" />);
-    expect(await screen.findByText(/of 6 merges · last 60 days · low sample · Rate: Not measured/)).toBeInTheDocument();
+    expect(await screen.findByText(/of 6 merges · last 60 days · low sample$/)).toBeInTheDocument();
   });
 
   it("fails closed on an unreadable log: dashes, no numbers, and a retry reads again", async () => {
@@ -75,8 +82,8 @@ describe("the escape log on the real routes", () => {
     const user = userEvent.setup();
     render(<LiveEscapes view="log" />);
     expect(await screen.findByText(/Can’t read escapes/)).toBeInTheDocument();
-    expect(screen.getAllByText("—")).toHaveLength(4);
-    expect(screen.getAllByText(/Not shown while the log can’t be read/)).toHaveLength(4);
+    expect(screen.getAllByText("—")).toHaveLength(2);
+    expect(screen.getAllByText(/Not shown while the log can’t be read/)).toHaveLength(2);
     expect(screen.getByText(/unreadable: The escape log on this device can’t be read/)).toBeInTheDocument();
     answers.log = { status: 200, body: log() };
     await user.click(screen.getByRole("button", { name: "Try again" }));
@@ -85,10 +92,10 @@ describe("the escape log on the real routes", () => {
   });
 
   it("draws nothing and reads no escape route while Crew Preview is off", async () => {
-    answers.preview = { status: 404, body: { code: "not_found", message: "Not found" } };
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<LiveEscapes view="log" />);
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
     expect(calls.some(({ url }) => url.includes("/api/crew/escapes"))).toBe(false);
   });
 
@@ -118,33 +125,21 @@ const sixRows = () =>
     }),
   );
 
-/** A ResizeObserver that reports one width as soon as an element is watched, as a laid-out browser does. */
-function stubWidth(width: number) {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      constructor(private readonly callback: (entries: unknown[]) => void) {}
-      observe() {
-        this.callback([{ contentRect: { width } }]);
-      }
-      disconnect() {}
-      unobserve() {}
-    },
-  );
-}
-
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe("the narrow log (Crew Designs v79 escape-narrow-window and escape-narrow-panel)", () => {
-  it("draws the 640 px window as two tiles and a card per escape, never the table", async () => {
+  it("draws the 640 px window as Escapes and Counted against tiles and a card per escape, never the table or Rate stub", async () => {
     stubWidth(600);
     render(<LiveEscapes view="log" />);
     expect(await screen.findByText("Escapes")).toBeInTheDocument();
-    expect(screen.getByText("Rate")).toBeInTheDocument();
-    expect(screen.getByText("Not measured")).toBeInTheDocument();
-    expect(screen.getByText(/Not shown yet/)).toBeInTheDocument();
+    expect(screen.getByText("Counted against")).toBeInTheDocument();
+    expect(screen.getByText("Per engine")).toBeInTheDocument();
+    expect(screen.getByText(/2 · 1 · 1 of 21/)).toBeInTheDocument();
+    expect(screen.queryByText("Rate")).toBeNull();
+    expect(screen.queryByText(/Not measured/)).toBeNull();
+    expect(screen.queryByText(/Not shown yet/)).toBeNull();
     expect(screen.getByText(/2 possible · 1 dismissed, apart/)).toBeInTheDocument();
     expect(screen.getByText(/Of 38 merges · last 60 days/)).toBeInTheDocument();
     expect(screen.getByText("orbyn-engineering")).toBeInTheDocument();
@@ -158,7 +153,7 @@ describe("the narrow log (Crew Designs v79 escape-narrow-window and escape-narro
     render(<LiveEscapes view="log" panel />);
     expect(await screen.findByText("3 confirmed")).toBeInTheDocument();
     expect(screen.getByText(/2 possible · 1 dismissed, counted apart/)).toBeInTheDocument();
-    expect(screen.getByText(/No rate: Not measured/)).toBeInTheDocument();
+    expect(screen.queryByText(/Not measured/)).toBeNull();
     expect(screen.getByText("Escape number 3")).toBeInTheDocument();
     expect(screen.queryByText("Escape number 4")).toBeNull();
     expect(screen.getByText(/Showing 4 of 6. The table, the timeline of an escape and its check are behind Open in Crew./)).toBeInTheDocument();
@@ -216,10 +211,27 @@ describe("the narrow log (Crew Designs v79 escape-narrow-window and escape-narro
     render(<LiveEscapes view="log" panel />);
     await screen.findByText("3 confirmed");
     render(<LiveEscapes view="log" />);
-    await screen.findByText("Rate");
+    await screen.findByText("Counted against");
     expect(calls.filter(({ url }) => url.startsWith("/api/crew/escapes?"))).toHaveLength(2);
     expect(posts(calls)).toHaveLength(0);
   });
 });
 
+describe("the route counts card on the real counts route", () => {
+  it("reads one area's counts from the connection flag without a preview probe", async () => {
+    window.location.hash = "#/preview/crew/escape-route-counts?area=web/app";
+    answers.counts = { status: 200, body: areaCounts() };
+    render(<LiveRouteCounts variant="counts" />);
+    expect(await screen.findByText(/Escape counts in web\/app/)).toBeInTheDocument();
+    expect(screen.getByText(/12 merges · 1 possible · 2 confirmed · 0 dismissed/)).toBeInTheDocument();
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
+    expect(posts(calls)).toHaveLength(0);
+  });
 
+  it("draws nothing and reads no route while Crew Preview is off", () => {
+    useConnection.setState({ crewPreview: false });
+    const { container } = render(<LiveRouteCounts variant="counts" />);
+    expect(container).toBeEmptyDOMElement();
+    expect(calls).toEqual([]);
+  });
+});

@@ -42,6 +42,7 @@ fn save_profile(w: &World, project: &str) {
                 state: ProjectCrewProfileState::Ready,
                 stale_reasons: Vec::new(),
                 default_thread_mode: Some(CrewThreadMode::Team),
+                chief_comms_mode: None,
                 work_mode: CrewWorkMode::Isolated,
                 max_parallel_bots: 4,
                 turn_budget: 20,
@@ -53,6 +54,7 @@ fn save_profile(w: &World, project: &str) {
                 detected_stack: Vec::new(),
                 roster: vec![builder()],
                 updated_at: None,
+                bot_sunglasses: Default::default(),
             },
             "test",
         )

@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import type { Dispatch, RefObject, SetStateAction } from "react";
 import { api } from "../../../../api/client";
 import type { Thread } from "../../../../api/types";
 import { toFailure } from "../../../../lib/useAsync";
@@ -11,11 +11,14 @@ export function useComposerSnapshot(
   thread: Thread,
   setAttachments: Dispatch<SetStateAction<ShownAttachment[]>>,
   setError: (message: string | null) => void,
+  field?: RefObject<HTMLTextAreaElement | null>,
 ) {
   const flow = useSnapshotDraftFlow({
     kind: "thread",
     threadId: thread.id,
     label: thread.title ?? "this thread",
+    menu: true,
+    focus: () => field?.current?.focus(),
     receive: async (draft) => {
       const kept = await api.uploadAttachment(thread.id, draft.file);
       await api.attachmentSource(kept.id, sourceBodyToSend(draft.source, useUi.getState().snapshotIncludeAccessibility));

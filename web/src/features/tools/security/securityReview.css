@@ -3,9 +3,13 @@
    themes stay native and WCAG-compliant. */
 
 .psr-page {
-  padding: 20px 24px 32px;
+  padding: 16px 32px 32px;
   color: var(--color-text);
   font-size: var(--text-body);
+}
+
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-bar="float"]) .psr-page {
+  padding-top: calc(var(--titlebar-h) + 12px);
 }
 
 .psr-layout {
@@ -13,8 +17,9 @@
   grid-template-columns: minmax(0, 1fr) 260px;
   gap: 16px;
   align-items: start;
-  max-width: 1200px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
 }
 
 .psr-finding-detail,
@@ -47,6 +52,11 @@
   gap: 12px;
 }
 
+.psr-card-head-main {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
 .psr-detail-heading {
   display: flex;
   flex-direction: column;
@@ -64,8 +74,10 @@
 
 .psr-title {
   margin: 0;
-  font-size: var(--text-section);
-  font-weight: 600;
+  font-size: var(--text-page);
+  font-weight: 500;
+  line-height: 28px;
+  letter-spacing: -0.015em;
   color: var(--color-text);
 }
 
@@ -191,14 +203,21 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 0;
   cursor: pointer;
   color: var(--color-text);
   font-size: var(--text-body);
 }
 
 .psr-check-label input {
-  margin-top: 2px;
+  margin-top: 3px;
   flex: none;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .psr-check-label { min-height: 44px; }
 }
 
 .psr-omitted-item {
@@ -356,8 +375,8 @@
   align-items: center;
   justify-content: center;
   min-height: 34px;
-  padding: 0 12px;
-  border-radius: var(--radius-md);
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
   font: inherit;
   font-size: var(--text-body);
   font-weight: 500;

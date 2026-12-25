@@ -171,13 +171,12 @@ impl Store {
                 .query_map([crew_id], task_row)?
                 .collect::<rusqlite::Result<_>>()?
         };
-        let mut found = Vec::new();
-        for task in tasks {
-            if let Some(run) = self.crew_run(&task.id)? {
-                found.push((task, run));
-            }
-        }
-        Ok(found)
+        let task_ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+        let mut runs = self.crew_runs_by_tasks(&task_ids)?;
+        Ok(tasks
+            .into_iter()
+            .filter_map(|t| runs.remove(&t.id).map(|r| (t, r)))
+            .collect())
     }
 
     /// Whether every id names Evidence stored in one of the crew's tasks.

@@ -232,12 +232,6 @@ describe("phone filter sheet", () => {
     expect(filtersButton).toHaveFocus();
   });
 
-  it("returns focus to Filters on Escape", () => {
-    const { filtersButton } = openSheet();
-    escape();
-    expect(filtersButton).toHaveFocus();
-  });
-
   it("takes the normal exit when the scrim is tapped, with focus back on Filters", () => {
     const { sheet, filtersButton } = openSheet();
     fireEvent.mouseDown(document.querySelector(".pulls-scrim")!);

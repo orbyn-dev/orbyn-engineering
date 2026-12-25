@@ -12,6 +12,7 @@ const macos = process.platform === "darwin";
 const JIT = "com.apple.security.cs.allow-jit";
 const MEMORY = "com.apple.security.cs.allow-unsigned-executable-memory";
 const LIBRARY = "com.apple.security.cs.disable-library-validation";
+const AUDIO_INPUT = "com.apple.security.device.audio-input";
 const HOST_KEYS = [JIT, MEMORY, LIBRARY].sort();
 
 /** A fake app with these MacOS binaries and one native file under Resources/sdk, each a copy of /usr/bin/true. */
@@ -56,17 +57,17 @@ function entitlementKeys(file) {
   return parsed.stdout.split("\n").filter(Boolean).sort();
 }
 
-test("the ad hoc release signing puts the host's three entitlements on the host and none anywhere else", { skip: !macos }, () => {
+test("the ad hoc release signing puts the host's three entitlements on the host, audio-input on the main app, and none anywhere else", { skip: !macos }, () => {
   const built = app();
   try {
     const signed = sign(built.path);
     assert.equal(signed.status, 0, signed.stderr);
     assert.match(signed.stdout, /Entitlements ok/);
     assert.deepEqual(entitlementKeys(join(built.path, "Contents", "MacOS", "orbyn-engine-host")), HOST_KEYS);
+    assert.deepEqual(entitlementKeys(join(built.path, "Contents", "MacOS", "orbyn-engineering")), [AUDIO_INPUT]);
     for (const file of [
       join(built.path, "Contents", "MacOS", "orbynd"),
       join(built.path, "Contents", "MacOS", "orbyn"),
-      join(built.path, "Contents", "MacOS", "orbyn-engineering"),
       join(built.path, "Contents", "Resources", "sdk", "native.node"),
     ]) {
       assert.deepEqual(entitlementKeys(file), [], file);
@@ -129,6 +130,31 @@ test("Resources/models signs Mach-O libraries with no entitlements and ignores n
     assert.match(signed.stdout, /Signed \(no entitlements\): .*libonnxruntime\.dylib/);
     assert.match(signed.stdout, /Entitlements ok: 6 binaries checked\./);
     assert.deepEqual(entitlementKeys(modelLib), []);
+  } finally {
+    rmSync(built.directory, { recursive: true, force: true });
+  }
+});
+
+test("Resources/helpers signs nested Orbyn Computer Use.app inside-out with hardened runtime and no entitlements", { skip: !macos }, () => {
+  const built = app();
+  try {
+    const helperApp = join(built.path, "Contents", "Resources", "helpers", "Orbyn Computer Use.app");
+    const helperBin = join(helperApp, "Contents", "MacOS", "orbyn-computer-use");
+    mkdirSync(join(helperApp, "Contents", "MacOS"), { recursive: true });
+    copyFileSync("/usr/bin/true", helperBin);
+    writeFileSync(join(helperApp, "Contents", "PkgInfo"), "APPL????");
+    writeFileSync(
+      join(helperApp, "Contents", "Info.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleExecutable</key><string>orbyn-computer-use</string><key>CFBundleIdentifier</key><string>com.kinqsradio.orbyn.computer-use</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+    );
+
+    const signed = sign(built.path);
+    assert.equal(signed.status, 0, signed.stderr);
+    assert.match(signed.stdout, /Signed nested helper \(no entitlements\): .*Orbyn Computer Use\.app/);
+    assert.match(signed.stdout, /Entitlements ok: 6 binaries checked\./);
+    assert.deepEqual(entitlementKeys(helperBin), []);
+    const verify = spawnSync("codesign", ["--verify", "--deep", "--strict", helperApp], { encoding: "utf8" });
+    assert.equal(verify.status, 0, verify.stderr);
   } finally {
     rmSync(built.directory, { recursive: true, force: true });
   }

@@ -12,15 +12,21 @@ use crate::http::{ApiJson, ApiResult, AppState};
 mod tests;
 
 pub fn reads() -> Router<AppState> {
-    Router::new().route("/api/crew/projects/{id}/reality", get(list_runs))
+    Router::new()
+        .route("/api/crew/projects/{id}/reality", get(list_runs))
+        .route("/api/crew/projects/{id}/reality/{run_id}", get(inspect_run))
 }
 
 pub fn writes() -> Router<AppState> {
     Router::new()
         .route("/api/crew/projects/{id}/reality", post(start_run))
         .route(
-            "/api/crew/projects/{id}/reality/{run_id}/evaluate",
-            post(evaluate_candidate),
+            "/api/crew/projects/{id}/reality/{run_id}/bind",
+            post(bind_comparison),
+        )
+        .route(
+            "/api/crew/projects/{id}/reality/{run_id}/import",
+            post(import_measurements),
         )
         .route(
             "/api/crew/projects/{id}/reality/{run_id}/cancel",
@@ -35,6 +41,13 @@ async fn list_runs(
     Ok(Json(state.core.crew_reality_project(&project)?))
 }
 
+async fn inspect_run(
+    State(state): State<AppState>,
+    Path((project, run_id)): Path<(String, String)>,
+) -> ApiResult<Json<wire::CrewRealityRun>> {
+    Ok(Json(state.core.reality_run(&project, &run_id)?))
+}
+
 async fn start_run(
     State(state): State<AppState>,
     Path(project): Path<String>,
@@ -45,17 +58,46 @@ async fn start_run(
     ))
 }
 
-async fn evaluate_candidate(
+async fn bind_comparison(
     State(state): State<AppState>,
-    Path((project, _)): Path<(String, String)>,
-    ApiJson(_): ApiJson<wire::RecordCandidateEvaluationRequest>,
+    Path((project, run_id)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::BindRealityComparisonRequest>,
+) -> ApiResult<Json<wire::RealityBindingSummary>> {
+    Ok(Json(
+        state
+            .core
+            .crew_counterexample_bind_reality_summary(
+                &project,
+                &run_id,
+                &input.comparison_id,
+                input.candidate_map,
+            )
+            .await?,
+    ))
+}
+
+async fn import_measurements(
+    State(state): State<AppState>,
+    Path((project, run_id)): Path<(String, String)>,
+    ApiJson(input): ApiJson<wire::ImportRealityMeasurementsRequest>,
 ) -> ApiResult<Json<wire::CrewRealityRun>> {
-    // A person key authorizes a request, not the truth of its measurements.
-    state.core.crew_reality_project(&project)?;
-    Err(orbyn_core::CoreError::Invalid(
-        "Caller-supplied scores cannot verify candidates. Use a measured comparison.".into(),
-    )
-    .into())
+    if let Some(profile) = input.gate_profile {
+        state
+            .core
+            .crew_counterexample_verify_gates_for_run(
+                &project,
+                &run_id,
+                &input.comparison_id,
+                &profile,
+            )
+            .await?;
+    }
+    Ok(Json(
+        state
+            .core
+            .import_counterexample_measurements(&project, &run_id, &input.comparison_id)
+            .await?,
+    ))
 }
 
 async fn cancel_run(

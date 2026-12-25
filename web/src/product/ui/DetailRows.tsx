@@ -1,4 +1,5 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
+import "../../styles/detailsCard.css";
 import type { ReactNode } from "react";
 
 /** The still grey bar a row shows in the value position while its data loads. */

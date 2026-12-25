@@ -39,7 +39,8 @@ describe("PluginsPage Hub", () => {
     const beta = screen.getByRole("region", { name: "Beta" });
     expect(within(beta).getByRole("heading", { name: "Beta" })).toBeVisible();
     expect(within(beta).getByRole("heading", { name: "Computer Use" })).toBeVisible();
-    expect(within(beta).getByRole("heading", { name: "Labs" })).toBeVisible();
+    // Retired Labs placeholder is hidden from the Plugins Hub (still reachable directly by URL).
+    expect(within(beta).queryByRole("heading", { name: "Labs" })).toBeNull();
     expect(within(beta).getAllByText("Beta")).toHaveLength(1);
     expect(within(beta).getByRole("switch", { name: "Enable Computer Use" })).not.toBeChecked();
 
@@ -112,20 +113,58 @@ describe("PluginsPage Hub", () => {
 
     const voiceSwitch = await screen.findByRole("switch", { name: "Enable Streaming Voice" });
     const computerSwitch = screen.getByRole("switch", { name: "Enable Computer Use" });
-    expect(voiceSwitch).toBeChecked();
+    expect(voiceSwitch).not.toBeChecked();
     expect(computerSwitch).not.toBeChecked();
 
     await user.click(computerSwitch);
     await waitFor(() => expect(computerSwitch).toBeChecked());
-    expect(voiceSwitch).toBeChecked();
+    expect(voiceSwitch).not.toBeChecked();
 
     await user.click(computerSwitch);
     await waitFor(() => expect(computerSwitch).not.toBeChecked());
-    expect(voiceSwitch).toBeChecked();
+    expect(voiceSwitch).not.toBeChecked();
+
+    await user.click(voiceSwitch);
+    await waitFor(() => expect(voiceSwitch).toBeChecked());
+    expect(computerSwitch).not.toBeChecked();
 
     await user.click(voiceSwitch);
     await waitFor(() => expect(voiceSwitch).not.toBeChecked());
     expect(computerSwitch).not.toBeChecked();
+  });
+
+  it("shows wired voice mode, TTS, active window controls, and shortcut validation", async () => {
+    const user = userEvent.setup();
+    const view = render(<PluginsPage plugin="streaming_voice" />);
+    expect(await screen.findByRole("heading", { name: "Streaming Voice" })).toBeVisible();
+    expect(await screen.findByText("sherpa-onnx-streaming-zipformer-en")).toBeInTheDocument();
+    expect(screen.getAllByText("Unavailable").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Works globally on desktop/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Voice mode" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Spoken replies (OS TTS)" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Include active window by default" })).toBeVisible();
+    expect(screen.getByText(/AVSpeechSynthesizer|Windows Speech \(SAPI\)|speech synthesizer/i)).toBeVisible();
+    expect(
+      screen.getByText(/password managers, (Keychain, Passwords|Credential Manager|system keyrings)/i),
+    ).toBeVisible();
+    const shortcut = screen.getByLabelText("Global & in-app shortcut");
+    await user.clear(shortcut);
+    await user.type(shortcut, "Space");
+    await user.click(screen.getByRole("button", { name: "Save shortcut" }));
+    expect(await screen.findByText(/must include a modifier/i)).toBeVisible();
+    view.unmount();
+
+    render(<PluginsPage plugin="computer_use" />);
+    expect(await screen.findByRole("heading", { name: "Computer Use" })).toBeVisible();
+    expect(screen.getByRole("radio", { name: "Guide only (Annotate)" })).toBeVisible();
+    expect(
+      screen.getByText(/Guide only annotates, Controlled dispatches consented actions/i),
+    ).toBeVisible();
+    const safetySection = screen.getByRole("region", { name: "Safety and interrupts" });
+    expect(within(safetySection).getByRole("switch", { name: "Auto-pause on pointer movement" })).toBeChecked();
+    expect(within(safetySection).getByRole("switch", { name: "Double-Esc panic abort" })).toBeChecked();
+    expect(within(safetySection).queryByRole("link", { name: /Permissions & Safety/i })).toBeNull();
+    expect(within(safetySection).queryByText("Unavailable")).toBeNull();
   });
 
   it("shows load error with Retry and hides empty state when overview fails", async () => {
@@ -163,13 +202,13 @@ describe("PluginsPage Hub", () => {
     expect(screen.getByRole("heading", { name: "Snap Shot" })).toBeVisible();
   });
 
-  it("opens Add plugin dialog and shows calm not-found state for unknown IDs", async () => {
+  it("opens Manage sources dialog and shows PageBar-aligned not-found state for unknown IDs", async () => {
     const user = userEvent.setup();
     const view = render(<PluginsPage />);
     await screen.findByRole("region", { name: "Built-in" });
 
-    await user.click(screen.getByRole("button", { name: /Add plugin/i }));
-    const dialog = await screen.findByRole("dialog", { name: "Add a plugin or server" });
+    await user.click(screen.getByRole("button", { name: /Manage sources/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Plugin sources" });
     expect(within(dialog).getByRole("link", { name: "Open MCP Servers" })).toHaveAttribute(
       "href",
       "#/plugins/mcp",
@@ -177,6 +216,10 @@ describe("PluginsPage Hub", () => {
     expect(within(dialog).getByRole("link", { name: "Open Connectors" })).toHaveAttribute(
       "href",
       "#/plugins/connectors",
+    );
+    expect(within(dialog).getByRole("link", { name: "Open Provider Plugins" })).toHaveAttribute(
+      "href",
+      "#/plugins/provider_plugins",
     );
     expect(within(dialog).getByRole("link", { name: "Provider Settings" })).toHaveAttribute(
       "href",
@@ -186,8 +229,12 @@ describe("PluginsPage Hub", () => {
 
     view.unmount();
     render(<PluginsPage plugin="unknown_plugin_xyz" />);
-    const notFound = await screen.findByRole("heading", { name: "Plugin not found" });
+    const notFound = await screen.findByRole("heading", { level: 1, name: "Plugin not found" });
     expect(notFound).toBeVisible();
+    expect(notFound).toHaveAttribute("data-page-title");
+    expect(notFound).toHaveAttribute("tabindex", "-1");
+    expect(notFound.closest("header.plugins-detail-head")).not.toBeNull();
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent(/Plugins.*Not found/);
     await waitFor(() => expect(usePluginsStore.getState().loading).toBe(false));
     expect(screen.getByRole("link", { name: "Back to Plugins" })).toHaveAttribute(
       "href",
@@ -195,20 +242,40 @@ describe("PluginsPage Hub", () => {
     );
   });
 
-  it("links Settings General Snap Shot row and Settings destinations to Plugins", async () => {
+  it("exposes synced Enable toggles on Semantic Code, Code Mode, and Devices detail pages", async () => {
+    const user = userEvent.setup();
+    const cases = [
+      ["sem", "Enable Semantic Code (sem)", true],
+      ["code_mode", "Enable Code Mode (PTC)", false],
+      ["devices", "Enable Devices & Simulators", true],
+    ] as const;
+
+    for (const [id, switchName, initial] of cases) {
+      const view = render(<PluginsPage plugin={id} />);
+      const toggle = await screen.findByRole("switch", { name: switchName });
+      await waitFor(() => expect(toggle).not.toBeDisabled());
+      if (initial) expect(toggle).toBeChecked();
+      else expect(toggle).not.toBeChecked();
+      await user.click(toggle);
+      await waitFor(() => {
+        if (initial) expect(toggle).not.toBeChecked();
+        else expect(toggle).toBeChecked();
+      });
+      view.unmount();
+    }
+  });
+
+  it("keeps Snap Shot out of Settings General and scopes Settings search away from duplicate workspace Open links", async () => {
     const user = userEvent.setup();
     const general = render(<GeneralSection />);
-    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
-    expect(screen.getByRole("link", { name: "Configure in Plugins" })).toHaveAttribute(
-      "href",
-      "#/plugins/snap_shot",
-    );
+    expect(await screen.findByRole("heading", { level: 2, name: "App & power" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Configure in Plugins" })).toBeNull();
+    expect(screen.queryByText("Snap Shot")).toBeNull();
     general.unmount();
 
     const { container } = render(<SettingsPage section="general" onClose={() => undefined} />);
-    await user.type(screen.getByRole("searchbox", { name: "Search settings" }), "plugins");
-    expect(
-      container.querySelector('.settings-search-menu a[aria-label="Plugins"]'),
-    ).toHaveAttribute("href", "#/plugins");
+    await user.type(screen.getByRole("combobox", { name: "Search settings" }), "plugins");
+    expect(container.querySelector('.settings-search-menu a[aria-label="Plugins"]')).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(/⌘K|Ctrl\+K/);
   });
 });

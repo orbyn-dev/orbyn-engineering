@@ -372,6 +372,14 @@ impl Core {
                     // First sight of this crew: the update is claimed so it can never fire, and nothing starts.
                     continue;
                 }
+                if let Err(error) = self.record_dependency_change(
+                    &crew.project_id,
+                    &update.key,
+                    update.ecosystem.as_deref(),
+                    &event_tag(&update.key),
+                ) {
+                    tracing::warn!(%error, crew = %crew.id, "dependency drift could not be recorded for feature health");
+                }
                 self.fire_background_event(
                     &crew.id,
                     "dependency_update",

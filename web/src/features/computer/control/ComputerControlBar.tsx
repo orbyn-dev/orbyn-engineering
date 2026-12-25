@@ -1,5 +1,7 @@
-import type { JSX } from "react";
-import type { ComputerMode } from "../../../api/types";
+import { EyeOff } from "lucide-react";
+import { useMemo, type JSX } from "react";
+import type { Approval, ComputerMode } from "../../../api/types";
+import { useWorkspace } from "../../../product/state/workspace";
 import { useComputerControl } from "./useComputerControl";
 import "./control.css";
 
@@ -17,9 +19,22 @@ const MODE_LABELS: Record<Exclude<ComputerMode, "off">, string> = {
 
 const DEFAULT_PAUSE_DETAIL = "Pointer movement or key input paused agent control";
 
+function readPendingApprovalApp(approval: Approval | null): string | null {
+  if (!approval) return null;
+  const detail = approval.detail;
+  if (typeof detail === "object" && detail !== null && !Array.isArray(detail)) {
+    const rec = detail as Record<string, unknown>;
+    for (const key of ["display_name", "app_name", "app_id"] as const) {
+      const val = rec[key];
+      if (typeof val === "string" && val.trim()) return val.trim();
+    }
+  }
+  return approval.summary.trim() || null;
+}
+
 /**
- * Floating live Computer Use control bar rendered when Computer Use is active,
- * operating on an app, or paused by human input.
+ * Floating live Computer Use control bar rendered ONLY when Computer Use is
+ * actively operating, paused by human input, or awaiting a computer approval.
  */
 export function ComputerControlBar({
   disableTauriBridge = false,
@@ -27,6 +42,7 @@ export function ComputerControlBar({
 }: ComputerControlBarProps = {}): JSX.Element | null {
   const {
     visible,
+    operating,
     activeAppName,
     activeAppId,
     mode,
@@ -35,6 +51,8 @@ export function ComputerControlBar({
     resumeMode,
     pauseReason,
     previewThumbnailUrl,
+    previewMasked,
+    previewMaskedReason,
     busy,
     error,
     pause,
@@ -42,8 +60,19 @@ export function ComputerControlBar({
     stopPanic,
   } = useComputerControl({ disableTauriBridge, disableConfigSync });
 
+  const approvals = useWorkspace((state) => state.approvals.data);
+  const pendingApproval = useMemo(
+    () => approvals?.find((item) => item.kind === "computer" && item.state === "pending") ?? null,
+    [approvals],
+  );
+
   const isVisible =
-    visible || (config.enabled && config.mode !== "off") || pausedByHuman || activeAppName !== null;
+    visible ||
+    operating ||
+    pausedByHuman ||
+    activeAppName !== null ||
+    pendingApproval !== null ||
+    error !== null;
   if (!isVisible) return null;
 
   const effectiveMode: Exclude<ComputerMode, "off"> =
@@ -52,6 +81,7 @@ export function ComputerControlBar({
     previewThumbnailUrl && previewThumbnailUrl.startsWith("data:image/")
       ? previewThumbnailUrl
       : null;
+  const pendingAppLabel = readPendingApprovalApp(pendingApproval);
 
   return (
     <aside
@@ -66,8 +96,17 @@ export function ComputerControlBar({
         <span>{MODE_LABELS[effectiveMode]}</span>
       </span>
 
-      {safeThumb ? (
+      {safeThumb && !previewMasked ? (
         <img className="cc-control-thumb" src={safeThumb} alt="" width={36} height={24} />
+      ) : previewMasked ? (
+        <span
+          className="cc-control-thumb cc-control-thumb-masked"
+          role="img"
+          aria-label={previewMaskedReason ?? "Protected app active — preview masked"}
+          data-testid="computer-control-thumb-masked"
+        >
+          <EyeOff size={13} aria-hidden />
+        </span>
       ) : null}
 
       {pausedByHuman ? (
@@ -75,9 +114,14 @@ export function ComputerControlBar({
           <strong>Paused — you took control</strong>
           <span>{pauseReason ?? DEFAULT_PAUSE_DETAIL}</span>
         </div>
+      ) : pendingApproval && !activeAppName ? (
+        <div className="cc-control-status" role="status">
+          <strong>Approval needed{pendingAppLabel ? `: ${pendingAppLabel}` : ""}</strong>
+          <span>{pendingApproval.summary}</span>
+        </div>
       ) : (
         <div className="cc-control-status">
-          <strong>Operating: {activeAppName ?? "Desktop session"}</strong>
+          <strong>{activeAppName ? `Operating: ${activeAppName}` : "Operating on desktop"}</strong>
           {activeAppId ? <span className="cc-control-appid">{activeAppId}</span> : null}
         </div>
       )}

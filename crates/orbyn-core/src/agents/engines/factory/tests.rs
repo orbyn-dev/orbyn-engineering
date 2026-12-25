@@ -63,24 +63,6 @@ fn manager_with(
 }
 
 #[test]
-fn parse_kernel_drivers_handles_legacy_registered_and_family_lists() {
-    let legacy = [None, Some(""), Some(" "), Some("legacy"), Some("LEGACY")];
-    let falsy = [Some("0"), Some("false"), Some("off"), Some(" , ")];
-    for raw in legacy.into_iter().chain(falsy) {
-        assert_eq!(parse_kernel_drivers(raw), KernelDriverSelector::Legacy);
-    }
-    let reg = [Some("registered"), Some("REGISTERED"), Some("1")];
-    let on = [Some("true"), Some("on"), Some("*"), Some("claude, *")];
-    for raw in reg.into_iter().chain(on) {
-        let parsed = parse_kernel_drivers(raw);
-        assert_eq!(parsed, KernelDriverSelector::RegisteredAll);
-    }
-    let only = parse_kernel_drivers(Some(" Claude , CODEX , claude , , "));
-    let want = KernelDriverSelector::Only(vec!["claude".into(), "codex".into()]);
-    assert_eq!(only, want);
-}
-
-#[test]
 fn builder_rejects_duplicate_ids_families_and_empty_names() {
     let mut b = DriverFactoryBuilder::new();
     let f = StubFactory::new;

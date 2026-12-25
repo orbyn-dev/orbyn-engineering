@@ -6,8 +6,29 @@ import type { BotToolCallSummary } from "./BotToolCallSummary";
 import type { CrewBotRole } from "./CrewBotRole";
 import type { FlowSubagentRow } from "./FlowSubagentRow";
 import type { FlowSubagents } from "./FlowSubagents";
+import type { SessionWorkspaceLease } from "./SessionWorkspaceLease";
 
 /**
  * Nested sidebar & strip summary of one delegated bot session under its parent thread (`NoSidebarSpam`).
  */
-export type DelegatedBotSummary = { thread_id: string, bot_id: string, bot_name: string, role: CrewBotRole, face_shape: BotFaceShape, face_style?: BotFaceStyle, face_color: string, state: BotSessionState, status_label: string, active_task_id?: string | null, queue_depth: number, worker_thread_id?: string | null, worktree?: string | null, owned_paths?: Array<string>, context_percent?: number | null, active_tool_calls?: Array<BotToolCallSummary>, last_error?: string | null, last_summary?: string | null, subagents?: FlowSubagents | null, helpers?: Array<FlowSubagentRow>, };
+export type DelegatedBotSummary = { thread_id: string, bot_id: string, bot_name: string, role: CrewBotRole, face_shape: BotFaceShape, face_style?: BotFaceStyle, face_color: string, state: BotSessionState, status_label: string, active_task_id?: string | null, queue_depth: number, worker_thread_id?: string | null, worktree?: string | null, owned_paths?: Array<string>, context_percent?: number | null, active_tool_calls?: Array<BotToolCallSummary>, last_error?: string | null, last_summary?: string | null, subagents?: FlowSubagents | null, helpers?: Array<FlowSubagentRow>, 
+/**
+ * The active or latest attempt/task id for this delegated bot, when known.
+ */
+attempt_id?: string, 
+/**
+ * 1-based attempt number of the active or latest attempt, when known.
+ */
+attempt_number?: number, 
+/**
+ * RFC 3339 start time of the active or latest attempt; absent when unknown.
+ */
+started_at?: string, 
+/**
+ * RFC 3339 end time of the active or latest attempt; absent while running or unknown.
+ */
+ended_at?: string, 
+/**
+ * Isolated workspace lease bound to this delegated bot, when one exists.
+ */
+workspace?: SessionWorkspaceLease, };

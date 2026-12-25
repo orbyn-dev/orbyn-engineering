@@ -31,26 +31,31 @@ function releaseSpeed(moves: { y: number; at: number }[], now: number): number {
 }
 
 /**
- * A panel anchored under the button that opened it, right edges aligned, scaling from that
- * corner. It enters with the --m-base pop and leaves by fading; Escape, a click outside or
- * `dismiss` all end it. From that moment it is inert and hidden from assistive technology and
- * focus is back on the button, so nobody waits for the fade.
+ * A panel anchored under the button that opened it, right edges aligned by default (or left edges
+ * with `align="start"`), scaling from that corner. It enters with the --m-base pop and leaves by
+ * fading; Escape, a click outside or `dismiss` all end it. From that moment it is inert and hidden
+ * from assistive technology and focus is back on the button, so nobody waits for the fade.
  */
 export function ToolbarPopover({
   anchor,
+  triggerLabel,
   label,
   role = "dialog",
   layout = "popover",
+  align = "end",
   width,
   closeNow = false,
   onClose,
   children,
 }: {
   anchor: HTMLElement;
+  triggerLabel?: string;
   label: string;
   role?: "dialog" | "menu";
   /** A sheet rises from the bottom edge of a phone instead of hanging from the button. */
   layout?: "popover" | "sheet";
+  /** Horizontal alignment relative to the anchor trigger; defaults to right-aligned (`"end"`). */
+  align?: "start" | "end";
   width?: number;
   /** Closes it the normal way: the owner needs it gone though nobody chose to close it. */
   closeNow?: boolean;
@@ -97,6 +102,7 @@ export function ToolbarPopover({
     kind: role === "menu" ? "menu" : "fields",
     root: ref,
     trigger: () => anchor,
+    triggerLabel,
     active: layout === "popover",
     closing,
     onClose: exit,
@@ -129,13 +135,29 @@ export function ToolbarPopover({
     if (!element) return;
     if (layout === "popover") {
       const rect = anchor.getBoundingClientRect();
-      const right = Math.max(8, window.innerWidth - rect.right);
       // Measured by layout size so the opening scale can't shrink it.
-      const left = window.innerWidth - right - element.offsetWidth;
+      const popWidth = element.offsetWidth;
       element.style.top = `${rect.bottom + 4}px`;
-      element.style.right = `${left < 8 ? Math.max(8, window.innerWidth - element.offsetWidth - 8) : right}px`;
-      element.style.transformOrigin = "top right";
+      if (align === "start") {
+        const maxLeft = Math.max(8, window.innerWidth - popWidth - 8);
+        const left = Math.min(Math.max(8, rect.left), maxLeft);
+        element.style.left = `${left}px`;
+        element.style.right = "";
+        element.style.transformOrigin = "top left";
+      } else {
+        const right = Math.max(8, window.innerWidth - rect.right);
+        const left = window.innerWidth - right - popWidth;
+        element.style.left = "";
+        element.style.right = `${left < 8 ? Math.max(8, window.innerWidth - popWidth - 8) : right}px`;
+        element.style.transformOrigin = "top right";
+      }
     }
+  }, [anchor, layout, align, triggerLabel]);
+
+  // Repositioning after a label change must preserve the list's own focus choice.
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
     const first = element.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled)");
     if (first) first.focus();
     else {
@@ -286,6 +308,7 @@ export function ToolbarPopover({
       <div
         ref={ref}
         className={layout === "sheet" ? "pulls-pop pulls-sheet" : "pulls-pop"}
+        data-popover-entrance={layout === "popover" ? "" : undefined}
         role={role}
         aria-label={label}
         aria-modal={layout === "sheet" ? true : undefined}

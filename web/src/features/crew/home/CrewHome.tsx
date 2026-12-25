@@ -1,8 +1,8 @@
 import { readProjects } from "../../../lib/async/readProjects";
-import { useEffect, useId, useMemo, useState, type JSX } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type JSX } from "react";
 import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
-import { navigate, redirect } from "../../../product/state/route";
+import { navigate, redirect, type CrewReviewView } from "../../../product/state/route";
 import { NarrowBack } from "../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect, type NativeSelectOption } from "../../../ui/native";
@@ -11,10 +11,14 @@ import { useBotSessionFocus } from "../bot-faces";
 import { useFlowCrews } from "../flow/live/useFlow";
 import { NeedsYouInbox } from "../needsyou/NeedsYouInbox";
 import { NeedsYouShared, useSharedNeeds } from "../needsyou/NeedsYouShared";
+import { MergeQueueView } from "../autopilot/review/MergeQueueView";
+import { LiveDashboard } from "../dashboard/LiveDashboard";
+import { RecordDestination } from "../nextgen/ActivityRecords";
+import { EmptyState } from "../autopilot/review/Parts";
+import type { ActivityFilter } from "./crewActivityModel";
 import {
   BackgroundActivityReader,
   CrewActivityTab,
-  type ActivityFilter,
 } from "./CrewActivityTab";
 import { CrewTeamTab } from "./CrewTeamTab";
 import { toCanonicalBotRole } from "./botRole";
@@ -29,7 +33,8 @@ export type CrewHomeTab = "team" | "activity" | "inbox";
 
 export interface CrewHomeProps {
   initialTab?: CrewHomeTab;
-  initialFilter?: ActivityFilter;
+  initialFilter?: ActivityFilter | "watches";
+  initialView?: CrewReviewView;
   initialTaskId?: string;
   initialProjectId?: string;
 }
@@ -50,6 +55,7 @@ export function CrewHome(props: CrewHomeProps): JSX.Element {
 function CrewHomeContent({
   initialTab = "team",
   initialFilter,
+  initialView,
   initialTaskId,
   initialProjectId,
 }: CrewHomeProps): JSX.Element {
@@ -77,12 +83,28 @@ function CrewHomeContent({
     }
   }, [initialProjectId, initialTab]);
 
+  const isDashboardView = tab === "activity" && initialView === "dashboard";
+  const dashboardAllProjects = isDashboardView && pickedProjectId === "*";
   const defaultProject =
     projects.find((project) => project.is_git) ?? projects[0] ?? null;
   const selectedProject =
-    pickedProjectId ? projects.find((project) => project.id === pickedProjectId) ?? null : tab === "inbox" ? null : defaultProject;
-  const missingProject = pickedProjectId && !selectedProject && rawProjects !== null;
+    dashboardAllProjects
+      ? null
+      : pickedProjectId
+        ? projects.find((project) => project.id === pickedProjectId) ?? null
+        : tab === "inbox"
+          ? null
+          : defaultProject;
+  const missingProject = Boolean(pickedProjectId && !dashboardAllProjects && !selectedProject && rawProjects !== null);
   const selectedProjectId = selectedProject?.id ?? null;
+  const lastRealProjectRef = useRef<string | null>(null);
+  if (selectedProjectId) lastRealProjectRef.current = selectedProjectId;
+
+  useEffect(() => {
+    if (!isDashboardView && pickedProjectId === "*") {
+      setPickedProjectId(tab === "inbox" ? null : lastRealProjectRef.current ?? defaultProject?.id ?? null);
+    }
+  }, [isDashboardView, pickedProjectId, tab, defaultProject?.id]);
 
   const hydrateGlobal = useCrewProfiles((state) => state.hydrateGlobal);
   const hydrateProject = useCrewProfiles((state) => state.hydrateProject);
@@ -106,7 +128,9 @@ function CrewHomeContent({
   const team = useCrewTeamPresence(tab === "team" ? selectedProjectId : null);
   const shared = useSharedNeeds();
   const needs = shared?.state;
-  const inboxCount = needs?.status === "ready" ? needs.items.filter((item) => item.kind !== "autonomy").length : 0;
+  const inboxCount = needs?.status === "ready"
+    ? needs.globalCount ?? needs.items.filter((item) => item.kind !== "autonomy").length
+    : 0;
   const requestId = tab === "inbox" ? shared?.requestId : undefined;
   const setRequestId = shared?.setRequestId;
   useEffect(() => {
@@ -118,7 +142,42 @@ function CrewHomeContent({
   const selectTab = (next: CrewHomeTab, request?: string) => {
     setRequestId?.(request);
     setTab(next);
-    redirect({ name: "crew", tab: next, ...(pickedProjectId && selectedProjectId ? { repo: selectedProjectId } : {}) });
+    const leavingDashboardAll = pickedProjectId === "*";
+    const resolvedReal = lastRealProjectRef.current ?? defaultProject?.id ?? null;
+    if (leavingDashboardAll) {
+      setPickedProjectId(next === "inbox" ? null : resolvedReal);
+    }
+    const repo = leavingDashboardAll
+      ? next === "inbox" ? undefined : resolvedReal ?? undefined
+      : pickedProjectId && selectedProjectId
+        ? selectedProjectId
+        : tab === "inbox" && next !== "inbox"
+          ? shared?.project ?? undefined
+          : undefined;
+    redirect({ name: "crew", tab: next, ...(repo ? { repo } : {}) });
+  };
+
+  const backToActivity = () => {
+    const resolved = pickedProjectId === "*"
+      ? lastRealProjectRef.current ?? defaultProject?.id ?? null
+      : selectedProjectId;
+    if (pickedProjectId === "*") setPickedProjectId(resolved);
+    redirect({ name: "crew", tab: "activity", ...(resolved ? { repo: resolved } : {}) });
+  };
+
+  const handleDashboardChoice = (next: string, period: 30 | 60 | 90) => {
+    const hashFilter = new URLSearchParams(window.location.hash.split("?")[1]).get("filter");
+    const activeFilter = hashFilter === "reviewer" || initialFilter === "reviewer" ? "reviewer" : undefined;
+    const repo = next === "*" ? undefined : next;
+    setPickedProjectId(next === "*" ? "*" : next);
+    redirect({
+      name: "crew",
+      tab: "activity",
+      view: "dashboard",
+      ...(activeFilter ? { filter: activeFilter } : {}),
+      ...(repo ? { repo } : {}),
+      days: period,
+    });
   };
 
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -193,9 +252,11 @@ function CrewHomeContent({
     setPickedProjectId(repo || null);
     const filter = new URLSearchParams(window.location.hash.split("?")[1]).get("filter");
     setRequestId?.(undefined);
+    const routeRepo = repo && repo !== "*" ? repo : undefined;
     redirect({
-      name: "crew", tab, ...(repo ? { repo } : {}),
-      ...(tab === "activity" && filter === "reviewer" ? { filter } : {}),
+      name: "crew", tab, ...(routeRepo ? { repo: routeRepo } : {}),
+      ...(tab === "activity" && (filter === "reviewer" || filter === "watches") ? { filter } : {}),
+      ...(tab === "activity" && initialView !== undefined ? { view: initialView } : {}),
     });
   };
 
@@ -207,10 +268,16 @@ function CrewHomeContent({
           <h1 className="ch-title" data-page-title tabIndex={-1}>{tab === "inbox" ? "Inbox" : tab === "activity" ? "Project activity" : "Project Crew"}</h1>
           <div className="ch-project-wrap">
             <NativeSelect
-              options={tab === "inbox" ? [{ value: "", label: "All projects" }, ...projectOptions] : projectOptions}
-              value={selectedProjectId ?? ""}
+              options={
+                tab === "inbox"
+                  ? [{ value: "", label: "All projects" }, ...projectOptions]
+                  : isDashboardView
+                    ? [{ value: "*", label: "All projects" }, ...projectOptions]
+                    : projectOptions
+              }
+              value={dashboardAllProjects ? "*" : selectedProjectId ?? ""}
               onChange={handleSelectProject}
-              placeholder={missingProject ? "Select a project" : tab === "inbox" ? "All projects" : "No projects"}
+              placeholder={missingProject ? "Select a project" : tab === "inbox" || isDashboardView ? "All projects" : "No projects"}
               ariaLabel="Project"
               disabled={projects.length === 0}
               className="cr-project-select"
@@ -281,12 +348,53 @@ function CrewHomeContent({
             onSetupProject={handleSetup}
           />
         ) : tab === "activity" ? (
-          <CrewActivityPanel
-            key={selectedProjectId ?? "none"}
-            project={selectedProject}
-            initialFilter={initialFilter}
-            initialTaskId={initialTaskId}
-          />
+          initialView === "merge-queue" ? (
+            <div className="ch-body">
+              <MergeQueueView onBack={backToActivity} />
+            </div>
+          ) : initialView === "dashboard" ? (
+            <div className="ch-body">
+              <div className="ch-subview-bar">
+                <NativeButton variant="ghost" size="sm" onClick={backToActivity}>
+                  ← Back to Activity
+                </NativeButton>
+              </div>
+              <LiveDashboard
+                wanted={dashboardAllProjects ? "*" : selectedProjectId ?? undefined}
+                hideProjectMenu
+                hideNeedsYou
+                onChoice={handleDashboardChoice}
+              />
+            </div>
+          ) : initialView === "digest" ? (
+            <div className="ch-body">
+              {selectedProjectId ? (
+                <RecordDestination
+                  key={`${selectedProjectId}-while-away`}
+                  projectId={selectedProjectId}
+                  destination="while-away"
+                  onBack={backToActivity}
+                />
+              ) : (
+                <EmptyState
+                  heading="No project selected for digest"
+                  text="Choose a project to view its return briefing and outcome digest."
+                  action={
+                    <NativeButton variant="secondary" size="sm" onClick={backToActivity}>
+                      ← Back to Activity
+                    </NativeButton>
+                  }
+                />
+              )}
+            </div>
+          ) : (
+            <CrewActivityPanel
+              key={selectedProjectId ?? "none"}
+              project={selectedProject}
+              initialFilter={initialFilter}
+              initialTaskId={initialTaskId}
+            />
+          )
         ) : (
           <NeedsYouInbox requestId={requestId} />
         )}
@@ -302,7 +410,7 @@ function CrewActivityPanel({
   initialTaskId,
 }: {
   project: Project | null;
-  initialFilter?: ActivityFilter;
+  initialFilter?: ActivityFilter | "watches";
   initialTaskId?: string;
 }): JSX.Element {
   const flowCrews = useFlowCrews();

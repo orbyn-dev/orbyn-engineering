@@ -1,14 +1,17 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Activity, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAsync } from "../../lib/useAsync";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { QueueScope } from "../../lib/useQueueReturn";
 import { useConnection } from "../../product/state/connection";
-import { useExplorer } from "../../features/workspace";
+import { useThreadStream } from "../../product/state/threadLogs";
+import { useWorkspace } from "../../product/state/workspace";
+// eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling explorer/workspace barrels into initial boot
+import { useExplorer } from "../../features/workspace/explorer/store";
 import { DraftPreviewScope, previewFiles, type PreviewScope } from "../../product/state/navigation/filePreview";
 import { isFileTab, parseFileTab, useUi } from "../../product/state/ui";
 import { Empty, Loading, NarrowBack } from "../../product/ui/states";
 import { LinkButton } from "../../ui/controls";
-import { redirect, routeHref, type Route } from "../../product/state/route";
+import { redirect, routeHref, useRoute, type Route } from "../../product/state/route";
 import { ScreenBoundary } from "./ScreenBoundary";
 
 export type PageRoute = Exclude<Route, { name: "settings" }>;
@@ -98,9 +101,9 @@ export function FilePanelGate({ children, projectId }: { children: ReactNode; pr
 function GateRouteScreen() {
   const crewPreview = useConnection((state) => state.crewPreview);
   useEffect(() => {
-    if (crewPreview) redirect({ name: "crew", tab: "review" });
+    redirect(crewPreview ? { name: "crew", tab: "review" } : { name: "pulls", tab: "gate" });
   }, [crewPreview]);
-  return crewPreview ? <CrewSurface key="review:" tab="review" /> : <GateHistoryPage />;
+  return crewPreview ? <CrewSurface key="review:" tab="review" /> : <GateHistoryPage embeddedInReviews />;
 }
 
 function Home({ needsProject }: { needsProject: boolean }) {
@@ -131,6 +134,12 @@ let loadedThread: typeof import("../../features/thread").ThreadView | undefined;
 // the requested chat chunk in a normal update, keeping the shell interactive
 // and reporting focus readiness after the conversation has actually mounted.
 function ThreadScreen({ id, screenKey, onScreen }: { id: string; screenKey: string; onScreen: (key: string) => void }) {
+  // Start replay alongside the chunk. The route stays inside Activity, so Inbox still stops it.
+  const activeRunId = useWorkspace((state) => {
+    const thread = state.threads[id];
+    return thread ? (thread.active_run?.id ?? null) : undefined;
+  });
+  useThreadStream(id, activeRunId);
   const [warm] = useState(() => loadedThread);
   const screen = useAsync("thread-screen", async () => {
     const module = await import("../../features/thread");
@@ -157,62 +166,150 @@ export function RouteView({
   needsProject: boolean;
   onScreen: (key: string) => void;
 }) {
-  const page = (
-    // The boundary sits outside Suspense, so a chunk that does not arrive is answered here instead of taking
-    // the whole app down, and it is keyed by the address, so moving to another screen tries that one. It
-    // reports that address itself when the screen fails, so focus follows the error state as it follows a
-    // screen that arrived.
-    <ScreenBoundary key={route.name === "pulls" || route.name === "issues" ? route.name : routeHref(route)} screenKey={routeHref(route)} onScreen={onScreen}>
-      {/* The boundary sits inside the page's own frame, so the file panel, the title bar and the
-          sidebar stay put while a screen's chunk loads, and Loading draws nothing at all unless the
-          wait outlasts 400 ms. */}
-      <Suspense fallback={<Loading label="Opening the page" />}>
-        {route.name === "thread" ? (
-          <ThreadScreen id={route.id} screenKey={routeHref(route)} onScreen={onScreen} />
-        ) : (
-          <>
-            <PageScreen route={route} needsProject={needsProject} />
-            <ScreenPainted screenKey={routeHref(route)} onScreen={onScreen} />
-          </>
-        )}
-      </Suspense>
-    </ScreenBoundary>
+  // Chat and Inbox keep each other's surface mounted while one of them is showing, so switching
+  // between them keeps ThreadView and CrewSurface's local state (draft, composer, panel, tab,
+  // scroll) and never remounts either. Any other address leaves both behind.
+  const kept = useRef<{
+    thread: Extract<PageRoute, { name: "thread" }> | null;
+    crew: Extract<PageRoute, { name: "crew" }> | null;
+  }>({ thread: null, crew: null });
+  const keeping = route.name === "thread" || route.name === "crew";
+  if (!keeping) {
+    kept.current.thread = null;
+    kept.current.crew = null;
+  } else if (route.name === "thread") {
+    kept.current.thread = route;
+  } else {
+    kept.current.crew = route;
+  }
+
+  const renderScreen = (r: PageRoute) => {
+    const screenKey = routeHref(r);
+    const page = (
+      // The boundary sits outside Suspense, so a chunk that does not arrive is answered here instead of taking
+      // the whole app down, and it is keyed by the address, so moving to another screen tries that one. It
+      // reports that address itself when the screen fails, so focus follows the error state as it follows a
+      // screen that arrived.
+      <ScreenBoundary
+        key={r.name === "pulls" || r.name === "issues" || r.name === "security-review" ? r.name : screenKey}
+        screenKey={screenKey}
+        onScreen={onScreen}
+      >
+        {/* The boundary sits inside the page's own frame, so the file panel, the title bar and the
+            sidebar stay put while a screen's chunk loads, and Loading draws nothing at all unless the
+            wait outlasts 400 ms. */}
+        <Suspense fallback={<Loading label="Opening the page" />}>
+          {r.name === "thread" ? (
+            <ThreadScreen id={r.id} screenKey={screenKey} onScreen={onScreen} />
+          ) : (
+            <>
+              <PageScreen route={r} needsProject={needsProject} />
+              <ScreenPainted screenKey={screenKey} onScreen={onScreen} />
+            </>
+          )}
+        </Suspense>
+      </ScreenBoundary>
+    );
+    if (r.name === "issues") return <QueueScope key="issues">{page}</QueueScope>;
+    if (r.name === "pulls") return <QueueScope key="pulls">{page}</QueueScope>;
+    return r.name === "home" || r.name === "new" || r.name === "project" ? (
+      <FilePanelGate key={screenKey} {...(r.name === "project" ? { projectId: r.projectId } : {})}>{page}</FilePanelGate>
+    ) : (
+      page
+    );
+  };
+
+  if (keeping) {
+    const thread = kept.current.thread;
+    const crew = kept.current.crew;
+    return (
+      // display: contents keeps the shell's layout exactly as if the slot wrappers were not there.
+      <div style={{ display: "contents" }}>
+        {thread ? (
+          <KeepAlive key="thread" active={route.name === "thread"}>
+            {renderScreen(thread)}
+          </KeepAlive>
+        ) : null}
+        {crew ? (
+          <KeepAlive key="crew" active={route.name === "crew"}>
+            {renderScreen(crew)}
+          </KeepAlive>
+        ) : null}
+      </div>
+    );
+  }
+  return renderScreen(route);
+}
+
+/**
+ * One kept surface. Hidden, it leaves the accessibility tree, the tab order and page-level
+ * queries; React's Activity then unmounts its effects, so subscriptions and timers stop instead
+ * of running twice, and re-runs them once when the surface shows again. React state and DOM stay.
+ */
+function KeepAlive({ active, children }: { active: boolean; children: ReactNode }) {
+  return (
+    <div hidden={!active} inert={!active} style={{ display: "contents" }}>
+      <Activity mode={active ? "visible" : "hidden"}>{children}</Activity>
+    </div>
   );
-  if (route.name === "issues") return <QueueScope key="issues">{page}</QueueScope>;
-  if (route.name === "pulls") return <QueueScope key="pulls">{page}</QueueScope>;
-  return route.name === "home" || route.name === "new" || route.name === "project" ? (
-    <FilePanelGate key={routeHref(route)} {...(route.name === "project" ? { projectId: route.projectId } : {})}>{page}</FilePanelGate>
-  ) : (
-    page
+}
+
+function ArchiveRoute() {
+  const route = useRoute();
+  useEffect(() => {
+    if (/^#\/settings\/archive(?:\/|\?|$)/.test(window.location.hash)) redirect({ name: "archive" });
+  }, [route]);
+  return (
+    <section className="archive-history">
+      <header className="archive-history-head">
+        <NarrowBack />
+        <h1 data-page-title tabIndex={-1}>Archived chats</h1>
+      </header>
+      <ArchiveSection />
+    </section>
   );
+}
+
+function UsageRoute() {
+  const route = useRoute();
+  useEffect(() => {
+    if (/^#\/settings\/(?:budgets|usage|usage-budgets)(?:\/|\?|$)/.test(window.location.hash)) redirect({ name: "usage" });
+  }, [route]);
+  return <UsagePage />;
+}
+
+function TasksRoute({ route }: { route: Extract<PageRoute, { name: "tasks" }> }) {
+  useEffect(() => {
+    if (/^#\/settings\/tasks(?:\/|\?|$)/.test(window.location.hash)) redirect(route);
+  }, [route]);
+  return <ScheduledTasksPage />;
+}
+
+function PluginsRoute({ route }: { route: Extract<PageRoute, { name: "plugins" }> }) {
+  useEffect(() => {
+    if (/^#\/settings\/(?:tools|labs|browser)(?:\/|\?|$)/.test(window.location.hash)) redirect(route);
+  }, [route]);
+  return <PluginsPage plugin={route.plugin} />;
 }
 
 function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name: "thread" }>; needsProject: boolean }) {
   switch (route.name) {
     case "archive":
-      return (
-        <section className="archive-history">
-          <header className="archive-history-head">
-            <NarrowBack />
-            <h1 data-page-title tabIndex={-1}>Archived chats</h1>
-          </header>
-          <ArchiveSection />
-        </section>
-      );
+      return <ArchiveRoute />;
     case "home":
       return <Home needsProject={needsProject} />;
     case "pulls":
-      return <PullsPage />;
+      return route.tab === "gate" ? <GateHistoryPage embeddedInReviews /> : <PullsPage />;
     case "issues":
       return <IssuesPage />;
     case "usage":
-      return <UsagePage />;
+      return <UsageRoute />;
     case "welcome":
       return <WelcomePage />;
     case "skills":
       return <SkillsPage skill={route.skill} />;
     case "tasks":
-      return <ScheduledTasksPage />;
+      return <TasksRoute route={route} />;
     case "memory":
       return <MemoryPage />;
     case "gate":
@@ -220,7 +317,7 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
     case "inspect":
       return <InspectArtifactPage />;
     case "plugins":
-      return <PluginsPage plugin={route.plugin} />;
+      return <PluginsRoute route={route} />;
     case "security-review":
       return <SecurityReviewPage />;
     case "crew":
@@ -237,7 +334,7 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
       // one action). No not-found frame exists in the designs, so nothing new is drawn here.
       return (
         <div className="page page-centered">
-          <Empty title="Page not found">
+          <Empty heading="h1" title="Page not found">
             <LinkButton href={routeHref({ name: "home" })}>Back to workspace</LinkButton>
           </Empty>
         </div>

@@ -1,21 +1,24 @@
 /* Settings: a page in the frame, section list on the left, the open section on the right */
 .settings-page {
-  --settings-side-w: 216px;
+  position: relative;
   display: grid;
-  grid-template-columns: var(--settings-side-w, 216px) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-w, 260px) minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   background: var(--color-background);
   color: var(--color-text);
 }
 .settings-side {
+  position: relative;
+  z-index: 4;
   display: flex;
   flex-direction: column;
+  width: var(--sidebar-w, 260px);
   min-width: 0;
   min-height: 0;
-  /* The title bar floats over the top 44px of the page: "Search settings" starts 12px below it, nothing in its row. */
-  padding: calc(var(--titlebar-h) + 12px) 10px 12px;
-  overflow-y: auto;
+  /* The title bar floats over the top 44px of the page, as over the Chat sidebar. */
+  padding: 46px 10px 10px;
+  overflow: visible;
   background: var(--color-sidebar);
   border-right: 1px solid var(--color-border);
 }
@@ -25,11 +28,11 @@
   align-items: center;
   gap: 8px;
   height: 32px;
-  margin-bottom: 8px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
+  margin: 0;
+  padding: 0 9px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--color-border);
-  background: var(--color-sunken);
+  background: var(--color-background);
   color: var(--color-muted);
 }
 .settings-search > svg {
@@ -79,11 +82,18 @@
   font-weight: 400;
 }
 .settings-nav {
+  flex: 1 1 auto;
   overflow-y: auto;
+  overflow-x: hidden;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.settings-nav::-webkit-scrollbar {
+  display: none;
 }
 .settings-group-list {
   flex: none;
@@ -94,9 +104,10 @@
 .settings-nav a {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 28px;
-  padding: 0 8px;
+  gap: 9px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
   border-radius: var(--radius-7);
   color: var(--color-textSoft);
   font-size: var(--text-nav);
@@ -126,11 +137,12 @@
   font-size: var(--text-meta);
 }
 .settings-nav a:hover {
-  background: var(--color-hover);
+  background: var(--color-rowHover);
 }
 .settings-nav a[aria-current="page"] {
   background: var(--color-selected);
   color: var(--color-text);
+  font-weight: 550;
 }
 .settings-main {
   display: flex;
@@ -146,16 +158,14 @@
   gap: 12px;
   flex: none;
   width: 100%;
-  max-width: 680px;
-  margin-inline: auto;
-  padding: 8px 24px 6px;
+  max-width: none;
+  margin-inline: 0;
+  padding: 8px 32px 6px;
 }
-.shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
-  padding-right: 24px;
+.shell:has(> .titlebar[data-nav="shown"][data-bar="float"]) .settings-page .settings-head {
+  padding-right: max(32px, calc(var(--bar-end-w, 0px) + 14px + 12px));
 }
-/* The one page-title rule. Settings draws its title twice: the visible .settings-title span and the page's own
-   h1, which stays for the screen reader. Both are the page title, so both take this rule and a measuring tool
-   reads one size for the title whichever of them it lands on. */
+/* The one page-title rule: Settings renders a single h1.settings-title for the active section. */
 .settings-title,
 .settings-main > h1 {
   font-size: var(--text-page);
@@ -175,9 +185,9 @@
   flex-direction: column;
   gap: 0;
   width: 100%;
-  max-width: 680px;
-  margin-inline: auto;
-  padding: 6px 24px 48px;
+  max-width: none;
+  /* Clear the bottom-right toast stack while the page is scrolled to its end. */
+  padding: 6px 32px 76px;
 }
 .settings-scope {
   padding: 2px 0 8px;
@@ -231,10 +241,15 @@ p.settings-scope {
 .settings-main textarea {
   min-height: 28px;
   padding: 0 10px;
-  border: 0;
+  border: 1px solid var(--color-borderStrong);
   border-radius: var(--radius-10);
   background: var(--color-sunken);
   font-size: var(--text-nav);
+}
+.settings-main input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]):where(:hover:not(:disabled)),
+.settings-main select:where(:hover:not(:disabled)),
+.settings-main textarea:where(:hover:not(:disabled)) {
+  border-color: var(--color-borderHover);
 }
 .settings-main select {
   border-radius: var(--radius-md);
@@ -264,7 +279,13 @@ p.settings-scope {
 }
 /* The one section-heading style (Components v30, type-scale-pages): 13/500/19 in ink, so a settings group, a
    Usage section and a skill's section read alike. */
-.setting-group > h2,
+.setting-group > h2 {
+  padding: 18px 0 4px;
+  color: var(--color-text);
+  font-size: var(--text-small);
+  font-weight: 500;
+  line-height: 19px;
+}
 .settings-body .section > h2 {
   padding: 16px 0 6px;
   font-size: var(--text-small);
@@ -315,6 +336,9 @@ p.settings-scope {
 .setting-line-stacked .setting-line-control {
   display: block;
   max-width: none;
+}
+.settings-main .setting-line-stacked .setting-line-control :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea) {
+  max-width: min(100%, 640px);
 }
 .setting-line-text {
   display: flex;
@@ -426,92 +450,62 @@ p.settings-scope {
 }
 
 /* Pass 617. A single navigation rail and one focused section. */
-.settings-page {
-  --settings-side-w: clamp(216px, 22vw, 260px);
-  position: relative;
+.settings-page > .sidebar-rail-wrap .sidebar-rail {
+  left: calc(var(--sidebar-w, 260px) - 8px);
+  right: auto;
+  z-index: 3;
 }
 .settings-page .preferences-back {
-  align-self: flex-start;
+  align-self: stretch;
+  flex-shrink: 0;
   margin-bottom: 10px;
-  min-height: 30px;
+  min-height: 32px;
   color: var(--color-textSoft);
 }
-.settings-page .settings-search { border-radius: var(--radius-7); }
+.settings-page .preferences-back:hover:not(:disabled) {
+  background: var(--color-rowHover);
+  color: var(--color-text);
+}
 .settings-nav a {
   flex-shrink: 0;
-  height: auto;
-  min-height: 36px;
-  gap: 10px;
-  padding-block: 5px;
+  height: 32px;
+  min-height: 32px;
+  gap: 9px;
+  padding-block: 0;
   line-height: 1.35;
 }
-.settings-page :is(.settings-head, .settings-body, .preferences-details, .settings-crumbs) {
-  max-width: 760px;
-}
-/* Give the provider table enough room for Version on wide displays. */
-@media (min-width: 1440px) {
-  .settings-page:has(.set-tbl.prov) :is(.settings-head, .settings-body, .preferences-details, .settings-crumbs) {
-    max-width: 920px;
+/* The wide side panel: flat list of the 8 top-level Settings sections. At 767px and below the horizontal
+   category strip in settings-extras.css takes its place. */
+@media (min-width: 768px) {
+  /* When navigation is hidden, drop Settings below the floating title bar so the title and body stay flush-left together. */
+  .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .settings-main {
+    padding-top: var(--titlebar-h);
   }
-}
-.preferences-details {
-  width: 100%;
-  margin-inline: auto;
-  padding: 5px 24px 10px;
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-  scroll-padding-inline: 24px;
-}
-.preferences-details a {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  min-height: 30px;
-  padding: 5px 10px;
-  font-size: var(--text-small);
-  border-radius: var(--radius-sm);
-  color: var(--color-muted);
-  text-decoration: none;
-  white-space: nowrap;
-}
-.preferences-details a:hover { color: var(--color-text); background: var(--color-rowHover); }
-.preferences-details a[aria-current] { color: var(--color-text); background: var(--color-selected); }
-.preferences-details a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-@media (min-width: 641px) {
-  .settings-page .settings-search-menu { top: calc(var(--titlebar-h) + 48px); }
-}
-
-/* The wide side panel: every page under its group heading. At 640px and below the six group chips in settings-extras.css
-   take its place. */
-@media (min-width: 641px) {
-  .settings-page { --settings-side-w: clamp(224px, 22vw, 248px); }
+  .settings-page[data-sidebar-collapsed="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-page[data-sidebar-collapsed="true"] > .settings-side {
+    display: none;
+  }
   .settings-page .settings-side .preferences-back {
     width: 100%;
     height: 32px;
     margin: 0;
     justify-content: flex-start;
-    gap: 10px;
-    padding: 0 9px;
-    border-radius: var(--radius-md);
-    font-size: var(--text-panel);
+    gap: 6px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radius-7);
+    font-size: var(--text-meta);
     font-weight: 400;
+  }
+  .settings-page .settings-side .preferences-back .native-btn-label {
+    flex: 1 1 auto;
+    text-align: left;
   }
   .settings-page .settings-search {
     gap: 10px;
-    margin: 6px 0 8px;
-    /* 9px and the 1px border line the icon up with the rows. */
-    padding: 0 9px;
-    border-color: transparent;
-    border-radius: var(--radius-md);
   }
-  .settings-page .settings-search input { font-size: var(--text-panel); }
-  .settings-nav,
-  .settings-group-list { gap: 0; }
   .settings-group {
     padding: 12px 10px 4px;
     font-size: var(--text-meta);
@@ -519,14 +513,6 @@ p.settings-scope {
     line-height: 17px;
   }
   .settings-group-list:first-child > .settings-group { padding-top: 4px; }
-  .settings-nav a {
-    min-height: 29px;
-    padding: 0 10px;
-    border-radius: var(--radius-md);
-    font-size: var(--text-panel);
-  }
-  .settings-nav a[aria-current="page"] { font-weight: 500; }
   /* The list clips what it scrolls, so the focus ring is drawn inside the row. */
   .settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-  .settings-leaves { margin-left: auto; }
 }

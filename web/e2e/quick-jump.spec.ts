@@ -13,9 +13,9 @@ test("eng2-quick-jump: narrow keyboard search distinguishes threads and opens th
   const palette = page.getByRole("dialog", { name: "Search chats" });
   const field = palette.getByRole("combobox", { name: "Search" });
   await field.fill("invoice");
-  const dates = palette.getByRole("button", { name: /Check invoice dates orbyn-engineering-app · fix\/dates/ });
-  const receipts = palette.getByRole("button", { name: /Check invoice dates marketing-site · fix\/receipts/ });
-  const plan = palette.getByRole("button", { name: /Improve invoice exports Open session · orbyn-engineering-app · Check invoice dates 1\/3/ });
+  const dates = palette.getByRole("option", { name: /Check invoice dates orbyn-engineering-app · fix\/dates/ });
+  const receipts = palette.getByRole("option", { name: /Check invoice dates marketing-site · fix\/receipts/ });
+  const plan = palette.getByRole("option", { name: /Improve invoice exports Open session · orbyn-engineering-app · Check invoice dates 1\/3/ });
   await expect(plan).toBeVisible();
   await expect(dates).toHaveAttribute("data-active", "true");
   await expect(receipts).toBeVisible();
@@ -39,8 +39,16 @@ test("eng2-quick-jump: narrow keyboard search distinguishes threads and opens th
   await expect(dates).toHaveAttribute("data-active", "true");
   await field.press("ArrowDown");
   await expect(receipts).toHaveAttribute("data-active", "true");
+  const duplicateKeys: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && message.text().includes("Encountered two children with the same key")) {
+      duplicateKeys.push(message.text());
+    }
+  });
   await field.press("Enter");
   await expect(page).toHaveURL(/#\/threads\/t-empty$/);
+  await expect(page.locator(".thread-stage[data-hero] .composer textarea")).toBeVisible();
+  expect(duplicateKeys).toEqual([]);
 });
 
 test("project names and paths align with chat titles beside their icons", async ({ page }) => {

@@ -141,7 +141,6 @@ async fn workspaces_http_grants_takeover_and_teardown_lifecycle() {
                 run_id: "run-http-qa".into(),
                 role: WorkspaceRole::Qa,
                 worktree_path: None,
-                memory_budget_mb: None,
             },
         )
         .unwrap();
@@ -159,6 +158,44 @@ async fn workspaces_http_grants_takeover_and_teardown_lifecycle() {
     let lease_id = taken["leaseId"].as_str().unwrap().to_owned();
     assert_eq!(taken["status"]["active"], json!(true));
     assert_eq!(taken["status"]["epoch"], json!(1));
+
+    // Heartbeat requires the person key and the matching leaseId.
+    let heartbeat_path = format!("{base}/{}/takeover/heartbeat", ws.id);
+    assert_eq!(
+        served
+            .call(
+                "POST",
+                &heartbeat_path,
+                Some(json!({ "leaseId": lease_id })),
+                false
+            )
+            .await
+            .0,
+        403
+    );
+    let (status, heartbeat) = served
+        .call(
+            "POST",
+            &heartbeat_path,
+            Some(json!({ "leaseId": lease_id })),
+            true,
+        )
+        .await;
+    assert_eq!(status, 200, "{heartbeat}");
+    assert_eq!(heartbeat["active"], json!(true));
+    assert!(heartbeat["lastHeartbeatMs"].is_number());
+    assert_eq!(
+        served
+            .call(
+                "POST",
+                &heartbeat_path,
+                Some(json!({ "leaseId": "wrong-lease" })),
+                true
+            )
+            .await
+            .0,
+        403
+    );
 
     // Public GET state never leaks leaseId.
     let (status, snapshot) = served.call("GET", &base, None, false).await;

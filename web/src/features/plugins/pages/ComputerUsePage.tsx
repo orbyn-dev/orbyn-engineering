@@ -1,19 +1,23 @@
-import { RefreshCw } from "lucide-react";
+import { ExternalLink, RefreshCw } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import type {
   AppConsentDecision,
-  AppConsentGrant,
   ComputerMode,
   ComputerUseConfig,
   PluginDescriptor,
+  RunningDesktopApp,
 } from "../../../api/types";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
-import type { PermissionPane } from "../state/permissionsBridge";
-import { usePluginsStore } from "../state/pluginsStore";
+import { BotsComputerCard, computerSafetyConfigure, isComputerSafetyHelperOwned } from "../../computer";
+import { invokeLivePillShow } from "../../live-pill";
+import { isPermissionsBridgeAvailable, subscribePermissionsUpdates } from "../state/permissionsBridge";
+import { hasActivePermissionPollListener, usePluginsStore } from "../state/pluginsStore";
+import { ComputerHelperRow } from "../ui/ComputerHelperRow";
 import { ComputerHistorySection } from "../ui/ComputerHistorySection";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { PERMISSION_PANES, resolveGrantDisplay, safeImageDataUrl } from "./computerUseAppFormat";
 
 const DEFAULT_COMPUTER_USE: ComputerUseConfig = {
   enabled: false,
@@ -34,33 +38,20 @@ const DECISION_OPTIONS: readonly { value: AppConsentDecision; label: string }[] 
   { value: "deny", label: "Deny" },
 ];
 
-const PERMISSION_PANES: readonly { pane: PermissionPane; label: string; detail: string }[] = [
-  {
-    pane: "accessibility",
-    label: "Accessibility",
-    detail: "Required to inspect UI elements and dispatch consented actions.",
-  },
-  {
-    pane: "screen_recording",
-    label: "Screen Recording",
-    detail: "Required for visual observation and guidance overlays.",
-  },
-  {
-    pane: "microphone",
-    label: "Microphone",
-    detail: "Optional audio input check; Streaming Voice works independently.",
-  },
-];
-
-function GrantIcon({ grant }: { grant: AppConsentGrant }) {
-  const safeSrc =
-    grant.icon_data_url && grant.icon_data_url.startsWith("data:image/")
-      ? grant.icon_data_url
-      : null;
-  const monogram = (grant.display_name.trim().slice(0, 1) || "?").toUpperCase();
+function AppIcon({
+  iconDataUrl,
+  name,
+  monogram,
+}: {
+  iconDataUrl?: string | null;
+  name: string;
+  monogram?: string;
+}) {
+  const safeSrc = safeImageDataUrl(iconDataUrl);
+  const fallback = monogram ?? (name.trim().slice(0, 1) || "?").toUpperCase();
   return (
     <span className="plugins-grant-icon" aria-hidden>
-      {safeSrc ? <img src={safeSrc} alt="" /> : monogram}
+      {safeSrc ? <img src={safeSrc} alt="" width={36} height={36} /> : fallback}
     </span>
   );
 }
@@ -70,19 +61,25 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const overviewLoaded = usePluginsStore((state) => state.overview !== null);
   const permissions = usePluginsStore((state) => state.permissions);
   const grants = usePluginsStore((state) => state.grants);
+  const runningApps = usePluginsStore((state) => state.runningApps);
   const history = usePluginsStore((state) => state.history);
   const saving = usePluginsStore((state) => state.savingIds.computer_use === true);
   const savingGrants = usePluginsStore((state) => state.savingIds.computer_grants === true);
+  const restartingHelper = usePluginsStore((state) => state.savingIds.computer_helper === true);
+  const helperRestartError = usePluginsStore((state) => state.helperRestartError);
   const savingIds = usePluginsStore((state) => state.savingIds);
   const storeError = usePluginsStore((state) => state.error);
 
   const loadOverview = usePluginsStore((state) => state.loadOverview);
-  const togglePlugin = usePluginsStore((state) => state.togglePlugin);
   const saveComputerConfig = usePluginsStore((state) => state.saveComputerConfig);
   const loadComputerDetails = usePluginsStore((state) => state.loadComputerDetails);
+  const loadRunningApps = usePluginsStore((state) => state.loadRunningApps);
   const upsertGrant = usePluginsStore((state) => state.upsertGrant);
   const revokeGrant = usePluginsStore((state) => state.revokeGrant);
   const openPermissionPane = usePluginsStore((state) => state.openPermissionPane);
+  const refreshPermissions = usePluginsStore((state) => state.refreshPermissions);
+  const restartHelper = usePluginsStore((state) => state.restartHelper);
+  const applyPermissionsUpdate = usePluginsStore((state) => state.applyPermissionsUpdate);
   const startPermissionPoll = usePluginsStore((state) => state.startPermissionPoll);
   const stopPermissionPoll = usePluginsStore((state) => state.stopPermissionPoll);
 
@@ -97,12 +94,26 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
   const bundleInputId = useId();
   const nameInputId = useId();
 
+  const pollingPermissions = permissions?.polling === true;
+
   useEffect(() => {
     void loadComputerDetails();
+    const handleFocus = () => {
+      void refreshPermissions();
+    };
+    window.addEventListener("focus", handleFocus);
     return () => {
+      window.removeEventListener("focus", handleFocus);
       void stopPermissionPoll();
     };
-  }, [loadComputerDetails, stopPermissionPoll]);
+  }, [loadComputerDetails, refreshPermissions, stopPermissionPoll]);
+
+  useEffect(() => {
+    if (pollingPermissions && hasActivePermissionPollListener()) return;
+    return subscribePermissionsUpdates((status) => {
+      applyPermissionsUpdate(status);
+    });
+  }, [applyPermissionsUpdate, pollingPermissions]);
 
   const controlsDisabled = saving || !overviewLoaded;
 
@@ -113,6 +124,22 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       return;
     }
     void saveComputerConfig({ ...config, enabled: true, mode: nextMode });
+  };
+
+  const handleSafetyToggle = (patch: { pointer_pause?: boolean; double_esc_abort?: boolean }) => {
+    const latest = usePluginsStore.getState().overview?.computer_use ?? config;
+    if (!overviewLoaded || usePluginsStore.getState().savingIds.computer_use === true) return;
+    void saveComputerConfig({ ...latest, ...patch }).then((saved) => {
+      if (!saved) return;
+      const perms = usePluginsStore.getState().permissions;
+      if (isComputerSafetyHelperOwned()) return;
+      if (isPermissionsBridgeAvailable() && perms === null) return;
+      if (perms?.helper_installed === true) return;
+      void computerSafetyConfigure({
+        pointerPause: saved.pointer_pause,
+        doubleEscAbort: saved.double_esc_abort,
+      });
+    });
   };
 
   const handleAddRule = async (event: React.FormEvent) => {
@@ -144,7 +171,42 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
     }
   };
 
+  const handleGrantRunningApp = async (app: RunningDesktopApp) => {
+    setFormError(null);
+    setGrantServerError(null);
+    const safeIcon = safeImageDataUrl(app.icon_data_url) ?? undefined;
+    const saved = await upsertGrant({
+      app_id: app.id,
+      bundle_or_aumid: app.bundle_id ?? app.id,
+      display_name: app.name,
+      ...(safeIcon ? { icon_data_url: safeIcon } : {}),
+      decision: "always_allow",
+    });
+    if (!saved) {
+      const latestError = usePluginsStore.getState().error;
+      if (latestError) setGrantServerError(latestError.message);
+    }
+  };
+
+  const grantedKeys = new Set(
+    grants.flatMap((g) => [g.app_id.toLowerCase(), g.bundle_or_aumid.toLowerCase()]),
+  );
+  const availableRunningApps = runningApps.filter((app) => {
+    const idKey = app.id.toLowerCase();
+    const bundleKey = app.bundle_id?.toLowerCase();
+    return !grantedKeys.has(idKey) && (!bundleKey || !grantedKeys.has(bundleKey));
+  });
+
   const desktopSupported = permissions?.supported === true;
+  const helperInstalled = permissions?.helper_installed === true;
+  const showHelperRow = helperInstalled;
+  const isDesktop = desktopSupported || isPermissionsBridgeAvailable();
+  const permissionsLoading = permissions === null && isDesktop && !storeError;
+  const showRequiresDesktop = !isDesktop || (permissions !== null && !desktopSupported);
+  const hasMissingRequiredPermission =
+    permissions !== null && (!permissions.accessibility || !permissions.screen_recording);
+  const showAdHocWarning =
+    desktopSupported && permissions?.ad_hoc_signed === true && hasMissingRequiredPermission;
   const appIdInvalid = Boolean(formError && !appId.trim());
   const bundleInvalid = Boolean(formError && !bundleId.trim());
   const nameInvalid = Boolean(formError && !displayName.trim());
@@ -160,19 +222,29 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
       badge="Beta"
       beta
       descriptor={descriptor}
-      enabled={config.enabled}
-      saving={controlsDisabled}
-      toggleLabel="Enable Computer Use"
-      onToggle={(next) => {
-        void togglePlugin("computer_use", next);
-      }}
+      headerExtra={
+        isDesktop ? (
+          <Button
+            small
+            tone="quiet"
+            icon={<ExternalLink size={13} aria-hidden />}
+            onClick={() => void invokeLivePillShow({ mode: "ready" })}
+          >
+            Open floating pill
+          </Button>
+        ) : undefined
+      }
     >
-      <div className="plugins-banner" role="status">
-        <span>
-          Computer Use is Off by default and strictly decoupled from Streaming Voice — turning
-          Computer Use off never disables voice capture.
-        </span>
-      </div>
+      <BotsComputerCard
+        desktopSupported={isDesktop}
+        enabled={config.enabled && config.mode !== "off"}
+        accessibilityGranted={permissions?.accessibility === true}
+        screenRecordingGranted={permissions?.screen_recording === true}
+        helperBundlePath={permissions?.helper_bundle_path}
+        onWake={() => handleModeChange("controlled")}
+        onTccUpdated={() => void refreshPermissions()}
+        onControlChange={() => void loadOverview()}
+      />
 
       {storeError && storeError.message !== grantServerError ? (
         <div className="plugins-banner plugins-banner-err" role="alert">
@@ -200,92 +272,143 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
           />
         </div>
         <p className="plugins-subtitle">
-          Guide only highlights targets without clicking. Controlled requires explicit per-app
-          consent and yields immediately on pointer movement or Double-Esc.
+          Mode stays Off until chosen; Guide only annotates, Controlled dispatches consented
+          actions; changing mode never turns voice capture on or off.
         </p>
       </section>
 
       <section className="plugins-detail-card" aria-label="System permissions">
         <div className="plugins-card-head">
           <h2>System permissions</h2>
-          <Button
-            small
-            icon={<RefreshCw size={13} aria-hidden />}
-            onClick={() => void startPermissionPoll()}
-          >
-            Check permissions
-          </Button>
+          {!showRequiresDesktop ? (
+            <Button
+              small
+              icon={<RefreshCw size={13} aria-hidden />}
+              onClick={() => void startPermissionPoll()}
+            >
+              Check permissions
+            </Button>
+          ) : null}
         </div>
-        {!desktopSupported ? (
+        {showRequiresDesktop ? (
           <div className="plugins-banner" role="status">
             <span>
-              Requires desktop app — OS permission panes can only be inspected and opened from the
-              Orbyn desktop shell.
+              Desktop app required — Accessibility, Screen Recording, and Microphone permissions can
+              only be inspected and opened from the Orbyn desktop app.
+            </span>
+          </div>
+        ) : null}
+        {!showRequiresDesktop && showAdHocWarning ? (
+          <div
+            className="plugins-banner plugins-banner-warn"
+            role="status"
+            data-testid="ad-hoc-signing-banner"
+          >
+            <span>
+              {helperInstalled
+                ? "This local build of Orbyn Computer Use.app is ad-hoc signed, so macOS resets Privacy & Security trust on rebuild. Remove ("
+                : "This local build is ad-hoc signed, so macOS resets Privacy & Security trust on rebuild. Remove ("}
+              <code>−</code>) and re-add (<code>+</code>){" "}
+              {helperInstalled ? "Orbyn Computer Use.app" : "Orbyn Engineering"} in{" "}
+              <strong>System Settings → Privacy &amp; Security → Device Control and Data Access</strong>{" "}
+              (macOS 27+) or Accessibility &amp; Screen Recording, or sign with a local dev
+              certificate (<code>scripts/macos/make-dev-signing-cert.sh</code>).
             </span>
           </div>
         ) : null}
 
-        {PERMISSION_PANES.map(({ pane, label, detail }) => {
+        {!showRequiresDesktop && showHelperRow ? (
+          <ComputerHelperRow
+            running={permissions?.helper_running === true}
+            bundlePath={permissions?.helper_bundle_path}
+            restarting={restartingHelper}
+            error={helperRestartError?.message ?? null}
+            onRestart={() => void restartHelper()}
+          />
+        ) : null}
+
+        {!showRequiresDesktop
+          ? PERMISSION_PANES.map(({ pane, label, detail }) => {
           const granted = permissions ? permissions[pane] : false;
+          const helperMicNote = helperInstalled && pane === "microphone";
+          const showScreenRecordingRelaunchHint =
+            pane === "screen_recording" &&
+            desktopSupported &&
+            !granted &&
+            (permissions?.screen_recording_requires_relaunch ?? permissions?.platform === "macos");
           return (
             <div key={pane} className="plugins-perm-row">
               <div className="plugins-grant-meta">
                 <strong>{label}</strong>
-                <span>{detail}</span>
+                <span>
+                  {helperMicNote
+                    ? "Managed by Orbyn Engineering under Voice; Orbyn Computer Use.app does not request Microphone."
+                    : detail}
+                </span>
+                {showScreenRecordingRelaunchHint ? (
+                  <span>
+                    {helperInstalled
+                      ? "After turning it on for Orbyn Computer Use.app in System Settings, click Restart helper above."
+                      : "After turning it on in System Settings, quit and reopen Orbyn Engineering."}
+                  </span>
+                ) : null}
               </div>
               <div className="plugins-grant-actions">
                 <StatusPill
-                  tone={!desktopSupported ? "idle" : granted ? "done" : "waiting"}
-                  label={!desktopSupported ? "Requires desktop app" : granted ? "Granted" : "Not granted"}
+                  tone={helperMicNote || permissionsLoading || !desktopSupported ? "idle" : granted ? "done" : "waiting"}
+                  label={helperMicNote ? "Managed in Voice" : permissionsLoading ? "Checking…" : !desktopSupported ? "Requires desktop app" : granted ? "Granted" : "Not granted"}
                 />
-                <Button
-                  small
-                  disabled={!desktopSupported}
-                  aria-label={`Open System Settings for ${label}`}
-                  onClick={() => void openPermissionPane(pane)}
-                >
-                  Open System Settings
-                </Button>
+                {!helperMicNote ? (
+                  <Button
+                    small
+                    disabled={!desktopSupported}
+                    aria-label={`Open System Settings for ${label}`}
+                    onClick={() => void openPermissionPane(pane)}
+                  >
+                    Open System Settings
+                  </Button>
+                ) : null}
               </div>
             </div>
           );
-        })}
+        })
+          : null}
       </section>
 
       <section className="plugins-detail-card" aria-label="Safety and interrupts">
-        <h2>Safety &amp; interrupts</h2>
-        <div className="setting-list">
-          <div className="setting-line">
-            <ToggleSwitch
-              className="pg-toggle-row"
-              label="Auto-pause on pointer movement"
-              description="Immediately pause automated actions when you move the pointer."
-              checked={config.pointer_pause}
-              disabled={controlsDisabled}
-              onChange={(checked) =>
-                void saveComputerConfig({ ...config, pointer_pause: checked })
-              }
-            />
-          </div>
-          <div className="setting-line">
-            <ToggleSwitch
-              className="pg-toggle-row"
-              label="Double-Esc panic abort"
-              description="Press Escape twice to abort any active Computer Use sequence."
-              checked={config.double_esc_abort}
-              disabled={controlsDisabled}
-              onChange={(checked) =>
-                void saveComputerConfig({ ...config, double_esc_abort: checked })
-              }
-            />
-          </div>
+        <div className="plugins-card-head">
+          <h2>Safety &amp; interrupts</h2>
+        </div>
+        <div className="plugins-perm-row">
+          <ToggleSwitch
+            label="Auto-pause on pointer movement"
+            description="Pause active desktop automation automatically when you move the pointer or press a key."
+            checked={config.pointer_pause}
+            disabled={controlsDisabled}
+            onChange={(next) => {
+              handleSafetyToggle({ pointer_pause: next });
+            }}
+          />
+        </div>
+        <div className="plugins-perm-row">
+          <ToggleSwitch
+            label="Double-Esc panic abort"
+            description="Press Escape twice to abort any active Computer Use sequence."
+            checked={config.double_esc_abort}
+            disabled={controlsDisabled}
+            onChange={(next) => {
+              handleSafetyToggle({ double_esc_abort: next });
+            }}
+          />
         </div>
       </section>
 
       <section className="plugins-detail-card" aria-label="Per-app consent">
         <div className="plugins-card-head">
           <h2>Per-app consent</h2>
-          <span className="plugins-section-count">{grants.length} rule(s)</span>
+          <span className="plugins-section-count">
+            {grants.length} {grants.length === 1 ? "rule" : "rules"}
+          </span>
         </div>
 
         {grants.length === 0 ? (
@@ -294,43 +417,93 @@ export function ComputerUsePage({ descriptor }: { descriptor?: PluginDescriptor 
             <span>Add an app rule below. Password managers and keychains are always blocked.</span>
           </div>
         ) : (
-          grants.map((grant) => (
-            <div key={grant.app_id} className="plugins-grant-row">
-              <div className="plugins-grant-id">
-                <GrantIcon grant={grant} />
-                <div className="plugins-grant-meta">
-                  <strong>{grant.display_name}</strong>
-                  <span className="plugins-mono">{grant.bundle_or_aumid}</span>
+          grants.map((grant) => {
+            const resolved = resolveGrantDisplay(grant, runningApps);
+            return (
+              <div key={grant.app_id} className="plugins-grant-row">
+                <div className="plugins-grant-id">
+                  <AppIcon
+                    iconDataUrl={resolved.iconDataUrl}
+                    name={resolved.displayName}
+                    monogram={resolved.monogram}
+                  />
+                  <div className="plugins-grant-meta">
+                    <strong>{resolved.displayName}</strong>
+                    {resolved.showSubline ? (
+                      <span className="plugins-mono">{grant.bundle_or_aumid}</span>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="plugins-grant-actions">
+                  <NativeSelect
+                    ariaLabel={`Decision for ${resolved.displayName}`}
+                    value={grant.decision}
+                    disabled={savingGrants}
+                    options={DECISION_OPTIONS}
+                    onChange={(next) =>
+                      void upsertGrant({
+                        app_id: grant.app_id,
+                        bundle_or_aumid: grant.bundle_or_aumid,
+                        display_name: resolved.displayName,
+                        ...(resolved.iconDataUrl ? { icon_data_url: resolved.iconDataUrl } : {}),
+                        decision: next as AppConsentDecision,
+                      })
+                    }
+                  />
+                  <Button
+                    small
+                    tone="quiet"
+                    busy={savingIds[`grant:${grant.app_id}`] === true}
+                    aria-label={`Revoke ${resolved.displayName}`}
+                    onClick={() => void revokeGrant(grant.app_id)}
+                  >
+                    Revoke
+                  </Button>
                 </div>
               </div>
-              <div className="plugins-grant-actions">
-                <NativeSelect
-                  ariaLabel={`Decision for ${grant.display_name}`}
-                  value={grant.decision}
-                  disabled={savingGrants}
-                  options={DECISION_OPTIONS}
-                  onChange={(next) =>
-                    void upsertGrant({
-                      app_id: grant.app_id,
-                      bundle_or_aumid: grant.bundle_or_aumid,
-                      display_name: grant.display_name,
-                      decision: next as AppConsentDecision,
-                    })
-                  }
-                />
-                <Button
-                  small
-                  tone="quiet"
-                  busy={savingIds[`grant:${grant.app_id}`] === true}
-                  aria-label={`Revoke ${grant.display_name}`}
-                  onClick={() => void revokeGrant(grant.app_id)}
-                >
-                  Revoke
-                </Button>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
+
+        <div className="plugins-running-picker" aria-label="Running apps">
+          <div className="plugins-card-head">
+            <h3>Running apps</h3>
+            <Button
+              small
+              tone="quiet"
+              icon={<RefreshCw size={13} aria-hidden />}
+              onClick={() => void loadRunningApps()}
+            >
+              Refresh apps
+            </Button>
+          </div>
+          {availableRunningApps.length === 0 ? (
+            <p className="plugins-subtitle">No ungranted running apps found.</p>
+          ) : (
+            availableRunningApps.map((app) => (
+              <div key={`${app.id}:${app.pid}`} className="plugins-grant-row">
+                <div className="plugins-grant-id">
+                  <AppIcon iconDataUrl={app.icon_data_url} name={app.name} />
+                  <div className="plugins-grant-meta">
+                    <strong>{app.name}</strong>
+                    <span className="plugins-mono">{app.bundle_id ?? app.id}</span>
+                  </div>
+                </div>
+                <div className="plugins-grant-actions">
+                  <Button
+                    small
+                    tone="primary"
+                    disabled={savingGrants}
+                    aria-label={`Allow ${app.name}`}
+                    onClick={() => void handleGrantRunningApp(app)}
+                  >
+                    Allow
+                  </Button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
 
         <form className="plugins-form-row" aria-label="Add app rule" onSubmit={handleAddRule}>
           <div className="plugins-field">

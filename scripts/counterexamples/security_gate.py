@@ -72,6 +72,8 @@ def bounded_diff(base: str, commit: str):
         process.kill()
         process.wait()
     thread.join(timeout=5)
+    if process.stdout is not None:
+        process.stdout.close()
     if state["too_large"]:
         return None, "the candidate diff exceeds the gate's 4 MiB bound; the diff process was stopped"
     if timed_out:

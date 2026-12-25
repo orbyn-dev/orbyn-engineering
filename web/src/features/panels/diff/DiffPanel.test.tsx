@@ -1,9 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import type { FileContent, FileDiff } from "../../../api/types";
-import type { JjStatus } from "../../../generated/JjStatus";
+import type { FileDiff } from "../../../api/types";
 import { useComposerChips } from "../../../product/state/composerChipStore";
+import * as codeNavigation from "../../../product/state/navigation/codeNavigation";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import type { DiffBookmark } from "./diffBookmark";
@@ -198,7 +198,7 @@ it("the Commit scope lists the commits, and a commit's comments show only on tha
 });
 
 it("shows a Jujutsu checkout's change above the header", async () => {
-  setup().setJjStatus({ change_id: "kkmpptxz", commit_id: "a1b2c3", bookmarks: ["main"], description: "Fix it", conflict: false } as unknown as JjStatus);
+  setup().setJjStatus({ change_id: "kkmpptxz", commit_id: "a1b2c3", bookmarks: ["main"], description: "Fix it", conflict: false, changed_files: 1, additions: 1, deletions: 0 });
   await open();
   expect(await screen.findByRole("note", { name: "Jujutsu change" })).toHaveTextContent("kkmpptxz");
 });
@@ -246,17 +246,16 @@ it("Ignore whitespace drops pairs that differ only in spacing", async () => {
 });
 
 // changes-compare-menu
-it("changes-compare-menu: the pair is the base and the branch, and its menu picks the base of the Branch scope", async () => {
+it("changes-compare-menu: the pair is shown in Branch scope and picks the base", async () => {
   const user = userEvent.setup();
   const server = setup();
   await open();
-  const pair = await screen.findByRole("button", { name: "Compare main to fix/login" });
-  // The Working tree takes no base, so the pair is context only.
-  expect(pair).toHaveAttribute("aria-disabled", "true");
+  // The Working tree takes no base, so no disabled compare pair is rendered.
+  expect(screen.queryByRole("button", { name: "Compare main to fix/login" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
   await user.click(await screen.findByRole("menuitem", { name: "Branch" }));
   await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "branch&base=main" })));
-  await user.click(screen.getByRole("button", { name: "Compare main to fix/login" }));
+  await user.click(await screen.findByRole("button", { name: "Compare main to fix/login" }));
   const menu = await screen.findByRole("menu", { name: "Compare" });
   expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["main", "develop", "fix/loginthis branch"]);
   expect([...menu.querySelectorAll(".menu-heading")].map((heading) => heading.textContent)).toEqual(["Base", "Compare with"]);
@@ -271,9 +270,8 @@ it("changes-empty: an empty Working tree says so in one line and offers the Bran
   const user = userEvent.setup();
   const server = setup([]);
   await open();
-  expect(await screen.findByText("No changes in Working tree.")).toBeInTheDocument();
-  expect(screen.getByText("Everything is committed.")).toBeInTheDocument();
-  expect(screen.getByText(/^\+0/)).toBeInTheDocument();
+  expect(await screen.findByText("No working tree changes")).toBeInTheDocument();
+  expect(screen.queryByText(/^\+0/)).toBeNull();
   await user.click(screen.getByRole("button", { name: "Show Branch changes" }));
   await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "branch&base=main" })));
   expect(screen.getByRole("button", { name: "Scope: Branch" })).toBeInTheDocument();
@@ -326,7 +324,7 @@ it("changes-binary: a binary file says it changed, with Open, and no sizes are m
   await open();
   expect(await screen.findByText("Binary file changed.")).toBeInTheDocument();
   expect(screen.queryByRole("group", { name: "Patch" })).toBeNull();
-  expect(screen.getByText(/^\+0/)).toBeInTheDocument();
+  expect(screen.queryByText(/^\+0/)).toBeNull();
   await user.click(screen.getAllByRole("button", { name: "Open" }).at(-1)!);
   await waitFor(() => expect(useUi.getState().panelTab).toBe(fileTabId({ kind: "thread", path: "assets/logo.png" })));
 });
@@ -355,7 +353,7 @@ it("changes-conflict: a conflict is listed first with a !, counted in the header
   expect(rows[0]).toHaveTextContent("!auth/session.tsconflict");
   expect(within(rows[0]!).getByLabelText("Conflicted")).toHaveClass("xg-bang");
   expect(screen.getByText(/Merge conflict in 1 file\. Resolve them in the editor, then refresh\./)).toBeInTheDocument();
-  await user.click(screen.getAllByRole("button", { name: "Open in editor" })[0]!);
+  await user.click(screen.getAllByRole("button", { name: "Open in External Editor" })[0]!);
   await waitFor(() => expect(server.openEditorCalls).toContainEqual(expect.objectContaining({ threadId: "t", path: "." })));
 });
 
@@ -417,7 +415,7 @@ it("a match in another file opens that file", async () => {
 it("changes-markdown-rendered: a Markdown file offers Rendered and Source, remembered, and says comments are off while rendered", async () => {
   const user = userEvent.setup();
   const server = setup([{ path: "docs/login.md", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1,2 @@\n # Login\n+Sign in.\n" }])
-    .onFile(() => ({ content: "# Login\n\nSign in.\n", binary: false, truncated: false, size: 3, revision: "r" }) as unknown as FileContent);
+    .onFile(() => ({ path: "docs/login.md", content: "# Login\n\nSign in.\n", binary: false, truncated: false, size: 3, max_bytes: 1048576, read_only: false, revision: "r" }));
   await open();
   const toggle = screen.getByRole("radiogroup", { name: "View" });
   expect(within(toggle).getByRole("radio", { name: "Source" })).toBeChecked();
@@ -441,11 +439,11 @@ it("a Markdown file of a Commit scope has no Rendered, since the checkout is not
   await waitFor(() => expect(screen.queryByRole("radiogroup", { name: "View" })).toBeNull());
 });
 
-it("changes-narrow: below 640 px the pair sits on its own row under the list and the patch stacks", async () => {
+it("changes-narrow: below 640 px Working tree stays on one row and the patch stacks", async () => {
   setup(undefined, { width: 380 });
   useUi.getState().setPrefs({ diffLayout: "split" });
   await open();
-  expect(document.querySelectorAll(".ch2 > .chrow")).toHaveLength(2);
+  expect(document.querySelectorAll(".ch2 > .chrow")).toHaveLength(1);
   expect(document.querySelector(".x2cols")).toBeNull();
   expect(screen.getByRole("group", { name: "Patch" })).toHaveAttribute("data-layout", "stacked");
 });
@@ -603,7 +601,7 @@ it("hides Create pull request where the header's Git menu hides, outside a Git r
 it("offers Create pull request from the branch once the working tree is clean after a commit", async () => {
   setup((req) => (req.scope === "branch" ? [REDIRECT] : []));
   await open();
-  expect(await screen.findByText("No changes in Working tree.")).toBeInTheDocument();
+  expect(await screen.findByText("No working tree changes")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "Create pull request" })).toBeInTheDocument();
 });
 
@@ -631,13 +629,13 @@ it("changes-file-menu: the ⋯ on a file's header offers an internal tab, extern
   setup();
   await open();
   const header = document.querySelector<HTMLElement>(".fh2")!;
-  expect(within(header).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Open in editor", "Actions for auth/redirect.ts"]);
+  expect(within(header).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Open in External Editor", "Actions for auth/redirect.ts"]);
   expect(within(screen.getByRole("group", { name: "Changed files" })).queryByRole("button", { name: /^Actions for/ })).toBeNull();
   const more = screen.getByRole("button", { name: "Actions for auth/redirect.ts" });
   await user.click(more);
   const menu = await screen.findByRole("menu", { name: "Actions for auth/redirect.ts" });
   expect(more).toHaveAttribute("aria-expanded", "true");
-  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open in tab", "Open in editor", "Copy path"]);
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Open in Code", "Open in tab", "Open in External Editor", "Copy path"]);
   expect(menu.querySelector(".menu-shortcut")).toBeNull();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("menu", { name: "Actions for auth/redirect.ts" })).toBeNull());
@@ -653,7 +651,7 @@ it("a file's ⋯ menu copies the path and opens the file in the editor", async (
   await user.click(await screen.findByRole("menuitem", { name: "Copy path" }));
   expect(copied).toEqual(["auth/redirect.ts"]);
   await user.click(screen.getByRole("button", { name: "Actions for auth/redirect.ts" }));
-  await user.click(await screen.findByRole("menuitem", { name: "Open in editor" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Open in External Editor" }));
   await waitFor(() => expect(server.openEditorCalls).toContainEqual(expect.objectContaining({ threadId: "t", path: "auth/redirect.ts" })));
 });
 
@@ -742,7 +740,7 @@ it("an empty scope says so and links to the nearest scope", async () => {
   await open();
   await user.click(screen.getByRole("button", { name: "Scope: Working tree" }));
   await user.click(await screen.findByRole("menuitem", { name: "Commit" }));
-  expect(await screen.findByText("No changes in Commit.")).toBeInTheDocument();
+  expect(await screen.findByText("No commit changes")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show Branch changes" }));
   await waitFor(() => expect(server.diffCalls).toContainEqual(expect.objectContaining({ threadId: "t", scopeQuery: "branch&base=main" })));
 });
@@ -1029,11 +1027,10 @@ it("switches between Line and Semantic diff modes, handles Line diff fallback, a
   await user.click(screen.getByRole("button", { name: "Semantic" }));
   expect(await screen.findByText("after")).toBeInTheDocument();
 
-  // Jumping with a line number opens the file in the editor at that line.
+  // Jumping with a line number opens the file in Code mode at that line.
+  const openCode = vi.spyOn(codeNavigation, "openCodeLocation").mockResolvedValue(undefined);
   await user.click(screen.getByRole("button", { name: /Jump to after at L14/ }));
-  await waitFor(() =>
-    expect(server.openEditorCalls).toContainEqual(expect.objectContaining({ threadId: "t", path: "auth/redirect.ts", line: 14 })),
-  );
+  await waitFor(() => expect(openCode).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p1", path: "auth/redirect.ts", line: 14, switch_to_ide: true })));
 
   // Jumping to a caller with line == null switches back to Line mode and selects that file.
   await user.click(screen.getByRole("button", { name: "Callers" }));

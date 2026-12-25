@@ -5,7 +5,7 @@
 // need none. Nothing here keeps a nonce, and nothing asks again after a refusal: the person clicks again.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConnection } from "../../../../product/state/connection";
-import { useAsync, toFailure } from "../../../../lib/useAsync";
+import { sameJson, useAsync, toFailure } from "../../../../lib/useAsync";
 import { NETWORK_ERROR } from "../../../../api/client";
 import { askPresence, canAskPresence, PresenceFailure } from "../../../../api/shell";
 import type { AutopilotHeld } from "../../../../generated/AutopilotHeld";
@@ -118,10 +118,21 @@ export interface HoldControl {
 
 type Outcome = "done" | "closed" | "failed";
 
+/** Timing fields age with the clock; without them an unchanged hold list keeps the same state and rows. */
+function sameHeldList(previous: AutopilotHeldList, next: AutopilotHeldList): boolean {
+  const stable = (list: AutopilotHeldList) => ({
+    hold_secs: list.hold_secs,
+    approval_secs: list.approval_secs,
+    items: list.items.map(({ age_secs: _age, expires_in_secs: _expires, ...item }) => item),
+  });
+  return sameJson(stable(previous), stable(next));
+}
+
 export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false) {
   const read = useAsync<AutopilotHeldList>(
     "crew-held",
     (signal, context) => fetchHeld(signal, { force: context.force }),
+    { equal: sameHeldList },
   );
   const { reload, refreshQuietly } = read;
   const desktop = useDesktopApp();
@@ -194,9 +205,6 @@ export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false)
     [ended, reload],
   );
 
-  /** The card says it could not confirm the person, and the hold stays as it is. */
-  const refuse = useCallback((id: string) => setRefused(id), []);
-
   /**
    * Approve once: from the person's own click, one request at a time. The shell asks in its native dialog and hands back a
    * nonce only when the person clicks Approve once there; `cancelled` says nothing, any other refusal says it could not
@@ -216,14 +224,27 @@ export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false)
           await afterKeyboardRelease(gesture);
           nonce = await askPresence(id);
         } catch (caught) {
-          if (!(caught instanceof PresenceFailure && caught.code === "cancelled")) refuse(id);
+          if (!(caught instanceof PresenceFailure && caught.code === "cancelled")) setRefused(id);
           return;
         }
         setBusy(id);
         try {
           if (verifyOnApprove) {
+            let fresh: AutopilotHeldList;
+            try {
+              fresh = await fetchHeld(undefined, { force: true });
+            } catch (caught) {
+              const failure = toFailure(caught);
+              setError({
+                id,
+                message:
+                  failure.code === NETWORK_ERROR
+                    ? "Can’t reach the Orbyn service. Nothing was changed. The request is still held."
+                    : failure.message,
+              });
+              return;
+            }
             const seen = list?.items.find((item) => item.id === id);
-            const fresh = await fetchHeld(undefined, { force: true });
             const current = fresh.items.find((item) => item.id === id);
             if (!seen || !current || current.state !== "held" || current.expires_in_secs <= 0 ||
                 current.command !== seen.command || current.task_id !== seen.task_id ||
@@ -242,7 +263,7 @@ export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false)
           const failure = toFailure(caught);
           if (ended(id, failure)) return;
           // The service did not see the shell's confirmation: a wrong or used nonce, or a service not started by the desktop app.
-          if (failure.code === "presence_required" || failure.code === "desktop_required") return refuse(id);
+          if (failure.code === "presence_required" || failure.code === "desktop_required") return setRefused(id);
           // The always-denied list refused it now: the service already closed the hold as denied, and nothing ran.
           if (failure.code === "policy_denied") {
             setClosed((now) => ({ ...now, [id]: "decided" }));
@@ -280,7 +301,7 @@ export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false)
         setAsking(null);
       }
     },
-    [ended, refuse, reload, list, verifyOnApprove],
+    [ended, reload, list, verifyOnApprove],
   );
 
   const control = useCallback(
@@ -303,5 +324,5 @@ export function useHeldCommands(onAnswered: () => void, verifyOnApprove = false)
   /** What a row without a hold (a denied command that "Approve it myself" can still ask about) needs to draw and ask. */
   const presence = { desktop, asking: asking !== null, refused };
 
-  return { rows, waiting, failure: read.error, refreshing: read.refreshing, reload, approve, control, presence };
+  return { rows, waiting, failure: read.error, refreshing: read.refreshing, reload, refreshQuietly, approve, control, presence };
 }

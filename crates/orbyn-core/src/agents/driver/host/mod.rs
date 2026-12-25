@@ -1,14 +1,10 @@
 //! The engine host driver: runs an engine SDK in `orbyn-engine-host` and speaks
 //! docs/engine-host-protocol.md to it. Used only when the desktop shell sets `ORBYN_ENGINE_HOST`; with it missing the
-//! Rust drivers run exactly as before. Claude, ACP, Cursor, and Pi are on by default
-//! (`ORBYN_ENGINE_HOST_CLAUDE`, `ORBYN_ENGINE_HOST_ACP`, `ORBYN_ENGINE_HOST_CURSOR`, and
+//! Rust drivers run exactly as before. ACP, Cursor, and Pi are on by default
+//! (`ORBYN_ENGINE_HOST_ACP`, `ORBYN_ENGINE_HOST_CURSOR`, and
 //! `ORBYN_ENGINE_HOST_PI` opt out with `0` or `false`, while `1`, `true`, and an unset or empty flag mean on).
-//! Muse runs whenever the host is there: the same `muse` argument, no flag.
-//!
-//! With the Claude host on, the person's `claude_engine_path` setting (`sdk`, the default, or `cli`) is read at the
-//! start of every run: `sdk` runs through the host, `cli` hands the run to the wrapped Rust driver exactly as if the
-//! host were not there. Nothing switches on its own: a down host under `sdk` fails the run with the host's reason.
-//! Both paths resume the same transcript files, so a thread continues on either.
+//! Muse runs whenever the host is there: the same `muse` argument, no flag. Claude never uses
+//! the host: it runs exclusively through the Rust CLI driver.
 //!
 //! One responsibility per file: `frames` (wire format), `process` (spawn, handshake),
 //! `connection` (one live host), `pool` (restarts, state), `state` (pure rules),
@@ -32,8 +28,6 @@ use transport::{confinement, connection, frames, pool, process, state};
 #[cfg(test)]
 mod opencode_tests;
 #[cfg(test)]
-mod path_tests;
-#[cfg(test)]
 mod support;
 #[cfg(test)]
 mod tests;
@@ -43,7 +37,7 @@ use std::sync::{Arc, OnceLock, Weak};
 
 pub use acp::HostAcpAgent;
 pub use connection::{BackgroundEventSink, BackgroundTaskRecord};
-pub use driver::{EnginePath, HostDriver, PathSetting, SavedKeyCheck};
+pub use driver::{HostDriver, SavedKeyCheck};
 pub use frames::{ErrorKind, HostSdk, PROTOCOL};
 #[cfg(test)]
 pub(crate) use outcome::host_stopped;
@@ -60,8 +54,6 @@ use crate::app::Core;
 pub struct HostConfig {
     /// `ORBYN_ENGINE_HOST`: the host binary the desktop shell found.
     pub program: PathBuf,
-    /// `ORBYN_ENGINE_HOST_CLAUDE`: on unless it is `0` or `false`.
-    pub claude: bool,
     /// `ORBYN_ENGINE_HOST_CURSOR`: on unless it is `0` or `false`.
     pub cursor: bool,
     /// `ORBYN_ENGINE_HOST_ACP`: on unless it is `0` or `false`.
@@ -73,12 +65,10 @@ pub struct HostConfig {
 
 impl HostConfig {
     /// From the service's environment: `None` when `ORBYN_ENGINE_HOST` is absent or empty.
-    pub fn from_env(host: Option<std::ffi::OsString>, claude_flag: Option<&str>) -> Option<Self> {
+    pub fn from_env(host: Option<std::ffi::OsString>) -> Option<Self> {
         let program = host.filter(|path| !path.is_empty())?;
         Some(Self {
             program: PathBuf::from(program),
-            // On by default: a missing or empty flag means on, and explicit `0` or `false` opts out. The host still gets `1`.
-            claude: !matches!(claude_flag, Some("0" | "false")),
             cursor: true,
             acp: true,
             pi: true,
@@ -181,24 +171,7 @@ impl HostHub {
 
     pub fn new_with_cursor_auth_dir(config: &HostConfig, cursor_auth_dir: Option<&Path>) -> Self {
         let core = CoreCell::default();
-        let claude = if !platform_supported() {
-            Slot::NotUsed("claude", NotUsed::UnsupportedPlatform)
-        } else if !config.claude {
-            Slot::NotUsed("claude", NotUsed::FlagOff)
-        } else {
-            Slot::Pool(Pool::new(
-                "claude",
-                HostSpec {
-                    program: config.program.clone(),
-                    args: vec!["claude".into()],
-                    env: vec![("ORBYN_ENGINE_HOST_CLAUDE".into(), "1".into())],
-                    instance: "claude-default".into(),
-                },
-                config.timings.clone(),
-                Some(secrets_from(core.clone(), "claude")),
-            ))
-        };
-        // Off still gets a slot, as Claude does: the status route reports the family as
+        // Off still gets a slot: the status route reports the family as
         // not used instead of hiding it. The host starts only when the flag is on.
         let acp = if !platform_supported() {
             Slot::NotUsed("acp", NotUsed::UnsupportedPlatform)
@@ -298,7 +271,7 @@ impl HostHub {
                 None,
             ))
         };
-        let slots = vec![claude, acp, cursor, pi, muse, opencode];
+        let slots = vec![acp, cursor, pi, muse, opencode];
         Self {
             slots,
             core,
@@ -343,18 +316,7 @@ impl HostHub {
         inner: Arc<dyn EngineDriver>,
         program: String,
     ) -> Arc<dyn EngineDriver> {
-        self.wrap_with(family, inner, program, driver::always_sdk())
-    }
-
-    /// Like [`Self::wrap`], with the setting that picks the SDK or the CLI path at the start of each run.
-    pub fn wrap_with(
-        &self,
-        family: &str,
-        inner: Arc<dyn EngineDriver>,
-        program: String,
-        path: PathSetting,
-    ) -> Arc<dyn EngineDriver> {
-        self.wrap_with_args(family, inner, program, Vec::new(), path)
+        self.wrap_with_instance(family, inner, program, Vec::new(), None)
     }
 
     /// Like [`Self::wrap`], with the launch arguments the person configured for the program; the
@@ -366,7 +328,7 @@ impl HostHub {
         program: String,
         args: Vec<String>,
     ) -> Arc<dyn EngineDriver> {
-        self.wrap_with_args(family, inner, program, args, driver::always_sdk())
+        self.wrap_with_instance(family, inner, program, args, None)
     }
 
     /// Wraps a Cursor driver or named Cursor instance through the host when Cursor runs on the host.
@@ -376,25 +338,7 @@ impl HostHub {
         program: String,
         instance_id: Option<String>,
     ) -> Arc<dyn EngineDriver> {
-        self.wrap_with_instance(
-            "cursor",
-            inner,
-            program,
-            Vec::new(),
-            driver::always_sdk(),
-            instance_id,
-        )
-    }
-
-    fn wrap_with_args(
-        &self,
-        family: &str,
-        inner: Arc<dyn EngineDriver>,
-        program: String,
-        args: Vec<String>,
-        path: PathSetting,
-    ) -> Arc<dyn EngineDriver> {
-        self.wrap_with_instance(family, inner, program, args, path, None)
+        self.wrap_with_instance("cursor", inner, program, Vec::new(), instance_id)
     }
 
     fn wrap_with_instance(
@@ -403,7 +347,6 @@ impl HostHub {
         inner: Arc<dyn EngineDriver>,
         program: String,
         args: Vec<String>,
-        path: PathSetting,
         instance_id: Option<String>,
     ) -> Arc<dyn EngineDriver> {
         for slot in &self.slots {
@@ -411,9 +354,7 @@ impl HostHub {
                 && pool.family == family
             {
                 pool.mark_wrapped();
-                let mut driver = HostDriver::new(inner, pool.clone(), program)
-                    .with_args(args)
-                    .with_path(path);
+                let mut driver = HostDriver::new(inner, pool.clone(), program).with_args(args);
                 if family == "cursor" {
                     let check_browser_fallback = self.cursor_auth_dir.is_none();
                     driver = driver.with_instance_id(instance_id.clone()).with_saved_key(
@@ -498,6 +439,17 @@ impl HostHub {
             });
         }
         statuses
+    }
+
+    /// One receiver per family pool that wakes whenever that pool's status may have changed.
+    pub fn status_changes(&self) -> Vec<tokio::sync::watch::Receiver<HostState>> {
+        self.slots
+            .iter()
+            .filter_map(|slot| match slot {
+                Slot::Pool(pool) => Some(pool.subscribe()),
+                Slot::NotUsed(..) => None,
+            })
+            .collect()
     }
 
     /// The person asked again after a family gave up.

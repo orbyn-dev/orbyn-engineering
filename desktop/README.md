@@ -96,6 +96,12 @@ Windows the three placeholders end in `.exe` (`orbynd-<target>.exe`, and so on),
 `scripts/prepare-bundle.mjs` stages them; without the suffix the build stops, reporting
 that `binaries/orbynd-<target>.exe` does not exist.
 
+Hidden `menubar` and `quick-launcher` overlay WebViews are destroyed 12 minutes after they were
+hidden (`OVERLAY_IDLE_TIMEOUT` in `src-tauri/src/quick_launcher/overlays.rs`) and recreated on
+the next open. The unit tests cover the hidden-timeout state rules, active-state preservation,
+recreation reset and the main-thread dispatch/visibility guard. Live WebView process RSS before
+and after eviction needs a built app and was not measured by the unit suite.
+
 ### Running the shell unbundled
 
 `npm run dev` in `desktop` prepares the bundle and runs `tauri dev`. To start a

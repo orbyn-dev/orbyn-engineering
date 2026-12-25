@@ -25,10 +25,8 @@ for (const width of [375, 1280]) {
       }
     });
     const open = async () => {
-      if (width === 375) {
-        await page.getByRole("button", { name: "Thread menu", exact: true }).click();
-        await page.getByRole("menuitem", { name: "Session", exact: true }).click();
-      } else await page.getByRole("button", { name: "Session", exact: true }).click();
+      await page.getByRole("button", { name: "Thread menu", exact: true }).click();
+      await page.getByRole("menuitem", { name: /^Session(?: plan)?$/ }).click();
     };
     const session = page.getByRole("dialog", { name: /.+/ }).filter({ has: page.getByLabel("Session metadata") });
     const edit = page.getByRole("dialog", { name: "Revise plan", exact: true });

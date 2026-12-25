@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { ApiFailure } from "../../../api/client";
 import type { AutopilotSecondEngineNotice } from "../../../generated/AutopilotSecondEngineNotice";
-import { toFailure, useAsync } from "../../../lib/useAsync";
+import { sameJson, toFailure, useAsync } from "../../../lib/useAsync";
 import { crewApi } from "../autopilot/approvals/api";
 
 /** Cursor paging over pending notices, not a bounded scan of recent denials.
@@ -22,7 +22,7 @@ export async function readSecondEngineNotices(signal?: AbortSignal): Promise<Aut
 /** The service owns persistence and idempotency. Dismiss hides only this notice;
  * neither Dismiss nor visiting Providers retries or approves the denied action. */
 export function useSecondEngineNotices() {
-  const read = useAsync("crew-second-engine-notices", readSecondEngineNotices, { refreshOn: (what) => what === "engines" || what.startsWith("models:") });
+  const read = useAsync("crew-second-engine-notices", readSecondEngineNotices, { equal: sameJson, refreshOn: (what) => what === "engines" || what.startsWith("models:") });
   const [failure, setFailure] = useState<ApiFailure | null>(null);
   const reloadRead = read.reload;
   const reload = useCallback(() => { setFailure(null); return reloadRead(); }, [reloadRead]);

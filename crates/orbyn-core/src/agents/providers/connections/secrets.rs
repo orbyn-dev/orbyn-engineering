@@ -22,7 +22,7 @@ impl Core {
                 .map_err(secret_error);
         };
         let endpoint = instance_store::declared_endpoint(&instance);
-        let saved_before = self.saved_aliases_for(&instance);
+        let saved_before = self.saved_aliases_for(&instance)?;
         let record = self.bindings().get(instance_id).map_err(keychain_error)?;
         if !saved_before.is_empty()
             && !saved_before
@@ -34,10 +34,13 @@ impl Core {
         let status = self
             .save_instance_secret(instance_id, key, value)
             .map_err(secret_error)?;
-        let saved_after = self.saved_aliases_for(&instance);
+        let saved_after = self.saved_aliases_for(&instance)?;
         self.bindings()
             .set(instance_id, endpoint.as_deref(), &saved_after)
             .map_err(keychain_error)?;
+        crate::agents::engines::start_issue::clear_signed_out_start_issue(instance_id);
+        self.engines.invalidate_statuses_sync();
+        self.invalidate_readiness(instance_id);
         Ok(status)
     }
 
@@ -59,21 +62,21 @@ impl Core {
         let status = self
             .remove_instance_secret(instance_id, key)
             .map_err(secret_error)?;
-        self.refresh_binding_after_removal(&instance);
+        crate::agents::engines::start_issue::clear_signed_out_start_issue(instance_id);
+        self.engines.invalidate_statuses_sync();
+        self.invalidate_readiness(instance_id);
+        self.refresh_binding_after_removal(&instance)?;
         Ok(status)
     }
 
-    fn refresh_binding_after_removal(&self, instance: &ProviderInstance) {
-        let saved = self.saved_aliases_for(instance);
-        let Ok(record) = self.bindings().get(&instance.id) else {
-            return;
-        };
-        let Some(record) = record else {
-            return;
+    fn refresh_binding_after_removal(&self, instance: &ProviderInstance) -> Result<()> {
+        let saved = self.saved_aliases_for(instance)?;
+        let Some(record) = self.bindings().get(&instance.id).map_err(keychain_error)? else {
+            return Ok(());
         };
         if saved.is_empty() {
             let _ = self.bindings().clear(&instance.id);
-            return;
+            return Ok(());
         }
         let aliases: Vec<String> = record
             .credential_aliases
@@ -87,12 +90,13 @@ impl Core {
                 .bindings()
                 .set(&instance.id, record.endpoint.as_deref(), &aliases);
         }
+        Ok(())
     }
 
     /// Saves a Claude router token and binds it to the connection's current `base_url`.
     pub fn save_claude_router_token(&self, instance_id: &str, token: &str) -> Result<()> {
         let endpoint = self.engines.claude_instance_config(instance_id)?.2;
-        let saved_before = self.saved_aliases(instance_id, true);
+        let saved_before = self.saved_aliases(instance_id, true)?;
         let record = self.bindings().get(instance_id).map_err(keychain_error)?;
         if !saved_before.is_empty()
             && !saved_before
@@ -103,7 +107,7 @@ impl Core {
         }
         self.claude_router_token_save(instance_id, token)
             .map_err(credential_error)?;
-        let saved_after = self.saved_aliases(instance_id, true);
+        let saved_after = self.saved_aliases(instance_id, true)?;
         self.bindings()
             .set(instance_id, endpoint.as_deref(), &saved_after)
             .map_err(keychain_error)?;
@@ -115,7 +119,7 @@ impl Core {
         let _ = self.engines.claude_instance_config(instance_id)?;
         self.claude_router_token_remove(instance_id)
             .map_err(credential_error)?;
-        let saved = self.saved_aliases(instance_id, true);
+        let saved = self.saved_aliases(instance_id, true)?;
         let record = self.bindings().get(instance_id).map_err(keychain_error)?;
         let Some(record) = record else {
             return Ok(());
@@ -137,5 +141,221 @@ impl Core {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use orbyn_contracts::{EngineStartIssueKind, ProviderInstance};
+
+    use crate::agents::engines::start_issue::{clear_start_issue, note_start_issue, start_issue};
+    use crate::app::{Core, CoreConfig};
+    use crate::credentials::{Credentials, DEV_SERVICE, MemoryBackend};
+
+    #[tokio::test]
+    async fn named_secret_save_and_remove_invalidate_statuses_and_clear_only_signed_out() {
+        let dir = crate::testing::TempDir::new();
+        let memory = Arc::new(MemoryBackend::default());
+        let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        cfg.engines.lookup_latest = false;
+        let mut core = Core::open(cfg).unwrap();
+        core.credentials = Credentials::new(memory, DEV_SERVICE);
+
+        let id = "deepseek-status-cache-test";
+        let instance = ProviderInstance {
+            id: id.into(),
+            driver: "deepseek".into(),
+            name: Some("DeepSeek Work".into()),
+            enabled: true,
+            ..ProviderInstance::default()
+        };
+        let value = serde_json::to_string(&vec![instance]).unwrap();
+        core.store
+            .change_settings(|_| {
+                Ok((
+                    (),
+                    vec![crate::store::scoped_settings::SettingWrite::Global {
+                        key: "pref:provider_instances".into(),
+                        value: Some(value.clone()),
+                    }],
+                ))
+            })
+            .unwrap();
+
+        clear_start_issue(id);
+        note_start_issue(id, EngineStartIssueKind::SignedOut, "Signed out.");
+
+        // Populate EngineManager::statuses cache with a non-refresh read.
+        let before = core.engines.statuses(false).await.unwrap();
+        let before_entry = before.iter().find(|s| s.id == id).expect("instance listed");
+        assert_eq!(
+            before_entry.start_issue.as_ref().map(|i| i.kind),
+            Some(EngineStartIssueKind::SignedOut)
+        );
+
+        // Saving a secret invalidates the cached status list and clears SignedOut.
+        core.save_connection_secret(id, "DEEPSEEK_API_KEY", "sk-named-secret")
+            .unwrap();
+        assert!(start_issue(id).is_none());
+        let after_save = core.engines.statuses(false).await.unwrap();
+        let after_save_entry = after_save
+            .iter()
+            .find(|s| s.id == id)
+            .expect("instance listed");
+        assert!(after_save_entry.start_issue.is_none());
+
+        // An unrelated Failed start issue must survive secret save/remove.
+        note_start_issue(id, EngineStartIssueKind::Failed, "Runtime crashed.");
+        core.remove_connection_secret(id, "DEEPSEEK_API_KEY")
+            .unwrap();
+        assert_eq!(
+            start_issue(id).map(|i| i.kind),
+            Some(EngineStartIssueKind::Failed)
+        );
+        let after_remove = core.engines.statuses(false).await.unwrap();
+        let after_remove_entry = after_remove
+            .iter()
+            .find(|s| s.id == id)
+            .expect("instance listed");
+        assert_eq!(
+            after_remove_entry.start_issue.as_ref().map(|i| i.kind),
+            Some(EngineStartIssueKind::Failed)
+        );
+        clear_start_issue(id);
+    }
+
+    struct FailingSecretsBackend(crate::credentials::Failure);
+
+    impl crate::credentials::SecretBackend for FailingSecretsBackend {
+        fn get(
+            &self,
+            service: &str,
+            _account: &str,
+        ) -> std::result::Result<Option<zeroize::Zeroizing<Vec<u8>>>, crate::credentials::Failure>
+        {
+            // Simulate bindings being readable (empty) while secret index / router token reads fail.
+            if service.contains("connection-bindings") {
+                return Ok(None);
+            }
+            Err(self.0)
+        }
+
+        fn set(
+            &self,
+            _service: &str,
+            _account: &str,
+            _bytes: &[u8],
+        ) -> std::result::Result<(), crate::credentials::Failure> {
+            Err(self.0)
+        }
+
+        fn delete(
+            &self,
+            _service: &str,
+            _account: &str,
+        ) -> std::result::Result<(), crate::credentials::Failure> {
+            Err(self.0)
+        }
+    }
+
+    #[tokio::test]
+    async fn saved_aliases_propagates_keychain_errors_instead_of_skipping_binding_checks() {
+        for (failure, expected_code) in [
+            (crate::credentials::Failure::Blocked, "keychain_blocked"),
+            (
+                crate::credentials::Failure::Unusable,
+                "keychain_unavailable",
+            ),
+        ] {
+            let dir = crate::testing::TempDir::new();
+            let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+            cfg.engines.lookup_latest = false;
+            cfg.engines.known_engine_ids = Some(Vec::new());
+            let mut core = Core::open(cfg).unwrap();
+            core.credentials =
+                Credentials::new(Arc::new(FailingSecretsBackend(failure)), DEV_SERVICE);
+
+            let instances = vec![
+                ProviderInstance {
+                    id: "claude-blocked".into(),
+                    driver: "claude".into(),
+                    name: Some("Claude Blocked".into()),
+                    base_url: Some("https://api.example.com".into()),
+                    enabled: true,
+                    ..ProviderInstance::default()
+                },
+                ProviderInstance {
+                    id: "deepseek-blocked".into(),
+                    driver: "deepseek".into(),
+                    name: Some("DeepSeek Blocked".into()),
+                    server_url: Some("https://api.example.com".into()),
+                    enabled: true,
+                    ..ProviderInstance::default()
+                },
+            ];
+            let value = serde_json::to_string(&instances).unwrap();
+            core.store
+                .change_settings(|_| {
+                    Ok((
+                        (),
+                        vec![crate::store::scoped_settings::SettingWrite::Global {
+                            key: "pref:provider_instances".into(),
+                            value: Some(value.clone()),
+                        }],
+                    ))
+                })
+                .unwrap();
+
+            for id in ["claude-blocked", "deepseek-blocked"] {
+                assert_eq!(
+                    core.provider_instance_binding(id).await.unwrap_err().code(),
+                    expected_code,
+                    "provider_instance_binding must fail closed for {id} ({failure:?})"
+                );
+                assert_eq!(
+                    core.test_provider_instance(id).await.unwrap_err().code(),
+                    expected_code,
+                    "test_provider_instance must fail closed for {id} ({failure:?})"
+                );
+                assert_eq!(
+                    core.set_provider_instance_endpoint(
+                        id,
+                        &orbyn_contracts::ProviderInstanceEndpointRequest {
+                            endpoint: "https://other.example.com".into(),
+                            credential_aliases: Vec::new(),
+                            expected_revision: None,
+                        },
+                    )
+                    .await
+                    .unwrap_err()
+                    .code(),
+                    expected_code,
+                    "set_provider_instance_endpoint must fail closed for {id} ({failure:?})"
+                );
+                assert_eq!(
+                    core.rebind_provider_instance(
+                        id,
+                        &orbyn_contracts::ProviderInstanceRebindRequest {
+                            credential_aliases: Vec::new(),
+                            expected_revision: None,
+                        },
+                    )
+                    .await
+                    .unwrap_err()
+                    .code(),
+                    expected_code,
+                    "rebind_provider_instance must fail closed for {id} ({failure:?})"
+                );
+                assert_eq!(
+                    core.save_connection_secret(id, "API_KEY", "sk-secret")
+                        .unwrap_err()
+                        .code(),
+                    expected_code,
+                    "save_connection_secret must fail closed for {id} ({failure:?})"
+                );
+            }
+        }
     }
 }

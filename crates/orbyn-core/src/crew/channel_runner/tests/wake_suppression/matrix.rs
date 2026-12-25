@@ -78,6 +78,14 @@ async fn redundant_ci_recheck_skips_at_one_and_two_then_terminal_wakes() {
     assert_eq!(events[0]["useful_work"], true);
     assert_eq!(events[0]["authority_recheck"], true);
     assert_eq!(events[0]["schema"], 1);
+    let view = core.crew_thread_session(&thread).await.unwrap();
+    let projected = view.wake_suppressed.expect("session view projects skips");
+    assert_eq!(projected.len(), 1);
+    assert_eq!(projected[0].edge, "ci_recheck");
+    assert_eq!(projected[0].reason, "redundant_unchanged");
+    assert_eq!(projected[0].recheck, 1);
+    assert_eq!(projected[0].next_check_secs, 60);
+    assert!(projected[0].useful_work && projected[0].authority_recheck);
 
     tick(60).await;
     let after_two = snapshot(&core, &project);

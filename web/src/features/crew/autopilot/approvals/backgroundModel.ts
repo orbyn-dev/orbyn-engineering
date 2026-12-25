@@ -62,7 +62,6 @@ export interface BackgroundView {
   configured?: Partial<Record<TriggerId, string>>;
 }
 
-export const TEMPLATE_OF: Record<BackgroundTemplate, TemplateId> = TEMPLATE_ID_OF;
 export const WIRE_TEMPLATE: Record<TemplateId, BackgroundTemplate> = {
   fix_ci: "fix_failing_ci",
   flaky_test: "flaky_test",
@@ -193,7 +192,7 @@ export function runRow(run: WireRun, crew: WireCrew, now: Date): BackgroundRun {
     return {
       id: run.id,
       name: crew.name,
-      template: TEMPLATE_OF[crew.template],
+      template: TEMPLATE_ID_OF[crew.template],
       startedBy: `${STARTED_BY[crew.trigger.kind](crew.trigger)} · ${whenShort(run.started_at, now)}`,
       result,
       note: run.next_window_at ? `Next window ${whenLong(run.next_window_at)}` : null,
@@ -210,7 +209,7 @@ export function runRow(run: WireRun, crew: WireCrew, now: Date): BackgroundRun {
     return {
       id: run.id,
       name: crew.name,
-      template: TEMPLATE_OF[crew.template],
+      template: TEMPLATE_ID_OF[crew.template],
       startedBy: `${STARTED_BY[crew.trigger.kind](crew.trigger)} · ${whenShort(run.started_at, now)}`,
       result: run.review_reason?.trim() || NOT_STARTED_FALLBACK,
       note: NOT_STARTED_NOTE,
@@ -226,7 +225,7 @@ export function runRow(run: WireRun, crew: WireCrew, now: Date): BackgroundRun {
   return {
     id: run.id,
     name: crew.name,
-    template: TEMPLATE_OF[crew.template],
+    template: TEMPLATE_ID_OF[crew.template],
     startedBy: `${STARTED_BY[crew.trigger.kind](crew.trigger)} · ${whenShort(run.started_at, now)}`,
     result,
     state: run.state === "running" ? "Running" : run.state === "stopped" ? "Stopped" : "Needs review",
@@ -291,7 +290,7 @@ export function crewRow(crew: WireCrew, newest: WireRun | undefined, watch: Watc
   return {
     id: crew.id,
     name: crew.name,
-    template: TEMPLATE_OF[crew.template],
+    template: TEMPLATE_ID_OF[crew.template],
     startsWhen: watchRowView?.startsWhen ?? startsWhen(crew),
     lastRun: watchRowView?.lastLine ?? lastRunLine(newest),
     enabled: crew.enabled,
@@ -317,7 +316,6 @@ export interface BackgroundRead {
 export const RECENT_RUNS = 10;
 
 export function backgroundView(read: BackgroundRead, now: Date): BackgroundView {
-  const byId = new Map(read.crews.map((crew) => [crew.id, crew]));
   const configured: Partial<Record<TriggerId, string>> = {};
   for (const crew of read.crews) {
     const line = configuredAs(crew.trigger);
@@ -328,6 +326,6 @@ export function backgroundView(read: BackgroundRead, now: Date): BackgroundView 
     .flatMap((crew) => (read.runs[crew.id] ?? []).map((run) => ({ run, crew })))
     .sort((a, b) => Date.parse(b.run.started_at) - Date.parse(a.run.started_at))
     .slice(0, RECENT_RUNS)
-    .map(({ run, crew }) => runRow(run, byId.get(crew.id) ?? crew, now));
+    .map(({ run, crew }) => runRow(run, crew, now));
   return { crews: read.crews.map((crew) => crewRow(crew, read.runs[crew.id]?.[0], read.watches?.[crew.id], now)), total: read.total, runs, configured };
 }

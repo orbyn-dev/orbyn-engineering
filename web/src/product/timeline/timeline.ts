@@ -1,4 +1,4 @@
-import type { PlanItem, ReasoningItem, RunSpan, ThreadItem, ToolItem } from "./types";
+import type { BotResultItem, PlanItem, ReasoningItem, RunSpan, ThreadItem, ToolItem } from "./types";
 import { isBackgroundTaskNoticeCode } from "./backgroundTasks";
 import { isCompactionNoticeCode } from "./compaction";
 import { summarizeWork } from "./toolTrace";
@@ -91,7 +91,7 @@ const staysVisible = (item: ThreadItem): boolean => {
     case "approval":
       return item.approval.state === "pending";
     case "notice":
-      return item.tone === "error" || item.code === "run_stopped" || item.code === "engine_warning" || isCompactionNoticeCode(item.code) || isBackgroundTaskNoticeCode(item.code);
+      return item.tone === "error" || item.tone === "warn" || item.code === "run_stopped" || item.code === "engine_warning" || isCompactionNoticeCode(item.code) || isBackgroundTaskNoticeCode(item.code);
     case "activity":
       return item.activityType === "context-compaction";
     case "diff":
@@ -101,6 +101,7 @@ const staysVisible = (item: ThreadItem): boolean => {
     case "counterexample_comparison":
     case "stopped":
     case "bot_result":
+    case "context_handoff":
       return true;
     case "message":
       return item.role === "user";
@@ -123,7 +124,63 @@ function foldLabel(span: RunSpan | undefined, items: readonly ThreadItem[]): str
   return duration ? `Worked for ${duration}` : "Worked";
 }
 
-function arrangeTurn(items: readonly ThreadItem[], runId: string, span: RunSpan | undefined, live: boolean): TimelineEntry[] {
+const itemRunIdOf = (item: ThreadItem): string | null => item.runId ?? item.implicitRunId ?? null;
+
+function botResultNeedsAttention(item: BotResultItem): boolean {
+  return (
+    item.status === "Failed"
+    || item.needsPerson === true
+    || item.reviewRequired === true
+    || Boolean(item.reviewWarning)
+  );
+}
+
+/** Safety and user-facing items shown in main chat during and after a `tool_only` Chief turn. */
+function isVisibleInToolOnly(item: ThreadItem, live: boolean): boolean {
+  switch (item.kind) {
+    case "message":
+      // Preserve leading user prompts and ALL public assistant messages (update/question/final/fallback) without folding.
+      return true;
+    case "approval":
+      return item.approval.state === "pending";
+    case "notice":
+      return (
+        item.tone === "error"
+        || item.tone === "warn"
+        || item.code === "run_stopped"
+        || item.code === "engine_warning"
+        || item.key.endsWith(":unmanaged")
+        || isCompactionNoticeCode(item.code)
+        || isBackgroundTaskNoticeCode(item.code)
+      );
+    case "activity":
+      return item.activityType === "context-compaction";
+    case "diff":
+    case "context_handoff":
+    case "counterexample_finding":
+    case "counterexample_comparison":
+    case "stopped":
+      return true;
+    case "bot_result":
+      return !live && botResultNeedsAttention(item);
+    case "reasoning":
+    case "tool":
+    case "plan":
+      return false;
+  }
+}
+
+function arrangeTurn(
+  items: readonly ThreadItem[],
+  runId: string,
+  span: RunSpan | undefined,
+  live: boolean,
+): TimelineEntry[] {
+  if (span?.chiefCommsMode === "tool_only") {
+    return items.filter((item): item is Exclude<ThreadItem, WorkItem | PlanItem> =>
+      isVisibleInToolOnly(item, live),
+    );
+  }
   const lead = items.findIndex((item) => item.kind !== "message" || item.role !== "user");
   const prompts = lead === -1 ? items : items.slice(0, lead);
   const body = lead === -1 ? [] : items.slice(lead);
@@ -179,24 +236,54 @@ export function arrangeTimeline(
 ): TimelineEntry[] {
   const cached = arrangedCache.get(items);
   if (cached && cached.runs === runs && cached.activeRunId === activeRunId) return cached.entries;
+  const activeRunHasUserPrompt = activeRunId !== null && items.some(
+    (item) => item.kind === "message" && item.role === "user" && itemRunIdOf(item) === activeRunId,
+  );
+  // Last index belonging to a finished non-active run; detached bot results before it are historical.
+  let lastFinishedItemIndex = -1;
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const rid = itemRunIdOf(items[i]!);
+    if (rid !== null && rid !== activeRunId && runs[rid]?.endedAt != null) {
+      lastFinishedItemIndex = i;
+      break;
+    }
+  }
   const entries: TimelineEntry[] = [];
   let turn: ThreadItem[] = [];
+  let turnStartIndex = 0;
   let current: string | null = null;
+  let lastRunMode: RunSpan["chiefCommsMode"] | undefined;
   const close = () => {
     if (turn.length === 0) return;
     if (current === null) {
-      entries.push(...groupWork(turn));
+      const filtered = turn.filter((item, offset) => {
+        if (item.kind !== "bot_result") return true;
+        const mode = item.callerRunId ? runs[item.callerRunId]?.chiefCommsMode : lastRunMode;
+        if (mode !== "tool_only") return true;
+        if (!botResultNeedsAttention(item)) return false;
+        if (activeRunId === null) return true;
+        // Suppress only while its own caller run or an active wake handling the live tail is running;
+        // never blink historical failed cards from earlier turns when a later unrelated turn starts.
+        if (item.callerRunId === activeRunId) return false;
+        const atLiveTail = turnStartIndex + offset > lastFinishedItemIndex;
+        return !(atLiveTail && !activeRunHasUserPrompt);
+      });
+      entries.push(...groupWork(filtered));
     } else {
       const span = runs[current];
       const live = current === activeRunId;
       entries.push(...arrangeTurn(turn, current, span, live));
+      if (span?.chiefCommsMode) lastRunMode = span.chiefCommsMode;
     }
     turn = [];
   };
-  for (const item of items) {
-    if (item.runId !== current) {
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    const rid = itemRunIdOf(item);
+    if (rid !== current) {
       close();
-      current = item.runId;
+      current = rid;
+      turnStartIndex = i;
     }
     turn.push(item);
   }

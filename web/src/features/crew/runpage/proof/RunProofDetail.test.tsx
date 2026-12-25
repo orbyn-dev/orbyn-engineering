@@ -4,36 +4,10 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setViewportWidth } from "../../../../test-support";
-import { runPage, runningRunPage, taskDetail } from "../fixture";
+import { PROOF_HEAD as HEAD, PROOF_NOW as NOW, runPage, runningRunPage, taskDetail, withProof } from "../fixture";
 import { RunProofDetail } from "./RunProofDetail";
 
-const HEAD = `a41c9e2${"0".repeat(33)}`;
-const NOW = `e7d03bb${"1".repeat(33)}`;
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
-
-const proofOn = (head: string, passed = true) => ({
-  head,
-  outcome: passed ? "passed" : "failed",
-  at: "2026-11-07T15:10:00Z",
-  checks: [
-    { label: "unit", outcome: "pass", exit_code: 0, duration_ms: 1200, proves: "Unit tests pass.", commit: head.slice(0, 7) },
-    { label: "keyboard", outcome: "pass", exit_code: 0, duration_ms: 900, proves: "Keyboard access passes.", commit: head.slice(0, 7) },
-    { label: "docs", outcome: passed ? "pass" : "fail", exit_code: passed ? 0 : 1, duration_ms: 600, proves: "Docs match.", commit: head.slice(0, 7) },
-  ],
-});
-
-const withProof = (head: string, passed = true, over = {}) =>
-  runPage({
-    pull: {
-      number: 142,
-      branch: "crew/task-redirect",
-      commit: HEAD,
-      url: "https://forge.example/acme/app/pull/142",
-      head,
-      proof: proofOn(head, passed),
-    },
-    ...over,
-  });
 
 const renderDetail = (props: Partial<Parameters<typeof RunProofDetail>[0]> = {}) =>
   render(
@@ -73,7 +47,7 @@ describe("RunProofDetail (Pass 643 crew-proof-detail / -stale / -narrow)", () =>
     // Fresh but unverified is not green-styled: banner neutral, no green pill/section.
     expect(container.querySelector(".rp-proof-banner-good")).toBeNull();
     expect(container.querySelector(".rp-proof-banner-muted")).not.toBeNull();
-    expect(screen.getByText("Brief digest (brief_digest): 2a9c1b2c… (worker context brief; not a check or review receipt) · Scenario/fixture and input/grant freshness: design-ahead read-only projection (not evaluated in this slice)")).toBeVisible();
+    expect(screen.getByText("Brief digest: 2a9c1b2c… (worker context brief; not a check or review receipt) · Scenario/fixture and input/grant freshness: Not evaluated")).toBeVisible();
     expect(screen.getByText(/Commit a41c9e2 · Tree: Not recorded for this task · Clean checkout: Not recorded · Environment: Not recorded for this check/)).toBeVisible();
     expect(screen.getByText("This page is a snapshot of this device’s records.")).toBeVisible();
     expect(screen.getByText("Open Activity")).toHaveAttribute("href", "#/crew/activity?task=task-redirect");
@@ -88,7 +62,7 @@ describe("RunProofDetail (Pass 643 crew-proof-detail / -stale / -narrow)", () =>
     expect(container.textContent).not.toMatch(/Signed proof|Brief sha256|Incomplete local report|Interrupted|Not run/);
 
     await user.click(screen.getByRole("button", { name: "Verify" }));
-    const status = await screen.findByText("Run proof: Verified on this device (signed_at 2026-11-07 14:58 UTC)");
+    const status = await screen.findByText("Run proof: Verified on this device (signed at 2026-11-07 14:58 UTC)");
     expect(status).toHaveClass("rp-verify-ok");
     expect(container.querySelector(".rp-proof-green")).not.toBeNull();
     expect(container.querySelector(".rp-proof-banner-good")).not.toBeNull();
@@ -161,7 +135,7 @@ describe("RunProofDetail (Pass 643 crew-proof-detail / -stale / -narrow)", () =>
     expect(screen.getByText("Failed on current head a41c9e2")).toBeVisible();
     expect(screen.getByText(/2 of 3 checks passed · 1 lane \(codex\) · 0 open findings · acceptance not met/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Verify" }));
-    expect(await screen.findByText("Run proof: Verified on this device (signed_at 2026-11-07 14:58 UTC); the recorded checks did not pass")).toBeVisible();
+    expect(await screen.findByText("Run proof: Verified on this device (signed at 2026-11-07 14:58 UTC); the recorded checks did not pass")).toBeVisible();
     expect(screen.getByText("Verified · failed", { selector: ".rp-proof-pill" })).toBeVisible();
     expect(failed.container.querySelector(".rp-proof-green")).toBeNull();
     expect(failed.container.querySelector(".rp-proof-pill-good")).toBeNull();
@@ -173,7 +147,7 @@ describe("RunProofDetail (Pass 643 crew-proof-detail / -stale / -narrow)", () =>
     const zero = renderDetail({ run: runPage({ checks: [], pull: null }) });
     expect(screen.getByText("No checks recorded on current head a41c9e2")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Verify" }));
-    expect(await screen.findByText("Run proof: Verified on this device (signed_at 2026-11-07 14:58 UTC); no checks were recorded")).toBeVisible();
+    expect(await screen.findByText("Run proof: Verified on this device (signed at 2026-11-07 14:58 UTC); no checks were recorded")).toBeVisible();
     expect(screen.getByText("Verified · no checks", { selector: ".rp-proof-pill" })).toBeVisible();
     expect(zero.container.querySelector(".rp-proof-green")).toBeNull();
   });

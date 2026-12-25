@@ -3,6 +3,70 @@ use crate::app::CoreConfig;
 use crate::conversation::automations::next_after_fire;
 
 #[tokio::test]
+async fn a_task_keeps_its_saved_model_and_permission_mode() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let project = core.new_project("app", false, None).await.unwrap();
+    let mut request = interval_task(&project.id);
+    request.model = Some("opus".into());
+    request.permission_mode = Some(orbyn_contracts::PermissionMode::AutoEdits);
+    let saved = core.save_task(request, "user").unwrap();
+    assert_eq!(saved.model.as_deref(), Some("opus"));
+    assert_eq!(
+        saved.permission_mode,
+        Some(orbyn_contracts::PermissionMode::AutoEdits)
+    );
+    let stored = core.store.task(&saved.id).unwrap();
+    assert_eq!(stored.model.as_deref(), Some("opus"));
+    assert_eq!(
+        stored.permission_mode,
+        Some(orbyn_contracts::PermissionMode::AutoEdits)
+    );
+}
+
+#[tokio::test]
+async fn a_fired_task_creates_its_new_thread_with_the_saved_targets() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let project = core.new_project("app", false, None).await.unwrap();
+    core.store.trust_project(&project.id, "t").unwrap();
+    let mut request = interval_task(&project.id);
+    request.model = Some("opus".into());
+    request.permission_mode = Some(orbyn_contracts::PermissionMode::AutoEdits);
+    let task = core.save_task(request, "user").unwrap();
+    let thread = core
+        .store
+        .thread(&core.run_task(&task.id).await.unwrap())
+        .unwrap();
+    assert_eq!(thread.engine, "claude");
+    assert_eq!(thread.model.as_deref(), Some("opus"));
+    assert_eq!(
+        thread.lifecycle.as_ref().unwrap().permission_mode,
+        orbyn_contracts::PermissionMode::AutoEdits
+    );
+
+    let mut cleared = interval_task(&project.id);
+    cleared.id = Some(task.id.clone());
+    let cleared = core.save_task(cleared, "user").unwrap();
+    assert!(cleared.model.is_none());
+    assert!(cleared.permission_mode.is_none());
+    // The first firing remembered opus as the engine's last selection; clearing the task
+    // falls back to the engine default instead of carrying the task's old target.
+    core.store
+        .remember_selection("claude", &orbyn_contracts::ModelSelection::default())
+        .unwrap();
+    let default_thread = core
+        .store
+        .thread(&core.run_task(&cleared.id).await.unwrap())
+        .unwrap();
+    assert_eq!(default_thread.model, None);
+    assert_eq!(
+        default_thread.lifecycle.unwrap().permission_mode,
+        orbyn_contracts::PermissionMode::FullAccess
+    );
+}
+
+#[tokio::test]
 async fn the_clock_fires_due_tasks_and_a_refusal_is_recorded_and_rescheduled() {
     let dir = TempDir::new();
     let core = core(&dir).await;
@@ -16,6 +80,8 @@ async fn the_clock_fires_due_tasks_and_a_refusal_is_recorded_and_rescheduled() {
                 name: "Tick".into(),
                 prompt: "hi".into(),
                 engine: "claude".into(),
+                model: None,
+                permission_mode: None,
                 schedule: orbyn_contracts::TaskSchedule {
                     kind: "interval".into(),
                     every_minutes: Some(5),
@@ -25,6 +91,8 @@ async fn the_clock_fires_due_tasks_and_a_refusal_is_recorded_and_rescheduled() {
                     after_thread: None,
                     only_on_success: false,
                 },
+                prerequisite: None,
+                crew_workflow: None,
                 signature: None,
                 secret: None,
                 filters: Vec::new(),
@@ -331,7 +399,11 @@ async fn a_firing_still_starting_is_settled_as_interrupted_when_the_service_rest
         name: task.name,
         prompt: task.prompt,
         engine: task.engine,
+        model: task.model,
+        permission_mode: task.permission_mode,
         schedule: task.schedule,
+        prerequisite: None,
+        crew_workflow: None,
         enabled: true,
         signature: None,
         has_secret: false,
@@ -469,4 +541,56 @@ async fn a_late_manual_completion_cannot_restore_a_claimed_paused_or_deleted_tas
         core.store.task(&task.id),
         Err(CoreError::NotFound(_))
     ));
+}
+
+#[tokio::test]
+async fn delete_task_and_rotate_webhook_only_audit_existing_tasks() {
+    let dir = TempDir::new();
+    let core = core(&dir).await;
+    let project = core.new_project("app", false, None).await.unwrap();
+    let mut input = interval_task(&project.id);
+    input.schedule.kind = "webhook".into();
+    input.schedule.every_minutes = None;
+    let task = core.save_task(input, "user").unwrap();
+    let audits = |action| core.store.list_audit_by_action(action, None, 10).unwrap();
+
+    assert!(matches!(
+        core.delete_task("nonexistent", "alice"),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(audits("task.delete").is_empty());
+
+    assert!(matches!(
+        core.rotate_webhook("nonexistent", "alice"),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(audits("task.rotate_token").is_empty());
+
+    let rotated = core.rotate_webhook(&task.id, "alice").unwrap();
+    assert!(!rotated.token.is_empty());
+    let rotations = audits("task.rotate_token");
+    assert_eq!(rotations.len(), 1);
+    assert_eq!(
+        (rotations[0].actor.as_str(), rotations[0].target.as_str()),
+        ("alice", task.id.as_str())
+    );
+
+    core.delete_task(&task.id, "bob").unwrap();
+    let deletes = audits("task.delete");
+    assert_eq!(deletes.len(), 1);
+    assert_eq!(
+        (deletes[0].actor.as_str(), deletes[0].target.as_str()),
+        ("bob", task.id.as_str())
+    );
+
+    assert!(matches!(
+        core.rotate_webhook(&task.id, "alice"),
+        Err(CoreError::NotFound(_))
+    ));
+    assert!(matches!(
+        core.delete_task(&task.id, "bob"),
+        Err(CoreError::NotFound(_))
+    ));
+    assert_eq!(audits("task.rotate_token").len(), 1);
+    assert_eq!(audits("task.delete").len(), 1);
 }

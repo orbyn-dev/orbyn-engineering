@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import { test } from "node:test";
-import { claudeFamily } from "../../src/families/claude.mjs";
 import { cursorFamily } from "../../src/families/cursor.mjs";
 import { decodeFrame } from "../../src/frame.mjs";
 import { runHost } from "../../src/host.mjs";
+import { sdkPresent } from "../../src/sdkLocation.mjs";
+import { bootHost, handshake } from "../support/harness.mjs";
 
 /** Runs a host over streams, sends `init`, and returns init's answer. */
 async function initAnswer(family) {
@@ -27,19 +28,27 @@ async function initAnswer(family) {
   throw new Error("init was not answered");
 }
 
-test("init says the SDK is missing when the Claude family cannot load it", async () => {
-  const family = claudeFamily({ loadSdk: () => Promise.reject(new Error("no such package")) });
-  assert.deepEqual(await initAnswer(family), { ready: true, sdkMissing: true });
-});
-
-test("init says the SDK is present when the Claude family loads it", async () => {
-  const family = claudeFamily({ loadSdk: async () => ({ query() {} }) });
-  assert.deepEqual(await initAnswer(family), { ready: true, sdkMissing: false });
-});
-
 test("init says the SDK is missing for the Cursor family too", async () => {
   const family = cursorFamily({ loadSdk: () => Promise.reject(new Error("no such package")), env: {} });
   assert.deepEqual(await initAnswer(family), { ready: true, sdkMissing: true });
+});
+
+test("non-importing sdkPresent reports sdkMissing on init without loading @cursor/sdk until first real SDK call", async () => {
+  let loads = 0;
+  const family = cursorFamily({
+    probeSdk: () => sdkPresent(undefined, "@cursor/sdk"),
+    loadSdk: () => (++loads, Promise.reject(Object.assign(new Error("The Cursor SDK is not available in this build."), { kind: "unsupported" }))),
+    env: { CURSOR_API_KEY: "crsr_test_probe_012345" },
+  });
+  const h = bootHost(family);
+  assert.deepEqual((await handshake(h)).result, { ready: true, sdkMissing: false });
+  assert.equal((await h.call("auth/status")).response.result.status, "api_key");
+  assert.equal(loads, 0, "init and auth/status with CURSOR_API_KEY never load the SDK");
+  assert.equal((await h.call("open", { operation: "create", sessionId: "s", cwd: "/w", options: { model: { id: "m" } } })).response.error.cause.kind, "unsupported");
+  assert.equal(loads, 1);
+  assert.equal((await h.call("one_shot", { prompt: "hi" })).response.ok, false);
+  assert.equal(loads, 1);
+  assert.equal(sdkPresent("/nonexistent/cursor-sdk.mjs", "@cursor/sdk"), false);
 });
 
 test("a family with no SDK probe leaves the field out", async () => {

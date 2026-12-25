@@ -41,3 +41,6 @@ export const setMaximizeRect = (rect: MaximizeRect | null): void =>
 
 /** Runs an item from the integrated window menu in the shell. */
 export const runWindowMenuItem = (id: string): void => quietly("window_menu_run", { id });
+
+/** Syncs native desktop menu item enablement when entering or leaving Code mode. */
+export const setCodeMenuState = (active: boolean): void => quietly("set_code_menu_state", { active });

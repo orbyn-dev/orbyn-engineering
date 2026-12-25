@@ -1,5 +1,6 @@
 import { Check, ChevronRight, Copy } from "lucide-react";
-import { createContext, memo, useContext, useMemo, useState, type ReactNode } from "react";
+import "../../../styles/rich-content.css";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRoute } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -8,7 +9,7 @@ import { Collapsible } from "../../../ui/Collapsible";
 import { CodeBlock } from "../code/CodeBlock";
 import { MarkdownMedia, MarkdownThreadContext } from "./MarkdownMedia";
 import { ExternalLink, FileLink, MarkdownProjectContext, MarkdownSourceContext, ThreadLink } from "./MarkdownLink";
-import { inlineText, parseInline, type Block, type InlineNode } from "../../../lib/markdown";
+import { inlineText, parseBlocks, parseInline, type Block, type InlineNode } from "../../../lib/markdown";
 import { fileLinkTarget, inlineCodeFileTarget, safeHref, threadLinkId } from "../../../lib/links";
 import { Mermaid } from "./Mermaid";
 import { createBlockParser } from "./stream/streamBlocks";
@@ -21,8 +22,6 @@ import { Tex } from "./Tex";
  * also support mailto, thread, and repository file targets. Partial input is
  * fine, which is what streaming produces.
  */
-
-export { safeHref };
 
 /** Off, the source stays as the person would have typed it. */
 function InlineMath({ source }: { source: string }) {
@@ -83,34 +82,47 @@ function InlineMedia({ source, alt, fallback }: { source: string; alt: string; f
   return <MarkdownMedia source={source} alt={alt} fallback={fallback} />;
 }
 
-function renderNodes(nodes: InlineNode[], keyPrefix = "", insideInteractive = false): ReactNode[] {
+type InlineMode = "normal" | "nested" | "preview";
+type TextRenderer = (text: string, keyPrefix: string) => ReactNode;
+
+function renderNodes(
+  nodes: InlineNode[],
+  keyPrefix = "",
+  mode: InlineMode = "normal",
+  renderText?: TextRenderer,
+): ReactNode[] {
   return nodes.map((node, index) => {
     const key = `${keyPrefix}${index}`;
+    if (mode === "preview") {
+      if (node.type === "image") return node.alt || "Image";
+      if (node.type === "link") return renderNodes(node.children, key, "preview");
+      if (node.type === "math") return `$${node.source}$`;
+    }
     switch (node.type) {
       case "text":
-        return node.text;
+        return mode === "normal" && renderText ? renderText(node.text, key) : node.text;
       case "break":
         return <br key={key} />;
       case "code":
-        return <InlineCodeNode key={key} text={node.text} insideInteractive={insideInteractive} />;
+        return <InlineCodeNode key={key} text={node.text} insideInteractive={mode !== "normal"} />;
       case "strong":
-        return <strong key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</strong>;
+        return <strong key={key}>{renderNodes(node.children, `${key}-`, mode, renderText)}</strong>;
       case "em":
-        return <em key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</em>;
+        return <em key={key}>{renderNodes(node.children, `${key}-`, mode, renderText)}</em>;
       case "del":
-        return <del key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</del>;
+        return <del key={key}>{renderNodes(node.children, `${key}-`, mode, renderText)}</del>;
       case "sup":
-        return <sup key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</sup>;
+        return <sup key={key}>{renderNodes(node.children, `${key}-`, mode, renderText)}</sup>;
       case "sub":
-        return <sub key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</sub>;
+        return <sub key={key}>{renderNodes(node.children, `${key}-`, mode, renderText)}</sub>;
       case "kbd":
-        return <kbd key={key}>{renderNodes(node.children, `${key}-`, insideInteractive)}</kbd>;
+        return <kbd key={key}>{renderNodes(node.children, `${key}-`, mode, renderText)}</kbd>;
       case "math":
         return <InlineMath key={key} source={node.source} />;
       case "image":
         return <InlineMedia key={key} source={node.src} alt={node.alt} fallback={node.fallback} />;
       case "link": {
-        const children = renderNodes(node.children, `${key}-`, true);
+        const children = renderNodes(node.children, `${key}-`, "nested");
         return node.htmlOnly
           ? <ExternalLink key={key} href={node.href}>{children}</ExternalLink>
           : (
@@ -118,7 +130,7 @@ function renderNodes(nodes: InlineNode[], keyPrefix = "", insideInteractive = fa
               key={key}
               rawHref={node.href}
               fallback={node.fallback}
-              insideInteractive={insideInteractive}
+              insideInteractive={mode !== "normal"}
             >
               {children}
             </MarkdownLinkNode>
@@ -128,19 +140,25 @@ function renderNodes(nodes: InlineNode[], keyPrefix = "", insideInteractive = fa
   });
 }
 
-function renderInline(text: string, keyPrefix = "", fromHtml = false, insideInteractive = false): ReactNode[] {
-  return renderNodes(parseInline(text, fromHtml), keyPrefix, insideInteractive);
+function renderInline(
+  text: string,
+  keyPrefix = "",
+  fromHtml = false,
+  mode: InlineMode = "normal",
+  renderText?: TextRenderer,
+): ReactNode[] {
+  return renderNodes(parseInline(text, fromHtml), keyPrefix, mode, renderText);
 }
 
-function withBreaks(text: string, fromHtml = false): ReactNode[] {
+function withBreaks(text: string, fromHtml = false, preview = false, renderText?: TextRenderer): ReactNode[] {
   const parts = text.split("\n");
   return parts.flatMap((part, at) => {
-    const nodes = renderInline(part, `l${at}-`, fromHtml);
+    const nodes = renderInline(part, `l${at}-`, fromHtml, preview ? "preview" : "normal", renderText);
     return at < parts.length - 1 ? [...nodes, <br key={`br${at}`} />] : nodes;
   });
 }
 
-function Details({ block, path }: { block: Extract<Block, { type: "details" }>; path: string }) {
+function Details({ block, path, renderText }: { block: Extract<Block, { type: "details" }>; path: string; renderText?: TextRenderer }) {
   return (
     <Collapsible
       className="md-details"
@@ -150,11 +168,11 @@ function Details({ block, path }: { block: Extract<Block, { type: "details" }>; 
       summary={
         <>
           <ChevronRight size={14} className="chev" aria-hidden />
-          <span className="trace-label">{renderInline(block.summary, "", Boolean(block.fromHtml), true)}</span>
+          <span className="trace-label">{renderInline(block.summary, "", Boolean(block.fromHtml), "nested")}</span>
         </>
       }
     >
-      {block.blocks.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${childIndex}`))}
+      {block.blocks.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${childIndex}`, false, renderText))}
     </Collapsible>
   );
 }
@@ -168,7 +186,7 @@ const tableText = (block: Extract<Block, { type: "table" }>) => {
     .join("\n");
 };
 
-function Table({ block }: { block: Extract<Block, { type: "table" }> }) {
+function Table({ block, renderText }: { block: Extract<Block, { type: "table" }>; renderText?: TextRenderer }) {
   const [copied, setCopied] = useState(false);
   const copy = () =>
     void navigator.clipboard?.writeText(tableText(block)).then(() => {
@@ -186,7 +204,7 @@ function Table({ block }: { block: Extract<Block, { type: "table" }> }) {
             <thead>
               <tr>
                 {Array.from({ length: columnCount }, (_, at) => (
-                  <th key={at} style={{ textAlign: align(at) }}>{renderInline(block.head[at] ?? "", "", fromHtml)}</th>
+                  <th key={at} style={{ textAlign: align(at) }}>{renderInline(block.head[at] ?? "", "", fromHtml, "normal", renderText)}</th>
                 ))}
               </tr>
             </thead>
@@ -195,7 +213,7 @@ function Table({ block }: { block: Extract<Block, { type: "table" }> }) {
             {block.rows.map((row, at) => (
               <tr key={at}>
                 {Array.from({ length: columnCount }, (_, cell) => (
-                  <td key={cell} style={{ textAlign: align(cell) }}>{renderInline(row[cell] ?? "", "", fromHtml)}</td>
+                  <td key={cell} style={{ textAlign: align(cell) }}>{renderInline(row[cell] ?? "", "", fromHtml, "normal", renderText)}</td>
                 ))}
               </tr>
             ))}
@@ -211,14 +229,20 @@ function Table({ block }: { block: Extract<Block, { type: "table" }> }) {
   );
 }
 
-function renderBlock(block: Block, key: number, path: string): ReactNode {
+function renderBlock(block: Block, key: number, path: string, preview = false, renderText?: TextRenderer): ReactNode {
+  if (preview) {
+    if (block.type === "code") return <pre key={key}><code>{block.text}</code></pre>;
+    if (block.type === "math") return <p key={key}>{block.source}</p>;
+    if (block.type === "details") return <p key={key}>{inlineText(block.summary, Boolean(block.fromHtml))}</p>;
+    if (block.type === "table") return <pre key={key}>{tableText(block)}</pre>;
+  }
   switch (block.type) {
     case "heading": {
       const Tag = `h${block.level + 1}` as "h2" | "h3" | "h4" | "h5";
-      return <Tag key={key} dir="auto">{renderInline(block.text, "", Boolean(block.fromHtml))}</Tag>;
+      return <Tag key={key} dir="auto">{renderInline(block.text, "", Boolean(block.fromHtml), preview ? "preview" : "normal", renderText)}</Tag>;
     }
     case "paragraph":
-      return <p key={key} dir="auto">{withBreaks(block.text, Boolean(block.fromHtml))}</p>;
+      return <p key={key} dir="auto">{withBreaks(block.text, Boolean(block.fromHtml), preview, renderText)}</p>;
     case "code":
       return block.lang === "mermaid" ? (
         <Mermaid key={key} code={block.text} />
@@ -228,17 +252,18 @@ function renderBlock(block: Block, key: number, path: string): ReactNode {
     case "quote":
       return (
         <blockquote key={key} dir="auto">
-          {block.blocks.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${childIndex}`))}
+          {block.blocks.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${childIndex}`, preview, renderText))}
         </blockquote>
       );
     case "math":
       return <MathBlock key={key} source={block.source} />;
     case "details":
-      return <Details key={key} block={block} path={path} />;
+      return <Details key={key} block={block} path={path} renderText={renderText} />;
     case "list": {
       const children = block.items.map((item, at) => {
         const done = block.tasks[at];
-        const rendered = item.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${at}-${childIndex}`));
+        const rendered = item.map((child, childIndex) => renderBlock(child, childIndex, `${path}-${at}-${childIndex}`, preview, renderText));
+        if (preview && done != null) return <li key={at} dir="auto" className="md-task">{done ? "☑" : "☐"} {rendered}</li>;
         return done === null || done === undefined ? (
           <li key={at} dir="auto">{rendered}</li>
         ) : (
@@ -257,7 +282,7 @@ function renderBlock(block: Block, key: number, path: string): ReactNode {
       );
     }
     case "table":
-      return <Table key={key} block={block} />;
+      return <Table key={key} block={block} renderText={renderText} />;
     case "rule":
       return <hr key={key} />;
   }
@@ -319,15 +344,69 @@ function blockListEqual(a: Block[], b: Block[]): boolean {
 }
 
 const MarkdownBlock = memo(
-  function MarkdownBlock({ block, path }: { block: Block; path: string }) {
-    return <>{renderBlock(block, 0, path)}</>;
+  function MarkdownBlock({ block, path, renderText }: { block: Block; path: string; renderText?: TextRenderer }) {
+    return <>{renderBlock(block, 0, path, false, renderText)}</>;
   },
-  (prev, next) => prev.path === next.path && blocksEqual(prev.block, next.block),
+  (prev, next) => prev.path === next.path && prev.renderText === next.renderText && blocksEqual(prev.block, next.block),
 );
 
-export function Markdown({ text, projectId = null, remoteImages = "render", repoId }: { text: string; projectId?: string | null; remoteImages?: "render" | "link"; /** The repository whose file is drawn: its relative media and links are that repository's, never the thread's folder's. */ repoId?: string }) {
+/** Cached, unverified text may describe links or media, but must never activate them. */
+export function MarkdownPreview({ text }: { text: string }) {
+  const blocks = useMemo(() => parseBlocks(text.split(/\r\n|\n|\r/)), [text]);
+  return <div className="md">{blocks.map((block, at) => renderBlock(block, at, String(at), true))}</div>;
+}
+
+const STREAM_THROTTLE_MS = 60;
+const STREAM_THROTTLE_CHARS = 512;
+
+function useThrottledStreamingText(text: string, streaming: boolean): string {
+  const [throttled, setThrottled] = useState(text);
+  const latestRef = useRef(text);
+  latestRef.current = text;
+  const active = streaming && text.length >= STREAM_THROTTLE_CHARS;
+  const wasThrottledRef = useRef(active);
+  const lastEmitRef = useRef(active ? Date.now() : 0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const clear = () => { if (timerRef.current !== undefined) { clearTimeout(timerRef.current); timerRef.current = undefined; } };
+  const enteringThrottled = active && !wasThrottledRef.current;
+
+  useEffect(() => {
+    if (!active) {
+      clear();
+      lastEmitRef.current = 0;
+      if (wasThrottledRef.current) { wasThrottledRef.current = false; setThrottled(text); }
+      return;
+    }
+    if (!wasThrottledRef.current) {
+      wasThrottledRef.current = true;
+      clear();
+      lastEmitRef.current = Date.now();
+      if (throttled !== text) setThrottled(text);
+      return;
+    }
+    if (text === throttled) return;
+    const elapsed = Date.now() - lastEmitRef.current;
+    if (elapsed >= STREAM_THROTTLE_MS) {
+      clear();
+      lastEmitRef.current = Date.now();
+      setThrottled(text);
+    } else if (timerRef.current === undefined) {
+      timerRef.current = setTimeout(() => {
+        timerRef.current = undefined;
+        lastEmitRef.current = Date.now();
+        setThrottled(latestRef.current);
+      }, STREAM_THROTTLE_MS - elapsed);
+    }
+  }, [text, active, throttled]);
+
+  useEffect(() => clear, []);
+  return active && !enteringThrottled ? throttled : text;
+}
+
+export function Markdown({ text, projectId = null, remoteImages = "render", repoId, renderText, streaming = false }: { text: string; projectId?: string | null; remoteImages?: "render" | "link"; /** The repository whose file is drawn: its relative media and links are that repository's, never the thread's folder's. */ repoId?: string; /** Optional safe transform for plain prose text nodes (skipped in code, links, and previews). */ renderText?: TextRenderer; /** True while tokens are actively appending; throttles mid-stream updates and flushes immediately once false. */ streaming?: boolean }) {
+  const renderedText = useThrottledStreamingText(text, streaming);
   const [parse] = useState(createBlockParser);
-  const blocks = useMemo(() => parse(text), [parse, text]);
+  const blocks = useMemo(() => parse(renderedText, streaming ? 0 : 2048), [parse, renderedText, streaming]);
   const route = useRoute();
   const source = useContext(MarkdownSourceContext);
   const threadId = source ? source.threadId : route.name === "thread" ? route.id : null;
@@ -340,7 +419,7 @@ export function Markdown({ text, projectId = null, remoteImages = "render", repo
     <MarkdownProjectContext.Provider value={projectId}>
       <MarkdownThreadContext.Provider value={thread}>
         <RemoteImages.Provider value={remoteImages}>
-          <div className="md">{blocks.map((block, at) => <MarkdownBlock key={at} block={block} path={String(at)} />)}</div>
+          <div className="md">{blocks.map((block, at) => <MarkdownBlock key={at} block={block} path={String(at)} renderText={renderText} />)}</div>
         </RemoteImages.Provider>
       </MarkdownThreadContext.Provider>
     </MarkdownProjectContext.Provider>

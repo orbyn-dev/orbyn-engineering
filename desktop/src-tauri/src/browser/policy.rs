@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(any(target_os = "macos", windows, test))]
 use std::sync::{Mutex, MutexGuard};
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "macos", windows, test))]
 use std::time::Duration;
 #[cfg(any(target_os = "macos", windows, test))]
 use std::time::Instant;
@@ -127,18 +127,18 @@ pub(super) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// What a job says when the page's console could not be read.
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(super) const CONSOLE_FAILED: &str = "The page's console could not be read.";
 /// What a job says when the page could not be measured.
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(super) const MEASURES_FAILED: &str = "The page could not be measured.";
 /// What a job says when the probe could not run, or was refused for its size.
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(super) const PROBE_FAILED: &str = "The page probe could not run.";
 
 /// The time the job keeps back from its limit for reading the page after the console window, so a
 /// window as long as the limit cannot leave the read with nothing.
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(super) const READ_MARGIN: Duration = Duration::from_millis(500);
 
 /// What the job reads from the page after its load, decided once from the request.
@@ -214,7 +214,7 @@ pub(super) type Read = (
 
 /// The longest window the job listens for console errors: the one the request named, never past its
 /// limit, and with the read's margin kept back.
-#[cfg(any(windows, test))]
+#[cfg(any(target_os = "macos", windows, test))]
 pub(super) fn listening_window(window: Duration, left: Duration) -> Duration {
     window.min(left.saturating_sub(READ_MARGIN))
 }

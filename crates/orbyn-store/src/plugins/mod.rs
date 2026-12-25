@@ -1,8 +1,9 @@
 //! Durable plugin configuration states and computer-use per-app consent grants.
 
 use orbyn_contracts::{
-    AppConsentGrant, ComputerMode, ComputerUseConfig, UpsertAppConsentGrantRequest, VoiceConfig,
-    VoiceEngineKind,
+    AppConsentGrant, ComputerMode, ComputerUseConfig, LiveTalkerProvider, LiveTurnDetectionMode,
+    LiveTurnEagerness, UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind, VoiceInputMode,
+    VoiceRoutingMode,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde_json::Value;
@@ -13,32 +14,12 @@ use crate::{AuditRecord, Store, insert_audit, parse_json, parse_wire, wire_name}
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod voice_tests;
 
 const COMPUTER_USE_PLUGIN_ID: &str = "computer_use";
 const STREAMING_VOICE_PLUGIN_ID: &str = "streaming_voice";
 const MAX_ICON_DATA_URL_BYTES: usize = 32_768;
-
-const PROTECTED_APP_MARKERS: &[&str] = &[
-    "com.apple.keychainaccess",
-    "keychainaccess",
-    "com.apple.passwords",
-    "com.apple.securityagent",
-    "securityagent",
-    "com.apple.coreservicesuiagent",
-    "coreservicesuiagent",
-    "consent.exe",
-    "credentialuibroker.exe",
-    "com.agilebits.onepassword",
-    "1password",
-    "com.bitwarden.desktop",
-    "bitwarden",
-    "org.keepassxc.keepassxc",
-    "keepassxc",
-    "com.dashlane",
-    "dashlane",
-    "com.lastpass",
-    "lastpass",
-];
 
 const PROTECTED_TARGET_MARKERS: &[&str] = &[
     "axsecuretextfield",
@@ -53,25 +34,7 @@ const PROTECTED_TARGET_MARKERS: &[&str] = &[
 
 /// Returns `true` when `value` names a protected password manager, keychain, or OS auth dialog app.
 pub fn is_protected_computer_app(value: &str) -> bool {
-    let lower = value
-        .trim()
-        .trim_end_matches(['/', '\\'])
-        .trim()
-        .to_ascii_lowercase();
-    if lower.is_empty() {
-        return false;
-    }
-    let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
-    let trimmed_compact = compact.trim_end_matches(['/', '\\']);
-    let leaf = trimmed_compact
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or(trimmed_compact)
-        .trim_end_matches(".app");
-    leaf == "passwords"
-        || PROTECTED_APP_MARKERS
-            .iter()
-            .any(|m| lower.contains(m) || trimmed_compact.contains(m) || leaf == *m)
+    orbyn_contracts::is_protected_credential_app(value, "", &[])
 }
 
 /// Returns `true` when `value` matches a protected app or a password/secure-text-field/auth target.
@@ -176,6 +139,73 @@ fn voice_from_row(row: StoredPluginState) -> VoiceConfig {
             .get("include_active_window_default")
             .and_then(Value::as_bool)
             .unwrap_or(defaults.include_active_window_default),
+        mode: row
+            .config_json
+            .get("mode")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<VoiceInputMode>(value).ok())
+            .unwrap_or(defaults.mode),
+        live_provider: row
+            .config_json
+            .get("live_provider")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<LiveTalkerProvider>(value).ok())
+            .unwrap_or(defaults.live_provider),
+        tts_rate: row
+            .config_json
+            .get("tts_rate")
+            .and_then(Value::as_f64)
+            .map(|value| orbyn_contracts::clamp_voice_tts_rate(value as f32)),
+        locale: row
+            .config_json
+            .get("locale")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        voice_name: row
+            .config_json
+            .get("voice_name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        turn_end_silence_ms: row
+            .config_json
+            .get("turn_end_silence_ms")
+            .and_then(Value::as_u64)
+            .map(|value| {
+                orbyn_contracts::clamp_voice_turn_end_silence_ms(value.min(u32::MAX as u64) as u32)
+            }),
+        live_turn_detection: row
+            .config_json
+            .get("live_turn_detection")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<LiveTurnDetectionMode>(value).ok()),
+        live_turn_eagerness: row
+            .config_json
+            .get("live_turn_eagerness")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<LiveTurnEagerness>(value).ok()),
+        live_model: row
+            .config_json
+            .get("live_model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
+        routing_mode: row
+            .config_json
+            .get("routing_mode")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<VoiceRoutingMode>(value).ok()),
+        fast_talker_model: row
+            .config_json
+            .get("fast_talker_model")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned),
     }
 }
 
@@ -359,15 +389,24 @@ impl Store {
         }
         let decision_wire = wire_name(req.decision)?;
         let updated_at = now();
-        self.commit(|tx, _| {
+        let saved = self.commit(|tx, _| {
             tx.execute(
                 "INSERT INTO computer_app_grants
                     (app_id, bundle_or_aumid, display_name, icon_data_url, decision, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT(app_id) DO UPDATE SET
                      bundle_or_aumid = excluded.bundle_or_aumid,
-                     display_name = excluded.display_name,
-                     icon_data_url = excluded.icon_data_url,
+                     display_name = CASE
+                         WHEN lower(excluded.display_name) = lower(excluded.bundle_or_aumid)
+                              AND lower(computer_app_grants.display_name) <> lower(computer_app_grants.bundle_or_aumid)
+                         THEN computer_app_grants.display_name
+                         WHEN lower(excluded.display_name) = lower(excluded.app_id)
+                              AND lower(computer_app_grants.display_name) <> lower(computer_app_grants.app_id)
+                              AND lower(computer_app_grants.display_name) <> lower(computer_app_grants.bundle_or_aumid)
+                         THEN computer_app_grants.display_name
+                         ELSE excluded.display_name
+                     END,
+                     icon_data_url = COALESCE(excluded.icon_data_url, computer_app_grants.icon_data_url),
                      decision = excluded.decision,
                      updated_at = excluded.updated_at",
                 params![
@@ -378,6 +417,12 @@ impl Store {
                     decision_wire,
                     updated_at,
                 ],
+            )?;
+            let row = tx.query_row(
+                "SELECT app_id, bundle_or_aumid, display_name, icon_data_url, decision, updated_at
+                 FROM computer_app_grants WHERE app_id = ?1",
+                [app_id],
+                computer_app_grant_row,
             )?;
             insert_audit(
                 tx,
@@ -396,16 +441,9 @@ impl Store {
                     }),
                 },
             )?;
-            Ok(())
+            Ok(row)
         })?;
-        Ok(AppConsentGrant {
-            app_id: app_id.to_owned(),
-            bundle_or_aumid: bundle_or_aumid.to_owned(),
-            display_name: display_name.to_owned(),
-            icon_data_url: req.icon_data_url.clone(),
-            decision: req.decision,
-            updated_at,
-        })
+        Ok(saved)
     }
 
     /// Deletes one `allow_once` grant by exact primary key `app_id`, returning whether it existed.
@@ -443,5 +481,29 @@ impl Store {
             }
             Ok(count > 0)
         })
+    }
+}
+
+#[cfg(test)]
+mod voice_row_tests {
+    use super::*;
+
+    #[test]
+    fn voice_from_row_falls_back_on_invalid_enums_and_whitespace_live_model() {
+        let row = StoredPluginState {
+            plugin_id: STREAMING_VOICE_PLUGIN_ID.to_owned(),
+            enabled: true,
+            config_json: serde_json::json!({
+                "engine": "builtin_sherpa",
+                "live_turn_detection": "invalid_vad",
+                "live_turn_eagerness": "extreme",
+                "live_model": "   ",
+            }),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        };
+        let decoded = voice_from_row(row);
+        assert_eq!(decoded.live_turn_detection, None);
+        assert_eq!(decoded.live_turn_eagerness, None);
+        assert_eq!(decoded.live_model, None);
     }
 }

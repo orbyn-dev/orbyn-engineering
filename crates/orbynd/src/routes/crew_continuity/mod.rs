@@ -51,11 +51,10 @@ async fn resume_checkpoint(
     State(state): State<AppState>,
     Path((project, checkpoint_id)): Path<(String, String)>,
 ) -> ApiResult<Json<wire::CrewWorkerCheckpoint>> {
-    Ok(Json(
-        state
-            .core
-            .crew_resume_worker_checkpoint(&project, &checkpoint_id)?,
-    ))
+    Ok(Json(state.core.crew_resume_worker_checkpoint_and_kick(
+        &project,
+        &checkpoint_id,
+    )?))
 }
 
 async fn abandon_checkpoint(

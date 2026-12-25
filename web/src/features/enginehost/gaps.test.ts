@@ -12,10 +12,10 @@ it("says an engine that is not installed once, naming its program", () => {
   expect(gap).toMatchObject({ kind: "not_found", sentence: "cursor isn’t installed on this computer.", chip: { label: "Not found" }, action: "check_again" });
 });
 
-it("says a missing SDK fails the run, and names the CLI path only for Claude", () => {
+it("says a missing SDK fails the run", () => {
   expect(engineGap(engine(), host({ sdk_missing: true }))).toMatchObject({
-    kind: "sdk_missing", title: "SDK missing in this build", chip: { label: "SDK missing", tone: "plain" }, action: "open",
-    sentence: "This build does not include the Claude Code SDK, so a run on Claude Code fails with that message. Choose Claude (CLI) in Claude path to run it.",
+    kind: "sdk_missing", title: "SDK missing in this build", chip: { label: "SDK missing", tone: "err" }, action: null,
+    sentence: "This build does not include the Claude Code SDK, so a run on Claude Code fails with that message.",
   });
   expect(engineGap(engine({ id: "cursor", name: "Cursor" }), host({ id: "cursor", sdk_missing: true, has_driver: true }))).toMatchObject({
     kind: "sdk_missing", title: "SDK missing in this build", chip: { label: "SDK missing", tone: "err" }, action: null,

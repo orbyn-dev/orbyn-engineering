@@ -90,7 +90,7 @@ test("a thread's reference is its chip, then its pull request", async ({ page, c
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(`[Reference me](orbyn://thread/${thread.id})`);
   await row(page, "Reference me").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy" }).click();
-  await expect(page.getByRole("menuitem", { name: "Thread ID" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Chat ID" })).toBeVisible();
 });
 
 test("an unsent draft has a row that opens it, and discarding it can be undone", async ({ page }) => {
@@ -136,7 +136,7 @@ test("the open thread follows its lifecycle without leaving its route", async ({
   await expect(item).toHaveAttribute("data-section", "active");
   await service.api("POST", `/api/threads/${selected.id}/runs`, { prompt: "[hang]" });
   await expect.poll(async () => (await current()).active_run?.state).toBe("running");
-  await expect(item.getByRole("link", { name: "Selected lifecycle Working" })).toBeVisible();
+  await expect(item.getByRole("link", { name: /Selected lifecycle.*Working/ })).toBeVisible();
   await expect(item).toHaveCount(1);
   await expect(page).toHaveURL((url) => url.hash === route);
   await service.api("POST", `/api/threads/${selected.id}/force-stop`, {});
@@ -162,7 +162,7 @@ test("the project folder menu and pen button start a thread", async ({ page }) =
   await expect(page).toHaveURL(/#\/new\//);
   await page.goto(`${service.page}#/pulls`);
   await expect(folder).toHaveCount(0);
-  await page.getByRole("link", { name: "Back to Chat" }).click();
+  await page.getByRole("link", { name: "New chat" }).click();
   await folder.hover();
   await folder.getByRole("link", { name: /^New chat in / }).click();
   await expect(page).toHaveURL(/#\/new\//);

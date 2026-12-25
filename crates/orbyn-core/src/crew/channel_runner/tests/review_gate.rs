@@ -222,7 +222,6 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
                 execution_policy: Default::default(),
                 turns_used: 1,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }
@@ -307,7 +306,6 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
                 execution_policy: Default::default(),
                 turns_used: 1,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }
@@ -350,17 +348,42 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
             .contains("unverified")
     );
 
-    // 6. TurnBudgetHit pauses task and `"continue"` deterministically re-enqueues it.
+    // 6. Paused task can be deterministically re-enqueued via `"continue"`.
     let (tb_task, _, _) = core
         .crew
         .channels
-        .dispatch_bot_delegation(&parent.id, &profile, &builder, "budget task", vec![], 0)
+        .dispatch_bot_delegation(&parent.id, &profile, &builder, "paused task", vec![], 0)
         .unwrap();
-    // Spend the 1-turn budget ahead of drain.
+    let _ = core
+        .crew
+        .bot_drain
+        .try_acquire(&parent.id, "builder", profile.max_parallel_bots)
+        .unwrap();
+    let exec = core
+        .crew
+        .bot_drain
+        .grant_execution(&parent.id, "builder")
+        .unwrap();
+    core.crew.channels.sync_bot_executing(
+        &parent.id,
+        "builder",
+        &exec,
+        "w-paused-builder",
+        None,
+        vec![],
+        None,
+    );
     core.crew
         .channels
-        .record_task_turn_started(&parent.id, &tb_task);
-    core.drain_project_queues(&project.id).await;
+        .pause_bot_task(
+            &parent.id,
+            "builder",
+            &tb_task,
+            "Stopped".to_owned(),
+            None,
+            None,
+        )
+        .unwrap();
     let paused_bot = core
         .crew_thread_bots(&parent.id)
         .unwrap()
@@ -369,9 +392,9 @@ async fn region_b_builder_review_gate_cos_direct_idle_turn_budget_and_auto_setup
         .find(|b| b.bot_id == "builder")
         .unwrap();
     assert_eq!(paused_bot.state, BotSessionState::Paused);
-    assert_eq!(paused_bot.status_label, "Stopped · turn budget");
+    assert_eq!(paused_bot.status_label, "Stopped");
 
-    // User sends "continue" -> deterministically resumes and resets budget window!
+    // User sends "continue" -> deterministically resumes the paused task.
     let cont_req = ThreadPostRequest {
         project_id: project.id.clone(),
         text: "continue".into(),

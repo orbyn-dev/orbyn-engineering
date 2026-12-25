@@ -11,7 +11,7 @@ import { ToolsList } from "../../tools";
 import { api } from "../api";
 import { usePluginsStore } from "../state/pluginsStore";
 import { PluginBadge } from "../ui/PluginBadge";
-import { PluginDetailChrome } from "../ui/PluginDetailChrome";
+import { PluginDetailChrome, PluginErrorBanner as OverviewErrorBanner } from "../ui/PluginDetailChrome";
 
 const EMPTY_PLUGINS: PluginDescriptor[] = [];
 
@@ -31,6 +31,7 @@ function InstalledPluginRow({ plugin }: { plugin: PluginDescriptor }) {
       <div className="plugins-grant-actions">
         <ToggleSwitch
           className="plugin-card-toggle"
+          hideLabel
           label={`Enable ${plugin.name}`}
           checked={plugin.enabled}
           disabled={saving}
@@ -39,24 +40,6 @@ function InstalledPluginRow({ plugin }: { plugin: PluginDescriptor }) {
           }}
         />
       </div>
-    </div>
-  );
-}
-
-function OverviewErrorBanner({
-  message,
-  onRetry,
-}: {
-  message?: string | null;
-  onRetry: () => void;
-}) {
-  if (!message) return null;
-  return (
-    <div className="plugins-banner plugins-banner-err" role="alert" data-plugins-error="detail">
-      <span>{message}</span>
-      <Button small onClick={onRetry}>
-        Retry
-      </Button>
     </div>
   );
 }
@@ -137,7 +120,7 @@ export function McpPluginsPage() {
     <PluginDetailChrome
       pluginId="mcp"
       title="MCP Servers"
-      description="Configured Model Context Protocol servers and per-engine tool inspections."
+      description="Local and remote Model Context Protocol tool servers configured in Claude Code or Codex, plus per-engine tool inspections."
       badge="MCP"
     >
       <OverviewErrorBanner
@@ -191,7 +174,7 @@ export function ConnectorsPluginsPage() {
     <PluginDetailChrome
       pluginId="connectors"
       title="Connectors"
-      description="External issue tracker, protocol, and provider-backed connectors."
+      description="Account-linked issue trackers and external service protocols (such as Linear or AG-UI) managed per provider."
       badge="Connector"
       headerExtra={
         <LinkButton

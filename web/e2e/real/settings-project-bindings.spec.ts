@@ -21,9 +21,8 @@ const pref = async (key: string, project?: string) =>
     .find((entry) => entry.key === key);
 
 const ROWS = [
-  { section: "threads", key: "continue_threads_after_update", title: "Continue threads after an update", initial: true },
-  { section: "threads", key: "enable_agent_browser_access", title: "Let agents use the browser", initial: true },
-  { section: "threads", key: "auto_settle_keep_pull_requests", title: "Keep threads with open pull requests", initial: false },
+  { section: "chat", key: "auto_thread_titles", title: "Name new threads automatically", initial: true },
+  { section: "chat", key: "auto_settle_keep_pull_requests", title: "Keep threads with open pull requests", initial: false },
 ];
 
 for (const row of ROWS) {
@@ -51,11 +50,11 @@ for (const row of ROWS) {
   });
 }
 
-test("default access mode and show answers are set for the environment on the Chat page", async ({ page }) => {
+test("default access mode and new threads start in are set for the environment on the Chat & Threads page", async ({ page }) => {
   await page.goto(`${service.page}#/settings/chat`);
   for (const [key, title, value, label] of [
     ["default_permission_mode", "Default access mode", "auto", "Auto"],
-    ["response_streaming_mode", "Show answers", "turn", "When the turn ends"],
+    ["default_thread_env_mode", "New threads start in", "worktree", "A new worktree"],
   ] as const) {
     const before = (await pref(key))?.value;
     const select = page.getByRole("button", { name: title, exact: true });

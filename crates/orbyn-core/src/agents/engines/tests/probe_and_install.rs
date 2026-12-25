@@ -314,7 +314,7 @@ async fn install_command_returns_command_only_when_missing() {
             "claude",
             "if [ \"$1\" = --version ]; then echo '2.1.150 (Claude Code)'; exit 0; fi\nexit 1\n",
         );
-        let mut config = config.clone();
+        let mut config = config;
         config.claude_program = installed_claude;
         let present = EngineManager::new(
             Arc::new(Store::open(&dir.path().join("store2.sqlite3"), "test").unwrap()),
@@ -424,12 +424,10 @@ async fn recycle_host_for_credentials_clears_caches_and_ignores_unknown_families
     std::fs::write(&host_program, b"").unwrap();
     std::fs::create_dir_all(host_dir.join("../Resources/sdk/node_modules/@cursor/sdk")).unwrap();
 
-    let host = crate::agents::driver::host::HostConfig::from_env(
-        Some(host_program.into_os_string()),
-        Some("0"),
-    )
-    .unwrap()
-    .with_cursor(Some("1"));
+    let host =
+        crate::agents::driver::host::HostConfig::from_env(Some(host_program.into_os_string()))
+            .unwrap()
+            .with_cursor(Some("1"));
     let engines = EngineManager::new(
         Arc::new(Store::open(&dir.path().join("store.sqlite3"), "test").unwrap()),
         Arc::new(TerminalManager::default()),

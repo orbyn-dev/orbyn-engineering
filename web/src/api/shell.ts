@@ -16,6 +16,30 @@ let attached = false;
 /** True in the desktop app, once the service has said so. */
 export const inDesktopApp = () => attached;
 
+const liveStreams = new Set<symbol>();
+const liveListeners = new Set<(live: boolean) => void>();
+let shellLive = false;
+
+function markShellLive(token: symbol, live: boolean): void {
+  if (live) liveStreams.add(token);
+  else liveStreams.delete(token);
+  const now = liveStreams.size > 0;
+  if (now === shellLive) return;
+  shellLive = now;
+  liveListeners.forEach((listener) => listener(now));
+}
+
+/** True while a shell event stream is open and live: changes arrive without polling. */
+export const shellStreamLive = () => shellLive;
+
+/** Calls back when the shell event stream goes live or down. Returns a stop function. */
+export function onShellStreamLive(listener: (live: boolean) => void): () => void {
+  liveListeners.add(listener);
+  return () => {
+    liveListeners.delete(listener);
+  };
+}
+
 /** `fresh`: a shell-changed event asked, so join no read sent before it, which may hold the older facts. */
 export async function readShellStatus(signal?: AbortSignal, fresh = false) {
   const status = await api.shell(signal, fresh);
@@ -124,11 +148,14 @@ export function followShell(onEvent: (event: ShellEvent) => void, auxiliary = fa
   let downSince: number | null = null;
   let stopped = false;
   let fallback: (() => void) | undefined;
+  const token = Symbol("shell-stream");
+  const live = (value: boolean) => markShellLive(token, value);
   const stop = followTopic(
     auxiliary ? "shell-auxiliary" : "shell",
     {
       frames: (events) => events.forEach((event) => onEvent(event as ShellEvent)),
       status: (status) => {
+        live(status === "live");
         if (status === "down") {
           downSince ??= Date.now();
         } else if (status === "live") {
@@ -138,23 +165,25 @@ export function followShell(onEvent: (event: ShellEvent) => void, auxiliary = fa
         }
       },
       closed: (reason) => {
+        live(false);
         // Older services know the shared stream but not the auxiliary topic.
         if (auxiliary && !stopped && (reason === "refused" || reason === "not_found")) {
           fallback = followShell(onEvent);
         }
       },
     },
-    () => followShellOnItsOwn(onEvent, auxiliary),
+    () => followShellOnItsOwn(onEvent, auxiliary, live),
   );
   return () => {
     stopped = true;
+    live(false);
     stop();
     fallback?.();
   };
 }
 
 /** The shell stream of a service that has no shared stream: one connection of its own. */
-function followShellOnItsOwn(onEvent: (event: ShellEvent) => void, auxiliary: boolean): () => void {
+function followShellOnItsOwn(onEvent: (event: ShellEvent) => void, auxiliary: boolean, live: (live: boolean) => void): () => void {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   // A menu command sent while the stream is down is lost, and Settings (Cmd+, ) is such a command, so a stream that
@@ -181,6 +210,7 @@ function followShellOnItsOwn(onEvent: (event: ShellEvent) => void, auxiliary: bo
       }
       if (!response.ok || !response.body) throw new Error("no stream");
       upSince = Date.now();
+      live(true);
       if (downSince !== null && Date.now() - downSince >= REAL_GAP_MS) dataChanged(ALL_DATA);
       downSince = null;
       const parser = new SseParser();
@@ -201,6 +231,7 @@ function followShellOnItsOwn(onEvent: (event: ShellEvent) => void, auxiliary: bo
       // Retried below, unless this stream was stopped.
     }
     if (controller.signal.aborted) return;
+    live(false);
     downSince ??= Date.now();
     const upFor = upSince === null ? 0 : Date.now() - upSince;
     // Healthy: it delivered something or stayed up for a few seconds. Then the next try is the first, not a retry.
@@ -212,5 +243,6 @@ function followShellOnItsOwn(onEvent: (event: ShellEvent) => void, auxiliary: bo
   return () => {
     controller.abort();
     if (timer !== undefined) clearTimeout(timer);
+    live(false);
   };
 }

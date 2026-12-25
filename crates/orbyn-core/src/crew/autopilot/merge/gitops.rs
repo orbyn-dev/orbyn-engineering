@@ -35,7 +35,9 @@ impl Drop for Scratch {
         if self.removed {
             return;
         }
-        let _ = std::process::Command::new("git")
+        let mut command = std::process::Command::new("git");
+        crate::host::child_env::for_tool(&mut command);
+        let _ = command
             .args(["worktree", "remove", "--force"])
             .arg(&self.dir)
             .current_dir(&self.repo)

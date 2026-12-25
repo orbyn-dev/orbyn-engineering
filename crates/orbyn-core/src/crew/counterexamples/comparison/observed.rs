@@ -53,6 +53,32 @@ pub(super) fn validate_observed_tree(
             timed_out: false,
         });
     }
+    let Some(stamp) = tree.build_stamp.as_ref() else {
+        return Err(RunnerFailure {
+            reason: "The runner did not retain the candidate build stamp.".into(),
+            timed_out: false,
+        });
+    };
+    if stamp.builder.trim().is_empty()
+        || stamp.builder.chars().count() > 200
+        || stamp.builder.chars().any(char::is_control)
+    {
+        return Err(RunnerFailure {
+            reason: "The runner returned a malformed variant builder.".into(),
+            timed_out: false,
+        });
+    }
+    if stamp.tree_digest != tree.tree_digest
+        || stamp.tree.trim().is_empty()
+        || stamp.tree != tree.tree
+        || stamp.commit.trim().is_empty()
+        || stamp.commit != tree.commit
+    {
+        return Err(RunnerFailure {
+            reason: "The candidate build stamp does not match the observed tree.".into(),
+            timed_out: false,
+        });
+    }
     // Only the base slot is expected to match the frozen base revision: A, B and combined are
     // their own candidate trees and match their candidate revision (A/B) or are recorded as
     // observed (combined, an A+B merge with no single frozen candidate revision).

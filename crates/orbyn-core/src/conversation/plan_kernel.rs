@@ -16,8 +16,6 @@ use crate::store::Store;
 
 /// Stable query key and host-selection name for the registered session plan read.
 pub(crate) const QUERY_KEY: &str = "thread.plan.read.v1";
-/// Stable client view id for the existing Chief plan dock.
-pub(crate) const CLIENT_VIEW_ID: &str = "thread.chief-plan.v1";
 
 /// The narrow reader the host issues for one thread: the latest-revision session plan snapshot and
 /// nothing else. It performs no authority check of its own.
@@ -61,7 +59,6 @@ pub(crate) const PLAN_PLUGIN: KernelPluginDescriptor = KernelPluginDescriptor {
     scope: ScopeKind::Thread,
     provides: QUERY_KEY,
     requires: &[],
-    client_view: Some(CLIENT_VIEW_ID),
 };
 
 struct PlanHandler;

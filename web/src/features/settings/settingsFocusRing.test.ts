@@ -74,13 +74,8 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
   });
 
   it("fits the 2 px inset ring and transient halo inside the narrow 375 px gutter without clipping", () => {
-    const phone = media(pages, 640);
-    const body = (() => {
-      for (const [, selectors = "", decls = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-        if (selectors.trim() === ".settings-body") return decls;
-      }
-      return "";
-    })();
+    const phone = media(pages, 767);
+    const body = rule(phone, ".settings-body");
     const bodyPadX = horizontalPadding(body);
     const anchored = rule(settings, '.settings-page [data-anchored="true"]');
     const marginInline = px(anchored, "margin-inline");
@@ -114,17 +109,15 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
   });
 });
 
-describe("the phone settings section row (pb-k55-chips)", () => {
-  it("gives a tabbed chip's ring room inside the row's scroller instead of clipping it", () => {
-    const phone = media(pages, 640);
-    const nav = (() => {
-      for (const [, selectors = "", body = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (selectors.trim() === ".settings-nav") return body;
-      return "";
-    })();
-    // The scroller clips its content, so the room must be inside the clip: the 2px ring and its 2px offset need 4px.
-    expect(nav).toMatch(/overflow-y:\s*hidden/);
-    expect(px(nav, "padding")).toBeGreaterThanOrEqual(4);
-    expect(px(nav, "margin")).toBeLessThanOrEqual(-4);
-    expect(px(nav, "scroll-padding")).toBeGreaterThanOrEqual(4);
+describe("the narrow settings horizontal category strip (UX-060)", () => {
+  it("hides the sidebar inside the 767px breakpoint and keeps strip targets >= 44px with inset focus rings", () => {
+    const narrow = media(pages, 767);
+    expect(rule(narrow, ".settings-page > .settings-side")).toMatch(/display:\s*none/);
+    expect(rule(narrow, ".settings-page > .sidebar-rail-wrap")).toMatch(/display:\s*none/);
+    expect(rule(pages, ".settings-nav-strip")).toMatch(/overflow-x:\s*auto/);
+    expect(rule(pages, ".settings-nav-strip")).toMatch(/scrollbar-width:\s*none/);
+    expect(rule(pages, ".settings-nav-strip a")).toMatch(/min-height:\s*44px/);
+    expect(rule(pages, ".settings-nav-strip a:focus-visible")).toMatch(/outline-offset:\s*-2px/);
+    expect(narrow).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 });

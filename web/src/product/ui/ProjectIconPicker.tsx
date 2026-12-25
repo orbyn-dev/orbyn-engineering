@@ -1,11 +1,12 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ProjectIconOverride } from "../../generated/ProjectIconOverride";
 import { deriveProjectIdentity, PROJECT_ICON_COLORS, type ProjectIconColor } from "../projects/projectIdentity";
 import { toFailure } from "../../lib/useAsync";
 import { Dialog } from "../../ui/Dialog";
 import { Button } from "../../ui/controls";
 import { ProjectIconVisual } from "./ProjectIconVisual";
-import { emojiChoices, iconChoiceLabel, pastedProjectEmoji, pickerMonogram, searchProjectIcons } from "../projects/projectIconChoices";
+import { emojiChoices, hasLoadedProjectIcons, iconChoiceLabel, loadInstalledProjectIcons, pastedProjectEmoji, pickerMonogram, searchProjectIcons } from "../projects/projectIconChoices";
+import "../../styles/pages.css";
 import "./ProjectIconPicker.css";
 
 /** Mounted once per open: read revisions may rebase while the user's draft stays local. */
@@ -28,9 +29,18 @@ export function ProjectIconPicker({ current, projectName, disabled, onClose, onS
   const [pasted, setPasted] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [, setCatalogReady] = useState(hasLoadedProjectIcons);
   const mounted = useRef(true);
   const pending = useRef(false);
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    if (hasLoadedProjectIcons()) return;
+    let active = true;
+    void loadInstalledProjectIcons().then(() => {
+      if (active) setCatalogReady(true);
+    }).catch(() => { /* Popular icons remain available when the full Lucide chunk cannot load. */ });
+    return () => { active = false; };
+  }, []);
   const monogram = pickerMonogram(letters);
   const names = searchProjectIcons(query);
   const submit = async () => {

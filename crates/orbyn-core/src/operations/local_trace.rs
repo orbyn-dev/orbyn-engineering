@@ -3,8 +3,13 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[path = "local_trace_writer.rs"]
+mod writer;
+
+use writer::backup;
 
 use orbyn_contracts::RecentRequest;
 use serde::{Deserialize, Serialize};
@@ -18,12 +23,6 @@ const MAX_NAMES: usize = 4096;
 
 pub fn trace_path(data: &Path) -> PathBuf {
     data.join("logs/server.trace.ndjson")
-}
-
-fn backup(path: &Path, index: usize) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(format!(".{index}"));
-    PathBuf::from(name)
 }
 
 struct Writer {
@@ -94,28 +93,38 @@ impl Writer {
         self.bytes = self.bytes.saturating_add(line.len() as u64);
         Ok(())
     }
+
+    fn flush(&mut self) {
+        if let Some(f) = self.file.as_mut() {
+            let _ = f.flush();
+        }
+    }
+    fn close(&mut self) {
+        self.file.take();
+        self.bytes = 0;
+    }
 }
 
-pub struct LocalTrace(Mutex<Writer>);
+pub struct LocalTrace(writer::AsyncTrace);
 
 impl LocalTrace {
     pub fn open(data: &Path) -> io::Result<Arc<Self>> {
-        Ok(Arc::new(Self(Mutex::new(Writer::open(
+        Ok(Arc::new(Self(writer::AsyncTrace::spawn(Writer::open(
             trace_path(data),
             MAX_BYTES,
             BACKUPS,
-        )?))))
+        )?)?)))
     }
-
+    pub fn flush(&self) {
+        self.0.barrier(false);
+    }
     /// Releases the open trace file handle before a full app reset wipes `logs/`.
     /// Subsequent spans reopen the file on demand.
     pub fn close_for_reset(&self) {
-        let mut writer = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        writer.file.take();
-        writer.bytes = 0;
+        self.0.barrier(true);
+    }
+    pub fn dropped_spans(&self) -> u64 {
+        self.0.dropped()
     }
 
     /// Names are registered operation labels, never URLs, paths, prompts or errors.
@@ -194,17 +203,7 @@ impl Drop for TimingSpan {
             return;
         };
         line.push(b'\n');
-        {
-            let mut writer = self
-                .trace
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if writer.append(&line).is_err() {
-                // Do not include operation inputs, error strings or paths in a log.
-                tracing::warn!("could not record local operation timing");
-            }
-        }
+        self.trace.0.send_line(line);
         // The route label and numbers only, and no queue entry when no traces URL is set.
         crate::operations::telemetry_export::offer_span(
             &record.name,

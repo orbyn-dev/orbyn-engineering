@@ -357,6 +357,7 @@ async fn legacy_saved_profile_with_unrecognized_display_label_becomes_stale_and_
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         roster: vec![legacy_bot.clone()],
         max_parallel_bots: 4,
@@ -368,6 +369,7 @@ async fn legacy_saved_profile_with_unrecognized_display_label_becomes_stale_and_
         checks: Vec::new(),
         detected_stack: Vec::new(),
         updated_at: None,
+        bot_sunglasses: Default::default(),
     };
     {
         let store = Store::open(&data.join("orbyn.sqlite3"), "legacy-fixture").unwrap();

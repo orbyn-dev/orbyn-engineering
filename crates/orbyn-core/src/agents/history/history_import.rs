@@ -225,7 +225,7 @@ fn read_head(kind: Kind, path: &Path) -> Option<Head> {
             break;
         }
     }
-    let session_id = session_id.filter(|id| valid_id(id))?;
+    let session_id = session_id.filter(|id| super::claude_history::valid_id(id))?;
     Some(Head {
         session_id,
         cwd: cwd.filter(|cwd| Path::new(cwd).is_absolute())?,
@@ -257,14 +257,6 @@ pub(crate) fn kind_root(kind: Kind) -> Option<PathBuf> {
         Kind::Codex => history_root(Engine::Codex),
         Kind::Pi => pi_history_root(),
     }
-}
-
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn rfc3339(time: SystemTime) -> String {

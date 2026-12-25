@@ -28,6 +28,36 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/computer/helper/restart",
+        "restarting the privileged Computer Use helper controls a TCC-owning desktop process",
+    ),
+    (
+        "POST",
+        "/api/computer/permissions/open",
+        "opening OS privacy settings panes is an interactive desktop action for the person",
+    ),
+    (
+        "POST",
+        "/api/diagnostics/storage-hygiene/prune",
+        "prunes old tool-call payloads from the local database behind local_only",
+    ),
+    (
+        "POST",
+        "/api/ide/handoff",
+        "hands off code or diagnostics from the desktop IDE into the person's workspace",
+    ),
+    (
+        "POST",
+        "/api/ide/mode",
+        "switches between ADE and IDE surfaces and controls desktop shell dock state",
+    ),
+    (
+        "POST",
+        "/api/ide/open",
+        "opens a file location and focuses the desktop IDE shell",
+    ),
+    (
+        "POST",
         "/api/keybindings/reset",
         "the person resets one of their own keybindings to its built-in default",
     ),
@@ -103,6 +133,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "PUT",
+        "/api/settings/forge-identities",
+        "creates or updates a machine-local forge identity rule",
+    ),
+    (
+        "DELETE",
+        "/api/settings/forge-identities/{id}",
+        "deletes a machine-local forge identity rule",
+    ),
+    (
+        "PUT",
         "/api/settings/provider-instances/{id}/secrets/{key}",
         "saves or replaces a provider instance secret env var in the keychain",
     ),
@@ -158,6 +198,26 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/vault/items",
+        "creates an encrypted local Vault secret",
+    ),
+    (
+        "PATCH",
+        "/api/vault/items/{id}",
+        "updates or rotates an encrypted local Vault secret",
+    ),
+    (
+        "DELETE",
+        "/api/vault/items/{id}",
+        "deletes an encrypted local Vault secret",
+    ),
+    (
+        "POST",
+        "/api/vault/items/{id}/reveal",
+        "decrypts and reveals a local Vault secret's plaintext",
+    ),
+    (
+        "POST",
         "/api/shell/actions",
         "runs a native shell action as the person",
     ),
@@ -183,6 +243,41 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/voice/live/audio",
+        "streaming external microphone PCM16 audio into an active live talker session",
+    ),
+    (
+        "POST",
+        "/api/voice/live/interrupt",
+        "interrupting active full-duplex live talker playback for barge-in",
+    ),
+    (
+        "POST",
+        "/api/voice/live/mute",
+        "muting or unmuting microphone capture for an active live talker session",
+    ),
+    (
+        "POST",
+        "/api/voice/live/start",
+        "starting full-duplex live talker activates local microphone and spoken conversation",
+    ),
+    (
+        "POST",
+        "/api/voice/live/stop",
+        "stopping an active full-duplex live talker session",
+    ),
+    (
+        "POST",
+        "/api/voice/live/transcript",
+        "injecting externally captured user speech transcripts into an active live talker session",
+    ),
+    (
+        "POST",
+        "/api/voice/preview",
+        "previewing a voice plays a spoken sample through local speakers",
+    ),
+    (
+        "POST",
         "/api/voice/start",
         "starting streaming voice capture activates the local microphone",
     ),
@@ -190,6 +285,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/voice/stop",
         "stopping an active streaming voice capture session",
+    ),
+    (
+        "POST",
+        "/api/voice/tts/stop",
+        "stopping active voice text-to-speech playback for barge-in",
     ),
     (
         "POST",

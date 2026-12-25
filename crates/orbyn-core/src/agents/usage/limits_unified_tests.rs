@@ -1,93 +1,18 @@
 //! Unified 6-provider limits, `keepLastGoodReadings`, and `credential_fingerprint` tests.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use orbyn_contracts::{EngineLimits, LimitWindow};
 use serde_json::{Value, json};
 
 use super::fingerprint::{has_shared_fingerprint_data, resolve_engine_fingerprint};
 use super::limits::{limit_windows, pool_windows};
+use super::limits_tests::{FakeLimits, core as test_core};
 use crate::agents::driver::host::cursor;
-use crate::agents::driver::{EngineDescriptor, EngineDriver, EngineProbe, RunHandle, RunSpec};
 use crate::app::Core;
-use crate::error::{CoreError, Result};
+use crate::error::CoreError;
 use crate::testing::TempDir;
-
-struct MockMeteredDriver {
-    id: &'static str,
-    family: &'static str,
-    failed: AtomicBool,
-    absent: AtomicBool,
-    report: Mutex<Option<Value>>,
-}
-
-impl MockMeteredDriver {
-    fn new(id: &'static str, family: &'static str, report: Value) -> Arc<Self> {
-        Arc::new(Self {
-            id,
-            family,
-            failed: AtomicBool::new(false),
-            absent: AtomicBool::new(false),
-            report: Mutex::new(Some(report)),
-        })
-    }
-}
-
-#[async_trait::async_trait]
-impl EngineDriver for MockMeteredDriver {
-    fn descriptor(&self) -> EngineDescriptor {
-        EngineDescriptor {
-            id: self.id.into(),
-            name: self.id.into(),
-            tier: orbyn_contracts::EngineTier::Native,
-            capabilities: serde_json::from_value(json!({
-                "streaming": false, "approvals": false, "resume": false, "mcp": false,
-                "sandbox": false, "managed": false, "skill_delivery": [], "goal_control": false,
-                "decline_feedback": false, "permission_modes": []
-            }))
-            .unwrap(),
-        }
-    }
-
-    fn family(&self) -> String {
-        self.family.into()
-    }
-
-    async fn probe(&self) -> EngineProbe {
-        EngineProbe {
-            path: Some("fake-provider".into()),
-            ..EngineProbe::default()
-        }
-    }
-
-    async fn start_run(
-        &self,
-        _: RunSpec,
-        _: tokio::sync::mpsc::Sender<crate::agents::driver::EngineEvent>,
-    ) -> Result<RunHandle> {
-        Err(CoreError::Unsupported("fixture".into()))
-    }
-
-    async fn limits(&self) -> Result<Option<Value>> {
-        if self.failed.load(Ordering::SeqCst) {
-            return Err(CoreError::EngineUnavailable("transient failure".into()));
-        }
-        if self.absent.load(Ordering::SeqCst) {
-            return Ok(None);
-        }
-        Ok(self.report.lock().unwrap().clone())
-    }
-}
-
-fn test_core(dir: &TempDir) -> Core {
-    let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
-    config.engines.lookup_latest = false;
-    config.engines.known_engine_ids = Some(Vec::new());
-    config.engines.claude_program = dir.path().join("no-claude").to_string_lossy().into_owned();
-    config.engines.codex_program = dir.path().join("no-codex").to_string_lossy().into_owned();
-    Core::open(config).unwrap()
-}
 
 #[tokio::test]
 async fn unified_six_provider_limits_overview_normalizes_all_families() {
@@ -151,12 +76,12 @@ async fn unified_six_provider_limits_overview_normalizes_all_families() {
     });
 
     for driver in [
-        MockMeteredDriver::new("claude-inst", "claude", claude_report),
-        MockMeteredDriver::new("codex-inst", "codex", codex_report),
-        MockMeteredDriver::new("antigravity-inst", "antigravity", agy_report),
-        MockMeteredDriver::new("cursor-inst", "cursor", cursor_report),
-        MockMeteredDriver::new("opencode-inst", "opencode", opencode_report),
-        MockMeteredDriver::new("muse-inst", "muse", muse_report),
+        FakeLimits::with_report("claude-inst", "claude", claude_report),
+        FakeLimits::with_report("codex-inst", "codex", codex_report),
+        FakeLimits::with_report("antigravity-inst", "antigravity", agy_report),
+        FakeLimits::with_report("cursor-inst", "cursor", cursor_report),
+        FakeLimits::with_report("opencode-inst", "opencode", opencode_report),
+        FakeLimits::with_report("muse-inst", "muse", muse_report),
     ] {
         core.engines.register(driver);
     }
@@ -250,7 +175,7 @@ async fn keep_last_good_readings_retains_only_matching_fingerprint_and_evicts_pr
     std::fs::create_dir_all(auth_path.parent().unwrap()).unwrap();
     std::fs::write(&auth_path, r#"{"token":"SECRET-CODEX-A"}"#).unwrap();
 
-    let driver = MockMeteredDriver::new(
+    let driver = FakeLimits::with_report(
         "codex-work",
         "codex",
         json!({ "rateLimits": { "primary": { "usedPercent": 44.0, "windowDurationMins": 300 } } }),
@@ -528,7 +453,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     config.engines.claude_program = dir.path().join("no-claude").to_string_lossy().into_owned();
     config.engines.codex_program = dir.path().join("no-codex").to_string_lossy().into_owned();
     config.engines.engine_host = Some(
-        HostConfig::from_env(Some(host_program.into_os_string()), Some("0"))
+        HostConfig::from_env(Some(host_program.into_os_string()))
             .unwrap()
             .with_cursor(Some("1")),
     );

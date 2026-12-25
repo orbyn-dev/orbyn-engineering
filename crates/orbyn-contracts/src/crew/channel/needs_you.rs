@@ -29,6 +29,8 @@ pub enum NeedsYouKind {
     WorkerStoppedTwice,
     /// The task's last cancel attempt could not stop its worker; the task keeps its state and the stop is tried again.
     CouldNotStop,
+    /// A watched feature has an open bounded repair proposal waiting for the person.
+    RepairProposal,
 }
 }
 
@@ -120,6 +122,10 @@ pub struct NeedsYouItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number | null")]
     pub floor_gb: Option<u64>,
+    /// Deterministic version token for this wait (`since` + authoritative source identity), used for stale-write checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub version: Option<String>,
 }
 }
 
@@ -137,6 +143,14 @@ wire! {
 pub struct NeedsYouDismissBody {
     pub kind: NeedsYouKind,
     pub id: String,
+    /// Optional optimistic-concurrency check: the `since` timestamp the caller saw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub expected_since: Option<String>,
+    /// Optional optimistic-concurrency check: the `version` token the caller saw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub expected_version: Option<String>,
 }
 }
 

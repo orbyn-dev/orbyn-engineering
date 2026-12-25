@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { MAX_ARCHIVE_BYTES, MAX_ENTRY_BYTES } from "./zipArchive";
+import { MAX_ARCHIVE_BYTES, MAX_ENTRY_BYTES } from "../../../product/filePreview/zipArchive";
 import {
   MAX_BLOCKS,
   MAX_CELLS,
@@ -11,8 +11,8 @@ import {
   type DocxDocument,
   type OfficeKind,
   type XlsxDocument,
-} from "./office";
-import { buildDocx, buildOfficePackage, buildXlsx, docxParagraph, workbookParts, worksheet } from "./office.test-support";
+} from "../../../product/filePreview/office";
+import { buildDocx, buildOfficePackage, buildXlsx, docxParagraph, workbookParts, worksheet } from "../../../product/filePreview/office.test-support";
 import { formatBytes } from "../../../lib/format";
 
 /** The model of a Word document the reader accepted. */

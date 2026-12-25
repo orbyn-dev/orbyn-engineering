@@ -16,6 +16,8 @@ export function useRailFocus(page: string, ready: boolean, settings: boolean) {
       const disclosure = !!anchor.closest(".sidebar-ws-disclosure");
       const origin = { page, href, disclosure };
       if (href.startsWith("#/settings")) preferences.current = origin;
+      // Inbox keeps the chat rail mounted. Let route focus restore the draft when the user returns.
+      else if (href === "#/crew/inbox" || href.startsWith("#/crew/inbox?")) work.current = null;
       else if (anchor.closest(".sidebar-nav") && !anchor.closest(".workspace-tools")) work.current = origin;
     };
     document.addEventListener("click", capture, true);

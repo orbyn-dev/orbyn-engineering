@@ -3,6 +3,7 @@ import type { ApiFailure } from "../../../api/client";
 import type { Project } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
 import { Button } from "../../../ui/controls";
+import { ToggleSwitch } from "../../../ui/native";
 import { navigate } from "../../../product/state/route";
 import type { Lesson, LessonFilter } from "./types";
 import { dayOf } from "../autopilot/approvals/ledger";
@@ -12,6 +13,7 @@ import { lessonsApi } from "./api";
 import { sourceWord } from "./model";
 import { useLessons, type LessonsReady } from "./useLessons";
 import { ProposalsSection } from "./proposals/ProposalsSection";
+import { RuleProposalsInbox } from "./rules/RuleProposalsInbox";
 import { LessonUndoToast } from "./UndoToast";
 import { LessonSkillPill, ReadError } from "./LessonParts";
 import { Loading } from "../../../product/ui/states";
@@ -54,7 +56,6 @@ export function LessonsList({
           <div className="cx-t14pg">
             <div className="cx-t10hd">
               <b>Lessons</b>
-              <span className="cx-cwpv">Preview</span>
               <span className="cx-rtag cx-lo">This device only</span>
               <span className="cx-t10sp">
                 <ProjectChip name={name} projects={projects} current={project} onPick={onPick} />
@@ -63,12 +64,12 @@ export function LessonsList({
             <p className="cx-lsintro">
               Learned on this device from repeated failures, confirmed escapes or reverts, and your corrections. Read, edit, toggle, promote, or delete any lesson.
             </p>
-            <div className="cx-cwbn cx-lsbanner">
-              <b>Lessons are data, not rules.</b>
+            <p className="cx-lsbanner">
+              <b>Lessons are data, not rules.</b>{" "}
               <span>
                 Workers receive up to {cap.lessons} lessons as brief text after routing. Lessons matching a task’s checks are excluded; routers, scores, verifiers, keys, leases, budgets, and checks never read them.
               </span>
-            </div>
+            </p>
             {read.status === "loading" ? <Loading label="Reading lessons" rows={3} /> : null}
             {read.status === "error" ? <ReadError failure={read.failure} onRetry={() => void read.reload()} /> : null}
             {read.status === "ready" ? (
@@ -105,9 +106,7 @@ function SwitchRow({ read, project, name }: { read: LessonsReady; project: strin
       <div>
         <b>Use lessons in {name}</b>
         <small>
-          When it is on, a brief for this repository gets its active lessons first, then the ones for all repositories,
-          newest first, at most {list.brief_cap.lessons} and {list.brief_cap.chars.toLocaleString("en-US")} characters.
-          Turning it off stops both from reaching its briefs; Crew keeps learning and writing lessons here.
+          Include up to {list.brief_cap.lessons} active lessons ({list.brief_cap.chars.toLocaleString("en-US")} chars max) in worker briefs.
         </small>
         {failure ? (
           <small role="alert" style={{ color: "var(--color-danger)" }}>
@@ -115,18 +114,16 @@ function SwitchRow({ read, project, name }: { read: LessonsReady; project: strin
           </small>
         ) : null}
       </div>
-      <label className="cx-toggle">
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label={`Use lessons in ${name}`}
+      <div className="cx-lstoggle" aria-busy={saving || undefined}>
+        <ToggleSwitch
+          className="setting-toggle-bare"
+          label={`Use lessons in ${name}`}
           checked={list.use_lessons}
           disabled={saving}
-          aria-busy={saving || undefined}
-          onChange={(event) => void save(event.target.checked)}
+          onChange={(checked) => void save(checked)}
         />
-        <span>{saving ? "Saving…" : list.use_lessons ? "On" : "Off"}</span>
-      </label>
+        <span className="cx-lstoggle-state">{saving ? "Saving…" : list.use_lessons ? "On" : "Off"}</span>
+      </div>
     </div>
   );
 }
@@ -162,6 +159,7 @@ function LessonRow({ lesson, project, hidden }: { lesson: Lesson; project: strin
       </div>
       <Button
         small
+        aria-label={`Open lesson: ${lesson.text}`}
         onClick={() => navigate({ name: "settings", section: "crew", crewPage: "lesson", id: lesson.id, repo: project })}
       >
         Open
@@ -256,6 +254,7 @@ function Ready({
         lessons={filter === "all" ? list.lessons : undefined}
         onLessonsChanged={() => void read.reload()}
       />
+      <RuleProposalsInbox key={project} project={project} name={name} hideWhenEmpty />
       {list.lessons.length === 0 ? (
         filter === "hidden" ? (
           <div className="cx-cwstate" style={{ margin: "32px auto 0" }}>

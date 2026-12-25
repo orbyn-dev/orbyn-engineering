@@ -5,10 +5,14 @@ import { useSyncExternalStore } from "react";
 // generally read back as `stopped`/null, so the live label is backed by this in-session record.
 const liveStops = new Set<string>();
 const listeners = new Set<() => void>();
+let version = 0;
 
 const keyOf = (threadId: string, botId: string): string => `${threadId}:${botId}`;
 
-function emit(): void { for (const listener of listeners) listener(); }
+function emit(): void {
+  version += 1;
+  for (const listener of listeners) listener();
+}
 
 export function markLiveHumanStop(threadId: string, botId: string): void {
   if (!threadId || !botId) return;
@@ -48,6 +52,15 @@ export function liveHumanStopOf(threadId: string, botId: string): boolean {
 export function subscribeLiveHumanStops(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
+}
+
+function liveStopsRevision(): number {
+  return version;
+}
+
+/** Re-renders callers that derive labels for many (thread, bot) pairs from the live-stop store. */
+export function useLiveHumanStopsRevision(): number {
+  return useSyncExternalStore(subscribeLiveHumanStops, liveStopsRevision, () => 0);
 }
 
 /** Test-only reset; the live record is intentionally not persisted across reloads. */

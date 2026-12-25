@@ -1,18 +1,7 @@
 import type { UsageReport, UsageRequestPage, UsageRequestRow } from "../../api/types";
-import type { UsageDays, UsageMetric } from "./usageModel";
 import { costByCurrency, formatCost, readRequestPage, requestPricing, formatCount } from "./usageReadings";
-import { ReadingTag, UsageDisclosure } from "./UsageParts";
+import { ReadingCard, ReadingTag, UsageDisclosure } from "./UsageParts";
 import { UsageCoverage } from "./UsageCoverage";
-
-function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
-  return (
-    <div className="usage-reading-card">
-      <small>{label}</small>
-      <b>{value}</b>
-      <span>{note}</span>
-    </div>
-  );
-}
 
 function requestTokens(row: UsageRequestRow): { input: string; output: string } {
   const prompt =
@@ -43,11 +32,8 @@ export function UsageCostDetails({
 }: {
   report: UsageReport;
   requests: UsageRequestPage | null;
-  days: UsageDays;
   only: string | null;
-  now: number;
   nameOf(engine: string): string;
-  onTab?(tab: UsageMetric): void;
   loadMore?: () => void;
 }) {
   const engines = report.engines.filter((engine) => engine.status !== "no_history" && (!only || engine.engine === only));
@@ -64,16 +50,13 @@ export function UsageCostDetails({
   const billable = scoped.filter((row) => row.billable);
   const included = scoped.length - billable.length;
   const unpriced = billable.filter((row) => row.pricing_source === "unpriced" && (row.total_tokens ?? 0) > 0);
-  const unpricedTokens = models.reduce((sum, model) => sum + (model.unpriced_tokens ?? 0), 0);
-  const estimatedRequests = billable.filter((row) => row.estimated_cost !== null).length;
-  const reportedRequests = billable.filter((row) => row.reported_cost !== null).length;
-  const hasRows = requestPage !== null;
+  // Local request pages can omit scanned history, peers and older rows. All totals use the report.
+  const unpricedTokens = models.length > 0 && models.every((model) => Number.isSafeInteger(model.unpriced_tokens) && model.unpriced_tokens >= 0)
+    ? models.reduce((sum, model) => sum + model.unpriced_tokens, 0)
+    : null;
+  const unpricedValue = unpricedTokens === null || !Number.isSafeInteger(unpricedTokens) ? "Unavailable" : `${formatCount(unpricedTokens)} token${unpricedTokens === 1 ? "" : "s"}`;
   const estimatedValue = primary?.estimated ?? null;
   const reportedValue = primary?.reported ?? null;
-  const unpricedValue = hasRows ? String(unpriced.length) : unpricedTokens > 0 ? formatCount(unpricedTokens) : "0";
-  const unpricedNote = hasRows
-    ? "Requests with neither a rate nor a reported charge in this window"
-    : "Tokens with neither a rate nor a reported charge in this window";
   const modelRows = [...new Map(models.map((model) => [model.model, model])).values()].filter(
     (model) => model.estimated_cost !== null || model.reported_cost !== null || (model.pricing_source ?? "unpriced") !== "unpriced",
   );
@@ -81,9 +64,10 @@ export function UsageCostDetails({
     ...engines.flatMap((engine) => engine.coverage ?? []),
     ...(requestPage?.coverage ?? []),
   ].filter((note, at, all) => all.indexOf(note) === at);
-  const requestNote = hasRows
-    ? (count: number, one: string) => ` · ${count} ${one}${count === 1 ? "" : "s"}`
-    : () => " · request detail unavailable";
+  const requestNote = requestPage ? "" : " · request detail unavailable";
+  const breakdown = billable.length
+    ? `${billable.length} local request${billable.length === 1 ? "" : "s"} shown${unpriced.length ? ` · ${unpriced.length} unpriced` : ""}`
+    : undefined;
 
   return (
     <div className="usage-reading">
@@ -91,14 +75,14 @@ export function UsageCostDetails({
         <ReadingCard
           label="Estimated"
           value={formatCost(estimatedValue, currency)}
-          note={`Rate card applied to measured tokens${requestNote(estimatedRequests, "request")}`}
+          note={`Rate card applied to measured tokens${requestNote}`}
         />
         <ReadingCard
           label="Reported"
           value={formatCost(reportedValue, currency)}
-          note={`Provider charge replaces the estimate for the same request${requestNote(reportedRequests, "request")}`}
+          note={`Provider charge replaces the estimate for the same request${requestNote}`}
         />
-        <ReadingCard label="Unpriced" value={unpricedValue} note={unpricedNote} />
+        <ReadingCard label="Unpriced" value={unpricedValue} note="No rate or reported charge" />
         {other.length > 0 ? (
           <ReadingCard
             label="Other currencies"
@@ -117,12 +101,12 @@ export function UsageCostDetails({
       ) : (
         <UsageDisclosure
           summary="Request breakdown"
-          meta={hasRows ? `${billable.length} request${billable.length === 1 ? "" : "s"}` : undefined}
+          meta={breakdown}
         >
-          {!hasRows ? (
+          {!requestPage ? (
             <p className="usage-reading-sub">Request-level pricing evidence is not available for this scope; the estimates and reported totals come from aggregated history and this computer’s rate card.</p>
           ) : billable.length === 0 ? (
-            <p className="usage-reading-sub">No billable requests with request-level evidence in this window.</p>
+            <p className="usage-reading-sub">No billable requests in the local records shown.</p>
           ) : (
             <table className="usage-table usage-data-table">
               <thead>

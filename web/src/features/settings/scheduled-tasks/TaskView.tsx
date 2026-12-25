@@ -1,31 +1,36 @@
 import { AlertTriangle, Check, ChevronLeft, CloudOff, Copy, Play, RefreshCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { usePendingRuns } from "./manualRuns";
 import { api } from "../api";
 import { serviceUrl } from "../api";
-import type { ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
+import type { EngineStatus, PermissionMode, Project, ScheduledTask, TaskRun, WebhookDelivery, WebhookEndpoint } from "../../../api/types";
 import { dayStamp, tookWords, weekdayStamp } from "../../../lib/format";
+import { taskCheck } from "../../../product/tasks/taskSchedule";
 import { cadence, nextFiring } from "./scheduleTime";
+import { AWAKE, topics, useRefreshOn } from "../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../lib/useAsync";
-import { ScheduleScope } from "./ScheduleScope";
-import { useConnectionKind } from "../../../product/state/connection";
+import { RunDestination, ScheduleScope } from "./ScheduleScope";
+import { connectionKind, useConnection, useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
-import { useVisibleProjects } from "../../../product/state/workspace";
-import { NativeButton, NativeSelect, StatusPill, type StatusPillTone } from "../../../ui/native";
+import { engineById, useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
+import { PROVIDER_BRAND_LABELS, resolveProviderBrand } from "../../../product/ui/ProviderLogo";
+import { useEngineModels } from "../../../product/state/modelStore";
+import { ACCESS, MODES } from "../../../product/composer/access";
+import { NativeButton, NativeSelect, StatusPill, type NativeSelectOption, type StatusPillTone } from "../../../ui/native";
+import { Field } from "../../../ui/controls";
 import { tabKeys } from "../../../ui/tabKeys";
 import { SettingGroup, SettingRow } from "../rows/SettingRow";
 import { Empty, Loading } from "../../../product/ui/states";
 
-/** How a run ended, as the service names it; Refused and Skipped say why after a dot. */
+/** Outcomes outside scheduled checks and cancellations. */
 const OUTCOMES: Record<string, { label: string; tone?: "blue" | "bad"; icon?: "check" | "spin" }> = {
   queued: { label: "Queued" },
   running: { label: "Running", tone: "blue", icon: "spin" },
   completed: { label: "Completed", icon: "check" },
   failed: { label: "Failed", tone: "bad" },
-  cancelled: { label: "Cancelled" },
   interrupted: { label: "Interrupted" },
   refused: { label: "Refused" },
-  skipped: { label: "Skipped" },
 };
 
 /**
@@ -39,7 +44,8 @@ const DELIVERY_STATES: Record<string, { label: string; meaning?: string; tone?: 
   duplicate: { label: "Duplicate", meaning: "Already received. Nothing ran twice." },
   stale: { label: "Stale", meaning: "Too old to run. Nothing ran." },
   disabled: { label: "Disabled", meaning: "The task or its webhook is off. Nothing ran." },
-  failed: { label: "Failed", meaning: "Accepted, but the run failed.", tone: "bad" },
+  skipped: { label: "Skipped", meaning: "The prerequisite was not met. Nothing ran." },
+  failed: { label: "Failed", meaning: "The task could not start. Check Runs for details.", tone: "bad" },
 };
 
 const SENDER_LIMIT = 80;
@@ -50,11 +56,19 @@ function Pill({ tone, check, title, label }: { tone?: "blue" | "bad"; check?: bo
   return title ? <span title={title}>{pill}</span> : pill;
 }
 
-function RunRow({ run, now }: { run: TaskRun; now: number }) {
-  const outcome = OUTCOMES[run.outcome] ?? { label: run.outcome };
+function RunRow({ run, now, projects }: { run: TaskRun; now: number; projects: readonly Project[] | null }) {
+  const check = taskCheck(run.outcome, run.error);
+  const outcome = check ? { label: check.label, tone: check.failed ? "bad" as const : undefined, icon: undefined }
+    : OUTCOMES[run.outcome] ?? { label: run.outcome };
   const started = new Date(run.started_at).getTime();
   const end = run.ended_at ? new Date(run.ended_at).getTime() : run.outcome === "running" ? now : null;
-  const reason = (run.outcome === "refused" || run.outcome === "skipped") && run.error ? run.error : null;
+  const reason = check?.reason ?? (run.outcome === "refused" ? run.error : null);
+  const neverStarted = !run.destination && !run.thread_id && (
+    run.outcome === "skipped_prerequisite" || run.outcome === "prerequisite_error" || run.outcome === "cancelled"
+  );
+  const destProject = run.destination
+    ? projects?.find((entry) => entry.id === run.destination?.project_id)?.name
+    : undefined;
   return (
     <div role="row" className="set-tr">
       <span role="cell">{weekdayStamp(run.started_at)}</span>
@@ -64,14 +78,29 @@ function RunRow({ run, now }: { run: TaskRun; now: number }) {
         {reason ? <> <span className="t3 set-run-reason">· {reason}</span></> : null}
       </span>
       <span role="cell">
+        {neverStarted ? <span className="t3">No run started</span> : <RunDestination destination={run.destination} projectName={destProject} />}
+      </span>
+      <span role="cell">
         {run.thread_id ? <NativeButton size="sm" variant="ghost" onClick={() => navigate({ name: "thread", id: run.thread_id ?? "" })}>Open thread</NativeButton> : null}
       </span>
     </div>
   );
 }
 
+/** Only the mounted tab reads again. Use reload so a failed recovery offers Retry instead of silently keeping stale history. */
+function useHistoryRefresh(reload: () => Promise<void>) {
+  useRefreshOn(topics(AWAKE), () => {
+    if (!connectionKind(useConnection.getState())) return reload();
+  });
+  useEffect(() => useConnection.subscribe((next, previous) => {
+    if (connectionKind(previous) && !connectionKind(next)) void reload();
+  }), [reload]);
+}
+
 function Runs({ task }: { task: ScheduledTask }) {
   const runs = useAsync(`task-runs:${task.id}`, (signal) => api.taskRuns(task.id, signal), { keep: true });
+  const projects = useVisibleProjects();
+  useHistoryRefresh(runs.reload);
   if (runs.status === "loading") return <Loading label="Loading runs" rows={3} />;
   if (runs.status === "error") {
     return (
@@ -86,9 +115,13 @@ function Runs({ task }: { task: ScheduledTask }) {
       <div className="set-tbl-scroll">
         <div className="set-tbl task-runs-tbl" role="table" aria-label="Runs">
           <div role="row" className="set-tr h">
-            <span role="columnheader">Started</span><span role="columnheader">Took</span><span role="columnheader">Result</span><span />
+            <span role="columnheader">Started</span>
+            <span role="columnheader">Took</span>
+            <span role="columnheader">Result</span>
+            <span role="columnheader">Destination</span>
+            <span />
           </div>
-          {runs.data.map((run) => <RunRow key={run.id} run={run} now={now} />)}
+          {runs.data.map((run) => <RunRow key={run.id} run={run} now={now} projects={projects} />)}
         </div>
       </div>
       <p className="t3 set-foot">Last 50 runs</p>
@@ -119,6 +152,7 @@ function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
 function Deliveries({ task }: { task: ScheduledTask }) {
   const address = useAsync(`webhook:${task.id}`, (signal) => api.taskWebhook(task.id, signal), { keep: true });
   const deliveries = useAsync(`deliveries:${task.id}`, (signal) => api.taskDeliveries(task.id, signal), { keep: true });
+  useHistoryRefresh(deliveries.reload);
   if (deliveries.status === "loading") return <Loading label="Loading deliveries" rows={3} />;
   if (deliveries.status === "error") {
     return (
@@ -229,7 +263,7 @@ export function FieldNativeSelect({
   fieldProps: FieldNativeSelectProps;
   ariaLabel: string;
   value: string;
-  options: readonly { value: string; label: string; disabled?: boolean }[];
+  options: readonly NativeSelectOption[];
   onChange(value: string): void;
 }) {
   const describedBy = fieldProps["aria-describedby"];
@@ -245,19 +279,94 @@ export function FieldNativeSelect({
   return <NativeSelect id={fieldProps.id} ariaLabel={ariaLabel} value={value} options={options} onChange={onChange} />;
 }
 
+/** A labelled select in the task dialog. */
+export function TaskSelectField({ label, hint, value, options, onChange }: {
+  label: string; hint?: string; value: string;
+  options: readonly NativeSelectOption[];
+  onChange(value: string): void;
+}) {
+  return <Field label={label} hint={hint}>
+    {(field) => <FieldNativeSelect fieldProps={field} ariaLabel={label} value={value} options={options} onChange={onChange} />}
+  </Field>;
+}
+
+const permissionLabel = (mode: string): string => ACCESS[mode as PermissionMode]?.label ?? mode;
+
+function engineDisplayName(id: string, engines: readonly EngineStatus[] | null): string {
+  const found = engineById(engines, id)?.name;
+  if (found) return found;
+  if (id.trim().toLowerCase() === "claude") return "Claude Code";
+  const brand = resolveProviderBrand(id);
+  return brand !== "custom" ? PROVIDER_BRAND_LABELS[brand] : id;
+}
+
+/** Engine, model and permission mode for a task's new threads. */
+export function TaskTargetFields({ engine, model, permissionMode, engineValue, engineHint, engineOptions, onEngine, onModel, onPermission }: {
+  engine: string; model: string; permissionMode: string; engineValue: string; engineHint?: string;
+  engineOptions: readonly { value: string; label: string; disabled?: boolean }[];
+  onEngine(value: string): void; onModel(value: string): void; onPermission(value: string): void;
+}) {
+  const models = useEngineModels(engine || null)?.models ?? [];
+  const engines = useWorkspace((state) => state.engines.data) ?? [];
+  const offered = engines.find((entry) => entry.id === engine)?.capabilities.permission_modes;
+  const modes = (offered ?? MODES).filter((mode): mode is PermissionMode => mode in ACCESS);
+  const modelOptions = [
+    { value: "", label: "Project default" },
+    ...(model && !models.some((entry) => entry.id === model) ? [{ value: model, label: model }] : []),
+    ...models.map((entry) => ({ value: entry.id, label: entry.label })),
+  ];
+  const permissionOptions = [
+    { value: "", label: "Project default" },
+    ...modes.map((mode) => ({ value: mode, label: permissionLabel(mode) })),
+    ...(permissionMode && !modes.includes(permissionMode as PermissionMode) ? [{ value: permissionMode, label: permissionLabel(permissionMode) }] : []),
+  ];
+  const changeEngine = (next: string) => {
+    if (next === engine) return;
+    if (model) onModel("");
+    if (permissionMode) {
+      const nextOffered = engines.find((entry) => entry.id === next)?.capabilities.permission_modes;
+      if (nextOffered && !nextOffered.includes(permissionMode as PermissionMode)) onPermission("");
+    }
+    onEngine(next);
+  };
+  return <>
+    <TaskSelectField label="Engine" hint={engineHint} value={engineValue} options={engineOptions} onChange={changeEngine} />
+    <TaskSelectField label="Model" hint={models.length === 0 ? "The project default is used." : undefined} value={model} options={modelOptions} onChange={onModel} />
+    <TaskSelectField label="Permission mode" value={permissionMode} options={permissionOptions} onChange={onPermission} />
+  </>;
+}
+
 /** One task: its header, schedule, webhook address, and what ran and what arrived. */
-export function TaskView({ task, onBack, onChanged, onEdit }: { task: ScheduledTask; onBack(): void; onChanged(): void; onEdit(): void }) {
+export function TaskView({ task, onBack, onEdit }: { task: ScheduledTask; onBack(): void; onEdit(): void }) {
   const offline = useConnectionKind() !== null;
   const pushToast = useUi((state) => state.pushToast);
   const projects = useVisibleProjects();
-  const [running, setRunning] = useState(false);
+  const engines = useWorkspace((state) => state.engines.data);
+  const running = usePendingRuns((ids) => ids.has(task.id));
   const [tab, setTab] = useState<Tab>("runs");
   const hook = task.schedule.kind === "webhook";
-  const tabs: { id: Tab; label: string }[] = [{ id: "runs", label: "Runs" }, { id: "deliveries", label: "Webhook deliveries" }];
+  const tabs: { id: Tab; label: string }[] = hook
+    ? [{ id: "runs", label: "Runs" }, { id: "deliveries", label: "Webhook deliveries" }]
+    : [{ id: "runs", label: "Runs" }];
+  const activeTab: Tab = hook ? tab : "runs";
   const [runsVersion, setRunsVersion] = useState(0);
-  const run = () => {
-    setRunning(true);
-    api.runTask(task.id).then(() => { onChanged(); setRunsVersion((version) => version + 1); }, (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`)).finally(() => setRunning(false));
+  useLayoutEffect(() => usePendingRuns.subscribe((now, before) => {
+    if (before.has(task.id) && !now.has(task.id)) setRunsVersion((version) => version + 1);
+  }), [task.id]);
+  const run = async () => {
+    if (offline || usePendingRuns.getState().has(task.id)) return;
+    usePendingRuns.setState((ids) => new Set(ids).add(task.id), true);
+    try {
+      await api.runTask(task.id);
+    } catch (failure) {
+      pushToast(`Couldn't confirm the run for ${task.name}. ${toFailure(failure).message} Check Runs before trying again.`);
+    } finally {
+      usePendingRuns.setState((ids) => {
+        const next = new Set(ids);
+        next.delete(task.id);
+        return next;
+      }, true);
+    }
   };
   const project = projects?.find((entry) => entry.id === task.project_id)?.name;
   return (
@@ -275,19 +384,21 @@ export function TaskView({ task, onBack, onChanged, onEdit }: { task: ScheduledT
         <div><span>When</span><b>{cadence(task.schedule)}</b></div>
         <div><span>Next run</span><b>{nextFiring(task)}</b></div>
         <div><span>Project</span><b>{project || task.project_id}</b></div>
-        <div><span>Engine</span><b>{task.engine}</b></div>
+        <div><span>Engine</span><b>{engineDisplayName(task.engine, engines)}</b></div>
+        {task.model ? <div><span>Model</span><b>{task.model}</b></div> : null}
+        {task.permission_mode ? <div><span>Permission mode</span><b>{permissionLabel(task.permission_mode)}</b></div> : null}
         <ScheduleScope threadId={task.thread_id} projectId={task.project_id} />
         <div><span>Prompt</span><b className="set-task-prompt">{task.prompt}</b></div>
       </div>
       {hook ? <WebhookAddressRow task={task} offline={offline} /> : null}
       <div role="tablist" aria-label="History" className="set-tabs" onKeyDown={(event) => tabKeys(event, (at) => setTab(tabs[at]?.id ?? "runs"))}>
         {tabs.map((entry) => (
-          <button key={entry.id} type="button" role="tab" id={`task-tab-${entry.id}`} aria-selected={tab === entry.id} aria-controls={`task-panel-${entry.id}`}
-            tabIndex={tab === entry.id ? 0 : -1} onClick={() => setTab(entry.id)}>{entry.label}</button>
+          <button key={entry.id} type="button" role="tab" id={`task-tab-${entry.id}`} aria-selected={activeTab === entry.id} aria-controls={`task-panel-${entry.id}`}
+            tabIndex={activeTab === entry.id ? 0 : -1} onClick={() => setTab(entry.id)}>{entry.label}</button>
         ))}
       </div>
-      <div role="tabpanel" id={`task-panel-${tab}`} aria-labelledby={`task-tab-${tab}`}>
-        {tab === "runs" ? <Runs key={runsVersion} task={task} /> : <Deliveries task={task} />}
+      <div role="tabpanel" id={`task-panel-${activeTab}`} aria-labelledby={`task-tab-${activeTab}`}>
+        {activeTab === "runs" ? <Runs key={runsVersion} task={task} /> : <Deliveries task={task} />}
       </div>
     </>
   );

@@ -31,7 +31,7 @@ export interface Stale {
  */
 export function staleOf(pull: RunPagePull | null, current: string | null | undefined): Stale | null {
   const proof = pull?.head ?? null;
-  if (proof === null || typeof current !== "string" || !isHead(proof) || !isHead(current)) return null;
+  if (proof === null || !isHead(proof) || !isHead(current)) return null;
   if (sameHead(proof, current)) return null;
   return { proof: shortHead(proof), now: shortHead(current) };
 }
@@ -43,6 +43,6 @@ export function staleOf(pull: RunPagePull | null, current: string | null | undef
  */
 export function provedOf(pull: RunPagePull | null, current: string | null | undefined): RunPageProof | null {
   const proof = pull?.proof ?? null;
-  if (proof === null || typeof current !== "string" || !isHead(current) || !isHead(proof.head)) return null;
+  if (proof === null || !isHead(current) || !isHead(proof.head)) return null;
   return sameHead(proof.head, current) ? proof : null;
 }

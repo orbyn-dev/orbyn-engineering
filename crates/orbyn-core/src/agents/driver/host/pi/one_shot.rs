@@ -1,7 +1,6 @@
 //! Pi host option mapping (`runtimeMode`, `serviceTier`) and tool-free `one_shot`
 //! text generation (`pi --mode rpc --no-session --offline --no-extensions --no-tools`).
 
-use std::path::Path;
 use std::sync::Arc;
 
 use orbyn_contracts::PermissionMode;
@@ -33,7 +32,7 @@ pub(in crate::agents::driver::host) fn service_tier(spec: &RunSpec) -> Option<&s
         .filter(|tier| !tier.is_empty())
 }
 
-fn map_error(error: RequestError) -> CoreError {
+pub(super) fn map_error(error: RequestError) -> CoreError {
     match error {
         RequestError::Closed => CoreError::EngineUnavailable(HOST_STOPPED.to_owned()),
         RequestError::Unsupported(kind) => {
@@ -70,8 +69,7 @@ pub(in crate::agents::driver::host) async fn one_shot(
     args: &[String],
     prompt: &str,
     model: Option<&str>,
-    effort: Option<&str>,
-    cwd: Option<&Path>,
+    env: &std::collections::BTreeMap<String, String>,
 ) -> Result<String> {
     if !args.is_empty() {
         crate::agents::engines::pi_args::check(args)?;
@@ -80,27 +78,18 @@ pub(in crate::agents::driver::host) async fn one_shot(
         .acquire()
         .await
         .map_err(|unavailable| CoreError::EngineUnavailable(unavailable.0))?;
-    let probe;
-    let effective_cwd = match cwd {
-        Some(dir) => dir,
-        None => {
-            probe = ProbeDir::new()?;
-            probe.path()
-        }
-    };
+    let probe = ProbeDir::new()?;
     let mut fields = Map::new();
     fields.insert("prompt".into(), json!(prompt));
     fields.insert("piPath".into(), json!(program));
-    fields.insert("cwd".into(), json!(effective_cwd));
+    fields.insert("cwd".into(), json!(probe.path()));
     if !args.is_empty() {
         fields.insert("args".into(), json!(args));
     }
     if let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) {
         fields.insert("model".into(), json!(model));
     }
-    if let Some(effort) = effort.map(str::trim).filter(|e| !e.is_empty()) {
-        fields.insert("effort".into(), json!(effort));
-    }
+    super::super::options::insert_env_options(&mut fields, env.clone());
     let reply = connection
         .request("one_shot", Value::Object(fields))
         .await

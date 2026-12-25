@@ -42,6 +42,8 @@ export interface CounterexampleSample {
   actions: string[];
   loading: boolean;
   completed: boolean;
+  /** Present when the sample was taken at a DOM-mutation boundary. */
+  mutationBoundary?: boolean;
 }
 
 /** One violating frame: the primary kind first, plus every kind seen on that frame. */
@@ -100,11 +102,15 @@ export interface FrameObserverApi {
   result(): FrameObserverResult;
 }
 
+export type ObserverSurface = "reviews" | "issues" | "inbox" | "chief";
+
 export interface ObserverConfig {
   /** Maps a raw identifier read from the DOM (e.g. "41", "#41", "First review") to an item key. */
   keyMap?: Record<string, string>;
   /** Optional evidence label echoed in `meta.scenario`. */
   scenario?: string;
+  /** Which allowlisted product surface to read; defaults to the Reviews page. */
+  surface?: ObserverSurface;
 }
 
 declare global {
@@ -118,6 +124,8 @@ export function installFrameObserver(config?: ObserverConfig): void {
   const CONTRACT = "orbyn.counterexamples.frame-observer.v1" as const;
   const MAX_SAMPLES = 20_000;
   const keyMap: Record<string, string> = config && config.keyMap ? config.keyMap : {};
+  const rawSurface = config && config.surface ? config.surface : "reviews";
+  const surface: ObserverSurface = rawSurface === "issues" || rawSurface === "inbox" || rawSurface === "chief" ? rawSurface : "reviews";
   let samples: CounterexampleSample[] = [];
   let violations: FrameViolation[] = [];
   let marks: ObserverMark[] = [];
@@ -154,7 +162,7 @@ export function installFrameObserver(config?: ObserverConfig): void {
     return match && match[1] ? match[1] : null;
   };
   const hashtagId = (text: string): string | null => firstGroup(text, /#\s*(\d{1,9})\b/);
-  const markerId = (text: string): string | null => firstGroup(text, /\bPR-(\d{1,9})\b/);
+  const markerId = (text: string): string | null => firstGroup(text, /\b(?:PR|ISSUE)-(\d{1,9})\b/);
 
   /** Maps visible text to an item key: an exact keyMap entry, a `PR-N` marker, or a `#N` label. */
   const keyFromText = (text: string): string | null => {
@@ -253,6 +261,8 @@ export function installFrameObserver(config?: ObserverConfig): void {
       if (target === null && href !== null) {
         const pull = firstGroup(href, /\/pull(?:s|request)?\/(\d{1,9})(?:[/?#]|$)/);
         if (pull !== null) target = resolveKey(pull);
+        const issue = surface === "issues" ? firstGroup(href, /\/issues\/(\d{1,9})(?:[/?#]|$)/) : null;
+        if (issue !== null) target = resolveKey(issue);
       }
       if (target === null) {
         const owner = control.closest("[data-pr-owner]");
@@ -265,6 +275,98 @@ export function installFrameObserver(config?: ObserverConfig): void {
       if (target !== null) targets.add(target);
     }
     return [...targets].sort();
+  };
+
+  const readIssueSelected = (): string | null => {
+    const rows = Array.from(document.querySelectorAll("ul.iss-rows > li")).filter(isVisible);
+    const chosen = rows.find((row) => row.getAttribute("data-selected") === "true" || row.querySelector(".iss-open[aria-current='true']") !== null);
+    if (!chosen) return null;
+    const fromTitle = keyFromText(chosen.querySelector(".iss-open")?.textContent ?? "");
+    if (fromTitle !== null) return fromTitle;
+    const sub = chosen.querySelector(".iss-sub");
+    if (sub !== null && isVisible(sub)) {
+      const fromSub = keyFromText(sub.textContent ?? "");
+      if (fromSub !== null) return fromSub;
+    }
+    return keyFromText(chosen.textContent ?? "");
+  };
+  const readIssueDetailRoot = (): Element | null => {
+    const regions = Array.from(document.querySelectorAll(".iss-workspace-detail, .iss-detail")).filter(isVisible);
+    return regions.find((region) => region.classList.contains("iss-workspace-detail")) ?? regions[regions.length - 1] ?? null;
+  };
+  const issueSkeletonPresent = (root: Element | null): boolean => root !== null && root.querySelector(".iss-detail-skel") !== null;
+  const readIssueDetail = (root: Element | null): string | null => {
+    if (root === null || issueSkeletonPresent(root)) return null;
+    const title = root.querySelector("h1[data-page-title]");
+    if (title !== null && isVisible(title)) {
+      const fromTitle = keyFromText(title.textContent ?? "");
+      if (fromTitle !== null) return fromTitle;
+    }
+    const sub = root.querySelector(".iss-sub-meta");
+    if (sub !== null && isVisible(sub)) {
+      const fromMeta = keyFromText(sub.textContent ?? "");
+      if (fromMeta !== null) return fromMeta;
+    }
+    return null;
+  };
+  const readIssueBody = (root: Element | null): string | null => {
+    if (root === null) return null;
+    for (const body of Array.from(root.querySelectorAll(".iss-body")).filter(isVisible)) {
+      const fromText = keyFromText(body.textContent ?? ""); if (fromText !== null) return fromText;
+    }
+    return null;
+  };
+  const readIssueLoading = (root: Element | null): boolean => {
+    if (issueSkeletonPresent(root)) return true;
+    for (const status of Array.from(root?.querySelectorAll("[role='status']") ?? [])) {
+      if (isVisible(status) && /^(Checking for updates|Loading\b)/i.test((status.textContent ?? "").trim())) return true;
+    }
+    for (const empty of Array.from(document.querySelectorAll(".iss-rail-empty, .iss-skel"))) {
+      if (!isVisible(empty)) continue;
+      if (empty.classList.contains("iss-skel") || /^Loading\b/i.test((empty.textContent ?? "").trim())) return true;
+    }
+    return false;
+  };
+
+  // Preservation / inheritance fixtures: a closed data-attribute surface shared by the two
+  // hand-authored P6 pages. Keys resolve through data-ce-key (a raw fixture id) or the keyMap.
+  const ceKey = (element: Element): string | null => {
+    const explicit = element.getAttribute("data-ce-key");
+    if (explicit !== null && explicit.trim() !== "") return resolveKey(explicit);
+    return keyFromText(element.textContent ?? "");
+  };
+  const readCeSelected = (): string | null => {
+    const chosen = Array.from(document.querySelectorAll("[data-ce-option][aria-selected='true']")).filter(isVisible);
+    return chosen.length > 0 ? ceKey(chosen[0] as Element) : null;
+  };
+  const readCeField = (selector: string): string | null => {
+    const found = Array.from(document.querySelectorAll(selector)).filter(isVisible);
+    return found.length > 0 ? ceKey(found[0] as Element) : null;
+  };
+  const readCeActions = (detail: string | null): string[] => {
+    const surfaceRoot = Array.from(document.querySelectorAll("[data-ce-surface]")).filter(isVisible)[0] ?? null;
+    if (surfaceRoot === null) return [];
+    const targets = new Set<string>();
+    for (const control of Array.from(surfaceRoot.querySelectorAll("button, [role='button'], a[href]"))) {
+      if (!isVisible(control)) continue;
+      if (control.hasAttribute("disabled") || control.getAttribute("aria-disabled") === "true") continue;
+      if (control.getAttribute("data-ce-action") === "none") continue;
+      const explicit = control.getAttribute("data-ce-target");
+      let target = explicit !== null && explicit.trim() !== "" ? resolveKey(explicit) : null;
+      if (target === null) {
+        const key = keyFromText(control.textContent ?? "");
+        if (key !== null && keyMap[control.textContent?.trim() ?? ""] !== undefined) target = key;
+      }
+      if (target === null) target = detail;
+      if (target !== null) targets.add(target);
+    }
+    return [...targets].sort();
+  };
+  const readCeLoading = (): boolean => {
+    if (Array.from(document.querySelectorAll("[data-ce-loading]")).some(isVisible)) return true;
+    return Array.from(document.querySelectorAll("[role='status']")).some(
+      (status) => isVisible(status) && /^(Checking for updates|Loading\b)/i.test((status.textContent ?? "").trim()),
+    );
   };
 
   const readLoading = (root: Element | null): boolean => {
@@ -324,12 +426,12 @@ export function installFrameObserver(config?: ObserverConfig): void {
 
   type Boundary = "raf" | "mutation" | "settle";
   const record = (boundary: Boundary): CounterexampleSample => {
-    const root = readDetailRoot();
-    const selected = readSelected();
-    const detail = readDetail(root);
-    const body = readBody(root);
-    const actions = readActions(root, detail);
-    const loading = readLoading(root);
+    const root = surface === "issues" ? readIssueDetailRoot() : readDetailRoot();
+    const selected = surface === "issues" ? readIssueSelected() : surface === "reviews" ? readSelected() : readCeSelected();
+    const detail = surface === "issues" ? readIssueDetail(root) : surface === "reviews" ? readDetail(root) : readCeField("[data-ce-detail]");
+    const body = surface === "issues" ? readIssueBody(root) : surface === "reviews" ? readBody(root) : readCeField("[data-ce-body]");
+    const actions = surface === "issues" || surface === "reviews" ? readActions(root, detail) : readCeActions(detail);
+    const loading = surface === "issues" ? readIssueLoading(root) : surface === "reviews" ? readLoading(root) : readCeLoading();
     const completed = !loading && selected !== null && detail === selected && body === selected && actions.every((target) => target === selected);
     const core: Omit<CounterexampleSample, "seq" | "tMs" | "phase"> = {
       ...(selected !== null ? { selected } : {}),
@@ -338,6 +440,7 @@ export function installFrameObserver(config?: ObserverConfig): void {
       actions,
       loading,
       completed,
+      ...(boundary === "mutation" ? { mutationBoundary: true } : {}),
     };
     const sample: CounterexampleSample = { seq, tMs: elapsed(), phase: phaseOf(core), ...core };
     seq += 1;
@@ -438,6 +541,12 @@ export function installFrameObserver(config?: ObserverConfig): void {
   };
   window.__orbynFrameObserver = api;
   begin();
+}
+
+/** Copies each sampled frame with `mutationBoundary` set from the observer's recorded seqs. */
+export function attachMutationBoundaries<T extends { seq: number; mutationBoundary?: boolean }>(samples: readonly T[], boundaries: readonly number[]): T[] {
+  const set = new Set(boundaries);
+  return samples.map((sample) => ({ ...sample, mutationBoundary: sample.mutationBoundary === true || set.has(sample.seq) }));
 }
 
 async function requireObserver(page: Page): Promise<void> {

@@ -1,12 +1,9 @@
 // Pure parts of prepare-sdks.mjs: which packages of the lockfile ship beside the host, and where they go.
 // No file or network access here, so node --test can cover them.
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
-/** The two engine SDKs the host loads from disk. Everything else the host needs is bundled by esbuild. */
-export const SDK_PACKAGES = ["@anthropic-ai/claude-agent-sdk", "@cursor/sdk"];
-
-/** Anthropic's own `claude` binaries. The host runs the person's own `claude` (pathToClaudeCodeExecutable), so these never ship. */
-export const isExcludedPackage = (name) => name.startsWith("@anthropic-ai/claude-agent-sdk-");
+/** The engine SDK the host loads from disk. Everything else the host needs is bundled by esbuild. */
+export const SDK_PACKAGES = ["@cursor/sdk"];
 
 /** Where a build puts the SDK folder: `<engine-host>/dist/sdk`, with the packages in `node_modules` and the notices beside it. */
 export const sdkPaths = (engineHostRoot) => {
@@ -39,7 +36,7 @@ export function resolveKey(packages, from, name) {
 
 /**
  * The lock keys to install: the roots and everything they need at run time (dependencies, peers, and optional packages that
- * match the build platform), minus Anthropic's platform packages. A missing required dependency is an error, so a stale
+ * match the build platform). A missing required dependency is an error, so a stale
  * lockfile fails the build instead of shipping a broken folder.
  */
 export function selectPackages(lock, roots, { platform, arch }) {
@@ -67,7 +64,6 @@ export function selectPackages(lock, roots, { platform, arch }) {
       ...Object.keys(entry.optionalDependencies ?? {}).map((name) => ({ name, required: false })),
     ];
     for (const { name, required } of wanted) {
-      if (isExcludedPackage(name)) continue;
       const found = resolveKey(packages, key, name);
       if (!found) {
         if (required) throw new Error(`${name} (needed by ${key.replace(/^.*node_modules\//, "")}) is not in the lockfile`);
@@ -80,7 +76,7 @@ export function selectPackages(lock, roots, { platform, arch }) {
   return [...keep].sort();
 }
 
-/** The staging manifest: only the two SDKs, at the exact versions the host's own package.json pins. */
+/** The staging manifest: only the SDK, at the exact version the host's own package.json pins. */
 export function stagingManifest(hostManifest, roots = SDK_PACKAGES) {
   const dependencies = {};
   for (const name of roots) {
@@ -97,16 +93,14 @@ export function stagingLock(lock, keys, manifest) {
   const packages = { "": { name: manifest.name, version: manifest.version, dependencies: manifest.dependencies } };
   for (const key of keys) {
     const entry = structuredClone(lock.packages[key]);
-    for (const field of ["optionalDependencies", "peerDependencies"]) {
-      if (!entry[field]) continue;
-      for (const name of Object.keys(entry[field])) {
+    if (entry.optionalDependencies) {
+      for (const name of Object.keys(entry.optionalDependencies)) {
         const found = resolveKey(lock.packages, key, name);
-        if (isExcludedPackage(name) || !found || !keep.has(found)) {
-          if (field === "optionalDependencies") delete entry[field][name];
-        }
+        if (!found || !keep.has(found)) delete entry.optionalDependencies[name];
       }
-      if (Object.keys(entry[field]).length === 0) delete entry[field];
+      if (Object.keys(entry.optionalDependencies).length === 0) delete entry.optionalDependencies;
     }
+    if (entry.peerDependencies && Object.keys(entry.peerDependencies).length === 0) delete entry.peerDependencies;
     // Development-only markers from the full tree do not apply to a production install of these packages.
     delete entry.dev;
     delete entry.devOptional;

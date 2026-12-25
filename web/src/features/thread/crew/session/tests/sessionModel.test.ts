@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { SessionJob } from "../../../../../generated/SessionJob";
 import type { SessionTask } from "../../../../../generated/SessionTask";
-import type { SessionWorker } from "../../../../../generated/SessionWorker";
 import type { ThreadSessionView } from "../../../../../generated/ThreadSessionView";
+import { makeSessionJob, makeSessionTask as task, makeSessionWorker as worker, secs } from "../../support/sessionFixtures";
 import {
   JOBS_ACTIVE,
   TASKS_ACTIVE,
@@ -26,33 +26,8 @@ import { formatElapsedMs, shortClock, toCount } from "../sessionFormat";
 
 const at = (hour: number, minute: number, day = 16) => new Date(2026, 11, day, hour, minute, 0, 0).toISOString();
 
-const worker = (over: Partial<SessionWorker> & Pick<SessionWorker, "bot_id" | "bot_name">): SessionWorker => ({
-  group: "settled",
-  status_label: "Idle",
-  queue_depth: 0,
-  source: "goal",
-  ...over,
-});
-
-const task = (over: Partial<SessionTask> & Pick<SessionTask, "id" | "title">): SessionTask => ({
-  kind: "work",
-  state: "pending",
-  depends_on: [],
-  blocked_by: [],
-  verification: "not_required",
-  attempts: [],
-  ...over,
-});
-
-const secs = (n: number) => n as unknown as bigint;
-const job = (over: Partial<SessionJob> & Pick<SessionJob, "task_id" | "title">): SessionJob => ({
-  kind: "shell",
-  state: "finished",
-  started_at: at(10, 0),
-  elapsed_secs: secs(38),
-  stoppable: false,
-  ...over,
-});
+const job = (over: Partial<SessionJob> & Pick<SessionJob, "task_id" | "title">): SessionJob =>
+  makeSessionJob(at(10, 0), over);
 
 const view = (over: Partial<ThreadSessionView> = {}): ThreadSessionView => ({
   thread_id: "lead",
@@ -448,5 +423,57 @@ describe("session panel model", () => {
     const preview = buildJobRows([job({ task_id: "jp", title: "vitest", state: "running", elapsed_secs: secs(120), output_available: true, output_tail: "2 passed" })], [], tasks)[0]!;
     expect(preview).toMatchObject({ outputAvailable: true, outputTail: "2 passed", meta: "2 min" });
     expect(preview.detail).toBe("Running · 2 min · thread level");
+  });
+
+  it("does not cross-match attempts across bots when worker_thread_id is null or undefined", () => {
+    const tasks = [
+      task({
+        id: "T1",
+        title: "Shared task",
+        state: "in_progress",
+        attempts: [
+          {
+            task_id: "T1",
+            bot_id: "U1",
+            bot_name: "U1",
+            state: "running",
+            superseded: false,
+            started_at: at(10, 0),
+            ended_at: null,
+            evidence: null,
+            writer_head: null,
+            worker_thread_id: null,
+            checkpoint: null,
+          },
+        ],
+      }),
+    ];
+    const rows = buildWorkerRows(
+      [worker({ bot_id: "U2", bot_name: "U2", group: "running", task_id: "T1", worker_thread_id: null })],
+      tasks,
+      Date.parse(at(10, 5)),
+    );
+    expect(rows[0]!.startedAt).toBeNull();
+    expect(rows[0]!.attemptNumber).toBeNull();
+  });
+
+  it("computes finished job duration from started_at..ended_at instead of elapsed time since completion", () => {
+    const now = Date.parse(at(12, 0));
+    const finished = buildJobRows(
+      [job({ task_id: "j-done", title: "build", state: "finished", started_at: at(10, 0), ended_at: at(10, 2), elapsed_secs: null })],
+      [],
+      [],
+      now,
+    )[0]!;
+    expect(finished.duration).toBe("2 min");
+    expect(finished.detail).toBe("Complete · 2 min · thread level");
+
+    const missingStart = buildJobRows(
+      [job({ task_id: "j-nostart", title: "build", state: "finished", started_at: "", ended_at: at(10, 2), elapsed_secs: null })],
+      [],
+      [],
+      now,
+    )[0]!;
+    expect(missingStart.duration).toBeNull();
   });
 });

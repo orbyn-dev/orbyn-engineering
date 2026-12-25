@@ -1,10 +1,11 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../../mock/api";
+import { ApiFailure } from "../../../../../api/client";
+import * as settingsApi from "../../../api";
 import { useConnection } from "../../../../../product/state/connection";
 import { favouritesLimitError, favouritesOf, nextModelFavourites, readFavouritesReadback, staleFavourites, useModelStore } from "../../../../../product/state/modelStore";
-import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
 import { installMockFetch } from "../../../../../test-support";
 import { wireWrites } from "../../../../../wire.test-support";
@@ -15,17 +16,16 @@ let mock: MockApi;
 beforeEach(async () => {
   mock = installMockFetch();
   useConnection.setState({ offline: false });
-  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
-  useUi.setState({ modelHidden: [], modelOrder: [] });
+  useModelStore.setState({ byEngine: {}, labels: {}, loading: {}, errors: {} });
 });
 afterEach(() => {
   useConnection.setState({ offline: false });
 });
 
 const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("heading", { name: new RegExp(`^${name}`) });
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
+  return screen.findByRole("heading", { level: 2, name });
 };
 
 async function show(scenario: string, provider: string, ids: string[]) {
@@ -41,6 +41,8 @@ async function show(scenario: string, provider: string, ids: string[]) {
 }
 
 const favouritesPuts = () => wireWrites().filter((call) => call.method === "PUT" && call.path.endsWith("/models/favorites"));
+const preferencePuts = () => wireWrites().filter((call) => call.method === "PUT" && call.path === "/api/settings/preferences")
+  .map((call) => call.body as { edits: Record<string, { op?: string; value?: unknown }> });
 const rowOf = (table: HTMLElement, id: string) => table.querySelector(`tr[data-model-id="${id}"]`) as HTMLElement;
 
 describe("model favourites", () => {
@@ -64,7 +66,7 @@ describe("model favourites", () => {
     expect(screen.getByText("3 — gpt-6-astra, atlas-custom-1, custom:atlas-codex")).toBeVisible();
     expect(screen.getByText("1 saved ID is not in the current list; kept and labelled Not in the current list")).toBeVisible();
     expect(screen.queryByText("Empty state", { selector: "b" })).toBeNull();
-    // The browser-local Picker show/hide toggle stays separate from favourites: no favourites write.
+    // The Picker show/hide toggle saves hidden_models and never writes favourites.
     expect(screen.getByRole("switch", { name: "Show gpt-6-mini" })).toBeVisible();
 
     // Add one: full ordered list, appended, never filtered or reordered.
@@ -79,10 +81,82 @@ describe("model favourites", () => {
     await waitFor(() => expect(favouritesPuts()).toHaveLength(2));
     expect(favouritesPuts()[1]?.body).toEqual({ favorites: ["atlas-custom-1", "custom:atlas-codex", "gpt-6-mini"] });
 
-    // Browser-local show/hide writes no favourites call and does not change favourites.
+    // Hiding saves the service's hidden_models preference, not favourites.
     await user.click(screen.getByRole("switch", { name: "Show gpt-6-mini" }));
-    expect(useUi.getState().modelHidden).toContain("codex:gpt-6-mini");
+    await waitFor(() => expect(preferencePuts().some((body) => body.edits.hidden_models?.op === "set"
+      && Array.isArray(body.edits.hidden_models.value) && body.edits.hidden_models.value.includes("codex:gpt-6-mini"))).toBe(true));
     expect(favouritesPuts()).toHaveLength(2);
+  });
+
+  it("saves hidden models and their order as service preferences and lets a hidden model come back", async () => {
+    const user = await show("providers", "Codex", ["codex"]);
+    const table = await screen.findByRole("table", { name: "Models for Codex" });
+    const moveUp = within(table).getByRole("button", { name: "Move gpt-6-mini up" });
+    await waitFor(() => expect(moveUp).toBeEnabled());
+    await user.click(moveUp);
+    await waitFor(() => expect(preferencePuts().some((body) => body.edits.model_order?.op === "set"
+      && JSON.stringify(body.edits.model_order.value) === JSON.stringify(["codex:gpt-6-mini", "codex:gpt-6-astra", "codex:atlas-custom-1"]))).toBe(true));
+    const reordered = await screen.findByRole("table", { name: "Models for Codex" });
+    expect(within(reordered).getAllByRole("row").slice(1).map((row) => row.getAttribute("data-model-id"))).toEqual(["gpt-6-mini", "gpt-6-astra", "atlas-custom-1", "gpt-5-legacy"]);
+    const hide = screen.getByRole("switch", { name: "Show gpt-6-astra" });
+    await waitFor(() => expect(hide).toBeEnabled());
+    await user.click(hide);
+    await waitFor(() => expect(preferencePuts().some((body) => body.edits.hidden_models?.op === "set"
+      && JSON.stringify(body.edits.hidden_models.value) === JSON.stringify(["codex:gpt-6-astra"]))).toBe(true));
+    const hidden = await screen.findByRole("table", { name: "Hidden models for Codex" });
+    const showButton = within(hidden).getByRole("button", { name: "Show gpt-6-astra" });
+    await waitFor(() => expect(showButton).toBeEnabled());
+    await user.click(showButton);
+    await waitFor(() => expect(preferencePuts().some((body) => body.edits.hidden_models?.op === "set"
+      && JSON.stringify(body.edits.hidden_models.value) === JSON.stringify([]))).toBe(true));
+    expect(await screen.findByRole("switch", { name: "Show gpt-6-astra" })).toBeVisible();
+  });
+
+  it("keeps a hidden model's label after the reloaded list drops it", async () => {
+    const user = await show("providers", "Claude Code", ["claude"]);
+    const table = await screen.findByRole("table", { name: "Models for Claude Code" });
+    const hide = within(table).getByRole("switch", { name: "Show Sonnet 4.6" });
+    await waitFor(() => expect(hide).toBeEnabled());
+    await user.click(hide);
+    await waitFor(() => expect(useModelStore.getState().byEngine.claude?.models.some((model) => model.id === "sonnet-4.6")).toBe(false));
+    const hidden = await screen.findByRole("table", { name: "Hidden models for Claude Code" });
+    const row = within(hidden).getByText("Sonnet 4.6", { selector: "b" }).closest("tr") as HTMLElement;
+    expect(within(row).getByText("sonnet-4.6")).toBeVisible();
+    expect(within(row).getByRole("button", { name: "Show Sonnet 4.6" })).toBeEnabled();
+  });
+
+  it("names a pre-hidden model when the list is read without ever seeing it", async () => {
+    mock.reset("providers");
+    mock.handle("PUT", "/api/preferences", { values: { hidden_models: ["claude:sonnet-4.6"] } });
+    await useWorkspace.getState().refreshEngines();
+    await useModelStore.getState().reload("claude");
+    expect(useModelStore.getState().byEngine.claude?.models.some((model) => model.id === "sonnet-4.6")).toBe(false);
+    const user = userEvent.setup();
+    render(<ProvidersSection />);
+    await openProvider(user, "Claude Code");
+    await user.click(await screen.findByRole("tab", { name: "Models" }));
+    const hidden = await screen.findByRole("table", { name: "Hidden models for Claude Code" });
+    const row = await within(hidden).findByText("Sonnet 4.6", { selector: "b" });
+    expect(within(row.closest("tr") as HTMLElement).getByText("sonnet-4.6")).toBeVisible();
+  });
+
+  it("reports an alert when reading hidden model names fails instead of swallowing the error", async () => {
+    mock.reset("providers");
+    mock.handle("PUT", "/api/preferences", { values: { hidden_models: ["claude:sonnet-4.6"] } });
+    await useWorkspace.getState().refreshEngines();
+    await useModelStore.getState().reload("claude");
+    const spy = vi.spyOn(settingsApi, "listEngineModelsIncludingHidden")
+      .mockRejectedValueOnce(new ApiFailure("unavailable", "Hidden model listing failed.", 503));
+    try {
+      const user = userEvent.setup();
+      render(<ProvidersSection />);
+      await openProvider(user, "Claude Code");
+      await user.click(await screen.findByRole("tab", { name: "Models" }));
+      const hidden = await screen.findByRole("region", { name: "Hidden models" });
+      expect(await within(hidden).findByRole("alert")).toHaveTextContent("Couldn’t read hidden model names: Hidden model listing failed.");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("empty state reads None yet and removing the last favourite leaves None yet without inventing a default", async () => {
@@ -170,6 +244,33 @@ describe("model favourites", () => {
     expect(screen.queryByText("Stale favourite", { selector: "small" })).toBeNull();
     expect(screen.getByRole("switch", { name: "Show gpt-6-mini" })).toBeVisible();
     expect(favouritesPuts()).toEqual([]);
+  });
+
+  it("keeps 9-column parity on stale favourite and stale remembered rows and uses a Star IconButton", async () => {
+    await show("providers-models-favourites", "Codex", ["codex"]);
+    const table = await screen.findByRole("table", { name: "Models for Codex" });
+    const headerCells = table.querySelectorAll("thead th");
+    expect(headerCells).toHaveLength(9);
+
+    for (const tr of table.querySelectorAll("tbody tr")) {
+      expect(tr.querySelectorAll(":scope > th, :scope > td")).toHaveLength(9);
+    }
+
+    const starBtn = within(rowOf(table, "gpt-6-mini")).getByRole("button", { name: "Favourite gpt-6-mini" });
+    expect(starBtn).toHaveClass("icon-btn", "pw-favourite-toggle");
+    expect(starBtn).toHaveAttribute("aria-label", "Favourite gpt-6-mini");
+    expect(starBtn).toHaveAttribute("aria-pressed", "false");
+    expect(starBtn.textContent).toBe("");
+    expect(starBtn.querySelector("svg")).not.toBeNull();
+
+    const favStar = within(rowOf(table, "gpt-6-astra")).getByRole("button", { name: "Remove favourite" });
+    expect(favStar).toHaveClass("icon-btn", "pw-favourite-toggle");
+    expect(favStar).toHaveAttribute("aria-pressed", "true");
+    expect(favStar.querySelector("svg")).not.toBeNull();
+
+    const stale = rowOf(table, "custom:atlas-codex");
+    expect(stale.querySelectorAll(":scope > th, :scope > td")).toHaveLength(9);
+    expect(stale.querySelector("td.pw-model-order")).toHaveTextContent("—");
   });
 });
 

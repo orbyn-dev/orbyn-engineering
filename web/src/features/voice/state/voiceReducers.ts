@@ -1,4 +1,5 @@
-import type { VoiceStatus, VoiceTranscriptEvent } from "../../../api/types";
+import type { VoiceEngineKind, VoiceInputMode, VoiceStatus, VoiceTranscriptEvent } from "../../../api/types";
+import type { BotState } from "../../crew";
 import { DEFAULT_VOICE_HOTKEY, type VoiceActiveWindow } from "../api/voiceBridge";
 
 export type VoicePhase = "idle" | "listening" | "thinking" | "speaking" | "operating";
@@ -9,6 +10,12 @@ export interface VoiceState {
   voiceEnabled: boolean;
   floatingPillEnabled: boolean;
   hotkey: string;
+  voiceMode: VoiceInputMode;
+  sessionContinuous: boolean;
+  voiceEngine: VoiceEngineKind | null;
+  voiceLocale: string | null;
+  turnEndSilenceMs: number | null;
+  ttsReplies: boolean;
   computerUseEnabled: boolean;
   pillOpen: boolean;
   phase: VoicePhase;
@@ -23,12 +30,20 @@ export interface VoiceState {
   activeThreadId: string | null;
   error: string | null;
   modelReady: boolean;
+  autoDeliver: boolean;
   onTranscriptFinal: TranscriptFinalCallback | null;
 
   bootstrap(threadId?: string): Promise<void>;
   subscribeStream(): () => void;
-  startListening(threadId?: string): Promise<boolean>;
-  stopListening(opts?: { send?: boolean; onTranscriptFinal?: TranscriptFinalCallback }): Promise<boolean>;
+  startListening(
+    threadId?: string | null,
+    opts?: { autoDeliver?: boolean; manualStop?: boolean },
+  ): Promise<boolean>;
+  stopListening(opts?: {
+    send?: boolean;
+    cancel?: boolean;
+    onTranscriptFinal?: TranscriptFinalCallback;
+  }): Promise<boolean>;
   toggleRecording(threadId?: string): Promise<boolean>;
   togglePill(threadId?: string): Promise<boolean>;
   pause(): Promise<void>;
@@ -38,16 +53,24 @@ export interface VoiceState {
   setActiveWindow(activeWindow: VoiceActiveWindow | null): void;
   setActiveThreadId(threadId: string | null): void;
   setPhase(phase: VoicePhase): void;
+  setError(error: string | null): void;
   setOnTranscriptFinal(callback: TranscriptFinalCallback | null): void;
+  isTtsSuppressed(): boolean;
   handleTranscriptEvent(event: VoiceTranscriptEvent): void;
   handleStatusEvent(status: VoiceStatus): void;
   reset(): void;
 }
 
 export const INITIAL_VOICE_DATA = {
-  voiceEnabled: true,
+  voiceEnabled: false,
   floatingPillEnabled: true,
   hotkey: DEFAULT_VOICE_HOTKEY,
+  voiceMode: "dictation" as VoiceInputMode,
+  sessionContinuous: false,
+  voiceEngine: null as VoiceEngineKind | null,
+  voiceLocale: null as string | null,
+  turnEndSilenceMs: null as number | null,
+  ttsReplies: false,
   computerUseEnabled: false,
   pillOpen: false,
   phase: "idle" as VoicePhase,
@@ -61,19 +84,59 @@ export const INITIAL_VOICE_DATA = {
   activeWindow: null as VoiceActiveWindow | null,
   activeThreadId: null as string | null,
   error: null as string | null,
-  modelReady: true,
+  modelReady: false,
+  autoDeliver: true,
   onTranscriptFinal: null as TranscriptFinalCallback | null,
 };
+
+export const DISABLED_VOICE_RESET = {
+  phase: "idle" as VoicePhase,
+  paused: false,
+  pillOpen: false,
+  vadActive: false,
+  partialText: "",
+  finalText: "",
+  activeSessionId: null as string | null,
+  routedByServerSessionId: null as string | null,
+  sessionContinuous: false,
+  autoDeliver: true,
+};
+
+/** Maps a voice lifecycle phase + VAD activity to the Chief of Staff BotFace state. */
+export function botStateForVoicePhase(phase: VoicePhase, vadActive = false): BotState {
+  switch (phase) {
+    case "idle":
+      return "idle";
+    case "listening":
+      return vadActive ? "working" : "waiting";
+    case "thinking":
+      return "thinking";
+    case "speaking":
+    case "operating":
+      return "working";
+  }
+}
+
+export function sessionMatchesEvent(state: VoiceState, event: VoiceTranscriptEvent): boolean {
+  const incomingSessionId = event.session_id.trim();
+  if (state.activeSessionId && incomingSessionId && incomingSessionId !== state.activeSessionId) {
+    return false;
+  }
+  if (!state.activeSessionId && state.phase === "idle" && incomingSessionId) {
+    return false;
+  }
+  return true;
+}
 
 export function reduceTranscriptEvent(
   state: VoiceState,
   event: VoiceTranscriptEvent,
   onServerRoutedSession: (sessionId: string) => void,
 ): VoiceState | Partial<VoiceState> {
-  const incomingSessionId = event.session_id.trim();
-  if (state.activeSessionId && incomingSessionId && incomingSessionId !== state.activeSessionId) {
+  if (!sessionMatchesEvent(state, event)) {
     return state;
   }
+  const incomingSessionId = event.session_id.trim();
 
   const rawError =
     (typeof event.error === "string" && event.error.trim()) ||
@@ -97,19 +160,24 @@ export function reduceTranscriptEvent(
         error: runtimeError,
         phase: state.phase === "listening" ? "idle" : state.phase,
         activeSessionId: state.phase === "listening" ? null : state.activeSessionId,
+        ...(state.phase === "listening" ? { sessionContinuous: false } : {}),
       };
     }
     return {
-      partialText: event.text,
+      partialText: event.text === "" ? state.partialText : event.text,
       vadActive: event.vad_active,
     };
   }
+
+  const keepListening =
+    state.sessionContinuous && !runtimeError && state.phase === "listening";
 
   return {
     finalText: runtimeError && !event.text ? state.finalText : event.text,
     partialText: "",
     vadActive: false,
-    phase: state.phase === "listening" ? "idle" : state.phase,
+    phase: keepListening ? "listening" : state.phase === "listening" ? "idle" : state.phase,
+    ...(!keepListening ? { activeSessionId: null, sessionContinuous: false } : {}),
     ...(isServerRouted
       ? { routedByServerSessionId: effectiveSessionId ?? "__active__" }
       : {}),
@@ -132,5 +200,6 @@ export function reduceStatusEvent(
     error: status.error ?? null,
     phase: nextPhase,
     vadActive: nextPhase === "listening" ? state.vadActive : false,
+    ...(nextPhase !== "listening" ? { sessionContinuous: false } : {}),
   };
 }

@@ -3,7 +3,10 @@ use std::process::Stdio;
 
 use orbyn_contracts::FileDiff;
 
-use super::exec::{SAFE_CONFIG, checkout_root, command, git, git_byte_exact, git_raw, text};
+use super::exec::{
+    SAFE_CONFIG, checkout_root, checkout_root_hardened, command, git, git_byte_exact, git_hardened,
+    git_hardened_raw, git_raw, text,
+};
 use orbyn_util::error::{CoreError, Result};
 
 /// Check every name in one process; custom drivers and -diff need Git's own classification.
@@ -79,8 +82,28 @@ pub(super) async fn untracked_diff_attributes(
         .collect()
 }
 
+async fn run_git(cwd: &Path, args: &[&str], hardened: bool) -> Result<Vec<u8>> {
+    if hardened {
+        git_hardened(cwd, args).await
+    } else {
+        git(cwd, args).await
+    }
+}
+
 pub(super) async fn tracked_diff(cwd: &Path, range: &[&str]) -> Result<Vec<FileDiff>> {
-    let root = checkout_root(cwd).await?;
+    tracked_diff_with(cwd, range, false).await
+}
+
+pub(super) async fn tracked_diff_hardened(cwd: &Path, range: &[&str]) -> Result<Vec<FileDiff>> {
+    tracked_diff_with(cwd, range, true).await
+}
+
+async fn tracked_diff_with(cwd: &Path, range: &[&str], hardened: bool) -> Result<Vec<FileDiff>> {
+    let root = if hardened {
+        checkout_root_hardened(cwd).await?
+    } else {
+        checkout_root(cwd).await?
+    };
     let cwd = root.as_path();
     let mut statuses_args = vec![
         "diff",
@@ -90,10 +113,10 @@ pub(super) async fn tracked_diff(cwd: &Path, range: &[&str]) -> Result<Vec<FileD
         "-z",
     ];
     statuses_args.extend(range);
-    let statuses = git(cwd, &statuses_args).await?;
+    let statuses = run_git(cwd, &statuses_args, hardened).await?;
     let mut numstat_args = vec!["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z"];
     numstat_args.extend(range);
-    let numstat = git(cwd, &numstat_args).await?;
+    let numstat = run_git(cwd, &numstat_args, hardened).await?;
     let counts = parse_numstat(&numstat);
     // One call carries every file's patch. Its headers line up with the status entries only when
     // both reads saw the same files in the same order, so a count or a header that does not match
@@ -106,7 +129,7 @@ pub(super) async fn tracked_diff(cwd: &Path, range: &[&str]) -> Result<Vec<FileD
         "--no-textconv",
     ];
     patch_args.extend(range);
-    let together = git(cwd, &patch_args).await?;
+    let together = run_git(cwd, &patch_args, hardened).await?;
     let chunks = split_git_patch(&together);
     let entries = parse_name_status(&statuses);
     let batched = chunks.len() == entries.len()
@@ -124,7 +147,7 @@ pub(super) async fn tracked_diff(cwd: &Path, range: &[&str]) -> Result<Vec<FileD
         let patch = if batched && !renamed {
             String::from_utf8_lossy(chunks[at]).into_owned()
         } else {
-            per_file_patch(cwd, range, &path).await?
+            per_file_patch_with(cwd, range, &path, hardened).await?
         };
         let (additions, deletions) = counts.get(&path).copied().unwrap_or((0, 0));
         files.push(FileDiff {
@@ -138,6 +161,26 @@ pub(super) async fn tracked_diff(cwd: &Path, range: &[&str]) -> Result<Vec<FileD
         });
     }
     Ok(files)
+}
+
+/// Lines added, lines removed and files changed between two snapshots, without reading any patch.
+pub(super) async fn diff_between_totals(cwd: &Path, range: &[&str]) -> Result<(u32, u32, u32)> {
+    let root = checkout_root(cwd).await?;
+    let cwd = root.as_path();
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z"];
+    args.extend(range);
+    let numstat = git(cwd, &args).await?;
+    let counts = parse_numstat(&numstat);
+    let (mut added, mut removed) = (0u32, 0u32);
+    for (file_added, file_removed) in counts.values() {
+        added = added.saturating_add(*file_added);
+        removed = removed.saturating_add(*file_removed);
+    }
+    Ok((
+        added,
+        removed,
+        u32::try_from(counts.len()).unwrap_or(u32::MAX),
+    ))
 }
 
 pub async fn per_file_patch_byte_exact(cwd: &Path, range: &[&str], path: &str) -> Result<Vec<u8>> {
@@ -157,7 +200,17 @@ pub async fn per_file_patch_byte_exact(cwd: &Path, range: &[&str], path: &str) -
 
 /// One file's patch, the call the batched read replaces: a rename or copy keeps it, and so does
 /// any read whose combined patch could not be lined up with the status entries.
+#[cfg(test)]
 pub(super) async fn per_file_patch(cwd: &Path, range: &[&str], path: &str) -> Result<String> {
+    per_file_patch_with(cwd, range, path, false).await
+}
+
+async fn per_file_patch_with(
+    cwd: &Path,
+    range: &[&str],
+    path: &str,
+    hardened: bool,
+) -> Result<String> {
     let mut patch_args = vec![
         "-c",
         "core.quotePath=false",
@@ -168,7 +221,7 @@ pub(super) async fn per_file_patch(cwd: &Path, range: &[&str], path: &str) -> Re
     patch_args.extend(range);
     let literal = format!(":(top,literal){path}");
     patch_args.extend(["--", &literal]);
-    Ok(String::from_utf8_lossy(&git(cwd, &patch_args).await?).into_owned())
+    Ok(String::from_utf8_lossy(&run_git(cwd, &patch_args, hardened).await?).into_owned())
 }
 
 /// A combined patch cut back into one chunk per file, each keeping its own diff --git header.
@@ -308,17 +361,72 @@ fn unquote_git_path(input: &[u8]) -> Option<(Vec<u8>, &[u8])> {
     }
 }
 
+/// Outcome of diffing one untracked checkout file under hardened Git.
+pub(super) enum UntrackedDiff {
+    Diff(FileDiff),
+    /// The single untracked file disappeared or could not be diffed while the repository itself
+    /// stayed readable, so callers can skip it instead of aborting the whole checkout diff.
+    Skipped(String),
+}
+
 pub(super) async fn untracked_diff(cwd: &Path, path: &str) -> Result<FileDiff> {
     let Some(patch) = synthesized_untracked_patch(cwd, path) else {
         // A binary, symlinked, oddly named or unreadable file keeps the one Git call this read
         // has always made, so its patch stays byte for byte the one Git writes.
         return git_untracked_diff(cwd, path).await;
     };
+    Ok(synthesized_file_diff(path, patch))
+}
+
+fn no_index_diff_args(path: &str) -> [&str; 7] {
+    let null_device = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    [
+        "diff",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-index",
+        "--",
+        null_device,
+        path,
+    ]
+}
+
+pub(super) async fn untracked_diff_hardened(cwd: &Path, path: &str) -> Result<UntrackedDiff> {
+    if let Some(patch) = synthesized_untracked_patch(cwd, path) {
+        return Ok(UntrackedDiff::Diff(synthesized_file_diff(path, patch)));
+    }
+    if let Err(error) = std::fs::symlink_metadata(cwd.join(path))
+        && error.kind() == std::io::ErrorKind::NotFound
+    {
+        if !cwd.is_dir() {
+            return Err(CoreError::Git("Checkout directory is unavailable.".into()));
+        }
+        return Ok(UntrackedDiff::Skipped(error.to_string()));
+    }
+    let output = git_hardened_raw(cwd, &no_index_diff_args(path)).await?;
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        let detail = text(&output.stderr);
+        if output.status.code().is_none() || !cwd.is_dir() {
+            return Err(CoreError::Git(if detail.is_empty() {
+                format!("git failed ({})", output.status)
+            } else {
+                detail
+            }));
+        }
+        return Ok(UntrackedDiff::Skipped(detail));
+    }
+    Ok(UntrackedDiff::Diff(synthesized_file_diff(
+        path,
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+    )))
+}
+
+fn synthesized_file_diff(path: &str, patch: String) -> FileDiff {
     let additions = patch
         .lines()
         .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
         .count() as u32;
-    Ok(FileDiff {
+    FileDiff {
         path: path.to_owned(),
         status: "added".into(),
         additions,
@@ -326,7 +434,7 @@ pub(super) async fn untracked_diff(cwd: &Path, path: &str) -> Result<FileDiff> {
         patch,
         hunk_staging: Vec::new(),
         repo_id: None,
-    })
+    }
 }
 
 /// Files larger than this keep Git's own patch: the file and its patch would otherwise both sit
@@ -418,38 +526,16 @@ fn untracked_file_mode(_metadata: &std::fs::Metadata) -> &'static str {
 
 /// One new file through Git, for the cases the synthesis cannot reproduce byte for byte.
 pub(super) async fn git_untracked_diff(cwd: &Path, path: &str) -> Result<FileDiff> {
-    let null_device = if cfg!(windows) { "NUL" } else { "/dev/null" };
-    // `--no-index` exits 1 when files differ, which is the expected case.
-    let output = git_raw(
-        cwd,
-        &[
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-index",
-            "--",
-            null_device,
-            path,
-        ],
-    )
-    .await?;
-    if output.status.code() != Some(1) {
+    // `--no-index` exits 1 when files differ, which is the expected case, and 0 when an empty
+    // file compares equal to the null device.
+    let output = git_raw(cwd, &no_index_diff_args(path)).await?;
+    if !matches!(output.status.code(), Some(0 | 1)) {
         return Err(CoreError::Git(text(&output.stderr)));
     }
-    let patch = String::from_utf8_lossy(&output.stdout).into_owned();
-    let additions = patch
-        .lines()
-        .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
-        .count() as u32;
-    Ok(FileDiff {
-        path: path.to_owned(),
-        status: "added".into(),
-        additions,
-        deletions: 0,
-        patch,
-        hunk_staging: Vec::new(),
-        repo_id: None,
-    })
+    Ok(synthesized_file_diff(
+        path,
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+    ))
 }
 
 pub(super) fn parse_name_status(bytes: &[u8]) -> Vec<(String, String)> {

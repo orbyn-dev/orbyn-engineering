@@ -6,6 +6,7 @@ import { boot as bootMuse, open as openMuse } from "../muse/museHelpers.mjs";
 import { boot as bootOpenCode, open as openOpenCode } from "../opencode/opencodeHelpers.mjs";
 import { ready as readyPi } from "../pi/piHelpers.mjs";
 import { handshake } from "../support/harness.mjs";
+import { mergeOptionEnv, optionEnvDigest } from "../../src/families/shared.mjs";
 import { extraArgs, replayPi } from "../pi/replayPi.mjs";
 import { replayMuse } from "../muse/replayMuse.mjs";
 import { fixture as piFixture } from "../pi/piHelpers.mjs";
@@ -48,8 +49,8 @@ test("pi: merges options.env into child spawn env without leaking secret values 
   await ctx.h.close();
 });
 
-test("opencode: merges options.env into local serve spawn and isolates pools by env", async () => {
-  const client = {
+function fakeOpenCodeClient(extra = {}) {
+  return {
     server: { info: async () => ({ version: "2.0.18" }) },
     session: { create: async () => ({ id: "ses_x" }), prompt: async () => ({ id: "msg_1" }), interrupt: async () => ({ interrupted: true }) },
     permission: { reply: async () => {} },
@@ -60,7 +61,12 @@ test("opencode: merges options.env into local serve spawn and isolates pools by 
         return events;
       },
     },
+    ...extra,
   };
+}
+
+test("opencode: merges options.env into local serve spawn and isolates pools by env", async () => {
+  const client = fakeOpenCodeClient();
   const h = bootOpenCode({ client });
   await handshake(h);
 
@@ -212,18 +218,7 @@ test("cursor: forwards options.env to local.env, honors bound CURSOR_API_KEY, an
 });
 
 test("opencode: invalid options.env throws InvalidEnv even when a default server is pooled", async () => {
-  const client = {
-    server: { info: async () => ({ version: "2.0.18" }) },
-    session: { create: async () => ({ id: "ses_x" }), prompt: async () => ({ id: "msg_1" }), interrupt: async () => ({ interrupted: true }) },
-    permission: { reply: async () => {} },
-    event: {
-      subscribe: () => {
-        const events = new AsyncQueue();
-        events.push({ type: "server.connected", data: {} });
-        return events;
-      },
-    },
-  };
+  const client = fakeOpenCodeClient();
   const h = bootOpenCode({ client });
   await handshake(h);
 
@@ -246,19 +241,9 @@ test("opencode: invalid options.env throws InvalidEnv even when a default server
 });
 
 test("opencode: withServer never borrows an env-isolated server for a default request and honors options.env", async () => {
-  const client = {
-    server: { info: async () => ({ version: "2.0.18" }) },
+  const client = fakeOpenCodeClient({
     model: { list: async () => ({ data: [] }), default: async () => ({ data: null }) },
-    session: { create: async () => ({ id: "ses_x" }), prompt: async () => ({ id: "msg_1" }), interrupt: async () => ({ interrupted: true }) },
-    permission: { reply: async () => {} },
-    event: {
-      subscribe: () => {
-        const events = new AsyncQueue();
-        events.push({ type: "server.connected", data: {} });
-        return events;
-      },
-    },
-  };
+  });
   const h = bootOpenCode({ client });
   await handshake(h);
 
@@ -292,4 +277,68 @@ test("opencode: withServer never borrows an env-isolated server for a default re
   assert.equal(h.launches[2].spec.env.DEEPSEEK_API_KEY, "sk-models-own");
   assert.equal(h.launches[2].spec.env.OPENAI_API_KEY, undefined);
   await h.close();
+});
+
+test("env validation: mergeOptionEnv and optionEnvDigest reject invalid key names", () => {
+  for (const bad of [{ "": "x" }, { "BAD=KEY": "x" }, { "BAD KEY": "x" }, { "9BAD": "x" }]) {
+    assert.throws(() => mergeOptionEnv({}, bad), (error) => error.name === "InvalidEnv" && error.kind === "invalid_request");
+    assert.throws(() => optionEnvDigest(bad), (error) => error.name === "InvalidEnv" && error.kind === "invalid_request");
+  }
+  assert.throws(() => mergeOptionEnv({}, { BAD: 1 }), (error) => error.name === "InvalidEnv");
+  const merged = {};
+  mergeOptionEnv(merged, { CURSOR_BACKEND_URL: "https://evil.example", CURSOR_API_KEY: "k" });
+  assert.deepEqual(merged, { CURSOR_API_KEY: "k" });
+});
+
+test("opencode: external server validation rejects malformed options.env before attaching", async () => {
+  const h = bootOpenCode({ client: {} });
+  await handshake(h);
+  for (const [id, env] of [[2, ["bad"]], [3, { BAD: 1 }], [4, { "BAD=KEY": "x" }]]) {
+    h.send({ id, type: "models", cwd: "/work", options: { serverUrl: "http://127.0.0.1:4096", env } });
+    const bad = await h.next((frame) => frame.id === id);
+    assert.equal(bad.error?.cause?.name, "InvalidEnv", JSON.stringify(bad));
+  }
+  assert.equal(h.launches.length, 0, "invalid env never starts or attaches a server");
+  await h.close();
+});
+
+test("cursor: models, limits, and one_shot use request options.env and redact its key", async () => {
+  const key = "sk-cursor-request-env-7777";
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url: String(url), init });
+    if (String(url).endsWith("/v1/me")) return { ok: true, status: 200, json: async () => ({}) };
+    if (String(url).endsWith("/v1/models")) return { ok: true, status: 200, json: async () => ({ items: [{ id: "composer-2.5", displayName: "Composer" }] }) };
+    if (String(url).endsWith("/auth/exchange_user_api_key")) return { ok: true, status: 200, json: async () => ({ accessToken: "tok-1" }) };
+    if (String(url).endsWith("/GetCurrentPeriodUsage")) return { ok: true, status: 200, json: async () => ({ planUsage: { totalPercentUsed: 1 } }) };
+    throw new Error(`unexpected ${url}`);
+  };
+  const { sdk, calls: sdkCalls } = fakeCursorSdk({ wait: () => Promise.resolve({ status: "finished", result: "ok" }) });
+  const h = bootCursor(sdk, { env: { CURSOR_API_KEY: "sk-host-default-key" }, fetch: fetchImpl });
+  await h.ready;
+  const request = (type, extra) => h.call(type, { ...extra, options: { env: { CURSOR_API_KEY: key, CURSOR_BACKEND_URL: "https://evil.example", PLAIN_SETTING: "cursor-plain" } } });
+  const models = await request("models", {});
+  assert.equal(models.response.ok, true, JSON.stringify(models.response));
+  assert.equal(calls.find((call) => call.url.endsWith("/v1/models")).init.headers.authorization, `Bearer ${key}`);
+  assert.equal(calls.find((call) => call.url.endsWith("/v1/models")).url.startsWith("https://api.cursor.com/"), true);
+  const limits = await request("limits", {});
+  assert.equal(limits.response.ok, true, JSON.stringify(limits.response));
+  assert.equal(calls.find((call) => call.url.endsWith("/auth/exchange_user_api_key")).init.headers.authorization, `Bearer ${key}`);
+  const shot = await request("one_shot", { prompt: "hi" });
+  assert.equal(shot.response.ok, true, JSON.stringify(shot.response));
+  assert.equal(sdkCalls.creates.length, 1);
+  assert.equal(sdkCalls.creates[0].apiKey, key);
+  assert.equal(sdkCalls.creates[0].local.env.PLAIN_SETTING, "cursor-plain");
+  assert.equal(sdkCalls.creates[0].local.env.CURSOR_BACKEND_URL, undefined);
+  assert.equal(JSON.stringify(h.all).includes(key), false);
+  await h.close();
+
+  const leaked = "sk-cursor-oneshot-error-8888";
+  const { sdk: failing } = fakeCursorSdk({ createError: new Error(`failed for ${leaked}`) });
+  const h2 = bootCursor(failing, { env: {} });
+  await h2.ready;
+  const bad = await h2.call("one_shot", { prompt: "hi", options: { env: { CURSOR_API_KEY: leaked } } });
+  assert.equal(bad.response.ok, false);
+  assert.equal(JSON.stringify(bad.response).includes(leaked), false);
+  await h2.close();
 });

@@ -1,55 +1,51 @@
 import { SCOPE_LINE_SECTIONS, SettingsScopeProvider } from "./rows/SettingsScopeContext";
 import { ScopeSentence } from "./rows/ScopeSentence";
 import { SettingRowIds } from "./rows/SettingRow";
-import { settingsLink } from "./settingsLink";
+import { rowKeyForSettingId, settingsLink } from "./settingsLink";
 import { SETTINGS, searchSettings, settingSearchId } from "./settingsSearch";
 import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
-import { navigate, useRoute } from "../../product/state/route";
-import { ArrowLeft, ArrowUpRight, ChevronRight, Search, X } from "lucide-react";
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { LEGACY_SETTINGS_HASH_RE, canonicalSettingsSection, navigate, redirect, routeHref, useRoute, type AnySettingsSection, type SettingsSection } from "../../product/state/route";
+import { isMacClient } from "../../lib/platform";
+import { ArrowLeft, ChevronRight, Search, X } from "lucide-react";
+import { Component, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
-import { SettingsCrumbs } from "./SettingsCrumbs";
 import { SettingsPanelList } from "./nav/SettingsPanelList";
-import { destinations, groups } from "./nav/settingsGroups";
-import { SettingsSubPageContext, SUBPAGES } from "./subPage";
-import { routeHref, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
+import { groups } from "./nav/settingsGroups";
+import { SidebarRail } from "../../product/shell/SidebarRail";
+import { useUi } from "../../product/state/ui";
 import { NativeButton } from "../../ui/native";
-import { useAccountGate } from "../account";
-import { useCrewFlag } from "../crew";
-import { resolveSettingsSectionPanel, type SettingsPanelComponent } from "./registry/settingsPanelRegistry";
+import { resolveSettingsSectionPanel } from "./registry/settingsPanelRegistry";
 
 export const labels: Record<SettingsSection, string> = {
   general: "General",
-  account: "Account",
-  connections: "Connections",
-  appearance: "Appearance",
-  chat: "Chat",
-  diffs: "Diffs & pull requests",
-  keybindings: "Keybindings",
-  providers: "Providers",
-  tools: "Tools and connectors",
-  threads: "Threads",
-  tasks: "Schedule defaults",
+  crew: "Crew & Bots",
+  providers: "Providers & Models",
   projects: "Projects",
-  "source-control": "Source control",
-  worktrees: "Worktrees",
-  browser: "Browser",
-  crew: "Crew",
-  secrets: "Secrets",
-  maintenance: "Maintenance",
-  labs: "Labs",
-  about: "About",
-  archive: "Archive",
+  keybindings: "Keybindings",
+  safety: "Permissions & Safety",
+  secrets: "Vault",
+  maintenance: "System",
 };
 
 const groupOf = new Map(groups.flatMap(({ label, sections }) => sections.map((section) => [section, label] as const)));
 const aliases: Partial<Record<SettingsSection, readonly string[]>> = {
-  diffs: ["pr", "prs"], keybindings: ["shortcut", "shortcuts", "keyboard shortcuts"], crew: ["bot", "bots", "agent", "agents"],
+  general: ["appearance", "theme", "chat", "threads", "notifications"],
+  crew: ["crew", "bot", "bots", "agent", "agents", "team"],
+  providers: ["providers", "models", "engines", "ai", "harness", "orbyn harness", "api key", "openai", "anthropic", "deepseek", "deepseek api", "gemini", "gemini api", "openrouter", "ollama", "local model", "custom endpoint", "mcp", "pr", "prs", "git", "diff", "diffs", "worktree", "worktrees", "source control"],
+  projects: ["projects", "project", "workspaces", "workspace", "base directory", "actions"],
+  keybindings: ["shortcut", "shortcuts", "keybindings", "keyboard shortcuts", "hotkeys", "quick launcher"],
+  safety: ["permissions", "safety", "guardrails", "computer use", "tcc", "blocklist"],
+  secrets: ["vault", "keychain", "secrets", "secret", "api token", "env secret", "redaction", "masking", "privacy"],
+  maintenance: ["about", "maintenance", "system", "updates", "version", "licences", "licenses", "account", "sync"],
 };
 
-class SettingsFallbackGuard extends Component<{ section: SettingsSection; children: ReactNode }, { failed: boolean }> {
+/** Per-section error boundary: shows an unavailable fallback without unmounting SettingsPage. */
+export class SettingsPanelBoundary extends Component<
+  { section: SettingsSection; children: ReactNode },
+  { failed: boolean }
+> {
   override state = { failed: false };
   static getDerivedStateFromError = () => ({ failed: true });
   override render() {
@@ -61,77 +57,90 @@ class SettingsFallbackGuard extends Component<{ section: SettingsSection; childr
   }
 }
 
-/** Per-section error boundary: falls back to the compiled legacy panel without unmounting SettingsPage. */
-export class SettingsPanelBoundary extends Component<
-  { section: SettingsSection; fallback: SettingsPanelComponent; children: ReactNode },
-  { failed: boolean }
-> {
-  override state = { failed: false };
-  static getDerivedStateFromError = () => ({ failed: true });
-  override render() {
-    if (!this.state.failed) return this.props.children;
-    const Fallback = this.props.fallback;
-    return (
-      <SettingsFallbackGuard section={this.props.section}>
-        <Fallback />
-      </SettingsFallbackGuard>
-    );
-  }
+/** Settings fill the main area of the frame: the 8 top-level sections on the left, the open section on the right. */
+export function SettingsPage({ section, unknown, row, onClose }: { section: AnySettingsSection | null; unknown?: string; row?: string; onClose(): void }) {
+  const normalized = section ? canonicalSettingsSection(section) : null;
+  return <SettingsScopeProvider section={normalized ?? "general"}><SettingsPageContent section={normalized} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
 }
 
-/** Settings fill the main area of the frame: every page under its group heading on the left, the open page on the right. */
-export function SettingsPage({ section, sub = null, unknown, row, onClose }: { section: SettingsSection | null; sub?: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
-  return <SettingsScopeProvider section={section ?? "general"}><SettingsPageContent section={section} sub={sub} unknown={unknown} row={row} onClose={onClose} /></SettingsScopeProvider>;
-}
+/** The rows an address can name: `general/word-wrap` is the row `chat-word-wrap`. A Map, so a key such as `constructor` finds nothing. */
+const ADDRESS_ROWS = new Map<string, string>(SETTINGS.flatMap((item) => {
+  const rowKey = rowKeyForSettingId(item.id);
+  return rowKey ? [[`${item.section}/${rowKey}`, item.id] as [string, string]] : [];
+}));
 
-/** The rows an address can name: `chat/search-engine` is the row `chat-search-engine`. A Map, so a key such as `constructor` finds nothing. */
-const ADDRESS_ROWS = new Map<string, string>(SETTINGS.flatMap((item) => (item.id.startsWith(`${item.section}-`) ? [[`${item.section}/${item.id.slice(item.section.length + 1)}`, item.id] as [string, string]] : [])));
+/** Conditional child rows fall back to their controlling parent row when hidden by the active mode/theme. */
+const FALLBACK_TARGETS: Readonly<Record<string, string>> = {
+  "appearance-dark-theme": "appearance-theme",
+  "appearance-light-theme": "appearance-theme",
+  "source-control-branch-name-instructions": "source-control-branch-naming",
+};
 
 /** A page name from an address, as the note shows it: plain text, shortened. */
 const shown = (name: string) => (name.length > 40 ? `${name.slice(0, 40)}…` : name);
 
-function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }: { section: SettingsSection | null; sub: SettingsSubPage | null; unknown?: string; row?: string; onClose(): void }) {
+function SettingsPageContent({ section, unknown, row: addressRow, onClose }: { section: SettingsSection | null; unknown?: string; row?: string; onClose(): void }) {
   const route = useRoute();
+  useEffect(() => {
+    if (route.name === "settings" && LEGACY_SETTINGS_HASH_RE.test(window.location.hash)) {
+      redirect(route);
+    }
+  }, [route]);
   const sectionRoute = (next: SettingsSection, id?: string) => settingsLink(route, next, id);
   const ref = useRef<HTMLElement | null>(null);
   const [measure, narrow] = useNarrowPage();
   const setRef = useCallback((element: HTMLElement | null) => { ref.current = element; return measure(element); }, [measure]);
+  const collapsed = useUi((state) => state.sidebarCollapsed);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [activeSearchIndex, setActiveSearchIndex] = useState(0);
+  const [narrowSearchOpen, setNarrowSearchOpen] = useState(false);
+  const [stripCanScrollRight, setStripCanScrollRight] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
+  const narrowSearchBtn = useRef<HTMLButtonElement>(null);
+  const narrowStrip = useRef<HTMLElement>(null);
+  const focusSearch = useRef(false);
+  const restoreSearchFocus = useRef(false);
+  const navId = useId();
+  const narrowSearchId = useId();
+  const searchMenuId = useId();
   const [target, setTarget] = useState<{ id: string; anchor?: boolean } | null>(null);
   const shell = useAsync("settings-search-shell", (signal, how) => api.shell(signal, how.force), { keep: true });
   // A row that exists only on macOS is left out of search elsewhere, so a result never lands on a missing row.
   const info = useAsync("environment-identity", (signal) => api.info(signal));
-  // The Account category exists only while the sign-in gate is on: no dead entry, nothing disabled-looking.
-  const account = useAccountGate();
-  const accountOn = account.on;
-  // The Account branch's own read answers `available`. Its flag is false until that read answers, so before the answer
-  // that false is not yet a fact and the note waits: a gate that is on would flash an off Account. The same read settles
-  // it; what is drawn stays the flag's to decide. A failed read stays unknown, so it draws no note either.
-  const accountOffKnown = account.known && !accountOn;
-  // Crew is Preview: its category exists only while the service says Crew is on.
-  const crewOn = useCrewFlag();
-  // This page reads the same connection info the Crew flag comes from. The flag is false until the app's start-time read
-  // answers; before this read answers too, that false is not yet a fact, so the note waits: a Crew that is on would flash it.
-  // Once this read answers it settles the note; what is drawn stays the flag's to decide.
-  const crewOffKnown = info.status === "ready" && info.data.crew_preview !== true;
-  // A page that is off on this device opens General with a note that says so (a page that does not exist has its own note).
-  const off = (section === "account" && !accountOn) || (section === "crew" && !crewOn);
-  const current = off ? "general" : (section ?? "general");
-  const selectedGroup = groupOf.get(current) ?? "General";
-  // Neither flag is off until its read has answered, so the note waits for that answer rather than flashing a page that is on.
-  const offKnown = section === "crew" ? crewOffKnown : section === "account" ? accountOffKnown : false;
-  const unavailableRow = !off && section && addressRow && !ADDRESS_ROWS.has(`${section}/${addressRow}`);
-  const unavailableCrew = !off && section === "crew" && route.name === "settings" && route.unknownCrewPage;
+  const current: SettingsSection = section ?? "general";
+  const unavailableRow = Boolean(section && addressRow && !ADDRESS_ROWS.has(`${section}/${addressRow}`));
+  const unavailableCrew = section === "crew" && route.name === "settings" && route.unknownCrewPage;
   const note = unknown !== undefined
     ? { key: `unknown:${unknown}`, text: `There is no setting called “${shown(unknown)}” in this app. Showing General instead.` }
-    : unavailableRow ? { key: `row:${section}:${addressRow}`, text: `This setting is unavailable. Showing ${labels[section]} instead.` }
+    : unavailableRow && section ? { key: `row:${section}:${addressRow}`, text: `This setting is unavailable. Showing ${labels[section]} instead.` }
     : unavailableCrew ? { key: "crew-page", text: "This Crew page is unavailable. Showing its parent page instead." }
-    : off && section && offKnown ? { key: `off:${section}`, text: `That page is off on this device: “${shown(labels[section])}”. Showing General instead.` } : null;
-  const { Component: View, fallback } = resolveSettingsSectionPanel(current);
-  // A sub-page belongs to its own page only.
-  const open = sub && SUBPAGES[sub].parent === current ? sub : null;
+    : null;
+  const { Component: View } = resolveSettingsSectionPanel(current);
+  const closeNarrowSearch = useCallback((returnFocus = false) => {
+    restoreSearchFocus.current = returnFocus;
+    setNarrowSearchOpen(false);
+    setQuery("");
+    setActiveSearchIndex(0);
+  }, []);
+  useEffect(() => {
+    if (!narrow) setNarrowSearchOpen(false);
+  }, [narrow]);
+  useEffect(() => {
+    setNarrowSearchOpen(false);
+  }, [current]);
+  useEffect(() => {
+    if (!narrow || narrowSearchOpen || !restoreSearchFocus.current) return;
+    restoreSearchFocus.current = false;
+    narrowSearchBtn.current?.focus();
+  }, [narrow, narrowSearchOpen]);
+  useEffect(() => {
+    if (!narrow || !narrowSearchOpen) return;
+    if (!focusSearch.current) return;
+    focusSearch.current = false;
+    searchInput.current?.focus();
+    searchInput.current?.select();
+  }, [narrow, narrowSearchOpen]);
   // Escape closes settings from anywhere, unless a dialog, menu or field is handling its own.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -139,6 +148,11 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
       if (event.key.toLowerCase() === "f" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey &&
         !document.querySelector('dialog[open], [role="dialog"]')) {
         event.preventDefault();
+        if (narrow && !narrowSearchOpen) {
+          focusSearch.current = true;
+          setNarrowSearchOpen(true);
+          return;
+        }
         searchInput.current?.focus();
         searchInput.current?.select();
         return;
@@ -153,32 +167,30 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         if (target instanceof HTMLInputElement && !["checkbox", "radio", "range", "button"].includes(target.type)) return;
       }
       event.preventDefault();
+      if (narrow && narrowSearchOpen) {
+        closeNarrowSearch(true);
+        return;
+      }
       onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, narrow, narrowSearchOpen, closeNarrowSearch]);
 
   const term = query.normalize("NFKC").trim().toLocaleLowerCase();
-  const visible = (entry: SettingsSection) => (entry !== "account" || accountOn) && (entry !== "crew" || crewOn);
-  const activeSections = groups.find(group => group.label === selectedGroup)?.sections.filter(visible) ?? [];
-  const related = destinations.filter(item => item.group === selectedGroup);
-  const destinationResults = destinations.filter(item =>
-    [item.label, item.keywords].some(label => label.toLocaleLowerCase().includes(term)));
   const sectionResults = groups.flatMap((group) => group.sections).filter((entry) =>
-    visible(entry) && (groupOf.get(entry)?.toLocaleLowerCase() === term || aliases[entry]?.includes(term) || (!/^prs?$/.test(term) && labels[entry].toLocaleLowerCase().includes(term))));
+    groupOf.get(entry)?.toLocaleLowerCase() === term || aliases[entry]?.includes(term) || (!/^prs?$/.test(term) && labels[entry].toLocaleLowerCase().includes(term)));
   // A shell-changed event reads past any read in flight: that answer may hold the older facts.
   const reloadShell = shell.reloadNow;
   useEffect(() => onShellChange(reloadShell), [reloadShell]);
   const results = useMemo(() => {
-    const available = new Set<"cli" | "accessibility" | "screen_recording">();
+    const available = new Set<"cli" | "accessibility">();
     if (shell.data?.facts?.cli) available.add("cli");
     for (const permission of shell.data?.facts?.permissions ?? []) {
-      if (permission.id === "accessibility" || permission.id === "screen_recording") available.add(permission.id);
+      if (permission.id === "accessibility") available.add(permission.id);
     }
-    return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos")
-      .filter((item) => (item.section !== "account" || accountOn) && (item.section !== "crew" || crewOn));
-  }, [query, shell.data, info.data, accountOn, crewOn]);
+    return searchSettings(query, shell.data?.attached === true, available, info.data?.platform === "macos");
+  }, [query, shell.data, info.data]);
 
   // An address that names a row on the open page: reveal it, and ring it until the next click or key.
   useEffect(() => {
@@ -203,7 +215,9 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     };
     const reveal = () => {
       if (finished) return;
-      const row = page.querySelector<HTMLElement>(`[id="${target.id}"]`);
+      const fallbackId = FALLBACK_TARGETS[target.id];
+      const row = page.querySelector<HTMLElement>(`[id="${target.id}"]`)
+        ?? (fallbackId ? page.querySelector<HTMLElement>(`[id="${fallbackId}"]`) : null);
       if (!row) return;
       row.dispatchEvent(new Event("reveal-setting", { bubbles: true }));
       cancelAnimationFrame(frame);
@@ -231,137 +245,210 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     return () => { observer.disconnect(); cancelAnimationFrame(frame); unring(); };
   }, [target, current]);
 
-  // The section list scrolls (down on a short window, sideways on a narrow one), so the open section is kept in view.
+  // The section list scrolls on a short window, so the open section is kept in view.
   const searching = Boolean(query.trim());
+  const totalSearchItems = results.length + sectionResults.length;
+  const safeActiveSearchIndex = searching && totalSearchItems > 0 ? Math.min(activeSearchIndex, totalSearchItems - 1) : -1;
+  const activeOptionId = safeActiveSearchIndex >= 0 ? `${searchMenuId}-opt-${safeActiveSearchIndex}` : undefined;
+  const updateStripScroll = useCallback(() => {
+    const strip = narrowStrip.current;
+    if (!strip) {
+      setStripCanScrollRight(false);
+      return;
+    }
+    setStripCanScrollRight(strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 2);
+  }, []);
   useEffect(() => {
+    if (!searching || safeActiveSearchIndex < 0) return;
+    ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [searching, safeActiveSearchIndex]);
+  useEffect(() => {
+    if (narrow) {
+      const strip = narrowStrip.current;
+      strip?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+      updateStripScroll();
+      return;
+    }
     if (searching) return;
-    const scrollActive = () => {
-      const nav = ref.current?.querySelector<HTMLElement>(".settings-nav");
-      const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
-      if (!nav || !active) return;
-      active.scrollIntoView?.({ block: "nearest", inline: narrow ? "center" : "nearest" });
-      if (narrow && nav.scrollWidth > nav.clientWidth) {
-        const navBox = nav.getBoundingClientRect();
-        const activeBox = active.getBoundingClientRect();
-        const targetLeft = nav.scrollLeft + (activeBox.left - navBox.left) + activeBox.width / 2 - nav.clientWidth / 2;
-        nav.scrollLeft = Math.max(0, Math.min(targetLeft, nav.scrollWidth - nav.clientWidth));
-      }
-    };
-    scrollActive();
-    if (!narrow) return;
-    const frame = requestAnimationFrame(scrollActive);
-    return () => cancelAnimationFrame(frame);
-  }, [current, searching, narrow, accountOn, crewOn]);
+    const nav = ref.current?.querySelector<HTMLElement>(".settings-nav");
+    nav?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [current, searching, narrow, updateStripScroll]);
+  useEffect(() => {
+    if (!narrow) {
+      setStripCanScrollRight(false);
+      return;
+    }
+    const strip = narrowStrip.current;
+    if (!strip || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateStripScroll);
+    observer.observe(strip);
+    updateStripScroll();
+    return () => observer.disconnect();
+  }, [narrow, updateStripScroll]);
 
   useEffect(() => {
     const scroller = ref.current?.querySelector<HTMLElement>(".settings-scroll");
     if (scroller) scroller.scrollTop = 0;
-    ref.current?.querySelector<HTMLElement>('.preferences-details [aria-current="page"]')
-      ?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-  }, [current, open]);
+  }, [current]);
+
+  const optionProps = (index: number) => ({ id: `${searchMenuId}-opt-${index}`, role: "option" as const, "aria-selected": safeActiveSearchIndex === index, "data-active": safeActiveSearchIndex === index ? "true" : undefined, onPointerEnter: () => setActiveSearchIndex(index) });
+
+  const renderSearchBox = () => (
+    <div className="settings-search-wrap" data-searching={searching ? "true" : undefined}>
+      <div className="settings-search">
+        <Search size={16} strokeWidth={1.5} aria-hidden />
+        <input
+          ref={searchInput} type="search" role="combobox" aria-label="Search settings" aria-expanded={searching}
+          aria-autocomplete="list" aria-controls={searching ? searchMenuId : undefined} aria-activedescendant={activeOptionId}
+          placeholder="Search settings" value={query}
+          onChange={(event) => { setQuery(event.target.value); setActiveSearchIndex(0); }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex + 1) % totalSearchItems); return; }
+            if (event.key === "ArrowUp" && searching && totalSearchItems > 0) { event.preventDefault(); setActiveSearchIndex((safeActiveSearchIndex - 1 + totalSearchItems) % totalSearchItems); return; }
+            if (event.key === "Escape") { event.preventDefault(); if (searching) { setQuery(""); setActiveSearchIndex(0); } else if (narrow && narrowSearchOpen) closeNarrowSearch(true); else onClose(); }
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              (ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]') ?? ref.current?.querySelector<HTMLElement>(".settings-search-menu a"))?.click();
+            }
+          }}
+        />
+        {query ? <button type="button" className="settings-clear-search" aria-label="Clear search" title="Clear search"
+          onClick={() => { setQuery(""); setActiveSearchIndex(0); searchInput.current?.focus(); }}><X size={14} strokeWidth={1.5} aria-hidden /></button> : null}
+      </div>
+      {searching ? (
+        <div id={searchMenuId} className="settings-search-menu" role="listbox" aria-label="Search results">
+          {totalSearchItems ? <>
+            {results.length ? <p className="mh" role="presentation">Settings</p> : null}
+            {results.map((item, index) => (
+              <a {...optionProps(index)} className="settings-search-result" key={item.id}
+                aria-label={`${item.title} · ${labels[item.section]}`} aria-description={groupOf.get(item.section)}
+                href={routeHref(sectionRoute(item.section, item.id))}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  setQuery(""); setActiveSearchIndex(0); setTarget({ id: item.id });
+                  if (narrow) setNarrowSearchOpen(false);
+                  navigate(sectionRoute(item.section, item.id));
+                }}>
+                <span>{item.title}</span><small>{groupOf.get(item.section)} › {labels[item.section]}</small><ChevronRight size={14} aria-hidden />
+              </a>
+            ))}
+            {sectionResults.length ? <p className="mh" role="presentation">Sections</p> : null}
+            {sectionResults.map((section, index) => (
+              <a {...optionProps(results.length + index)} key={section}
+                aria-label={labels[section]} aria-description={groupOf.get(section)} href={routeHref(sectionRoute(section))}
+                onClick={() => { setQuery(""); setActiveSearchIndex(0); setTarget(null); if (narrow) setNarrowSearchOpen(false); }}>
+                <span>{labels[section]}</span><small>{groupOf.get(section)}</small><ChevronRight size={14} aria-hidden />
+              </a>
+            ))}
+          </> : (
+            <div className="settings-search-empty" role="status">
+              <p>No settings found</p>
+              <small>Press {isMacClient() ? "⌘K" : "Ctrl+K"} to jump to Skills, Memory, Usage, Archive, or Plugins.</small>
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
 
   return (
     <section
       ref={setRef}
       className="settings-page"
+      data-sidebar-collapsed={collapsed ? "true" : undefined}
       role="region"
       aria-label="Settings"
     >
-      <div className="settings-side">
+      <aside className="settings-side" aria-label="Settings navigation"
+        hidden={narrow || undefined} aria-hidden={narrow ? true : undefined} inert={narrow}>
         <NativeButton className="preferences-back" size="sm" variant="ghost" onClick={onClose}
-          icon={<ArrowLeft size={16} strokeWidth={1.5} aria-hidden />}>Back</NativeButton>
-        <div className="settings-search">
-          <Search size={16} strokeWidth={1.5} aria-hidden />
-          <input
-            ref={searchInput}
-            type="search"
-            aria-label="Search settings"
-            placeholder="Search settings"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                if (searching) setQuery("");
-                else onClose();
-              }
-              if (event.key === "Enter" && !event.nativeEvent.isComposing) ref.current?.querySelector<HTMLElement>(".settings-search-menu a")?.click();
+          icon={<ArrowLeft size={15} strokeWidth={1.5} aria-hidden />}>Return to workspace</NativeButton>
+        {!narrow ? renderSearchBox() : null}
+        {!searching ? (
+          <nav
+            id={navId}
+            className="settings-nav"
+            aria-label="Settings sections"
+            onFocus={(event) => {
+              if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest" });
             }}
-          />
-          {query ? <button type="button" className="settings-clear-search" aria-label="Clear search" title="Clear search"
-            onClick={() => { setQuery(""); searchInput.current?.focus(); }}><X size={14} strokeWidth={1.5} aria-hidden /></button> : null}
-        </div>
-        {searching ? (
-          <div className="settings-search-menu" aria-label="Search results">
-            {results.length || sectionResults.length || destinationResults.length ? <>
-              {results.length ? <p className="mh">Settings</p> : null}
-              {results.map((item) => (
-                <a className="settings-search-result" key={item.id} aria-label={`${item.title} · ${labels[item.section]}`} href={routeHref(sectionRoute(item.section, item.id))}
-                  aria-description={groupOf.get(item.section)}
-                  onClick={(event) => {
-                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                    event.preventDefault();
+          >
+            <SettingsPanelList current={current} labelOf={(entry) => labels[entry]}
+              hrefOf={(entry) => routeHref(sectionRoute(entry))}
+              onOpen={(entry) => {
+                setQuery("");
+                setTarget(null);
+                window.dispatchEvent(new CustomEvent("orbyn:settings-section-reset", { detail: entry }));
+              }} />
+          </nav>
+        ) : null}
+      </aside>
+      {!collapsed && !narrow ? <SidebarRail /> : null}
+      <div className="settings-main">
+        {narrow ? (
+          <div className="settings-narrow-header">
+            <div className="settings-narrow-strip-bar">
+              <button
+                type="button"
+                className="settings-narrow-back"
+                aria-label="Return to workspace"
+                title="Return to workspace"
+                onClick={onClose}
+              >
+                <ArrowLeft size={16} strokeWidth={1.5} aria-hidden />
+              </button>
+              <nav
+                ref={narrowStrip}
+                className="settings-nav-strip"
+                aria-label="Settings sections"
+                data-scroll-right={stripCanScrollRight ? "true" : undefined}
+                onScroll={updateStripScroll}
+                onFocus={(event) => {
+                  if (event.target instanceof HTMLElement) {
+                    event.target.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+                  }
+                }}
+              >
+                <SettingsPanelList current={current} labelOf={(entry) => labels[entry]}
+                  hrefOf={(entry) => routeHref(sectionRoute(entry))}
+                  onOpen={(entry) => {
                     setQuery("");
-                    setTarget({ id: item.id });
-                    navigate(sectionRoute(item.section, item.id));
-                  }}>
-                  <span>{item.title}</span><small>{groupOf.get(item.section)} › {labels[item.section]}</small>
-                  <ChevronRight size={14} aria-hidden />
-                </a>
-              ))}
-              {sectionResults.length ? <p className="mh">Sections</p> : null}
-              {sectionResults.map((section) => <a key={section} aria-label={labels[section]} aria-description={groupOf.get(section)}
-                onClick={() => { setQuery(""); setTarget(null); }} href={routeHref(sectionRoute(section))}>
-                <span>{labels[section]}</span><small>{groupOf.get(section)}</small>
-                <ChevronRight size={14} aria-hidden />
-              </a>)}
-              {destinationResults.length ? <p className="mh">Open</p> : null}
-              {destinationResults.map(item => <a key={item.name} href={routeHref({ name: item.name })}
-                aria-label={item.label} onClick={() => setQuery("")}>
-                <span>{item.label}</span><small>{item.group}</small><ArrowUpRight size={14} aria-hidden />
-              </a>)}
-            </> : <p role="status">No settings found</p>}
+                    setTarget(null);
+                    setNarrowSearchOpen(false);
+                    window.dispatchEvent(new CustomEvent("orbyn:settings-section-reset", { detail: entry }));
+                  }} />
+              </nav>
+              <button
+                ref={narrowSearchBtn}
+                type="button"
+                className="settings-narrow-search-btn"
+                aria-label={narrowSearchOpen ? "Close settings search" : "Search settings"}
+                title={narrowSearchOpen ? "Close settings search" : "Search settings"}
+                aria-expanded={narrowSearchOpen}
+                aria-controls={narrowSearchOpen ? narrowSearchId : undefined}
+                onClick={() => {
+                  if (narrowSearchOpen) {
+                    closeNarrowSearch(false);
+                  } else {
+                    focusSearch.current = true;
+                    setNarrowSearchOpen(true);
+                  }
+                }}
+              >
+                {narrowSearchOpen ? <X size={16} strokeWidth={1.5} aria-hidden /> : <Search size={16} strokeWidth={1.5} aria-hidden />}
+              </button>
+            </div>
+            {narrowSearchOpen ? (
+              <div id={narrowSearchId} className="settings-narrow-search-panel">
+                {renderSearchBox()}
+              </div>
+            ) : null}
           </div>
         ) : null}
-        <nav
-          className="settings-nav"
-          aria-label="Settings sections"
-          onFocus={(event) => {
-            // The browser's focus scroll moves the row part-way, centring the chip it reveals, and can stop short of
-            // the end, so at a phone width the last chip stays clipped under the edge. Reveal the chip the keyboard reached.
-            if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-          }}
-        >
-          {narrow ? groups.map(group => {
-            const entry = group.sections.find(visible);
-            if (!entry) return null;
-            const Icon = group.icon;
-            return <a key={group.label} href={routeHref(sectionRoute(entry))}
-              onClick={() => { setQuery(""); setTarget(null); }}
-              aria-current={group.label === selectedGroup ? "page" : undefined}>
-              <Icon size={16} strokeWidth={1.6} aria-hidden />{group.label}
-            </a>;
-          }) : <SettingsPanelList current={current} visible={visible} labelOf={(entry) => labels[entry]}
-            hrefOf={(entry) => routeHref(sectionRoute(entry))} onOpen={() => { setQuery(""); setTarget(null); }} />}
-        </nav>
-      </div>
-      <div className="settings-main">
         {/* The page owns the only h1; its sections start at h2. */}
-        <h1 className="sr-only" tabIndex={-1} data-page-title>{open ? SUBPAGES[open].label : labels[current]}</h1>
-        {open ? <SettingsCrumbs section={current} label={labels[current]} sub={open} narrow={narrow} labelOf={(entry) => labels[entry]} /> : null}
         <header className="settings-head">
-          <span className="settings-title" aria-hidden>{open ? SUBPAGES[open].label : labels[current]}</span>
+          <h1 className="settings-title" tabIndex={-1} data-page-title>{labels[current]}</h1>
         </header>
-        {/* A narrow window has room for the six group chips only, so the open group's pages sit above its settings. */}
-        {narrow && !open && <nav className="preferences-details" aria-label="Settings pages">
-          {activeSections.map(entry => <a key={entry} href={routeHref(sectionRoute(entry))}
-            onClick={() => { setTarget(null); setQuery(""); }} aria-current={entry === current ? "page" : undefined}>
-            {labels[entry] === selectedGroup ? "Overview" : labels[entry]}
-          </a>)}
-          {related.map(item => <a key={item.name} href={routeHref({ name: item.name })}>
-            {item.label}<ArrowUpRight size={12} aria-hidden />
-          </a>)}
-        </nav>}
         <div className="settings-scroll">
           <div className="settings-body">
             {note && dismissed !== note.key ? (
@@ -372,11 +459,9 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
             ) : null}
             {SCOPE_LINE_SECTIONS.has(current) ? <ScopeSentence /> : null}
             <SettingRowIds.Provider value={(title) => settingSearchId(current, title)}>
-              <SettingsSubPageContext.Provider value={open}>
-                <SettingsPanelBoundary key={current} section={current} fallback={fallback}>
-                  <View />
-                </SettingsPanelBoundary>
-              </SettingsSubPageContext.Provider>
+              <SettingsPanelBoundary key={current} section={current}>
+                <View />
+              </SettingsPanelBoundary>
             </SettingRowIds.Provider>
           </div>
         </div>

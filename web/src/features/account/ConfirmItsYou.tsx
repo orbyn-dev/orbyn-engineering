@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import "../../styles/pages.css";
 import { Field } from "../../ui/controls";
 import { NativeButton } from "../../ui/native";
 import { Dialog } from "../../ui/Dialog";
@@ -9,7 +10,8 @@ import { announceAccountChange } from "./changes";
 import { Failure } from "./Card";
 import { retryText } from "./codes";
 import { NETWORK_TEXT, problemOf, type Problem } from "./problem";
-import { useAfter, useCountdown, type Wait } from "./useCountdown";
+import { useWaited } from "../../lib/motion";
+import { useCountdown, type Wait } from "./useCountdown";
 
 /**
  * "Confirm it's you": the one dialog that asks for the password again before removing a device, signing out
@@ -45,7 +47,7 @@ export function ConfirmItsYou({ action, deviceId, policy, subject, confirmLabel 
   // The confirmation this dialog made and has not used: dropped if the dialog goes away without using it.
   const held = useRef<string | null>(null);
   const owner = useRef(0);
-  const spinning = useAfter(busy);
+  const spinning = useWaited(busy);
   const left = useCountdown(wait);
   const throttled = left !== null && left > 0;
 

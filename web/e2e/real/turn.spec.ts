@@ -74,7 +74,7 @@ test("the palette finds a message in another thread and opens at it", async ({ p
   const palette = page.getByRole("dialog", { name: "Search chats" });
   await palette.getByRole("combobox", { name: "Search" }).fill("zebrafish");
   await expect(palette.getByText("Messages")).toBeVisible();
-  await palette.getByRole("button", { name: /zebrafish/ }).first().click();
+  await palette.getByRole("option", { name: /zebrafish/ }).first().click();
   await expect(page).toHaveURL(new RegExp(`/threads/${id}`));
   await expect(page.locator("[data-revealed]")).toContainText("zebrafish");
 });
@@ -93,10 +93,10 @@ test("a question and an approval are answered from the composer", async ({ page 
   const id = decodeURIComponent(page.url().split("/threads/")[1] ?? "");
   await expect.poll(async () => (await service.api<Thread>("GET", `/api/threads/${id}`)).active_run, { timeout: 15_000 }).toBeNull();
   // The default access mode can run commands without prompting.
-  await page.getByRole("button", { name: /^Permissions: / }).click();
+  await page.getByRole("button", { name: "Composer actions" }).click();
+  await page.getByRole("menuitem", { name: /^Permissions: / }).click();
   await page.getByRole("menuitemradio", { name: "Supervised", exact: true }).click();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Permissions: Supervised", exact: true })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Permissions: Supervised", exact: true })).toBeVisible();
   await send(page, "[approve] change a file");
   await expect(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Deny", exact: true }).click();
@@ -116,7 +116,7 @@ test("a thread archives, comes back from Archive, and deletes", async ({ page })
   await page.goto(service.page);
   const row = page.locator("li[data-thread-item]").filter({ hasText: "Throwaway" });
   await row.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Archive thread" }).click();
+  await page.getByRole("menuitem", { name: "Archive chat" }).click();
   await expect(row).toHaveCount(0);
   await page.goto(`${service.page}#/settings/archive`);
   await page.getByRole("button", { name: "Unarchive" }).first().click();

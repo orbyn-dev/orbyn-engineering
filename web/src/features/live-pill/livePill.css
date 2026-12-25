@@ -1,0 +1,470 @@
+/* Always-on-top frosted-glass Floating Pill (Skydive Ready / Live Voice Orb / Approval & Takeover). */
+
+html:has(.lp-viewport),
+body:has(.lp-viewport) {
+  background: transparent !important;
+}
+
+.lp-viewport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 52px;
+  padding: 4px;
+  background: transparent;
+  font-family: var(--font-sans);
+  user-select: none;
+  -webkit-user-select: none;
+  box-sizing: border-box;
+}
+
+.lp-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-borderStrong) 88%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-raised) 84%, transparent);
+  color: var(--color-text);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow:
+    0 10px 30px color-mix(in srgb, var(--color-shadow) 88%, transparent),
+    inset 0 1px 0 var(--live-pill-highlight);
+  transition:
+    background-color var(--m-fast) var(--m-out),
+    border-color var(--m-fast) var(--m-out),
+    box-shadow var(--m-fast) var(--m-out);
+}
+
+.lp-pill[data-mode="approval"] {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-xl);
+}
+
+.lp-pill[data-mode="voice"] {
+  width: 100%;
+  padding: 7px 10px 7px 9px;
+}
+
+.lp-drag-handle {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 28px;
+  flex: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: grab;
+  padding: 0;
+  transition: color var(--m-fast) var(--m-out), background-color var(--m-fast) var(--m-out);
+}
+
+.lp-drag-handle:hover {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+
+.lp-drag-handle:active {
+  cursor: grabbing;
+}
+
+/* State 1: Skydive Ready Pill */
+.lp-ready-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 13px;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-onAccent);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--m-fast) var(--m-out),
+    transform var(--m-fast) var(--m-out);
+}
+
+.lp-ready-cta:hover {
+  background: var(--color-primaryHover);
+}
+
+.lp-ready-cta:active {
+  transform: scale(0.98);
+}
+
+.lp-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-surface) 78%, transparent);
+  color: var(--color-text);
+  cursor: pointer;
+  transition:
+    background-color var(--m-fast) var(--m-out),
+    border-color var(--m-fast) var(--m-out),
+    color var(--m-fast) var(--m-out);
+}
+
+.lp-icon-btn:hover:not(:disabled) {
+  background: var(--color-hover);
+  border-color: var(--color-borderHover);
+}
+
+.lp-icon-btn[aria-pressed="true"] {
+  background: var(--color-selected);
+  border-color: var(--color-borderHover);
+  color: var(--color-muted);
+}
+
+.lp-shortcut {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--color-sunken) 85%, transparent);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-kbd);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.lp-dismiss {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  opacity: 1;
+  transition:
+    opacity var(--m-fast) var(--m-out),
+    background-color var(--m-fast) var(--m-out),
+    color var(--m-fast) var(--m-out);
+}
+
+.lp-pill:hover .lp-dismiss,
+.lp-pill:focus-within .lp-dismiss,
+.lp-dismiss:focus-visible {
+  opacity: 1;
+}
+
+.lp-dismiss:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .lp-pill {
+    padding-block: 4px;
+  }
+
+  .lp-drag-handle,
+  .lp-dismiss {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .lp-dismiss {
+    opacity: 1;
+  }
+}
+
+/* State 2: Codex / Antigravity Live Voice Orb/Pill */
+.lp-orb {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: radial-gradient(
+    circle at 32% 30%,
+    var(--live-orb-light) 0%,
+    var(--live-orb-mid) 48%,
+    var(--live-orb-deep) 100%
+  );
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--live-orb-mid) 18%, transparent),
+    inset 0 2px 4px var(--live-orb-glint);
+  transition:
+    transform var(--m-base) var(--m-out),
+    box-shadow var(--m-base) var(--m-out);
+}
+
+.lp-orb[data-active="true"] {
+  transform: scale(1.04);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--live-orb-mid) 24%, transparent),
+    inset 0 2px 5px var(--live-orb-glint-active);
+}
+
+.lp-orb[data-muted="true"] {
+  background: radial-gradient(
+    circle at 32% 30%,
+    var(--color-muted) 0%,
+    var(--color-primary) 100%
+  );
+  box-shadow: none;
+  transform: none;
+}
+
+.lp-voice-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.lp-voice-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.lp-voice-title {
+  font-size: var(--text-meta);
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.lp-timer {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.lp-caption {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--color-textSoft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lp-voice-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.lp-end-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid color-mix(in srgb, var(--color-danger) 82%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--color-danger);
+  color: var(--color-onDanger);
+  font-family: var(--font-sans);
+  font-size: var(--text-meta);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter var(--m-fast) var(--m-out), transform var(--m-fast) var(--m-out);
+}
+
+.lp-end-btn:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.lp-end-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* State 3: Floating Approval / Takeover Pill */
+.lp-approval-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lp-approval-identity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.lp-status-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-warn);
+}
+
+.lp-status-dot[data-paused="true"] {
+  background: var(--color-danger);
+}
+
+.lp-approval-title {
+  font-size: var(--text-small);
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lp-app-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-chip);
+  color: var(--color-chipText);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.lp-approval-summary {
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-sunken) 90%, transparent);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lp-approval-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lp-approval-error {
+  margin: 0;
+  font-size: var(--text-caption);
+  color: var(--color-danger);
+  line-height: 1.35;
+}
+
+.lp-approval-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lp-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--color-btn-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--m-fast) var(--m-out),
+    border-color var(--m-fast) var(--m-out);
+}
+
+.lp-action-btn:hover:not(:disabled) {
+  background: var(--color-hover);
+  border-color: var(--color-borderHover);
+}
+
+.lp-action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.lp-action-btn-primary {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-onAccent);
+}
+
+.lp-action-btn-primary:hover:not(:disabled) {
+  border-color: var(--color-primaryHover);
+  background: var(--color-primaryHover);
+}
+
+.lp-action-btn-danger {
+  border-color: var(--color-dangerBorder);
+  background: var(--color-dangerSoft);
+  color: var(--color-danger);
+}
+
+.lp-action-btn-danger:hover:not(:disabled) {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-onDanger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-pill,
+  .lp-drag-handle,
+  .lp-ready-cta,
+  .lp-icon-btn,
+  .lp-dismiss,
+  .lp-orb,
+  .lp-end-btn,
+  .lp-action-btn {
+    transition: none;
+  }
+
+  .lp-orb[data-active="true"] {
+    transform: none;
+  }
+}

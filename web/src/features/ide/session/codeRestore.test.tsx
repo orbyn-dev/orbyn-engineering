@@ -30,7 +30,7 @@ it("renders the active editor before slow inactive reads, preserving dirty text,
   const session = sessionFor(root);
   const recovery = session.restore();
   await vi.waitFor(() => expect(finish).toBeDefined());
-  expect(api.read.mock.calls.map(([path]) => path)).toEqual([active, slow]);
+  expect(api.read.mock.calls.map(([path]) => path)).toEqual([active, ...docs.slice(0, -1).map(doc => doc.file.path)]);
   expect(session.store.getState()).toMatchObject({ active, terminal: true, tool: "Search" });
   const pending = pendingCodeChanges();
   expect(hasUnsavedCode()).toBe(true);

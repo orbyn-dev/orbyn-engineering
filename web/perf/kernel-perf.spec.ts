@@ -3,8 +3,8 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FAKE_ENGINE, startService, type Service } from "../e2e/real/service";
-import { browserTreeMemory, clearResources, daemonRssMb, journey, quietFrames, readResources, round, stats, twoFrames, type Journey, type Stats } from "./harness";
-import { measureInboxChatWarm, seedWorkerInboxThread, verifyInboxChatRoundTrip, type InboxThreadSeed } from "./inboxFixture";
+import { browserTreeMemory, clearResources, daemonRssMb, journey, mean, quietFrames, raw, readResources, round, stats, twoFrames, type Journey } from "./harness";
+import { INBOX_PLAN_MARKER, installInboxInterruption, measureInboxChatWarm, seedWorkerInboxThread, verifyInboxChatRoundTrip, verifyInboxThreadSwitch, type InboxThreadSeed } from "./inboxFixture";
 
 /**
  * Kernel pilot release UI performance matrix (maintainer harness; one candidate per run).
@@ -70,9 +70,10 @@ async function settled(threadId: string) {
   throw new Error(`thread ${threadId} did not settle`);
 }
 
-async function fresh() {
+async function fresh(initScript?: string) {
   const browser = await chromium.launch({ args: ["--in-process-gpu"] });
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
+  if (initScript) await context.addInitScript(initScript);
   const page = await context.newPage();
   page.on("pageerror", (error) => pageErrors.push(error.message));
   const cdp = await context.newCDPSession(page);
@@ -99,23 +100,6 @@ const INIT = `(() => {
   new MutationObserver(check).observe(document, { subtree: true, childList: true });
 })();`;
 
-async function freshWithInit() {
-  const browser = await chromium.launch({ args: ["--in-process-gpu"] });
-  const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
-  await context.addInitScript(INIT);
-  const page = await context.newPage();
-  page.on("pageerror", (error) => pageErrors.push(error.message));
-  const cdp = await context.newCDPSession(page);
-  await cdp.send("Performance.enable");
-  const heap = async () => {
-    await cdp.send("HeapProfiler.collectGarbage");
-    const { metrics } = await cdp.send("Performance.getMetrics");
-    const metric = (name: string) => metrics.find((m: { name: string }) => m.name === name)?.value ?? 0;
-    return { heap_used_mb: round((await metric("JSHeapUsedSize")) / 2 ** 20), dom_nodes: await metric("Nodes") };
-  };
-  return { browser, context, page, heap };
-}
-
 async function makeThread(title: string, turns: number): Promise<string> {
   const thread = await api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine, model: null, title, worktree: null, skill_profile: null });
   for (let n = 0; n < turns; n++) {
@@ -125,10 +109,10 @@ async function makeThread(title: string, turns: number): Promise<string> {
   return thread.id;
 }
 
-async function attachPlan(threadId: string) {
+async function attachPlan(threadId: string, marker?: string) {
   await api("POST", `/api/threads/${threadId}/session-plan`, {
     expected_revision: 0,
-    plan: { id: "", title: "Kernel hardening plan", markdown: "Measure, verify, reconcile.", constraints: "", steps: Array.from({ length: PLAN_STEPS }, (_, index) => ({ id: `s${index + 1}`, title: `Step ${index + 1}`, completed: false })) },
+    plan: { id: "", title: "Kernel hardening plan", markdown: "Measure, verify, reconcile.", constraints: "", steps: Array.from({ length: PLAN_STEPS }, (_, index) => ({ id: `s${index + 1}`, title: index === 0 && marker ? marker : `Step ${index + 1}`, completed: false })) },
   });
 }
 
@@ -151,7 +135,6 @@ async function seedCrewInbox() {
     const list = await api<{ items: { kind: string; thread_id?: string | null; name?: string }[] }>("GET", "/api/crew/needs-you");
     items = list.items;
     if (items.some((item) => item.kind === "could_not_start")) break;
-    await api("GET", "/api/crew/needs-you");
   }
   return { count: items.length, kinds: [...new Set(items.map((item) => item.kind))], thread_rows: items.filter((item) => item.thread_id).length };
 }
@@ -164,9 +147,6 @@ async function openThread(page: Page, id: string, title: string, checkMarker = t
 async function backHome(page: Page): Promise<Journey> {
   return journey(page, () => page.goBack().then(() => undefined), { selectors: [".home-stack"], pointer: false }, 30_000);
 }
-
-const mean = (journeys: Journey[], key: keyof Journey): Stats => stats(journeys.map((j) => j[key]));
-const raw = (journeys: Journey[]) => ({ page_ms: journeys.map((j) => j.page_ms), wall_ms: journeys.map((j) => j.wall_ms) });
 
 test.beforeAll(async () => {
   test.setTimeout(3_600_000);
@@ -194,7 +174,7 @@ test.beforeAll(async () => {
   report.briefing_seed = await seedBriefing();
   // Seed the worker-backed Crew task first (the 500 GB low-disk floor would otherwise refuse it),
   // then raise the floor for the low-disk Needs-you row.
-  inboxThreadSeed = await seedWorkerInboxThread(api, makeThread, attachPlan, settled);
+  inboxThreadSeed = await seedWorkerInboxThread(api, makeThread, (id) => attachPlan(id, INBOX_PLAN_MARKER), settled);
   report.crew_inbox_thread_seed = inboxThreadSeed;
   report.crew_inbox_seed = await seedCrewInbox();
   if ((report.crew_inbox_seed as { thread_rows: number }).thread_rows < 1) throw new Error("worker-backed Needs-you thread row missing from GET /api/crew/needs-you");
@@ -215,7 +195,7 @@ test("cold browser load (warm daemon), warm reload and idle memory", async () =>
   test.setTimeout(900_000);
   const cold: { first: number; lcp: number; cls: number; heap: number; nodes: number; wall: number }[] = [];
   for (let i = 0; i < COLD; i++) {
-    const { browser, page, heap } = await freshWithInit();
+    const { browser, page, heap } = await fresh(INIT);
     try {
       const wall = performance.now();
       await page.goto(service.page);
@@ -231,7 +211,7 @@ test("cold browser load (warm daemon), warm reload and idle memory", async () =>
       await browser.close();
     }
   }
-  const { browser, page } = await freshWithInit();
+  const { browser, page } = await fresh(INIT);
   const warm: { first: number; wall: number }[] = [];
   try {
     await page.goto(service.page);
@@ -246,7 +226,7 @@ test("cold browser load (warm daemon), warm reload and idle memory", async () =>
     await browser.close();
   }
   // True idle window: fresh browser, cold load, quiet 3 s, then daemon/browser memory.
-  const idleBrowser = await freshWithInit();
+  const idleBrowser = await fresh(INIT);
   const idle: Record<string, unknown>[] = [];
   try {
     await idleBrowser.page.goto(service.page);
@@ -338,39 +318,41 @@ test("Crew Activity opening and Return Briefing loading", async () => {
   try {
     await page.goto(`${service.page}#/crew/activity`);
     await expect(page.getByRole("heading", { name: "Project activity", exact: true })).toBeVisible({ timeout: 45_000 });
-    await expect(page.locator(".ch-activity-coverage")).toBeVisible({ timeout: 30_000 });
-    const summary = page.locator("details").filter({ has: page.locator("summary", { hasText: /^While you were away$/ }) }).locator("> summary");
-    await expect(summary).toBeVisible({ timeout: 30_000 });
-    const details = page.locator("details").filter({ has: page.locator("summary", { hasText: /^While you were away$/ }) });
-    const briefingTarget = { anyText: ["Return Briefing", "No updates yet."] };
+    await expect(page.locator(".ch-filter-bar")).toBeVisible({ timeout: 30_000 });
+    const reviewBriefing = page.getByRole("button", { name: "Review while you were away", exact: true });
+    await expect(reviewBriefing).toBeVisible({ timeout: 30_000 });
+    const backToActivity = page.getByRole("button", { name: "Back to Activity", exact: true });
+    const briefingTarget = { selectors: [".cng-dest"], anyText: ["Return Briefing", "No updates yet."] };
     for (let i = 0; i < 5; i++) {
-      await journey(page, () => summary.click(), briefingTarget, 30_000);
-      await summary.click();
-      await expect(details).not.toHaveAttribute("open", "");
+      await journey(page, () => reviewBriefing.click(), briefingTarget, 30_000);
+      await backToActivity.click();
+      await expect(page.locator(".ch-filter-bar")).toBeVisible({ timeout: 30_000 });
+      await expect(reviewBriefing).toBeVisible({ timeout: 30_000 });
     }
     const briefingJourneys: Journey[] = [];
     const briefingResources: { count: number; durations: number[] }[] = [];
     let briefingState = "unknown";
     for (let i = 0; i < ACT; i++) {
       await clearResources(page);
-      briefingJourneys.push(await journey(page, () => summary.click(), briefingTarget, 30_000));
+      briefingJourneys.push(await journey(page, () => reviewBriefing.click(), briefingTarget, 30_000));
       const entries = await readResources(page, "/briefing");
       briefingResources.push({ count: entries.length, durations: entries.map((entry) => entry.duration_ms) });
       briefingState = (await page.locator("section[aria-label=\"Return Briefing\"]").count()) > 0 ? "card" : (await page.getByText("No updates yet.", { exact: true }).count()) > 0 ? "empty" : "error";
-      await summary.click();
-      await expect(details).not.toHaveAttribute("open", "");
+      await backToActivity.click();
+      await expect(page.locator(".ch-filter-bar")).toBeVisible({ timeout: 30_000 });
+      await expect(reviewBriefing).toBeVisible({ timeout: 30_000 });
     }
     await page.goto(`${service.page}#/crew/team`);
     await expect(page.getByRole("heading", { name: "Project Crew", exact: true })).toBeVisible({ timeout: 45_000 });
     const activityNav = page.locator("a.nav-row").filter({ hasText: /^Activity/ }).first();
     for (let i = 0; i < 5; i++) {
-      await journey(page, () => activityNav.click(), { selectors: [".ch-activity-coverage"] });
+      await journey(page, () => activityNav.click(), { selectors: [".ch-filter-bar"] });
       await page.evaluate(() => { window.location.hash = "#/crew/team"; });
       await expect(page.getByRole("heading", { name: "Project Crew", exact: true })).toBeVisible({ timeout: 30_000 });
     }
     const activity: Journey[] = [];
     for (let i = 0; i < ACT; i++) {
-      activity.push(await journey(page, () => activityNav.click(), { selectors: [".ch-activity-coverage"] }));
+      activity.push(await journey(page, () => activityNav.click(), { selectors: [".ch-filter-bar"] }));
       await page.evaluate(() => { window.location.hash = "#/crew/team"; });
       await expect(page.getByRole("heading", { name: "Project Crew", exact: true })).toBeVisible({ timeout: 30_000 });
     }
@@ -427,10 +409,8 @@ test("Crew Inbox opening (Needs-you row) and session plan loading", async () => 
       planResources.push({ count: entries.length, durations: entries.map((entry) => entry.duration_ms) });
       await backHome(page);
     }
-    report.session_plan = { label: "thread open with attached plan (transcript + plan dock), not an isolated plan fetch", open_with_plan: { page_ms: mean(planJourneys, "page_ms"), wall_ms: mean(planJourneys, "wall_ms"), raw: raw(planJourneys) }, resources: { requests_per_open: planResources.map((r) => r.count), note: "observed 2 requests per thread open in the current UI (same in legacy and default; pre-existing, not gated)", duration_ms: planResources.flatMap((r) => r.durations) } };
-    // The current UI fetches /session-plan twice per thread open (2 in every sample, both arms); record
-    // the count and require at least one rather than treating the pre-existing double fetch as a regression.
-    expect(planResources.every((r) => r.count >= 1), "at least one GET /session-plan per thread open").toBe(true);
+    report.session_plan = { label: "thread open with attached plan (transcript + plan dock), not an isolated plan fetch", open_with_plan: { page_ms: mean(planJourneys, "page_ms"), wall_ms: mean(planJourneys, "wall_ms"), raw: raw(planJourneys) }, resources: { requests_per_open: planResources.map((r) => r.count), duration_ms: planResources.flatMap((r) => r.durations) } };
+    expect(planResources.every((r) => r.count <= 1), "at most one GET /session-plan per thread open").toBe(true);
   } finally {
     await browser.close();
   }
@@ -458,6 +438,27 @@ test("Crew Inbox <-> chat round-trip: state preservation, request dedup and timi
     await warmCtx.browser.close();
   }
 });
+
+for (const reconnect of [false, true]) {
+  test(`Crew Inbox <-> chat across threads with a delayed plan response${reconnect ? " and reconnect" : ""}`, async () => {
+    const { browser, page } = await fresh();
+    try {
+      if (reconnect) {
+        // A sidebar hover starts a separate ten-second prefetch. Isolate the visible subscriber here.
+        await installInboxInterruption(page, inboxThreadSeed.thread_id);
+        await page.goto(`${service.page}#/threads/${threadLong}`);
+      } else {
+        await page.goto(service.page);
+        await expect(page.locator("li[data-thread-item]").first()).toBeVisible({ timeout: 30_000 });
+        await openThread(page, threadLong, "Kernel long thread", false);
+      }
+      report[reconnect ? "crew_inbox_reconnect" : "crew_inbox_switch"] =
+        await verifyInboxThreadSwitch(page, threadLong, inboxThreadSeed, reconnect);
+    } finally {
+      await browser.close();
+    }
+  });
+}
 
 test("large conversation history open and memory", async () => {
   test.setTimeout(1_200_000);

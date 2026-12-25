@@ -1,12 +1,12 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ContributionErrorBoundary, ContributionHost, orderContributions, resolveContributionSurfaceMode, setContributionSurfaceModeForTest, validateContributionEntries, type ContributionEntry } from "./registry";
+import { ContributionErrorBoundary, ContributionHost, orderContributions, validateContributionEntries, type ContributionEntry } from "./registry";
 
 const entry = (id: string, order = 0, extra: Partial<ContributionEntry<{ on?: boolean }>> = {}): ContributionEntry<{ on?: boolean }> => ({
   id, order, render: () => <span>{id}</span>, ...extra,
 });
 
-afterEach(() => { setContributionSurfaceModeForTest(null); vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe("contribution registry", () => {
   it("rejects non-string, malformed, and duplicate IDs in dev/test and logs+dedupes in prod", () => {
@@ -20,12 +20,9 @@ describe("contribution registry", () => {
     expect(err).toHaveBeenCalledTimes(3);
   });
 
-  it("orders deterministically by (order, id) and resolves surface mode override", () => {
+  it("orders deterministically by (order, id)", () => {
     const ordered = orderContributions([entry("b.row", 20), entry("a.row", 20), entry("first", 10), entry("a.row-2", 20)]);
     expect(ordered.map((e) => e.id)).toEqual(["first", "a.row", "a.row-2", "b.row"]);
-    expect(resolveContributionSurfaceMode()).toBe("contributions");
-    setContributionSurfaceModeForTest("fallback");
-    expect(resolveContributionSurfaceMode()).toBe("fallback");
   });
 
   it("isolates throwing render and throwing fallback (sync or component) without unmounting siblings", () => {

@@ -185,11 +185,68 @@ async fn a_task_changes_by_id_and_keeps_what_it_earned() {
     let elsewhere = dir.path().join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
     let foreign_project = service.project(&elsewhere, true).await;
+    let mut retargeted = body("Retargeted");
+    retargeted["id"] = json!(id);
+    retargeted["project_id"] = json!(foreign_project);
+    let (code, _) = service.send("/api/tasks", retargeted).await;
+    assert_eq!(code, 400);
+    let saved = service.json("/api/tasks").await;
+    assert_eq!(saved[0]["project_id"], project);
+    assert_eq!(saved[0]["name"], "Quiet");
+
     let foreign = service.thread(&foreign_project, "codex").await;
     let mut pointed = body("x");
     pointed["thread_id"] = json!(foreign);
     let (code, _) = put_task(&service, &id, pointed).await;
     assert_eq!(code, 404);
+    service.stop().await;
+}
+
+#[tokio::test]
+async fn a_task_refuses_a_moved_thread_until_it_returns_to_its_project() {
+    let dir = TempDir::new();
+    let (service, thread) = setup(&dir, engines(), "codex").await;
+    let project = project_of(&service, &thread).await;
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let other = service.project(&elsewhere, true).await;
+    let (code, task) = service
+        .send(
+            "/api/tasks",
+            json!({
+                "project_id": project, "thread_id": thread, "name": "Bound", "prompt": "hi",
+                "engine": "codex", "schedule": { "kind": "interval", "every_minutes": 30 }
+            }),
+        )
+        .await;
+    assert_eq!(code, 200, "{task}");
+    let id = task["id"].as_str().unwrap();
+    let target = format!("/api/threads/{thread}/project");
+    let run = format!("/api/tasks/{id}/run");
+    let (code, moved) = service.send(&target, json!({"project_id": other})).await;
+    assert_eq!(code, 200, "{moved}");
+    let (code, error) = service.send(&run, json!({})).await;
+    assert_eq!(code, 404, "{error}");
+    let history = service.json(&format!("/api/tasks/{id}/runs")).await;
+    assert_eq!(history[0]["outcome"], "refused");
+    assert!(history[0]["thread_id"].is_null());
+    assert!(history[0]["error"].is_string());
+    assert_eq!(
+        service.json(&format!("/api/threads/{thread}/queue")).await,
+        json!([])
+    );
+
+    // Move the thread back before its first run so the bound task can execute.
+    let (code, restored) = service.send(&target, json!({"project_id": project})).await;
+    assert_eq!(code, 200, "{restored}");
+    let (code, started) = service.send(&run, json!({})).await;
+    assert_eq!(code, 202, "{started}");
+    assert_eq!(started["thread_id"], thread);
+    assert_eq!(service.finished(&thread).await, "completed");
+
+    // Once the thread has run, moving it to another project is refused.
+    let (code, _) = service.send(&target, json!({"project_id": other})).await;
+    assert_eq!(code, 400);
     service.stop().await;
 }
 

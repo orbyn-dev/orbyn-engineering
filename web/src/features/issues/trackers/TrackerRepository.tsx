@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../../ui/controls";
 import { issuesApi } from "../api";
 import { TRACKER_NAMES, type ProjectIssueBinding, type TrackerKind, type TrackerScopes } from "../contract";
@@ -34,7 +34,7 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
   // Set on every mount: StrictMode runs mount, cleanup, mount, and a guard only cleared on cleanup would stay false.
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const asked = useRef<AbortController | null>(null);
-  const load = (search: string) => {
+  const load = useCallback((search: string) => {
     asked.current?.abort();
     const one = new AbortController();
     asked.current = one;
@@ -43,9 +43,8 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
       (data) => { if (!one.signal.aborted) setRead({ status: "ready", data, message: "" }); },
       (failure: unknown) => { if (!one.signal.aborted) setRead({ status: "error", data: null, message: reasonOf(failure) }); },
     );
-  };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- one read per filter text; `load` only closes over the tracker.
-  useEffect(() => { load(filter.trim()); return () => asked.current?.abort(); }, [filter]);
+  }, [tracker]);
+  useEffect(() => { load(filter.trim()); return () => asked.current?.abort(); }, [filter, load]);
 
   const listing = read.data?.can_list === true;
   const value = listing ? picked : typed.trim();
@@ -106,8 +105,8 @@ function Editor({ tracker, projectId, bound, onDone }: { tracker: TrackerKind; p
   );
 }
 
-/** The Repository row of one connected tracker for the open project. `binding` is the project's one binding, or `null`. */
-export function RepositoryRow({ tracker, projectId, binding, onChanged }: { tracker: TrackerKind; projectId: string; binding: ProjectIssueBinding | null; onChanged(): void }) {
+/** The Repository row of one connected tracker for the open project. `binding` is the project's one binding, or `null`; `projectName` names the target when a project picker chooses it. */
+export function RepositoryRow({ tracker, projectId, projectName = null, binding, onChanged }: { tracker: TrackerKind; projectId: string; projectName?: string | null; binding: ProjectIssueBinding | null; onChanged(): void }) {
   const mine = binding !== null && binding.tracker === tracker ? binding.scope : null;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -132,7 +131,7 @@ export function RepositoryRow({ tracker, projectId, binding, onChanged }: { trac
     <div role="row" className="set-tr trk-row trk-repo" data-tracker={tracker}>
       <span role="cell" />
       <span role="cell" className="trk-repo-body">
-        <span className="sub">Repository</span>
+        <span className="sub">Repository{projectName ? ` for ${projectName}` : ""}</span>
         {editing ? null : <span className={mine === null ? "trk-repo-none" : "trk-repo-value"}>{mine ?? "None chosen"}</span>}
         {mine === null && !editing ? <span className="sub">New issue stays off until a repository is chosen.</span> : null}
         {editing ? <Editor tracker={tracker} projectId={projectId} bound={mine} onDone={(changed) => { setEditing(false); if (changed) onChanged(); }} /> : null}

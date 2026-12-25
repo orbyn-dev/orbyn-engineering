@@ -150,4 +150,42 @@ describe("job log mock", () => {
     const running = api.handle("GET", "/api/crew/threads/t-approval/jobs/job-approval-test/log").body as CrewJobLog;
     expect(running).toMatchObject({ available: true, ended: false, truncated: true });
   });
+
+  it("crew-continuity seeds a continuous profile, stopped/stalled siblings and a past-window Continuous run", () => {
+    api.reset("crew-continuity");
+    const live = session("t-tools-live").body;
+    expect(live.policy?.effective_policy.mode).toBe("continuous");
+    expect(live.workers.map((worker) => worker.stop_code)).toEqual(["stopped", "stalled", "stopped"]);
+    const approval = session("t-approval").body;
+    expect(approval.policy?.effective_policy.mode).toBe("continuous");
+    expect(approval.workers[0]).toMatchObject({ group: "running", turns_used: 24 });
+    const profile = api.handle("GET", "/api/crew/projects/p-app/profile").body as { execution_policy?: unknown };
+    expect(profile.execution_policy).toEqual({ version: 1, mode: "continuous" });
+    const bots = api.handle("GET", "/api/crew/threads/t-tools-live/bots").body as { bots: { bot_id: string; last_summary?: string }[] };
+    expect(bots.bots.find((bot) => bot.bot_id === "build")?.last_summary).toBe("Stopped");
+  });
+});
+
+describe("crew nextgen mock", () => {
+  it("serves briefing, reality, maintenance and the repair proposal Inbox item", () => {
+    api.reset("crew-nextgen");
+    const briefing = api.handle("GET", "/api/crew/projects/p-app/briefing");
+    expect(briefing.status).toBe(200);
+    expect(briefing.body).toMatchObject({ projectId: "p-app", pausedRoutineReceipts: [{ routineId: "rt-review" }] });
+    const reality = api.handle("GET", "/api/crew/projects/p-app/reality");
+    expect(reality.body).toMatchObject({ runs: [{ id: "run-compared", status: "no_winner" }] });
+    const maintenance = api.handle("GET", "/api/crew/projects/p-app/maintenance");
+    expect(maintenance.body).toMatchObject({ features: expect.arrayContaining([expect.objectContaining({ id: "feat-format", healthState: "at_risk" })]) });
+    expect(api.handle("GET", "/api/crew/projects/p-app/continuity").body).toMatchObject({ checkpoints: [expect.objectContaining({ id: "ckpt-restart", status: "paused_for_owner" })] });
+    expect(api.handle("GET", "/api/crew/projects/p-app/workspaces").body).toMatchObject({ workspaces: [expect.objectContaining({ id: "ws-1" })], grants: [expect.objectContaining({ id: "gr-1", scope: "read" })] });
+    expect(api.handle("GET", "/api/crew/projects/p-app/always-on").body).toMatchObject({ observations: [expect.objectContaining({ id: "obs-1", kind: "design_drift", status: "open" })] });
+    const inbox = api.handle("GET", "/api/crew/needs-you");
+    expect(inbox.body).toMatchObject({ items: [expect.objectContaining({ kind: "repair_proposal", id: "prop-format" })] });
+  });
+  it("serves proposed runs and mutating actions", () => {
+    api.reset("crew-nextgen-proposed");
+    expect(api.handle("GET", "/api/crew/projects/p-app/reality").body).toMatchObject({ runs: [{ id: "run-proposed", status: "proposed" }] });
+    expect(api.handle("POST", "/api/crew/projects/p-app/maintenance/watcher", { enabled: false }).body).toMatchObject({ features: expect.arrayContaining([expect.objectContaining({ watcherEnabled: false })]) });
+    expect(api.handle("POST", "/api/crew/projects/p-app/routines/rt-review/approve", { sourceRevision: "a41c9e2" }).body).toMatchObject({ status: "completed" });
+  });
 });

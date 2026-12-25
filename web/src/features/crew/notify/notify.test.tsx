@@ -10,6 +10,7 @@ import { installMockFetch } from "../../../test-support";
 import { resetPollCoordinator } from "../needsyou/poll/coordinator";
 import { useNeedsYou } from "../needsyou/useNeedsYou";
 import { isNeedsYouTriggerEnabled } from "./triggers";
+import { advance, flush, SentNotification } from "./test-support";
 import { CREW_NOTIFY_FIRST_POLL_MS, CREW_NOTIFY_POLL_MS, CREW_NOTIFY_WINDOW_MS, useCrewNotifications } from "./useCrewNotifications";
 
 function Probe() {
@@ -34,16 +35,6 @@ function setVisibility(state: DocumentVisibilityState): void {
   });
 }
 
-/** The system notification the hook makes: the title, the options and the click it installs. */
-class SentNotification {
-  static permission: NotificationPermission = "granted";
-  onclick: (() => void) | null = null;
-  readonly close = vi.fn();
-  constructor(readonly title: string, readonly options?: { body?: string; tag?: string }) {
-    sent.push(this);
-  }
-}
-
 const ALL_TRIGGERS: CrewNotificationTriggers = {
   questions: true,
   approvals: true,
@@ -60,7 +51,7 @@ const NO_TRIGGERS: CrewNotificationTriggers = {
   dailyDigest: false,
 };
 
-let sent: SentNotification[] = [];
+const sent = SentNotification.sent;
 let mock: MockApi;
 
 beforeEach(() => {
@@ -68,7 +59,7 @@ beforeEach(() => {
   resetPollCoordinator();
   setVisibility("visible");
   mock = installMockFetch();
-  sent = [];
+  sent.length = 0;
   SentNotification.permission = "granted";
   useUi.setState({
     toasts: [],
@@ -90,20 +81,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-
-/** Settles the reads and state updates a timer callback starts. */
-const flush = () =>
-  act(async () => {
-    for (let step = 0; step < 10; step += 1) await Promise.resolve();
-  });
-
-/** Advances fake time and lets the requests it starts finish. */
-const advance = async (ms: number) => {
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(ms);
-  });
-  await flush();
-};
 
 async function open(scenario: string) {
   mock.reset(scenario as Parameters<MockApi["reset"]>[0]);

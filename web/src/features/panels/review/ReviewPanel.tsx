@@ -8,6 +8,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Button } from "../../../ui/controls";
 import { NativeSelect } from "../../../ui/native";
 import { Empty } from "../../../product/ui/states";
+import { openThreadFileInCode } from "../files/openInEditor";
 import { ForgeComments } from "./ForgeComments";
 import { SendAllDialog } from "./SendAllDialog";
 import { forgeGroups, useForgeComments } from "./useForgeComments";
@@ -35,11 +36,16 @@ function Item({ threadId, chip, sent, waiting }: { threadId: string; chip: Revie
   return <li className="review-item" data-state={sent ? "open" : "draft"}>
     <div className="review-item-head">
       <button type="button" className="review-path" title={chip.path} aria-label={`Open ${chipLabel(chip)}`}
-        onClick={() => useUi.getState().revealFile(chip.path, chip.line, { threadId, cwd: chip.sourceCwd ?? cwd ?? "" }, chip.repoId)}>
+        onClick={() => void openThreadFileInCode(threadId, chip.path, {
+          line: chip.line,
+          endLine: chip.endLine ?? null,
+          cwd: chip.sourceCwd ?? cwd ?? "",
+          repoId: chip.repoId,
+        })}>
         <bdi>{chipLabel(chip)}</bdi>
       </button>
       {sent ? <span className="review-badge">{waiting ? "Waiting for the agent" : "Sent"}</span>
-        : <><span className="review-badge">Not sent</span><span className="review-badge">Draft</span></>}
+        : <span className="review-badge">Draft</span>}
       {chip.stale ? <span className="review-badge" data-tone="warn" title="The file was edited: this text may have changed or moved">Out of date</span> : null}
     </div>
     {text === null ? <p className="review-comment">{chip.comment}</p> : <>
@@ -74,12 +80,12 @@ export function ReviewPanel({ threadId }: { threadId: string }) {
   const forge = forgeGroups(forgeRead.data);
   if (!thread) {
     return drafts.length === 0 && open.length === 0
-      ? <Empty title="No comments yet"><p className="t3">Click a line number in Changes to comment.</p></Empty>
+      ? <Empty title="No review comments" />
       : null;
   }
   if (drafts.length === 0 && open.length === 0 && forge.open.length === 0 && forge.resolved.length === 0
     && forgeRead.status === "ready") {
-    return <Empty title="No comments yet"><p className="t3">Click a line number in Changes to comment.</p></Empty>;
+    return <Empty title="No review comments" />;
   }
   const forgeFiles = [...forge.open, ...forge.resolved].flatMap((item) => item.path === null ? [] : [item.path]);
   const files = [...new Set([...drafts, ...open].map((chip) => chip.path).concat(forgeFiles))];

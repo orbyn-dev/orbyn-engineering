@@ -197,7 +197,7 @@ describe("voice API endpoints", () => {
     stopPre();
   });
 
-  it("streams live start, transcript, and stop updates through installMockFetch", async () => {
+  it("reports unavailable voice status and rejects starts through installMockFetch", async () => {
     const mock = installMockFetch();
     const statuses: VoiceStatus[] = [];
     const transcripts: VoiceTranscriptEvent[] = [];
@@ -209,28 +209,35 @@ describe("voice API endpoints", () => {
 
     await waitFor(() => expect(statuses).toHaveLength(1));
     expect(statuses[0]?.listening).toBe(false);
+    expect(statuses[0]?.ready).toBe(false);
+    expect(statuses[0]?.error).toContain("unavailable");
 
-    const started = await api.voiceStart({ active_app_id: "figma" });
-    expect(started.listening).toBe(true);
-    expect(started.ready).toBe(true);
-
-    await waitFor(() => {
-      expect(statuses.some((s) => s.listening)).toBe(true);
-      expect(transcripts.some((t) => t.session_id === started.session_id)).toBe(true);
+    await expect(api.voiceStart({ active_app_id: "figma" })).rejects.toThrow(
+      "Streaming Voice is disabled in settings.",
+    );
+    mock.handle("PUT", "/api/voice/config", {
+      enabled: true,
+      engine: "builtin_sherpa",
+      hotkey: "Option+Space",
+      floating_pill: true,
+      tts_replies: false,
+      include_active_window_default: false,
     });
+    await expect(api.voiceStart({ active_app_id: "figma" })).rejects.toThrow(/unavailable/);
 
     mock.plugins.emitVoiceTranscript({
-      session_id: started.session_id,
+      session_id: "vs-mock",
       text: "Click Export in Figma",
       is_final: true,
       vad_active: false,
       active_app_id: "figma",
     });
+    await waitFor(() => expect(transcripts.some((t) => t.text === "Click Export in Figma")).toBe(true));
 
     const stopped = await api.voiceStop();
     expect(stopped).toEqual({
-      stopped: true,
-      session_id: started.session_id,
+      stopped: false,
+      session_id: null,
       last_transcript: "Click Export in Figma",
     });
 
@@ -245,52 +252,66 @@ describe("mock plugins voice & computer-consent scenario", () => {
     const frames: Array<{ event: string; data: unknown }> = [];
     const unsub = mock.plugins.subscribeVoice((frame) => frames.push(frame));
 
-    const startRes = mock.handle("POST", "/api/voice/start", { active_app_id: "com.apple.Safari" });
-    expect(startRes.status).toBe(200);
-    expect(startRes.body).toMatchObject({
-      listening: true,
+    expect(mock.handle("GET", "/api/voice/status").body).toMatchObject({
+      ready: false,
+      model_installed: false,
+      listening: false,
+      error: "The built-in speech recognizer is unavailable in this build.",
+    });
+
+    const disabledStart = mock.handle("POST", "/api/voice/start", {});
+    expect(disabledStart.status).toBe(400);
+    expect(disabledStart.body).toMatchObject({
+      code: "invalid_input",
+      message: "Streaming Voice is disabled in settings.",
+    });
+
+    const invalidHotkey = mock.handle("PUT", "/api/voice/config", {
+      enabled: true,
       engine: "builtin_sherpa",
-      ready: true,
-      error: null,
+      hotkey: "Space",
+      floating_pill: true,
+      tts_replies: false,
+      include_active_window_default: false,
     });
-    const sessionId = (startRes.body as { session_id: string }).session_id;
-    expect(mock.handle("GET", "/api/voice/status").body).toMatchObject({ listening: true });
-    expect(frames.some((f) => f.event === "status")).toBe(true);
-    expect(frames.some((f) => f.event === "transcript")).toBe(true);
+    expect(invalidHotkey.status).toBe(400);
 
-    mock.plugins.emitVoiceTranscript({
-      session_id: sessionId,
-      text: "Summarize open PRs",
-      is_final: true,
-      vad_active: false,
-    });
-
-    const stopRes = mock.handle("POST", "/api/voice/stop");
-    expect(stopRes.status).toBe(200);
-    expect(stopRes.body).toEqual({
-      stopped: true,
-      session_id: sessionId,
-      last_transcript: "Summarize open PRs",
-    });
-    expect(mock.handle("GET", "/api/voice/status").body).toMatchObject({ listening: false });
-
-    const disableRes = mock.handle("PUT", "/api/voice/config", {
-      enabled: false,
+    const enableRes = mock.handle("PUT", "/api/voice/config", {
+      enabled: true,
       engine: "builtin_sherpa",
       hotkey: "Option+Space",
       floating_pill: true,
       tts_replies: false,
       include_active_window_default: false,
     });
-    expect(disableRes.status).toBe(200);
+    expect(enableRes.status).toBe(200);
 
-    const disabledStart = mock.handle("POST", "/api/voice/start", {});
-    expect(disabledStart.status).toBe(200);
-    expect(disabledStart.body).toMatchObject({
-      listening: true,
-      ready: false,
-      error: "Streaming Voice is disabled.",
+    const unavailableStart = mock.handle("POST", "/api/voice/start", {
+      active_app_id: "com.apple.Safari",
     });
+    expect(unavailableStart.status).toBe(400);
+    expect(unavailableStart.body).toMatchObject({
+      code: "invalid_input",
+      message: expect.stringContaining("unavailable"),
+    });
+
+    mock.plugins.emitVoiceTranscript({
+      session_id: "vs-mock",
+      text: "Summarize open PRs",
+      is_final: true,
+      vad_active: false,
+    });
+    expect(frames.some((f) => f.event === "transcript")).toBe(true);
+
+    const stopRes = mock.handle("POST", "/api/voice/stop");
+    expect(stopRes.status).toBe(200);
+    expect(stopRes.body).toEqual({
+      stopped: false,
+      session_id: null,
+      last_transcript: "Summarize open PRs",
+    });
+    expect(frames.some((f) => f.event === "status")).toBe(true);
+    expect(mock.handle("GET", "/api/voice/status").body).toMatchObject({ listening: false });
     unsub();
   });
 
@@ -343,5 +364,184 @@ describe("mock plugins voice & computer-consent scenario", () => {
     expect(mock.threads.some((t) => t.id === "t-approval" && t.active_run?.id === "r-approval")).toBe(
       true,
     );
+  });
+
+  it("sends optional { muted } payload on POST /api/voice/tts/stop while keeping barge-in body empty", async () => {
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+      return new Response(
+        JSON.stringify({ stopped: body.muted !== false, muted: Boolean(body.muted) }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await api.voiceStopTts();
+    await api.voiceStopTts({ muted: true });
+    await api.voiceStopTts({ muted: false });
+
+    expect(fetchMock.mock.calls.map(([url, init]) => [String(url), init?.method, init?.body])).toEqual([
+      ["/api/voice/tts/stop", "POST", "{}"],
+      ["/api/voice/tts/stop", "POST", JSON.stringify({ muted: true })],
+      ["/api/voice/tts/stop", "POST", JSON.stringify({ muted: false })],
+    ]);
+  });
+
+  it("calls voiceLiveStatus, voiceLiveStart, voiceLiveStop, voiceCatalog, and voicePreview endpoints", async () => {
+    const mock = installMockFetch();
+    mock.handle("PUT", "/api/voice/config", {
+      enabled: true,
+      engine: "builtin_sherpa",
+      hotkey: "Option+Space",
+      floating_pill: true,
+      tts_replies: false,
+      include_active_window_default: false,
+      live_provider: "local_hybrid",
+    });
+
+    const catalog = await api.voiceCatalog();
+    expect(catalog.voices.map((v) => v.id)).toContain("sage");
+
+    const preview = await api.voicePreview({ voice_id: "sage", speed: 1.1, language: "auto" });
+    expect(preview).toMatchObject({ ok: true, voice_id: "sage" });
+
+    const beforeStatus = await api.voiceLiveStatus();
+    expect(beforeStatus.active).toBe(false);
+
+    const started = await api.voiceLiveStart({ thread_id: "t-done", voice_name: "sage", tts_rate: 1.1, external_audio: true });
+    expect(started.active).toBe(true);
+    expect(started.thread_id).toBe("t-done");
+    expect(started.muted).toBe(false);
+
+    const muted = await api.voiceLiveMute({ muted: true });
+    expect(muted).toEqual({ ok: true, muted: true });
+    expect((await api.voiceLiveStatus()).muted).toBe(true);
+
+    const mutedTranscript = await api.voiceLiveTranscript({ text: "ignored", is_final: true });
+    expect(mutedTranscript).toEqual({ ok: true, accepted: false, muted: true });
+
+    const unmuted = await api.voiceLiveMute({ muted: false });
+    expect(unmuted).toEqual({ ok: true, muted: false });
+
+    const acceptedTranscript = await api.voiceLiveTranscript({ text: "hello chief", is_final: true });
+    expect(acceptedTranscript).toEqual({ ok: true, accepted: true, muted: false });
+
+    const acceptedAudio = await api.voiceLiveAudio({ pcm16_base64: "AAAA", sample_rate_hz: 16000 });
+    expect(acceptedAudio).toEqual({ ok: true, accepted: true, muted: false });
+
+    const interrupted = await api.voiceLiveInterrupt();
+    expect(interrupted).toEqual({ ok: true });
+
+    const stopped = await api.voiceLiveStop();
+    expect(stopped.stopped).toBe(true);
+  });
+
+  it("parses structured Live Talker SSE events across split chunks and aborts cleanly", async () => {
+    sessionStorage.setItem("orbyn.token", "live-secret");
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      sseResponse([
+        'event: status\ndata: {"active":true,"provider":"openai_realtime","locale":"en-US","tools":[],"screen_frames_enabled":false,"key_configured":true,"muted":false}\n\n',
+        'event: listening\ndata: {"type":"listening"}\n\n',
+        'event: user_transcript\ndata: {"type":"user_transcript","text":"Check ',
+        'CI","is_final":true}\n\n',
+        'event: assistant_text\ndata: {"type":"assistant_text","text":"All green.","is_final":true}\n\n',
+        'event: muted\ndata: {"type":"muted","muted":true}\n\n',
+        'event: barged_in\ndata: {"type":"barged_in"}\n\n',
+        'event: stopped_by_voice\ndata: {"type":"stopped_by_voice"}\n\n',
+        'event: error\ndata: {"type":"error","message":"Upstream reset"}\n\n',
+        'event: closed\ndata: {"type":"closed"}\n\n',
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events: string[] = [];
+    const controller = new AbortController();
+    const stop = api.subscribeVoiceLiveStream(
+      {
+        onEvent: (ev) => events.push(ev.type),
+      },
+      controller.signal,
+    );
+
+    await waitFor(() => expect(events).toHaveLength(9));
+    expect(events).toEqual([
+      "status",
+      "listening",
+      "user_transcript",
+      "assistant_text",
+      "muted",
+      "barged_in",
+      "stopped_by_voice",
+      "error",
+      "closed",
+    ]);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/voice/live/stream",
+      expect.objectContaining({
+        credentials: "same-origin",
+        headers: {
+          Authorization: "Bearer live-secret",
+          Accept: "text/event-stream",
+        },
+      }),
+    );
+    stop();
+  });
+
+  it("drops malformed Live Talker status frames missing required fields", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      sseResponse([
+        'event: status\ndata: {"active":true,"provider":"unknown_provider"}\n\n',
+        'event: status\ndata: {"active":true,"provider":"openai_realtime","locale":"en-US","tools":["x"],"screen_frames_enabled":false,"key_configured":true}\n\n',
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const statuses: unknown[] = [];
+    const stop = api.subscribeVoiceLiveStream({ onStatus: (status) => statuses.push(status) });
+
+    await waitFor(() => expect(statuses).toHaveLength(1));
+    expect(statuses[0]).toMatchObject({ active: true, provider: "openai_realtime", tools: ["x"] });
+    stop();
+  });
+
+  it("parses all 6 turn_notice SSE kinds across split chunks, ignores invalid kinds, and exposes steer_task in mock tools", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      sseResponse([
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"merged","message":"Merged ',
+        'into previous turn."}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"steered","message":"Added to the active turn."}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"queued","message":"Queued for Chief of Staff."}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"thinking","message":"Thinking…"}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"working_in_background","message":"Running in background."}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"waiting_for_more","message":"Listening…"}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"bogus_kind","message":"ignored"}\n\n',
+        'event: turn_notice\ndata: {"type":"turn_notice","kind":"queued"}\n\n',
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const notices: Array<{ kind: string; message: string }> = [];
+    const stop = api.subscribeVoiceLiveStream({
+      onEvent: (ev) => {
+        if (ev.type === "turn_notice") notices.push({ kind: ev.kind, message: ev.message });
+      },
+    });
+
+    await waitFor(() => expect(notices).toHaveLength(6));
+    expect(notices).toEqual([
+      { kind: "merged", message: "Merged into previous turn." },
+      { kind: "steered", message: "Added to the active turn." },
+      { kind: "queued", message: "Queued for Chief of Staff." },
+      { kind: "thinking", message: "Thinking…" },
+      { kind: "working_in_background", message: "Running in background." },
+      { kind: "waiting_for_more", message: "Listening…" },
+    ]);
+    stop();
+
+    const mock = createMockApi({ stepMs: 0 });
+    expect(mock.plugins.liveSnapshot().tools).toContain("steer_task");
+    mock.reset("computer-consent");
+    expect(mock.plugins.liveSnapshot().tools).toContain("steer_task");
   });
 });

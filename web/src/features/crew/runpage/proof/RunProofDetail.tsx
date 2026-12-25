@@ -31,7 +31,7 @@ export interface RunProofDetailProps {
 /**
  * "Run proof" detail: claim → inputs → commit/tree/environment → check/review receipt →
  * freshness → recorded/links. The Verify action runs only on click and signs only the final
- * work task; signed_at is never shown before an explicit verify response.
+ * work task; the signing time is never shown before an explicit verify response.
  */
 export function RunProofDetail({
   detail,
@@ -115,7 +115,7 @@ export function RunProofDetail({
               {summary.inputs.checks}
             </p>
             <p>
-              Brief digest (brief_digest): {summary.inputs.briefDigest}
+              Brief digest: {summary.inputs.briefDigest}
               {summary.inputs.briefDigest === "Not recorded" ? "" : " (worker context brief; not a check or review receipt)"} ·
               Scenario/fixture and input/grant freshness: {summary.inputs.scenario}
             </p>

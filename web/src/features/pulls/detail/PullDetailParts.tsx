@@ -12,7 +12,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { PageBar } from "../../../product/ui/PageBar";
 import { baseChangeAllowed } from "../model/pullModel";
 import { PullDetailBlocksSkeleton, SignedOutBlock, UnreachableBlock } from "./PullDetailBlocks";
-import { navigate } from "../../../product/state/route";
+import { navigate, routeHref } from "../../../product/state/route";
 
 export type Tab = "summary" | "guide" | "timeline" | "code" | "checks" | "run";
 
@@ -28,7 +28,7 @@ export function PullPageHead({ title, sub, mark, actions }: { title: ReactNode; 
   const width = useLayoutWidth();
   return (
     <PageBar back={{ name: "pulls" }} actions={actions}>
-      {!isWide(width) && width !== "phone" && <a href="#/pulls" className="icon-btn" aria-label="Back to pull requests"><ArrowLeft size={16} aria-hidden /></a>}
+      {!isWide(width) && width !== "phone" && <a href={routeHref({ name: "pulls" })} className="icon-btn" aria-label="Back to pull requests"><ArrowLeft size={16} aria-hidden /></a>}
       {title}
       {mark}
       <span className="pull-sub">{sub}</span>
@@ -170,11 +170,12 @@ export function BaseBranch({
 type PageHead = (title: ReactNode, pill?: ReactNode) => ReactNode;
 
 /** The pull request while its first read runs: the page's skeleton, or a plain loading row in the panel. */
-export function pullDetailLoading({ page, number, pageHead }: { page: boolean; number: number; pageHead: PageHead }) {
+export function pullDetailLoading({ page, number, pageHead, topNotice }: { page: boolean; number: number; pageHead: PageHead; topNotice?: ReactNode }) {
   if (page)
     return (
       <article className="pull-page" aria-label={`Pull request #${number}`}>
         {pageHead(<i className="pull-title-skel" aria-hidden />)}
+        {topNotice}
         <div className="pull-page-tabs" aria-hidden>
           {(["summary", "guide", "timeline", "code", "checks"] as const).map((entry) => (
             <button key={entry} type="button" tabIndex={-1} disabled>
@@ -195,6 +196,7 @@ export function pullDetailError({
   page,
   number,
   pageHead,
+  topNotice,
   signedOut,
   forgeLabel,
   failure,
@@ -203,6 +205,7 @@ export function pullDetailError({
   page: boolean;
   number: number;
   pageHead: PageHead;
+  topNotice?: ReactNode;
   signedOut: boolean;
   forgeLabel: string;
   failure: ApiFailure;
@@ -216,8 +219,9 @@ export function pullDetailError({
             Pull request #{number}
           </h1>,
         )}
+        {topNotice}
         {signedOut ? (
-          <SignedOutBlock forge={forgeLabel} number={number} onSignIn={() => navigate({ name: "settings", section: "source-control" })} onLater={() => (window.history.length > 1 ? window.history.back() : navigate({ name: "pulls" }))} />
+          <SignedOutBlock forge={forgeLabel} number={number} onSignIn={() => navigate({ name: "settings", section: "source-control", tab: "forges" })} onLater={() => (window.history.length > 1 ? window.history.back() : navigate({ name: "pulls" }))} />
         ) : (
           <UnreachableBlock onRetry={onRetry} />
         )}

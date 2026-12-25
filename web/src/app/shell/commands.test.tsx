@@ -8,24 +8,11 @@ import { parseRoute } from "../../product/state/route";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { installMockFetch, setViewportWidth } from "../../test-support";
+import { installMockFetch, makeLifecycle, setViewportWidth } from "../../test-support";
 import { useFocusView } from "../../product/shell/focusView";
+import { getScreenSharePrivacy, setScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 import { onShellEvent } from "./events";
 import { editing, openThread, runShellCommand } from "./commands";
-
-const lifecycle = (patch: Partial<NonNullable<Thread["lifecycle"]>> = {}) => ({
-  pinned_at: null,
-  archived_at: null,
-  settled_at: null,
-  snoozed_until: null,
-  unread: false,
-  auto_settle: null,
-  position: 0,
-  parent_thread_id: null,
-  relation: null,
-  permission_mode: "supervised" as const,
-  ...patch,
-});
 
 const thread = (id: string, patch: Partial<Thread> = {}, life: Partial<NonNullable<Thread["lifecycle"]>> = {}): Thread => ({
   id,
@@ -41,7 +28,7 @@ const thread = (id: string, patch: Partial<Thread> = {}, life: Partial<NonNullab
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   scratch: false,
-  lifecycle: lifecycle(life),
+  lifecycle: makeLifecycle(life),
   ...patch,
 });
 
@@ -198,7 +185,7 @@ describe("the sidebar command", () => {
     expect(useSidebarDrawer.getState().open).toBe(true);
   });
 
-  it("leaves the empty-home sheet closed before there are any projects", () => {
+  it("opens the phone's sidebar sheet on empty home before there are any projects", () => {
     setViewportWidth(390);
     useWorkspace.setState({ projects: { data: [], error: null, loading: false } });
     expect(runShellCommand("sidebar.toggle", route("#/"))).toBe(true);
@@ -317,7 +304,7 @@ describe("the shell's other commands", () => {
 
   it("moves between Settings' appearance pages and home", () => {
     expect(runShellCommand("theme.select", route("#/usage"))).toBe(true);
-    expect(parseRoute(window.location.hash)).toMatchObject({ name: "settings", section: "appearance" });
+    expect(parseRoute(window.location.hash)).toMatchObject({ name: "settings", section: "general" });
     expect(runShellCommand("themeEditor.toggle", route("#/settings/appearance"))).toBe(true);
     expect(parseRoute(window.location.hash).name).toBe("home");
   });
@@ -356,6 +343,17 @@ describe("the shell's other commands", () => {
     expect(parseRoute(window.location.hash)).toMatchObject({ name: "new", projectId: null });
     expect(runShellCommand("chat.newWithoutProject", route("#/threads/t1"))).toBe(true);
     expect(parseRoute(window.location.hash)).toMatchObject({ name: "new", projectId: null });
+  });
+
+  it("toggles screen-sharing privacy mode and announces the state", () => {
+    setScreenSharePrivacy(false);
+    useUi.setState({ toasts: [] });
+    expect(runShellCommand("privacy.toggle", route("#/"))).toBe(true);
+    expect(getScreenSharePrivacy()).toBe(true);
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Screen-sharing privacy mode on");
+    expect(runShellCommand("privacy.toggle", route("#/"))).toBe(true);
+    expect(getScreenSharePrivacy()).toBe(false);
+    expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Screen-sharing privacy mode off");
   });
 
   it("returns false for a command this shell does not own", () => {
@@ -410,6 +408,22 @@ describe("workspace focus", () => {
     );
     expect(runShellCommand("workspace.focusNext", route("#/"))).toBe(true);
     expect(document.activeElement).toBe(container.querySelector("nav a"));
+  });
+
+  it("skips areas inside a hidden kept view", () => {
+    const { container } = render(
+      <>
+        <nav aria-label="Workspace"><a href="#/threads/a">First thread</a></nav>
+        <div hidden inert>
+          <div className="transcript" aria-label="Thread messages">Messages</div>
+          <div className="composer"><textarea aria-label="Hidden message" /></div>
+        </div>
+        <aside aria-label="Thread context"><button type="button">Changes</button></aside>
+      </>,
+    );
+    (container.querySelector("nav a") as HTMLElement).focus();
+    expect(runShellCommand("workspace.focusNext", route("#/crew/inbox"))).toBe(true);
+    expect(document.activeElement).toBe(container.querySelector("aside button"));
   });
 
   it("wraps forward from the last area to the first", () => {
@@ -476,6 +490,32 @@ describe("thread commands", () => {
 
     useWorkspace.setState({ threads: { t1: thread("t1") } });
     expect(runShellCommand("thread.stop", threadRoute())).toBe(false);
+  });
+
+  it("deduplicates in-flight fallback thread.stop requests, swallows cancel errors, and allows retry after settlement", async () => {
+    let rejectCancel!: (reason: Error) => void;
+    let cancelAttempts = 0;
+    const real = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => {
+      if (String(input) === "/api/runs/r-1/cancel") {
+        cancelAttempts += 1;
+        return cancelAttempts === 1
+          ? new Promise<Response>((_, reject) => { rejectCancel = reject; })
+          : Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return real(input, init);
+    }));
+    storeThread(thread("t1", { active_run: run("r-1") }));
+    expect(runShellCommand("thread.stop", threadRoute())).toBe(true);
+    expect(runShellCommand("thread.stop", threadRoute())).toBe(true);
+    await vi.waitFor(() =>
+      expect(sent().filter((request) => request.method === "POST" && request.url === "/api/runs/r-1/cancel")).toHaveLength(1),
+    );
+    rejectCancel(new Error("offline"));
+    await vi.waitFor(() => {
+      expect(runShellCommand("thread.stop", threadRoute())).toBe(true);
+      expect(sent().filter((request) => request.method === "POST" && request.url === "/api/runs/r-1/cancel")).toHaveLength(2);
+    });
   });
 
   it("settles a thread and un-settles a settled one", async () => {

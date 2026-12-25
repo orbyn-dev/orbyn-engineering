@@ -7,6 +7,10 @@ use std::path::Path;
 use orbyn_contracts::{AgUiEvent, CrewGoal, ProjectCrewProfile, Thread};
 use serde_json::Value;
 
+use super::policy_gate::{
+    in_checkout, is_disallowed_verifier_tool, is_shell_tool, matches_check, requests_changes,
+    verify_review_independence, verify_review_task_independence,
+};
 use crate::app::Core;
 use crate::crew::{channel_runner::ActiveChannelBotRun, goal::CrewGoalStore, tool::invalid};
 use crate::error::{CoreError, Result};
@@ -26,7 +30,8 @@ struct ObservedCall {
     shell: bool,
 }
 
-pub(in crate::crew::channel_runner) struct GoalProof {
+#[derive(Default)]
+pub(in crate::crew) struct GoalProof {
     kind: String,
     head: Option<String>,
     writer_base: Option<String>,
@@ -34,10 +39,23 @@ pub(in crate::crew::channel_runner) struct GoalProof {
     cwd: String,
     baseline: String,
     failed: bool,
+    policy_violation: Option<&'static str>,
     calls: HashMap<String, ObservedCall>,
 }
 
 impl GoalProof {
+    pub(in crate::crew) fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    #[cfg(test)]
+    pub(in crate::crew) fn for_test(kind: &str) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            ..Self::default()
+        }
+    }
+
     pub(in crate::crew::channel_runner) fn observe(&mut self, event: &AgUiEvent) {
         match event {
             AgUiEvent::ToolCallStart {
@@ -49,11 +67,16 @@ impl GoalProof {
                     return;
                 }
                 let name = tool_call_name.to_ascii_lowercase();
+                if matches!(self.kind.as_str(), "check" | "review")
+                    && is_disallowed_verifier_tool(&name)
+                {
+                    self.policy_violation =
+                        Some("Read-only verification role invoked a disallowed tool.");
+                    self.failed = true;
+                    return;
+                }
                 let call = self.calls.entry(tool_call_id.clone()).or_default();
-                call.shell = matches!(
-                    name.as_str(),
-                    "bash" | "command" | "shell" | "exec_command" | "execute" | "terminal"
-                );
+                call.shell |= is_shell_tool(&name);
             }
             AgUiEvent::ToolCallArgs {
                 tool_call_id,
@@ -133,6 +156,9 @@ impl GoalProof {
                 Err("The worker did not confirm completion. Inspect its result before retrying.")
             };
         }
+        if let Some(reason) = self.policy_violation {
+            return Err(reason);
+        }
         if self.failed {
             return Err(
                 "A tool failed during verification. Diagnose the failure and rerun the step.",
@@ -162,6 +188,15 @@ impl GoalProof {
             if verdict != "VERDICT: PASS" {
                 return Err("The Tester did not report a passing result.");
             }
+            if self.calls.values().any(|call| {
+                call.shell
+                    && !self
+                        .checks
+                        .iter()
+                        .any(|check| matches_check(&call.args, check, &self.cwd))
+            }) {
+                return Err("Read-only Tester may execute only configured project check commands.");
+            }
             if self.checks.is_empty()
                 || !self.checks.iter().all(|check| {
                     self.calls.values().any(|call| {
@@ -176,39 +211,6 @@ impl GoalProof {
         }
         Ok(())
     }
-}
-
-// Goal reviews require an explicit verdict and observed inspection. Also
-// reject a contradictory request for changes elsewhere in the response.
-fn requests_changes(summary: &str) -> bool {
-    summary.lines().any(|line| {
-        let upper = line.trim().to_ascii_uppercase();
-        if upper.contains("NO CHANGES REQUESTED")
-            || upper.contains("NO REQUEST_CHANGES")
-            || upper.contains("0 CHANGES REQUESTED")
-            || upper.contains("WITHOUT REQUEST_CHANGES")
-        {
-            return false;
-        }
-        upper.contains("REQUEST_CHANGES")
-            || upper.contains("CHANGES_REQUESTED")
-            || upper.contains("VERDICT: REQUEST CHANGES")
-            || upper.contains("VERDICT: CHANGES REQUESTED")
-            || upper.contains("VERDICT: REJECT")
-    })
-}
-
-fn in_checkout(data: &Value, cwd: &str) -> bool {
-    let mut matched = false;
-    for key in ["cwd", "workdir", "working_directory"] {
-        if let Some(value) = data.get(key) {
-            if value.as_str().map(Path::new) != Some(Path::new(cwd)) {
-                return false;
-            }
-            matched = true;
-        }
-    }
-    matched
 }
 
 fn inspection_command(command: &str) -> Option<&str> {
@@ -238,45 +240,6 @@ fn inspection_command(command: &str) -> Option<&str> {
         .bytes()
         .all(|b| b.is_ascii_alphanumeric() || b" ._/-:^~".contains(&b))
         .then_some(inner)
-}
-
-fn matches_check(args: &str, check: &str, cwd: &str) -> bool {
-    let Ok(data) = serde_json::from_str::<Value>(args) else {
-        return false;
-    };
-    if !in_checkout(&data, cwd) {
-        return false;
-    }
-    let Some(command) = data
-        .get("command")
-        .or_else(|| data.get("cmd"))
-        .and_then(Value::as_str)
-    else {
-        return false;
-    };
-    let check = check.trim();
-    if check.is_empty() {
-        return false;
-    }
-    if command.trim() == check {
-        return true;
-    }
-    // Codex records the shell invocation rather than the inner command.
-    let Some((shell, args)) = command.trim().split_once(' ') else {
-        return false;
-    };
-    let name = shell.rsplit(['/', '\\']).next().unwrap_or_default();
-    if !matches!(
-        name,
-        "sh" | "bash" | "zsh" | "pwsh" | "powershell" | "powershell.exe" | "pwsh.exe"
-    ) {
-        return false;
-    }
-    let Some((flag, inner)) = args.split_once(' ') else {
-        return false;
-    };
-    matches!(flag, "-lc" | "-c" | "-Command")
-        && (inner == format!("'{check}'") || inner == format!("\"{check}\""))
 }
 
 pub(super) async fn require_visible_index(root: &Path) -> Result<()> {
@@ -574,6 +537,8 @@ pub(super) fn require_verified(
                 && a.state == "succeeded"
                 && a.superseded_at.is_none()
                 && a.evidence.as_deref().and_then(|s| s.lines().next()) == Some(marker.as_str())
+                && (step.kind != "review"
+                    || verify_review_independence(goal, &step.id, &a.bot_id).is_ok())
         });
         if !verified {
             return Err(invalid(format!(
@@ -710,6 +675,7 @@ impl Core {
             cwd: cwd.to_owned(),
             baseline: goal.baseline_head.clone(),
             failed: false,
+            policy_violation: None,
             calls: HashMap::new(),
         };
         self.crew
@@ -746,6 +712,10 @@ impl Core {
                 ));
             }
             require_writer_history(&parent.cwd, &goal, head).await?;
+            if proof.kind == "review" {
+                verify_review_task_independence(&goal, &active.task_id, &active.bot_id)
+                    .map_err(|s| CoreError::Invalid(s.into()))?;
+            }
             format!("Verified HEAD {head}\n{summary}")
         } else if let Some(base) = &proof.writer_base {
             if handoff::eligible(active, &proof.cwd) {

@@ -24,6 +24,7 @@ pub use compare::{
 };
 pub use explore::{
     HOLD_QUICK_MS, HOLD_SLOW_MS, ReplyPlan, Schedule, Variation, generate_schedules,
+    unseen_variation,
 };
 pub use judge::{Observation, Sample, ScheduleResult, Terminal, Verdict, ViolationKind, judge};
 pub use scenario::{

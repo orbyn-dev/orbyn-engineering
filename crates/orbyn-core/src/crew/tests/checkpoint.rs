@@ -3,8 +3,8 @@
 //! worker context ask and the session-view read model.
 
 use orbyn_contracts::{
-    AgUiEvent, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
-    PermissionMode, ProjectCrewProfile, ProjectCrewProfileState, ThreadSessionView,
+    AgUiEvent, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, PermissionMode,
+    ProjectCrewProfile, ProjectCrewProfileState, ThreadSessionView,
 };
 use serde_json::{Value, json};
 
@@ -50,25 +50,16 @@ fn save_profile(w: &World, project_id: &str) {
         .store
         .save_project_crew_profile(
             &ProjectCrewProfile {
-                project_id: project_id.to_owned(),
                 state: ProjectCrewProfileState::Ready,
-                stale_reasons: Vec::new(),
                 default_thread_mode: Some(CrewThreadMode::Team),
-                work_mode: CrewWorkMode::Isolated,
-                max_parallel_bots: 4,
-                turn_budget: 20,
                 chief_wake_ceiling: None,
                 execution_policy: None,
-                cleanup_worktrees: true,
-                max_depth: 1,
-                checks: Vec::new(),
-                detected_stack: Vec::new(),
                 roster: vec![
                     bot("builder", "Builder", CrewBotRole::Builder, "alpha"),
                     bot("reviewer", "Reviewer", CrewBotRole::Reviewer, "codex"),
                     bot("tester", "Tester", CrewBotRole::Tester, "codex"),
                 ],
-                updated_at: None,
+                ..ProjectCrewProfile::unconfigured(project_id)
             },
             "test",
         )

@@ -85,11 +85,13 @@ impl Store {
                     "Delete an older Futures experiment before adding another.".into(),
                 ));
             }
+            // Hard rule 6: audit BEFORE mutating.
+            audit(tx, project, "preview", &experiment.id)?;
             tx.execute(
                 "INSERT INTO crew_futures_experiments(id, project_id, record) VALUES (?1, ?2, ?3)",
                 params![experiment.id, project, serde_json::to_string(experiment)?],
             )?;
-            audit(tx, project, "preview", &experiment.id)
+            Ok(())
         })
     }
 
@@ -157,11 +159,47 @@ impl Store {
                     "Cancel the experiment before deleting it.".into(),
                 ));
             }
+            let derived_decisions: Vec<String> = {
+                let mut stmt = tx.prepare(
+                    "SELECT d.id
+                     FROM crew_decisions d
+                     JOIN crew_decision_versions v ON v.id = d.current_version_id
+                     WHERE d.project_id = ?1
+                       AND v.source_kind = 'futures_experiment'
+                       AND v.source_ref_id = ?2
+                     ORDER BY d.id ASC",
+                )?;
+                let rows = stmt.query_map(params![project, id], |row| row.get::<_, String>(0))?;
+                rows.collect::<std::result::Result<Vec<_>, _>>()?
+            };
+            // Hard rule 6: audit the experiment and every derived decision BEFORE mutating.
+            audit(tx, project, "delete", id)?;
+            for decision_id in &derived_decisions {
+                insert_audit(
+                    tx,
+                    &AuditRecord {
+                        actor: "local_caller".into(),
+                        action: "crew.decisions.delete".into(),
+                        target: project.into(),
+                        source: "crew".into(),
+                        decision: None,
+                        thread_id: None,
+                        run_id: None,
+                        detail: json!({"decisionId": decision_id}),
+                    },
+                )?;
+            }
+            for decision_id in &derived_decisions {
+                tx.execute(
+                    "DELETE FROM crew_decisions WHERE project_id = ?1 AND id = ?2",
+                    params![project, decision_id],
+                )?;
+            }
             tx.execute(
                 "DELETE FROM crew_futures_experiments WHERE project_id = ?1 AND id = ?2",
                 params![project, id],
             )?;
-            audit(tx, project, "delete", id)
+            Ok(())
         })
     }
 }

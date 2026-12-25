@@ -5,7 +5,8 @@ use orbyn_contracts::{
     ComparisonDecisionReport, ComparisonDifference, ComparisonFrame, ComparisonPairSelection,
     ComparisonQuestion, ComparisonState, ComparisonTrace, ComparisonVersionResult,
     ComparisonVersionStatus, CounterexampleComparison, CounterexampleComparisonView,
-    RunnerCandidate, RunnerIdentity, RunnerVariant, ScenarioItem, SelectedComparisonPair,
+    CounterexampleSample, RunnerCandidate, RunnerIdentity, RunnerVariant, ScenarioItem,
+    SelectedComparisonPair, ViolationKind,
 };
 use orbyn_crew::counterexamples::{
     Classification as EngineClassification, Confidence as EngineConfidence,
@@ -365,13 +366,27 @@ pub(super) fn view(
     }
 }
 
-/// Builds a placeholder version for a slot that could not be observed. Never a pass.
+/// The recorded first observation of a version that failed before it could settle. Kept for
+/// inspection without accepting the version, its result or its tree.
+pub(super) struct RecordedTrace {
+    pub violation: Option<ViolationKind>,
+    pub earliest: Option<CounterexampleSample>,
+    pub timeline: Vec<CounterexampleSample>,
+}
+
+/// Builds a placeholder version for a slot that could not be observed. Never a pass. A version
+/// that failed after its first observation keeps that recorded trace while staying inconclusive.
 pub(super) fn unobserved_version(
     variant: orbyn_contracts::ComparisonVariant,
     label: String,
     candidate_id: Option<String>,
     reason: String,
+    recorded: Option<RecordedTrace>,
 ) -> ComparisonVersionResult {
+    let (violation, earliest, timeline) = match recorded {
+        Some(trace) => (trace.violation, trace.earliest, trace.timeline),
+        None => (None, None, Vec::new()),
+    };
     ComparisonVersionResult {
         variant,
         label,
@@ -379,12 +394,12 @@ pub(super) fn unobserved_version(
         outcome: orbyn_contracts::ScheduleOutcome::Inconclusive,
         status: ComparisonVersionStatus::Inconclusive,
         confidence: orbyn_contracts::Confidence::Inconclusive,
-        violation: None,
+        violation,
         reason: Some(reason),
         repeats: 0,
         failures: 0,
-        earliest: None,
-        timeline: Vec::new(),
+        earliest,
+        timeline,
         observed_tree: None,
     }
 }

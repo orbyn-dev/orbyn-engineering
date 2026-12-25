@@ -18,6 +18,7 @@ tauri-build = { version = "2", features = [] }
 # The same version the updater plugin already builds with.
 base64 = "0.23"
 getrandom = "0.3"
+orbyn-contracts = { path = "../../crates/orbyn-contracts" }
 orbyn-voice = { path = "../../crates/orbyn-voice" }
 png = "0.18"
 serde = { version = "1", features = ["derive"] }
@@ -31,6 +32,7 @@ tauri-plugin-opener = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
+tracing = "0.1"
 url = "2"
 
 [target.'cfg(windows)'.dependencies]
@@ -43,8 +45,8 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com"
 # Snap Shot window capture (docs/snapshots.md, security queue row 30). Exact pin; no default features, so no async or version flags beyond macOS 14.
 screencapturekit = { version = "=11.1.2", default-features = false, features = ["macos_14_0"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSResponder", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSGraphics", "NSWindow", "NSWorkspace", "NSRunningApplication"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSDictionary", "NSError", "NSObject", "NSString", "NSThread", "NSValue", "NSURL", "NSURLRequest", "NSURLResponse"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSAttributedString", "NSBezierPath", "NSBitmapImageRep", "NSColor", "NSCursor", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSStringDrawing", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSAttributedString", "NSBundle", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSString", "NSThread", "NSValue", "NSURL", "NSURLRequest", "NSURLResponse", "objc2-core-foundation"] }
 # A page check guards and snapshots the hidden WKWebView directly (issue #1964).
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "WKContentRuleList", "WKContentRuleListStore", "WKDownload", "WKFrameInfo", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKSnapshotConfiguration", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration"] }
 block2 = { version = "0.6", default-features = false, features = ["std"] }

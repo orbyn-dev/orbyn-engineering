@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import type { Thread } from "../../../api/types";
@@ -10,6 +10,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { Composer } from "../../thread/composer/Composer";
 import { installComposerTransport } from "../../thread/composer/support/composerTransport";
 import { useVoiceStore } from "../state/voiceStore";
+import { VoiceRuntime, isNativeVoiceHotkeyRegistered } from "../ui/VoiceRuntime";
 
 const thread: Thread = {
   id: "t-voice-1",
@@ -35,6 +36,7 @@ function GlobalKeysHarness() {
 describe("Voice shell & composer integration", () => {
   beforeEach(() => {
     useVoiceStore.getState().reset();
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: true });
     useComposerChips.setState({ chips: {}, reviewDrafts: {} });
     useModelStore.setState(useModelStore.getInitialState(), true);
     useUi.setState({ drafts: {} });
@@ -49,7 +51,7 @@ describe("Voice shell & composer integration", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders ComposerVoiceButton and live ComposerVoiceTray partial caption inside Composer", async () => {
+  it("renders a single unified LiveVoiceHeader without duplicate ComposerVoiceTray inside Composer, keeping tray only for setup notices", async () => {
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
     vi.spyOn(api, "voiceStart").mockResolvedValue({
       session_id: "vs-comp-1",
@@ -61,8 +63,10 @@ describe("Voice shell & composer integration", () => {
 
     render(<Composer thread={thread} engine={null} showContext />);
 
-    const micButton = screen.getByRole("button", { name: "Talk to Chief of Staff" });
+    fireEvent.click(screen.getByRole("button", { name: "Composer actions" }));
+    const micButton = screen.getByRole("menuitem", { name: "Talk to Chief of Staff" });
     expect(micButton).toBeEnabled();
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
     expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
 
     await act(async () => {
@@ -78,12 +82,30 @@ describe("Voice shell & composer integration", () => {
       });
     });
 
-    const tray = screen.getByRole("status", { name: "Streaming Voice capture" });
-    expect(tray).toBeVisible();
-    expect(tray).toHaveTextContent("Check the failing tests");
+    const header = screen.getByTestId("live-voice-header");
+    expect(header).toBeVisible();
+    expect(header).toHaveTextContent("Check the failing tests");
+    expect(screen.getByRole("button", { name: "Stop & send" })).toBeEnabled();
+    // Duplicate ComposerVoiceTray must never stack beneath LiveVoiceHeader.
+    expect(screen.queryByRole("status", { name: "Streaming Voice capture" })).toBeNull();
+
+    // When modelReady is false and setup guidance error is set, ComposerVoiceTray shows the setup notice.
+    act(() => {
+      useVoiceStore.setState({
+        phase: "idle",
+        modelReady: false,
+        partialText: "",
+        finalText: "",
+        error: "Speech recognition needs setup.",
+      });
+    });
+    expect(screen.queryByTestId("live-voice-header")).toBeNull();
+    expect(screen.getByRole("status", { name: "Streaming Voice capture" })).toHaveTextContent(
+      "Speech recognition needs setup.",
+    );
   });
 
-  it("toggles voice pill and listening state on Option+Space via useGlobalKeys", async () => {
+  it("toggles voice pill and listening state on Option+Shift+Space via useGlobalKeys", async () => {
     vi.spyOn(api, "keybindings").mockResolvedValue({ path: "", rules: [], issues: [], conflicts: [] });
     vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
     const startSpy = vi.spyOn(api, "voiceStart").mockResolvedValue({
@@ -102,7 +124,7 @@ describe("Voice shell & composer integration", () => {
     render(<GlobalKeysHarness />);
 
     await act(async () => {
-      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true });
+      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true, shiftKey: true });
       await Promise.resolve();
     });
 
@@ -112,7 +134,7 @@ describe("Voice shell & composer integration", () => {
     expect(useVoiceStore.getState().activeThreadId).toBe(thread.id);
 
     await act(async () => {
-      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true });
+      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true, shiftKey: true });
       await Promise.resolve();
     });
 
@@ -147,5 +169,37 @@ describe("Voice shell & composer integration", () => {
     });
     expect(startSpy).toHaveBeenCalledWith({ thread_id: thread.id });
     expect(useVoiceStore.getState().pillOpen).toBe(true);
+  });
+
+  it("ignores the in-app hotkey when no ASR backend is ready", async () => {
+    vi.spyOn(api, "keybindings").mockResolvedValue({ path: "", rules: [], issues: [], conflicts: [] });
+    const startSpy = vi.spyOn(api, "voiceStart");
+    useVoiceStore.setState({ voiceEnabled: true, modelReady: false });
+    render(<GlobalKeysHarness />);
+
+    await act(async () => {
+      fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true });
+      await Promise.resolve();
+    });
+    expect(startSpy).not.toHaveBeenCalled();
+  });
+
+  it("prevents useGlobalKeys from double-toggling the voice pill when Tauri native hotkey is registered", async () => {
+    vi.spyOn(api, "keybindings").mockResolvedValue({ path: "", rules: [], issues: [], conflicts: [] });
+    vi.spyOn(api, "subscribeVoiceStream").mockImplementation(() => () => undefined);
+    const cbs = new Map<number, (e: unknown) => void>(), ev = new Map<string, number>();
+    let seq = 1, starts = 0;
+    const win = window as unknown as { __TAURI_INTERNALS__?: unknown };
+    win.__TAURI_INTERNALS__ = {
+      invoke: vi.fn(async (cmd: string, a?: Record<string, unknown>) => cmd === "voice_configure_hotkey" ? { registered: Boolean(a?.hotkey), hotkey: String(a?.hotkey ?? ""), push_to_talk: false, error: null } : cmd === "voice_start" ? { session_id: `vs-${++starts}`, listening: true, engine: "builtin_sherpa", ready: true, error: null } : cmd === "voice_status" ? { ready: true, listening: false, model_installed: true, engine: "builtin_sherpa" } : cmd === "plugin:event|listen" && typeof a?.event === "string" && typeof a?.handler === "number" ? (ev.set(a.event, a.handler), a.handler) : null),
+      transformCallback: (cb: (e: unknown) => void) => (cbs.set(seq, cb), seq++),
+      unregisterCallback: (id: number) => { cbs.delete(id); },
+    };
+    try {
+      render(<><VoiceRuntime threadId={thread.id} /><GlobalKeysHarness /></>);
+      await waitFor(() => expect(isNativeVoiceHotkeyRegistered()).toBe(true));
+      await act(async () => { cbs.get(ev.get("orbyn://voice-hotkey") ?? -1)?.({ payload: { action: "toggle" } }); fireEvent.keyDown(document, { code: "Space", key: " ", altKey: true, shiftKey: true }); await Promise.resolve(); });
+      expect(starts).toBe(1); expect(useVoiceStore.getState()).toMatchObject({ pillOpen: true, phase: "listening" });
+    } finally { cleanup(); delete win.__TAURI_INTERNALS__; }
   });
 });

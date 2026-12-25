@@ -45,22 +45,31 @@ export function rangesIn(root: Node, needle: string): Range[] {
 }
 
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+const FIND_REVEAL_EVENT = "orbyn:find-reveal";
 
 /**
  * The nth occurrence in a mounted row, opening only what hides it: the turn fold when the row has
- * not mounted its contents yet, then each closed card around the match.
+ * not mounted its contents yet, any windowed trail/fold prefix, then each closed card around the match.
  */
-async function openAround(row: HTMLElement, needle: string, nth: number): Promise<Range | undefined> {
-  for (let pass = 0; pass < 4; pass++) {
-    const ranges = rangesIn(row, needle);
-    if (ranges.length <= nth) {
-      const fold = row.querySelector<HTMLElement>('button.work-summary[aria-expanded="false"]');
-      if (!fold) return undefined;
-      fold.parentElement?.dispatchEvent(new Event("reveal-setting"));
+export async function openAround(row: HTMLElement, needle: string, nth: number): Promise<Range | undefined> {
+  for (let pass = 0; pass < 6; pass++) {
+    const unmounted = row.querySelectorAll<HTMLElement>(
+      'button.work-summary[aria-expanded="false"], [data-find-unmounted="true"], [data-find-expand="true"]',
+    );
+    if (unmounted.length > 0) {
+      for (const target of unmounted) {
+        if (target.matches('button.work-summary[aria-expanded="false"]')) {
+          target.parentElement?.dispatchEvent(new Event("reveal-setting"));
+        } else {
+          target.dispatchEvent(new CustomEvent(FIND_REVEAL_EVENT, { bubbles: true }));
+        }
+      }
       await frame();
       await frame();
       continue;
     }
+    const ranges = rangesIn(row, needle);
+    if (ranges.length <= nth) return undefined;
     const range = ranges[nth]!;
     const parent = range.startContainer.parentElement;
     const closed = parent?.closest<HTMLElement>(".collapsible-panel[hidden]");

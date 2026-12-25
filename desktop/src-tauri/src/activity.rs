@@ -53,7 +53,7 @@ pub fn apply(app: &AppHandle, activity: Activity) {
     crate::menu::set_quit_confirmation(app, activity.quit_confirmation);
 }
 
-/// Resets the tray and Dock indicators to idle (e.g. when the service stops or restarts).
+/// Resets the tray, Dock indicators, and sleep assertion to idle (e.g. when the service stops or restarts).
 pub fn reset_idle(app: &AppHandle) {
     if let Some(tray) = app.tray_by_id(TRAY) {
         let _ = tray.set_tooltip(Some("Orbyn — idle"));
@@ -64,6 +64,11 @@ pub fn reset_idle(app: &AppHandle) {
     if let Some(window) = crate::main_window(app) {
         let _ = window.set_badge_count(None);
     }
+    reset_keep_awake(&app.state::<KeepAwake>());
+}
+
+fn reset_keep_awake(keep_awake: &KeepAwake) {
+    keep_awake.set(false);
 }
 
 /// Holds off idle sleep while set. The display may still sleep, and a closed lid
@@ -263,5 +268,13 @@ mod tests {
             }),
             "2 running · 1 needs you · 1 finished unseen"
         );
+    }
+
+    #[test]
+    fn reset_keep_awake_clears_active_sleep_assertion() {
+        let keep_awake = KeepAwake::default();
+        keep_awake.set(true);
+        reset_keep_awake(&keep_awake);
+        assert!(keep_awake.0.lock().expect("keep awake").is_none());
     }
 }

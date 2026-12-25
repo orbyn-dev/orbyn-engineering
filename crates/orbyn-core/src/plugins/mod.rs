@@ -1,43 +1,39 @@
 //! Plugin catalog, Computer Use settings/grants/history, and Streaming Voice facade on [`Core`].
-
+pub(crate) mod cache;
 mod discovery;
 pub(crate) mod kernel;
 pub mod voice;
 
 #[cfg(test)]
-mod projection_tests;
+mod restart_tests;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
 
 use orbyn_contracts::{
     AppConsentGrant, ComputerHistoryEntry, ComputerMode, ComputerUseConfig, PluginDescriptor,
     PluginGroup, PluginToggleRequest, PluginsOverview, PolicyEffect, SystemPermissionStatus,
-    UpsertAppConsentGrantRequest, VoiceConfig, VoiceEngineKind, VoiceStatus,
+    UpsertAppConsentGrantRequest, VoiceConfig, VoiceStatus,
 };
 use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::governance::computer::kernel::{self as ck, StateReq, StateRes};
 use crate::redaction::Redactor;
 
 const COMPUTER_USE_ID: &str = "computer_use";
 const STREAMING_VOICE_ID: &str = "streaming_voice";
-const KERNEL_PROJECTION_ENV: &str = "ORBYN_PLUGINS_KERNEL_PROJECTION";
-const KERNEL_CATALOG_BINDINGS: &[(&str, &str)] = &[("sem", "orbyn.vcs.sem")];
 
 impl Core {
     /// Returns the built-in, beta, and discovered installed plugins alongside typed configs.
     pub fn plugins_overview(&self) -> Result<PluginsOverview> {
         let computer_use = self.computer_use_config()?;
         let voice = self.voice_config()?;
-        let plugins = self.catalog_plugins(&computer_use, &voice)?;
         Ok(PluginsOverview {
-            plugins,
+            plugins: self.catalog_plugins(&computer_use, &voice)?,
             computer_use,
             voice,
         })
@@ -60,11 +56,21 @@ impl Core {
         match plugin_id {
             COMPUTER_USE_ID => {
                 let next = apply_computer_use_toggle(computer_use, req)?;
-                target.enabled = self.store.save_computer_use_config(&next)?.enabled;
+                let saved = self.store.save_computer_use_config(&next)?;
+                target.enabled = saved.enabled;
+                self.apply_computer_use_runtime(&saved);
             }
             STREAMING_VOICE_ID => {
                 let next = apply_voice_toggle(voice, req)?;
-                target.enabled = self.store.save_voice_config(&next)?.enabled;
+                let saved = self.store.save_voice_config(&next)?;
+                target.enabled = saved.enabled;
+                if !saved.enabled {
+                    let _ = self.voice.cancel();
+                    self.voice.deactivate_live_now();
+                    self.voice.stop_tts();
+                } else if !saved.tts_replies {
+                    self.voice.stop_tts();
+                }
             }
             _ => {
                 let existing = self
@@ -79,46 +85,116 @@ impl Core {
             }
         }
         target.always_enableable = true;
+        discovery::invalidate_cache();
         Ok(target)
     }
 
     /// Reads the persisted Computer Use configuration without touching voice state.
     pub fn computer_use_config(&self) -> Result<ComputerUseConfig> {
-        let o = || self.computer_use_config_original().map(StateRes::Config);
-        match self.cs_read(StateReq::Config, o)? {
-            StateRes::Config(c) => Ok(c),
-            _ => unreachable!(),
-        }
-    }
-    fn computer_use_config_original(&self) -> Result<ComputerUseConfig> {
         self.store.computer_use_config()
+    }
+
+    /// Applies runtime side effects after persisting a Computer Use config update.
+    fn apply_computer_use_runtime(&self, saved: &ComputerUseConfig) {
+        let computer = std::sync::Arc::clone(&self.computer);
+        let enabled = saved.enabled && saved.mode != ComputerMode::Off;
+        if enabled {
+            computer.clear_interrupt();
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            if !enabled {
+                let stop_computer = std::sync::Arc::clone(&computer);
+                handle.spawn_blocking(move || stop_computer.stop_stream_sync());
+            }
+            handle.spawn(async move { computer.sync_safety_monitor_from_store().await });
+        } else if !enabled {
+            computer.stop_stream_sync();
+        }
+        self.shell.set_overlay_mode(saved.mode);
+        self.engines.end_warm();
     }
 
     /// Normalizes and persists the Computer Use configuration without touching voice state.
     pub fn set_computer_use_config(&self, config: ComputerUseConfig) -> Result<ComputerUseConfig> {
-        self.store.save_computer_use_config(&config)
+        let saved = self.store.save_computer_use_config(&config)?;
+        self.apply_computer_use_runtime(&saved);
+        Ok(saved)
     }
 
-    /// Reports OS permission capability status without spawning subprocesses.
-    pub fn computer_permissions(&self) -> SystemPermissionStatus {
-        SystemPermissionStatus {
-            accessibility: false,
-            screen_recording: false,
-            microphone: false,
-            platform: std::env::consts::OS.to_owned(),
-            detail: Some("OS permission status is queried by the desktop shell.".to_owned()),
+    /// Builds the `<computer_use>` prompt guidance block for the current persisted
+    /// Computer Use configuration, or `None` when disabled or `Off`.
+    pub(crate) fn computer_use_prompt_block(&self, for_chief_of_staff: bool) -> Option<String> {
+        let config = self.store.computer_use_config().ok()?;
+        computer_use_prompt_block_for(&config, for_chief_of_staff)
+    }
+
+    /// Reports OS permission capability status, querying `Orbyn Computer Use.app` first when
+    /// configured so the helper is the single authoritative owner of TCC status.
+    pub async fn computer_permissions(&self) -> SystemPermissionStatus {
+        if let Some(helper_res) = self.computer.helper_permissions().await {
+            let status = self.computer.helper_status().await;
+            return match helper_res {
+                Ok(perms) => crate::governance::computer::helper::helper_permissions_to_contract(
+                    &perms,
+                    status.is_none_or(|s| s.installed),
+                ),
+                Err(err) => crate::governance::computer::helper::helper_unavailable_permissions(
+                    status.as_ref(),
+                    &err.to_string(),
+                ),
+            };
         }
+        let shell = self.shell.status();
+        let permissions = &shell.facts.permissions;
+        if !permissions.is_empty() {
+            let lookup = |id: &str| {
+                permissions
+                    .iter()
+                    .find(|entry| entry.id == id)
+                    .is_some_and(|entry| entry.granted)
+            };
+            return crate::governance::computer::native::plain_permission_status(
+                lookup("accessibility"),
+                lookup("screen_recording"),
+                lookup("microphone"),
+                None,
+            );
+        }
+        if let Ok(diag) = orbyn_computer::native_driver().permissions().await {
+            return crate::governance::computer::native::permissions_to_contract(&diag);
+        }
+        crate::governance::computer::native::plain_permission_status(
+            false,
+            false,
+            false,
+            Some("OS permission status is queried by the desktop shell.".to_owned()),
+        )
+    }
+
+    /// Opens an OS privacy settings pane through the privileged Computer Use helper.
+    pub async fn open_computer_permission_pane(
+        &self,
+        pane: crate::governance::computer::HelperPermissionPane,
+    ) -> Result<()> {
+        self.computer.open_permission_pane(pane).await
+    }
+
+    /// Restarts the privileged Computer Use helper and re-syncs safety from persisted config.
+    pub async fn restart_computer_helper(
+        &self,
+    ) -> Result<crate::governance::computer::HelperStatus> {
+        let status = self.computer.restart_helper().await?;
+        self.computer.sync_safety_monitor_from_store().await;
+        Ok(status)
+    }
+
+    /// Lists running non-protected desktop apps (including icons) for the per-app consent picker.
+    pub async fn list_computer_apps(&self) -> Result<serde_json::Value> {
+        self.computer.list_running_apps().await
     }
 
     /// Lists all Computer Use per-app consent grants.
     pub fn list_computer_grants(&self) -> Result<Vec<AppConsentGrant>> {
-        let o = || self.list_computer_grants_original().map(StateRes::Grants);
-        match self.cs_read(StateReq::Grants, o)? {
-            StateRes::Grants(g) => Ok(g),
-            _ => unreachable!(),
-        }
-    }
-    fn list_computer_grants_original(&self) -> Result<Vec<AppConsentGrant>> {
         self.store.list_computer_app_grants()
     }
 
@@ -137,29 +213,6 @@ impl Core {
 
     /// Lists audited `computer.act` events with defense-in-depth redaction on `target`.
     pub fn list_computer_history(
-        &self,
-        thread_id: Option<&str>,
-        limit: u32,
-    ) -> Result<Vec<ComputerHistoryEntry>> {
-        let req = StateReq::History(thread_id.map(str::to_owned), limit);
-        let o = || {
-            self.list_computer_history_original(thread_id, limit)
-                .map(StateRes::History)
-        };
-        match self.cs_read(req, o)? {
-            StateRes::History(h) => Ok(h),
-            _ => unreachable!(),
-        }
-    }
-    fn cs_read(&self, r: StateReq, o: impl FnOnce() -> Result<StateRes>) -> Result<StateRes> {
-        if !self.kernel_read_selected(ck::STATE_QUERY_KEY) {
-            return o();
-        }
-        static W: Once = Once::new();
-        let rd = ck::ComputerStateReader::for_device(&self.store);
-        self.invoke_or_original::<ck::ComputerStateReadQuery>(rd, r, &W, o)
-    }
-    fn list_computer_history_original(
         &self,
         thread_id: Option<&str>,
         limit: u32,
@@ -188,44 +241,25 @@ impl Core {
 
     /// Reads the persisted Streaming Voice configuration without touching Computer Use state.
     pub fn voice_config(&self) -> Result<VoiceConfig> {
-        if self.kernel_read_selected(voice::kernel::VOICE_CONFIG_QUERY_KEY) {
-            static WARNED: Once = Once::new();
-            let reader = voice::kernel::VoiceConfigReader::for_device(&self.store);
-            return self.invoke_or_original::<voice::kernel::VoiceConfigReadQuery>(
-                reader,
-                (),
-                &WARNED,
-                || self.voice_config_original(),
-            );
-        }
-        self.voice_config_original()
-    }
-
-    pub(crate) fn voice_config_original(&self) -> Result<VoiceConfig> {
         self.store.voice_config()
     }
 
     /// Validates and persists the Streaming Voice configuration without touching Computer Use state.
-    pub fn set_voice_config(&self, mut config: VoiceConfig) -> Result<VoiceConfig> {
-        let hotkey = config.hotkey.trim();
-        if hotkey.is_empty() {
-            return Err(CoreError::Invalid("Voice hotkey must not be empty.".into()));
+    pub fn set_voice_config(&self, config: VoiceConfig) -> Result<VoiceConfig> {
+        let config = voice::sanitize_voice_config(config)?;
+        let saved = self.store.save_voice_config(&config)?;
+        if !saved.enabled {
+            let _ = self.voice.cancel();
+            self.voice.deactivate_live_now();
+            self.voice.stop_tts();
+        } else if !saved.tts_replies {
+            self.voice.stop_tts();
         }
-        config.hotkey = hotkey.to_owned();
-        self.store.save_voice_config(&config)
+        Ok(saved)
     }
 
     /// Reports the current Streaming Voice readiness and model status.
     pub fn voice_status(&self) -> Result<VoiceStatus> {
-        if self.kernel_integration_selected(voice::kernel::VOICE_STATUS_ADAPTER_KEY) {
-            let config = self.voice_config()?;
-            let snapshot = self.voice.status(&config);
-            return Ok(voice::kernel::project_voice_status(&config, snapshot));
-        }
-        self.voice_status_original()
-    }
-
-    pub(crate) fn voice_status_original(&self) -> Result<VoiceStatus> {
         let config = self.voice_config()?;
         Ok(self.voice.status(&config))
     }
@@ -254,57 +288,63 @@ impl Core {
             }
             plugin.always_enableable = true;
         }
-        if kernel_projection_enabled() {
-            project_kernel_catalog(&self.kernel, &mut plugins);
-        }
         Ok(plugins)
     }
 }
 
-fn kernel_projection_enabled() -> bool {
-    parse_kernel_projection_flag(std::env::var(KERNEL_PROJECTION_ENV).ok().as_deref())
+/// Drops a standalone `<computer_use>` block if `crew_coordinator` already includes one.
+pub(crate) fn dedup_computer_use<'a>(
+    crew_coordinator: Option<&str>,
+    computer_use: Option<&'a str>,
+) -> Option<&'a str> {
+    computer_use.filter(|_| !crew_coordinator.is_some_and(|c| c.contains("<computer_use>")))
 }
 
-fn parse_kernel_projection_flag(raw: Option<&str>) -> bool {
-    let Some(value) = raw else {
-        return true;
+pub(crate) fn computer_use_prompt_block_for(
+    config: &ComputerUseConfig,
+    for_chief_of_staff: bool,
+) -> Option<String> {
+    if !config.enabled || config.mode == ComputerMode::Off {
+        return None;
+    }
+    let (mode_label, tools_line) = match config.mode {
+        ComputerMode::GuideOnly => (
+            "Guide-only (observe desktop/windows and draw click-through overlay guidance; clicks and typing disabled)",
+            "Available `computer_*` MCP tools: `computer_list_apps`, `computer_list_windows`, \
+             `computer_list_displays`, `computer_observe_window`, `computer_find`, \
+             `computer_screenshot`, `computer_wait`, `computer_annotate`, `computer_draw`, \
+             `computer_clear_overlay`, `computer_stop`, `computer_browser_text`, \
+             `computer_browser_screenshot`.",
+        ),
+        ComputerMode::Controlled => (
+            "Controlled (desktop and browser control with per-app consent and safety checks)",
+            "Available `computer_*` MCP tools: `computer_list_apps`, `computer_list_windows`, \
+             `computer_list_displays`, `computer_observe_window`, `computer_find`, \
+             `computer_screenshot`, `computer_wait`, `computer_annotate`, `computer_draw`, \
+             `computer_clear_overlay`, `computer_stop`, `computer_browser_text`, \
+             `computer_browser_screenshot`, `computer_ax_action`, `computer_pointer`, \
+             `computer_launch`, `computer_key`, `computer_type`, `computer_paste`, \
+             `computer_browser_navigate`, `computer_browser_click`, `computer_desktop`.",
+        ),
+        ComputerMode::Off => return None,
     };
-    !matches!(
-        value.trim().to_ascii_lowercase().as_str(),
-        "0" | "false" | "off"
-    )
-}
-
-pub(super) fn project_kernel_catalog(
-    registry: &kernel::Registry,
-    plugins: &mut [PluginDescriptor],
-) {
-    let reports = registry.plugins();
-    if reports.is_empty() {
-        return;
+    let mut block = format!(
+        "<computer_use>\nActive mode: {mode_label}\n\
+         {tools_line}\n\
+         Call these `computer_*` MCP tools directly when GUI observation or control is needed—do not \
+         fall back to OS scripting workarounds or ask the user to install anything.\n\
+         Priority 1 — Code, files, Git, tests, APIs: Use code, terminal, MCP, and Crew tools; never drive a GUI when a CLI or API works.\n\
+         Priority 2 — Localhost & web checks: Prefer headless/CDP browser tools over physical cursor input.\n\
+         Priority 3 — Native GUI apps & visual guidance: Use `computer_*` tools when the user references a desktop app or visible screen, or a task requires a GUI.\n"
+    );
+    if for_chief_of_staff {
+        block.push_str(
+            "Delegation rule: Delegated Crew bots are barred from calling `computer_*` tools; \
+             Chief of Staff must invoke `computer_*` tools directly instead of delegating computer-use actions.\n",
+        );
     }
-    let by_id: HashMap<&str, &kernel::KernelPluginReport> = reports
-        .iter()
-        .map(|report| (report.descriptor.id, report))
-        .collect();
-    for plugin in plugins {
-        if plugin.group == PluginGroup::Installed {
-            continue;
-        }
-        let Some(&(_, kernel_id)) = KERNEL_CATALOG_BINDINGS
-            .iter()
-            .find(|&&(catalog_id, _)| catalog_id == plugin.id)
-        else {
-            continue;
-        };
-        let Some(report) = by_id.get(kernel_id) else {
-            continue;
-        };
-        plugin.kernel_plugin_id = Some(report.descriptor.id.to_owned());
-        plugin.client_view = report.descriptor.client_view.map(str::to_owned);
-        plugin.availability = Some(report.availability.state.as_str().to_owned());
-        plugin.unavailable_reason = report.availability.reason.clone();
-    }
+    block.push_str("</computer_use>");
+    Some(block)
 }
 
 fn builtin_and_beta_plugins(
@@ -316,7 +356,7 @@ fn builtin_and_beta_plugins(
         (
             STREAMING_VOICE_ID,
             "Streaming Voice",
-            "Always-available speech-to-Chief-of-Staff capture (built-in or OS-native).",
+            "Speech-to-Chief-of-Staff capture from built-in or OS-native engines.",
             PluginGroup::Builtin,
             voice.enabled,
             "#/plugins/streaming_voice",
@@ -399,8 +439,6 @@ fn builtin_and_beta_plugins(
                 .to_owned(),
             ),
             settings_route: Some(route.to_owned()),
-            kernel_plugin_id: None,
-            client_view: None,
             availability: None,
             unavailable_reason: None,
         })
@@ -454,38 +492,35 @@ fn apply_computer_use_toggle(
 }
 
 fn apply_voice_toggle(mut next: VoiceConfig, req: PluginToggleRequest) -> Result<VoiceConfig> {
-    next.enabled = req.enabled;
+    let mut hotkey_changed = false;
     if let Some(map) = config_object(req.config)? {
-        if let Some(engine) = map.get("engine") {
-            next.engine = serde_json::from_value::<VoiceEngineKind>(engine.clone())
-                .map_err(|err| CoreError::Invalid(format!("Invalid voice engine: {err}")))?;
-        }
-        if let Some(hotkey) = map.get("hotkey") {
-            next.hotkey = hotkey
-                .as_str()
-                .ok_or_else(|| CoreError::Invalid("voice.hotkey must be a string.".into()))?
-                .to_owned();
-        }
-        if let Some(v) = json_bool(&map, "floating_pill", "voice.floating_pill")? {
-            next.floating_pill = v;
-        }
-        if let Some(v) = json_bool(&map, "tts_replies", "voice.tts_replies")? {
-            next.tts_replies = v;
-        }
-        if let Some(v) = json_bool(
-            &map,
-            "include_active_window_default",
-            "voice.include_active_window_default",
-        )? {
-            next.include_active_window_default = v;
+        hotkey_changed = map.contains_key("hotkey");
+        let mut base = match serde_json::to_value(&next) {
+            Ok(Value::Object(obj)) => obj,
+            _ => Map::new(),
+        };
+        base.extend(map);
+        base.insert("enabled".into(), Value::Bool(req.enabled));
+        next = serde_json::from_value::<VoiceConfig>(Value::Object(base))
+            .map_err(|err| CoreError::Invalid(format!("Invalid voice config: {err}")))?;
+    } else {
+        next.enabled = req.enabled;
+        if !req.enabled {
+            let ok = |set: fn(&mut VoiceConfig, String), s: &String| {
+                let mut c = VoiceConfig::default();
+                set(&mut c, s.clone());
+                voice::sanitize_voice_config(c).is_ok()
+            };
+            next.locale = next.locale.filter(|s| ok(|c, v| c.locale = Some(v), s));
+            next.voice_name = next
+                .voice_name
+                .filter(|s| ok(|c, v| c.voice_name = Some(v), s));
         }
     }
-    let trimmed = next.hotkey.trim();
-    if trimmed.is_empty() {
-        return Err(CoreError::Invalid("Voice hotkey must not be empty.".into()));
+    if !hotkey_changed && voice::validate_voice_hotkey(next.hotkey.trim()).is_err() {
+        next.hotkey = VoiceConfig::default().hotkey;
     }
-    next.hotkey = trimmed.to_owned();
-    Ok(next)
+    voice::sanitize_voice_config(next)
 }
 
 fn merge_plugin_config(existing: Option<Value>, incoming: Option<Value>) -> Result<Value> {
@@ -533,4 +568,33 @@ pub(crate) fn redact_history_target(target: &str, display_redactor: &Redactor) -
     sensitive_assignment_regex()
         .replace_all(&display_scrubbed, "${1}[redacted]")
         .into_owned()
+}
+
+#[cfg(test)]
+mod voice_toggle_tests {
+    use super::{PluginToggleRequest, VoiceConfig, apply_voice_toggle};
+    use serde_json::from_str;
+
+    #[test]
+    fn apply_voice_toggle_preserves_updates_and_allows_disabling_corrupt_legacy_fields() {
+        let base_json = r#"{"enabled":true,"engine":"os_native","hotkey":"Control+Space","floating_pill":false,"tts_replies":true,"include_active_window_default":true,"mode":"continuous","live_provider":"gemini_live","tts_rate":1.25,"locale":"en-GB","voice_name":"Puck","turn_end_silence_ms":500}"#;
+        let mut want: VoiceConfig = from_str(base_json).unwrap();
+        let req = |enabled, raw: Option<&str>| PluginToggleRequest {
+            enabled,
+            config: raw.map(|s| from_str(s).unwrap()),
+        };
+        let off = apply_voice_toggle(want.clone(), req(false, None)).unwrap();
+        want.enabled = false;
+        assert_eq!(off, want);
+        let patch =
+            r#"{"tts_rate":2.5,"locale":"ja-JP","voice_name":"sage","turn_end_silence_ms":100}"#;
+        let updated = apply_voice_toggle(off, req(true, Some(patch))).unwrap();
+        let exp = r#"{"enabled":true,"engine":"os_native","hotkey":"Control+Space","floating_pill":false,"tts_replies":true,"include_active_window_default":true,"mode":"continuous","live_provider":"gemini_live","tts_rate":1.5,"locale":"ja-JP","voice_name":"sage","turn_end_silence_ms":400}"#;
+        assert_eq!(updated, from_str::<VoiceConfig>(exp).unwrap());
+        want.locale = Some("bad locale!".into());
+        want.voice_name = Some("bad\x07".into());
+        let off = apply_voice_toggle(want, req(false, None)).unwrap();
+        assert!(!off.enabled && off.locale.is_none() && off.voice_name.is_none());
+        assert!(apply_voice_toggle(off, req(false, Some(r#"{"locale":"bad locale!"}"#))).is_err());
+    }
 }

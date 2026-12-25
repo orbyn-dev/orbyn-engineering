@@ -9,7 +9,7 @@ const MODELS = [
   { id: "big-pickle", modelID: "big-pickle", providerID: "opencode", name: "Big Pickle", capabilities: {}, variants: [], limit: { context: 1000, output: 100 }, enabled: true, status: "active" },
 ];
 
-function clientWithModels(over = {}) {
+function clientWithModels() {
   const events = new AsyncQueue();
   events.push({ type: "server.connected", data: {} });
   const calls = { creates: [], modelLists: [], prompts: [], switches: [] };
@@ -29,7 +29,6 @@ function clientWithModels(over = {}) {
     message: { list: async () => ({ data: [] }) },
     event: { subscribe: () => events },
   };
-  for (const key of Object.keys(over)) client[key] = { ...client[key], ...over[key] };
   return { client, events, calls };
 }
 

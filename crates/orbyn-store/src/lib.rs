@@ -33,6 +33,10 @@ pub mod crew_reality;
 pub mod crew_routines;
 mod crew_workspaces;
 mod db;
+pub use db::events_raw::RawThreadEvent;
+pub use db::{
+    MAX_TOOL_CALL_RETENTION_DAYS, MIN_TOOL_CALL_RETENTION_DAYS, ReadGuard, ToolCallHygieneReport,
+};
 mod devices;
 mod governance;
 mod hub;
@@ -83,6 +87,7 @@ pub use devices::grants::{DeviceGrant, DeviceGrantFacts};
 pub use devices::usage_snapshots::StoredPeerUsageSnapshot;
 pub use governance::approvals::{NewApproval, RememberRule};
 pub use governance::redaction::StoredRedactionLedgerRow;
+pub use governance::vault::{VaultItemRecord, VaultRedactionNeedle};
 pub use hub::EventHub;
 /// The ordered schema list, so an edge test can build a database at a chosen older version from
 /// the same list a start applies. Test support only: nothing in a normal build reads it.
@@ -94,27 +99,45 @@ pub use projects::library::{
     EnvSetFields, EnvSetRow, MAX_ENV_SETS, MAX_PROMPTS, MAX_WORKFLOWS, PromptFields, PromptRow,
     WorkflowFields, WorkflowRow, name_key as library_name_key,
 };
-pub use projects::memory::{MEMORY_UNDO_SECS, MemoryFilter, NewMemory};
+pub use projects::memory::{MEMORY_UNDO_SECS, MemoryFilter, NewMemory, RULE_PROPOSAL_SAVED_BY};
 pub use projects::profiles::{
     CrewApply, EngineSwitch, PROFILE_LIMIT, ProfileRow, ProfileSettings, ThreadApply,
 };
 pub use projects::repos as project_repos;
+pub use projects::rule_proposals::RuleConflictDbUpdate;
 pub use projects::setup::{NewSetup, SetupState};
 pub use pulls::issue_watches::{IssueWatchRow, IssueWatchUpdate};
 pub use pulls::issues::{TrackerConnection, tracker_of, tracker_text as tracker_name};
 pub use pulls::queue::{PullGuideWrite, WatchRow, WatchUpdate};
 pub use runs::{
-    Admission, CumulativeTokens, NewUsageRequest, Recovery, RunUsageContext, RunUsageTotal,
-    StoredUsageRequest, WriterRecoveryInput,
+    Admission, CumulativeTokens, HarnessReceiptKey, HarnessReceiptState,
+    MAX_HARNESS_RECEIPT_RESULT_BYTES, MAX_USAGE_REQUEST_ROWS, NewHarnessStepIntent,
+    NewUsageRequest, Recovery, RunUsageContext, RunUsageTotal, StoredHarnessStepReceipt,
+    StoredUsageRequest, USAGE_REQUEST_RETENTION_DAYS, UsageLedgerWrite, UsageRequestsIter,
+    UsageSnapshotWrite, WriterRecoveryInput,
 };
 pub use session_plan::receipt::SoloPlanStamp;
 pub use session_plan::session_plan_prerequisites;
 pub use threads::changes::{KeptChange, Snapshot};
-pub use threads::checkpoints::NativeSessionMove;
+pub use threads::checkpoints::budget::{
+    DEFAULT_HANDOFF_TOKEN_CAP, FALLBACK_MODEL_WINDOW_TOKENS, FILE_ATTACHMENT_TOKENS, HandoffBudget,
+    HandoffBudgetInput, HandoffBudgetOutcome, IMAGE_ATTACHMENT_TOKENS, MAX_HANDOFF_BYTES,
+    MAX_HANDOFF_TOKEN_CAP, MIN_HANDOFF_TOKEN_CAP, MIN_WORK_RESERVE_TOKENS, estimate_tokens,
+    handoff_budget, resolve_handoff_token_cap,
+};
+pub use threads::checkpoints::selector::{
+    COMMAND_OUTPUT_TAIL_CHARS, MAX_OMITTED_ITEM_IDS, SelectedHistory, extract_historical_items,
+    select_history,
+};
+pub use threads::checkpoints::{
+    DEFAULT_MAX_CHARS_PER_ITEM, NativeSessionMove, ThreadItemPage, ThreadSummaryOmissions,
+    format_omitted_recovery_hint,
+};
 pub use threads::core::delete_thread_in;
 pub use threads::lifecycle::{LifecycleRules, LimitStop, TickReport, default_settings};
 pub use threads::repos as thread_repos;
 pub use threads::search;
+pub use threads::{CHIEF_NUDGE_TAG_PREFIX, is_internal_chief_nudge_text};
 
 pub(crate) const ACTIVE_STATES: &str = "('admitted', 'starting', 'running', 'awaiting_approval')";
 
@@ -125,7 +148,7 @@ pub(crate) const LATEST_EVENT_SCAN: i64 = 5000;
 
 pub struct Store {
     pub(crate) write: Mutex<Connection>,
-    pub(crate) read: Mutex<Connection>,
+    pub(crate) read: db::read_pool::ReadPool,
     pub(crate) epoch: String,
     pub(crate) hub: EventHub,
     pub(crate) project_changes: tokio::sync::watch::Sender<u64>,
@@ -134,9 +157,15 @@ pub struct Store {
     /// Counts local changes that queued an account field, to wake the sync worker.
     pub(crate) account_changes: tokio::sync::watch::Sender<u64>,
     pub(crate) upgrade: Option<orbyn_contracts::DatabaseUpgrade>,
+    /// Name of a corrupt database moved aside when this start created a fresh one.
+    pub(crate) quarantined: Option<String>,
     /// One lock per Crew task being cancelled, so two cancels of a task run one after the other.
     pub(crate) cancels:
         Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
+    /// In-memory-only cache of active decrypted Vault secret needles for automatic redaction.
+    pub(crate) vault_needles: governance::vault::VaultRedactionCache,
+    pub(crate) revisions: db::revisions::WriteRevisions,
+    pub(crate) usage_prune_count: std::sync::atomic::AtomicU64,
 }
 
 pub struct NewThread {

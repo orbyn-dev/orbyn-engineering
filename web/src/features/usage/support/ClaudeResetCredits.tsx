@@ -101,7 +101,7 @@ export function ClaudeResetCredits({ engineId = "claude", onRedeemed }: ClaudeRe
   };
 
   const options = data?.options ?? [];
-  if (!data || (data.available_count <= 0 && options.length === 0 && !feedback)) {
+  if (!feedback && (!data || (data.available_count <= 0 && options.length === 0))) {
     return null;
   }
 

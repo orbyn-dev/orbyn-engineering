@@ -48,8 +48,8 @@ protocols and packages it uses.
   empty Supervised Solo session in the same project. Crew assignments stay in the
   original session. Nothing runs until you send a message.
 - **Settings › Connections** and **empty-thread starter prompts** on live threads.
-- **Node engine host (`engine-host/`).** Sidecar running engine SDKs (Claude, Cursor,
-  OpenCode, Muse, ACP, Codex, Pi) over newline-JSON stdio.
+- **Node engine host (`engine-host/`).** Sidecar running engine SDKs (Cursor,
+  OpenCode, Muse, ACP, Codex, Pi) over newline-JSON stdio; Claude runs through its Rust CLI driver.
 - **Code Mode (on by default).** `CoreConfig::code_mode` (`ORBYN_CODE_MODE`) is on by
   default (`=0` or `=false` opts out) to run multi-tool scripts in `crates/orbyn-code-sandbox` (QuickJS).
 - **Crew Preview (on by default).** `CoreConfig::crew_preview` (`ORBYN_CREW_PREVIEW`) is

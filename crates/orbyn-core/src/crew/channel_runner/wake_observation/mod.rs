@@ -29,7 +29,7 @@
 //!
 //! Baseline invalidation: `clear_crew_channel_wakes`, `stop_all_channel_bots`, archive retirement and
 //! `close_lead` invalidate the parent and helper children; a single-bot stop takes effect at
-//! settlement, and a stop-only batch is dropped without a candidate. The channel `on_stop_all`
+//! settlement, and a stop-only batch settles and wakes/records like any other batch. The channel `on_stop_all`
 //! callback clears/persists wake state without invalidating; its current callers invalidate first, a
 //! latent gap only. The probe runs synchronously before the existing enqueue and never postpones,
 //! retries or makes a wake conditional. A missing target thread returns a disabled pending (no
@@ -88,7 +88,6 @@ pub(in crate::crew) enum WakeSuppressionReason {
     LeaseExpiredOrUnknown,
     GuidanceChanged,
     QueueFailure,
-    RecheckRescheduleFailed,
     RedundantUnchanged,
 }
 impl WakeSuppressionReason {
@@ -108,7 +107,6 @@ impl WakeSuppressionReason {
             Self::LeaseExpiredOrUnknown => "lease_expired_or_unknown",
             Self::GuidanceChanged => "guidance_changed",
             Self::QueueFailure => "queue_failure",
-            Self::RecheckRescheduleFailed => "recheck_reschedule_failed",
             Self::RedundantUnchanged => "redundant_unchanged",
         }
     }

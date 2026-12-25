@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createStore } from "zustand";
 import type { ReviewLineComment } from "../../../api/types";
 import { useQueuePlace } from "../../../lib/useQueueReturn";
 import { toFailure } from "../../../lib/useAsync";
@@ -19,6 +20,15 @@ interface SavedReview {
   codeIncomplete: boolean;
   conversationIncomplete: boolean;
 }
+interface ReplyEntry {
+  draft: { text: string; head?: string };
+  sending?: boolean;
+  rejection?: { head: string; failure: ReturnType<typeof toFailure> };
+  error?: string;
+}
+
+export const replyDrafts = () => createStore<Record<string, ReplyEntry>>(() => ({}));
+
 const savedReviews = () => new Map<string, SavedReview>();
 
 // Keep the original review heads with their drafts, including unknown submission outcomes.
@@ -31,6 +41,7 @@ export function useSubmissionState(savedHead?: string, uncertain = false) {
 
 export function useReviewDrafts(key?: string) {
   const cache = useQueuePlace(savedReviews);
+  const replies = useQueuePlace(replyDrafts);
   const saved = key ? cache.get(key) : undefined;
   const lines = useState<ReviewLineComment[]>(saved?.lines ?? []);
   const summary = useState(saved?.summary ?? "");
@@ -50,7 +61,7 @@ export function useReviewDrafts(key?: string) {
       conversationIncomplete: conversationState.incomplete[0] || conversationState.busy[0],
     });
   });
-  return { lines, summary, conversation, codeState, conversationState };
+  return { lines, summary, conversation, codeState, conversationState, replies };
 }
 
 export function useReviewRevision(current: string | null | undefined, reload: () => void, key?: string) {

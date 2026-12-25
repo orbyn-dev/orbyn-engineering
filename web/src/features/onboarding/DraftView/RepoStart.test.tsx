@@ -65,13 +65,25 @@ it("opens the repository dialog with the composer's own engine and permission, a
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
   const dialog = await screen.findByRole("dialog", { name: /New thread in orbyn/ });
-  expect(within(dialog).getByText("Engine")).toBeVisible();
+  expect(within(dialog).getByText("Model")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Opus 5.5" })).toBeVisible();
   expect(within(dialog).getByText("Permission")).toBeVisible();
   expect(within(dialog).getByRole("button", { name: "Permissions: Supervised" })).toBeVisible();
   await user.click(within(dialog).getByRole("button", { name: "Start in 2 repositories" }));
   await waitFor(() => expect(repos.writes).toHaveLength(1));
   expect(repos.starts).toEqual([{ engine: "claude", model: "opus", permission_mode: "supervised" }]);
+});
+
+it("passes an explicit empty effort reset through repository creation", async () => {
+  const repos = createReposMock();
+  setReposApi(repos);
+  render(<RepoStart project={{ id: "p1", name: "orbyn" }} engines={[claude]} engine={claude} model="opus"
+    effort="" overridden access="supervised" onModel={vi.fn()} onAccess={vi.fn()} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Repositories: 4" }));
+  await user.click(await screen.findByRole("button", { name: "Start in 2 repositories" }));
+  await waitFor(() => expect(repos.starts).toHaveLength(1));
+  expect(repos.starts[0]).toMatchObject({ engine: "claude", model: "opus", effort: "" });
 });
 
 it("hands a picked engine back to the composer and the next start uses it", async () => {
@@ -197,7 +209,6 @@ it("forwards effort, options, and conditional default sentinel only on Chief's e
     modeToggle: <span />,
     setupBanner: null,
     isBlockedFor: () => false,
-    preLaunchBlockReason: () => null,
     preflightCheck: async () => null,
     rememberForThread: () => {},
     routeChannelPost: async () => "admit" as const,

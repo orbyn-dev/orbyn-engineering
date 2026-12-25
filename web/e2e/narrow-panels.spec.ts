@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { boxOf, type Box } from "./support/layout";
 
 /**
  * Two design frames at a 640 px window, measured in a real layout (unlike jsdom tests that
@@ -14,19 +15,10 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 const WIDTH = 640;
 const HEIGHT = 720;
 
-type Box = { x: number; y: number; width: number; height: number };
-
-async function boxOf(locator: Locator): Promise<Box> {
-  const box = await locator.boundingBox();
-  expect(box, "the element has a box").not.toBeNull();
-  return box!;
-}
-
 /** The box lies inside the window, with a pixel of rounding room. */
-function expectInsideWindow(box: Box, label: string, vertical = true) {
+function expectInsideWindow(box: Box, label: string) {
   expect(box.x, `${label}: left edge`).toBeGreaterThanOrEqual(-1);
   expect(box.x + box.width, `${label}: right edge`).toBeLessThanOrEqual(WIDTH + 1);
-  if (!vertical) return; // a page or list that scrolls down may hold content below the window
   expect(box.y, `${label}: top edge`).toBeGreaterThanOrEqual(-1);
   expect(box.y + box.height, `${label}: bottom edge`).toBeLessThanOrEqual(HEIGHT + 1);
 }
@@ -65,6 +57,8 @@ test("block-narrow: a command block list under 480 px shows its actions, drops C
 
   const blocks = page.locator(".cb-block");
   expect(await blocks.count()).toBeGreaterThanOrEqual(3);
+  // Each preview card loads its output separately. Earlier cards grow and move the later ones.
+  await expect(blocks.locator(".cb-out")).toHaveCount(await blocks.count());
   for (let at = 0; at < (await blocks.count()); at++) {
     const block = blocks.nth(at);
     const label = `block ${at}`;
@@ -128,55 +122,25 @@ test("block-narrow: a command block list under 480 px shows its actions, drops C
   await expect.poll(() => opacityOf(wideActs)).toBe(1);
 });
 
-test("textgen-project-own-narrow: a project's own text generator row keeps its text, layer icon and model button inside a 640 px window", async ({ page }) => {
+test("chat-threads-project-narrow: merged Chat & Threads keeps rows and controls inside a 640 px window without sideways scroll", async ({ page }) => {
   await page.setViewportSize({ width: WIDTH, height: HEIGHT });
-  // The default scenario gives the first project (p-app) its own Codex choice; that project's scope is the one in the hash.
   await page.goto("/__mock/scenario/default", { waitUntil: "domcontentloaded" });
-  await page.goto("/#/settings/threads?project=mock:p-app&checkout=p-app", { waitUntil: "domcontentloaded" });
+  await page.goto("/#/settings/chat?project=mock:p-app&checkout=p-app", { waitUntil: "domcontentloaded" });
 
-  await expect(page.getByRole("heading", { name: "Text generators" })).toBeVisible();
-  const row = page.locator(".text-generators .setting-line").filter({ has: page.locator(".setting-line-title", { hasText: /^Codex$/ }) });
-  await expect(row).toBeVisible();
-  const icon = row.getByRole("img", { name: "Set for this project" });
-  await expect(icon).toBeVisible();
-  const trigger = row.getByRole("button", { name: "GPT-5.2 Codex", exact: true });
-  await expect(trigger).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Composer & reading (this device)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New threads & access" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Thread lifecycle" })).toBeVisible();
   await expectNoPageScroll(page);
-
-  const rowBox = await boxOf(row);
-  const textBox = await boxOf(row.locator(".setting-line-text"));
-  const controlBox = await boxOf(row.locator(".setting-line-control"));
-  const iconBox = await boxOf(icon);
-  const triggerBox = await boxOf(trigger);
-  expectInsideWindow(rowBox, "row", false);
-  // Nothing is cut: text, icon and control all sit inside the row, and the text keeps a real column.
-  expectInside(textBox, rowBox, "text");
-  expectInside(controlBox, rowBox, "control");
-  expectInside(iconBox, controlBox, "icon in the control");
-  expectInside(triggerBox, controlBox, "model button in the control");
-  expect(textBox.width, "the text keeps its column").toBeGreaterThanOrEqual(120);
-  // The icon and the model button wrap together: they share one line of the row.
-  expect(Math.abs(iconBox.y + iconBox.height / 2 - (triggerBox.y + triggerBox.height / 2)), "icon and button share a line").toBeLessThanOrEqual(triggerBox.height / 2);
-  // The control either sits beside the text or wraps under it as a whole, never across it.
-  const beside = controlBox.x >= textBox.x + textBox.width - 1;
-  const under = controlBox.y >= textBox.y + textBox.height - 1;
-  expect(beside || under, "the control does not overlap the text").toBe(true);
-  // The row's title and description are not clipped, and the model label is not cut inside its button.
-  for (const part of [".setting-line-title", ".setting-line-desc"]) {
-    const text = row.locator(part);
-    expect(await text.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), `${part} is not cut`).toBe(true);
-  }
-  expect(await trigger.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), "the model button's label is not cut").toBe(true);
-
-  // The settings page scrolls inside itself, not sideways.
   expect(await page.locator(".settings-main").evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
 
-  // The model menu opens from the button and stays in the window with its choices readable.
-  await trigger.click();
-  const menu = page.getByRole("menu", { name: "Text generator model" });
-  await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem", { name: "Automatic" })).toBeVisible();
-  await expect(menu.getByRole("menuitem", { name: "GPT-5.2 Codex Max" })).toBeVisible();
-  expectInsideWindow(await boxOf(menu), "model menu");
+  const settle = page.getByRole("button", { name: "Settle idle threads" });
+  await settle.scrollIntoViewIfNeeded();
+  expectInsideWindow(await boxOf(settle), "Settle idle threads select");
+  await settle.click();
+  const choices = page.getByRole("listbox", { name: "Settle idle threads" });
+  await expect(choices.getByRole("option", { name: "Never" })).toBeVisible();
+  expectInsideWindow(await boxOf(choices), "Settle idle threads choices");
   await expectNoPageScroll(page);
+  await page.keyboard.press("Escape");
+  await expect(choices).toBeHidden();
 });

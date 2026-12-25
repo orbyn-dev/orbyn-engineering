@@ -2,7 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { redirect } from "../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
-import { useCrewPreview } from "../autopilot/approvals/useCrew";
+import { useCrewFlag } from "../../../product/state/connection";
 import { Frame } from "../shared/Frame";
 import type { Period } from "./contract";
 import { Dashboard } from "./Dashboard";
@@ -23,16 +23,20 @@ export function LiveDashboard({
   wanted,
   wantedDays,
   compact,
+  hideProjectMenu = false,
+  hideNeedsYou = true,
   onChoice,
   onResolved,
 }: {
   wanted?: string;
   wantedDays?: Period;
   compact?: boolean;
+  hideProjectMenu?: boolean;
+  hideNeedsYou?: boolean;
   onChoice?: (project: string, days: Period) => void;
   onResolved?: (project: string, days: Period) => void;
 }) {
-  const on = useCrewPreview();
+  const on = useCrewFlag();
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);
@@ -56,9 +60,11 @@ export function LiveDashboard({
         key={repos.map((entry) => entry.id).join(",")}
         projects={repos}
         compact={compact}
+        hideProjectMenu={hideProjectMenu}
+        hideNeedsYou={hideNeedsYou}
         wanted={wanted}
         wantedDays={wantedDays}
-        onChoice={compact ? onChoice : (next, period) => redirect({ name: "crew", tab: "review", view: "dashboard", repo: next, days: period })}
+        onChoice={onChoice ?? (compact ? undefined : (next, period) => redirect({ name: "crew", tab: "review", view: "dashboard", repo: next, days: period }))}
         onResolved={onResolved}
       />
     </Card>

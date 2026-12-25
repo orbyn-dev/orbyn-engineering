@@ -1,12 +1,11 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { EngineStatus } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
 import { KeybindingsSection } from "../pages/Keybindings";
-import { AboutSection } from "./AboutSection";
-import { DiffsSection } from "./DiffsSection";
+import { MaintenanceSection } from "../maintenance/Maintenance";
 import { AppearanceSection } from "../pages/Appearance";
 import { useUi } from "../../../product/state/ui";
 import { ProviderTable } from "../providers/ProviderTable";
@@ -14,6 +13,7 @@ import { detailsMenuItems } from "../../../product/ui/details";
 import { installMockFetch } from "../../../test-support";
 import { DRAFT_KEY } from "../../../product/state/draftStore";
 import { wireWrites } from "../../../wire.test-support";
+import { preferenceWrites } from "../rows/preferenceWrites.test-support";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -62,50 +62,70 @@ it("draws shortcuts as key caps and names the command a shortcut clashes with", 
   expect(screen.queryByText("Search chats")).toBeNull();
 });
 
-it("s-x-licences: opens the licence lists from About and narrows them by package name", async () => {
+it("s-x-licences: opens the licence lists from System & About and narrows them by package name", async () => {
   const user = userEvent.setup();
-  render(<AboutSection />);
+  render(<MaintenanceSection />);
   await user.click(await screen.findByRole("button", { name: "View" }));
   const table = screen.getByRole("table", { name: "Packages" });
   const before = within(table).getAllByRole("row").length;
   await user.type(screen.getByRole("textbox", { name: "Find a package" }), "zzzz-no-such-package");
   expect(within(table).getAllByRole("row")).toHaveLength(1);
   expect(before).toBeGreaterThan(1);
-  await user.click(screen.getByRole("button", { name: "About" }));
+  await user.click(screen.getByRole("button", { name: "System" }));
   expect(screen.getByRole("button", { name: "View" })).toBeVisible();
 });
 
-it("lists the installed agent CLIs and their versions on About", async () => {
+it("drops the duplicate Agent CLIs row from System & About", async () => {
   useWorkspace.setState({ engines: { data: [engine({}), engine({ id: "codex", name: "Codex", version: "0.98" }), engine({ id: "x", name: "Work", instance_of: "claude" })], error: null, loading: false } });
-  render(<AboutSection />);
-  expect(await screen.findByText("Claude Code 2.1.318 · Codex 0.98")).toBeVisible();
+  render(<MaintenanceSection />);
+  expect(await screen.findByText(/^Orbyn Engineering/)).toBeVisible();
+  expect(screen.queryByText("Agent CLIs")).toBeNull();
 });
 
-it("leads the About card with the 40 px mark tile, not a lettered placeholder", async () => {
-  const { container } = render(<AboutSection />);
+it("leads the System & About card with the 40 px mark tile, not a lettered placeholder", async () => {
+  const { container } = render(<MaintenanceSection />);
   const tile = container.querySelector(".set-card .logo-tile");
   expect(tile).toHaveAttribute("data-size", "40");
   expect(tile?.querySelector("svg.logo")).toHaveAttribute("data-logo", "28");
   expect(container.querySelector(".set-card img")).toBeNull();
 });
 
-it("s-about: lists the five About rows the design draws, and the orbyn.dev link, with no platform line", async () => {
+it("s-about: lists unified App updates and Support & legal rows without duplicate toggles, Platform row, or Agent CLIs", async () => {
   useWorkspace.setState({ engines: { data: [engine({})], error: null, loading: false } });
-  render(<AboutSection />);
+  render(<MaintenanceSection />);
   expect(await screen.findByText(/^Orbyn Engineering/)).toBeVisible();
-  expect(screen.queryByText(/^Platform /)).toBeNull();
-  expect(screen.getByText("Check for updates automatically", { selector: ".setting-line-title" })).toBeVisible();
-  expect(screen.getByText("Agent CLIs")).toBeVisible();
+  expect(screen.queryByText("Platform")).toBeNull();
+  expect(screen.queryByText("Agent CLIs")).toBeNull();
+  expect(screen.queryByText("Check for updates automatically")).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Background checks" })).toBeNull();
+  expect(screen.getByRole("radiogroup", { name: "Update mode" })).toBeVisible();
   expect(screen.getByText("Open-source licences")).toBeVisible();
   expect(screen.getByText("Website, documentation and release notes")).toBeVisible();
   expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "https://orbyn.dev");
 });
 
-it("says an app update is downloaded on the About card and offers Later and Restart to update", async () => {
+it("syncs app_update_mode and background_update_checks from the unified App updates control", async () => {
+  const user = userEvent.setup();
+  render(<MaintenanceSection />);
+  const group = await screen.findByRole("radiogroup", { name: "Update mode" });
+  expect(within(group).getByRole("radio", { name: "Check & notify" })).toBeChecked();
+  await user.click(within(group).getByRole("radio", { name: "Manual" }));
+  await waitFor(() => expect(preferenceWrites().some((write) => write.edits.app_update_mode?.op === "set"
+    && write.edits.app_update_mode.value === "off")).toBe(true));
+  await waitFor(() => expect(wireWrites().some((call) => call.path === "/api/settings"
+    && (call.body as { background_update_checks?: boolean })?.background_update_checks === false)).toBe(true));
+  await user.click(within(group).getByRole("radio", { name: "Automatic" }));
+  await waitFor(() => expect(preferenceWrites().some((write) => write.edits.app_update_mode?.op === "set"
+    && write.edits.app_update_mode.value === "automatic")).toBe(true));
+  await waitFor(() => expect(wireWrites().some((call) => call.path === "/api/settings"
+    && (call.body as { background_update_checks?: boolean })?.background_update_checks === true)).toBe(true));
+});
+
+it("says an app update is downloaded on the System & About card and offers Later and Restart to update", async () => {
   const updates = { app: { current: "0.42.1", latest: "0.43.0", notes: null, mode: "desktop", can_apply: true, blocked_reason: null, unconfigured: false, phase: "ready", release_id: "release-1", operation: 1, downloaded: 10n, total: 10n } };
   useWorkspace.setState({ updates: { data: updates as never, error: null, loading: false } });
   const user = userEvent.setup();
-  render(<AboutSection />);
+  render(<MaintenanceSection />);
   expect(await screen.findByText("Update 0.43.0 downloaded")).toBeVisible();
   expect(screen.getByRole("button", { name: "Restart to update" })).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Later" }));
@@ -113,54 +133,13 @@ it("says an app update is downloaded on the About card and offers Later and Rest
   useWorkspace.setState({ updates: { data: null, error: null, loading: false } as never });
 });
 
-it("turns whitespace-only changes out of the diff from Settings, the same switch the Changes menu has", async () => {
-  const user = userEvent.setup();
-  render(<DiffsSection />);
-  const toggle = await screen.findByRole("switch", { name: "Ignore whitespace changes" });
-  expect(toggle).not.toBeChecked();
-  await user.click(toggle);
-  expect(useUi.getState().diffIgnoreWhitespace).toBe(true);
-  useUi.getState().setPrefs({ diffIgnoreWhitespace: false });
-});
-
-it("shows Font smoothing on a Mac client", async () => {
+it("leaves removed Appearance bloat out of AppearanceSection", () => {
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
-  expect(screen.getByRole("switch", { name: "Font smoothing" })).toBeInTheDocument();
-});
-
-it("leaves Font smoothing out on a Windows client", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
   expect(screen.queryByRole("switch", { name: "Font smoothing" })).toBeNull();
-});
-
-it("shows Font smoothing through a Mac user agent when navigator.platform is empty", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("");
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X)");
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
-  expect(screen.getByRole("switch", { name: "Font smoothing" })).toBeInTheDocument();
-});
-
-it("leaves Font smoothing out for an iPhone user agent that says like Mac OS X", async () => {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue("");
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)");
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("button", { name: /^More appearance/ }));
-  expect(screen.queryByRole("switch", { name: "Font smoothing" })).toBeNull();
-});
-
-it("changes sidebar visibility without resetting a migrated width, reading column or ordering", async () => {
-  useUi.setState({ workspaceLayout: "reading", sidebarCollapsed: true, sidebarWidth: 267, sidebarWidthCustom: true,
-    threadSort: "created_at", chatWidth: "wide", multilineRows: true });
-  render(<AppearanceSection />);
-  await userEvent.click(screen.getByRole("switch", { name: "Show sidebar" }));
-  expect(useUi.getState()).toMatchObject({ sidebarCollapsed: false, sidebarWidth: 267, sidebarWidthCustom: true,
-    threadSort: "created_at", chatWidth: "wide", multilineRows: true });
-  expect(screen.getAllByText("Any installed font name")).toHaveLength(2);
+  expect(screen.queryByRole("switch", { name: "Show sidebar" })).toBeNull();
+  expect(screen.queryByRole("radiogroup", { name: "Effort display" })).toBeNull();
+  expect(screen.queryByRole("radiogroup", { name: "Environment identification" })).toBeNull();
 });
 
 it("labels every action and context in words, keeps the ids in a tooltip, copies an id from the row menu, and searches both", async () => {
@@ -193,7 +172,7 @@ it("names the two panel toggles Toggle Changes and Toggle Browser and shows wher
   mock.setKeybindings({
     path: "/tmp/keybindings.json", issues: [], conflicts: [],
     rules: [
-      { key: "mod+d", command: "diff.toggle", when: "!terminalFocus", remove: false },
+      { key: "mod+shift+d", command: "diff.toggle", when: "!terminalFocus && !dialogOpen", remove: false },
       { key: "mod+shift+j", command: "preview.toggle", when: null, remove: false },
     ],
   });
@@ -216,47 +195,33 @@ it("starts triage by opening a draft holding the playbook, and sends nothing", a
     ? new Response(JSON.stringify({ prompt: "Triage this install.", source_url: "https://example.test/src", source_exact: true }), { status: 200, headers: { "content-type": "application/json" } })
     : service(url, init)));
   const user = userEvent.setup();
-  render(<AboutSection />);
-  expect(await screen.findByText("Starts a thread with a support playbook for this version. Nothing is sent until you send it.")).toBeVisible();
+  render(<MaintenanceSection />);
+  expect(await screen.findByText("Opens a support draft for this version. Review it before sending.")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Start triage" }));
   await vi.waitFor(() => expect(useUi.getState().drafts[DRAFT_KEY]).toBe("Triage this install."));
   expect(window.location.hash).toContain("new");
-  expect(wireWrites()).toEqual([]);
+  expect(wireWrites().filter((call) => !call.path.endsWith("/preferences/query"))).toEqual([]);
 });
 
-it("says why triage couldn't start and opens no draft", async () => {
-  mock.fail("/api/triage/playbook", 1, 500, "internal", "The playbook is missing.");
-  useUi.getState().setDraft(DRAFT_KEY, "");
-  const user = userEvent.setup();
-  render(<AboutSection />);
-  await user.click(await screen.findByRole("button", { name: "Start triage" }));
-  await vi.waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toContain("Couldn't start triage: The playbook is missing."));
-  expect(useUi.getState().drafts[DRAFT_KEY]).toBeUndefined();
-});
-
-it("s-x-about: About draws the card with the version, Platform, Check for updates automatically, Agent CLIs with Check, Triage a problem, Open-source licences and orbyn.dev, in that order", async () => {
+it("s-x-about: System & About draws the version & platform card, App updates, and Support & legal rows in order", async () => {
   mock.patchInfo({ platform: "macos" });
-  useWorkspace.setState({ engines: { data: [engine({}), engine({ id: "codex", name: "Codex", version: "0.166.0" })], error: null, loading: false } });
-  const { container } = render(<AboutSection />);
-  expect(await screen.findByText("Platform")).toBeVisible();
+  const { container } = render(<MaintenanceSection />);
+  expect(await screen.findByText("macOS")).toBeVisible();
   const lines = [...container.querySelectorAll(".setting-line")];
   const titles = lines.map((line) => line.querySelector(".setting-line-title, [class*='title']")?.textContent ?? line.textContent ?? "");
   const at = (text: string) => lines.findIndex((line) => line.textContent?.startsWith(text));
-  expect(at("Platform")).toBeGreaterThanOrEqual(0);
-  const order = ["Platform", "Check for updates automatically", "Agent CLIs", "Triage a problem", "Open-source licences", "orbyn.dev"].map(at);
+  const order = ["Update mode", "Version", "Continue threads after an update", "Triage a problem", "Open-source licences", "App data notice", "orbyn.dev"].map(at);
   expect(order.every((index) => index >= 0), titles.join(" | ")).toBe(true);
   expect([...order].sort((a, b) => a - b)).toEqual(order);
-  expect(lines[at("Platform")]).toHaveTextContent("macOS");
   expect(screen.getByText(/^Orbyn Engineering /)).toBeVisible();
-  expect(screen.getByRole("switch", { name: /Check for updates automatically/ })).toBeInTheDocument();
-  expect(screen.getByText("Claude Code 2.1.318 · Codex 0.166.0")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Check" })).toBeVisible();
-  expect(screen.getByText("Starts a thread with a support playbook for this version. Nothing is sent until you send it.")).toBeVisible();
+  expect(screen.queryByText("Platform")).toBeNull();
+  expect(screen.queryByText("Agent CLIs")).toBeNull();
+  expect(screen.queryByRole("switch", { name: /Check for updates automatically/ })).toBeNull();
+  expect(screen.getByText("Opens a support draft for this version. Review it before sending.")).toBeVisible();
   expect(screen.getByRole("button", { name: "Start triage" })).toBeVisible();
   expect(screen.getByRole("button", { name: "View" })).toBeVisible();
   expect(screen.getByText("Website, documentation and release notes")).toBeVisible();
   expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "https://orbyn.dev");
-  // The frame draws a Third-party notices row, tagged Not for the beta; the build has none.
   expect(screen.queryByText("Third-party notices")).toBeNull();
 });
 
@@ -265,9 +230,9 @@ it("s-x-about-triage-error: when triage can't start, a toast says why with the s
   useUi.getState().setDraft(DRAFT_KEY, "");
   useUi.setState({ toasts: [] });
   const user = userEvent.setup();
-  render(<AboutSection />);
+  render(<MaintenanceSection />);
   await user.click(await screen.findByRole("button", { name: "Start triage" }));
   await vi.waitFor(() => expect(useUi.getState().toasts.map((toast) => toast.text)).toEqual(["Couldn't start triage: The playbook is missing."]));
   expect(useUi.getState().drafts[DRAFT_KEY]).toBeUndefined();
-  expect(wireWrites()).toEqual([]);
+  expect(wireWrites().filter((call) => !call.path.endsWith("/preferences/query"))).toEqual([]);
 });

@@ -1,18 +1,18 @@
 //! Counterexamples: versioned behavioral scenarios, exploration runs and findings.
 //! One checked transition per transaction; no runner, browser or file I/O in these closures.
 use orbyn_contracts::{
-    CounterexampleFinding, CounterexampleRun, CounterexampleScenario, ScenarioStatus,
+    AgUiEvent, CounterexampleFinding, CounterexampleRun, CounterexampleScenario, RunStatus,
+    ScenarioStatus,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
 
+use super::crew_counterexample_retention::{
+    MAX_RUNS, MAX_SCENARIO_ROWS, make_room_for_run, make_room_for_scenario,
+};
 use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
 use crate::error::{CoreError, Result};
 use crate::util::now;
-
-const MAX_SCENARIO_ROWS: i64 = 200;
-const MAX_RUNS: i64 = 200;
-const MAX_FINDINGS: i64 = 100;
 
 pub(super) fn check(tx: &Transaction<'_>, project: &str) -> Result<()> {
     let owner = tx
@@ -81,7 +81,7 @@ pub(super) fn latest_scenario(
     parse(record)
 }
 
-fn run_record(conn: &Connection, project: &str, id: &str) -> Result<CounterexampleRun> {
+pub(super) fn run_record(conn: &Connection, project: &str, id: &str) -> Result<CounterexampleRun> {
     let record: String = conn
         .query_row(
             "SELECT record FROM crew_counterexample_runs WHERE project_id=?1 AND id=?2",
@@ -90,18 +90,6 @@ fn run_record(conn: &Connection, project: &str, id: &str) -> Result<Counterexamp
         )
         .optional()?
         .ok_or_else(|| CoreError::NotFound("counterexample run".into()))?;
-    parse(record)
-}
-
-fn finding_record(conn: &Connection, project: &str, id: &str) -> Result<CounterexampleFinding> {
-    let record: String = conn
-        .query_row(
-            "SELECT record FROM crew_counterexample_findings WHERE project_id=?1 AND id=?2",
-            params![project, id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound("counterexample finding".into()))?;
     parse(record)
 }
 
@@ -189,16 +177,7 @@ impl Store {
                     )?;
                 }
             }
-            let count: i64 = tx.query_row(
-                "SELECT count(*) FROM crew_counterexample_scenarios WHERE project_id=?1",
-                [project],
-                |row| row.get(0),
-            )?;
-            if count >= MAX_SCENARIO_ROWS {
-                return Err(CoreError::Invalid(
-                    "Remove older scenario versions before adding another.".into(),
-                ));
-            }
+            make_room_for_scenario(tx, project)?;
             tx.execute(
                 "INSERT INTO crew_counterexample_scenarios(id, project_id, version, record, digest, status, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -302,16 +281,7 @@ impl Store {
         self.commit(|tx, _| {
             let project = &run.project_id;
             check(tx, project)?;
-            let count: i64 = tx.query_row(
-                "SELECT count(*) FROM crew_counterexample_runs WHERE project_id=?1",
-                [project],
-                |row| row.get(0),
-            )?;
-            if count >= MAX_RUNS {
-                return Err(CoreError::Invalid(
-                    "Delete an older Counterexample run before adding another.".into(),
-                ));
-            }
+            make_room_for_run(tx, project)?;
             // At most one live experiment per project; a finished, stale or cancelled row does not block.
             let live: i64 = tx.query_row(
                 "SELECT count(*) FROM crew_counterexample_runs
@@ -394,121 +364,94 @@ impl Store {
         })
     }
 
-    pub fn counterexample_findings(&self, project: &str) -> Result<Vec<CounterexampleFinding>> {
-        let conn = self.reader();
-        let mut rows = conn.prepare(
-            "SELECT record FROM crew_counterexample_findings WHERE project_id=?1
-             ORDER BY rowid DESC LIMIT ?2",
-        )?;
-        let mut out = vec![];
-        for record in rows.query_map(params![project, MAX_FINDINGS], |row| {
-            row.get::<_, String>(0)
-        })? {
-            out.push(parse(record?)?);
-        }
-        Ok(out)
-    }
-
-    pub fn counterexample_finding(&self, project: &str, id: &str) -> Result<CounterexampleFinding> {
-        finding_record(&self.reader(), project, id)
-    }
-
-    /// One finding per failed run makes finding creation idempotent across retries.
-    pub fn counterexample_finding_for_run(
-        &self,
-        project: &str,
-        run_id: &str,
-    ) -> Result<Option<CounterexampleFinding>> {
-        let conn = self.reader();
-        let record: Option<String> = conn
-            .query_row(
-                "SELECT record FROM crew_counterexample_findings
-                 WHERE project_id=?1 AND run_id=?2 ORDER BY rowid ASC LIMIT 1",
-                params![project, run_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match record {
-            Some(record) => Ok(Some(parse(record)?)),
-            None => Ok(None),
-        }
-    }
-
-    /// Finds the latest finding for one scenario version (the finding digest names the version and
-    /// its digest, not a run), so rerunning a scenario does not duplicate an active finding or reset
-    /// its repair attempts; after a finding was verified or dismissed, a new failure starts a new
-    /// record and this returns the newest one.
-    pub fn counterexample_finding_by_digest(
-        &self,
-        project: &str,
-        digest: &str,
-    ) -> Result<Option<CounterexampleFinding>> {
-        let conn = self.reader();
-        let record: Option<String> = conn
-            .query_row(
-                "SELECT record FROM crew_counterexample_findings
-                 WHERE project_id=?1 AND json_extract(record, '$.digest')=?2
-                 ORDER BY rowid DESC LIMIT 1",
-                params![project, digest],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match record {
-            Some(record) => Ok(Some(parse(record)?)),
-            None => Ok(None),
-        }
-    }
-
-    pub fn counterexample_insert_finding(&self, finding: &CounterexampleFinding) -> Result<()> {
-        self.commit(|tx, _| {
-            let project = &finding.project_id;
-            check(tx, project)?;
-            let count: i64 = tx.query_row(
-                "SELECT count(*) FROM crew_counterexample_findings WHERE project_id=?1",
-                [project],
-                |row| row.get(0),
-            )?;
-            if count >= MAX_FINDINGS {
-                return Err(CoreError::Invalid(
-                    "Dismiss older findings before adding another.".into(),
-                ));
-            }
-            tx.execute(
-                "INSERT INTO crew_counterexample_findings(id, project_id, run_id, record, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    finding.id,
-                    project,
-                    finding.run_id,
-                    serde_json::to_string(finding)?,
-                    finding.created_at,
-                ],
-            )?;
-            audit(tx, project, "finding", &finding.id)
-        })
-    }
-
-    pub fn counterexample_transition_finding(
+    /// Settles a running run and, when this transition made it a repeatable failure, inserts its
+    /// finding and thread events in the same transaction. A cancel or stale transition writes
+    /// nothing; an existing active finding for the same digest or run is left untouched.
+    pub fn counterexample_settle_run(
         &self,
         project: &str,
         id: &str,
         action: &str,
-        change: impl FnOnce(&mut CounterexampleFinding) -> Result<()>,
-    ) -> Result<CounterexampleFinding> {
-        self.commit(|tx, _| {
+        change: impl FnOnce(&mut CounterexampleRun) -> Result<()>,
+        finding: Option<(&CounterexampleFinding, Vec<AgUiEvent>)>,
+    ) -> Result<CounterexampleRun> {
+        self.commit(|tx, appended| {
             check(tx, project)?;
-            let mut record = finding_record(tx, project, id)?;
+            let mut record = run_record(tx, project, id)?;
             let before = record.clone();
             change(&mut record)?;
-            if record != before {
-                record.updated_at = now();
-                audit(tx, project, action, id)?;
-                tx.execute(
-                    "UPDATE crew_counterexample_findings SET record=?3 WHERE project_id=?1 AND id=?2",
-                    params![project, id, serde_json::to_string(&record)?],
-                )?;
+            if record == before {
+                return Ok(record);
+            }
+            record.updated_at = now();
+            audit(tx, project, action, id)?;
+            tx.execute(
+                "UPDATE crew_counterexample_runs SET record=?3 WHERE project_id=?1 AND id=?2",
+                params![project, id, serde_json::to_string(&record)?],
+            )?;
+            if let Some((finding, events)) = finding
+                && record.status == RunStatus::Failed
+            {
+                insert_settled_finding(tx, appended, project, &record, finding, &events)?;
             }
             Ok(record)
         })
     }
+}
+
+fn insert_settled_finding(
+    tx: &Transaction<'_>,
+    appended: &mut crate::Appended,
+    project: &str,
+    run: &CounterexampleRun,
+    finding: &CounterexampleFinding,
+    events: &[AgUiEvent],
+) -> Result<()> {
+    if finding.project_id != project || finding.run_id != run.id {
+        return Err(CoreError::Internal(
+            "the finding does not belong to the settled run".into(),
+        ));
+    }
+    let covered: i64 = tx.query_row(
+        "SELECT count(*) FROM crew_counterexample_findings
+         WHERE project_id=?1 AND json_extract(record, '$.digest')=?2
+           AND json_extract(record, '$.state') IN ('open','assigned','verifying','escalated')",
+        params![project, finding.digest],
+        |row| row.get(0),
+    )?;
+    let already: i64 = tx.query_row(
+        "SELECT count(*) FROM crew_counterexample_findings
+         WHERE project_id=?1 AND run_id=?2",
+        params![project, run.id],
+        |row| row.get(0),
+    )?;
+    if covered > 0 || already > 0 {
+        return Ok(());
+    }
+    super::crew_counterexample_retention::make_room_for_finding(tx, project)?;
+    tx.execute(
+        "INSERT INTO crew_counterexample_findings(id, project_id, run_id, record, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            finding.id,
+            project,
+            finding.run_id,
+            serde_json::to_string(finding)?,
+            finding.created_at,
+        ],
+    )?;
+    audit(tx, project, "finding", &finding.id)?;
+    if let Some(thread_id) = finding.thread_id.as_deref() {
+        let belongs: i64 = tx.query_row(
+            "SELECT count(*) FROM threads WHERE id=?1 AND project_id=?2",
+            params![thread_id, project],
+            |row| row.get(0),
+        )?;
+        if belongs > 0 {
+            for event in events {
+                super::insert_event(tx, appended, thread_id, None, event)?;
+            }
+        }
+    }
+    Ok(())
 }

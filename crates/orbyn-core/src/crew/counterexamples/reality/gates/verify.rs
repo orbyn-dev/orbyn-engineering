@@ -6,7 +6,10 @@ use std::time::Duration;
 use orbyn_contracts::RealityEvaluationCriteria;
 use orbyn_store::{GateReceipt, gate_receipt_digest};
 
-use super::{GATE_VERIFIER, GateCommand, GateProfile, parse_metrics, passed, run_command};
+use super::{
+    GATE_VERIFIER, GateCommand, GateProfile, GateProfileValidation, parse_metrics, passed,
+    run_command,
+};
 use crate::app::Core;
 use crate::crew::reality::measured::IndependentGates;
 use crate::error::{CoreError, Result};
@@ -292,8 +295,10 @@ pub fn receipt_is_consistent(receipt: &GateReceipt) -> bool {
         && receipt.security == command("security").is_some_and(passed)
         && receipt.offline == command("offline").map(passed)
         && receipt.accessibility == command("accessibility").map(passed)
-        && (receipt.latency_p95_ms.is_none() && receipt.memory_peak_mb.is_none()
-            || command("metrics").is_some())
+        && ((receipt.latency_p95_ms.is_none()
+            && receipt.memory_peak_mb.is_none()
+            && receipt.metrics.is_empty())
+            || command("metrics").is_some_and(passed))
 }
 
 /// Creates the `IndependentGates` payload from a receipt and checks the run's required criteria.

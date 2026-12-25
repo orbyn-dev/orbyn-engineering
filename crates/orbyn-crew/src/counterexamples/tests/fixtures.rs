@@ -51,12 +51,27 @@ fn valid_scenarios_and_fixture_ids_are_stable() {
         [
             "reviews.switch-identity.v1",
             "issues.switch-identity.v1",
+            "inbox.draft-preservation.v1",
+            "chief.model-inheritance.v1",
             "reviews.switch-identity-fixture.v1",
         ]
+    );
+    assert_eq!(
+        FixtureKind::InboxDraftPreservation.id(),
+        "inbox.draft-preservation.v1"
+    );
+    assert_eq!(
+        FixtureKind::ChiefModelInheritance.name(),
+        "chief.model-inheritance"
     );
     for (fixture, wire) in [
         (FixtureKind::ReviewsSwitchIdentity, "reviewsSwitchIdentity"),
         (FixtureKind::IssuesSwitchIdentity, "issuesSwitchIdentity"),
+        (
+            FixtureKind::InboxDraftPreservation,
+            "inboxDraftPreservation",
+        ),
+        (FixtureKind::ChiefModelInheritance, "chiefModelInheritance"),
         (
             FixtureKind::ReviewsSwitchIdentityFixture,
             "reviewsSwitchIdentityFixture",

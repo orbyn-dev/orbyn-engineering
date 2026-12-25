@@ -11,9 +11,11 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use crate::DesktopDriver;
+use crate::stream::{CapturedFrame, StreamConfig};
 use crate::types::{
-    AxAction, ComputerError, KeyAction, NativeApp, NativeWindow, ObserveOptions, PasteOptions,
-    PasteResult, PermissionDiagnostics, PermissionStatus, PointerAction, WindowObservation,
+    AxAction, ComputerError, KeyAction, NativeApp, NativeDisplay, NativeWindow, ObserveOptions,
+    PasteOptions, PasteResult, PermissionDiagnostics, PermissionStatus, PointerAction,
+    WindowObservation, WindowScreenshot,
 };
 
 #[derive(Debug, Default)]
@@ -212,5 +214,47 @@ impl DesktopDriver for WindowsDriver {
             input::activate_window(&window)
         })
         .await
+    }
+
+    async fn launch_app(&self, _app_ref: &str) -> Result<NativeApp, ComputerError> {
+        Err(ComputerError::UnsupportedPlatform(
+            "launch_app is not yet implemented on windows".to_string(),
+        ))
+    }
+
+    async fn list_displays(&self) -> Result<Vec<NativeDisplay>, ComputerError> {
+        Err(ComputerError::UnsupportedPlatform(
+            "list_displays is not yet implemented on windows".to_string(),
+        ))
+    }
+
+    async fn capture_display(
+        &self,
+        _display_id: Option<u32>,
+    ) -> Result<WindowScreenshot, ComputerError> {
+        Err(ComputerError::UnsupportedPlatform(
+            "capture_display is not yet implemented on windows".to_string(),
+        ))
+    }
+
+    async fn stream_start(
+        &self,
+        _display_id: Option<u32>,
+        _config: StreamConfig,
+    ) -> Result<u32, ComputerError> {
+        Err(ComputerError::UnsupportedPlatform(
+            "stream_start is not yet implemented on windows".to_string(),
+        ))
+    }
+
+    async fn stream_stop(&self) -> Result<(), ComputerError> {
+        Ok(())
+    }
+
+    async fn stream_latest(
+        &self,
+        _since_seq: Option<u64>,
+    ) -> Result<Option<CapturedFrame>, ComputerError> {
+        Ok(None)
     }
 }

@@ -42,7 +42,6 @@ it("shows only models while the service reports no engine host", async () => {
 
 it("puts one state row in place of the models of an engine whose host is not ready, in the same slot", async () => {
   setEngineHostApi(createEngineHostMock({ hosts: [
-    row("claude", {}),
     row("codex", { state: "starting" }),
     row("cursor", { state: "restarting", restart: { attempt: 3, limit: 5, next_try_seconds: 4 } }),
     row("opencode", { state: "cant_start", stops_in_window: 5, can_retry: true, last_error: { kind: "host", message: "the engine host closed its output", causes: [] } }),
@@ -70,22 +69,36 @@ it("Try again is one write, however fast the clicks", async () => {
   await waitFor(() => expect(mock.writes).toEqual(["retry:opencode"]));
 });
 
-it("names SDK missing, not installed and sign in again; Use Claude (CLI) still offers a way out", async () => {
-  const list = [engine("claude", "Claude Code"), engine("cursor", "Cursor", { installed: false }), engine("muse", "Muse Code")];
+it("names SDK missing, not installed and sign in again without an SDK path switch", async () => {
+  const list = [engine("claude", "Claude Code"), engine("cursor", "Cursor", { installed: false }), engine("codex", "Codex"), engine("muse", "Muse Code")];
   for (const e of list) mock.setEngineModels(e.id, models(e.id));
   useModelStore.setState({ byEngine: Object.fromEntries(list.map((e) => [e.id, models(e.id)])), loading: {}, errors: {} });
-  setEngineHostApi(createEngineHostMock({ hosts: [row("claude", { sdk_missing: true, has_driver: true }), row("muse", { last_error_kind: "auth" })] }));
+  setEngineHostApi(createEngineHostMock({ hosts: [row("codex", { sdk_missing: true }), row("muse", { last_error_kind: "auth" })] }));
   const user = userEvent.setup();
   render(<ModelPickerTrigger engines={list} selected={{ engine: "claude", model: "claude-m" }} onPick={vi.fn()} />);
   await user.click(screen.getByRole("button", { name: "claude model" }));
   const picker = await screen.findByRole("dialog", { name: "Choose a model" });
-  expect(await within(picker).findByText("This build does not include the Claude Code SDK, so a run on Claude Code fails with that message. Choose Claude (CLI) in Claude path to run it.")).toBeVisible();
+  expect(await within(picker).findByText("This build does not include the Codex SDK, so a run on Codex fails with that message.")).toBeVisible();
   expect(within(picker).getByText("cursor isn’t installed on this computer.")).toBeVisible();
   expect(within(picker).getAllByText("Not found").length).toBeGreaterThan(0);
   expect(within(picker).getByText("Your sign-in expired. Sign in with muse.")).toBeVisible();
   expect(within(picker).getByRole("button", { name: "Sign in again" })).toBeVisible();
+  expect(within(picker).queryByText(/Claude \(CLI\)|Claude \(SDK\)/)).toBeNull();
+  expect(within(picker).getByRole("group", { name: "Codex" })).toHaveTextContent("SDK missing");
+  expect(within(picker).queryByRole("option", { name: /claude model/ })).not.toBeNull();
+  expect(within(picker).queryAllByRole("option")).toHaveLength(1);
+});
+
+it("shows Claude's signed-out state without an engine host", async () => {
+  const list = [engine("claude", "Claude Code", { auth: "logged_out" })];
+  for (const e of list) mock.setEngineModels(e.id, models(e.id));
+  useModelStore.setState({ byEngine: { claude: models("claude") }, loading: {}, errors: {} });
+  const user = userEvent.setup();
+  render(<ModelPickerTrigger engines={list} selected={{ engine: "claude", model: "claude-m" }} onPick={vi.fn()} />);
+  await user.click(screen.getByRole("button", { name: "claude model" }));
+  const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+  expect(await within(picker).findByText("Sign in to Claude Code in a terminal, then try again.")).toBeVisible();
   expect(within(picker).queryAllByRole("option")).toHaveLength(0);
-  expect(within(picker).getByRole("group", { name: "Claude" })).toHaveTextContent("SDK missing");
 });
 
 it("does not show a state row while searching", async () => {

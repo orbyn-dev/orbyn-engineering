@@ -25,7 +25,7 @@ use crate::app::Core;
 
 /// Runs one schedule through the runner and judges its frames. A fixture, runner or observer
 /// mismatch is an error, never a pass.
-async fn execute_schedule(
+pub(crate) async fn execute_schedule(
     runner: &Arc<dyn ScenarioRunner>,
     scenario: &CounterexampleScenario,
     spec: &EngineSpec,
@@ -345,7 +345,7 @@ impl Core {
                     if *cancel.borrow() {
                         return cancelled_outcome(runner_seen);
                     }
-                    repeat_error = Some(failure.reason);
+                    repeat_error = Some(self.counterexample_runner_reason(&failure.reason, 240));
                     break;
                 }
             }

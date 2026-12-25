@@ -3,9 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { CleanupPreview } from "../../../api/types";
+import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { wireWrites } from "../../../wire.test-support";
-import { GeneralSection } from "./GeneralSection";
+import { ProvidersSection } from "../providers/Providers";
 import { EnvironmentCleanup, MaintenanceSection } from "../maintenance/Maintenance";
 
 let mock: MockApi;
@@ -17,10 +18,13 @@ beforeEach(() => {
 const requested = (method: string, path: string) =>
   vi.mocked(fetch).mock.calls.some(([url, init]) => (init?.method ?? "GET") === method && String(url).startsWith(path));
 
-it("keeps provider update preferences without a saved-login choice", async () => {
-  // A saved-login choice stored by an older version stays stored; the row for it is gone.
+it("keeps provider update preferences under Providers > Advanced without a singular saved-login choice", async () => {
+  // A saved-login choice stored by an older version stays stored.
+  const user = userEvent.setup();
   mock.handle("PUT", "/api/preferences", { values: { prefer_saved_login: true } });
-  render(<GeneralSection />);
+  await useWorkspace.getState().refreshEngines();
+  render(<ProvidersSection />);
+  await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
   expect(await screen.findByRole("switch", { name: "Check providers for updates" })).toBeChecked();
   expect(screen.queryByRole("switch", { name: "Prefer saved login" })).toBeNull();
 });
@@ -28,7 +32,7 @@ it("keeps provider update preferences without a saved-login choice", async () =>
 it("keeps diagnostics and update controls without requesting a Network inventory", async () => {
   const user = userEvent.setup();
   render(<MaintenanceSection />);
-  await user.click(screen.getByRole("button", { name: "Diagnostics & processes" }));
+  await user.click(screen.getByRole("button", { name: "Service & diagnostics" }));
   expect(await screen.findByRole("heading", { name: "Diagnostics" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Repair database" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Check for updates" })).toBeEnabled();
@@ -52,7 +56,7 @@ it("s-x-maint-retention: turns automatic cleanup off or on a chosen cadence thro
   const auto = await screen.findByRole("button", { name: "Run automatically" });
   await waitFor(() => expect(auto).not.toBeDisabled());
   expect(auto).toHaveTextContent("Off");
-  expect(screen.getByText("Removes what the rules above allow, on its own. Off by default.")).toBeVisible();
+  expect(screen.getByText("Off by default. Cleanup applies to all projects in this environment. Worktrees follow each project’s cleanup rules.")).toBeVisible();
 
   await user.click(auto);
   await user.click(screen.getByRole("option", { name: "Every 7 days" }));
@@ -74,6 +78,7 @@ it("s-x-maint-delete, s-x-worktrees-delete: asks before deleting old files, name
   await user.click(await screen.findByRole("button", { name: "Delete now…" }));
   const ask = await screen.findByRole("dialog", { name: "Delete old files now?" });
   expect(requested("POST", "/api/storage/cleanup")).toBe(false);
+  expect(within(ask).getByText("Cleanup applies to all projects in this environment. Worktrees follow each project’s cleanup rules. Deletion can’t be undone.")).toBeVisible();
   expect(within(ask).getByText("Browser artifacts older than 14 days")).toBeVisible();
   expect(within(ask).getByText("3 · 48 MB")).toBeVisible();
   expect(within(ask).getByText("Rotated logs older than 7 days")).toBeVisible();

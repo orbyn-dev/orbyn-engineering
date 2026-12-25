@@ -172,9 +172,11 @@ function configFor(ctx: MockContext, state: ProviderStateMock, id: string): Prov
   let view: ProviderConfigView;
   if (family === "codex") view = { ...codexConfig(id), ...(instance ? { connection: instance.id, path: "~/.codex-work/config.toml" } : {}) };
   else if (family === "claude") view = { ...claudeConfig(id), ...(instance ? { connection: instance.id, path: "~/.claude-work/settings.json" } : {}) };
-  else if (family === "deepseek") view = unsupported(id, "DeepSeek Harness runs from Orbyn's bundled runtime and keeps an Orbyn-owned profile. Orbyn does not edit it as a native configuration file.", false);
   else if (family === "opencode") view = unsupported(id, "OpenCode keeps its configuration in its own JSON profile. Orbyn does not edit it; reopen OpenCode's configuration instead.", true, "~/.config/opencode/opencode.json");
-  else view = unsupported(id, `Orbyn does not edit ${instance?.name ?? id}'s configuration yet. Use the provider's own configuration instead.`, true, "Open the provider's own settings or configuration file, then recheck.");
+  else {
+    const name = ctx.engines.find((entry) => entry.id === id)?.name ?? instance?.name ?? id;
+    view = unsupported(id, `Orbyn does not edit ${name}'s configuration yet. Use the provider's own configuration instead.`, true, "Open the provider's own settings or configuration file, then recheck.");
+  }
   view = { ...view, ...(instance ? { connection: instance.id } : {}) };
   const snapshot = state.snapshots.get(id);
   if (snapshot && snapshot.generationAfter !== view.generation) state.snapshots.delete(id);
@@ -339,12 +341,13 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
         expected_generation: expected,
       });
     }
-    if (state.restoreMode === "missing") {
+    const noPreviousVersion = (): MockResponse => {
       state.snapshots.delete(id);
       const { previous: _previous, ...plain } = view;
       state.configs.set(id, plain);
       return err(404, "no_previous_version", "No previous version is kept for this profile. It may have expired, been consumed, or the profile changed outside Orbyn.");
-    }
+    };
+    if (state.restoreMode === "missing") return noPreviousVersion();
     if (state.restoreMode === "unreadable") {
       state.snapshots.delete(id);
       const { previous: _previous, ...plain } = view;
@@ -359,12 +362,7 @@ function handleConfig(ctx: MockContext, method: string, seg: string[], data: Rec
     }
     if (expected !== view.generation) return conflictError(view.generation, expected);
     const snapshot = state.snapshots.get(id);
-    if (!snapshot || snapshot.generationAfter !== view.generation) {
-      state.snapshots.delete(id);
-      const { previous: _previous, ...plain } = view;
-      state.configs.set(id, plain);
-      return err(404, "no_previous_version", "No previous version is kept for this profile. It may have expired, been consumed, or the profile changed outside Orbyn.");
-    }
+    if (!snapshot || snapshot.generationAfter !== view.generation) return noPreviousVersion();
     const currentMcp = (view as McpCapableView).mcp;
     const priorMcp = (snapshot.prior as McpCapableView).mcp;
     const mcpChanges = mcpRestoreChanges(currentMcp, priorMcp);
@@ -434,11 +432,7 @@ function bindingView(ctx: MockContext, state: ProviderStateMock, instance: Store
   let record = state.bindings.get(instance.id);
   // Saving a credential binds it to the current endpoint; with none saved there is no binding.
   if (!record && saved.length > 0 && endpoint !== null) {
-    if (state.scenario === "providers-binding" || ctx.scenario === "providers-binding") {
-      record = { endpoint, host: hostOf(endpoint), aliases: saved, boundAt: ctx.now() };
-    } else {
-      record = { endpoint, host: hostOf(endpoint), aliases: saved, boundAt: ctx.now() };
-    }
+    record = { endpoint, host: hostOf(endpoint), aliases: saved, boundAt: ctx.now() };
     state.bindings.set(instance.id, record);
   }
   if (record) {
@@ -482,10 +476,6 @@ function bindingRequired(binding: ProviderInstanceBinding, instance: StoredInsta
   });
 }
 
-function findInstance(ctx: MockContext, id: string): StoredInstance | undefined {
-  return currentInstances(ctx).find((entry) => entry.id === id);
-}
-
 function issueBinding(ctx: MockContext, state: ProviderStateMock, instance: StoredInstance): ProviderInstanceBindingResult {
   const endpoint = endpointOf(instance);
   const saved = savedAliases(ctx, instance);
@@ -499,7 +489,7 @@ function handleConnections(ctx: MockContext, method: string, seg: string[], data
   const id = seg[3];
   const tail = seg.slice(4);
   const state = stateFor(ctx);
-  const instance = findInstance(ctx, id);
+  const instance = currentInstances(ctx).find((entry) => entry.id === id);
   if (!instance) return err(404, "not_found", `Provider instance ${id} was not found.`);
   if (method === "GET" && tail.length === 1 && tail[0] === "binding") {
     return { status: 200, body: bindingView(ctx, state, instance) };
@@ -519,10 +509,26 @@ function handleConnections(ctx: MockContext, method: string, seg: string[], data
     if (binding.saved_credential_aliases.length > 0) return result(true, "models", "Signed in and models are listed. Endpoint answered with one empty GET; session start is not confirmed by this probe.");
     return result(false, "authenticated", "The endpoint answered, but no credential or sign-in is recorded for this connection.");
   }
-  if (method === "PUT" && tail.length === 1 && tail[0] === "endpoint") {
+  const validateRevision = (): MockResponse | null => {
     const row = scopedPreferences(ctx, {}, ["provider_instances"]).rows[0];
     const expected = typeof data.expected_revision === "string" ? data.expected_revision : undefined;
-    if (expected !== undefined && expected !== row?.revision) return err(409, "settings_conflict", "Settings changed. Reload before saving.");
+    return expected !== undefined && expected !== row?.revision
+      ? err(409, "settings_conflict", "Settings changed. Reload before saving.")
+      : null;
+  };
+  const validateAliases = (targetEndpoint: string | null): MockResponse | null => {
+    const requested = Array.isArray(data.credential_aliases) ? (data.credential_aliases as string[]) : [];
+    const saved = savedAliases(ctx, instance);
+    const missing = requested.find((alias) => !saved.includes(alias));
+    if (missing) return err(404, "credential_not_found", `No saved credential is named ${missing}.`, { alias: missing });
+    if (saved.some((alias) => !requested.includes(alias))) {
+      return err(409, "endpoint_binding_required", "The endpoint changed or the saved credential is not bound to it. Rebind every saved credential before Orbyn uses it.", { endpoint: targetEndpoint, required_aliases: saved, provided_aliases: requested });
+    }
+    return null;
+  };
+  if (method === "PUT" && tail.length === 1 && tail[0] === "endpoint") {
+    const revisionError = validateRevision();
+    if (revisionError) return revisionError;
     const rawEndpoint = typeof data.endpoint === "string" ? data.endpoint.trim() : "";
     if (rawEndpoint.length > 2048 || /\s/.test(rawEndpoint)) return err(422, "invalid_endpoint", "Use one http:// or https:// URL with no spaces or control characters.");
     if (rawEndpoint !== "") {
@@ -533,29 +539,18 @@ function handleConnections(ctx: MockContext, method: string, seg: string[], data
       const allowed = url.protocol === "https:" || (url.protocol === "http:" && (!claude || ["localhost", "127.0.0.1", "[::1]", "::1"].includes(url.hostname)));
       if (!allowed) return err(422, "invalid_endpoint", claude ? "Use an https:// URL, or http:// on this computer (localhost or loopback)." : "Use an http:// or https:// URL.");
     }
-    const requested = Array.isArray(data.credential_aliases) ? (data.credential_aliases as string[]) : [];
-    const saved = savedAliases(ctx, instance);
-    const missing = requested.find((alias) => !saved.includes(alias));
-    if (missing) return err(404, "credential_not_found", `No saved credential is named ${missing}.`, { alias: missing });
-    if (saved.some((alias) => !requested.includes(alias))) {
-      return err(409, "endpoint_binding_required", "The endpoint changed or the saved credential is not bound to it. Rebind every saved credential before Orbyn uses it.", { endpoint: rawEndpoint === "" ? null : rawEndpoint, required_aliases: saved, provided_aliases: requested });
-    }
+    const aliasError = validateAliases(rawEndpoint === "" ? null : rawEndpoint);
+    if (aliasError) return aliasError;
     const updated: StoredInstance = { ...instance, ...(instance.driver === "claude" ? { base_url: rawEndpoint === "" ? undefined : rawEndpoint } : { server_url: rawEndpoint === "" ? undefined : rawEndpoint }) };
     const list = currentInstances(ctx).map((entry) => (entry.id === id ? updated : entry));
     writePreferences(ctx, null, { provider_instances: list as unknown as JsonValue[] });
     return { status: 200, body: issueBinding(ctx, state, updated) };
   }
   if (method === "POST" && tail.length === 1 && tail[0] === "rebind") {
-    const row = scopedPreferences(ctx, {}, ["provider_instances"]).rows[0];
-    const expected = typeof data.expected_revision === "string" ? data.expected_revision : undefined;
-    if (expected !== undefined && expected !== row?.revision) return err(409, "settings_conflict", "Settings changed. Reload before saving.");
-    const requested = Array.isArray(data.credential_aliases) ? (data.credential_aliases as string[]) : [];
-    const saved = savedAliases(ctx, instance);
-    const missing = requested.find((alias) => !saved.includes(alias));
-    if (missing) return err(404, "credential_not_found", `No saved credential is named ${missing}.`, { alias: missing });
-    if (saved.some((alias) => !requested.includes(alias))) {
-      return err(409, "endpoint_binding_required", "The endpoint changed or the saved credential is not bound to it. Rebind every saved credential before Orbyn uses it.", { endpoint: endpointOf(instance), required_aliases: saved, provided_aliases: requested });
-    }
+    const revisionError = validateRevision();
+    if (revisionError) return revisionError;
+    const aliasError = validateAliases(endpointOf(instance));
+    if (aliasError) return aliasError;
     return { status: 200, body: issueBinding(ctx, state, instance) };
   }
   return null;

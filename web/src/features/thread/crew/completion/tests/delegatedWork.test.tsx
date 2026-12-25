@@ -52,7 +52,7 @@ describe("G11 delegated-work status (W5 raw contract shape)", () => {
       "1 worker running", "1 worker waiting", "1 open task", "1 awaiting verification", "1 blocked task", "1 ready task", "1 queued message", "1 job running",
     ]);
     expect(delegatedWorkPanelText(open)).toBe("Work still open — 1 worker running · 1 worker waiting · 1 open task · 1 awaiting verification · 1 blocked task · 1 ready task · 1 queued message · 1 job running");
-    expect(delegatedWorkReplyText(open)).toBe("Last reply finished · Work still open — 1 worker running · 1 worker waiting · 1 open task · 1 awaiting verification · 1 blocked task · 1 ready task · 1 queued message · 1 job running");
+    expect(delegatedWorkReplyText(open)).toBe("Last reply finished · Work still open — 1 worker running · 1 worker waiting · +6 more");
     // Waiting workers alone still explain work_remaining; pluralization/order hold and zeros are omitted.
     const waitingOnly = delegatedWorkOf({ delegated_work: { state: "work_remaining", running_workers: 0, waiting_workers: 2, open_tasks: 0, awaiting_verification: 0, blocked_tasks: 0, ready_tasks: 0, running_jobs: 0, queued_direct_messages: 0 } })!;
     expect(delegatedWorkSegments(waitingOnly.counts)).toEqual(["2 workers waiting"]);
@@ -123,7 +123,7 @@ describe("G11 delegated-work status (W5 raw contract shape)", () => {
     expect(footer).toHaveAttribute("data-delegated-work", "work_remaining");
     expect(footer).toHaveAttribute("data-g11-reply-key", "a1");
     expect(footer).toHaveAttribute("data-g11-reply-run", "r-done");
-    expect(within(footer as HTMLElement).getByText(/^Last reply finished · Work still open — 1 worker running · 1 worker waiting · 1 open task · 1 awaiting verification/)).toBeInTheDocument();
+    expect(within(footer as HTMLElement).getByText("Last reply finished · Work still open — 1 worker running · 1 worker waiting · +6 more")).toBeInTheDocument();
     const { container: panel } = render(<DelegatedWorkSection view={openView} />);
     const section = panel.querySelector('[data-g11-session-status]')!;
     expect(section).toHaveAttribute("data-g11-state", "open");
@@ -131,7 +131,8 @@ describe("G11 delegated-work status (W5 raw contract shape)", () => {
     expect(section.getAttribute("data-g11-counts")).toBe(footer.getAttribute("data-g11-counts"));
     expect(within(section as HTMLElement).getByText("Delegated work")).toBeInTheDocument();
     expect(within(section as HTMLElement).getByText(/^Work still open — 1 worker running · 1 worker waiting · 1 open task · 1 awaiting verification/)).toBeInTheDocument();
-    expect(within(section as HTMLElement).getByText(/task buckets are disjoint/)).toBeInTheDocument();
+    expect(section).not.toHaveTextContent(/disjoint; zero counts/i);
+    expect(section.querySelector(".crew-g11-detail")).toBeNull();
     const complete = render(<DelegatedWorkSection view={{ delegated_work: { state: "complete", running_workers: 0 } }} />);
     expect(within(complete.container).getByText("All delegated work finished and verified")).toBeInTheDocument();
     const none = render(<DelegatedWorkSection view={{ delegated_work: { state: "none", running_workers: 0 } }} />);

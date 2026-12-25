@@ -12,6 +12,7 @@ import {
   inferCanonicalBotRole,
   type PlainStatusKey,
 } from "../home/crewFormat";
+import { resolveConfiguredBotAvatar, useCrewProfiles } from "../home/crewProfileStore";
 import { KIND_ONE, type NeedsAction, type NeedsItem, type NeedsKind, type NeedsView } from "./model";
 import "./needsyou.css";
 
@@ -119,15 +120,18 @@ function ActionButton({ item, action, handlers }: { item: NeedsItem; action: Nee
 }
 
 /** One item of the inbox as a row: bot face, status, what it is, who asked, the risk in words, what waiting costs, and its actions. */
-export function NeedsRow({ item, handlers }: { item: NeedsItem; rank?: number; handlers: NeedsActions }) {
+export function NeedsRow({ item, handlers }: { item: NeedsItem; handlers: NeedsActions }) {
   const animated = useUi((state) => state.botAnimations);
+  const global = useCrewProfiles((state) => state.global);
+  const projectProfile = useCrewProfiles((state) => (item.project ? state.projects[item.project] : undefined));
   if (item.stepWatch) return <li className="sw-inbox" data-request-id={item.id} tabIndex={-1}><StepWatchCard watch={item.stepWatch} /></li>;
   const statusKey = statusKeyOf(item.kind);
   const botRole = botRoleOf(item);
+  const avatar = resolveConfiguredBotAvatar(global, projectProfile, botRole, item.workerRole);
   const fromText = scrubFrom(item.from, botRole);
   return (
     <li className="ny-item" data-request-id={item.id} tabIndex={-1} data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
-      <BotFace role={botRole} phaseSeed={item.workerRole ?? botRole} state={botStateForPlainStatus(statusKey)} size={24} halo animated={animated} />
+      <BotFace role={botRole} faceStyle={avatar.faceStyle} shape={avatar.silhouetteShape} color={avatar.color} sunglasses={avatar.sunglasses} phaseSeed={item.workerRole ?? botRole} state={botStateForPlainStatus(statusKey)} size={24} halo animated={animated} />
       <div className="ny-tt">
         <DecisionTitle item={item}><b>{item.kind === "could_not_start" ? KIND_ONE[item.kind] : item.kind === "could_not_stop" ? `${KIND_ONE[item.kind]}: ${item.title}` : item.title}</b></DecisionTitle>
         <div className="ny-m">
@@ -153,9 +157,12 @@ export function NeedsRow({ item, handlers }: { item: NeedsItem; rank?: number; h
 
 /** The 320 px panel's card: kind, status, risk and reversibility, the title, who asked, what waiting costs, and the actions. */
 export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: NeedsActions }) {
+  const global = useCrewProfiles((state) => state.global);
+  const projectProfile = useCrewProfiles((state) => (item.project ? state.projects[item.project] : undefined));
   if (item.stepWatch) return <li className="sw-inbox" data-request-id={item.id} tabIndex={-1}><StepWatchCard watch={item.stepWatch} /></li>;
   const statusKey = statusKeyOf(item.kind);
   const botRole = botRoleOf(item);
+  const avatar = resolveConfiguredBotAvatar(global, projectProfile, botRole, item.workerRole);
   const fromText = scrubFrom(item.engine ?? item.from, botRole);
   // A chip is drawn only for a review item, whose data has a risk and a reversibility.
   const chips = item.kind === "review";
@@ -163,7 +170,7 @@ export function NeedsCard({ item, handlers }: { item: NeedsItem; handlers: Needs
   return (
     <li className="ny-card" data-request-id={item.id} tabIndex={-1} data-kind={item.kind} data-tone={item.lowDisk ? "amber" : undefined} data-low-disk={item.lowDisk ? "true" : undefined}>
       <div className="ny-card-head">
-        <BotFace role={botRole} phaseSeed={item.workerRole ?? botRole} state={botStateForPlainStatus(statusKey)} size={24} animated={false} />
+        <BotFace role={botRole} faceStyle={avatar.faceStyle} shape={avatar.silhouetteShape} color={avatar.color} sunglasses={avatar.sunglasses} phaseSeed={item.workerRole ?? botRole} state={botStateForPlainStatus(statusKey)} size={24} animated={false} />
         <span className="ny-k">{kind}</span>
         <span className="ny-status-pill" data-tone={statusKey}>{PLAIN_STATUS[statusKey].label}</span>
       </div>
@@ -276,17 +283,17 @@ export function NeedsList({ items, unscopedAt, requestId, narrow, handlers, labe
   ) : (
     <ol ref={list} onFocusCapture={rememberFocus} className="ny-list" aria-label={label}>
       {errors.map((source) => <SourceErrorRow key={source} source={source} onRetry={onRetry} />)}
-      {items.map((item, index) => <Fragment key={item.id}>{index === unscopedAt ? <li role="presentation" className="ny-note">No project assigned</li> : null}<NeedsRow item={item} rank={index + 1} handlers={handlers} /></Fragment>)}
+      {items.map((item, index) => <Fragment key={item.id}>{index === unscopedAt ? <li role="presentation" className="ny-note">No project assigned</li> : null}<NeedsRow item={item} handlers={handlers} /></Fragment>)}
     </ol>
   );
 }
 
-/** Nothing waiting: the inbox says so and what Crew is doing instead. */
-export function NeedsEmpty({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+/** A live Inbox can offer an action without a second line of text. */
+export function NeedsEmpty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="ny-state" role="status">
       <b>{title}</b>
-      <p>{children}</p>
+      {children != null ? <p>{children}</p> : null}
       {action}
     </div>
   );

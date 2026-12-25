@@ -113,8 +113,6 @@ pub struct Core {
     /// Compiled Kernel registry (pilot): registered read queries activated lazily on first use;
     /// the original implementations remain the fallback (`app::kernel`).
     pub(crate) kernel: crate::plugins::kernel::Registry,
-    /// Compiled Kernel integration adapter registry (default-off `Legacy`, rollback-safe).
-    pub(crate) integrations: Arc<crate::plugins::kernel::IntegrationRegistry>,
     /// Code Mode: the live and finished script runs (`tools::mcp::code`).
     pub(crate) code_runs: crate::tools::mcp::code::CodeRuns,
     /// Issue trackers: the keychain tokens, the sources and a short read cache (`issues`).
@@ -123,36 +121,54 @@ pub struct Core {
     pub(crate) repos: crate::repos::RepoDesk,
     /// Engine API keys, kept in the OS keychain only (`credentials`).
     pub(crate) credentials: crate::credentials::Credentials,
+    /// Optional organization billing admin API keys, stored under their own keychain service.
+    pub(crate) org_billing_credentials: crate::credentials::Credentials,
     /// Option B Antigravity profile isolation, 4-method auth, and managed runtime.
     pub antigravity: Arc<crate::agents::antigravity::AntigravityManager>,
+    /// Persistent direct harness provider profiles and inherited model selections.
+    pub harness_connections: Arc<crate::agents::driver::harness::HarnessConnectionsManager>,
     /// Personal-library environment-set values, kept in the OS keychain only, in their own service (`credentials::env_sets`).
     pub(crate) env_sets: crate::credentials::EnvSets,
+    /// 100% local encrypted Vault (XChaCha20-Poly1305 + Keychain/0600 keyfile master key).
+    pub(crate) vault: Arc<crate::credentials::VaultService>,
     /// Pushes published global `default_theme` changes to streaming environment subscribers.
     pub(crate) environment_theme_tx:
         tokio::sync::watch::Sender<Option<orbyn_contracts::EnvironmentTheme>>,
+    /// Scheduled automation runtime guards (in-flight dedupe, prerequisite timeout/cancel).
+    pub(crate) automations: crate::conversation::automations::AutomationRuntime,
     _lock: OwnerLock,
 }
 
 impl Core {
     /// Opens the data directory, takes its owner lock and fences dead owners.
     pub fn open(config: CoreConfig) -> Result<Self> {
-        let backend: Arc<dyn ComputerBackend> = Arc::new(LocalBackend::new(ComputerConfig {
-            desktop_program: config.desktop_program.clone(),
-            browser_path: config.browser_path.clone(),
-            profile_dir: config.data_dir.join("browser-profile"),
-            headless: config.browser_headless,
-            in_process_gpu: config.browser_in_process_gpu,
-        }));
-        Self::open_with(config, backend)
+        let shell = Arc::new(ShellBridge::default());
+        let backend: Arc<dyn ComputerBackend> = Arc::new(
+            LocalBackend::new(ComputerConfig {
+                desktop_program: config.desktop_program.clone(),
+                browser_path: config.browser_path.clone(),
+                profile_dir: config.data_dir.join("browser-profile"),
+                headless: config.browser_headless,
+                in_process_gpu: config.browser_in_process_gpu,
+            })
+            .with_shell(shell.clone()),
+        );
+        Self::open_with_parts(config, backend, shell)
     }
 
     pub fn open_with(config: CoreConfig, backend: Arc<dyn ComputerBackend>) -> Result<Self> {
+        Self::open_with_parts(config, backend, Arc::new(ShellBridge::default()))
+    }
+
+    fn open_with_parts(
+        config: CoreConfig,
+        backend: Arc<dyn ComputerBackend>,
+        shell: Arc<ShellBridge>,
+    ) -> Result<Self> {
         std::fs::create_dir_all(&config.data_dir)?;
         restrict_data_dir(&config.data_dir);
         let lock = take_owner_lock(&config.data_dir)?;
         let timings = crate::operations::local_trace::LocalTrace::open(&config.data_dir)?;
-        // A preview outlives no process, so any profile here is a leftover.
-        let _ = std::fs::remove_dir_all(config.data_dir.join("preview-profiles"));
         // A new epoch per process start fences anything the last process left.
         let epoch = new_id();
         let store = Arc::new(Store::open(&config.data_dir.join("orbyn.sqlite3"), epoch)?);
@@ -171,6 +187,28 @@ impl Core {
             .build()
             .map_err(|error| CoreError::Internal(error.to_string()))?;
         let credentials = Self::system_credentials();
+        let harness_backend = if cfg!(debug_assertions) {
+            Self::issue_credentials().backend().clone()
+        } else {
+            credentials.backend().clone()
+        };
+        let harness_credentials: Arc<
+            dyn crate::agents::driver::harness::HarnessCredentialResolver,
+        > = Arc::new(
+            crate::agents::driver::harness::InstanceSecretHarnessResolver::new(
+                crate::credentials::InstanceSecrets::new(
+                    harness_backend,
+                    crate::credentials::default_instance_env_service(),
+                ),
+            ),
+        );
+        let harness_connections = Arc::new(
+            crate::agents::driver::harness::HarnessConnectionsManager::new(
+                store.clone(),
+                Arc::clone(&harness_credentials),
+            ),
+        );
+        let _ = harness_connections.hydrate_bound_credentials();
         let mut engine_config = config.engines.clone();
         engine_config.cache_dir = Some(config.data_dir.join("model-cache"));
         engine_config.cursor_auth_dir = Some(config.data_dir.join("cursor-auth"));
@@ -186,7 +224,8 @@ impl Core {
             .with_instance_secrets(crate::credentials::InstanceSecrets::new(
                 credentials.backend().clone(),
                 crate::credentials::default_instance_env_service(),
-            )),
+            ))
+            .with_harness_connections(harness_connections.clone(), harness_credentials),
         );
         let workspace = Arc::new(Workspace::new(
             store.clone(),
@@ -199,12 +238,9 @@ impl Core {
             workspace.clone(),
             config.data_dir.clone(),
         ));
-        let integrations = Arc::new(kernel::build_integrations(&config.kernel_integrations));
-        let computer = Arc::new(
-            ComputerGateway::new(store.clone(), gate.clone(), backend)
-                .with_integrations(integrations.clone()),
-        );
+        let computer = Arc::new(ComputerGateway::new(store.clone(), gate.clone(), backend));
         let voice = Arc::new(crate::plugins::voice::VoiceService::new(&config.data_dir));
+        crate::plugins::voice::bind_approval_announcements(&gate, &voice, &store);
         let mcp = Arc::new(McpService::new(
             gate.clone(),
             questions.clone(),
@@ -232,7 +268,34 @@ impl Core {
             terminals: terminals.clone(),
             previews: previews.clone(),
         }));
-        clean_stale_run_dirs(&config.data_dir.join("runs"));
+        // Sweep pre-existing `.trash-*` dirs and rename non-empty leftover dirs in O(1) for one background delete.
+        let mut trash_dirs: Vec<std::path::PathBuf> = std::fs::read_dir(&config.data_dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|s| s.starts_with(".trash-"))
+            })
+            .collect();
+        for dir in ["preview-profiles", "runs"] {
+            let path = config.data_dir.join(dir);
+            if std::fs::remove_dir(&path).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound) {
+                let trash = config.data_dir.join(format!(".trash-{}", new_id()));
+                if std::fs::rename(&path, &trash).is_ok() {
+                    trash_dirs.push(trash);
+                } else if dir == "runs" {
+                    clean_stale_run_dirs(&path);
+                } else {
+                    remove_stale_dir(&path);
+                }
+            }
+        }
+        if !trash_dirs.is_empty() {
+            std::thread::spawn(move || trash_dirs.iter().for_each(|p| remove_stale_dir(p)));
+        }
         let usage = Arc::new(UsageCenter::new(&config.data_dir)?);
         let updates = Arc::new(UpdateCenter::new(
             store.clone(),
@@ -261,7 +324,7 @@ impl Core {
             keybinding_writer.clone(),
         ));
         account.set_host_id(usage.host_id());
-        let crew = CrewRuntime::open(&store)?;
+        let crew = CrewRuntime::open(&store, config.data_dir.clone())?;
         // Counterexamples executes only through an explicitly configured, capability-verified
         // runner. `ORBYN_COUNTEREXAMPLES_RUNNER` is the service's way to name one; no default is
         // chosen and a missing runner can never produce a pass.
@@ -287,6 +350,11 @@ impl Core {
             http.clone(),
         ));
         let kernel = kernel::build(&config.kernel_reads);
+        let vault = Arc::new(Self::build_vault_service(
+            store.clone(),
+            &config.data_dir,
+            credentials.backend().clone(),
+        ));
         let core = Self {
             config,
             timings,
@@ -304,7 +372,7 @@ impl Core {
             code_terminals: Arc::default(),
             setups,
             updates,
-            shell: Arc::new(ShellBridge::default()),
+            shell,
             ide: IdeState::from_env(),
             attention: Arc::default(),
             presence: crate::host::presence::PresenceBook::default(),
@@ -359,16 +427,23 @@ impl Core {
             workspace_restores: tokio::sync::Mutex::new(()),
             crew,
             kernel,
-            integrations,
             code_runs: crate::tools::mcp::code::CodeRuns::new(),
             issues: crate::issues::IssueDesk::new(Self::issue_credentials()),
             repos: crate::repos::RepoDesk::default(),
+            automations: crate::conversation::automations::AutomationRuntime::default(),
             credentials,
+            org_billing_credentials: Self::issue_credentials(),
             antigravity,
+            harness_connections,
             env_sets: Self::issue_env_sets(),
+            vault,
             environment_theme_tx,
             _lock: lock,
         };
+        // Populate in-memory redaction needles from any existing encrypted Vault items.
+        if let Err(error) = core.vault.sync_redaction_needles() {
+            tracing::warn!(%error, "local vault redaction needle sync skipped at startup");
+        }
         // No verification is alive yet, so a Crew claim found now is from one that died. Cleared
         // here, before any run can end and claim another.
         core.store.clear_crew_claims()?;
@@ -427,85 +502,59 @@ impl Core {
         let _ = self.engines.statuses(true).await;
     }
 
-    pub async fn codex_auth_status(
-        &self,
-        engine_id: &str,
-    ) -> Result<orbyn_contracts::CodexAuthStatus> {
-        let program = self.engines.codex_program(engine_id)?;
-        let shadow = self.codex_shadow_home(engine_id);
-        let env = self.engines.codex_auxiliary_env(engine_id);
+    pub async fn codex_auth_status(&self, id: &str) -> Result<orbyn_contracts::CodexAuthStatus> {
+        let (p, s, e) = (
+            self.engines.codex_program(id)?,
+            self.codex_shadow_home(id),
+            self.engines.codex_auxiliary_env(id),
+        );
         Ok(self
             .codex_auth
-            .status(
-                engine_id,
-                &program,
-                shadow.as_deref(),
-                Some(&self.config.data_dir),
-                &env,
-            )
+            .status(id, &p, s.as_deref(), Some(&self.config.data_dir), &e)
             .await)
     }
 
     pub async fn codex_auth_start(
         &self,
-        engine_id: &str,
+        id: &str,
         req: orbyn_contracts::CodexAuthStartRequest,
     ) -> Result<orbyn_contracts::CodexAuthStatus> {
-        let program = self.engines.codex_program(engine_id)?;
-        let shadow = self.codex_shadow_home(engine_id);
-        let env = self.engines.codex_auxiliary_env(engine_id);
+        let (p, s, e) = (
+            self.engines.codex_program(id)?,
+            self.codex_shadow_home(id),
+            self.engines.codex_auxiliary_env(id),
+        );
         let status = self
             .codex_auth
-            .start(
-                engine_id,
-                &program,
-                shadow.as_deref(),
-                Some(&self.config.data_dir),
-                &env,
-                req,
-            )
+            .start(id, &p, s.as_deref(), Some(&self.config.data_dir), &e, req)
             .await?;
         self.refresh_codex_statuses().await;
         Ok(status)
     }
 
-    pub async fn codex_auth_cancel(
-        &self,
-        engine_id: &str,
-    ) -> Result<orbyn_contracts::CodexAuthStatus> {
-        let program = self.engines.codex_program(engine_id)?;
-        let shadow = self.codex_shadow_home(engine_id);
-        let env = self.engines.codex_auxiliary_env(engine_id);
+    pub async fn codex_auth_cancel(&self, id: &str) -> Result<orbyn_contracts::CodexAuthStatus> {
+        let (p, s, e) = (
+            self.engines.codex_program(id)?,
+            self.codex_shadow_home(id),
+            self.engines.codex_auxiliary_env(id),
+        );
         let status = self
             .codex_auth
-            .cancel(
-                engine_id,
-                &program,
-                shadow.as_deref(),
-                Some(&self.config.data_dir),
-                &env,
-            )
+            .cancel(id, &p, s.as_deref(), Some(&self.config.data_dir), &e)
             .await?;
         self.refresh_codex_statuses().await;
         Ok(status)
     }
 
-    pub async fn codex_auth_logout(
-        &self,
-        engine_id: &str,
-    ) -> Result<orbyn_contracts::CodexAuthStatus> {
-        let program = self.engines.codex_program(engine_id)?;
-        let shadow = self.codex_shadow_home(engine_id);
-        let env = self.engines.codex_auxiliary_env(engine_id);
+    pub async fn codex_auth_logout(&self, id: &str) -> Result<orbyn_contracts::CodexAuthStatus> {
+        let (p, s, e) = (
+            self.engines.codex_program(id)?,
+            self.codex_shadow_home(id),
+            self.engines.codex_auxiliary_env(id),
+        );
         let status = self
             .codex_auth
-            .logout(
-                engine_id,
-                &program,
-                shadow.as_deref(),
-                Some(&self.config.data_dir),
-                &env,
-            )
+            .logout(id, &p, s.as_deref(), Some(&self.config.data_dir), &e)
             .await?;
         self.refresh_codex_statuses().await;
         Ok(status)
@@ -513,20 +562,16 @@ impl Core {
 
     pub async fn codex_mcp_oauth(
         &self,
-        engine_id: &str,
+        id: &str,
         req: orbyn_contracts::CodexMcpOauthRequest,
     ) -> Result<orbyn_contracts::CodexMcpOauthResponse> {
-        let program = self.engines.codex_program(engine_id)?;
-        let shadow = self.codex_shadow_home(engine_id);
-        let env = self.engines.codex_auxiliary_env(engine_id);
+        let (p, s, e) = (
+            self.engines.codex_program(id)?,
+            self.codex_shadow_home(id),
+            self.engines.codex_auxiliary_env(id),
+        );
         self.codex_auth
-            .start_mcp_oauth(
-                &program,
-                shadow.as_deref(),
-                Some(&self.config.data_dir),
-                &env,
-                req,
-            )
+            .start_mcp_oauth(&p, s.as_deref(), Some(&self.config.data_dir), &e, req)
             .await
     }
 
@@ -541,5 +586,13 @@ impl Core {
             .await?;
         self.refresh_codex_statuses().await;
         Ok(status)
+    }
+}
+
+fn remove_stale_dir(path: &std::path::Path) {
+    if let Err(error) = std::fs::remove_dir_all(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(path = %path.display(), %error, "could not remove stale directory");
     }
 }

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use orbyn_contracts::{
-    AgUiEvent, BotQueueItem, BotSessionState, CrewBotConfig, CrewBotRole, DelegationOrigin,
+    AgUiEvent, BotSessionState, ChiefCommsMode, CrewBotConfig, CrewBotRole, DelegationOrigin,
     ProjectCrewProfile,
 };
 use serde_json::json;
@@ -11,19 +11,6 @@ use crate::app::Core;
 use crate::crew::channel_wake::BotWakeOutcome;
 use crate::crew::guard::redact;
 use crate::util::new_id;
-
-pub(super) struct TurnBudgetPause<'a> {
-    pub(super) thread_id: &'a str,
-    pub(super) project_id: &'a str,
-    pub(super) bot_id: &'a str,
-    pub(super) bot_cfg: &'a CrewBotConfig,
-    pub(super) item: &'a BotQueueItem,
-    pub(super) caller_thread_id: Option<&'a str>,
-    pub(super) worktree_path: Option<&'a str>,
-    pub(super) turn_budget: u32,
-    pub(super) execution_policy: orbyn_contracts::CrewExecutionPolicy,
-    pub(super) turns_used: u32,
-}
 
 impl Core {
     /// Resolves which thread receives a settled bot's outcome event/message and auto-wake note:
@@ -93,86 +80,6 @@ impl Core {
         }
     }
 
-    pub(super) fn pause_turn_budget_exceeded(self: &Arc<Self>, pause: TurnBudgetPause<'_>) {
-        let TurnBudgetPause {
-            thread_id,
-            project_id,
-            bot_id,
-            bot_cfg,
-            item,
-            caller_thread_id,
-            worktree_path,
-            turn_budget,
-            execution_policy,
-            turns_used,
-        } = pause;
-        {
-            let mut reg = self
-                .crew
-                .channel_runs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            reg.retain_last_launch_turns(
-                &item.task_id,
-                crate::crew::channel_runner::LastLaunchTurns {
-                    execution_policy,
-                    turn_budget,
-                    turns_used,
-                    turn_budget_hit: true,
-                },
-            );
-        }
-        let budget_msg = format!(
-            "Turn budget ({turn_budget}) reached for task '{}'. Reply \"continue\" to grant another turn window and resume.",
-            item.task_id
-        );
-        let _ = self.crew.channels.pause_bot_task(
-            thread_id,
-            bot_id,
-            &item.task_id,
-            "Stopped · turn budget".to_owned(),
-            None,
-            Some(budget_msg.clone()),
-        );
-        self.sync_session_plan_step_status(
-            thread_id,
-            &item.task_id,
-            bot_id,
-            "cancelled",
-            None,
-            false,
-        );
-        let outcome_target =
-            self.resolve_bot_outcome_target(thread_id, &item.origin, caller_thread_id);
-        self.post_bot_outcome_to_parent(
-            &outcome_target,
-            bot_id,
-            &bot_cfg.name,
-            bot_cfg.role,
-            &item.task_id,
-            None,
-            worktree_path,
-            "Stopped",
-            None,
-            Some(&budget_msg),
-            None,
-            item.batch_run_id.as_deref(),
-        );
-        self.record_cos_wake_outcome(
-            &outcome_target,
-            project_id,
-            BotWakeOutcome {
-                review_notice: None,
-                bot_id: bot_id.to_owned(),
-                bot_name: bot_cfg.name.clone(),
-                task_id: item.task_id.clone(),
-                status: "Stopped".to_owned(),
-                summary: None,
-                error: Some(budget_msg),
-            },
-        );
-    }
-
     pub(super) fn fail_acquiring(
         self: &Arc<Self>,
         thread_id: &str,
@@ -205,7 +112,16 @@ impl Core {
             reg.helper_caller_by_task.remove(task_id)
         };
         let mut should_rekick = false;
-        if let Ok(snap) = self.crew.bot_drain.abort_acquiring(thread_id, bot_id) {
+        if let Ok(snap) = self
+            .crew
+            .bot_drain
+            .abort_acquiring(thread_id, bot_id)
+            .or_else(|_| {
+                self.crew
+                    .bot_drain
+                    .settle_interrupted_turn(thread_id, bot_id, true)
+            })
+        {
             should_rekick = snap.state == BotSessionState::Queued
                 || !self
                     .crew
@@ -260,7 +176,7 @@ impl Core {
 
     #[allow(clippy::too_many_arguments)]
     pub(in crate::crew::channel_runner) fn post_bot_outcome_to_parent(
-        &self,
+        self: &Arc<Self>,
         parent_thread_id: &str,
         bot_id: &str,
         bot_name: &str,
@@ -311,6 +227,17 @@ impl Core {
             name: "crew.bot_result".to_owned(),
             value: payload,
         };
+        if self.parent_bot_outcome_is_tool_only(parent_thread_id, caller_run_id) {
+            if let Err(err) = self.store.append_thread_event(parent_thread_id, &custom) {
+                tracing::warn!(
+                    %err,
+                    thread_id = parent_thread_id,
+                    "could not append crew bot outcome event to parent thread"
+                );
+            }
+            self.counterexample_task_settled(task_id);
+            return;
+        }
         let mut body = match (error, summary) {
             (Some(err), _) => {
                 format!("**{bot_name}** (`@{bot_id}`, `{task_id}`) — {status}: {err}")
@@ -347,5 +274,29 @@ impl Core {
                 );
             }
         }
+        // A task linked to a Counterexamples finding advances the bounded repair and independent
+        // verification loop; every other task is ignored by the lookup.
+        self.counterexample_task_settled(task_id);
+    }
+
+    fn parent_bot_outcome_is_tool_only(
+        &self,
+        parent_thread_id: &str,
+        caller_run_id: Option<&str>,
+    ) -> bool {
+        if let Some(run_id) = caller_run_id.filter(|r| !r.trim().is_empty())
+            && let Ok(Some(mode)) = self.store.run_chief_comms_mode(run_id)
+        {
+            return mode == ChiefCommsMode::ToolOnly;
+        }
+        let Ok(parent) = self.store.thread(parent_thread_id) else {
+            return false;
+        };
+        if let Some(active) = parent.active_run.as_ref()
+            && let Some(mode) = active.chief_comms_mode
+        {
+            return mode == ChiefCommsMode::ToolOnly;
+        }
+        self.resolve_chief_comms_mode(&parent).effective == ChiefCommsMode::ToolOnly
     }
 }

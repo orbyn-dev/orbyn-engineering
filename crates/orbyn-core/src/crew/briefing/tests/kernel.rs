@@ -21,7 +21,7 @@ use crate::plugins::kernel::{
     RegistryBuilder, RequestScope, ScopeKind, ScopedReader,
 };
 
-fn open_with(reads: &[&str]) -> (Core, crate::testing::TempDir) {
+pub(super) fn open_with(reads: &[&str]) -> (Core, crate::testing::TempDir) {
     open_with_preview(reads, true)
 }
 
@@ -34,7 +34,7 @@ fn open_with_preview(reads: &[&str], crew_preview: bool) -> (Core, crate::testin
     (Core::open(cfg).unwrap(), dir)
 }
 
-fn trusted_project_with_record(core: &Core, dir: &crate::testing::TempDir) -> String {
+pub(super) fn trusted_project_with_record(core: &Core, dir: &crate::testing::TempDir) -> String {
     let project = fixtures::project(core, &dir.path().to_string_lossy(), "BriefingKernel", false);
     core.store.trust_project(&project.id, "test").unwrap();
     core.record_always_on_observation(
@@ -55,7 +55,7 @@ fn trusted_project_with_record(core: &Core, dir: &crate::testing::TempDir) -> St
     project.id
 }
 
-fn normalized(mut briefing: CrewReturnBriefing) -> CrewReturnBriefing {
+pub(super) fn normalized(mut briefing: CrewReturnBriefing) -> CrewReturnBriefing {
     briefing.generated_at.clear();
     briefing
 }
@@ -70,7 +70,7 @@ fn failing_snapshot(
     ))
 }
 
-fn fake_briefing(project_id: &str) -> CrewReturnBriefing {
+pub(super) fn fake_briefing(project_id: &str) -> CrewReturnBriefing {
     CrewReturnBriefing {
         project_id: project_id.to_owned(),
         verified_outcomes: vec![],
@@ -80,11 +80,12 @@ fn fake_briefing(project_id: &str) -> CrewReturnBriefing {
         paused_checkpoints: vec![],
         recommended_next_actions: vec!["registered-value".into()],
         routines: vec![],
+        paused_routine_receipts: Some(vec![]),
         generated_at: "2026-12-17T00:00:00Z".into(),
     }
 }
 
-fn installed_registry(
+pub(super) fn installed_registry(
     install: impl FnOnce(&mut RegistryBuilder),
 ) -> crate::plugins::kernel::Registry {
     let mut builder = RegistryBuilder::new();
@@ -105,10 +106,6 @@ fn the_shipped_briefing_registrations_build_and_report_availability() {
         .unwrap();
     assert_eq!(query.availability.state, AvailabilityState::Eligible);
     assert!(query.descriptor.requires.is_empty());
-    assert_eq!(
-        query.descriptor.client_view,
-        Some("crew.return-briefing.v1")
-    );
     assert_eq!(query.descriptor.scope, ScopeKind::Project);
     assert_eq!(query.descriptor.host_api, HOST_API);
 }
@@ -455,7 +452,7 @@ fn legacy_selection_keeps_the_original_preview_missing_and_untrusted_gates() {
     assert!(core.kernel.observations().is_empty());
 }
 
-fn seed_decision(core: &Core, project_id: &str) {
+pub(super) fn seed_decision(core: &Core, project_id: &str) {
     core.crew_record_decision(
         project_id,
         RecordDecisionRequest {

@@ -49,6 +49,7 @@ fn profile(project_id: &str) -> ProjectCrewProfile {
         state: ProjectCrewProfileState::Ready,
         stale_reasons: Vec::new(),
         default_thread_mode: Some(CrewThreadMode::Team),
+        chief_comms_mode: None,
         work_mode: CrewWorkMode::Isolated,
         max_parallel_bots: 4,
         turn_budget: 20,
@@ -63,6 +64,7 @@ fn profile(project_id: &str) -> ProjectCrewProfile {
             bot("reviewer", "Reviewer", CrewBotRole::Reviewer),
         ],
         updated_at: None,
+        bot_sunglasses: Default::default(),
     }
 }
 

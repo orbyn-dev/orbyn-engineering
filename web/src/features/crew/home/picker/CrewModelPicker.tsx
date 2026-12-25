@@ -2,7 +2,9 @@ import { Check, ChevronDown, Search } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { ModelInfo } from "../../../../api/types";
+import { isOrbynHarnessEngine, parseHarnessModel } from "../../../../product/engines/harnessModel";
 import { useModelStore } from "../../../../product/state/modelStore";
+import { navigate, routeHref } from "../../../../product/state/route";
 import { isOllamaProxyModel, isPreviewProvider, ProviderLogo, resolveProviderBrand } from "../../../../product/ui/ProviderLogo";
 import { closingProps, Presence } from "../../../../ui/Presence";
 import { usePopover } from "../../../../ui/usePopover";
@@ -44,6 +46,39 @@ interface PickerRow {
 interface PickerGroup {
   provider: string;
   rows: PickerRow[];
+  fallbackNote: string | null;
+  showHarnessSetupLink: boolean;
+}
+
+const providerDisplayName = (name: string) => (name === "Claude SDK" ? "Claude Code" : name);
+
+function fallbackNoteForProvider(
+  provider: string,
+  loading: boolean,
+  entry: ReturnType<typeof useModelStore.getState>["byEngine"][string] | undefined,
+  storeError: string | null | undefined,
+  hasCustomModel: boolean,
+): string {
+  const label = providerDisplayName(provider);
+  if (loading) return `Loading live models from ${label}…`;
+  if (entry?.error || storeError) {
+    return hasCustomModel
+      ? "Live model list unavailable — keeping your selected model or provider default."
+      : `Live model list unavailable — ${label} will use its default model.`;
+  }
+  if (entry?.source === "documented" || entry?.fallback) {
+    return hasCustomModel
+      ? "Live model list not reported — keeping your selected model or provider default."
+      : `Live model list not reported — ${label} will use its default model.`;
+  }
+  if (isOrbynHarnessEngine(toWireProvider(provider))) {
+    return hasCustomModel
+      ? "No connected API providers reported — keeping your selected model or default."
+      : "No API providers connected yet — connect one in Orbyn Harness.";
+  }
+  return hasCustomModel
+    ? `Only your selected model and provider default are available until ${label} reports live models.`
+    : `Only provider default is available until ${label} reports live models.`;
 }
 
 export interface CrewModelPickerProps {
@@ -89,6 +124,8 @@ function CrewModelPopover({
   onClose,
 }: CrewModelPopoverProps): JSX.Element {
   const byEngine = useModelStore((state) => state.byEngine);
+  const loadingByEngine = useModelStore((state) => state.loading);
+  const errorByEngine = useModelStore((state) => state.errors);
   const [chip, setChip] = useState(ALL);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(-1);
@@ -146,12 +183,13 @@ function CrewModelPopover({
     const out: PickerGroup[] = [];
     for (const p of providers) {
       if (!searching && chip !== ALL && p !== chip) continue;
-      const engineEntry = byEngine[toWireProvider(p)];
+      const wire = toWireProvider(p);
+      const engineEntry = byEngine[wire];
       const live =
         liveModelsFor(p) ??
         (isAuthoritativeEngineModels(engineEntry) ? engineEntry.models : undefined);
       const liveById = new Map((live ?? []).map((entry) => [entry.id, entry]));
-      const options = modelOptionsForProvider(p, p === provider ? model : undefined, live);
+      const options = modelOptionsForProvider(p === provider ? model : undefined, live);
       const rows: PickerRow[] = [];
       for (const option of options) {
         if (words.length > 0) {
@@ -160,10 +198,23 @@ function CrewModelPopover({
         }
         rows.push({ provider: p, option, liveModel: liveById.get(option.value) });
       }
-      if (rows.length > 0) out.push({ provider: p, rows });
+      const hasLive = Boolean(live && live.length > 0);
+      const hasCustomModel = p === provider && !isDefaultCrewModel(model);
+      const isLoading = Boolean(loadingByEngine[wire]);
+      const hasError = Boolean(engineEntry?.error || errorByEngine[wire]);
+      const fallbackNote = !searching && !hasLive
+        ? fallbackNoteForProvider(p, isLoading, engineEntry, errorByEngine[wire], hasCustomModel)
+        : null;
+      const showHarnessSetupLink =
+        Boolean(fallbackNote)
+        && isOrbynHarnessEngine(wire)
+        && !isLoading
+        && !hasError
+        && (engineEntry !== undefined || live !== undefined);
+      if (rows.length > 0) out.push({ provider: p, rows, fallbackNote, showHarnessSetupLink });
     }
     return out;
-  }, [providers, provider, model, liveModelsFor, byEngine, query, searching, chip]);
+  }, [providers, provider, model, liveModelsFor, byEngine, loadingByEngine, errorByEngine, query, searching, chip]);
 
   const ordered = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const indexOf = useMemo(
@@ -312,7 +363,7 @@ function CrewModelPopover({
                 }}
               >
                 {id !== ALL ? <ProviderLogo provider={id} size={14} decorative /> : null}
-                {id === ALL ? "All" : id}
+                {id === ALL ? "All" : providerDisplayName(id)}
               </button>
             ))}
           </div>
@@ -333,11 +384,11 @@ function CrewModelPopover({
           onScroll={measure}
         >
           {groups.map((group) => (
-            <div key={group.provider} role="group" aria-label={group.provider}>
+            <div key={group.provider} role="group" aria-label={providerDisplayName(group.provider)}>
               <div className="model-heading" aria-hidden>
                 <span className="model-group-title">
                   <ProviderLogo provider={group.provider} size={16} decorative />
-                  <span>{group.provider}</span>
+                  <span>{providerDisplayName(group.provider)}</span>
                   {isPreviewProvider(group.provider) ? (
                     <span className="model-preview-pill">Preview</span>
                   ) : null}
@@ -347,7 +398,10 @@ function CrewModelPopover({
                 const at = indexOf.get(entry) ?? -1;
                 const on =
                   entry.provider === provider && entry.option.value === selectedModel;
+                const isHarnessGroup = isOrbynHarnessEngine(toWireProvider(group.provider));
+                const harnessParsed = isHarnessGroup && entry.liveModel ? parseHarnessModel(entry.liveModel) : null;
                 const viaOllama =
+                  !isHarnessGroup &&
                   entry.liveModel != null &&
                   resolveProviderBrand(group.provider) !== "ollama" &&
                   isOllamaProxyModel(entry.liveModel);
@@ -364,7 +418,13 @@ function CrewModelPopover({
                   >
                     <span className="model-row-text">
                       <span className="model-option-top">
-                        <b>{entry.option.label}</b>
+                        {harnessParsed?.profileName ? (
+                          <ProviderLogo provider={harnessParsed.brand} size={14} decorative className="model-profile-logo" />
+                        ) : null}
+                        <b>{harnessParsed ? harnessParsed.modelName : entry.option.label}</b>
+                        {harnessParsed?.profileName ? (
+                          <span className="model-via-pill">{harnessParsed.profileName}</span>
+                        ) : null}
                         {viaOllama ? (
                           <span className="model-via-pill">
                             <ProviderLogo provider="ollama" size={12} decorative />
@@ -372,7 +432,9 @@ function CrewModelPopover({
                           </span>
                         ) : null}
                       </span>
-                      {entry.liveModel?.description ? (
+                      {harnessParsed ? (
+                        harnessParsed.detail ? <small>{harnessParsed.detail}</small> : null
+                      ) : entry.liveModel?.description ? (
                         <small>{entry.liveModel.description}</small>
                       ) : null}
                     </span>
@@ -380,6 +442,29 @@ function CrewModelPopover({
                   </div>
                 );
               })}
+              {group.fallbackNote ? (
+                <p className="crew-model-fallback-note" role="note">
+                  {group.fallbackNote}
+                  {group.showHarnessSetupLink ? (
+                    <>
+                      {" "}
+                      <a
+                        className="crew-model-setup-link"
+                        href={routeHref({ name: "settings", section: "harness" })}
+                        onClick={(event) => {
+                          if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                            event.preventDefault();
+                            popover.dismiss("select");
+                            navigate({ name: "settings", section: "harness" });
+                          }
+                        }}
+                      >
+                        Set up API key
+                      </a>
+                    </>
+                  ) : null}
+                </p>
+              ) : null}
             </div>
           ))}
           {ordered.length === 0 ? (
@@ -415,16 +500,22 @@ export function CrewModelPicker({
     [providerOptions, provider],
   );
   const selectedModel = isDefaultCrewModel(model) ? DEFAULT_CREW_MODEL : model.trim();
+  const liveModels = liveModelsFor(provider);
   const currentOptions = useMemo(
-    () => modelOptionsForProvider(provider, model, liveModelsFor(provider)),
-    [provider, model, liveModelsFor],
+    () => modelOptionsForProvider(model, liveModels),
+    [model, liveModels],
   );
   const selectedOption = currentOptions.find((opt) => opt.value === selectedModel);
+  const selectedLive = liveModels?.find((entry) => entry.id === selectedModel);
+  const harnessTrigger =
+    isOrbynHarnessEngine(toWireProvider(provider)) && selectedLive ? parseHarnessModel(selectedLive) : null;
   const selectedLabel =
+    harnessTrigger?.modelName ??
     selectedOption?.label ??
     (selectedModel === DEFAULT_CREW_MODEL ? "Provider default" : selectedModel);
   const isDefault = selectedModel === DEFAULT_CREW_MODEL;
 
+  const displayProvider = providerDisplayName(provider);
   return (
     <div className={wrapperClassName}>
       <button
@@ -437,17 +528,21 @@ export function CrewModelPicker({
         aria-haspopup="dialog"
         aria-expanded={anchor !== null}
         aria-label={ariaLabel}
-        title={`${provider} · ${selectedLabel}`}
+        title={`${displayProvider} · ${selectedLabel}`}
         disabled={disabled}
         onClick={(event) =>
           setAnchor(anchor ? null : event.currentTarget.getBoundingClientRect())
         }
       >
-        <ProviderLogo provider={provider} size={14} decorative />
+        {harnessTrigger?.profileName ? (
+          <ProviderLogo provider={harnessTrigger.brand} size={14} decorative />
+        ) : (
+          <ProviderLogo provider={provider} size={14} decorative />
+        )}
         <span className="crew-model-trigger-text">
           <span className="crew-model-trigger-label">{selectedLabel}</span>
           {isDefault ? (
-            <span className="crew-model-trigger-provider">{provider}</span>
+            <span className="crew-model-trigger-provider">{displayProvider}</span>
           ) : null}
         </span>
         <ChevronDown size={13} className="crew-model-trigger-chevron" aria-hidden />

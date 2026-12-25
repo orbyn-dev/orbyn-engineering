@@ -5,7 +5,8 @@ import { routeHref } from "../../../product/state/route";
 import { LinkButton } from "../../../ui/controls";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import type { CrewPolicyRead } from "../../../generated/CrewPolicyRead";
-import { BotFace, DEFAULT_BOT_FACE_STYLE, useCrewFlag, useCrewProfiles } from "../../crew";
+import { BotFace, botAllStopKey, botStopKey, isPendingStop, resolveConfiguredBotAvatar, useCrewFlag, useCrewProfiles, usePendingStop, usePendingStopsRevision } from "../../crew";
+import { useWorkspace } from "../../../product/state/workspace";
 import {
   botDotClassOf,
   botFaceRoleOf,
@@ -21,8 +22,10 @@ import type { LiveHandoff } from "./liveHandoff";
 import { useSessionReactions } from "./session/sessionMotion";
 import { useThreadSessionView } from "./session/useThreadSessionView";
 import { workerSummary } from "./delegation/workerSummary";
-import { RunStateCard, type WorkerRunRead } from "./continuity/RunStateCard";
+import { RunStateCard } from "./continuity/RunStateCard";
+import { BotMentionText } from "./studio/BotMentionText";
 import "./crewThread.css";
+import "./studio/studioTimeline.css";
 
 export function CrewGoalLink({ thread, state }: { thread: Thread; state: string }) {
   return (
@@ -47,7 +50,6 @@ export function ThreadDelegationCard({
   onSelectBot,
   onStopAll,
   onStopBot,
-  onContinueBot,
   policy,
   goalState,
 }: {
@@ -60,18 +62,23 @@ export function ThreadDelegationCard({
   onSelectBot: (botId: string) => void;
   onStopAll?: () => Promise<unknown> | void;
   onStopBot?: (botId: string) => Promise<unknown> | void;
-  onContinueBot?: (worker: WorkerRunRead) => void;
   /** P0 A thread policy when the bots read answered; the session view policy is the fallback. */
   policy?: CrewPolicyRead | null;
-  /** Goal state for the turn-budget card's goal-stays-Active copy. */
+  /** Goal state for the run-state card copy. */
   goalState?: string | null;
 }) {
   const id = useId();
   const [expanded, setExpanded] = useState(false);
-  const [stoppingAll, setStoppingAll] = useState(false);
+  usePendingStopsRevision();
+  const pendingStopAll = usePendingStop(threadId ? botAllStopKey(threadId) : null);
+  const [localStoppingAll, setLocalStoppingAll] = useState(false);
+  const stoppingAll = pendingStopAll || localStoppingAll;
   const [stopFailed, setStopFailed] = useState(false);
   const crewPreview = useCrewFlag();
-  const profileMotion = useCrewProfiles((state) => state.global.botAnimations !== "off");
+  const globalProfile = useCrewProfiles((state) => state.global);
+  const projectId = useWorkspace((state) => (threadId ? state.threads[threadId]?.project_id : undefined));
+  const projectProfile = useCrewProfiles((state) => (projectId ? state.projects[projectId] : undefined));
+  const profileMotion = globalProfile.botAnimations !== "off";
   const uiMotion = useUi((state) => state.botAnimations && state.botAnimMode !== "off");
   const offline = useConnectionKind();
   const animated = profileMotion && uiMotion && !offline;
@@ -87,16 +94,23 @@ export function ThreadDelegationCard({
 
   const handleStopAll = async () => {
     if (!onStopAll || stoppingAll || offline) return;
-    setStoppingAll(true);
+    setLocalStoppingAll(true);
     setStopFailed(false);
     try {
       await onStopAll();
     } catch {
       setStopFailed(true);
     } finally {
-      setStoppingAll(false);
+      setLocalStoppingAll(false);
     }
   };
+  const primaryRole = botFaceRoleOf(primary.role, primary.bot_id);
+  const primaryAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, primaryRole, primary.bot_id, {
+    face_shape: primary.face_shape,
+    face_color: primary.face_color,
+    face_style: primary.face_style ?? undefined,
+    botName: primary.bot_name,
+  });
   const action = primary.active_tool_calls?.find((tool) => tool.running);
   const headline = botFaceStateOf(primary) === "working"
     ? primary.bot_name + " · " + (action?.label || botStatusLabelOf(primary))
@@ -108,15 +122,30 @@ export function ThreadDelegationCard({
       workers={sessionRead.view?.workers ?? []}
       goalState={goalState}
       live={live > 0}
-      onContinue={onContinueBot ?? ((worker) => { if (worker.bot_id) onSelectBot(worker.bot_id); })}
-      onStop={onStopBot ? (worker) => { if (worker.bot_id) void onStopBot(worker.bot_id); } : undefined}
+      canStop={(worker) => !offline && bots.some((bot) =>
+        bot.bot_id === worker.bot_id && isDelegatedBotLive(bot)
+        && (!threadId || bot.thread_id === threadId)
+        && (!worker.worker_thread_id || bot.worker_thread_id === worker.worker_thread_id)
+        && (!worker.task_id || bot.active_task_id === worker.task_id || (bot.state === "paused" && !bot.active_task_id))
+      )}
+      stopPending={(worker) =>
+        Boolean(threadId && (isPendingStop(botAllStopKey(threadId)) || (worker.bot_id && isPendingStop(botStopKey(threadId, worker.bot_id)))))
+      }
+      onStop={onStopBot ? async (worker) => {
+        if (!worker.bot_id) return;
+        try {
+          await onStopBot(worker.bot_id);
+        } catch {
+          useUi.getState().pushToast("Couldn’t stop " + (worker.bot_name ?? "this worker") + ". Try again.");
+        }
+      } : undefined}
       onReviewChanges={() => openPanelTab("diff")}
     />
     <div className="crew-delcard" role="region" aria-label="Delegated bots">
       <div className="crew-delhead">
         <button type="button" className="crew-disclosure" aria-expanded={expanded} aria-controls={id}
           aria-label={headline + " · " + label} onClick={() => setExpanded(!expanded)}>
-          <BotFace role={botFaceRoleOf(primary.role, primary.bot_id)} faceStyle={primary.face_style ?? DEFAULT_BOT_FACE_STYLE} state={botFaceStateOf(primary)}
+          <BotFace role={primaryRole} faceStyle={primaryAvatar.faceStyle} shape={primaryAvatar.silhouetteShape} color={primaryAvatar.colorHex} state={botFaceStateOf(primary)}
             size={28} halo phaseSeed={primary.bot_id} animated={animated && !expanded} activity={action?.kind}
             reaction={sessionReactions[primary.bot_id]} />
           <span className="crew-delhead-title">{headline}</span>
@@ -143,6 +172,12 @@ export function ThreadDelegationCard({
           const active = bot.active_tool_calls?.find((tool) => tool.running);
           const detail = botFaceStateOf(bot) === "working" ? active?.label : !isDelegatedBotLive(bot) ? bot.last_summary : null;
           const role = botFaceRoleOf(bot.role, bot.bot_id);
+          const botAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, role, bot.bot_id, {
+            face_shape: bot.face_shape,
+            face_color: bot.face_color,
+            face_style: bot.face_style ?? undefined,
+            botName: bot.bot_name,
+          });
           const state = botFaceStateOf(bot);
           const statusLabel = botStatusLabelOf(bot);
           const tone = botPillToneOf(bot);
@@ -170,11 +205,11 @@ export function ThreadDelegationCard({
               data-bot-strip-id={bot.bot_id}
               onClick={() => onSelectBot(bot.bot_id)}
             >
-              <BotFace role={role} faceStyle={bot.face_style ?? DEFAULT_BOT_FACE_STYLE} state={state} size={28} halo phaseSeed={bot.bot_id}
+              <BotFace role={role} faceStyle={botAvatar.faceStyle} shape={botAvatar.silhouetteShape} color={botAvatar.colorHex} state={state} size={28} halo phaseSeed={bot.bot_id}
                 reaction={gesture} activity={active?.kind}
                 animated={animated && (Boolean(gesture) || (selectedBotId ?? primary.bot_id) === bot.bot_id)} />
               <span className="crew-delrow-name">{bot.bot_name}</span>
-              {detail && detail !== statusLabel ? <span className="crew-delrow-task">{detail}</span> : null}
+              {detail && detail !== statusLabel ? <span className="crew-delrow-task"><BotMentionText text={detail} /></span> : null}
               {worktree ? <span className="crew-worktree-pill">{worktree}</span> : null}
               <span className={pillClass}>
                 <i className={botDotClassOf(role, bot)} aria-hidden="true" />

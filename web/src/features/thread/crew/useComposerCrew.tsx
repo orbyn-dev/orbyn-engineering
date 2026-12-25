@@ -105,6 +105,13 @@ export function getRememberedThreadMode(threadId: string): CrewThreadMode | null
   return readPersistedThreadModes().get(threadId) ?? null;
 }
 
+export function subscribeThreadMode(listener: () => void): () => void {
+  modeListeners.add(listener);
+  return () => {
+    modeListeners.delete(listener);
+  };
+}
+
 export function rememberInitialThreadMode(
   threadId: string,
   mode: CrewThreadMode,
@@ -206,23 +213,25 @@ export function useComposerCrew(
   const setupBanner = crewEnabled && gated && mode === "team" ? (
     <SetupTeamBanner projectId={thread.project_id} status={profileStatus} staleReasons={storedProfile?.staleReasons} />
   ) : null;
-  const modeToggle = crewEnabled && thread.project_id && !thread.scratch && !thread.project_removed && !thread.lifecycle?.archived_at
-    ? (
-      <>
-        <ThreadModeToggle
-          mode={mode}
-          disabled={busy}
-          teamDisabled={!teamReady}
-          teamTitle={gated ? "Finish Crew setup for this project to use Team mode" : "Set up Crew for this project to use Team mode"}
-          onChange={setMode}
-        />
-        <FuturesAction key={thread.id} projectId={thread.project_id} threadId={thread.id} />
-        <CounterexamplesAction key={`counterexamples-${thread.id}`} projectId={thread.project_id} threadId={thread.id} />
-      </>
-    ) : null;
+  const crewControls = crewEnabled && thread.project_id && !thread.scratch && !thread.project_removed && !thread.lifecycle?.archived_at;
+  const modeToggle = crewControls ? (
+    <ThreadModeToggle
+      mode={mode}
+      disabled={busy}
+      teamDisabled={!teamReady}
+      teamTitle={gated ? "Finish Crew setup for this project to use Team mode" : "Set up Crew for this project to use Team mode"}
+      onChange={setMode}
+    />
+  ) : null;
+  const crewActions = crewControls ? (
+    <>
+      <FuturesAction key={thread.id} projectId={thread.project_id} threadId={thread.id} menu />
+      <CounterexamplesAction key={`counterexamples-${thread.id}`} projectId={thread.project_id} threadId={thread.id} menu />
+    </>
+  ) : null;
 
   // The channel checks admission only. The parent composer starts exactly one run with the original prompt and attachments.
-  const routeChannelPost = async (text: string, _hasAttachments = false): Promise<ChannelRouteOutcome> => {
+  const routeChannelPost = async (text: string): Promise<ChannelRouteOutcome> => {
     if (isHistoricalRecord(thread)) return "blocked";
     if (side) return thread.lifecycle?.relation === "side_chat" ? "admit" : "blocked";
     if (!crewEnabled || !thread.project_id || thread.scratch) return "admit";
@@ -243,6 +252,6 @@ export function useComposerCrew(
     return "blocked";
   };
 
-  return { crewEnabled, mode, mentionBots, modeToggle, teamReady,
-    setupBanner, replyBanner: null, routeChannelPost };
+  return { crewEnabled, mode, mentionBots, modeToggle, crewActions, teamReady,
+    setupBanner, routeChannelPost };
 }

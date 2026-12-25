@@ -4,7 +4,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import type { EngineStatus, Project, Run, Thread } from "../../api/types";
+import type { Run, Thread } from "../../api/types";
 import { useConnection } from "../../product/state/connection";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useUi } from "../../product/state/ui";
@@ -14,71 +14,25 @@ import { installMockFetch } from "../../test-support";
 import { wire } from "../../wire.test-support";
 import * as crewFeature from "../crew";
 import { ThreadView } from "./ThreadView";
+import { makeClaudeEngine, makeTestProject, makeTestThread } from "./tests/threadFixtures";
 
-const project: Project = {
-  id: "p-site",
-  name: "Site",
-  path: "/repo/site",
-  trusted: true,
-  is_git: true,
-  created_at: "2026-12-06T10:00:00Z",
-  managed: false,
-  scratch: false,
-};
+const project = makeTestProject({ created_at: "2026-12-06T10:00:00Z" });
+const claudeEngine = makeClaudeEngine(["supervised", "auto_edits", "auto", "full_access"]);
 
-const claudeEngine = {
-  id: "claude",
-  name: "Claude Code",
-  tier: "managed",
-  installed: true,
-  auth: "logged_in",
-  capabilities: {
-    managed: true,
-    approvals: true,
-    permission_modes: ["supervised", "auto_edits", "auto", "full_access"],
-    skill_delivery: [],
-    streaming: true,
-    resume: true,
-    mcp: true,
-    sandbox: true,
-    goal_control: false,
-    decline_feedback: true,
-  },
-} as unknown as EngineStatus;
-
-function makeThread(patch: Partial<Thread> = {}): Thread {
-  return {
+const makeThread = (patch: Partial<Thread> = {}): Thread =>
+  makeTestThread({
     id: "t-empty",
     project_id: "p-site",
     title: "New thread",
-    engine: "claude",
-    model: null,
     cwd: "/repo/site",
-    worktree: null,
-    skill_profile: null,
-    active_run: null,
-    last_run_state: null,
-    scratch: false,
     created_at: "2026-12-06T10:00:00Z",
     updated_at: "2026-12-06T10:00:00Z",
-    lifecycle: {
-      pinned_at: null,
-      archived_at: null,
-      settled_at: null,
-      snoozed_until: null,
-      unread: false,
-      auto_settle: null,
-      position: 0,
-      parent_thread_id: null,
-      relation: null,
-      permission_mode: "supervised",
-    },
     ...patch,
-  };
-}
+  });
 
 function setupThreadView(thread: Thread = makeThread()) {
   installMockFetch();
+  useThreadLogs.setState({ streams: { [thread.id]: { status: "live", failure: null } } });
   vi.spyOn(api, "thread").mockResolvedValue(thread);
   useWorkspace.setState({
     threads: { [thread.id]: thread },
@@ -178,7 +132,6 @@ describe("x-chat-suggest empty-thread starter prompts", () => {
           ],
         },
       },
-      streams: { "t-empty": { status: "live", failure: null } },
     });
     setupThreadView();
 

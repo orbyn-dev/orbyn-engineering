@@ -32,10 +32,10 @@ export const resize = async (page: Page, width: number) => {
     return first === JSON.stringify(await slots(page));
   }).toBe(true);
 };
-/** The left edge and width of each visible tab slot, plus the "..." and "+" buttons, by name. */
+/** The left edge and width of each tab slot, plus the "+" button, by name. */
 export const slots = (page: Page) =>
   page.evaluate(() =>
-    [...document.querySelectorAll<HTMLElement>(".ctx-strip [data-tab] .ctx-tab-btn, .ctx-strip .ctx-more, .ctx-strip .ctx-add")].map((slot) => {
+    [...document.querySelectorAll<HTMLElement>(".ctx-strip [data-tab] .ctx-tab-btn, .ctx-strip .ctx-add")].map((slot) => {
       const box = (slot.closest<HTMLElement>(".ctx-tab") ?? slot).getBoundingClientRect();
       // From the strip's own left edge, so the panel sliding in or being resized doesn't count as a move.
       const left = slot.closest(".ctx-strip")!.getBoundingClientRect().x;
@@ -67,3 +67,34 @@ export const send = async (page: Page, text: string) => {
   await box.fill(text);
   await box.press("Enter");
 };
+
+/** Right-clicks the selected panel tab to open its menu; the minimal strip has no menu button. */
+export async function openTabMenu(page: Page) {
+  const trigger = page.locator(".context .ctx-tab[data-selected] [role=tab]").first();
+  const menu = page.getByRole("menu", { name: "Tab menu" });
+  await expect(trigger).toBeVisible();
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await trigger.click({ button: "right" });
+    try {
+      await menu.waitFor({ state: "visible", timeout: 1500 });
+      return;
+    } catch {
+      // A late layout change can dismiss the menu as it opens; the next right-click reopens it.
+    }
+  }
+  await expect(menu).toBeVisible();
+}
+
+/** Runs a tab menu action (Maximise panel, Restore, Close all tabs) from the selected tab's right-click menu. */
+export async function tabMenuAction(page: Page, action: string | RegExp) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await openTabMenu(page);
+    try {
+      await page.getByRole("menuitem", { name: action }).click({ timeout: 3000 });
+      return;
+    } catch (error) {
+      if (attempt === 2) throw error;
+      await page.getByRole("menu", { name: "Tab menu" }).waitFor({ state: "hidden", timeout: 1000 }).catch(() => {});
+    }
+  }
+}

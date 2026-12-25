@@ -5,17 +5,16 @@ use orbyn_contracts::{CustomEngine, EngineTier};
 use super::codex_factory::{assert_same_descriptor as same_desc, save_pref};
 use super::*;
 use crate::agents::driver::host::{HostConfig, Timings};
-use crate::agents::engines::factory::{DriverFactory, custom, parse_kernel_drivers};
+use crate::agents::engines::factory::{DriverFactory, KernelDriverSelector, custom};
 use crate::agents::engines::instances::LOCAL_ACP_DRIVER;
 use crate::agents::engines::known::{KNOWN_ENGINES, effort_launch, known_engine};
 use crate::credentials::{Credentials, DEV_SERVICE, MemoryBackend};
 use crate::settings::preferences::EXECUTABLE_OVERRIDES;
 use crate::testing::TempDir;
 
-fn mgr(dir: &TempDir, sel: &str, hosted: bool) -> EngineManager {
+fn mgr(dir: &TempDir, sel: KernelDriverSelector, hosted: bool) -> EngineManager {
     let engine_host = hosted.then(|| HostConfig {
         program: "no-host".into(),
-        claude: false,
         cursor: false,
         acp: true,
         pi: true,
@@ -23,9 +22,8 @@ fn mgr(dir: &TempDir, sel: &str, hosted: bool) -> EngineManager {
     });
     let cfg = EngineConfig {
         lookup_latest: false,
-        deepseek_runtime: None,
         engine_host,
-        kernel_drivers: parse_kernel_drivers(Some(sel)),
+        kernel_drivers: sel,
         ..Default::default()
     };
     let store = Arc::new(Store::open(&dir.path().join("s.sqlite3"), "test").unwrap());
@@ -47,8 +45,18 @@ fn save_ce(m: &EngineManager, id: &str, tier: EngineTier, target: &str) {
 #[tokio::test]
 async fn remaining_known_and_custom_factories_parity_guardrails_and_rollback() {
     let d = [(); 5].map(|_| TempDir::new());
-    let (leg, reg) = (mgr(&d[0], "legacy", true), mgr(&d[1], "registered", true));
-    let (off, fac) = (mgr(&d[2], "registered", false), mgr(&d[3], "custom", false));
+    let (leg, reg) = (
+        mgr(&d[0], KernelDriverSelector::Legacy, true),
+        mgr(&d[1], KernelDriverSelector::RegisteredAll, true),
+    );
+    let (off, fac) = (
+        mgr(&d[2], KernelDriverSelector::RegisteredAll, false),
+        mgr(
+            &d[3],
+            KernelDriverSelector::Only(vec!["custom".into()]),
+            false,
+        ),
+    );
     assert_eq!(KNOWN_ENGINES.len(), 21);
     for k in KNOWN_ENGINES.iter().filter(|k| k.id != "cursor") {
         let (ld, rd) = (leg.driver(k.id).unwrap(), reg.driver(k.id).unwrap());
@@ -65,7 +73,7 @@ async fn remaining_known_and_custom_factories_parity_guardrails_and_rollback() {
     save_pref(&reg, EXECUTABLE_OVERRIDES, ds_ov);
     let (ds, ds_all) = (reg.driver("deepseek").unwrap(), reg.all_drivers().unwrap());
     assert!(ds.check_launch_available().is_err());
-    assert!(!ds_all.iter().any(|d| d.descriptor().id == "deepseek"));
+    assert!(ds_all.iter().any(|d| d.descriptor().id == "deepseek"));
     let oc = r#"[{"id":"oc-r","driver":"opencode","server_url":"https://opencode.example"}]"#;
     save_pref(&off, "provider_instances", oc.into());
     let oc_err = off.driver("oc-r");
@@ -84,7 +92,7 @@ async fn remaining_known_and_custom_factories_parity_guardrails_and_rollback() {
     assert!(fr.is_active_for("custom") && fr.is_active_for(LOCAL_ACP_DRIVER));
     assert!(!fr.is_active_for("gemini"));
     let json = r#"[{"id":"local-1","driver":"_local_acp","program":"/usr/bin/env"},{"id":"local-bad","driver":"_local_acp","program":" "}]"#;
-    let leg_off = mgr(&d[4], "legacy", false);
+    let leg_off = mgr(&d[4], KernelDriverSelector::Legacy, false);
     for m in [&leg_off, &fac] {
         save_ce(m, "my-term", EngineTier::Terminal, "/bin/sh");
         save_ce(m, "my-agui", EngineTier::Agui, "http://127.0.0.1:9");
@@ -118,4 +126,40 @@ async fn remaining_known_and_custom_factories_parity_guardrails_and_rollback() {
         let is_c = |e| matches!(e, EngineEvent::Finished(EngineOutcome::Cancelled));
         assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(is_c));
     }
+}
+
+#[test]
+fn a_dsh_on_path_is_discovered_as_deepseek() {
+    let dir = TempDir::new();
+    let dsh = dir
+        .path()
+        .join(if cfg!(windows) { "dsh.exe" } else { "dsh" });
+    std::fs::copy(std::env::current_exe().unwrap(), &dsh).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dsh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let search = std::env::join_paths([dir.path()]).unwrap();
+    let deepseek = known_engine("deepseek").unwrap();
+    assert!(deepseek.found_in(&search));
+    assert_eq!(deepseek.program_in(&search), "dsh");
+}
+
+#[test]
+fn custom_engine_still_wins_over_known_engine_with_executable_override() {
+    let dir = TempDir::new();
+    let legacy = mgr(&dir, KernelDriverSelector::Legacy, false);
+    save_ce(&legacy, "gemini", EngineTier::Terminal, "/bin/sh");
+    save_pref(
+        &legacy,
+        EXECUTABLE_OVERRIDES,
+        r#"{"gemini":"/custom/override/gemini"}"#.into(),
+    );
+    let driver = legacy.driver("gemini").unwrap();
+    assert_eq!(
+        driver.descriptor().tier,
+        EngineTier::Terminal,
+        "custom engine must win over known engine even when an executable override is set"
+    );
 }

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
-import { FolderOpen, GitFork } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { ChevronRight, FolderOpen, GitFork } from "lucide-react";
 import { api } from "../../api/client";
 import type { Project } from "../../api/types";
 import type { CloneJob } from "../../generated/CloneJob";
 import { useWorkspace } from "../../product/state/workspace";
+import { Logo } from "../../product/ui/Logo";
 import { Dialog } from "../../ui/Dialog";
 import { Button } from "../../ui/controls";
 import { canPickFolder, pickFolder } from "../repos";
@@ -19,6 +20,7 @@ export function AddRoot({ onAdded, initial, onClose }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [job, setJob] = useState<CloneJob | null>(null);
+  const inputId = useId();
   const clone = initial === "clone";
   const label = clone ? "Clone repository" : "Open folder";
   useEffect(() => {
@@ -60,15 +62,26 @@ export function AddRoot({ onAdded, initial, onClose }: {
     <Button disabled={busy} onClick={onClose}>{job ? "Continue in background" : "Cancel"}</Button>
     <Button tone="primary" form="code-add-root" type="submit" busy={busy} disabled={!value.trim()}>{job ? "Cancel clone" : label}</Button>
   </>}>
-    <form id="code-add-root" onSubmit={e => { e.preventDefault(); void submit(); }}>
-      <label>{clone ? "Repository URL" : "Folder path"}
-        <input className="code-input" data-dialog-focus value={value} disabled={busy || !!job} onChange={e => setValue(e.target.value)} />
-      </label>
-      {!clone && canPickFolder() && <Button small onClick={() => {
-        void pickFolder().then(path => { if (path) setValue(path); }).catch(failure => setError(errorText(failure)));
-      }}>Browse folders</Button>}
-      {job && <p role="status">Cloning repository…</p>}
-      {error && <p role="alert">{error}</p>}
+    <form id="code-add-root" className="code-add-root" onSubmit={e => { e.preventDefault(); void submit(); }}>
+      <div className="code-add-root-field">
+        <label className="code-add-root-label" htmlFor={inputId}>{clone ? "Repository URL" : "Folder path"}</label>
+        <div className="code-add-root-row">
+          <input
+            id={inputId}
+            className="code-input"
+            data-dialog-focus
+            value={value}
+            placeholder={clone ? "https://github.com/org/repo.git" : "/path/to/folder"}
+            disabled={busy || !!job}
+            onChange={e => setValue(e.target.value)}
+          />
+          {!clone && canPickFolder() && <Button small disabled={busy || !!job} onClick={() => {
+            void pickFolder().then(path => { if (path) setValue(path); }).catch(failure => setError(errorText(failure)));
+          }}>Browse folders</Button>}
+        </div>
+      </div>
+      {job && <p className="code-add-root-status" role="status">Cloning repository…</p>}
+      {error && <p className="field-error" role="alert">{error}</p>}
     </form>
   </Dialog>;
 }
@@ -81,23 +94,65 @@ export function RootPicker({ projects, select, onClose }: {
   const [add, setAdd] = useState<Choice | null>(null);
   const loading = useWorkspace(state => state.projects.loading);
   const failure = useWorkspace(state => state.projects.error);
-  const content = <div className="code-roots">
-    <div className="code-actions">
-      <Button tone="primary" icon={<FolderOpen size={16} />} onClick={() => setAdd("folder")}>Open folder</Button>
-      <Button icon={<GitFork size={16} />} onClick={() => setAdd("clone")}>Clone repository</Button>
-    </div>
-    {loading && <p role="status">Loading folders…</p>}
-    {failure && <p role="alert">{failure.message}</p>}
-    {projects.length > 0 && <h3>Recent folders</h3>}
-    {projects.map(project => <button type="button" className="code-row" key={project.id} title={project.path} onClick={() => select(project.id)}>
-      <FolderOpen size={15} /><span>{project.name}<bdi className="code-muted" dir="ltr">{project.path}</bdi></span>
-    </button>)}
-  </div>;
   if (add) return <AddRoot initial={add} onClose={() => setAdd(null)} onAdded={project => {
     useWorkspace.getState().putProject(project);
     select(project.id);
     setAdd(null);
   }} />;
-  return onClose ? <Dialog title="Switch folder" onClose={onClose}>{content}</Dialog>
-    : <div className="code-center"><FolderOpen size={32} strokeWidth={1.4} /><h2>Open a folder</h2>{content}</div>;
+  if (onClose) {
+    return (
+      <Dialog title="Switch folder" onClose={onClose}>
+        <div className="code-roots">
+          <div className="code-root-actions">
+            <Button tone="primary" icon={<FolderOpen size={16} />} onClick={() => setAdd("folder")}>Open folder</Button>
+            <Button icon={<GitFork size={16} />} onClick={() => setAdd("clone")}>Clone repository</Button>
+          </div>
+          {loading && <p role="status">Loading folders…</p>}
+          {failure && <p role="alert">{failure.message}</p>}
+          {projects.length > 0 && <h3>Recent folders</h3>}
+          {projects.map(project => (
+            <button type="button" className="code-row" key={project.id} title={project.path} onClick={() => select(project.id)}>
+              <FolderOpen size={15} /><span>{project.name}<bdi className="code-muted" dir="ltr">{project.path}</bdi></span>
+            </button>
+          ))}
+        </div>
+      </Dialog>
+    );
+  }
+  return (
+    <div className="code-center code-launchpad" data-launchpad="warm">
+      <Logo size={48} />
+      <h2>What are we working on today?</h2>
+      <p>Open a local folder or jump straight back into a recent project.</p>
+      <div className="code-launchpad-actions">
+        <Button tone="primary" icon={<FolderOpen size={16} />} onClick={() => setAdd("folder")}>Open a folder</Button>
+        <Button tone="quiet" icon={<GitFork size={15} />} onClick={() => setAdd("clone")}>Clone repository</Button>
+      </div>
+      {loading && <p role="status">Loading folders…</p>}
+      {failure && <p role="alert">{failure.message}</p>}
+      {projects.length > 0 && (
+        <section className="code-launchpad-recent" aria-label="Recent projects">
+          <h3>Recent projects</h3>
+          <div className="code-launchpad-grid">
+            {projects.map(project => (
+              <button
+                type="button"
+                className="code-launchpad-card"
+                key={project.id}
+                title={project.path}
+                onClick={() => select(project.id)}
+              >
+                <span className="code-launchpad-card-head">
+                  <FolderOpen size={15} aria-hidden />
+                  <strong>{project.name}</strong>
+                  <ChevronRight size={14} className="code-launchpad-card-chev" aria-hidden />
+                </span>
+                <bdi className="code-muted" dir="ltr">{project.path}</bdi>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
 }

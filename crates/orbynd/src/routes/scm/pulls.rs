@@ -798,11 +798,11 @@ async fn set_repository_forge(
     Ok(Json(access))
 }
 
-/// The repository named by `?repo_id=`; absent is the primary one.
+/// The repository named by `?repo_id=` (or `?repo=`); absent is the primary one.
 #[derive(serde::Deserialize)]
 pub(super) struct RepoQuery {
-    #[serde(default)]
-    repo_id: Option<String>,
+    #[serde(default, alias = "repo")]
+    pub(super) repo_id: Option<String>,
 }
 
 async fn linked_pulls(

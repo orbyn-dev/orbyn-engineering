@@ -89,7 +89,7 @@ const Row = memo(function Row({ row, threadId, initialSeq }: { row: ActivityRow;
                     <Button small tone="quiet" onClick={() => navigate(skillRoute)}>Open in Skills</Button>
                   ) : null}
                   {showToolsSettings ? (
-                    <Button small tone="quiet" onClick={() => navigate({ name: "settings", section: "tools" })}>Tools &amp; connectors</Button>
+                    <Button small tone="quiet" onClick={() => navigate({ name: "plugins", plugin: "mcp" })}>Tools &amp; connectors</Button>
                   ) : null}
                   <Button small tone="quiet" onClick={() => {
                     setOpen(false);
@@ -124,9 +124,9 @@ function ReadGroup({ group, threadId, expanded, toggle }: {
 
 function Filters({ filter, change }: { filter: ActivityFilter; change: (filter: ActivityFilter) => void }) {
   return (
-    <div className="segment" role="radiogroup" aria-label="Activity filter">
+    <div className="activity-filters" role="radiogroup" aria-label="Activity filter">
       {FILTERS.map((id, index) => (
-        <button key={id} type="button" role="radio" tabIndex={filter === id ? 0 : -1} aria-checked={filter === id}
+        <button key={id} type="button" className="activity-chip" role="radio" tabIndex={filter === id ? 0 : -1} aria-checked={filter === id}
           onClick={() => change(id)}
           onKeyDown={(event) => {
             const step = ["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : ["ArrowLeft", "ArrowUp"].includes(event.key) ? -1 : 0;
@@ -162,13 +162,15 @@ function useLiveEdge(latest: number, reviewing: boolean) {
   return { root, edge, freeze: () => setEdge((before) => before ?? latest), resume: () => { setEdge(null); root.current?.scrollIntoView?.({ block: "start" }); } };
 }
 
-export interface ActivitySections { details: ReactNode; linked: ReactNode }
+export interface ActivitySections { workLog?: ReactNode; details: ReactNode; linked: ReactNode }
+
+type ActivitySection = "worklog" | "events" | "details" | "linked";
 
 /** A fresh target also needs to reveal its row when Activity is already mounted. */
 export function ActivityDestination({ threadId, sections }: { threadId: string; sections?: ActivitySections }) {
   const pending = useActivityTarget((state) => state.pending?.threadId === threadId ? state.pending : null);
   const [target, setTarget] = useState(pending);
-  const [section, setSection] = useState<"events" | "details" | "linked">(pending?.section ?? "events");
+  const [section, setSection] = useState<ActivitySection>(pending?.section ?? "events");
   useEffect(() => {
     if (pending && useActivityTarget.getState().pending === pending) {
       setTarget(pending);
@@ -176,17 +178,23 @@ export function ActivityDestination({ threadId, sections }: { threadId: string; 
       useActivityTarget.setState({ pending: null });
     }
   }, [pending]);
+  const hasWorkLog = Boolean(sections?.workLog);
+  const activeSection: ActivitySection = section === "worklog" && !hasWorkLog ? "events" : section;
   return (
     <>
       {sections && (
         <div className="segment activity-sections" role="group" aria-label="Activity section">
-          <button type="button" aria-pressed={section === "events"} onClick={() => setSection("events")}>Events</button>
-          <button type="button" aria-pressed={section === "details"} onClick={() => setSection("details")}>Details</button>
-          <button type="button" aria-pressed={section === "linked"} onClick={() => setSection("linked")}>Linked threads</button>
+          {hasWorkLog ? (
+            <button type="button" data-activity-section="worklog" aria-pressed={activeSection === "worklog"} onClick={() => setSection("worklog")}>Work log</button>
+          ) : null}
+          <button type="button" data-activity-section="events" aria-pressed={activeSection === "events"} onClick={() => setSection("events")}>Events</button>
+          <button type="button" data-activity-section="details" aria-pressed={activeSection === "details"} onClick={() => setSection("details")}>Details</button>
+          <button type="button" data-activity-section="linked" aria-pressed={activeSection === "linked"} onClick={() => setSection("linked")}>Linked threads</button>
         </div>
       )}
-      {sections && section !== "events" ? sections[section]
-        : <ActivityPanel key={target?.request ?? 0} threadId={threadId} initialRunId={target?.runId} initialSeq={target?.seq} />}
+      {sections && activeSection === "worklog" && sections.workLog ? sections.workLog
+        : sections && (activeSection === "details" || activeSection === "linked") ? sections[activeSection]
+        : <ActivityPanel key={target?.request ?? 0} threadId={threadId} initialRunId={target?.section === "events" ? target.runId : undefined} initialSeq={target?.section === "events" ? target.seq : undefined} />}
     </>
   );
 }
@@ -333,29 +341,31 @@ export function ActivityPanel({ threadId, initialRunId, initialSeq }: { threadId
               <button type="button" aria-pressed={!overview} onClick={() => { setOverview(false); setLimit(BATCH); }}>All events</button>
             </div>
             </div>
-            {overview && <div className="activity-outcome">
-              <strong>{run ? "This run" : "Latest run"} · {status}</strong>
-              {failures > 0 && <>
-                <span>{failureText}</span>
+            <div className="activity-status-line">
+              {overview ? <strong>{run ? "This run" : "Latest run"} · {status}</strong> : null}
+              <span className="activity-summary-inline">
+                <b>{summary.count}</b> {summary.count === 1 ? "tool call" : "tool calls"}{partial ? " loaded" : ""}
+                {summary.span ? <> · <b>{summary.span}</b></> : null}
+                {range ? <> · <span className="activity-range">{range}</span></> : null}
+              </span>
+              {overview && failures > 0 ? <>
+                <span className="activity-failure-text">{failureText}</span>
                 <button type="button" className="btn btn-secondary btn-small" ref={reviewButton} onClick={() => {
                   returnTop.current = root.current?.closest(".tabpanel")?.scrollTop ?? 0;
                   freeze();
                   snapshotFailures();
                 }}>Review failures</button>
-              </>}
-            </div>}
-            <div className="activity-summary">
-              <span><b>{summary.count}</b> {summary.count === 1 ? "tool call" : "tool calls"}{partial ? " loaded" : ""}
-                {range ? ` · ${range}` : null}</span>
-              {summary.span ? <span><b>{summary.span}</b> from first to last call, including gaps</span> : null}
+              </> : null}
             </div>
-            <input type="search" aria-label="Search activity" placeholder="Search activity" value={query}
-              onChange={(event) => { setQuery(event.target.value); setLimit(BATCH); }} />
-            <Filters filter={filter} change={changeFilter} />
+            <div className="activity-filter-bar">
+              <input type="search" aria-label="Search activity" placeholder="Search activity" value={query}
+                onChange={(event) => { setQuery(event.target.value); setLimit(BATCH); }} />
+              <Filters filter={filter} change={changeFilter} />
+            </div>
             {filtered ? <div className="activity-matches">
               <span role="status">{matches}</span>
               <Button small tone="quiet" onClick={() => { changeFilter("all"); setQuery(""); }}>Clear filter</Button>
-            </div> : <span className="timeline-detail">{overview ? "Selected events" : "All events"} · Newest first</span>}
+            </div> : null}
           </div>}
           {incoming > 0 && <button type="button" className="bt activity-live" onClick={() => {
             snapshotFailures();

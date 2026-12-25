@@ -2,13 +2,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use orbyn_contracts::{
     BotFaceStyle, BotSessionState, CrewBotConfig, DelegatedBotSummary, FlowSubagents, RunState,
-    Thread, ThreadBotsResponse, ThreadChannelEvent,
+    SessionWorkspaceLease, SessionWorkspaceMode, Thread, ThreadBotsResponse, ThreadChannelEvent,
 };
 use tokio::sync::broadcast;
 
 use super::{
     is_newer_worker_candidate, parse_crew_subagent_bot_id, require_non_empty_id,
-    resolve_persisted_bot_identity, roster_kernel,
+    resolve_persisted_bot_identity,
 };
 use crate::app::Core;
 use crate::crew::guard::redact;
@@ -40,27 +40,11 @@ impl Core {
         &self,
         thread_id: &str,
     ) -> Result<Vec<DelegatedBotSummary>> {
-        if !self.kernel_read_selected(roster_kernel::QUERY_KEY) {
-            return Ok(self.persisted_channel_bots_original(thread_id));
-        }
-        let Ok(reader) = roster_kernel::ThreadBotsReader::for_thread(&self.store, thread_id) else {
-            return Ok(self.persisted_channel_bots_original(thread_id));
-        };
-        static FALLBACK: std::sync::Once = std::sync::Once::new();
-        self.invoke_or_original::<roster_kernel::ThreadBotsReadQuery>(reader, (), &FALLBACK, || {
-            Ok(self.persisted_channel_bots_original(thread_id))
-        })
-    }
-
-    pub(super) fn persisted_channel_bots_original(
-        &self,
-        thread_id: &str,
-    ) -> Vec<DelegatedBotSummary> {
         let Ok(child_ids) = self.store.child_threads(thread_id) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         if child_ids.is_empty() {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let (project_roster, global_roster, default_face_style) =
             self.rosters_for_thread(thread_id);
@@ -90,6 +74,12 @@ impl Core {
             }
         }
 
+        let parent_cwd = self
+            .store
+            .thread(thread_id)
+            .ok()
+            .map(|t| t.cwd.trim().to_owned())
+            .unwrap_or_default();
         let mut summaries = Vec::with_capacity(best_by_key.len());
         for (_, (raw_id, child)) in best_by_key {
             let (bot_id, bot_name, role, face_shape, face_style, face_color) =
@@ -148,6 +138,30 @@ impl Core {
                 }
             };
 
+            let started_at = latest_run
+                .as_ref()
+                .map(|r| r.started_at.clone())
+                .filter(|s| !s.trim().is_empty());
+            let ended_at = latest_run
+                .as_ref()
+                .and_then(|r| r.ended_at.clone())
+                .filter(|s| !s.trim().is_empty());
+            let workspace = child.worktree.as_ref().and_then(|wt| {
+                let checkout = wt.path.trim();
+                (!checkout.is_empty() && checkout != parent_cwd.as_str()).then(|| {
+                    SessionWorkspaceLease {
+                        workspace_id: format!("ws:code:{}", bot_id.to_ascii_lowercase()),
+                        mode: SessionWorkspaceMode::Code,
+                        generation: 1,
+                        checkout: Some(checkout.to_owned()),
+                        profile_id: None,
+                        preview_tab_id: None,
+                        expires_at: None,
+                        policy_revision: None,
+                    }
+                })
+            });
+
             summaries.push(DelegatedBotSummary {
                 thread_id: thread_id.to_owned(),
                 bot_id,
@@ -169,9 +183,14 @@ impl Core {
                 last_summary: None,
                 subagents: None,
                 helpers: Vec::new(),
+                attempt_id: None,
+                attempt_number: None,
+                started_at,
+                ended_at,
+                workspace,
             });
         }
-        summaries
+        Ok(summaries)
     }
 
     fn attach_bot_helpers(&self, thread_id: &str, bots: &mut [DelegatedBotSummary]) -> Result<()> {
@@ -388,31 +407,55 @@ impl Core {
             .merge_persisted_bots(thread_id, persisted);
         self.attach_bot_helpers(thread_id, &mut snapshot.bots)?;
         snapshot.goal = self.crew_goal_snapshot(thread_id)?;
-        let profile = self
-            .store
-            .thread(thread_id)
-            .ok()
+        let thread = self.store.thread(thread_id).ok();
+        let profile = thread
+            .as_ref()
             .and_then(|thread| self.project_crew_store().profile(&thread.project_id).ok());
         snapshot.policy = profile.as_ref().map(|profile| profile.policy_read());
         snapshot.goal_status = snapshot.goal.as_ref().map(goal_status_read);
+        if let Some(thread) = thread.as_ref() {
+            let resolved = self.resolve_chief_comms_mode(thread);
+            snapshot.chief_comms_mode = self
+                .store
+                .crew_thread_chief_comms_mode(thread_id)
+                .ok()
+                .flatten();
+            snapshot.effective_chief_comms_mode = Some(resolved.effective);
+            snapshot.chief_comms_downgrade_reason = resolved.downgrade_reason;
+        }
         Ok(snapshot)
     }
 
     pub fn crew_thread_channel_snapshot(&self, thread_id: &str) -> Result<ThreadChannelEvent> {
         self.crew_preview_only()?;
         require_non_empty_id("thread_id", thread_id)?;
-        let current = self.crew_thread_bots(thread_id)?;
+        let persisted = self.persisted_channel_bots(thread_id)?;
+        let (mut current, seq) = self
+            .crew
+            .channels
+            .merge_persisted_bots_with_seq(thread_id, persisted);
+        self.attach_bot_helpers(thread_id, &mut current.bots)?;
         Ok(ThreadChannelEvent {
             handoff: None,
             thread_id: current.thread_id,
             state: current.state,
             bots: current.bots,
             timestamp: crate::util::now(),
+            seq: Some(seq),
         })
     }
 
     pub fn crew_subscribe_thread_channel(&self) -> Result<broadcast::Receiver<ThreadChannelEvent>> {
         self.crew_preview_only()?;
         Ok(self.crew.channels.subscribe())
+    }
+
+    pub fn crew_subscribe_thread_channel_for(
+        &self,
+        thread_id: &str,
+    ) -> Result<broadcast::Receiver<ThreadChannelEvent>> {
+        self.crew_preview_only()?;
+        require_non_empty_id("thread_id", thread_id)?;
+        Ok(self.crew.channels.subscribe_thread(thread_id))
     }
 }

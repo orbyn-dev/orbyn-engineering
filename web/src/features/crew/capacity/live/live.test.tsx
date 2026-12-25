@@ -7,6 +7,7 @@ import type { AreaCoverageDetail } from "../../../../generated/AreaCoverageDetai
 import type { CapacityState } from "../../../../generated/CapacityState";
 import type { ReviewCoverage } from "../../../../generated/ReviewCoverage";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useConnection } from "../../../../product/state/connection";
 import { capacityApi } from "./api";
 import { LiveCapacity } from "./LiveCapacity";
 
@@ -64,6 +65,7 @@ const sent = () => vi.mocked(fetch).mock.calls.map(([url, init]) => `${init?.met
 
 beforeEach(() => {
   hold = null;
+  useConnection.setState({ crewPreview: true });
   answers = { preview: { status: 200, body: { enabled: true } }, capacity: { status: 200, body: state() }, save: { status: 200, body: state() }, coverage: { status: 200, body: coverage() }, areaCoverage: { status: 200, body: areaDetail() }, projects: { status: 200, body: [project] }, coverageBy: {} };
   useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
   vi.stubGlobal(
@@ -85,7 +87,7 @@ beforeEach(() => {
                   ? answers.capacity
                   : { status: 404 };
       if (hold && url.includes("/api/crew/capacity/coverage") && new URL(url, "http://x").searchParams.get("project") === hold.project) return hold.answer;
-      if (answer === "never") return new Promise<Response>(() => undefined);
+      if (answer === "never") return new Promise<Response>((_r, reject) => { init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }); });
       // The device lost its network: `request` turns this into its own network failure.
       if (answer === "reject") throw new TypeError("Failed to fetch");
       return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), { status: answer.status });
@@ -110,15 +112,10 @@ describe("Review capacity on the real routes", () => {
   });
 
   it("draws nothing and reads no capacity route while Crew Preview is off", async () => {
-    answers.preview = { status: 404, body: { code: "not_found", message: "Not found" } };
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<LiveCapacity view="settings" />);
-    await waitFor(() => expect(sent()).toContain("GET /api/crew/preview"));
-    // The read has been asked; wait until its 404 has settled into the shared read before asserting nothing was drawn.
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
     expect(container).toBeEmptyDOMElement();
+    expect(sent().filter((call) => call.includes("/api/crew/preview"))).toHaveLength(0);
     expect(sent().filter((call) => call.includes("/capacity"))).toHaveLength(0);
   });
 
@@ -186,7 +183,7 @@ describe("Review capacity on the real routes", () => {
     expect(container.querySelectorAll("input, select, textarea")).toHaveLength(0);
     // The one control on the page opens the editor; it writes nothing by itself.
     expect([...container.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Change the limit"]);
-    expect(screen.queryByText("Planned")).toBeNull();
+    expect(screen.queryByText(/^(Planned|Preview)$/)).toBeNull();
   });
 
   it("opens the editor from Change the limit with the stored limit, sampling and pause switch, and sends nothing", async () => {
@@ -194,12 +191,12 @@ describe("Review capacity on the real routes", () => {
     render(<LiveCapacity view="settings" />);
     await user.click(await screen.findByRole("button", { name: "Change the limit" }));
     expect(screen.getByRole("spinbutton", { name: "How many changes you can review" })).toHaveAttribute("aria-valuenow", "8");
-    expect(screen.getByRole("switch", { name: "Pause new Low-priority starts" })).not.toBeChecked();
+    const pause = screen.getByRole("switch", { name: "Pause new Low-priority starts" });
+    expect(pause).toHaveClass("native-toggle-track"); expect(pause).not.toBeChecked();
     expect(screen.getByRole("radio", { name: "Review every batch" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Review a sample" })).not.toBeChecked();
     expect(screen.getByText("Nothing is sent until you press Save.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    for (const label of ["Cancel", "Save"]) expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     expect(sent().filter((call) => !call.startsWith("GET "))).toEqual([]);
   });
 
@@ -337,7 +334,7 @@ describe("Review capacity on the real routes", () => {
     render(<LiveCapacity view="settings" />);
     expect(await screen.findByText("No sampling plan to show")).toBeInTheDocument();
     expect(screen.getByText("Review a sample")).toBeInTheDocument();
-    expect(screen.getByText("What the limit does and doesn’t do")).toBeInTheDocument();
+    expect(screen.queryByText("What the limit does and doesn’t do")).toBeNull();
   });
 
   it("keeps the title and the intro while it reads and when the read fails", async () => {

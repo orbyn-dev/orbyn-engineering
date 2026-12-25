@@ -47,7 +47,7 @@
   position: fixed;
   inset: 0;
   z-index: 90;
-  background: #fff;
+  background: var(--color-flash);
   opacity: 0.35;
   pointer-events: none;
   animation: snapshot-flash var(--m-fast) var(--m-out) both;
@@ -318,7 +318,6 @@ button.snapshot-thumb:focus-visible {
 .snapshot-excluded-count { margin: 8px 0 0; color: var(--t3); font-size: 11.5px; }
 .snapshot-excluded-error { margin: 6px 0 0; color: var(--red); font-size: 11.5px; }
 .snapshot-added-count { color: var(--t3); font-size: 12px; white-space: nowrap; }
-.snapshot-note { margin: 2px 0 0; color: var(--t3); font-size: 11.5px; line-height: 1.45; }
 
 .snapshot-error {
   align-items: center;
@@ -351,31 +350,6 @@ button.snapshot-thumb:focus-visible {
   width: 100%;
 }
 
-.snapshot-inline-toggle {
-  gap: 0;
-}
-
-.snapshot-inline-toggle .native-toggle-copy {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .snapshot-works {
   border: none;
-}
-
-.snapshot-review { display: grid; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
-.snapshot-review > p { margin: 0; color: var(--color-muted); }
-.snapshot-review > p b { color: var(--color-text); }
-.snapshot-review > img {
-  display: block;
-  width: 100%;
-  max-height: 46dvh;
-  object-fit: contain;
-  border-radius: var(--radius-sm);
-  background: var(--color-rowHover);
 }

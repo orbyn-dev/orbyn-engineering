@@ -1,5 +1,44 @@
 /* The project rail can take a third of the window. Size the role editor by its own space. */
-.ch-root.ch-setup { container: setup / inline-size; }
+.ch-root.ch-setup,
+.ch-setup.ch-setup-embedded { container: setup / inline-size; }
+.ch-setup.ch-setup-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ch-setup .ch-embedded-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ch-setup .ch-embedded-status {
+  min-height: 20px;
+  display: inline-flex;
+  align-items: center;
+}
+.ch-setup .ch-saved-note {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
+.ch-setup .ch-body-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.ch-setup .ch-rule-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.ch-setup .ch-rule-unit {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
 .ch-setup .ch-setup-fields {
   display: flex;
   flex: none;
@@ -14,8 +53,22 @@
 .ch-setup .ch-proposal-banner { flex: none; font-size: var(--text-small); }
 .ch-setup .ch-banner-line { flex: 1 1 16rem; min-width: 0; color: var(--color-text); overflow-wrap: anywhere; }
 .ch-setup .ch-crumbs span { overflow-wrap: anywhere; }
+.ch-setup .ch-crumb-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.ch-setup .ch-crumb-project {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
-@container roles (width < 788px) {
+@container roles (width < 900px) {
   .ch-setup-table .ch-role-table { display: block; min-width: 0; }
   .ch-role-table thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .ch-role-table tbody { display: block; }
@@ -61,5 +114,7 @@
   .ch-setup .ch-header { height: auto; padding-inline: 16px; }
   .ch-setup .ch-body { padding: 16px; }
   .ch-setup .ch-rule-row { grid-template-columns: minmax(0, 1fr); }
-  .ch-setup .ch-checks-wrap { justify-content: flex-start; }
+  .ch-setup .ch-checks-wrap,
+  .ch-setup .ch-rule-controls { justify-content: flex-start; }
+  .ch-setup .ch-rule-controls .segmented { flex-wrap: wrap; max-width: 100%; }
 }

@@ -193,7 +193,6 @@ async fn mcp_tools_list_hides_legacy_crew_tools_on_channel_bots_and_hides_delega
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
         reg.active_by_child.insert(
@@ -222,7 +221,6 @@ async fn mcp_tools_list_hides_legacy_crew_tools_on_channel_bots_and_hides_delega
                 execution_policy: Default::default(),
                 turns_used: 0,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

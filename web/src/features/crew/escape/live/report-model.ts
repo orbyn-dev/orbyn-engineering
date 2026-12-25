@@ -1,8 +1,7 @@
 import type { EscapeReport } from "../../../../generated/EscapeReport";
 import type { EscapeReportList } from "../../../../generated/EscapeReportList";
 import type { EscapeReportRow } from "../../../../generated/EscapeReportRow";
-import { pluralWord } from "../../../../lib/format";
-import { count } from "./model";
+import { merges } from "./model";
 
 /** The only windows the report answers. A person picks one of these; 60 is the service's own default. */
 export const WINDOWS = [30, 60, 90] as const;
@@ -19,14 +18,12 @@ export const weekLabel = (unix: number): string => {
 /** A rate is confirmed escapes over merges, as a fraction. Shown to one decimal, so 0 reads 0.0%, which is not a missing rate. */
 export const percent = (rate: number): string => `${(rate * 100).toFixed(1)}%`;
 
-export const mergesOf = (n: number): string => `${count(n)} ${pluralWord(n, "merge", "merges")}`;
-
 /** What a row reads in its Rate cell: a figure, Not enough merges yet with how many it has, or Not measured where merges are not recorded. */
 export type RateCell = { kind: "rate"; text: string } | { kind: "low"; have: string; need: number } | { kind: "none" };
 export function rateCell(row: EscapeReportRow, min: number): RateCell {
   if (row.merges === null) return { kind: "none" };
   if (row.rate !== null && !row.low_sample) return { kind: "rate", text: percent(row.rate) };
-  return { kind: "low", have: mergesOf(row.merges), need: min };
+  return { kind: "low", have: merges(row.merges), need: min };
 }
 
 /** The page's own low-sample test: the service sends low_sample per row, and no project-wide flag. */

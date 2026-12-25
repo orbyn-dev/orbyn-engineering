@@ -21,8 +21,7 @@ import {
   runCursorOneShot,
   sanitizeDeltaUpdate,
 } from "./cursor/runtime.mjs";
-import { envValue, mergeOptionEnv, parseCompactCommand } from "./shared.mjs";
-
+import { envValue, mergeOptionEnv, parseCompactCommand, stripEndpointEnv } from "./shared.mjs";
 export { parseCompactCommand };
 
 const CLOSE_GRACE_MS = 3000;
@@ -111,6 +110,7 @@ function protocolError(name, message, kind) {
 
 export function cursorFamily({
   loadSdk,
+  probeSdk: probeSdkImpl,
   env = process.env,
   fetch: fetchImpl = globalThis.fetch,
   platform = process.platform,
@@ -118,12 +118,13 @@ export function cursorFamily({
   readFile,
   now = Date.now,
 }) {
-  let probed;
+  let sdkPromise;
+  const load = () => (sdkPromise ??= Promise.resolve().then(loadSdk));
   return {
     name: "cursor",
     sdk: { name: "@cursor/sdk", version: env.ORBYN_CURSOR_SDK_VERSION ?? "1.5.5" },
     capabilities: CAPABILITIES,
-    probeSdk: () => (probed ??= Promise.resolve().then(loadSdk).then(() => true, () => false)),
+    probeSdk: typeof probeSdkImpl === "function" ? () => probeSdkImpl() : () => load().then(() => true, () => false),
     create(ctx) {
       const sessions = new Map(); // sessionId -> {id, agent, cwd, run, backgroundShells, lastUsage, store, checkpointStore}
       const runs = new Map(); // sendId -> session
@@ -135,16 +136,13 @@ export function cursorFamily({
         return key;
       };
       const envKey = typeof env.CURSOR_API_KEY === "string" && env.CURSOR_API_KEY !== "" ? trackSecret(env.CURSOR_API_KEY) : undefined;
-      if (typeof env.CURSOR_AUTH_TOKEN === "string" && env.CURSOR_AUTH_TOKEN !== "") {
-        trackSecret(env.CURSOR_AUTH_TOKEN);
-      }
-      let sdkPromise;
-      const sdk = () => (sdkPromise ??= loadSdk());
-      const auth = createCursorAuthManager({ loadSdk: sdk, env, now, homeDir });
+      if (typeof env.CURSOR_AUTH_TOKEN === "string" && env.CURSOR_AUTH_TOKEN !== "") trackSecret(env.CURSOR_AUTH_TOKEN);
+      const auth = createCursorAuthManager({ loadSdk: load, env, now, homeDir });
       const resolveKey = async (opts) => trackSecret(await auth.resolveApiKey(opts));
       const readerOptions = { fetch: fetchImpl, env, apiKey: envKey, resolveApiKey: resolveKey, now };
       const readCatalog = createCatalogReader(readerOptions);
       const readLimits = createLimitsReader(readerOptions);
+      const invalidateReaders = () => (readCatalog.invalidate?.(), readLimits.invalidate?.());
 
       const redact = (text) => {
         let out = String(text);
@@ -165,6 +163,20 @@ export function cursorFamily({
       };
       const fail = (cause) => {
         throw sanitize(cause);
+      };
+      // A request's `options.env` overrides the host environment for this call only; values
+      // are validated and never logged, and Cursor credentials are tracked for redaction.
+      const requestEnv = (request) => {
+        const additions = stripEndpointEnv(request.options?.env ?? request.env);
+        const merged = { ...env };
+        if (additions !== undefined) {
+          mergeOptionEnv(merged, additions, { makeError: protocolError });
+          for (const key of ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"]) {
+            const raw = envValue(additions, key);
+            if (typeof raw === "string" && raw.trim() !== "") trackSecret(raw.trim());
+          }
+        }
+        return { env: merged, additions };
       };
 
       const finish = (session, run, frame) => {
@@ -270,9 +282,10 @@ export function cursorFamily({
                 instanceId: _iid,
                 stateDir: _sd,
                 expandWorkspaceMcp,
-                env: optionEnv,
+                env: rawOptionEnv,
                 ...sdkOptions
               } = options;
+              const optionEnv = stripEndpointEnv(rawOptionEnv);
 
               const sessionEnv = { ...env };
               const addedEnv = mergeOptionEnv(sessionEnv, optionEnv, { makeError: protocolError });
@@ -319,7 +332,7 @@ export function cursorFamily({
                 local: localOptions,
               };
 
-              const sdkModule = await sdk().catch(fail);
+              const sdkModule = await load().catch(fail);
               const { Agent } = sdkModule;
               let agent;
               try {
@@ -420,6 +433,7 @@ export function cursorFamily({
                 starting.delete(sendId);
               }
               if (pendingCancel.delete(sendId) || run.done) {
+                waitPromise?.catch(() => {});
                 await cancelRun(run).catch(() => {});
                 if (session.run === run) session.run = null;
                 runs.delete(sendId);
@@ -465,7 +479,7 @@ export function cursorFamily({
               const session = sessions.get(request.sessionId);
               if (!session) throw protocolError("UnknownSession", "unknown session", "invalid_request");
               if (session.run) throw protocolError("RunInProgress", "cannot rollback while a run is in progress", "invalid_request");
-              const sdkModule = await sdk().catch(fail);
+              const sdkModule = await load().catch(fail);
               return await rewindSessionAfterRun({
                 agent: session.agent,
                 agentId: session.agent.agentId,
@@ -491,29 +505,36 @@ export function cursorFamily({
               ctx.log({ type: "lateRespond", requestId: request.requestId });
               return null;
             }
-            case "models":
-              return await readCatalog({ instanceId: request.instanceId, stateDir: request.stateDir }).catch(fail);
+            case "models": {
+              const call = requestEnv(request);
+              return await readCatalog({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env, refresh: request.refresh === true }).catch(fail);
+            }
             case "usage": {
               let session;
               if (request.sessionId !== undefined) {
                 session = sessions.get(request.sessionId);
                 if (!session) throw protocolError("UnknownSession", "unknown session", "invalid_request");
               }
-              return { usage: session?.lastUsage ?? null, limits: await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir }) };
+              const call = requestEnv(request);
+              return { usage: session?.lastUsage ?? null, limits: await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env, refresh: request.refresh === true }) };
             }
-            case "limits":
-              return await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir });
+            case "limits": {
+              const call = requestEnv(request);
+              return await readLimits({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env, refresh: request.refresh === true });
+            }
             case "skills":
               return { skills: await discoverCursorSkills({ cwd: request.cwd, env, homeDir }) };
             case "one_shot": {
-              const sdkModule = await sdk().catch(fail);
-              const activeKey = await resolveKey({ instanceId: request.instanceId, stateDir: request.stateDir });
+              const sdkModule = await load().catch(fail);
+              const call = requestEnv(request);
+              const activeKey = await resolveKey({ instanceId: request.instanceId, stateDir: request.stateDir, env: call.env });
               return await runCursorOneShot({
                 sdkModule,
                 apiKey: activeKey,
                 prompt: request.prompt,
                 model: request.model,
                 cwd: request.cwd,
+                env: call.additions,
                 platform,
               }).catch(fail);
             }
@@ -538,9 +559,9 @@ export function cursorFamily({
                     ...(request.instanceId ? { instanceId: request.instanceId } : {}),
                   });
                 },
-              }).catch(fail);
+              }).then((res) => (invalidateReaders(), res), fail);
             case "auth/logout":
-              return await auth.authLogout({ instanceId: request.instanceId, stateDir: request.stateDir }).catch(fail);
+              return await auth.authLogout({ instanceId: request.instanceId, stateDir: request.stateDir }).then((res) => (invalidateReaders(), res), fail);
             case "auth/cancel":
               return auth.authCancel({ instanceId: request.instanceId, stateDir: request.stateDir, requestId: request.requestId });
             case "closeSession": {
@@ -548,9 +569,8 @@ export function cursorFamily({
               if (!session) return null;
               sessions.delete(request.sessionId);
               const run = session.run;
-              if (run && starting.has(run.sendId)) {
-                run.done = true;
-              } else if (run) {
+              if (run && starting.has(run.sendId)) run.done = true;
+              else if (run) {
                 await cancelRun(run).catch(() => {});
                 finish(session, run, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
               }
@@ -564,6 +584,7 @@ export function cursorFamily({
         },
         async close() {
           auth.close();
+          invalidateReaders();
           const all = [...sessions.values()];
           sessions.clear();
           await Promise.all(all.map(async (s) => {

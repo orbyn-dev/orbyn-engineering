@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { checkConnectionNow, useConnectionKind } from "../../../product/state/connection";
 import { navigate } from "../../../product/state/route";
-import { NativeButton, StatusPill } from "../../../ui/native";
+import { NativeButton } from "../../../ui/native";
 import { BotFace, useBotSessionFocus, type BotFaceStyle, type BotReaction, type BotRole } from "../bot-faces";
 import { ledgerTime, when } from "../flow/live/model";
-import { botRoleOf, scrubFrom, statusKeyOf } from "../needsyou/NeedsYou";
+import { botRoleOf, statusKeyOf } from "../needsyou/NeedsYou";
 import type { NeedsState } from "../needsyou/useNeedsYou";
 import { botStateForPlainStatus, friendlyBotName, friendlyTaskTitle } from "./crewFormat";
-import { resolveConfiguredFaceStyle } from "./crewProfileModel";
+import { resolveConfiguredBotAvatar } from "./crewProfileModel";
 import { useCrewProfiles } from "./crewProfileStore";
 import type { LiveTeamSession, TeamSnapshot } from "./useCrewTeamPresence";
 
@@ -85,52 +85,58 @@ export function TeamRequests({ needs, onReview }: {
   const requests = [...new Map(needs.items.map((item) => [item.id, item])).values()];
   if (!requests.length && !needs.partial.length) return null;
 
+  const lead = requests.find((item) => fresh.has(item.id)) ?? requests[0];
+  const leadRole = lead ? botRoleOf(lead) : null;
+  const leadStatusKey = lead ? statusKeyOf(lead.kind) : null;
+  const leadAvatar = lead && leadRole
+    ? resolveConfiguredBotAvatar(global, lead.project ? projects[lead.project] : undefined, leadRole, lead.workerRole)
+    : null;
+  const leadFresh = lead ? fresh.has(lead.id) : false;
+  const previewTitles = requests
+    .slice(0, 2)
+    .map((item) => (item.kind === "questions" && item.cost ? item.cost : item.title));
+  const moreCount = requests.length - previewTitles.length;
+
   return (
     <section className="ch-overview" aria-label="Needs you">
       <h2>Needs you</h2>
-      {requests.slice(0, 3).map((item) => {
-        const statusKey = statusKeyOf(item.kind);
-        const isFresh = fresh.has(item.id);
-        return (
-        <div className="ch-summary-row ch-request cr-request-card" key={item.id}>
-          <BotFace role={botRoleOf(item)} faceStyle={resolveConfiguredFaceStyle(global, item.project ? projects[item.project] : undefined, botRoleOf(item), item.workerRole)} phaseSeed={item.workerRole ?? botRoleOf(item)} state={botStateForPlainStatus(statusKey)} size={32} halo
-            reaction={isFresh
-              ? statusKey === "waiting"
-                ? { id: JSON.stringify(["waiting", item.id]), kind: "waiting", attempt: item.thread, phase: item.kind }
-                : { id: JSON.stringify(["failure", item.id]), kind: "failure", attempt: item.thread, phase: item.kind }
-              : undefined} />
-          <div className="ch-summary-copy">
-            <strong>{item.kind === "questions" && item.cost ? item.cost : item.title}</strong>
-            <span>{scrubFrom(item.from, botRoleOf(item))}</span>
-            {item.cost && item.kind !== "questions" ? <span>{item.cost}</span> : null}
-          </div>
-          <StatusPill
-            tone="waiting"
-            label={item.kind === "questions" ? "Question" : "Needs review"}
+      {lead && leadRole && leadStatusKey && leadAvatar ? (
+        <div className="ch-summary-row ch-request cr-request-card">
+          <BotFace
+            role={leadRole}
+            faceStyle={leadAvatar.faceStyle}
+            shape={leadAvatar.silhouetteShape}
+            color={leadAvatar.color}
+            sunglasses={leadAvatar.sunglasses}
+            phaseSeed={lead.workerRole ?? leadRole}
+            state={botStateForPlainStatus(leadStatusKey)}
+            size={28}
+            halo
+            reaction={leadFresh
+              ? leadStatusKey === "waiting"
+                ? { id: JSON.stringify(["waiting", lead.id]), kind: "waiting", attempt: lead.thread, phase: lead.kind }
+                : { id: JSON.stringify(["failure", lead.id]), kind: "failure", attempt: lead.thread, phase: lead.kind }
+              : undefined}
           />
-          <div className="cr-request-actions">
-            <NativeButton
-              variant="primary"
-              size="sm"
-              className="cr-pill-btn"
-              onClick={() => onReview(item.id)}
-            >
-              Review request
-            </NativeButton>
-            {item.thread ? (
-              <NativeButton
-                variant="secondary"
-                size="sm"
-                className="cr-pill-btn"
-                onClick={() => openThread(item.thread!)}
-              >
-                Open thread
-              </NativeButton>
-            ) : null}
+          <div className="ch-summary-copy">
+            <strong>
+              {requests.length === 1 ? "1 request waiting in Inbox" : `${requests.length} requests waiting in Inbox`}
+            </strong>
+            <span>
+              {previewTitles.join(" · ")}
+              {moreCount > 0 ? ` · +${moreCount} more` : ""}
+            </span>
           </div>
+          <NativeButton
+            variant="primary"
+            size="sm"
+            className="cr-pill-btn"
+            onClick={() => onReview(requests.length === 1 ? requests[0]!.id : undefined)}
+          >
+            Open Inbox
+          </NativeButton>
         </div>
-        );
-      })}
+      ) : null}
       {needs.partial.length ? (
         <div className="ch-summary-row">
           Some requests are unavailable.
@@ -139,13 +145,32 @@ export function TeamRequests({ needs, onReview }: {
           </NativeButton>
         </div>
       ) : null}
-      {requests.length > 3 ? (
-        <NativeButton variant="ghost" size="sm" onClick={() => onReview()}>
-          View all requests ({requests.length})
-        </NativeButton>
-      ) : null}
     </section>
   );
+}
+
+interface GroupedThreadSessions {
+  threadId: string;
+  primary: LiveTeamSession;
+  sessions: LiveTeamSession[];
+}
+
+function groupSessionsByThread(sessions: readonly LiveTeamSession[]): GroupedThreadSessions[] {
+  const byThread = new Map<string, GroupedThreadSessions>();
+  for (const session of sessions) {
+    const existing = byThread.get(session.threadId);
+    if (!existing) {
+      byThread.set(session.threadId, { threadId: session.threadId, primary: session, sessions: [session] });
+      continue;
+    }
+    if (!existing.sessions.some((entry) => entry.botId === session.botId)) {
+      existing.sessions.push(session);
+    }
+    if (Date.parse(session.updatedAt) > Date.parse(existing.primary.updatedAt)) {
+      existing.primary = session;
+    }
+  }
+  return [...byThread.values()];
 }
 
 function SessionRows({ sessions, stale = false, reactionFor }: {
@@ -153,23 +178,48 @@ function SessionRows({ sessions, stale = false, reactionFor }: {
   stale?: boolean;
   reactionFor?: (session: LiveTeamSession) => BotReaction | undefined;
 }) {
-  return sessions.map((session) => {
-    const reaction = reactionFor?.(session);
+  const global = useCrewProfiles((state) => state.global);
+  const groups = useMemo(() => groupSessionsByThread(sessions), [sessions]);
+  return groups.map(({ threadId, primary, sessions: activeBots }) => {
+    const botLabels = activeBots.map((session) => friendlyBotName(session.botName, session.role));
     return (
-    <div className="ch-summary-row" key={JSON.stringify([session.threadId, session.botId])}>
-      <BotFace role={session.role} faceStyle={session.faceStyle} phaseSeed={session.botId} size={32} state={stale ? "idle" : session.state}
-        animated={stale && !reaction ? false : undefined} reaction={reaction} />
-      <div className="ch-summary-copy">
-        <strong>{friendlyTaskTitle(session.threadTitle, "Untitled thread")}</strong>
-        <span>{friendlyBotName(session.botName, session.role)} · {stale ? "Updated " : friendlyTaskTitle(session.label, "Working") + " · Updated "}
-          <time dateTime={session.updatedAt}>{stale ? ledgerTime(session.updatedAt) : when(session.updatedAt)}</time>
-          {stale ? " · last known" : ""}
-        </span>
+      <div className="ch-summary-row" key={threadId}>
+        <div className="ch-bot-avatars">
+          {activeBots.slice(0, 3).map((session) => {
+            const reaction = reactionFor?.(session);
+            const avatar = resolveConfiguredBotAvatar(global, undefined, session.role, session.botId, {
+              face_style: session.faceStyle,
+              botName: session.botName,
+            });
+            return (
+              <BotFace
+                key={session.botId}
+                role={session.role}
+                faceStyle={avatar.faceStyle}
+                shape={avatar.silhouetteShape}
+                color={avatar.color}
+                sunglasses={avatar.sunglasses}
+                phaseSeed={session.botId}
+                size={activeBots.length > 1 ? 28 : 32}
+                state={stale ? "idle" : session.state}
+                animated={stale && !reaction ? false : undefined}
+                reaction={reaction}
+              />
+            );
+          })}
+        </div>
+        <div className="ch-summary-copy">
+          <strong>{friendlyTaskTitle(primary.threadTitle, "Untitled thread")}</strong>
+          <span>
+            {botLabels.join(", ")} · {stale ? "Updated " : `${friendlyTaskTitle(primary.label, "Working")} · Updated `}
+            <time dateTime={primary.updatedAt}>{stale ? ledgerTime(primary.updatedAt) : when(primary.updatedAt)}</time>
+            {stale ? " · last known" : ""}
+          </span>
+        </div>
+        <NativeButton variant="ghost" size="sm" onClick={() => openSession(primary)}>
+          Open session
+        </NativeButton>
       </div>
-      <NativeButton variant="ghost" size="sm" onClick={() => openSession(session)}>
-        Open session
-      </NativeButton>
-    </div>
     );
   });
 }

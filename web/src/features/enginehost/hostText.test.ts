@@ -35,6 +35,8 @@ it("names the try and the next try, and drops the next try when none is schedule
 it("says since when on the card, today when it is today", () => {
   expect(stateLine(row({ since: at(9, 12) }), new Date(2026, 10, 21, 12, 0))).toBe("Since 09:12 today");
   expect(stateLine(row({ since: at(9, 12) }), new Date(2026, 10, 23, 12, 0))).toMatch(/^Since 09:12 on /);
+  expect(stateLine(row({ since: undefined }), new Date(2026, 10, 21, 12, 0))).toBe("Running");
+  expect(stateLine(row({ since: "not-a-date" }), new Date(2026, 10, 21, 12, 0))).toBe("Running");
 });
 
 it("lists what the host said it can do, in its order, and shows a word it does not know as it came", () => {

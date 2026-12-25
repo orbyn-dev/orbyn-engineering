@@ -1,55 +1,24 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api, ApiFailure } from "../../../api/client";
-import { pullsApi } from "../../../api/pulls";
+import { ApiFailure, api } from "../../../api/client";
 import type { FileDiff } from "../../../api/types";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import * as panelsApi from "../api";
 import { DiffPanel } from "./DiffPanel";
+import { DIFF_DISK as DISK, DIFF_HEADER as HEADER, DIFF_HUNK_1 as HUNK, DIFF_READY as READY, awaitDiffPatch as awaitPatch, setupDiffTestSpies } from "./support/test-support";
 
-const HEADER = "diff --git a/auth/redirect.ts b/auth/redirect.ts\nindex 1111111..2222222 100644\n--- a/auth/redirect.ts\n+++ b/auth/redirect.ts\n";
-const HUNK = "@@ -14,3 +14,4 @@ after(req)\n export function after(req) {\n-  return \"/home\"\n+  const next = req.query.next\n+  return inside(next) ? next : \"/\"\n }\n";
 const REDIRECT: FileDiff = { path: "auth/redirect.ts", status: "modified", additions: 2, deletions: 1, patch: HEADER + HUNK };
-const DISK = `${"// filler\n".repeat(13)}export function after(req) {\n  const next = req.query.next\n  return inside(next) ? next : "/"\n}\n`;
 const BEFORE = `${"// filler\n".repeat(13)}export function after(req) {\n  return "/home"\n}\n`;
 
 function setup(options: { width?: number; files?: FileDiff[] } = {}) {
-  const diff = vi.spyOn(api, "diff").mockResolvedValue(options.files ?? [REDIRECT]);
-  vi.spyOn(api, "checkpoints").mockResolvedValue([]);
-  vi.spyOn(api, "commits").mockResolvedValue([]);
-  vi.spyOn(api, "jjStatus").mockResolvedValue(null);
-  vi.spyOn(api, "branches").mockResolvedValue([{ name: "fix/login", current: true, remote: false }]);
-  vi.spyOn(pullsApi, "linked").mockResolvedValue([]);
-  vi.spyOn(api, "resolveThreadPath").mockResolvedValue({ cwd: "/repo", checkout_path: "auth/redirect.ts", repository_path: "auth/redirect.ts" });
-  const read = vi.spyOn(panelsApi, "readThreadFile").mockResolvedValue({ path: "auth/redirect.ts", content: DISK, revision: "r1", size: DISK.length, binary: false, truncated: false, max_bytes: 1048576, read_only: false });
-  const save = vi.spyOn(panelsApi, "saveThreadFile").mockResolvedValue({ revision: "r2" } as never);
-  useWorkspace.setState({ threads: { t: { id: "t", cwd: "/repo", active_run: null, worktree: { path: "/repo", branch: "fix/login", base: "main" } } as never } });
-  if (options.width) {
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const width = this.classList.contains("x2-pbody") ? options.width! : 0;
-      return { width, height: 0, top: 0, left: 0, right: width, bottom: 0, x: 0, y: 0, toJSON: () => ({}) };
-    });
-  }
+  const { diff, read, save } = setupDiffTestSpies({
+    width: options.width,
+    diffImpl: async () => options.files ?? [REDIRECT],
+  });
   return { diff, read, save };
 }
-
-/**
- * The scope button is in the header and is there before the diff has been read; every test below looks at the patch with a plain
- * `getBy`, so this is the file's one readiness wait and each test has to pass through it. Without it a loaded machine reads the
- * screen between the two: a read held at 1.5 s had every test here fail on the patch it never saw, one of them in 29 ms because it
- * read the panel without waiting at all.
- *
- * The wait is longer than Testing Library's 1 s default because the panel is legitimately allowed to be slow: it draws a skeleton
- * once a read passes 400 ms (`MOTION.wait`), so 1 s leaves a loaded machine under twice the app's own threshold for "slow". The same
- * read that failed every test at the 1020 ms default lands inside this budget.
- */
-const READY = { timeout: 3000 } as const;
-
-/** The patch a scope or thread change reads again, on the same budget as the first one. */
-const awaitPatch = () => screen.findByRole("group", { name: "Patch" }, READY);
 
 const ready = async () => {
   await screen.findByRole("button", { name: "Scope: Working tree" });

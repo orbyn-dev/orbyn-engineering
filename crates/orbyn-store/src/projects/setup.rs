@@ -44,7 +44,6 @@ pub(crate) fn failed(tx: &Transaction<'_>, thread: &str) -> Result<bool> {
         |row| row.get(0),
     )?)
 }
-
 /// The run whose preparation owns a hold, including late messages after failure.
 pub(crate) fn hold_owner(tx: &Transaction<'_>, thread: &str) -> Result<Option<String>> {
     if !failed(tx, thread)? {
@@ -52,7 +51,6 @@ pub(crate) fn hold_owner(tx: &Transaction<'_>, thread: &str) -> Result<Option<St
     }
     Ok(tx.query_row("SELECT COALESCE(run_id, (SELECT id FROM runs WHERE thread_id = ?1 ORDER BY rowid LIMIT 1)) FROM thread_setup WHERE thread_id = ?1", [thread], |row| row.get(0)).optional()?.flatten())
 }
-
 pub(crate) fn owns_failure(tx: &Transaction<'_>, thread: &str, run: &str) -> Result<bool> {
     Ok(hold_owner(tx, thread)?.as_deref() == Some(run))
 }
@@ -225,7 +223,7 @@ impl Store {
             execution_thread.options.clone_from(&capture.selection.options);
             let run = crate::runs::admit_in_for_engine(tx, appended, &self.epoch, &crate::Admission { thread_id: thread, prompt: &capture.prompt, actor }, Some(&capture.engine))?;
             tx.execute("UPDATE runs SET preparation_retry_of = ?2, preparation_handoff = ?3,
-                queued_message_id = (SELECT queued_message_id FROM runs WHERE id = ?2) WHERE id = ?1", params![run.id, failed_run, handoff])?;
+                (queued_message_id, queued_destination) = (SELECT queued_message_id, queued_destination FROM runs WHERE id = ?2) WHERE id = ?1", params![run.id, failed_run, handoff])?;
             tx.execute("UPDATE thread_setup SET owner_epoch = ?2, run_id = ?3, status = 'preparing', terminal_id = NULL, exit_code = NULL WHERE thread_id = ?1", params![thread, self.epoch, run.id])?;
             if latest {
                 tx.execute("UPDATE queued_messages SET preparation_run_id = ?3 WHERE thread_id = ?1 AND preparation_run_id = ?2", params![thread, failed_run, run.id])?;
@@ -687,27 +685,15 @@ mod tests {
                 params![serde_json::to_string(&script).unwrap(), made.id],
             )
             .unwrap();
-        let task = orbyn_contracts::ScheduledTask {
-            id: "task".into(),
-            project_id: made.project_id.clone(),
-            thread_id: Some(made.id.clone()),
-            name: "Tick".into(),
-            prompt: "go".into(),
-            engine: "claude".into(),
-            schedule: serde_json::from_value(serde_json::json!({ "kind": "webhook" })).unwrap(),
-            enabled: true,
-            signature: None,
-            has_secret: false,
-            filters: Vec::new(),
-            dedupe: None,
-            max_age_seconds: None,
-            timestamp_path: None,
-            next_run_at: None,
-            last_run_at: None,
-            last_status: "never".into(),
-            created_at: crate::util::now(),
-            after_run: None,
-        };
+        let task: orbyn_contracts::ScheduledTask = serde_json::from_value(serde_json::json!({
+            "id": "task", "project_id": made.project_id, "thread_id": made.id,
+            "name": "Tick", "prompt": "go", "engine": "claude",
+            "schedule": { "kind": "webhook" }, "enabled": true, "signature": null,
+            "dedupe": null, "max_age_seconds": null, "timestamp_path": null,
+            "next_run_at": null, "last_run_at": null, "last_status": "never",
+            "created_at": crate::util::now()
+        }))
+        .unwrap();
         store.save_task(&task, None, None).unwrap();
         let began = store.begin_task_run("task", "manual").unwrap();
         let message = store

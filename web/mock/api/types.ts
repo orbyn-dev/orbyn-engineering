@@ -106,6 +106,8 @@ export type Scenario =
   | "usage-u4"
   | "usage-u5"
   | "usage-u6"
+  /** Organization reporting connected reconciliation fixture for Usage › Account billing. */
+  | "usage-org-billing"
   /** The Usage overview By agent section in its rich state: five named agents + Unattributed, EUR/USD, $0.00 measured zero, Unavailable, unknown/unpriced tokens and coverage notes. */
   | "usage-agents"
   /** The Usage page's Limits tab: Claude Code reads Not reported, Codex reports its windows, and the other providers have no route. */
@@ -138,11 +140,11 @@ export type Scenario =
   | "transcript-import"
   | "transcript-import-no-default"
   | "transcript-imported"
-  /** Settings → Providers workspace: the six priority harnesses, a limited custom adapter and OpenCode accounts; "providers-repair" breaks the bundled DeepSeek runtime, "providers-antigravity-behavior" signs Antigravity in, "providers-variant" gives OpenCode's Work account a custom variant, "providers-binding" stores a secret key for the endpoint-binding confirmation and "providers-behavior" saves a valid DeepSeek effort. */
+  /** Settings → Providers workspace: the six priority harnesses, a limited custom adapter and OpenCode accounts; "providers-deepseek-missing" removes the external dsh executable, "providers-antigravity-behavior" signs Antigravity in, "providers-variant" gives OpenCode's Work account a custom variant, "providers-binding" stores a secret key for the endpoint-binding confirmation and "providers-behavior" saves a valid DeepSeek effort. */
   /** Computer Use consent & history demo with Figma computer approval on `t-approval`. */
   | "computer-consent"
   | "providers"
-  | "providers-repair"
+  | "providers-deepseek-missing"
   | "providers-antigravity-behavior"
   | "providers-variant"
   | "providers-binding"
@@ -167,6 +169,10 @@ export type Scenario =
   | "providers-executable-conflict"
   | "providers-role-defaults"
   | "providers-setup-recovery"
+  /** Crew Next-Gen: briefing/routines, compared or proposed Reality runs, feature health and the repair proposal Inbox row. */
+  | "crew-nextgen"
+  | "crew-nextgen-proposed"
+  | "crew-nextgen-receipts"
   | `providers${"" | `-${string}`}`;
 
 export type Subscriber = (event: WireThreadEvent) => void;
@@ -238,4 +244,5 @@ export const INSTALLABLE_PROVIDERS: Record<string, { name: string; tier: EngineS
   fx: { name: "FX", tier: "acp", command: "curl -fsSL https://fx.sh/setup.sh | bash" },
   cursor: { name: "Cursor", tier: "acp", command: "curl -fsSL https://cursor.com/install | bash" },
   gemini: { name: "Gemini CLI", tier: "acp", command: "npm install -g --ignore-scripts @google/gemini-cli" },
+  deepseek: { name: "DeepSeek Harness", tier: "acp", command: "npm install -g --ignore-scripts @deepseek-ai/dsh" },
 };

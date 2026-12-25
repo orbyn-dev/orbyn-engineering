@@ -2,6 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useWorkspace } from "../../../product/state/workspace";
+import { useConnection } from "../../../product/state/connection";
 import { LiveLessons } from "./LiveLessons";
 import { bodyOf, lesson, list, project, stubFetch, writes, type Answer, type Call } from "./support";
 
@@ -10,6 +11,7 @@ let answers: { preview?: Answer; projects?: Answer; list?: Answer; hidden?: Answ
 
 beforeEach(() => {
   calls = [];
+  useConnection.setState({ crewPreview: true });
   answers = {
     preview: { status: 200, body: { enabled: true } },
     projects: { status: 200, body: [project] },
@@ -24,10 +26,10 @@ const intro =
 
 describe("the lessons list on the real route", () => {
   it("draws nothing and reads no lessons route while Crew Preview is off", async () => {
-    answers.preview = { status: 404, body: { code: "not_found", message: "Not found" } };
+    useConnection.setState({ crewPreview: false });
     const { container } = render(<LiveLessons view="list" />);
-    await waitFor(() => expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(true));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
+    expect(calls.some(({ url }) => url.includes("/api/crew/preview"))).toBe(false);
     expect(calls.some(({ url }) => url.includes("/api/crew/lessons"))).toBe(false);
   });
 
@@ -62,6 +64,8 @@ describe("the lessons list on the real route", () => {
     expect(screen.getByText("Not used yet")).toBeInTheDocument();
     expect(screen.getByText("This repository", { selector: ".cx-apchip" })).toBeInTheDocument();
     expect(screen.getByText("All repositories", { selector: ".cx-apchip" })).toBeInTheDocument();
+    expect(screen.queryByText("Preview")).toBeNull();
+    expect(screen.getByRole("switch", { name: "Use lessons in orbyn-engineering" })).toHaveClass("native-toggle-track");
   });
 
   it("names a confirmed escape in the list as its card does", async () => {
@@ -170,7 +174,7 @@ describe("the lessons list on the real route", () => {
     const user = userEvent.setup();
     render(<LiveLessons view="list" />);
     await screen.findByRole("heading", { name: /^This repository · orbyn-engineering/ });
-    await user.click(screen.getAllByRole("button", { name: "Open" })[0]!);
+    await user.click(screen.getAllByRole("button", { name: /^Open lesson:/ })[0]!);
     expect(window.location.hash).toBe("#/settings/crew/lessons/lesson?repo=p-app&id=les-1");
   });
 });

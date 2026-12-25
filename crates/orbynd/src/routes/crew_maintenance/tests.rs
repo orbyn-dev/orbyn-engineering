@@ -19,18 +19,11 @@ struct Served {
 }
 
 async fn serve() -> Served {
-    serve_with(None).await
-}
-
-async fn serve_with(kernel_reads: Option<Vec<String>>) -> Served {
     let folder = TempDir::new("orbynd-crew-maintenance");
     let dir = folder.path().to_owned();
     let mut config = CoreConfig::new(dir.clone(), "http://127.0.0.1:1".into());
     config.crew_preview = true;
     config.crew_confine_workers = false;
-    if let Some(reads) = kernel_reads {
-        config.kernel_reads = reads;
-    }
     let core = Arc::new(Core::open(config).unwrap());
     let app = router(AppState {
         core: core.clone(),
@@ -167,45 +160,164 @@ async fn maintenance_http_trust_person_gate_and_watcher_toggle() {
     assert_eq!(toggled["watcherEnabled"], json!(false));
     assert!(toggled["verifiedRevision"].is_null());
     assert!(toggled["evidenceUri"].is_null());
+
+    // Bulk watcher toggle is one Person request and preserves health state.
+    let watcher_all_url = format!("{base}/watcher");
+    assert_eq!(
+        served
+            .call(
+                "POST",
+                &watcher_all_url,
+                false,
+                Some(json!({ "enabled": true }))
+            )
+            .await
+            .0,
+        403
+    );
+    let (status, all) = served
+        .call(
+            "POST",
+            &watcher_all_url,
+            true,
+            Some(json!({ "enabled": true })),
+        )
+        .await;
+    assert_eq!(status, 200, "{all}");
+    assert_eq!(all["features"][0]["watcherEnabled"], json!(true));
+    assert_eq!(all["features"][0]["healthState"], json!("at_risk"));
+
+    // Bounded repair creates a real proposal and Inbox item.
+    let repair_url = format!("{features_url}/{feature_id}/repair");
+    let repair_body = json!({ "revision": "rev-http-repair" });
+    assert_eq!(
+        served
+            .call("POST", &repair_url, false, Some(repair_body.clone()))
+            .await
+            .0,
+        403
+    );
+    let (status, decision) = served
+        .call("POST", &repair_url, true, Some(repair_body))
+        .await;
+    assert_eq!(status, 200, "{decision}");
+    assert_eq!(decision["allowed"], json!(true));
+    let proposal_id = decision["proposalId"].as_str().expect("proposal id");
+    let inbox = served.core.crew_needs_you().unwrap();
+    assert!(inbox.items.iter().any(|item| item.kind
+        == orbyn_contracts::NeedsYouKind::RepairProposal
+        && item.id == proposal_id));
 }
 
 #[tokio::test]
-async fn maintenance_http_kernel_read_matches_legacy_and_refuses_untrusted() {
-    let kernel = serve_with(Some(vec!["crew.maintenance.read.v1".into()])).await;
-    let legacy = serve_with(Some(vec![])).await;
-    let payload = json!({
-        "featureKey": "checkout",
-        "title": "Checkout Flow",
-        "boundPaths": ["src/checkout"],
-        "boundCheckIds": ["checkout-test"]
-    });
-    let mut bodies = Vec::new();
-    for (served, name) in [(&kernel, "MaintKernelHttp"), (&legacy, "MaintLegacyHttp")] {
-        let project = fixtures::project(&served.core, &served.dir.to_string_lossy(), name, false);
-        let base = format!("/api/crew/projects/{}/maintenance", project.id);
-        assert_eq!(served.call("GET", &base, true, None).await.0, 403);
+async fn maintenance_design_frames_need_person_and_route_design_change() {
+    let served = serve().await;
+    let project = fixtures::project(
+        &served.core,
+        &served.dir.to_string_lossy(),
+        "MaintDesignHttp",
+        false,
+    );
+    let design_url = format!(
+        "/api/crew/projects/{}/maintenance/design-frames",
+        project.id
+    );
+    let body = json!({ "frames": ["frame-login"], "revision": "design-http-1" });
+
+    // An untrusted project is refused even for a person.
+    assert_eq!(
         served
-            .core
-            .store
-            .trust_project(&project.id, "test")
-            .unwrap();
-        let (st, _) = served
-            .call(
-                "POST",
-                &format!("{base}/features"),
-                true,
-                Some(payload.clone()),
-            )
-            .await;
-        assert_eq!(st, 201);
-        let (status, mut body) = served.call("GET", &base, false, None).await;
-        assert_eq!(status, 200, "{body}");
-        assert_eq!(body["projectId"], json!(project.id));
-        body["projectId"] = json!("<pid>");
-        for key in ["id", "projectId", "createdAt", "updatedAt"] {
-            body["features"][0][key] = json!("<norm>");
-        }
-        bodies.push(body);
-    }
-    assert_eq!(bodies[0], bodies[1]);
+            .call("POST", &design_url, true, Some(body.clone()))
+            .await
+            .0,
+        403
+    );
+    served
+        .core
+        .store
+        .trust_project(&project.id, "test")
+        .unwrap();
+    // A local caller without the person key cannot report design drift.
+    assert_eq!(
+        served
+            .call("POST", &design_url, false, Some(body.clone()))
+            .await
+            .0,
+        403
+    );
+
+    let ts = orbyn_core::util::now();
+    let frames = vec!["frame-login".to_owned()];
+    served
+        .core
+        .store
+        .upsert_crew_feature_health(orbyn_core::store::crew_maintenance::RegisterFeatureParams {
+            id: "feat-design-http",
+            project_id: &project.id,
+            feature_key: "checkout",
+            title: "Checkout",
+            health_state: orbyn_contracts::FeatureHealthState::Verified,
+            bound_decision_ids: &[],
+            bound_check_ids: &[],
+            bound_paths: &[],
+            bound_design_frames: &frames,
+            verified_revision: Some("rev-1"),
+            watcher_enabled: true,
+            evidence_uri: Some("artifact://checkout"),
+            now_ts: &ts,
+        })
+        .unwrap();
+    let routine = served
+        .core
+        .create_crew_routine_chain(
+            &project.id,
+            serde_json::from_value(json!({
+                "name": "Compare drift",
+                "triggerKind": "design_change",
+                "actionKind": "compare_design_drift",
+                "requiresApproval": false
+            }))
+            .unwrap(),
+            "person",
+        )
+        .unwrap();
+    let (status, result) = served.call("POST", &design_url, true, Some(body)).await;
+    assert_eq!(status, 200, "{result}");
+    assert_eq!(result["affectedFeatures"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        result["affectedFeatures"][0]["id"],
+        json!("feat-design-http")
+    );
+    assert_eq!(
+        result["affectedFeatures"][0]["healthState"],
+        json!("at_risk")
+    );
+    let observations = served
+        .core
+        .store
+        .list_always_on_observations(&project.id)
+        .unwrap();
+    assert!(observations.iter().any(|observation| {
+        observation.kind == orbyn_contracts::AlwaysOnObservationKind::DesignDrift
+            && observation.source_key == "frame-login"
+            && observation.revision == "design-http-1"
+    }));
+    let receipt = served
+        .core
+        .store
+        .get_crew_routine_receipt(&project.id, &routine.id, "design-http-1")
+        .unwrap()
+        .expect("routine receipt");
+    assert_eq!(
+        receipt.status,
+        orbyn_contracts::RoutineReceiptStatus::Completed
+    );
+    // An empty revision is rejected without touching features.
+    let invalid = json!({ "frames": ["frame-login"], "revision": "   " });
+    let (status, _) = served.call("POST", &design_url, true, Some(invalid)).await;
+    assert!((400..500).contains(&status), "status {status}");
+    // An unknown field is rejected without touching features.
+    let unknown = json!({ "frames": ["frame-login"], "revision": "design-http-2", "extra": true });
+    let (status, _) = served.call("POST", &design_url, true, Some(unknown)).await;
+    assert!((400..500).contains(&status), "status {status}");
 }

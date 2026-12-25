@@ -42,10 +42,10 @@ export const PanelBody = memo(function PanelBody({
   if (botId !== null) return renderBotTab?.(botId) ?? null;
   if (tab === "side-chat") return renderSideChat?.() ?? null;
   if (isSessionTab(tab)) return renderSessionPanel?.() ?? null;
-  if (tab === "browser") return <BrowserPanel key={thread.id} threadId={thread.id} selection={preview} />;
+  if (tab === "browser") return <BrowserPanel key={thread.id} threadId={thread.id} selection={preview} inPanelHost />;
   if (tab === "diff") return <DiffPanel key={thread.id} threadId={thread.id} bookmark={bookmark} />;
   if (isFileTab(tab)) return <FileTab key={tab} id={tab} threadId={thread.id} {...(repoName === undefined ? {} : { repoName })} />;
-  if (tab === "terminal") return <TerminalDrawerBody key={thread.id} threadId={thread.id} embedded selection={terminal} onClose={() => onCloseTab?.("terminal")} />;
+  if (tab === "terminal") return <TerminalDrawerBody key={thread.id} threadId={thread.id} embedded inPanelHost selection={terminal} onClose={() => onCloseTab?.("terminal")} />;
   if (tab === "activity") return <ActivityDestination key={thread.id} threadId={thread.id} sections={activitySections} />;
   if (tab === "tools") return <ToolsTab key={thread.id} threadId={thread.id} engine={thread.engine} typeIntoTerminal={insertIntoTerminal} />;
   if (tab === "devices") return <DevicesPanel key={thread.id} threadId={thread.id} />;

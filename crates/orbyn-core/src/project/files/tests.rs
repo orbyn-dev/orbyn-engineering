@@ -134,3 +134,320 @@ fn a_final_link_is_judged_where_it_lands_and_never_followed() {
         );
     }
 }
+
+async fn setup_project_thread(
+    dir: &crate::testing::TempDir,
+) -> (crate::app::Core, String, String, std::path::PathBuf) {
+    let root = crate::testing::library(&dir.path().join("library"));
+    let mut config = crate::CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+    config.engines.lookup_latest = false;
+    let core = crate::app::Core::open(config).unwrap();
+    core.workspace
+        .setup(orbyn_contracts::WorkspaceSetup {
+            url: None,
+            adopt_path: Some(root.to_string_lossy().into_owned()),
+        })
+        .await
+        .unwrap();
+    let project_dir = dir.path().join("proj");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::write(project_dir.join("keep.txt"), "original\n").unwrap();
+    let project_dir = crate::util::canonicalize(&project_dir).unwrap();
+    let project = core
+        .add_project(&project_dir.to_string_lossy())
+        .await
+        .unwrap();
+    core.store.trust_project(&project.id, "user").unwrap();
+    let thread = core
+        .store
+        .create_thread(crate::store::NewThread {
+            project_id: project.id.clone(),
+            title: "t".into(),
+            engine: "claude".into(),
+            model: None,
+            cwd: project_dir.to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    (core, project.id, thread.id, project_dir)
+}
+
+fn file_write_audit_count(core: &crate::app::Core) -> i64 {
+    core.store
+        .reader()
+        .query_row(
+            "SELECT COUNT(*) FROM audit_events WHERE action = 'file.write'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn save_temp_debris(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".orbyn-save-"))
+        .collect()
+}
+
+#[tokio::test]
+async fn failed_write_file_leaves_no_temp_debris_or_phantom_audit_event() {
+    let dir = crate::testing::TempDir::new();
+    let (core, _project_id, thread_id, project_dir) = setup_project_thread(&dir).await;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RestoreWritable(std::path::PathBuf);
+        impl Drop for RestoreWritable {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+            }
+        }
+
+        let locked = project_dir.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("target.txt"), "original\n").unwrap();
+        let before_locked = core
+            .read_file(&thread_id, "locked/target.txt")
+            .await
+            .unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let _restore = RestoreWritable(locked.clone());
+
+        // `std::fs::read(&full)` and `base_revision` check succeed; failure occurs
+        // inside `atomic_write` when creating the temp file in the read-only folder.
+        let err = core
+            .write_file(
+                &thread_id,
+                &orbyn_contracts::WriteFile {
+                    path: "locked/target.txt".into(),
+                    content: "must not be written\n".into(),
+                    base_revision: Some(before_locked.revision),
+                    repo_id: None,
+                },
+                "user",
+            )
+            .await;
+        assert!(err.is_err());
+        assert!(save_temp_debris(&locked).is_empty());
+        assert_eq!(
+            std::fs::read_to_string(locked.join("target.txt")).unwrap(),
+            "original\n"
+        );
+        assert_eq!(
+            file_write_audit_count(&core),
+            0,
+            "failed atomic_write must not append a phantom file.write audit event"
+        );
+    }
+
+    // A valid write succeeds and records exactly one audit event.
+    let before = core.read_file(&thread_id, "keep.txt").await.unwrap();
+    core.write_file(
+        &thread_id,
+        &orbyn_contracts::WriteFile {
+            path: "keep.txt".into(),
+            content: "updated\n".into(),
+            base_revision: Some(before.revision),
+            repo_id: None,
+        },
+        "user",
+    )
+    .await
+    .unwrap();
+    assert!(save_temp_debris(&project_dir).is_empty());
+    assert_eq!(file_write_audit_count(&core), 1);
+}
+
+#[tokio::test]
+async fn externally_deleted_project_directory_is_handled_gracefully() {
+    let dir = crate::testing::TempDir::new();
+    let (core, project_id, thread_id, project_dir) = setup_project_thread(&dir).await;
+
+    std::fs::remove_dir_all(&project_dir).unwrap();
+    assert!(!project_dir.exists());
+
+    assert!(core.read_file(&thread_id, "keep.txt").await.is_err());
+    assert!(
+        core.write_file(
+            &thread_id,
+            &orbyn_contracts::WriteFile {
+                path: "keep.txt".into(),
+                content: "new\n".into(),
+                base_revision: None,
+                repo_id: None,
+            },
+            "user",
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        !project_dir.exists(),
+        "failed write must not recreate a deleted project directory"
+    );
+    assert_eq!(file_write_audit_count(&core), 0);
+
+    core.remove_project(&project_id, false, false)
+        .await
+        .expect("remove_project handles a missing non-worktree directory");
+}
+
+#[test]
+fn keybindings_write_rules_failure_cleans_up_partial_temp_file() {
+    let dir = crate::testing::TempDir::new();
+    let target_dir = dir.path().join("keybindings.json");
+    std::fs::create_dir(&target_dir).unwrap();
+    let rule = orbyn_contracts::KeybindingRule {
+        key: "mod+k".into(),
+        command: "sidebar.toggle".into(),
+        when: None,
+        remove: false,
+    };
+    let err = crate::settings::keybindings::write_rules(&target_dir, &[rule]);
+    assert!(err.is_err());
+    let debris: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".orbyn-keybindings-")
+        })
+        .collect();
+    assert!(debris.is_empty(), "left temp files behind: {debris:?}");
+}
+
+#[tokio::test]
+async fn list_files_survives_dangling_symlink_and_nul_files_are_binary() {
+    let dir = crate::testing::TempDir::new();
+    let (core, _project_id, thread_id, project_dir) = setup_project_thread(&dir).await;
+    std::fs::write(project_dir.join("nul.bin"), b"utf8\0with-nul").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("missing-target", project_dir.join("dangling")).unwrap();
+
+    let entries = core.list_files(&thread_id, "").await.unwrap();
+    assert!(entries.iter().any(|e| e.name == "keep.txt"));
+    #[cfg(unix)]
+    {
+        let link = entries.iter().find(|e| e.name == "dangling").unwrap();
+        assert!(!link.is_dir);
+        assert_eq!(link.size, 0);
+    }
+
+    let read = core.read_file(&thread_id, "nul.bin").await.unwrap();
+    assert!(read.binary);
+    assert!(read.content.is_empty());
+
+    let err = core
+        .write_file(
+            &thread_id,
+            &orbyn_contracts::WriteFile {
+                path: "new.txt".into(),
+                content: "bad\0content".into(),
+                base_revision: None,
+                repo_id: None,
+            },
+            "user",
+        )
+        .await;
+    assert!(matches!(err, Err(crate::error::CoreError::Invalid(_))));
+    assert!(!project_dir.join("new.txt").exists());
+    assert_eq!(file_write_audit_count(&core), 0);
+}
+
+#[test]
+fn macos_app_bundle_discovery_finds_known_editors() {
+    let dir = crate::testing::TempDir::new();
+    let apps = dir.path().join("Applications");
+    std::fs::create_dir_all(apps.join("Visual Studio Code.app")).unwrap();
+    let found = super::editors::find_macos_app_in(&[apps.clone()], &["Visual Studio Code.app"]);
+    assert_eq!(found, Some(apps.join("Visual Studio Code.app")));
+    assert!(super::editors::find_macos_app_in(&[apps], &["Missing.app"]).is_none());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn spawn_external_catches_immediate_failures_and_does_not_block_on_gui_apps() {
+    use crate::host::process::ResolvedCommand;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    let dir = crate::testing::TempDir::new();
+    let missing = ResolvedCommand {
+        program: dir.path().join("does-not-exist-editor"),
+        prefix: Vec::new(),
+        path: dir.path().join("does-not-exist-editor"),
+    };
+    assert!(
+        super::editors::spawn_external(&missing, &[], dir.path())
+            .await
+            .is_err()
+    );
+
+    let sh = ResolvedCommand {
+        program: PathBuf::from("/bin/sh"),
+        prefix: Vec::new(),
+        path: PathBuf::from("/bin/sh"),
+    };
+    let fail_args: Vec<OsString> = vec!["-c".into(), "echo launch-boom >&2; exit 2".into()];
+    let err = super::editors::spawn_external(&sh, &fail_args, dir.path())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("launch-boom"), "{err}");
+
+    let started = std::time::Instant::now();
+    let sleep_args: Vec<OsString> = vec!["-c".into(), "sleep 1".into()];
+    super::editors::spawn_external(&sh, &sleep_args, dir.path())
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(800),
+        "GUI app spawn must not block waiting for process exit"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn write_file_rejects_fifo_without_blocking() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::time::Duration;
+
+    let dir = crate::testing::TempDir::new();
+    let (core, _project_id, thread_id, project_dir) = setup_project_thread(&dir).await;
+    let fifo = project_dir.join("pipe.fifo");
+    let c_path = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `c_path` is a valid NUL-terminated path string.
+    let rc = unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) };
+    assert_eq!(rc, 0, "mkfifo failed: {}", std::io::Error::last_os_error());
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        core.write_file(
+            &thread_id,
+            &orbyn_contracts::WriteFile {
+                path: "pipe.fifo".into(),
+                content: "hello\n".into(),
+                base_revision: None,
+                repo_id: None,
+            },
+            "user",
+        ),
+    )
+    .await
+    .expect("write_file must not block on a FIFO");
+    assert!(
+        matches!(result, Err(crate::error::CoreError::Invalid(_))),
+        "expected Invalid for FIFO target, got {result:?}"
+    );
+}

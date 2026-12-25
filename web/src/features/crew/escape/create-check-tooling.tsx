@@ -1,29 +1,12 @@
-import { Frame } from "../shared/Frame";
-import { Btn, Ic, PageHead, Seg } from "../shared/parts";
+import { Btn, Ic } from "../shared/parts";
+import { EscapeReviewQueueShell } from "./create-check";
 
 /** Crew Designs v20, frame `escape-create-check-tooling`. */
 export function EscapeCreateCheckTooling() {
   return (
-    <Frame height={860}>
-      <div className="cx-cwpg">
-        <PageHead sub="Login redirect crew · Lead: Fix login redirect on Claude Code · 3 workers" acts />
-        <div className="cx-cwtabs">
-          <Seg kind="segx" on={1} items={["Flow", "Review · 7", "Map", "Board", "Lanes", "Inbox", "Report"]} />
-          <span className="cx-end">Claude Code 412k of 1M tokens · Codex 62% of its weekly limit · 2h 14m</span>
-        </div>
-        <div className="cx-cwtool">
-          <Seg kind="cwseg" on={0} items={["Review queue · 7", "Merge queue · 3", "Digest", "Trust", "Dashboard", "Background"]} />
-          <span style={{ marginLeft: "auto" }}>Main is healthy · watched since 09:00</span>
-        </div>
-        <div className="cx-cwtool" style={{ borderTop: "0" }}>
-          <span className="cx-fil cx-on">To review 7</span>
-          <span className="cx-fil">High 1</span>
-          <span className="cx-fil">Overdue 0</span>
-          <span className="cx-fil">Reverted 1</span>
-          <span className="cx-fil"><Ic n="down" sm />Engine: any</span>
-          <span style={{ marginLeft: "auto" }}>Ranked by risk, then by the time you have left</span>
-        </div>
-        <div style={{ padding: "4px 20px 12px", display: "flex", flexDirection: "column", gap: "8px", overflow: "hidden", minHeight: "0" }}>
+    <EscapeReviewQueueShell
+      queue={
+        <>
           <div className="cx-apq">
             <div className="cx-rt"><span className="cx-aprk cx-rmd">Medium</span></div>
             <div className="cx-tt">
@@ -75,7 +58,9 @@ export function EscapeCreateCheckTooling() {
             <div className="cx-ac"><Btn className="cx-btn">Looks good</Btn><Btn className="cx-ghost">Comment</Btn><Btn className="cx-ghost">Revert</Btn></div>
             <div className="cx-rb">Batch review · no deadline</div>
           </div>
-        </div>
+        </>
+      }
+      overlay={
         <div className="cx-cwov">
           <div>
             <div className="cx-cwdlg" style={{ width: "600px" }}>
@@ -126,7 +111,7 @@ export function EscapeCreateCheckTooling() {
             </div>
           </div>
         </div>
-      </div>
-    </Frame>
+      }
+    />
   );
 }

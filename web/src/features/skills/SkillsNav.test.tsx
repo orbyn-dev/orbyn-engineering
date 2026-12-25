@@ -1,11 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import { act } from "@testing-library/react";
 import { useWorkspace } from "../../product/state/workspace";
 import { SkillsNav } from "./SkillsNav";
 import { SkillsPage } from "./SkillsPage";
-import { resetSkillsStore } from "./skillsStore";
+import { resetSkillsStore, useSkillsStore } from "./skillsStore";
 
 beforeEach(() => resetSkillsStore());
 afterEach(() => vi.restoreAllMocks());
@@ -28,18 +27,30 @@ it("links the Tools group to the catalog and counts every built-in skill", async
 });
 
 it("keeps the Skills link without inventing a count while the catalog is unavailable", async () => {
-  vi.spyOn(api, "skills").mockRejectedValue(new Error("unavailable"));
+  const read = vi.spyOn(api, "skills").mockRejectedValue(new Error("unavailable"));
   render(<SkillsNav route={{ name: "home" }} />);
+  await waitFor(() => {
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(useSkillsStore.getState().loading).toBe(false);
+    expect(useSkillsStore.getState().error).not.toBeNull();
+  });
   const link = screen.getByRole("link", { name: "Skills" });
   expect(link).not.toHaveAttribute("aria-current");
   expect(link).not.toHaveTextContent("0");
+  expect(link.querySelector(".skills-nav-count")).toBeNull();
 });
 
 it("shows no count when there is no library", async () => {
-  vi.spyOn(api, "skills").mockResolvedValue({ version: "", digest: "", signature_valid: false, source: null, skills: [] });
+  const read = vi.spyOn(api, "skills").mockResolvedValue({ version: "", digest: "", signature_valid: false, source: null, skills: [] });
   render(<SkillsNav route={{ name: "home" }} />);
-  await screen.findByRole("link", { name: "Skills" });
+  await waitFor(() => {
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(useSkillsStore.getState().loading).toBe(false);
+    expect(useSkillsStore.getState().data?.skills).toEqual([]);
+  });
+  const link = screen.getByRole("link", { name: "Skills" });
   expect(screen.queryByText("0")).toBeNull();
+  expect(link.querySelector(".skills-nav-count")).toBeNull();
 });
 
 it("reads the library once for the sidebar and the page together", async () => {

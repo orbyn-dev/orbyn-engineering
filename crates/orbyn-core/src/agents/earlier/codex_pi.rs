@@ -5,47 +5,14 @@ use serde_json::Value;
 use super::*;
 use crate::error::Result;
 
+const CODEX_CONTENT: ContentSpec<'static> = ContentSpec {
+    text_kinds: &["input_text", "output_text", "text"],
+    tool_kinds: &[],
+    ignored_kinds: &[],
+};
+
 fn codex_content(role: &str, content: Option<&Value>, skip_meta: bool) -> Vec<Mapped> {
-    let mut out = Vec::new();
-    let Some(content) = content else {
-        return out;
-    };
-    if let Some(text) = content.as_str() {
-        let text = text.trim();
-        if !text.is_empty() && !(skip_meta && meta_text(text)) {
-            out.push(Mapped {
-                role: role.to_owned(),
-                text: text.to_owned(),
-            });
-        }
-        return out;
-    }
-    let Some(parts) = content.as_array() else {
-        return out;
-    };
-    let mut text = String::new();
-    for part in parts {
-        let kind = part.get("type").and_then(Value::as_str).unwrap_or("");
-        match kind {
-            "input_text" | "output_text" | "text" => {
-                if let Some(value) = part.get("text").and_then(Value::as_str)
-                    && !(skip_meta && meta_text(value))
-                {
-                    if !text.is_empty() {
-                        text.push_str("\n\n");
-                    }
-                    text.push_str(value.trim());
-                }
-            }
-            other => {
-                if let Some(placeholder) = image_part(other) {
-                    push_part(&mut out, role, &mut text, placeholder);
-                }
-            }
-        }
-    }
-    flush_text(&mut text, &mut out, role);
-    out
+    extract_content(role, content, skip_meta, &CODEX_CONTENT)
 }
 
 fn push_codex(out: &mut Vec<Mapped>, messages: Vec<Mapped>) -> Result<()> {
@@ -66,35 +33,18 @@ fn push_codex(out: &mut Vec<Mapped>, messages: Vec<Mapped>) -> Result<()> {
 
 pub(super) fn parse_codex(reader: impl BufRead) -> Result<Vec<Mapped>> {
     let mut out = Vec::new();
-    let mut entries = 0usize;
     let mut recognized = 0usize;
-    for (line_no, line) in reader.lines().enumerate() {
-        if line_no >= MAX_SESSION_LINES {
-            return Err(unreadable());
-        }
-        let line = line.map_err(|_| unreadable())?;
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if !value.is_object() {
-            continue;
-        }
-        entries += 1;
+    let entries = for_each_jsonl_object(reader, |value| {
         if codex_too_new(&value) {
             return Err(unreadable());
         }
         let payload = value.get("payload").unwrap_or(&Value::Null);
         match value.get("type").and_then(Value::as_str).unwrap_or("") {
-            "session_meta" | "turn_context" | "compacted" | "world_state" | "event_msg"
-            | "response_item" => recognized += 1,
-            _ => continue,
-        }
-        match value.get("type").and_then(Value::as_str).unwrap_or("") {
+            "session_meta" | "turn_context" | "compacted" | "world_state" => {
+                recognized += 1;
+            }
             "event_msg" => {
+                recognized += 1;
                 let kind = payload.get("type").and_then(Value::as_str).unwrap_or("");
                 let messages = match kind {
                     "user_message" => {
@@ -138,6 +88,7 @@ pub(super) fn parse_codex(reader: impl BufRead) -> Result<Vec<Mapped>> {
                 push_codex(&mut out, messages)?;
             }
             "response_item" => {
+                recognized += 1;
                 let kind = payload.get("type").and_then(Value::as_str).unwrap_or("");
                 let messages = match kind {
                     "message" => {
@@ -186,7 +137,8 @@ pub(super) fn parse_codex(reader: impl BufRead) -> Result<Vec<Mapped>> {
             }
             _ => {}
         }
-    }
+        Ok(())
+    })?;
     if entries == 0 || recognized == 0 {
         return Err(unreadable());
     }
@@ -202,71 +154,21 @@ struct PiEntry {
     messages: Vec<Mapped>,
 }
 
+const PI_CONTENT: ContentSpec<'static> = ContentSpec {
+    text_kinds: &["text"],
+    tool_kinds: &["toolCall", "tool_call", "toolUse"],
+    ignored_kinds: &["thinking", "redacted_thinking"],
+};
+
 fn pi_content(role: &str, content: Option<&Value>) -> Vec<Mapped> {
-    let mut out = Vec::new();
-    let Some(content) = content else {
-        return out;
-    };
-    if let Some(text) = content.as_str() {
-        flush_text(&mut text.to_owned(), &mut out, role);
-        return out;
-    }
-    let Some(parts) = content.as_array() else {
-        return out;
-    };
-    let mut text = String::new();
-    for part in parts {
-        let kind = part.get("type").and_then(Value::as_str).unwrap_or("");
-        match kind {
-            "text" => {
-                if let Some(value) = part.get("text").and_then(Value::as_str) {
-                    if !text.is_empty() {
-                        text.push_str("\n\n");
-                    }
-                    text.push_str(value.trim());
-                }
-            }
-            "toolCall" | "tool_call" | "toolUse" => {
-                flush_text(&mut text, &mut out, role);
-                let name = part.get("name").and_then(Value::as_str).unwrap_or("");
-                out.push(Mapped {
-                    role: "tool".into(),
-                    text: tool_line(name),
-                });
-            }
-            "thinking" | "redacted_thinking" => {}
-            other => {
-                if let Some(placeholder) = image_part(other) {
-                    push_part(&mut out, role, &mut text, placeholder);
-                }
-            }
-        }
-    }
-    flush_text(&mut text, &mut out, role);
-    out
+    extract_content(role, content, false, &PI_CONTENT)
 }
 
 pub(super) fn parse_pi(reader: impl BufRead, until: Option<i128>) -> Result<Vec<Mapped>> {
     let mut entries: Vec<PiEntry> = Vec::new();
-    let mut seen = 0usize;
     let mut recognized = 0usize;
     let mut count = 0usize;
-    for (line_no, line) in reader.lines().enumerate() {
-        if line_no >= MAX_SESSION_LINES {
-            return Err(unreadable());
-        }
-        let line = line.map_err(|_| unreadable())?;
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if !value.is_object() {
-            continue;
-        }
-        seen += 1;
+    let seen = for_each_jsonl_object(reader, |value| {
         let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
         if kind == "session"
             && (declared_too_new(&value) || field_major(&value, "version").is_some_and(|v| v > 3))
@@ -302,7 +204,7 @@ pub(super) fn parse_pi(reader: impl BufRead, until: Option<i128>) -> Result<Vec<
                 })
                 .is_some_and(|stamp| stamp.unix_timestamp_nanos() > until)
         }) {
-            continue;
+            return Ok(());
         }
         let messages = if kind == "message" {
             let message = value.get("message").unwrap_or(&Value::Null);
@@ -323,14 +225,15 @@ pub(super) fn parse_pi(reader: impl BufRead, until: Option<i128>) -> Result<Vec<
             return Err(unreadable());
         }
         if kind == "session" {
-            continue;
+            return Ok(());
         }
         entries.push(PiEntry {
             id: text_of("id"),
             parent: text_of("parentId"),
             messages,
         });
-    }
+        Ok(())
+    })?;
     if seen == 0 || recognized == 0 {
         return Err(unreadable());
     }

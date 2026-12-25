@@ -17,7 +17,6 @@ import type { InstanceStore } from "./ProviderInstances";
 import { PreferenceInheritance } from "../rows/PreferenceInheritance";
 import { useSettingsScope } from "../rows/SettingsScopeContext";
 import { hasProviderDetail } from "./providerDetailFamily";
-import { ClaudeCollapsibleRow } from "./ClaudePathRows";
 
 const KEY = "disabled_engines";
 
@@ -141,18 +140,18 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
     const removableLocalAcp = instance?.driver === "_local_acp" && !openable;
     const running = removableLocalAcp ? Object.values(threads).find((t) => t.engine === engine.id && t.active_run !== null) : undefined;
     const runningReason = running ? `A thread is running on ${engine.name}: “${running.title}”. Stop it, then remove it.` : null;
-    const signedOutCommand = engine.installed
+    const isDeepSeek = (engine.instance_of ?? engine.id) === "deepseek";
+    const signedOutCommand = !isDeepSeek && engine.installed
       && (engine.auth === "logged_out" || engine.start_issue?.kind === "signed_out" || entry?.labels.includes("signed_out"))
       ? engine.sign_in_command
       : null;
     const preview = isPreviewProvider(engine);
-    const isDeepSeek = (engine.instance_of ?? engine.id) === "deepseek";
     const installHint = !engine.installed && isDeepSeek
-      ? (engine.install_command ?? "npm i -g @deepseek-ai/dsh")
+      ? (engine.install_command ?? "npm install -g --ignore-scripts @deepseek-ai/dsh")
       : null;
     const statusNode = <Status engine={engine} labelled={entry?.labels.includes("not_found") ?? false} entry={entry} />;
     const labelsNode = <Labels entry={entry} showsCantStart={engine.installed} />;
-    const switchLabel = !engine.instance_of && engine.id === "claude" ? "Use Claude" : `Use ${accessibleName}`;
+    const switchLabel = `Use ${accessibleName}`;
     const inUseSwitch = row ? (
       row.mixed ? (
         <button
@@ -173,26 +172,10 @@ export function ProviderTable({ engines, store, onOpen, onEdit, catalog = null }
           onChange={(checked) => void inUse.set(engine.id, checked)}
           label={switchLabel}
           disabled={inUse.blocked}
-          className="setting-toggle-bare"
+          hideLabel
         />
       )
     ) : null;
-    if (!engine.instance_of && engine.id === "claude") {
-      return (
-        <ClaudeCollapsibleRow
-          key={engine.id}
-          engine={engine}
-          entry={entry}
-          openable={openable}
-          note={note}
-          signedOutCommand={signedOutCommand}
-          statusNode={statusNode}
-          labelsNode={labelsNode}
-          inUseSwitch={inUseSwitch}
-          onOpen={onOpen}
-        />
-      );
-    }
     return (
       <div key={engine.id} role="row" className={openable ? "set-tr set-tr-open" : "set-tr"} onClick={openable ? () => onOpen(engine.id) : undefined}>
         <span role="cell">

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as client from "../../api/client";
@@ -92,7 +92,12 @@ describe("Linked chip", () => {
   it("shows the chip without a count while the family loads, for a thread known to have a parent", async () => {
     vi.spyOn(client, "request").mockReturnValue(new Promise(() => undefined) as never);
     render(<FamilyChip thread={fork} />);
-    expect(await screen.findByRole("button", { name: "Linked threads" })).toHaveTextContent(/^Linked$/);
+    const chip = await screen.findByRole("button", { name: "Linked threads" });
+    expect(chip).toHaveTextContent(/^Linked$/);
+    expect(chip).toBeDisabled();
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-expanded", "false");
+    expect(chip).not.toHaveAttribute("data-pressed");
   });
 
   it("is not there when the family cannot be read", async () => {
@@ -168,9 +173,12 @@ describe("Linked chip", () => {
 });
 
 describe("relation line", () => {
-  it("names the relation and links the parent", () => {
-    render(<FamilyLine thread={fork} />);
-    expect(screen.getByText(/Fork of/)).toBeInTheDocument();
+  it.each([
+    [fork, /Fork of/],
+    [make("live-side", "a", "side_chat"), /Side chat of/],
+  ] as const)("names the relation and links the parent for %s", (thread, label) => {
+    render(<FamilyLine thread={thread} />);
+    expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Fix login redirect" })).toHaveAttribute("href", "#/threads/a");
   });
   it("is absent for the root", () => {

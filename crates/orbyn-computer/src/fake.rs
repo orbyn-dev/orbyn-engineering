@@ -5,12 +5,14 @@ use async_trait::async_trait;
 
 use crate::DesktopDriver;
 use crate::normalize::{
-    denormalize_point, is_secure_role, make_element_id, make_snapshot_id, redact_element_value,
+    is_secure_role, make_element_id, make_snapshot_id, redact_element_value,
+    validate_pointer_action,
 };
+use crate::stream::{CapturedFrame, FrameRing, StreamConfig};
 use crate::types::{
-    AxAction, AxElement, AxTreeSnapshot, ComputerError, KeyAction, NativeApp, NativeWindow,
-    ObserveOptions, OcrTextBox, PasteOptions, PasteResult, PermissionDiagnostics, PermissionStatus,
-    PointerAction, WindowObservation, WindowScreenshot,
+    AxAction, AxElement, AxTreeSnapshot, ComputerError, KeyAction, NativeApp, NativeDisplay,
+    NativeWindow, ObserveOptions, OcrTextBox, PasteOptions, PasteResult, PermissionDiagnostics,
+    PermissionStatus, PointerAction, WindowObservation, WindowScreenshot,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +39,17 @@ pub enum RecordedAction {
     ActivateWindow {
         window_id: u64,
     },
+    LaunchApp {
+        app_ref: String,
+    },
+    CloseApp {
+        app_id: String,
+    },
+    StreamStart {
+        display_id: u32,
+        config: StreamConfig,
+    },
+    StreamStop,
 }
 
 #[derive(Debug, Clone)]
@@ -44,12 +57,17 @@ pub struct FakeState {
     pub permissions: PermissionDiagnostics,
     pub apps: Vec<NativeApp>,
     pub windows: Vec<NativeWindow>,
+    pub displays: Vec<NativeDisplay>,
     pub window_elements: HashMap<u64, Vec<AxElement>>,
     pub latest_snapshots: HashMap<u64, AxTreeSnapshot>,
     pub ocr_boxes: HashMap<u64, Vec<OcrTextBox>>,
     pub screenshots: HashMap<u64, WindowScreenshot>,
+    pub display_screenshots: HashMap<u32, WindowScreenshot>,
     pub paste_outcome: PasteResult,
     pub recorded_actions: Vec<RecordedAction>,
+    pub stream_active: bool,
+    pub stream_display_id: Option<u32>,
+    pub stream_ring: Option<FrameRing>,
 }
 
 impl Default for FakeState {
@@ -63,12 +81,17 @@ impl Default for FakeState {
             },
             apps: Vec::new(),
             windows: Vec::new(),
+            displays: Vec::new(),
             window_elements: HashMap::new(),
             latest_snapshots: HashMap::new(),
             ocr_boxes: HashMap::new(),
             screenshots: HashMap::new(),
+            display_screenshots: HashMap::new(),
             paste_outcome: PasteResult::Consumed { restored: true },
             recorded_actions: Vec::new(),
+            stream_active: false,
+            stream_display_id: None,
+            stream_ring: None,
         }
     }
 }
@@ -106,6 +129,16 @@ impl FakeDesktopDriver {
         self.lock().windows.push(window);
     }
 
+    pub fn add_display(&self, display: NativeDisplay) {
+        self.lock().displays.push(display);
+    }
+
+    pub fn set_display_screenshot(&self, display_id: u32, screenshot: WindowScreenshot) {
+        self.lock()
+            .display_screenshots
+            .insert(display_id, screenshot);
+    }
+
     pub fn set_window_elements(&self, window_id: u64, elements: Vec<AxElement>) {
         self.lock().window_elements.insert(window_id, elements);
     }
@@ -130,37 +163,20 @@ impl FakeDesktopDriver {
         self.lock().recorded_actions.clear();
     }
 
+    pub fn is_stream_active(&self) -> bool {
+        self.lock().stream_active
+    }
+
+    pub fn push_stream_frame(&self, frame: CapturedFrame) -> Option<CapturedFrame> {
+        let ring = self.lock().stream_ring.clone()?;
+        ring.push_if_changed(frame)
+    }
+
     fn lock(&self) -> MutexGuard<'_, FakeState> {
         self.state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
-}
-
-fn validate_pointer_action(
-    action: &PointerAction,
-    bounds: crate::types::Rect,
-) -> Result<(), ComputerError> {
-    match action {
-        PointerAction::Move { x, y }
-        | PointerAction::Click { x, y, .. }
-        | PointerAction::Down { x, y, .. }
-        | PointerAction::Up { x, y, .. }
-        | PointerAction::Scroll { x, y, .. } => {
-            denormalize_point(*x, *y, bounds)?;
-        }
-        PointerAction::Drag {
-            from_x,
-            from_y,
-            to_x,
-            to_y,
-            ..
-        } => {
-            denormalize_point(*from_x, *from_y, bounds)?;
-            denormalize_point(*to_x, *to_y, bounds)?;
-        }
-    }
-    Ok(())
 }
 
 #[async_trait]
@@ -193,6 +209,22 @@ impl DesktopDriver for FakeDesktopDriver {
             .find(|w| w.id == window_id)
             .cloned()
             .ok_or(ComputerError::WindowNotFound(window_id))
+    }
+
+    async fn focused_element(
+        &self,
+        window_id: Option<u64>,
+    ) -> Result<Option<AxElement>, ComputerError> {
+        let state = self.lock();
+        let wid = window_id.or_else(|| state.windows.iter().find(|w| w.is_focused).map(|w| w.id));
+        let el = wid.and_then(|id| state.window_elements.get(&id)?.iter().find(|e| e.focused));
+        Ok(el.cloned().map(|mut el| {
+            el.is_secure = el.is_secure
+                || is_secure_role(&el.role)
+                || el.subrole.as_deref().is_some_and(is_secure_role);
+            el.value = None;
+            el
+        }))
     }
 
     async fn observe_window(
@@ -260,7 +292,9 @@ impl DesktopDriver for FakeDesktopDriver {
             truncated,
             max_depth_reached,
         };
-        state.latest_snapshots.insert(window_id, snapshot.clone());
+        if options.max_elements > 0 {
+            state.latest_snapshots.insert(window_id, snapshot.clone());
+        }
 
         let ocr = if options.include_ocr {
             state.ocr_boxes.get(&window_id).cloned().unwrap_or_default()
@@ -382,214 +416,174 @@ impl DesktopDriver for FakeDesktopDriver {
             .push(RecordedAction::ActivateWindow { window_id });
         Ok(())
     }
+
+    async fn launch_app(&self, app_ref: &str) -> Result<NativeApp, ComputerError> {
+        let trimmed = app_ref.trim();
+        if trimmed.is_empty() {
+            return Err(ComputerError::InvalidInput(
+                "app_ref must not be empty".to_string(),
+            ));
+        }
+        let mut state = self.lock();
+        state.recorded_actions.push(RecordedAction::LaunchApp {
+            app_ref: trimmed.to_string(),
+        });
+        if let Some(idx) = state.apps.iter().position(|app| {
+            app.id.eq_ignore_ascii_case(trimmed)
+                || app
+                    .bundle_id
+                    .as_deref()
+                    .is_some_and(|b| b.eq_ignore_ascii_case(trimmed))
+                || app.name.eq_ignore_ascii_case(trimmed)
+        }) {
+            for (i, app) in state.apps.iter_mut().enumerate() {
+                app.is_active = i == idx;
+            }
+            return Ok(state.apps[idx].clone());
+        }
+        let next_pid = state
+            .apps
+            .iter()
+            .map(|app| app.pid)
+            .max()
+            .unwrap_or(5000)
+            .saturating_add(1);
+        for app in &mut state.apps {
+            app.is_active = false;
+        }
+        let launched = NativeApp {
+            id: trimmed.to_string(),
+            name: trimmed.to_string(),
+            pid: next_pid,
+            bundle_id: trimmed.contains('.').then(|| trimmed.to_string()),
+            icon_png: None,
+            is_active: true,
+        };
+        state.apps.push(launched.clone());
+        Ok(launched)
+    }
+
+    async fn close_app(&self, app_id: &str) -> Result<(), ComputerError> {
+        let mut state = self.lock();
+        let before = state.apps.len();
+        state.apps.retain(|app| app.id != app_id);
+        if state.apps.len() == before {
+            return Err(ComputerError::AppNotFound(app_id.to_string()));
+        }
+        state.windows.retain(|window| window.app_id != app_id);
+        state.recorded_actions.push(RecordedAction::CloseApp {
+            app_id: app_id.to_string(),
+        });
+        Ok(())
+    }
+
+    async fn list_displays(&self) -> Result<Vec<NativeDisplay>, ComputerError> {
+        Ok(self.lock().displays.clone())
+    }
+
+    async fn capture_display(
+        &self,
+        display_id: Option<u32>,
+    ) -> Result<WindowScreenshot, ComputerError> {
+        let state = self.lock();
+        let target_id = match display_id {
+            Some(id) => {
+                if !state.displays.iter().any(|d| d.id == id)
+                    && !state.display_screenshots.contains_key(&id)
+                {
+                    return Err(ComputerError::PlatformError(format!(
+                        "display not found: {id}"
+                    )));
+                }
+                id
+            }
+            None => state
+                .displays
+                .iter()
+                .find(|d| d.is_main)
+                .or_else(|| state.displays.first())
+                .map(|d| d.id)
+                .or_else(|| state.display_screenshots.keys().copied().min())
+                .ok_or_else(|| ComputerError::PlatformError("no displays available".to_string()))?,
+        };
+        if let Some(shot) = state.display_screenshots.get(&target_id) {
+            return Ok(shot.clone());
+        }
+        let display = state
+            .displays
+            .iter()
+            .find(|d| d.id == target_id)
+            .ok_or_else(|| {
+                ComputerError::PlatformError(format!("display not found: {target_id}"))
+            })?;
+        Ok(WindowScreenshot {
+            png_bytes: vec![137, 80, 78, 71],
+            width: display.bounds.width.max(1.0) as u32,
+            height: display.bounds.height.max(1.0) as u32,
+            scale_factor: display.scale_factor,
+        })
+    }
+
+    async fn stream_start(
+        &self,
+        display_id: Option<u32>,
+        config: StreamConfig,
+    ) -> Result<u32, ComputerError> {
+        let mut state = self.lock();
+        let resolved_id = match display_id {
+            Some(id) => id,
+            None => state
+                .displays
+                .iter()
+                .find(|d| d.is_main)
+                .or_else(|| state.displays.first())
+                .map(|d| d.id)
+                .unwrap_or(1),
+        };
+        let sanitized = config.sanitized();
+        state.stream_active = true;
+        state.stream_display_id = Some(resolved_id);
+        state.stream_ring = Some(FrameRing::new(
+            sanitized.ring_capacity,
+            sanitized.change_threshold,
+        ));
+        state.recorded_actions.push(RecordedAction::StreamStart {
+            display_id: resolved_id,
+            config: sanitized,
+        });
+        Ok(resolved_id)
+    }
+
+    async fn stream_stop(&self) -> Result<(), ComputerError> {
+        self.stop_stream_sync();
+        Ok(())
+    }
+
+    fn stop_stream_sync(&self) {
+        let mut state = self.lock();
+        if state.stream_active {
+            state.recorded_actions.push(RecordedAction::StreamStop);
+        }
+        state.stream_active = false;
+        state.stream_display_id = None;
+        state.stream_ring = None;
+    }
+
+    async fn stream_latest(
+        &self,
+        since_seq: Option<u64>,
+    ) -> Result<Option<CapturedFrame>, ComputerError> {
+        let ring = self.lock().stream_ring.clone();
+        let Some(ring) = ring else {
+            return Ok(None);
+        };
+        Ok(match since_seq {
+            Some(seq) => ring.latest_since(seq),
+            None => ring.latest(),
+        })
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::types::{KeyModifier, NormalizedRect, PointerButton, Rect};
-
-    fn sample_element(role: &str, value: Option<&str>, depth: usize, is_secure: bool) -> AxElement {
-        AxElement {
-            element_id: String::new(),
-            role: role.to_string(),
-            subrole: None,
-            title: Some(format!("{role}-{depth}")),
-            label: None,
-            value: value.map(ToString::to_string),
-            bounds: Some(NormalizedRect::new(10.0, 20.0, 100.0, 40.0)),
-            enabled: true,
-            focused: false,
-            is_secure,
-            actions: vec!["AXPress".to_string()],
-            depth,
-            children: Vec::new(),
-        }
-    }
-
-    fn seeded_driver() -> FakeDesktopDriver {
-        let driver = FakeDesktopDriver::new();
-        driver.add_app(NativeApp {
-            id: "com.example.app".to_string(),
-            name: "Example".to_string(),
-            pid: 4242,
-            bundle_id: Some("com.example.app".to_string()),
-            icon_png: None,
-            is_active: true,
-        });
-        driver.add_window(NativeWindow {
-            id: 101,
-            app_id: "com.example.app".to_string(),
-            pid: 4242,
-            title: "Main".to_string(),
-            bounds: Rect::new(0.0, 0.0, 1200.0, 800.0),
-            is_focused: false,
-            is_minimized: false,
-        });
-        driver.set_ocr_boxes(
-            101,
-            vec![OcrTextBox {
-                text: "Sign In".to_string(),
-                bounds: NormalizedRect::new(100.0, 200.0, 80.0, 30.0),
-                confidence: 0.99,
-            }],
-        );
-        driver.set_screenshot(
-            101,
-            WindowScreenshot {
-                png_bytes: vec![1, 2, 3],
-                width: 1200,
-                height: 800,
-                scale_factor: 2.0,
-            },
-        );
-        driver
-    }
-
-    #[tokio::test]
-    async fn observe_enforces_limits_and_redacts_secure_fields() {
-        let driver = seeded_driver();
-        driver.set_window_elements(
-            101,
-            vec![
-                sample_element("AXTextField", Some("alice"), 0, false),
-                sample_element("AXSecureTextField", Some("top-secret"), 1, false),
-                sample_element("AXButton", Some("Submit"), 2, true),
-                sample_element("AXStaticText", Some("deep"), 5, false),
-            ],
-        );
-
-        let obs = driver
-            .observe_window(
-                101,
-                ObserveOptions {
-                    max_elements: 2,
-                    max_depth: 3,
-                    include_screenshot: true,
-                    include_ocr: true,
-                },
-            )
-            .await
-            .expect("observe window");
-
-        assert!(obs.snapshot.truncated);
-        assert_eq!(obs.snapshot.elements.len(), 2);
-        assert_eq!(obs.snapshot.max_depth_reached, 1);
-        assert_eq!(obs.snapshot.elements[0].value.as_deref(), Some("alice"));
-        assert!(!obs.snapshot.elements[0].is_secure);
-        assert_eq!(obs.snapshot.elements[1].value, None);
-        assert!(obs.snapshot.elements[1].is_secure);
-        assert_eq!(obs.ocr.len(), 1);
-        assert!(obs.screenshot.is_some());
-    }
-
-    #[tokio::test]
-    async fn ax_action_rejects_stale_snapshots_and_unknown_elements() {
-        let driver = seeded_driver();
-        driver.set_window_elements(101, vec![sample_element("AXButton", None, 0, false)]);
-
-        let first = driver
-            .observe_window(101, ObserveOptions::default())
-            .await
-            .expect("first observe");
-        let second = driver
-            .observe_window(101, ObserveOptions::default())
-            .await
-            .expect("second observe");
-
-        let stale = driver
-            .ax_action(
-                101,
-                &first.snapshot.snapshot_id,
-                &first.snapshot.elements[0].element_id,
-                AxAction::Press,
-            )
-            .await;
-        assert!(matches!(stale, Err(ComputerError::StaleSnapshot { .. })));
-
-        let missing = driver
-            .ax_action(
-                101,
-                &second.snapshot.snapshot_id,
-                "missing",
-                AxAction::Press,
-            )
-            .await;
-        assert!(matches!(
-            missing,
-            Err(ComputerError::ElementNotFound { .. })
-        ));
-
-        driver
-            .ax_action(
-                101,
-                &second.snapshot.snapshot_id,
-                &second.snapshot.elements[0].element_id,
-                AxAction::Press,
-            )
-            .await
-            .expect("fresh ax action succeeds");
-        assert_eq!(driver.recorded_actions().len(), 1);
-    }
-
-    #[tokio::test]
-    async fn pointer_key_paste_and_activate_record_actions_and_validate() {
-        let driver = seeded_driver();
-        driver.set_paste_outcome(PasteResult::PasteNotConsumed {
-            restored: true,
-            reason: "timed out waiting for target app read".to_string(),
-        });
-
-        let bad_click = driver
-            .pointer(
-                101,
-                PointerAction::Click {
-                    x: 1001.0,
-                    y: 500.0,
-                    button: PointerButton::Left,
-                    click_count: 1,
-                },
-            )
-            .await;
-        assert!(matches!(
-            bad_click,
-            Err(ComputerError::InvalidCoordinates(_))
-        ));
-
-        driver
-            .pointer(101, PointerAction::Move { x: 500.0, y: 250.0 })
-            .await
-            .expect("valid move");
-        driver
-            .key(
-                101,
-                KeyAction::Press {
-                    key: "Enter".to_string(),
-                    modifiers: vec![KeyModifier::Meta],
-                },
-            )
-            .await
-            .expect("key press");
-        let paste_res = driver
-            .paste(101, "hello", PasteOptions::default())
-            .await
-            .expect("paste");
-        assert!(matches!(
-            paste_res,
-            PasteResult::PasteNotConsumed { restored: true, .. }
-        ));
-        driver.activate_window(101).await.expect("activate");
-
-        let windows = driver
-            .list_windows("com.example.app")
-            .await
-            .expect("windows");
-        assert!(windows[0].is_focused);
-        assert_eq!(driver.resolve_window(101).await.expect("resolve").id, 101);
-        assert!(matches!(
-            driver.resolve_window(999).await,
-            Err(ComputerError::WindowNotFound(999))
-        ));
-        assert_eq!(driver.recorded_actions().len(), 4);
-    }
-}
+#[path = "fake_tests.rs"]
+mod tests;

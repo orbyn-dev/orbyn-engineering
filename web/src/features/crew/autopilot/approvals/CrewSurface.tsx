@@ -1,10 +1,21 @@
 import { useEffect, useState } from "react";
-import { canonicalCrewRoute, routeHref, useRoute, type CrewTab } from "../../../../product/state/route";
-import { useBoardFocus } from "../../board/focus";
+import "../../../../styles/thread-ask.css";
+import "../../../../styles/thread-panels.css";
+import "../../../../styles/panels/panel-surface.css";
+import "../../../../styles/model-picker.css";
+import "../../../../styles/diff.css";
+import "../../../../styles/toolcalls.css";
+import "../../../../styles/detailsCard.css";
+import "../../../../styles/panelTabs.css";
+import "../../../../styles/panelStrip.css";
+import "../../../../styles/review.css";
+import "../../../../styles/pages.css";
+import { canonicalCrewRoute, navigate, routeHref, useRoute, type CrewTab } from "../../../../product/state/route";
+import { LinkButton } from "../../../../ui/controls";
 import { CrewHome } from "../../home/CrewHome";
 import { CrewProjectSetup } from "../../home/CrewProjectSetup";
 import { useRunFocus } from "./runFocus";
-import { useCrewFlag } from "../../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../../product/state/connection";
 
 export const CREW_TABS: { id: CrewTab; label: string }[] = [
   { id: "team", label: "Team" },
@@ -15,8 +26,8 @@ export const CREW_TABS: { id: CrewTab; label: string }[] = [
 const LEGACY_CREW_HASH = /^#\/(?:crew\/(?:flow|board|map|lanes|background|review|approvals|trust|review-gate|review_gate)(?:[/?#]|$)|settings\/crew\/dashboard(?:[/?#]|$))/;
 
 /**
- * The Crew surface: nothing is drawn while Crew Preview is off. Legacy 9-tab Crew routes canonicalize into
- * the 3-tab Crew home (`team`, `activity`, `inbox`) or `setup`.
+ * The Crew surface: draws a centered off-state screen linking to Settings › Crew & Bots while Crew Preview is off.
+ * Legacy 9-tab Crew routes canonicalize into the 3-tab Crew home (`team`, `activity`, `inbox`) or `setup`.
  */
 export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string }) {
   const on = useCrewFlag();
@@ -34,25 +45,21 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
     ...(route.name === "crew"
       ? {
           ...(route.filter !== undefined ? { filter: route.filter } : {}),
+          ...(route.view !== undefined ? { view: route.view } : {}),
           ...(route.repo !== undefined ? { repo: route.repo } : {}),
         }
       : {}),
   });
 
+  const currentHash = typeof window !== "undefined" ? window.location.hash : "";
   const canonicalHref = routeHref(canonical);
   useEffect(() => {
     if (!on) return;
-    if (LEGACY_CREW_HASH.test(window.location.hash)) {
+    if (LEGACY_CREW_HASH.test(window.location.hash) && window.location.hash !== canonicalHref) {
       window.history.replaceState(window.history.state, "", canonicalHref);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
-  }, [on, opened, canonicalHref]);
-
-  const wantsBoard = useBoardFocus((state) => state.task !== null);
-  useEffect(() => {
-    if (wantsBoard) {
-      useBoardFocus.getState().clear();
-    }
-  }, [wantsBoard]);
+  }, [on, opened, canonicalHref, currentHash]);
 
   const wantsRun = useRunFocus((state) => state.id !== null);
   useEffect(() => {
@@ -62,7 +69,29 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
     }
   }, [wantsRun]);
 
-  if (!on) return null;
+  if (!on) {
+    return (
+      <div className="page page-centered">
+        <div className="empty">
+          <h1 className="empty-title" data-page-title tabIndex={-1}>
+            Crew is turned off
+          </h1>
+          <LinkButton
+            tone="primary"
+            href={routeHref({ name: "settings", section: "crew" })}
+            onClick={(event) => {
+              if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                event.preventDefault();
+                navigate({ name: "settings", section: "crew" });
+              }
+            }}
+          >
+            Enable in Settings
+          </LinkButton>
+        </div>
+      </div>
+    );
+  }
   if (canonical.tab === "setup") {
     return <CrewProjectSetup />;
   }
@@ -72,6 +101,7 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
     <CrewHome
       initialTab={homeTab}
       initialFilter={canonical.filter}
+      initialView={canonical.view}
       initialTaskId={canonical.task}
       initialProjectId={canonical.repo}
     />

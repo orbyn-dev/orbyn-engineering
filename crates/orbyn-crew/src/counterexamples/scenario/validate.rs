@@ -38,7 +38,7 @@ impl ScenarioSpec {
         }
         let mut keys: Vec<&str> = Vec::with_capacity(self.items.len());
         for (index, item) in self.items.iter().enumerate() {
-            let key = item.key.trim();
+            let key = item.key.as_str();
             safe_key(key).map_err(|reason| ScenarioError::ItemKey { index, reason })?;
             if keys.contains(&key) {
                 return Err(ScenarioError::ItemKeyDuplicate(key.to_owned()));
@@ -67,19 +67,22 @@ impl ScenarioSpec {
     /// minimum shape. Exploration uses this so every generated schedule still
     /// expresses the rule; reduction uses the looser structural check.
     pub fn validate_steps(&self, steps: &[ScenarioStep]) -> Result<(), ScenarioError> {
-        let keys: Vec<&str> = self.items.iter().map(|item| item.key.trim()).collect();
+        if !self.fixture.rule_matches(self.rule) {
+            return Err(ScenarioError::RuleFixtureMismatch);
+        }
+        let keys: Vec<&str> = self.items.iter().map(|item| item.key.as_str()).collect();
         validate_step_shape(steps, &keys)?;
         let selects: Vec<&str> = steps
             .iter()
             .filter_map(|step| match step {
-                ScenarioStep::Select { item } => Some(item.trim()),
+                ScenarioStep::Select { item } => Some(item.as_str()),
                 _ => None,
             })
             .collect();
         let waits: Vec<&str> = steps
             .iter()
             .filter_map(|step| match step {
-                ScenarioStep::WaitFor { item } => Some(item.trim()),
+                ScenarioStep::WaitFor { item } => Some(item.as_str()),
                 _ => None,
             })
             .collect();
@@ -105,6 +108,11 @@ impl ScenarioSpec {
                     return Err(ScenarioError::CompletionNeedsWait);
                 }
             }
+            Rule::Preservation | Rule::Inheritance => {
+                if selects.len() != 1 || !waits.iter().any(|wait| selects.contains(wait)) {
+                    return Err(ScenarioError::RuleNeedsSelectionAndWait);
+                }
+            }
         }
         Ok(())
     }
@@ -115,7 +123,7 @@ impl ScenarioSpec {
     /// switch reducing to a single selection), so judging and shrinking use this
     /// check instead of `validate_steps`.
     pub fn validate_schedule_steps(&self, steps: &[ScenarioStep]) -> Result<(), ScenarioError> {
-        let keys: Vec<&str> = self.items.iter().map(|item| item.key.trim()).collect();
+        let keys: Vec<&str> = self.items.iter().map(|item| item.key.as_str()).collect();
         validate_step_shape(steps, &keys)?;
         if !steps
             .iter()
@@ -185,7 +193,6 @@ fn safe_line(text: &str, max: usize) -> Result<(), &'static str> {
 }
 
 fn safe_key(key: &str) -> Result<(), &'static str> {
-    let key = key.trim();
     if key.is_empty() {
         return Err("is empty");
     }
@@ -219,7 +226,7 @@ fn validate_step_shape(steps: &[ScenarioStep], keys: &[&str]) -> Result<(), Scen
                 }
             }
             ScenarioStep::Select { item } | ScenarioStep::WaitFor { item } => {
-                let key = item.trim();
+                let key = item.as_str();
                 if !keys.contains(&key) {
                     return Err(ScenarioError::StepKeyUnknown(key.to_owned()));
                 }

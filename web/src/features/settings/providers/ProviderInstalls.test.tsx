@@ -7,12 +7,16 @@ import { installMockFetch } from "../../../test-support";
 import { holdFetch } from "../../../wire.test-support";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
+import { api } from "../api";
 import { useEngineUpdates } from "./engineUpdates";
-import { ProviderDetail } from "./ProviderDetail";
+import { makeEngine, makeInstanceStore } from "./workspace/tests/test-support";
+import { RuntimeExtras } from "./workspace/providerRuntimeExtras";
 
-const codex = { id: "codex", name: "Codex", tier: "native", installed: true, version: "0.166.0", latest: "0.167.0", auth: "logged_in", path: "/usr/local/bin/codex",
-  capabilities: {}, support: "tested", update_command: "npm install -g @openai/codex@latest", sign_in_command: null, updating: false, problem: null } as unknown as EngineStatus;
-const store = { instances: [], raw: [], disabled: false, save: async () => null } as never;
+const codex = makeEngine({
+  id: "codex", name: "Codex", version: "0.166.0", latest: "0.167.0", path: "/usr/local/bin/codex",
+  update_command: "npm install -g @openai/codex@latest",
+});
+const store = makeInstanceStore();
 const COMMAND = "npm install -g @openai/codex@latest";
 
 function outcome(patch: Partial<InstallOutcome> = {}): InstallOutcome {
@@ -33,7 +37,14 @@ function serve(answer: Partial<EngineInstalls>) {
   return { mock, fetch };
 }
 
-const open = (engine: EngineStatus = codex) => render(<ProviderDetail engine={engine} store={store} onBack={() => undefined} onEdit={() => undefined} />);
+const open = (engine: EngineStatus = codex) => render(
+  <RuntimeExtras
+    engine={engine}
+    store={store}
+    onRecheck={() => { void api.refreshEngines(); }}
+    onRemoved={() => undefined}
+  />,
+);
 
 beforeEach(() => {
   useConnection.setState({ offline: false, remote: false });
@@ -50,12 +61,7 @@ it("install-running: shows the running installer's command and lines, says it ca
     useEngineUpdates.getState().apply({ kind: "output", engine: "codex", line: "added 1 package" });
     useEngineUpdates.getState().apply({ kind: "output", engine: "codex", line: "changed 2 packages in 4s" });
   });
-  expect(await screen.findByRole("button", { name: "Providers" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Codex" })).toBeVisible();
-  expect(screen.getByText("Version")).toBeVisible();
-  expect(screen.getByText("0.166.0 · updating to 0.167.0")).toBeVisible();
-  expect(screen.getByText("Updating…")).toBeVisible();
-  const log = screen.getByRole("log", { name: "Installer output" });
+  const log = await screen.findByRole("log", { name: "Installer output" });
   expect(within(log).getByText("$")).toBeVisible();
   expect(within(log).getByText(COMMAND)).toBeVisible();
   expect(within(log).getByText("added 1 package")).toBeVisible();
@@ -65,19 +71,13 @@ it("install-running: shows the running installer's command and lines, says it ca
   // Closing and reopening the page keeps the running update visible.
   unmount();
   open({ ...codex, updating: true });
-  expect(await screen.findByText("Updating…")).toBeVisible();
-  expect(within(screen.getByRole("log", { name: "Installer output" })).getByText("changed 2 packages in 4s")).toBeVisible();
+  expect(within(await screen.findByRole("log", { name: "Installer output" })).getByText("changed 2 packages in 4s")).toBeVisible();
 });
 
 it("install-done: says the new version and how long it took, with the installer's lines, when the update finished", async () => {
   serve({ outcomes: [outcome()] });
   open({ ...codex, version: "0.167.0", latest: "0.167.0" });
-  expect(screen.getByRole("button", { name: "Providers" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Codex" })).toBeVisible();
   expect(await screen.findByText("Updated to 0.167.0 in 4 s.")).toBeVisible();
-  expect(screen.getByText("Version")).toBeVisible();
-  expect(screen.getByText("0.167.0")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Check for update" })).toBeVisible();
   const log = screen.getByRole("log", { name: "Installer output" });
   expect(within(log).getByText("$")).toBeVisible();
   expect(within(log).getByText(COMMAND)).toBeVisible();
@@ -92,7 +92,7 @@ it("install-done: says the new version and how long it took, with the installer'
 it("does not repeat an old success", async () => {
   serve({ outcomes: [outcome({ finished_at: new Date(Date.now() - 3 * 3600_000).toISOString() })] });
   open({ ...codex, version: "0.167.0", latest: "0.167.0" });
-  await screen.findByText("Version");
+  await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   await waitFor(() => expect(screen.queryByText(/Updated to/)).toBeNull());
   expect(screen.queryByRole("log")).toBeNull();
 });
@@ -104,8 +104,6 @@ it("install-failed: names the failure and the old version, marks the installer's
   const { fetch } = serve({ outcomes: [outcome({ ok: false, to_version: undefined, exit_status: 243,
     reason: "The installer stopped with an error (exit status 243).", output: ["npm error EACCES: permission denied, mkdir ‘/usr/local/lib/node_modules’"] })] });
   open();
-  expect(screen.getByRole("button", { name: "Providers" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Codex" })).toBeVisible();
   const banner = await screen.findByRole("alert");
   expect(banner).toHaveTextContent("Couldn’t update Codex. It is still on 0.166.0.");
   expect(banner).toHaveTextContent("The installer stopped with an error (exit status 243).");
@@ -113,9 +111,6 @@ it("install-failed: names the failure and the old version, marks the installer's
   expect(within(log).getByText("$")).toBeVisible();
   expect(within(log).getByText(COMMAND)).toBeVisible();
   expect(within(log).getByText("npm error EACCES: permission denied, mkdir ‘/usr/local/lib/node_modules’")).toHaveClass("bad");
-  expect(screen.getByText("Version")).toBeVisible();
-  expect(screen.getByText("0.166.0 · 0.167.0 is available")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Update to 0.167.0" })).toBeVisible();
 
   await user.click(within(banner).getByRole("button", { name: "Copy details" }));
   expect(copied).toHaveBeenCalledWith(expect.stringContaining("exit status 243"));
@@ -129,8 +124,6 @@ it("install-vendor: sends an engine that is not installed to the vendor's own pa
   const user = userEvent.setup();
   const { fetch } = serve({ vendor_page: { url: "https://cursor.com/cli", domain: "cursor.com" } });
   open({ ...codex, id: "cursor", name: "Cursor", installed: false, version: null, latest: null, path: null, update_command: null });
-  expect(screen.getByRole("button", { name: "Providers" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Cursor" })).toBeVisible();
   expect(await screen.findByText("Cursor isn’t installed on this computer.")).toBeVisible();
   expect(screen.getByText("Install")).toBeVisible();
   expect(screen.getByText("Install using Cursor’s instructions (cursor.com).")).toBeVisible();

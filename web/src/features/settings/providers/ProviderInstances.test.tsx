@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import type { EngineStatus, JsonValue } from "../../../api/types";
 import type { ScopedPreferencesChange } from "../../../generated/ScopedPreferencesChange";
@@ -11,9 +11,8 @@ import { installMockFetch } from "../../../test-support";
 import { wire, wireWrites } from "../../../wire.test-support";
 import { seedPreference } from "../rows/seedPreference.test-support";
 import { ProvidersSection } from "./Providers";
+import { makeEngine as engine } from "./workspace/tests/test-support";
 
-const base = { capabilities: { managed: true, approvals: true }, installed: true, version: "2.1.318", auth: "logged_in", latest: null, support: "tested", update_command: null, sign_in_command: null, updating: false, problem: null } as const;
-const engine = (patch: Partial<EngineStatus>) => ({ ...base, ...patch }) as unknown as EngineStatus;
 const engines = () => [
   engine({ id: "claude", name: "Claude Code", tier: "native", path: "/opt/claude" }),
   engine({ id: "work", name: "Claude Code · Work", tier: "native", path: "/opt/work", instance_of: "claude" }),
@@ -34,11 +33,10 @@ const inUseWrites = () => changes().flatMap((change) => change.edits.disabled_en
 const probes = () => wire().filter((call) => call.path === "/api/engines/probe-binary");
 // The provider index draws inside the Providers workspace; wait for its table before acting.
 const settled = () => screen.findByRole("table", { name: "Providers" });
-/** Opens a provider's Connections tab, where named accounts are edited, renamed and removed. */
+/** Opens a provider's Account & Connection tab, where named accounts are edited, renamed and removed. */
 async function openAccounts(user: ReturnType<typeof userEvent.setup>, provider: string) {
-  await screen.findByRole("table", { name: "Providers" });
-  await user.click(await screen.findByRole("button", { name: provider }));
-  await user.click(await screen.findByRole("tab", { name: "Connections" }));
+  const table = await screen.findByRole("table", { name: "Providers" });
+  await user.click(within(table).getByRole("button", { name: `Open ${provider}` }));
   return screen.findByRole("tabpanel");
 }
 
@@ -199,8 +197,8 @@ describe("provider pages", () => {
       engine({ id: "work", name: "Claude Code · Work", tier: "native", instance_of: "claude", account: "sam@acme.com" }),
       engine({ id: "codex", name: "Codex", tier: "native", auth: "logged_out" })]);
     render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    expect(await screen.findByRole("button", { name: "Claude Code" })).toBeVisible();
+    const table = await screen.findByRole("table", { name: "Providers" });
+    expect(within(table).getByRole("button", { name: "Open Claude Code" })).toBeVisible();
     expect(screen.getByText("Signed in · sam@example.com")).toBeVisible();
     expect(screen.getByText("Work · sam@acme.com")).toBeVisible();
     expect(screen.getAllByText("Sign in required").length).toBeGreaterThan(0);
@@ -209,52 +207,27 @@ describe("provider pages", () => {
     const user = userEvent.setup();
     await report([engine({ id: "claude", name: "Claude Code", tier: "native", account: "sam@example.com" })]);
     render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    await user.click(await screen.findByRole("button", { name: "Claude Code" }));
-    await user.click(await screen.findByRole("tab", { name: "Connections" }));
+    await openAccounts(user, "Claude Code");
     expect(await screen.findByText("Signed in as sam@example.com")).toBeVisible();
   });
-  it("offers Review with the count of sessions the service finds, and opens the history import", async () => {
+  it("shows provider globals in Advanced without duplicating Native sessions or moved surfaces", async () => {
     const user = userEvent.setup();
     await report([engine({ id: "claude", name: "Claude Code", tier: "native" }), engine({ id: "codex", name: "Codex", tier: "native" })]);
     mock.setNativeSessionCount("claude", 12);
     mock.setNativeSessionCount("codex", 6);
     render(<ProvidersSection />);
     await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
-    expect(await screen.findByText("Past conversations stored on this computer.")).toBeVisible();
-    await user.click(await screen.findByRole("button", { name: "Review 18" }));
-    expect(await screen.findByRole("button", { name: "Providers" })).toBeVisible();
-  });
-  it("marks the count as a lower bound when the history folder was too large to count to the end", async () => {
-    const user = userEvent.setup();
-    await report([engine({ id: "claude", name: "Claude Code", tier: "native" }), engine({ id: "codex", name: "Codex", tier: "native" })]);
-    mock.setNativeSessionCount("claude", 12, true);
-    mock.setNativeSessionCount("codex", 0);
-    render(<ProvidersSection />);
-    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
-    expect(await screen.findByRole("button", { name: "Review 12+" })).toBeVisible();
-  });
-  it("still shows Native sessions when only one engine fails to count", async () => {
-    const user = userEvent.setup();
-    await report([engine({ id: "claude", name: "Claude Code", tier: "native" }), engine({ id: "codex", name: "Codex", tier: "native" })]);
-    mock.setNativeSessionCount("claude", 12);
-    mock.fail("/api/engines/codex/native-sessions/count", 99, 422, "unsupported", "This engine cannot count its sessions.");
-    render(<ProvidersSection />);
-    await user.click(await screen.findByRole("button", { name: /^Advanced/ }));
-    expect(await screen.findByRole("button", { name: "Review 12" })).toBeVisible();
-  });
-  it("hides Native sessions when the service has no count to give", async () => {
-    for (const id of ["claude", "work", "acp-base"]) mock.fail(`/api/engines/${id}/native-sessions/count`, 99, 422, "unsupported", "This engine cannot count its sessions.");
-    render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
+    expect(await screen.findByRole("switch", { name: "Check providers for updates" })).toBeVisible();
+    expect(screen.getByRole("switch", { name: "Prefer saved logins" })).toBeVisible();
     expect(screen.queryByText("Native sessions")).toBeNull();
+    expect(screen.queryByText("Agent history import")).toBeNull();
+    expect(screen.queryByText("ACP registry")).toBeNull();
   });
   it("opens a provider and returns to the index", async () => {
     const user = userEvent.setup(); render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    await user.click(await screen.findByRole("button", { name: "Claude Code" }));
+    const table = await screen.findByRole("table", { name: "Providers" });
+    await user.click(within(table).getByRole("button", { name: "Open Claude Code" }));
     expect(await screen.findByRole("heading", { name: "Claude Code" })).toBeVisible();
-    await user.click(await screen.findByRole("tab", { name: "Connections" }));
     expect(await screen.findByText("/opt/work")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "All providers" }));
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
@@ -269,22 +242,93 @@ describe("provider pages", () => {
   });
   it("opens a provider from the keyboard and Escape returns focus to its trigger", async () => {
     const user = userEvent.setup(); render(<ProvidersSection />);
-    await screen.findByRole("table", { name: "Providers" });
-    const trigger = await screen.findByRole("button", { name: "Claude Code" });
+    const table = await screen.findByRole("table", { name: "Providers" });
+    const trigger = within(table).getByRole("button", { name: "Open Claude Code" });
     trigger.focus();
     expect(trigger).toHaveFocus();
     await user.keyboard("{Enter}");
     const heading = await screen.findByRole("heading", { name: "Claude Code" });
     await waitFor(() => expect(heading).toHaveFocus());
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Claude Code" })).toHaveFocus());
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "Providers" })).getByRole("button", { name: "Open Claude Code" })).toHaveFocus());
     expect(await screen.findByRole("table", { name: "Providers" })).toBeVisible();
   });
 });
 
 describe("local ACP command removal", () => {
   const localAcpEntry = { id: "acp_custom", driver: "_local_acp", name: "Custom ACP", enabled: true, program: "/opt/custom-acp" };
-  const seedLocalAcp = async () => {
+  it("manages a parentless local command in the index even after turning it off", async () => {
+    const user = userEvent.setup();
+    seedPreference(mock, "provider_instances", [...entries(), localAcpEntry]);
+    await report([...engines(), engine({ id: "acp_custom", name: "Custom ACP", tier: "acp", instance_of: "_local_acp" })]);
+    render(<ProvidersSection />);
+    const index = within(await settled());
+    const row = within((await index.findByText("via ACP")).closest("tr")!);
+    expect(row.getByText("Custom ACP")).toBeVisible();
+    expect((await row.findByText("Limited")).closest(".pw-pill")).toBeVisible();
+    expect(row.queryByRole("button", { name: "Open Custom ACP" })).toBeNull();
+    expect(index.queryByRole("button", { name: /Edit .*Work/ })).toBeNull();
+    const toggle = row.getByRole("switch", { name: "Use Custom ACP" });
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(inUseWrites()).toEqual([["acp_custom"]]);
+    await user.click(row.getByRole("button", { name: "Edit Custom ACP" }));
+    expect(await screen.findByRole("textbox", { name: "Executable" })).toHaveValue(localAcpEntry.program);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    expect(instanceWrites()).toEqual([]);
+  });
+
+  it.each([true, false])("derives command use from mixed project lists (off in both projects = %s)", async (bothOff) => {
+    seedPreference(mock, "provider_instances", [localAcpEntry]);
+    await report([engine({ id: "acp_custom", name: "Custom ACP", tier: "acp", instance_of: "_local_acp" })]);
+    const handle = mock.handle.bind(mock);
+    vi.spyOn(mock, "handle").mockImplementation((method, url, body, confirm) => {
+      const result = handle(method, url, body, confirm);
+      if (url === "/api/settings/preferences/query") {
+        const row = (result.body as ScopedPreferencesResult).rows.find((entry) => entry.key === "disabled_engines");
+        if (row) {
+          row.value = null;
+          row.mixed = true;
+          row.members = [["acp_custom"], bothOff ? ["acp_custom", "claude"] : ["claude"]].map((value, index) => ({
+            project_id: String(index), name: String(index), view: { ...row.environment, value },
+          }));
+        }
+      }
+      return result;
+    });
+    render(<ProvidersSection />);
+    const row = within((await within(await settled()).findByText("via ACP")).closest("tr")!);
+    if (bothOff) {
+      const toggle = await row.findByRole("switch", { name: "Use Custom ACP" });
+      expect(toggle).not.toBeChecked();
+      expect(toggle).toBeDisabled();
+    } else {
+      expect(await row.findByText("Mixed")).toBeVisible();
+      expect(row.queryByRole("switch")).toBeNull();
+    }
+    expect(inUseWrites()).toEqual([]);
+  });
+
+  it("keeps a disabled command editable and removable without claiming a runtime", async () => {
+    const user = userEvent.setup();
+    const peers = entries();
+    seedPreference(mock, "provider_instances", [...peers, { ...localAcpEntry, enabled: false }]);
+    await report([]);
+    render(<ProvidersSection />);
+    const row = within((await within(await settled()).findByText("via ACP")).closest("tr")!);
+    expect(row.getByText("Disabled")).toBeVisible();
+    expect(row.queryByRole("switch")).toBeNull();
+    expect(row.getByRole("button", { name: "Edit Custom ACP" })).toBeEnabled();
+    await user.click(row.getByRole("button", { name: "Remove Custom ACP" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Custom ACP?" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(entries()).toEqual(peers));
+    expect(instanceWrites()).toHaveLength(1);
+  });
+
+  const seedLocalAcp = async (parentless = false) => {
     seedPreference(mock, "provider_instances", [
       { id: "work", driver: "claude", name: "Work", enabled: false, forward: "mine", program: "/opt/work" },
       localAcpEntry,
@@ -292,11 +336,11 @@ describe("local ACP command removal", () => {
     ]);
     await report([
       ...engines(),
-      engine({ id: "acp_custom", name: "Custom ACP", tier: "acp", path: "/opt/custom-acp" }),
+      engine({ id: "acp_custom", name: "Custom ACP", tier: "acp", path: "/opt/custom-acp", instance_of: parentless ? "_local_acp" : undefined }),
     ]);
   };
 
-  it("shows Edit and Remove for a named local ACP account in Connections", async () => {
+  it("shows Edit and Remove for a named local ACP account in Account & Connection", async () => {
     const user = userEvent.setup();
     await seedLocalAcp();
     render(<ProvidersSection />);
@@ -352,16 +396,39 @@ describe("local ACP command removal", () => {
     expect(screen.getByRole("dialog", { name: "Remove Custom ACP?" })).toBeVisible();
   });
 
-  it("disables Remove with an explanation when a thread is running on the _local_acp engine", async () => {
+  it.each(["index", "connections"])("guards Remove for a running local ACP command in %s", async (surface) => {
     const user = userEvent.setup();
-    await seedLocalAcp();
+    await seedLocalAcp(surface === "index");
     useWorkspace.setState({
-      threads: { t1: { id: "t1", title: "Debug build", engine: "acp_custom", active_run: { id: "r1" } } as never },
+      threads: {
+        t1: {
+          id: "t1",
+          project_id: "p1",
+          title: "Debug build",
+          engine: "acp_custom",
+          model: null,
+          cwd: "/code/app",
+          worktree: null,
+          skill_profile: null,
+          scratch: false,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+          last_run_state: "running",
+          active_run: {
+            id: "r1",
+            thread_id: "t1",
+            state: "running",
+            error: null,
+            started_at: "2026-01-01T00:00:00Z",
+            ended_at: null,
+          },
+        },
+      },
     });
     let unmount: (() => void) | undefined;
     try {
       ({ unmount } = render(<ProvidersSection />));
-      await openAccounts(user, "Custom ACP");
+      if (surface === "connections") await openAccounts(user, "Custom ACP");
       await screen.findByRole("switch", { name: "Use Custom ACP" });
       const remove = await screen.findByRole("button", { name: "Remove Custom ACP" });
       expect(remove).toBeDisabled();
@@ -440,10 +507,9 @@ describe("extended instance editor fields", () => {
           { id: "p-app", name: "App Repo", path: "/code/app", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-01-01T00:00:00Z" },
           { id: "p-api", name: "API Repo", path: "/code/api", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-01-01T00:00:00Z" },
         ],
-        status: "ready",
         error: null,
-        refreshing: false,
-      } as never,
+        loading: false,
+      },
     });
     render(<ProvidersSection />);
     await openAccounts(user, "Claude Code");
@@ -489,8 +555,8 @@ describe("extended instance editor fields", () => {
     }));
 
     // Antigravity: auth_method, gcp_project, gcp_location
-    await user.click(await screen.findByRole("button", { name: "Antigravity" }));
-    await user.click(await screen.findByRole("tab", { name: "Connections" }));
+    await user.click(screen.getByRole("button", { name: "All providers" }));
+    await openAccounts(user, "Antigravity");
     await user.click(await screen.findByRole("button", { name: "Edit Antigravity · Enterprise" }));
     dialog = await screen.findByRole("dialog");
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Auth method" }), "vertex");

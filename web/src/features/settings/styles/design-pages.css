@@ -1,34 +1,3 @@
-/* The Claude path choices: the frame draws two setting rows, the SDK one carrying Default. */
-.claude-path-choices {
-  display: flex;
-  flex-direction: column;
-}
-.claude-path-choice {
-  justify-content: flex-start;
-  gap: 12px;
-  cursor: pointer;
-}
-.claude-path-choice .set-radio {
-  margin-top: 0;
-}
-.claude-path-choice[aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.6;
-}
-.claude-path-label {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.claude-path-help,
-.claude-path-next {
-  padding: 0 0 8px;
-}
-.claude-path-host {
-  margin-top: 12px;
-}
 .set-radio {
   display: inline-block;
   position: relative;
@@ -94,6 +63,8 @@
   border-radius: var(--radius-md);
   background: var(--color-surface);
   color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -105,10 +76,12 @@
   flex-direction: column;
   margin: 8px 0 2px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-10);
   background: var(--color-sunken);
   color: var(--color-textSoft);
-  font: 11.5px/1.65 var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 .pa-log b {
@@ -121,84 +94,7 @@
 .pa-cap {
   padding: 8px 0 2px;
   color: var(--color-muted);
-  font-size: 11.5px;
-}
-
-/* The breadcrumb above the page title, and the way back that replaces it on a sub-page in a narrow window (pb-k55-*). */
-.settings-crumbs {
-  flex: none;
-  width: 100%;
-  max-width: 680px;
-  margin-inline: auto;
-  padding: 18px 24px 0;
-  color: var(--color-muted);
-  font-size: var(--text-meta);
-}
-.settings-crumbs ol {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.settings-crumbs li {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-.settings-crumbs a {
-  color: var(--color-muted);
-  text-decoration: none;
-}
-.settings-crumbs a:hover {
-  color: var(--color-text);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.settings-crumbs a:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
-.settings-crumbs b {
-  color: var(--color-text);
-  font-weight: 500;
-}
-.settings-crumbs-back {
-  width: 100%;
-  max-width: 680px;
-  margin-inline: auto;
-  padding: 18px 16px 0;
-}
-.settings-crumbs-back a {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  color: var(--color-textSoft);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  white-space: nowrap;
-}
-.settings-crumbs + .settings-head {
-  padding-top: 6px;
-}
-@media (min-width: 900px) {
-  .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-crumbs {
-    padding-right: max(32px, calc(var(--bar-end-w, 0px) + 26px));
-  }
-}
-@media (min-width: 641px) and (max-width: 899px) {
-  .settings-crumbs,
-  .settings-crumbs-back {
-    padding-inline: 20px;
-  }
-  .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-crumbs {
-    padding-right: max(20px, calc(var(--bar-end-w, 0px) + 26px));
-  }
+  font-size: var(--text-caption);
 }
 
 /* The note for an address Settings does not have. */
@@ -216,7 +112,6 @@
 }
 
 @media (max-width: 640px) {
-  .settings-crumbs { padding: 12px 16px 0; }
   .settings-note { flex-wrap: wrap; }
   .settings-note > span { flex: 1 1 100%; }
 }
@@ -227,7 +122,7 @@
 .settings-page [data-anchored="true"] {
   margin-inline: -12px;
   padding-inline: 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-10);
   background: var(--color-selected);
   box-shadow: inset 0 0 0 2px var(--color-blueSolid);
   outline: none;
@@ -248,30 +143,9 @@
   .settings-page [data-anchored="true"]:focus-visible { outline: 2px solid CanvasText; outline-offset: -2px; }
 }
 
-/* Theme editor: the element inspector (parity K15). Settings is hidden while picking so the app behind it can be pointed at.
-   `!important` is required to beat base.css's `[hidden] { display: none !important; }`, and `contents` preserves shell.css's `.main-view` layout. */
-html[data-inspecting] .settings-page { display: none; }
-html[data-inspecting] .main-view[hidden] { display: contents !important; }
-.inspector-layer { position: fixed; inset: 0; z-index: 2000; pointer-events: none; }
-.inspector-dim { position: absolute; inset: 0; background: color-mix(in srgb, var(--color-text) 18%, transparent); }
-.inspector-outline { position: fixed; outline: 2px solid var(--color-blue); outline-offset: -1px; background: color-mix(in srgb, var(--color-blue) 10%, transparent); }
-.inspector-tip { position: fixed; padding: 2px 8px; border-radius: var(--radius-5); background: var(--color-primary); color: var(--color-onAccent); font-size: 11.5px; font-family: var(--font-mono); white-space: nowrap; }
-.inspector-bar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 10px; background: var(--color-background); border: 1px solid var(--color-borderStrong); box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18); pointer-events: auto; max-width: calc(100vw - 32px); }
-.inspector-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-sunken); }
-.inspector-card p { margin: 0; }
-.inspector-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.inspector-card-head code { color: var(--color-muted); font-size: 11.5px; }
-.tkn[data-picked] { outline: 2px solid var(--color-blue); outline-offset: 4px; border-radius: var(--radius-5); }
-
 /* Target size (WCAG 2.2 AA 2.5.8): the small text controls in Settings are at least the designed hit size (--hit, 28 px,
    above the 24 px minimum), so a click lands without widening the type or the row. */
 .settings-page :is(.set-link, .set-red-link, .set-row-open, .tg-toggle, .tg-open-skills) {
-  min-height: var(--hit);
-  min-width: var(--hit);
-}
-.settings-page .settings-crumbs a {
-  display: inline-flex;
-  align-items: center;
   min-height: var(--hit);
   min-width: var(--hit);
 }

@@ -81,8 +81,30 @@ fn map_failure(failure: Failure) -> InstanceSecretError {
     }
 }
 
+/// Prefix reserving harness-managed keychain slots (`harness:{profile_id}`).
+pub const HARNESS_SECRET_INSTANCE_PREFIX: &str = "harness:";
+
+/// Returns `true` when `profile_id` is safe for a harness keychain account
+/// (`[A-Za-z0-9][A-Za-z0-9._-]{0,63}` without `..`).
+pub fn valid_harness_profile_id(profile_id: &str) -> bool {
+    let mut chars = profile_id.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && profile_id.len() <= 64
+        && !profile_id.contains("..")
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Accepts either a CLI provider instance ID or a reserved `harness:{profile_id}` slot.
+pub(crate) fn valid_secret_instance_id(instance_id: &str) -> bool {
+    if let Some(profile_id) = instance_id.strip_prefix(HARNESS_SECRET_INSTANCE_PREFIX) {
+        valid_harness_profile_id(profile_id)
+    } else {
+        valid_instance_id(instance_id)
+    }
+}
+
 fn check_instance_id(instance_id: &str) -> Result<(), InstanceSecretError> {
-    if valid_instance_id(instance_id) {
+    if valid_secret_instance_id(instance_id) {
         Ok(())
     } else {
         Err(InstanceSecretError::InvalidInstanceId)
@@ -190,7 +212,7 @@ impl InstanceSecrets {
     ) -> Result<InstanceSecretStatus, InstanceSecretError> {
         check_instance_id(instance_id)?;
         check_env_key(key)?;
-        if value.is_empty() || value.len() > MAX_VALUE_BYTES || value.contains('\0') {
+        if value.trim().is_empty() || value.len() > MAX_VALUE_BYTES || value.contains('\0') {
             return Err(InstanceSecretError::InvalidValue);
         }
         let mut keys = self.read_index(instance_id).map_err(map_failure)?;
@@ -381,6 +403,10 @@ mod tests {
         }
         assert_eq!(
             secrets.save("work", "OPENAI_API_KEY", ""),
+            Err(InstanceSecretError::InvalidValue)
+        );
+        assert_eq!(
+            secrets.save("work", "OPENAI_API_KEY", "   \t\n  "),
             Err(InstanceSecretError::InvalidValue)
         );
         assert_eq!(

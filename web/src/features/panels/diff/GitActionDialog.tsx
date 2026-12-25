@@ -5,6 +5,7 @@ import type { GitActionResult, GitPhase, Thread } from "../../../api/types";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { useWorkspace } from "../../../product/state/workspace";
+import { ForgeIdentityBanner } from "../../../product/ui/forge-identity/ForgeIdentityBanner";
 import { Button, Field } from "../../../ui/controls";
 import { Dialog } from "../../../ui/Dialog";
 import { NativeSelect } from "../../../ui/native";
@@ -44,8 +45,10 @@ export function GitActionDialog({ thread, plan, repo, initialTitle = "", onClose
   const [body, setBody] = useState("");
   const [base, setBase] = useState("");
   const [busy, setBusy] = useState(false);
+  const [identityBlocked, setIdentityBlocked] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GitActionResult | null>(null);
+  const needsRemoteWrite = plan.push || plan.pull;
   const branches = useAsync(`git-bases:${thread.id}${repo?.id === undefined ? "" : `:${repo.id}`}`, (signal) => (repo?.id === undefined ? api.branches(thread.id, signal) : api.branches(thread.id, signal, repo.id)));
   const bases = (branches.data ?? []).filter((branch) => !branch.remote && !branch.current);
   const run = async () => {
@@ -91,12 +94,20 @@ export function GitActionDialog({ thread, plan, repo, initialTitle = "", onClose
           <Button onClick={onClose} disabled={busy}>
             Cancel
           </Button>
-          <Button tone="primary" busy={busy} onClick={() => void run()}>
+          <Button tone="primary" busy={busy} disabled={needsRemoteWrite && identityBlocked} onClick={() => void run()}>
             {plan.title}
           </Button>
         </>
       }
     >
+      {needsRemoteWrite ? (
+        <ForgeIdentityBanner
+          projectId={thread.project_id}
+          repoId={repo?.id}
+          onBlockedChange={setIdentityBlocked}
+          onManageAccounts={onClose}
+        />
+      ) : null}
       {repo ? <p className="field-hint">Acts on {repo.name} only.</p> : null}
       {plan.commit || plan.pull ? <p>Leave blank to auto-generate (uses engine usage; falls back to the thread title).</p> : null}
       {plan.commit ? (

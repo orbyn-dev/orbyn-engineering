@@ -273,10 +273,8 @@ export function MemoryDrawer({
  */
 export function ThreadMemoryButton({
   projectId,
-  projectName: _projectName,
 }: {
   projectId: string;
-  projectName?: string | null;
 }) {
   return (
     <NativeButton

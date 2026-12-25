@@ -1,10 +1,10 @@
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type DialogHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { toFailure } from "../lib/useAsync";
 import { X } from "lucide-react";
 import { Button, IconButton, type ButtonTone } from "./controls";
 import { tabbables } from "./focusReturn";
 
-interface DialogProps {
+type DialogProps = Omit<DialogHTMLAttributes<HTMLDialogElement>, "title" | "onClose"> & {
   title: ReactNode;
   /** Explicit dialog element id, for a trigger's aria-controls. */
   id?: string;
@@ -17,9 +17,11 @@ interface DialogProps {
   showClose?: boolean;
   /** Extra classes on the dialog element, for a surface wider than a form. */
   className?: string;
+  /** Allows backdrop click-to-close even when the dialog holds a search input or footer. */
+  dismissOnBackdrop?: boolean;
   children: ReactNode;
   footer?: ReactNode;
-}
+};
 
 const TEXT_FIELD = 'textarea, [contenteditable=""], [contenteditable="true"], input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="range"], [type="color"], [type="file"], [type="hidden"])';
 const holdsTextField = (dialog: HTMLElement) => dialog.querySelector(TEXT_FIELD) !== null;
@@ -37,25 +39,39 @@ const usable = (element: HTMLElement | null): element is HTMLElement => {
  * there is nothing to dismiss it, so the header carries Close and a tap on the
  * backdrop closes it, unless it holds a text field. A dialog with footer actions has neither.
  */
-export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, children, footer }: DialogProps) {
+export function Dialog({ title, id, describedBy, onClose, busy, showClose, className, dismissOnBackdrop, children, footer, ...rest }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const mounted = useRef(false);
+  const openerRef = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const hasClose = showClose ?? !footer;
 
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    dialog.showModal();
-    // One deterministic initial focus: an explicit target, an autofocus field, else the first tabbable
-    // (the header Close on a footerless dialog, the first field on a form).
-    const preferred = dialog.querySelector<HTMLElement>("[data-dialog-focus], [autofocus]");
-    if (preferred) preferred.focus();
-    else tabbables(dialog)[0]?.focus();
+    mounted.current = true;
+    if (!dialog.open) {
+      openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      dialog.showModal();
+      // One deterministic initial focus: an explicit target, an autofocus field, else the first tabbable
+      // (the header Close on a footerless dialog, the first field on a form).
+      const preferred = dialog.querySelector<HTMLElement>("[data-dialog-focus], [autofocus]");
+      if (preferred) preferred.focus();
+      else tabbables(dialog)[0]?.focus();
+    }
     return () => {
-      if (dialog.open) dialog.close();
-      const target = usable(opener) ? opener : document.querySelector<HTMLElement>("[data-page-title]");
-      target?.focus();
+      mounted.current = false;
+      // StrictMode tears down and re-runs layout effects synchronously on the same <dialog>;
+      // closing immediately would blur the auto-focused first field and fire premature validation.
+      queueMicrotask(() => {
+        if (mounted.current) return;
+        if (dialog.open) dialog.close();
+        const active = document.activeElement;
+        if (active && active !== document.body && active !== document.documentElement && active !== dialog && !dialog.contains(active)) return;
+        const opener = openerRef.current;
+        const target = usable(opener) ? opener : document.querySelector<HTMLElement>("[data-page-title]");
+        target?.focus();
+      });
     };
   }, []);
 
@@ -90,8 +106,9 @@ export function Dialog({ title, id, describedBy, onClose, busy, showClose, class
     <dialog
       ref={ref}
       id={id}
+      {...rest}
       className={["dialog", className ?? ""].filter(Boolean).join(" ")}
-      aria-labelledby={titleId}
+      aria-labelledby={rest["aria-label"] ? undefined : titleId}
       aria-describedby={describedBy}
       aria-busy={busy || undefined}
       onKeyDown={keepFocusInside}
@@ -103,8 +120,9 @@ export function Dialog({ title, id, describedBy, onClose, busy, showClose, class
       }}
       onClick={(event) => {
         // Only the backdrop reports the dialog itself as the target.
-        // A footerless dialog holding a text field keeps what was typed: only Escape or Close ends it.
-        if (!footer && !busy && event.target === event.currentTarget && !holdsTextField(event.currentTarget)) onClose();
+        // A footerless dialog holding a text field keeps what was typed: only Escape or Close ends it, unless dismissOnBackdrop opts in.
+        const allowBackdrop = dismissOnBackdrop ?? (!footer && !holdsTextField(event.currentTarget));
+        if (allowBackdrop && !busy && event.target === event.currentTarget) onClose();
       }}
     >
       <header className="dialog-head">

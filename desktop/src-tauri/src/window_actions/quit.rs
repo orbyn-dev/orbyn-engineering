@@ -8,6 +8,20 @@ use url::Url;
 #[derive(Default)]
 pub struct Guard(Mutex<Gate>);
 
+#[derive(Debug, PartialEq, Eq)]
+enum ReloadRequest {
+    Immediate,
+    Blocked,
+    Prompt { id: u32, force: bool },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ReloadDecision {
+    Stale,
+    Cancelled,
+    Reload { force: bool },
+}
+
 #[derive(Default)]
 struct Gate {
     armed: bool,
@@ -15,6 +29,7 @@ struct Gate {
     pending: Option<u32>,
     approved: bool,
     navigation: Option<(u32, u64, Url)>,
+    reload: Option<(u32, bool)>,
     install: Option<(u32, mpsc::SyncSender<bool>)>,
 }
 
@@ -42,6 +57,7 @@ impl Gate {
         if !self.armed
             || self.pending.is_some()
             || self.navigation.is_some()
+            || self.reload.is_some()
             || self.install.is_some()
         {
             return None;
@@ -56,9 +72,50 @@ impl Gate {
         self.install.as_ref().is_some_and(|(expected, sender)| {
             *expected == id
                 && sender
-                    .try_send(allow && self.navigation.is_none() && self.pending.is_none())
+                    .try_send(
+                        allow
+                            && self.navigation.is_none()
+                            && self.pending.is_none()
+                            && self.reload.is_none(),
+                    )
                     .is_ok()
         })
+    }
+
+    fn request_reload(&mut self, force: bool) -> ReloadRequest {
+        if self.install.is_some() || self.navigation.is_some() || self.pending.is_some() {
+            return ReloadRequest::Blocked;
+        }
+        if !self.armed {
+            return ReloadRequest::Immediate;
+        }
+        if let Some((id, existing_force)) = self.reload {
+            let combined = existing_force || force;
+            self.reload = Some((id, combined));
+            return ReloadRequest::Prompt {
+                id,
+                force: combined,
+            };
+        }
+        let id = self.issue();
+        self.reload = Some((id, force));
+        ReloadRequest::Prompt { id, force }
+    }
+
+    fn resolve_reload(&mut self, id: u32, approve: bool) -> ReloadDecision {
+        let Some((expected, force)) = self.reload else {
+            return ReloadDecision::Stale;
+        };
+        if expected != id {
+            return ReloadDecision::Stale;
+        }
+        self.reload = None;
+        if approve {
+            self.armed = false;
+            ReloadDecision::Reload { force }
+        } else {
+            ReloadDecision::Cancelled
+        }
     }
 
     fn request(&mut self) -> Option<u32> {
@@ -84,6 +141,7 @@ impl Gate {
     fn reset(&mut self) {
         self.install = None;
         self.navigation = None;
+        self.reload = None;
         self.armed = false;
         self.pending = None;
         self.approved = false;
@@ -115,6 +173,81 @@ fn notify(window: &WebviewWindow, event: &str, id: u32) -> tauri::Result<()> {
     window.eval(format!(
         "window.dispatchEvent(new CustomEvent('orbyn:code-{event}',{{detail:{id}}}))"
     ))
+}
+
+fn notify_reload(window: &WebviewWindow, id: u32, force: bool) -> tauri::Result<()> {
+    let force = if force { "true" } else { "false" };
+    window.eval(format!(
+        "window.dispatchEvent(new CustomEvent('orbyn:code-reload',{{detail:{{id:{id},force:{force}}}}}))"
+    ))
+}
+
+fn execute_reload(window: &WebviewWindow, force: bool) -> tauri::Result<()> {
+    if window.label() == "main" {
+        crate::snap_overlay::clear(window);
+    }
+    if force {
+        window.reload()
+    } else {
+        window.eval("location.reload()")
+    }
+}
+
+/// Guards `"main"` reloads behind `CodeQuitGuard` when armed; viewers and unarmed documents reload immediately.
+/// Active install, reconnect, or quit transitions block reload without executing or issuing a nonce.
+pub fn request_reload(app: &AppHandle, window: &WebviewWindow, force: bool) {
+    if window.label() != "main" {
+        let _ = execute_reload(window, force);
+        return;
+    }
+    let outcome = app
+        .state::<Guard>()
+        .0
+        .lock()
+        .expect("quit guard")
+        .request_reload(force);
+    match outcome {
+        ReloadRequest::Immediate => {
+            let _ = execute_reload(window, force);
+        }
+        ReloadRequest::Blocked => {}
+        ReloadRequest::Prompt { id, force } => {
+            if notify_reload(window, id, force).is_err() {
+                crate::reveal(app);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn resolve_code_reload(
+    app: AppHandle,
+    window: WebviewWindow,
+    id: u32,
+    approve: bool,
+) -> Result<(), &'static str> {
+    crate::presence::require_caller(&window).map_err(|_| "forbidden")?;
+    let state = app.state::<Guard>();
+    let decision = state
+        .0
+        .lock()
+        .expect("quit guard")
+        .resolve_reload(id, approve);
+    match decision {
+        ReloadDecision::Stale => Err("stale reload request"),
+        ReloadDecision::Cancelled => Ok(()),
+        ReloadDecision::Reload { force } => {
+            if execute_reload(&window, force).is_err() {
+                let mut gate = state.0.lock().expect("quit guard");
+                if !gate.armed && gate.reload.is_none() && gate.next == id {
+                    gate.armed = true;
+                    gate.reload = Some((id, force));
+                }
+                return Err("failed to reload");
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Held across the blocking, platform-specific installer. A failed install or
@@ -163,6 +296,9 @@ pub fn page_load(window: WebviewWindow, payload: tauri::webview::PageLoadPayload
             .lock()
             .expect("quit guard")
             .reset();
+        if window.label() == "main" {
+            crate::menu::apply_code_menu_state(window.app_handle(), false);
+        }
     }
 }
 
@@ -303,5 +439,81 @@ mod tests {
         gate.reset();
         assert!(!gate.acknowledge(id, true));
         assert!(answer.try_recv().is_err());
+    }
+
+    #[test]
+    fn unarmed_reload_runs_immediately_and_armed_reload_checks_nonce_cancel_and_approve() {
+        let mut gate = Gate::default();
+        assert_eq!(gate.request_reload(false), ReloadRequest::Immediate);
+        assert_eq!(gate.resolve_reload(1, true), ReloadDecision::Stale);
+
+        gate.armed = true;
+        let ReloadRequest::Prompt { id, force } = gate.request_reload(false) else {
+            panic!("expected armed reload prompt");
+        };
+        assert!(!force);
+        // Repeated reload reuses the live nonce and upgrades force if Shift was pressed.
+        assert_eq!(
+            gate.request_reload(true),
+            ReloadRequest::Prompt { id, force: true }
+        );
+        assert_eq!(gate.resolve_reload(id + 1, true), ReloadDecision::Stale);
+        assert!(gate.armed);
+
+        // Cancel clears pending reload while keeping the guard armed.
+        assert_eq!(gate.resolve_reload(id, false), ReloadDecision::Cancelled);
+        assert!(gate.armed);
+        assert_eq!(gate.resolve_reload(id, true), ReloadDecision::Stale);
+
+        // Next request issues a fresh nonce; approving disarms and returns the force flag.
+        let ReloadRequest::Prompt {
+            id: next,
+            force: next_force,
+        } = gate.request_reload(false)
+        else {
+            panic!("expected second reload prompt");
+        };
+        assert_ne!(id, next);
+        assert!(!next_force);
+        assert_eq!(
+            gate.resolve_reload(next, true),
+            ReloadDecision::Reload { force: false }
+        );
+        assert!(!gate.armed);
+        assert_eq!(gate.resolve_reload(next, true), ReloadDecision::Stale);
+    }
+
+    #[test]
+    fn reload_is_blocked_during_active_install_navigation_or_quit_and_cleared_on_reset() {
+        let mut gate = Gate {
+            armed: true,
+            ..Default::default()
+        };
+        // Blocked during active install.
+        let (install_id, _rx) = gate.check_install().expect("install");
+        assert_eq!(gate.request_reload(false), ReloadRequest::Blocked);
+        assert_eq!(gate.request_reload(true), ReloadRequest::Blocked);
+        assert!(gate.acknowledge(install_id, true));
+        gate.install = None;
+
+        // Blocked during pending reconnect navigation.
+        let url = crate::desktop_origin::startup();
+        let _nav = gate.redirect(1, url);
+        assert_eq!(gate.request_reload(false), ReloadRequest::Blocked);
+        gate.navigation = None;
+
+        // Blocked during pending quit confirmation.
+        let quit_id = gate.request().expect("quit");
+        assert_eq!(gate.request_reload(true), ReloadRequest::Blocked);
+        assert!(gate.resolve(quit_id, false));
+
+        // Once idle again, reload prompts and blocks install until reset.
+        let ReloadRequest::Prompt { id, .. } = gate.request_reload(true) else {
+            panic!("expected reload prompt once idle");
+        };
+        assert!(gate.check_install().is_none());
+        gate.reset();
+        assert!(!gate.armed);
+        assert_eq!(gate.resolve_reload(id, true), ReloadDecision::Stale);
     }
 }

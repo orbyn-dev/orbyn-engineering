@@ -108,9 +108,9 @@
 }
 
 .sem-cert-signoff.is-ok {
-  background: var(--sem-add-bg);
-  border: 1px solid var(--sem-add-bd);
-  color: var(--sem-add);
+  background: var(--color-selected);
+  border: 1px solid var(--color-borderStrong);
+  color: var(--color-text);
 }
 
 .sem-cert-sec {
@@ -202,27 +202,27 @@
 }
 
 .sem-cert-ck.is-mod {
-  color: var(--sem-mod);
-  background: var(--sem-mod-bg);
-  border-color: var(--sem-mod-bd);
+  color: var(--color-text);
+  background: var(--color-selected);
+  border-color: var(--color-borderStrong);
 }
 
 .sem-cert-ck.is-add {
-  color: var(--sem-add);
-  background: var(--sem-add-bg);
-  border-color: var(--sem-add-bd);
+  color: var(--color-text);
+  background: var(--color-sunken);
+  border-color: var(--color-borderStrong);
 }
 
 .sem-cert-ck.is-ren {
-  color: var(--sem-ren);
-  background: var(--sem-ren-bg);
-  border-color: var(--sem-ren-bd);
+  color: var(--color-warnText);
+  background: var(--color-warnSoft);
+  border-color: var(--color-warnBorder);
 }
 
 .sem-cert-ck.is-del {
-  color: var(--sem-del);
-  background: var(--sem-del-bg);
-  border-color: var(--sem-del-bd);
+  color: var(--color-danger);
+  background: var(--color-dangerSoft);
+  border-color: var(--color-dangerBorder);
 }
 
 .sem-cert-warn {
@@ -334,7 +334,7 @@
   font-variant-ligatures: none;
   font-size: 11px;
   font-weight: 500;
-  color: var(--sem-add);
+  color: var(--color-text);
   white-space: nowrap;
   flex: none;
 }

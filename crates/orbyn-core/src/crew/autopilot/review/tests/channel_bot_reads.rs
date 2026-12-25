@@ -176,7 +176,6 @@ async fn autopilot_approves_sem_read_tools_inside_worktree_and_rejects_escaped_f
                 execution_policy: Default::default(),
                 turns_used: 1,
                 step_count: 0,
-                turn_budget_hit: false,
             },
         );
     }

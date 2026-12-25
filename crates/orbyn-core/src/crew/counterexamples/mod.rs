@@ -7,6 +7,13 @@
 //! simulation as a passing browser test, and never lets a stale, cancelled or interrupted run
 //! become a pass. Futures stays synthetic and separate.
 
+mod automation;
+#[cfg(test)]
+#[path = "automation/tests.rs"]
+mod automation_tests;
+#[cfg(test)]
+#[path = "automation/verification_tests.rs"]
+mod automation_verification_tests;
 mod comparison;
 mod context;
 #[cfg(test)]
@@ -14,11 +21,17 @@ mod context_tests;
 #[cfg(test)]
 mod draft_tool_tests;
 mod finding;
-pub(crate) mod kernel;
+#[cfg(test)]
+mod hardening_tests;
+#[cfg(test)]
+#[path = "automation/p6_budget_tests.rs"]
+mod p6_budget_tests;
 pub mod reality;
 #[cfg(test)]
 mod repair_tests;
 pub mod runner;
+#[cfg(test)]
+mod runner_pin_tests;
 mod runtime;
 #[cfg(test)]
 mod runtime_tests;
@@ -42,7 +55,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use orbyn_contracts::{CounterexampleProject, CounterexampleRunnerStatus, RunnerCapabilities};
+use orbyn_contracts::{
+    CounterexampleFinding, CounterexampleProject, CounterexampleRetentionReport,
+    CounterexampleRetentionRequest, CounterexampleRun, CounterexampleRunReport,
+    CounterexampleRunnerStatus, CounterexampleScenario, RunnerCapabilities,
+};
 
 use crate::app::Core;
 use crate::error::Result;
@@ -50,12 +67,40 @@ use crate::error::Result;
 /// How long a verified capability list is reused. A runner restart or update is re-probed after this.
 const CAPABILITIES_TTL: Duration = Duration::from_secs(30);
 
+impl Core {
+    /// Proposes a counterexample finding for a finished run without writing to storage.
+    pub fn propose_counterexample_finding(
+        &self,
+        scenario: &CounterexampleScenario,
+        run: &CounterexampleRun,
+        report: &CounterexampleRunReport,
+    ) -> Option<CounterexampleFinding> {
+        finding_from_run(scenario, run, report)
+    }
+}
+
+/// Runner, pinned digest and monotonic generation updated together so an in-flight capability
+/// probe always compares against its own pinned digest and never overwrites a newer runner's cache.
+#[derive(Default)]
+struct RunnerSlot {
+    runner: Option<Arc<dyn ScenarioRunner>>,
+    pinned_digest: Option<String>,
+    generation: u64,
+}
+
+/// Cached capability probe tagged with the runner generation it was observed for.
+struct CachedCapabilities {
+    generation: u64,
+    at: Instant,
+    result: std::result::Result<RunnerCapabilities, String>,
+}
+
 /// Counterexamples runtime state: the approved runner, cached capabilities and per-run cancellation.
 #[derive(Default)]
 pub(crate) struct CounterexamplesRuntime {
-    runner: Mutex<Option<Arc<dyn ScenarioRunner>>>,
+    slot: Mutex<RunnerSlot>,
     cancels: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
-    capabilities: tokio::sync::Mutex<Option<(Instant, Result<RunnerCapabilities, String>)>>,
+    capabilities: Mutex<Option<CachedCapabilities>>,
     /// Serialises one repair dispatch per core so two calls cannot both pass the unlinked check.
     repair_dispatch: tokio::sync::Mutex<()>,
     /// Serialises independent gate verification for one comparison at a time.
@@ -67,7 +112,11 @@ impl std::fmt::Debug for CounterexamplesRuntime {
         f.debug_struct("CounterexamplesRuntime")
             .field(
                 "runner",
-                &self.runner.lock().map(|r| r.is_some()).unwrap_or(false),
+                &self
+                    .slot
+                    .lock()
+                    .map(|s| s.runner.is_some())
+                    .unwrap_or(false),
             )
             .finish()
     }
@@ -76,15 +125,24 @@ impl std::fmt::Debug for CounterexamplesRuntime {
 impl CounterexamplesRuntime {
     /// Installs the person-configured runner. `None` leaves execution unavailable.
     pub(crate) fn configure(&self, config: Option<CounterexampleRunnerConfig>) {
+        let pinned = config
+            .as_ref()
+            .and_then(CounterexampleRunnerConfig::pinned_digest);
         let runner =
             config.map(|config| Arc::new(ProcessRunner::new(config)) as Arc<dyn ScenarioRunner>);
-        *self
-            .runner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = runner;
-        if let Ok(mut cache) = self.capabilities.try_lock() {
-            *cache = None;
+        {
+            let mut slot = self
+                .slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.runner = runner;
+            slot.pinned_digest = pinned;
+            slot.generation = slot.generation.wrapping_add(1);
         }
+        *self
+            .capabilities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     /// Holds the repair dispatch gate through the finding check, task queueing and task recording.
@@ -97,22 +155,47 @@ impl CounterexamplesRuntime {
     }
 
     pub(crate) fn runner(&self) -> Option<Arc<dyn ScenarioRunner>> {
-        self.runner
+        self.slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .runner
             .clone()
+    }
+
+    fn snapshot_runner(&self) -> (u64, Option<Arc<dyn ScenarioRunner>>, Option<String>) {
+        let slot = self
+            .slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            slot.generation,
+            slot.runner.clone(),
+            slot.pinned_digest.clone(),
+        )
+    }
+
+    fn generation(&self) -> u64 {
+        self.slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .generation
     }
 
     /// Test-only replacement; no production path can inject a runner after start.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_runner(&self, runner: Option<Arc<dyn ScenarioRunner>>) {
-        *self
-            .runner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = runner;
-        if let Ok(mut cache) = self.capabilities.try_lock() {
-            *cache = None;
+        {
+            let mut slot = self
+                .slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.runner = runner;
+            slot.generation = slot.generation.wrapping_add(1);
         }
+        *self
+            .capabilities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     pub(crate) fn register_cancel(&self, run_id: &str) -> tokio::sync::watch::Receiver<bool> {
@@ -153,7 +236,8 @@ impl CounterexamplesRuntime {
 impl Core {
     /// Verifies the configured runner's capability list, reusing a fresh probe.
     pub(crate) async fn counterexample_runner_status(&self) -> CounterexampleRunnerStatus {
-        let Some(runner) = self.crew.counterexamples.runner() else {
+        let (generation, Some(runner), pinned_digest) = self.crew.counterexamples.snapshot_runner()
+        else {
             return CounterexampleRunnerStatus {
                 available: false,
                 capabilities: None,
@@ -161,11 +245,17 @@ impl Core {
             };
         };
         {
-            let cache = self.crew.counterexamples.capabilities.lock().await;
-            if let Some((at, result)) = cache.as_ref()
-                && at.elapsed() < CAPABILITIES_TTL
+            let cache = self
+                .crew
+                .counterexamples
+                .capabilities
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(cached) = cache.as_ref()
+                && cached.generation == generation
+                && cached.at.elapsed() < CAPABILITIES_TTL
             {
-                return match result {
+                return match &cached.result {
                     Ok(capabilities) => CounterexampleRunnerStatus {
                         available: true,
                         capabilities: Some(capabilities.clone()),
@@ -180,12 +270,28 @@ impl Core {
             }
         }
         let result = match runner.capabilities().await {
-            Ok(capabilities) => Ok(capabilities),
+            Ok(capabilities) => match pinned_digest {
+                Some(pinned) if !pinned.eq_ignore_ascii_case(&capabilities.digest) => Err(
+                    "The Counterexamples runner does not match the pinned runner digest.".into(),
+                ),
+                _ => Ok(capabilities),
+            },
             Err(failure) => Err(failure.reason),
         };
         {
-            let mut cache = self.crew.counterexamples.capabilities.lock().await;
-            *cache = Some((Instant::now(), result.clone()));
+            let mut cache = self
+                .crew
+                .counterexamples
+                .capabilities
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if self.crew.counterexamples.generation() == generation {
+                *cache = Some(CachedCapabilities {
+                    generation,
+                    at: Instant::now(),
+                    result: result.clone(),
+                });
+            }
         }
         match result {
             Ok(capabilities) => CounterexampleRunnerStatus {
@@ -221,9 +327,106 @@ impl Core {
         })
     }
 
+    /// A person trims the bounded Counterexamples tables to explicit per-list caps. Only the
+    /// oldest terminal rows are removed; a dry run reports counts without deleting or auditing.
+    pub fn crew_counterexample_retention(
+        &self,
+        project: &str,
+        request: CounterexampleRetentionRequest,
+    ) -> Result<CounterexampleRetentionReport> {
+        self.counterexample_access(project)?;
+        self.store.counterexample_retention(project, &request)
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     /// Test-only runner injection, for deterministic core and route tests.
     pub fn set_counterexample_runner_for_test(&self, runner: Option<Arc<dyn ScenarioRunner>>) {
         self.crew.counterexamples.set_runner(runner);
+    }
+}
+
+#[cfg(test)]
+mod cache_race_tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use orbyn_contracts::{RunnerCapabilities, RunnerRequest, RunnerResponse};
+    use tokio::sync::{Notify, watch};
+
+    use super::{RunnerFailure, ScenarioRunner};
+    use crate::app::{Core, CoreConfig};
+
+    struct GatedRunner {
+        name: String,
+        entered: Option<Arc<Notify>>,
+        release: Option<Arc<Notify>>,
+    }
+
+    #[async_trait]
+    impl ScenarioRunner for GatedRunner {
+        async fn capabilities(&self) -> std::result::Result<RunnerCapabilities, RunnerFailure> {
+            if let Some(entered) = &self.entered {
+                entered.notify_one();
+            }
+            if let Some(release) = &self.release {
+                release.notified().await;
+            }
+            Ok(RunnerCapabilities {
+                name: self.name.clone(),
+                version: "1.0.0".into(),
+                digest: "a".repeat(64),
+                fixtures: Vec::new(),
+                max_schedules: 4,
+                budget_ms: 10_000,
+                supports_variants: true,
+            })
+        }
+
+        async fn run(
+            &self,
+            _request: &RunnerRequest,
+            _timeout: Duration,
+            _cancel: watch::Receiver<bool>,
+        ) -> std::result::Result<RunnerResponse, RunnerFailure> {
+            Err(RunnerFailure {
+                reason: "unused".into(),
+                timed_out: false,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_probe_does_not_overwrite_cache_after_runner_reconfigure() {
+        let dir = crate::testing::TempDir::new();
+        let mut cfg = CoreConfig::new(dir.path().to_path_buf(), "http://127.0.0.1:1".into());
+        cfg.crew_preview = true;
+        let core = Arc::new(Core::open(cfg).unwrap());
+
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        core.set_counterexample_runner_for_test(Some(Arc::new(GatedRunner {
+            name: "runner-a".into(),
+            entered: Some(entered.clone()),
+            release: Some(release.clone()),
+        })));
+
+        let probe_core = core.clone();
+        let probe = tokio::spawn(async move { probe_core.counterexample_runner_status().await });
+        entered.notified().await;
+
+        // Swap to runner-b while runner-a's capability probe is in flight.
+        core.set_counterexample_runner_for_test(Some(Arc::new(GatedRunner {
+            name: "runner-b".into(),
+            entered: None,
+            release: None,
+        })));
+        release.notify_one();
+        let first = probe.await.unwrap();
+        assert_eq!(first.capabilities.unwrap().name, "runner-a");
+
+        // Subsequent status read must observe runner-b, never runner-a's stale cached capabilities.
+        let fresh = core.counterexample_runner_status().await;
+        assert_eq!(fresh.capabilities.unwrap().name, "runner-b");
     }
 }

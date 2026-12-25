@@ -1,24 +1,32 @@
 //! Desktop quick launcher and menu-bar popover: global shortcut registration, floating
 //! window lifecycle, and routing actions back to the main application window.
 
+mod overlays;
+mod window_placement;
+pub(crate) use overlays::{hide_overlays, hide_window};
+#[cfg(test)]
+pub use window_placement::{
+    LogicalBounds, launcher_position_in_bounds, popover_position_in_bounds,
+};
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::ipc::{InvokeBody, Request};
 use tauri::webview::WebviewWindowBuilder;
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, Rect, WebviewWindow};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri::{AppHandle, Emitter, Manager, Rect, WebviewWindow};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 
 use crate::snapshot::{Chord, ShortcutKind, shortcut as chord_helpers};
 
 pub const MENUBAR_WINDOW: &str = "menubar";
 pub const LAUNCHER_WINDOW: &str = "quick-launcher";
 
-const MENUBAR_WIDTH: f64 = 340.0;
-const MENUBAR_HEIGHT: f64 = 480.0;
-const LAUNCHER_WIDTH: f64 = 560.0;
-const LAUNCHER_HEIGHT: f64 = 460.0;
+pub(super) const MENUBAR_WIDTH: f64 = 340.0;
+pub(super) const MENUBAR_HEIGHT: f64 = 480.0;
+pub(super) const LAUNCHER_WIDTH: f64 = 560.0;
+pub(super) const LAUNCHER_HEIGHT: f64 = 460.0;
 const BLUR_DEBOUNCE: Duration = Duration::from_millis(200);
 const MAX_DRAFT_CHARS: usize = 4096;
 
@@ -32,10 +40,10 @@ const BAD_KEY: &str = "quick_launcher_shortcut needs a single-character or named
 pub fn default_shortcut() -> Chord {
     Chord {
         kind: ShortcutKind::Chord,
-        key: " ".to_owned(),
-        mod_key: false,
-        shift: false,
-        alt: true,
+        key: "k".to_owned(),
+        mod_key: true,
+        shift: true,
+        alt: false,
         ctrl: false,
     }
 }
@@ -107,6 +115,7 @@ pub struct QuickLauncher {
     settings: Mutex<QuickLauncherSettings>,
     registration: Mutex<Registration>,
     last_menubar_blur: Mutex<Option<Instant>>,
+    idle: overlays::OverlayIdle,
 }
 
 impl Default for QuickLauncher {
@@ -115,6 +124,7 @@ impl Default for QuickLauncher {
             settings: Mutex::new(QuickLauncherSettings::default()),
             registration: Mutex::new(Registration::default()),
             last_menubar_blur: Mutex::new(None),
+            idle: overlays::OverlayIdle::default(),
         }
     }
 }
@@ -133,7 +143,7 @@ pub const fn platform_supported() -> bool {
     cfg!(any(target_os = "macos", windows))
 }
 
-/// Formats a chord for quick-launcher display and alerts: `⌥ Space` on macOS and `Alt+Space` on Windows.
+/// Formats a chord for quick-launcher display and alerts: `⌘⇧K` on macOS and `Ctrl+Shift+K` on Windows.
 pub fn format_shortcut_label(chord: &Chord, platform: &str) -> String {
     let key = match chord.key.as_str() {
         " " | "Space" | "space" => "Space".to_owned(),
@@ -182,20 +192,17 @@ pub fn shortcut_conflict_message(chord: &Chord, platform: &str) -> String {
     format!("Global shortcut {label} is held by another app — choose a new key in Settings.")
 }
 
-pub fn compute_state(
-    settings: &QuickLauncherSettings,
-    registered: bool,
-    message: Option<String>,
-    supported: bool,
-    platform: &'static str,
-) -> QuickLauncherState {
-    QuickLauncherState {
-        supported,
-        platform,
-        shortcut: settings.quick_launcher_shortcut.clone(),
-        shortcut_registered: registered,
-        shortcut_message: message,
-    }
+/// Records whether the requested shortcut registered while keeping any rolled-back live slot.
+fn record_shortcut_result(
+    reg: &mut Registration,
+    label: &str,
+    res: Result<(), crate::desktop_coord::ShortcutApplyError<String>>,
+) {
+    reg.registered = res.is_ok();
+    let kept = reg.shortcut.is_some();
+    reg.message = res
+        .err()
+        .map(|e| chord_helpers::coord_error(label, &e, true, kept));
 }
 
 impl QuickLauncher {
@@ -224,13 +231,13 @@ impl QuickLauncher {
             .lock()
             .map(|guard| (guard.registered, guard.message.clone()))
             .unwrap_or((false, None));
-        compute_state(
-            &settings,
-            registered,
-            message,
-            platform_supported(),
-            current_platform(),
-        )
+        QuickLauncherState {
+            supported: platform_supported(),
+            platform: current_platform(),
+            shortcut: settings.quick_launcher_shortcut,
+            shortcut_registered: registered,
+            shortcut_message: message,
+        }
     }
 
     pub fn configure(
@@ -244,9 +251,26 @@ impl QuickLauncher {
             Err(_) => return Err(UNAVAILABLE),
         }
         self.apply_shortcut(app);
+        if let Some(snap) = app.try_state::<crate::snapshot::SnapShot>() {
+            snap.retry_if_unregistered(app);
+        }
         let state = self.state();
         emit_state_changed(app);
         Ok(state)
+    }
+
+    /// Re-attempts global shortcut registration once after another owner releases a chord.
+    pub fn retry_if_unregistered(&self, app: &AppHandle) {
+        let needs_retry = self
+            .registration
+            .lock()
+            .map(|guard| !guard.registered)
+            .unwrap_or(false);
+        if !needs_retry {
+            return;
+        }
+        self.apply_shortcut(app);
+        emit_state_changed(app);
     }
 
     pub fn apply_shortcut(&self, app: &AppHandle) {
@@ -257,40 +281,27 @@ impl QuickLauncher {
             .unwrap_or_default();
         let supported = platform_supported();
         let platform = current_platform();
-        let Ok(mut registration) = self.registration.lock() else {
+        let Ok(mut reg) = self.registration.lock() else {
             return;
         };
-        if let Some(previous) = registration.shortcut.take() {
-            let _ = app.global_shortcut().unregister(previous);
-        }
-        registration.registered = false;
-        registration.message = None;
         if !supported {
+            if let Some(previous) = reg.shortcut.take() {
+                let _ = app.global_shortcut().unregister(previous);
+            }
+            app.state::<crate::desktop_coord::ShortcutCoordinator>()
+                .release(crate::desktop_coord::ShortcutOwner::QuickLauncher);
+            reg.registered = false;
+            reg.message = None;
             return;
         }
         let chord = settings.quick_launcher_shortcut;
-        let Ok(shortcut) = chord_helpers::parse_chord(&chord) else {
-            registration.message = Some(shortcut_conflict_message(&chord, platform));
-            return;
-        };
-        let result = app
-            .global_shortcut()
-            .on_shortcut(shortcut, |app, _, event| {
-                if event.state != ShortcutState::Pressed {
-                    return;
-                }
-                let handle = app.clone();
-                let _ = app.run_on_main_thread(move || toggle_quick_launcher(&handle));
-            });
-        match result {
-            Ok(()) => {
-                registration.registered = true;
-                registration.shortcut = Some(shortcut);
-            }
-            Err(_) => {
-                registration.message = Some(shortcut_conflict_message(&chord, platform));
-            }
-        }
+        let owner = crate::desktop_coord::ShortcutOwner::QuickLauncher;
+        let result = chord_helpers::apply_app_chord(app, owner, &chord, &mut reg.shortcut, |app| {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || toggle_quick_launcher(&handle));
+        });
+        let label = format_shortcut_label(&chord, platform);
+        record_shortcut_result(&mut reg, &label, result);
     }
 }
 
@@ -300,24 +311,7 @@ fn emit_state_changed(app: &AppHandle) {
     }
 }
 
-fn valid_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
-}
-
-fn hide_window(app: &AppHandle, label: &str) {
-    if let Some(window) = app.get_webview_window(label) {
-        let _ = window.hide();
-    }
-}
-
-fn hide_overlays(app: &AppHandle) {
-    hide_window(app, MENUBAR_WINDOW);
-    hide_window(app, LAUNCHER_WINDOW);
-}
+use crate::presence::valid_id;
 
 /// Destroys overlay windows on service restart so the next open reloads from the fresh service URL/token.
 pub fn destroy_overlay_windows(app: &AppHandle) -> Result<(), String> {
@@ -329,6 +323,7 @@ pub fn destroy_overlay_windows(app: &AppHandle) -> Result<(), String> {
             .filter_map(|label| windows.get_webview_window(label))
             .try_for_each(|window| window.destroy())
             .map_err(|error| format!("Cannot close an old overlay window: {error}."));
+        windows.state::<QuickLauncher>().idle.forget_all();
         let _ = sender.send(result);
     })
     .map_err(|error| format!("Cannot close old overlay windows: {error}."))?;
@@ -364,75 +359,16 @@ fn build_overlay_window(
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false);
-    crate::links::route_links(builder, app, label).build()
-}
-
-/// Logical-pixel bounding rectangle used for tray/monitor placement calculations.
-#[derive(Debug, Clone, Copy)]
-pub struct LogicalBounds {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
-
-/// Computes the top-left logical position for the menu-bar popover within a monitor's logical bounds.
-pub fn popover_position_in_bounds(
-    tray: LogicalBounds,
-    monitor: LogicalBounds,
-    is_macos: bool,
-) -> (f64, f64) {
-    let margin = 8.0;
-    let min_x = monitor.x + margin;
-    let max_x = (monitor.x + monitor.width - MENUBAR_WIDTH - margin).max(min_x);
-    let centered_x = tray.x + (tray.width / 2.0) - (MENUBAR_WIDTH / 2.0);
-    let x = centered_x.clamp(min_x, max_x);
-    let min_y = monitor.y + margin;
-    let max_y = (monitor.y + monitor.height - MENUBAR_HEIGHT - margin).max(min_y);
-    let y = if is_macos {
-        (tray.y + tray.height + 6.0).clamp(min_y, max_y)
-    } else if tray.y - monitor.y < monitor.height / 2.0 {
-        (tray.y + tray.height + 8.0).clamp(min_y, max_y)
-    } else {
-        (tray.y - MENUBAR_HEIGHT - 8.0).clamp(min_y, max_y)
-    };
-    (x, y)
-}
-
-/// Computes the top-left logical position for the quick launcher within a monitor's logical bounds.
-pub fn launcher_position_in_bounds(monitor: LogicalBounds) -> (f64, f64) {
-    let x = monitor.x + ((monitor.width - LAUNCHER_WIDTH) / 2.0).max(16.0);
-    let y = monitor.y
-        + (monitor.height * 0.16).clamp(48.0, (monitor.height - LAUNCHER_HEIGHT - 24.0).max(48.0));
-    (x, y)
-}
-
-fn monitor_logical_bounds(monitor: Option<&tauri::Monitor>) -> LogicalBounds {
-    monitor
-        .map(|m| {
-            let scale = m.scale_factor();
-            let pos = m.position();
-            let size = m.size();
-            LogicalBounds {
-                x: f64::from(pos.x) / scale,
-                y: f64::from(pos.y) / scale,
-                width: f64::from(size.width) / scale,
-                height: f64::from(size.height) / scale,
-            }
-        })
-        .unwrap_or(LogicalBounds {
-            x: 0.0,
-            y: 0.0,
-            width: 1440.0,
-            height: 900.0,
-        })
+    let window = crate::links::route_links(builder, app, label).build()?;
+    window_placement::configure_window(&window);
+    Ok(window)
 }
 
 pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
     hide_window(app, LAUNCHER_WINDOW);
     if let Some(window) = app.get_webview_window(MENUBAR_WINDOW) {
         if window.is_visible().unwrap_or(false) {
-            let _ = window.hide();
+            hide_window(app, MENUBAR_WINDOW);
             return;
         }
         if app
@@ -441,8 +377,10 @@ pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
         {
             return;
         }
-        position_menubar_window(app, &window, rect);
+        window_placement::configure_window(&window);
+        window_placement::position_menubar_window(app, &window, rect);
         let _ = window.show();
+        overlays::note_active(app, MENUBAR_WINDOW);
         let _ = window.set_focus();
         let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
         return;
@@ -460,60 +398,21 @@ pub fn toggle_menubar_popover(app: &AppHandle, rect: Option<Rect>) {
         MENUBAR_WIDTH,
         MENUBAR_HEIGHT,
     ) {
-        position_menubar_window(app, &window, rect);
+        window_placement::position_menubar_window(app, &window, rect);
         let _ = window.show();
+        overlays::note_active(app, MENUBAR_WINDOW);
         let _ = window.set_focus();
         let _ = app.emit_to(MENUBAR_WINDOW, "menubar://opened", json!({}));
     }
 }
 
-fn monitor_for_rect(app: &AppHandle, rect: Option<&Rect>) -> Option<tauri::Monitor> {
-    let monitors = app.available_monitors().ok().unwrap_or_default();
-    if let Some(rect) = rect
-        && let Some(found) = monitors.into_iter().find(|monitor| {
-            let scale = monitor.scale_factor();
-            let phys = rect.position.to_physical::<f64>(scale);
-            let pos = monitor.position();
-            let size = monitor.size();
-            phys.x >= f64::from(pos.x)
-                && phys.x < f64::from(pos.x) + f64::from(size.width)
-                && phys.y >= f64::from(pos.y)
-                && phys.y < f64::from(pos.y) + f64::from(size.height)
-        })
-    {
-        return Some(found);
-    }
-    app.primary_monitor().ok().flatten()
-}
-
-fn position_menubar_window(app: &AppHandle, window: &WebviewWindow, rect: Option<Rect>) {
-    let monitor = monitor_for_rect(app, rect.as_ref());
-    let scale = monitor.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
-    let mon = monitor_logical_bounds(monitor.as_ref());
-    let (x, y) = if let Some(rect) = rect {
-        let pos = rect.position.to_logical::<f64>(scale);
-        let size = rect.size.to_logical::<f64>(scale);
-        let tray = LogicalBounds {
-            x: pos.x,
-            y: pos.y,
-            width: size.width,
-            height: size.height,
-        };
-        popover_position_in_bounds(tray, mon, cfg!(target_os = "macos"))
-    } else {
-        (
-            (mon.x + mon.width - MENUBAR_WIDTH - 16.0).max(mon.x + 8.0),
-            mon.y + 32.0,
-        )
-    };
-    let _ = window.set_position(LogicalPosition::new(x, y));
-}
-
 pub fn open_quick_launcher(app: &AppHandle) {
     hide_window(app, MENUBAR_WINDOW);
     if let Some(window) = app.get_webview_window(LAUNCHER_WINDOW) {
-        position_launcher_window(app, &window);
+        window_placement::configure_window(&window);
+        window_placement::position_launcher_window(app, &window);
         let _ = window.show();
+        overlays::note_active(app, LAUNCHER_WINDOW);
         let _ = window.set_focus();
         let _ = app.emit_to(LAUNCHER_WINDOW, "quick_launcher://opened", json!({}));
         return;
@@ -531,8 +430,9 @@ pub fn open_quick_launcher(app: &AppHandle) {
         LAUNCHER_WIDTH,
         LAUNCHER_HEIGHT,
     ) {
-        position_launcher_window(app, &window);
+        window_placement::position_launcher_window(app, &window);
         let _ = window.show();
+        overlays::note_active(app, LAUNCHER_WINDOW);
         let _ = window.set_focus();
     }
 }
@@ -542,17 +442,10 @@ pub fn toggle_quick_launcher(app: &AppHandle) {
         && window.is_visible().unwrap_or(false)
         && window.is_focused().unwrap_or(false)
     {
-        let _ = window.hide();
+        hide_window(app, LAUNCHER_WINDOW);
         return;
     }
     open_quick_launcher(app);
-}
-
-fn position_launcher_window(app: &AppHandle, window: &WebviewWindow) {
-    let monitor = app.primary_monitor().ok().flatten();
-    let mon = monitor_logical_bounds(monitor.as_ref());
-    let (x, y) = launcher_position_in_bounds(mon);
-    let _ = window.set_position(LogicalPosition::new(x, y));
 }
 
 fn require_product_caller(window: &WebviewWindow) -> Result<(), &'static str> {
@@ -704,7 +597,7 @@ pub fn menubar_action(
             let _ = app.emit_to(
                 "main",
                 "launcher://navigate",
-                json!({ "href": "#/settings/general/quick-launcher" }),
+                json!({ "href": "#/settings/maintenance/quick-launcher" }),
             );
         }
         MenubarAction::NewThread { project_id, draft } => {

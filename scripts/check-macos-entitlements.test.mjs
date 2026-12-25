@@ -12,6 +12,7 @@ const macos = process.platform === "darwin";
 const JIT = "com.apple.security.cs.allow-jit";
 const MEMORY = "com.apple.security.cs.allow-unsigned-executable-memory";
 const LIBRARY = "com.apple.security.cs.disable-library-validation";
+const AUDIO_INPUT = "com.apple.security.device.audio-input";
 const DEBUG = "com.apple.security.get-task-allow";
 
 function plist(keys) {
@@ -49,7 +50,11 @@ function app(binaries, { runtime = false } = {}) {
     join(path, "Contents", "Info.plist"),
     `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleExecutable</key><string>orbyn-engineering</string><key>CFBundleIdentifier</key><string>test.orbyn.entitlements</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
   );
-  const seal = ["--force", "--sign", "-", ...(runtime ? ["--options", "runtime"] : []), path];
+  const seal = ["--force", "--sign", "-", ...(runtime ? ["--options", "runtime"] : [])];
+  if ((binaries["orbyn-engineering"] ?? []).length > 0) {
+    seal.push("--entitlements", join(directory, "orbyn-engineering.plist"));
+  }
+  seal.push(path);
   assert.equal(spawnSync("codesign", seal, { encoding: "utf8" }).status, 0);
   return { directory, path };
 }
@@ -67,10 +72,22 @@ function run(binaries, options, ...flags) {
   }
 }
 
-test("the host may carry its three entitlements and nothing else carries any", { skip: !macos }, () => {
-  const result = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], orbynd: [], orbyn: [], "orbyn-engineering": [] });
+test("the host may carry its three entitlements, the main app may carry audio-input, and nothing else carries any", { skip: !macos }, () => {
+  const result = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], orbynd: [], orbyn: [], "orbyn-engineering": [AUDIO_INPUT] });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Entitlements ok: 4 binaries/);
+});
+
+test("orbynd carrying audio-input fails", { skip: !macos }, () => {
+  const result = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], orbynd: [AUDIO_INPUT] });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /orbynd carries com\.apple\.security\.device\.audio-input, which is not allowed/);
+});
+
+test("the main app carrying a host entitlement fails", { skip: !macos }, () => {
+  const result = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], "orbyn-engineering": [AUDIO_INPUT, LIBRARY] });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /orbyn-engineering carries com\.apple\.security\.cs\.disable-library-validation, which is not allowed/);
 });
 
 const NATIVE = "Resources/sdk/node_modules/@cursor/sdk-darwin-arm64/bin/rg";
@@ -91,17 +108,6 @@ test("an SDK native file with get-task-allow fails", { skip: !macos }, () => {
   const result = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], [NATIVE]: [DEBUG] });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /rg carries com\.apple\.security\.get-task-allow/);
-});
-
-const DEEPSEEK_NODE = "Resources/deepseek/node/bin/node";
-const DEEPSEEK_NATIVE = "Resources/deepseek/app/node_modules/@deepseek-ai/dsh-native/node-addon-system.node";
-
-test("the bundled DeepSeek node may carry the host's V8 entitlements but no SDK native file may", { skip: !macos }, () => {
-  const allowed = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], [DEEPSEEK_NODE]: [JIT, MEMORY, LIBRARY] });
-  assert.equal(allowed.status, 0, allowed.stderr);
-  const rejected = run({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], [DEEPSEEK_NATIVE]: [LIBRARY] });
-  assert.equal(rejected.status, 1);
-  assert.match(rejected.stderr, /node-addon-system\.node carries com\.apple\.security\.cs\.disable-library-validation, which is not allowed/);
 });
 
 test("--release fails on an SDK native file without the hardened runtime", { skip: !macos }, () => {
@@ -168,4 +174,36 @@ test("a binary changed after signing fails the signature check", { skip: !macos 
 
 test("a path that is not an app bundle is a usage error", { skip: !macos }, () => {
   assert.equal(check("/nonexistent/app.app").status, 2);
+});
+
+test("nested Resources/helpers/Orbyn Computer Use.app passes --release with runtime and no entitlements, and fails if entitled or tampered", { skip: !macos }, () => {
+  const built = app({ "orbyn-engine-host": [JIT, MEMORY, LIBRARY], orbynd: [] }, { runtime: true });
+  try {
+    const helperApp = join(built.path, "Contents", "Resources", "helpers", "Orbyn Computer Use.app");
+    const helperBin = join(helperApp, "Contents", "MacOS", "orbyn-computer-use");
+    mkdirSync(join(helperApp, "Contents", "MacOS"), { recursive: true });
+    copyFileSync("/usr/bin/true", helperBin);
+    writeFileSync(join(helperApp, "Contents", "PkgInfo"), "APPL????");
+    writeFileSync(
+      join(helperApp, "Contents", "Info.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleExecutable</key><string>orbyn-computer-use</string><key>CFBundleIdentifier</key><string>com.kinqsradio.orbyn.computer-use</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+    );
+
+    assert.equal(spawnSync("codesign", ["--force", "--sign", "-", "--options", "runtime", helperBin], { encoding: "utf8" }).status, 0);
+    assert.equal(spawnSync("codesign", ["--force", "--sign", "-", "--options", "runtime", helperApp], { encoding: "utf8" }).status, 0);
+    assert.equal(spawnSync("codesign", ["--force", "--sign", "-", "--options", "runtime", built.path], { encoding: "utf8" }).status, 0);
+
+    const ok = check(built.path, "--release");
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /Entitlements ok: 4 binaries checked\./);
+
+    // Tamper with the nested helper bundle without re-signing the helper; nested verification must fail.
+    writeFileSync(join(helperApp, "Contents", "Resources-tampered.txt"), "tampered");
+    assert.equal(spawnSync("codesign", ["--force", "--sign", "-", "--options", "runtime", built.path], { encoding: "utf8" }).status, 0);
+    const badSeal = check(built.path, "--release");
+    assert.equal(badSeal.status, 1);
+    assert.match(badSeal.stderr, /nested helper signature does not verify/);
+  } finally {
+    rmSync(built.directory, { recursive: true, force: true });
+  }
 });

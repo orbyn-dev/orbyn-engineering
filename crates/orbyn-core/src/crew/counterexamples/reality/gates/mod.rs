@@ -12,7 +12,9 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use orbyn_store::{GateCommandReceipt, RealityCandidateBinding};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+
+pub use orbyn_contracts::{GateCommand, GateMetricsCommand, GateProfile};
 
 use super::workspace_state;
 use crate::crew::guard::find_secret;
@@ -23,46 +25,6 @@ pub const GATE_VERIFIER: &str = "core:counterexamples-gates-v1";
 const MAX_ARG_CHARS: usize = 1_024;
 const MAX_ARGS: usize = 64;
 const MAX_GATE_STREAM: usize = 1024 * 1024;
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GateCommand {
-    pub program: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    pub timeout_secs: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GateMetricsCommand {
-    pub program: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    #[serde(default)]
-    pub cwd: Option<String>,
-    pub timeout_secs: u64,
-}
-
-/// Person-configured independent checks. The program and arguments never come from a scenario,
-/// candidate label or repository file; placeholders are limited to frozen ids and paths.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GateProfile {
-    /// The person confirms both the comparison and its checks use no paid services.
-    pub unmetered: bool,
-    pub tests: GateCommand,
-    pub migration: GateCommand,
-    pub security: GateCommand,
-    #[serde(default)]
-    pub offline: Option<GateCommand>,
-    #[serde(default)]
-    pub accessibility: Option<GateCommand>,
-    #[serde(default)]
-    pub metrics: Option<GateMetricsCommand>,
-}
 
 #[derive(Default)]
 struct Placeholders<'a> {
@@ -189,8 +151,14 @@ fn validate_common(
     Ok(())
 }
 
-impl GateProfile {
-    pub fn validate(&self) -> Result<()> {
+/// Validation and stable digest for a person-configured gate profile.
+pub trait GateProfileValidation {
+    fn validate(&self) -> Result<()>;
+    fn digest(&self) -> String;
+}
+
+impl GateProfileValidation for GateProfile {
+    fn validate(&self) -> Result<()> {
         if !self.unmetered {
             return Err(CoreError::Invalid(
                 "Metered verification requires spend receipts and is unavailable.".into(),
@@ -248,7 +216,7 @@ impl GateProfile {
     }
 
     /// Stable digest of the configured verifier and commands; stored in each receipt.
-    pub fn digest(&self) -> String {
+    fn digest(&self) -> String {
         let bytes =
             serde_json::to_vec(&("orbyn.counterexample.gate-profile.v1", GATE_VERIFIER, self))
                 .unwrap_or_default();

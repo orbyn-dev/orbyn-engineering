@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../api/client";
@@ -31,18 +31,18 @@ it("opens the Tools tab from the panel launcher, shows the thread's MCP servers,
   expect(tab).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByRole("region", { name: "Your MCP servers" })).toBeInTheDocument();
   // It closes like any other tab.
-  await user.click(screen.getByRole("button", { name: "Tab menu" }));
+  fireEvent.contextMenu(screen.getByRole("tab", { selected: true }));
   await user.click(screen.getByRole("menuitem", { name: /^Close tab/ }));
   expect(screen.queryByRole("tab", { name: "Tools" })).toBeNull();
 });
 
-it("says No tools reported for this run in the Tools tab before a reporting engine has run", async () => {
+it("says No tools reported yet in the Tools tab before a reporting engine has run", async () => {
   const user = userEvent.setup();
   vi.spyOn(api, "threadTools").mockResolvedValue({ ...engineTools("claude"), reported: false, groups: [], not_reported: [] });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Open a tab" }));
   await user.click(await screen.findByRole("menuitem", { name: "Tools" }));
-  expect(await screen.findByText("No tools reported for this run")).toBeInTheDocument();
+  expect(await screen.findByText("No tools reported yet")).toBeInTheDocument();
 });
 
 it("says Not reported by the engine in the Tools tab for one that lists no tools", async () => {
@@ -55,61 +55,9 @@ it("says Not reported by the engine in the Tools tab for one that lists no tools
   expect(screen.queryByText(/Couldn’t read/)).toBeNull();
 });
 
-it("Settings › Agents lists Tools and connectors, one tab per engine, read-only, with Check again", async () => {
-  const user = userEvent.setup();
-  const read = vi.spyOn(api, "engineTools").mockImplementation(async (engine) => engineTools(engine));
+it("redirects #/settings/tools cleanly to Plugins › MCP Servers", async () => {
   window.location.hash = "#/settings/tools";
   render(<App />);
-  const claude = await screen.findByRole("tab", { name: "Claude Code" });
-  expect(claude).toHaveAttribute("aria-selected", "true");
-  expect(await screen.findByText("Read-only from Claude Code")).toBeInTheDocument();
-  expect((await screen.findAllByText("claude.ai connector", { exact: false })).length).toBeGreaterThan(0);
-  expect(screen.queryByRole("switch")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Check again" }));
-  await waitFor(() => expect(read).toHaveBeenCalledWith("claude", true));
-  await user.click(screen.getByRole("tab", { name: "Codex" }));
-  expect(await screen.findByText("Codex doesn’t report its built-in tools.")).toBeInTheDocument();
-});
-
-it("keeps the last list, dimmed, when an engine does not answer the check", async () => {
-  const user = userEvent.setup();
-  const read = vi.spyOn(api, "engineTools").mockImplementation(async (engine) => engineTools(engine));
-  window.location.hash = "#/settings/tools";
-  render(<App />);
-  await screen.findByRole("region", { name: "Connectors" });
-  read.mockRejectedValue(new Error("down"));
-  await user.click(screen.getByRole("button", { name: "Check again" }));
-  const alert = await screen.findByRole("alert");
-  expect(within(alert).getByText(/Couldn’t check Claude Code tools/)).toBeInTheDocument();
-  expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "Connectors" })).toBeInTheDocument();
-});
-
-it("shows the alert and dims the kept list when a check comes back 200 with an error", async () => {
-  vi.spyOn(api, "engineTools").mockImplementation(async (engine) => ({
-    ...engineTools(engine), error: "Claude Code did not list its servers.",
-  }));
-  window.location.hash = "#/settings/tools";
-  const { container } = render(<App />);
-  const alert = await screen.findByRole("alert");
-  expect(within(alert).getByText(/Couldn’t check Claude Code tools/)).toBeInTheDocument();
-  expect(within(alert).getByText(/did not list its servers/)).toBeInTheDocument();
-  expect(container.querySelector(".tg-stale")).not.toBeNull();
-  expect(screen.getByRole("region", { name: "Connectors" })).toBeInTheDocument();
-});
-
-it("gives a tab to Claude Code and Codex and their instances, and to no other engine", async () => {
-  vi.spyOn(api, "engines").mockResolvedValue([
-      { id: "claude", name: "Claude Code", installed: true, capabilities: { managed: true } },
-      { id: "claude-wide", name: "Claude wide", installed: true, instance_of: "claude", capabilities: { managed: true } },
-      { id: "codex", name: "Codex", installed: true, capabilities: { managed: true } },
-      { id: "gemini", name: "Gemini CLI", installed: true, capabilities: { managed: true } },
-      { id: "custom", name: "Custom agent", installed: true, instance_of: "acp", capabilities: { managed: true } },
-    ] as never);
-  vi.spyOn(api, "engineTools").mockImplementation(async (engine) => engineTools(engine));
-  window.location.hash = "#/settings/tools";
-  render(<App />);
-  await screen.findByRole("tab", { name: "Claude Code" });
-  const tabs = within(screen.getByRole("tablist", { name: "Engine" })).getAllByRole("tab").map((tab) => tab.textContent);
-  expect(tabs).toEqual(["Claude Code", "Claude wide", "Codex"]);
+  expect(await screen.findByRole("heading", { name: "MCP Servers" })).toBeVisible();
+  await waitFor(() => expect(window.location.hash).toBe("#/plugins/mcp"));
 });

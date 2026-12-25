@@ -69,7 +69,7 @@ const statGroup = (name: string) => screen.findByRole("group", { name });
 async function workerDetail(workersSection: HTMLElement, rowIndex: number) {
   const rows = within(workersSection).getAllByRole("listitem");
   const button = within(rows[rowIndex]!).getByRole("button");
-  button.focus();
+  await userEvent.click(button);
   return waitFor(() => within(workersSection).getByRole("note"));
 }
 
@@ -110,16 +110,35 @@ describe("Session progress and stats (S10/S4)", () => {
     expect(within(detail).queryByText("Last durable progress: Unknown")).toBeNull();
   });
 
+  it("keeps independently measured thread and worker readings when cumulative tokens are unknown", async () => {
+    const view = makeView({ stats: stats({ unknown: true, steps_completed: 17, cache_hit_percent: null }) });
+    view.workers[0]!.stats = stats({ unknown: true, steps_completed: 2, cache_hit_percent: 0, tokens_per_second: null });
+    installFetch(() => view);
+    renderPanel();
+
+    const detail = await workerDetail(await screen.findByRole("region", { name: "Workers" }), 0);
+    const worker = within(detail).getByRole("group", { name: "Worker statistics" });
+    expect(within(worker).getByText("2")).toBeVisible();
+    expect(within(worker).getByText("0%")).toBeVisible();
+    expect(worker).not.toHaveTextContent("~65 tok/s");
+    expect(worker).toHaveAttribute("data-session-stats-state", "recorded");
+
+    const session = await statGroup("Session statistics");
+    expect(within(session).getByText("17")).toBeVisible();
+    expect(within(session).getByText("~65 tok/s")).toBeVisible();
+    expect(session).not.toHaveTextContent("0%");
+    expect(session).toHaveAttribute("data-session-stats-state", "recorded");
+  });
+
   it("shows honest Unknown (never 0/0%/0 tok/s) when progress and stats are absent", async () => {
     const view = makeView();
     (view.workers[0] as MockWorker).stats = undefined;
     installFetch(() => view);
     renderPanel();
 
-    const sessionStats = await statGroup("Session statistics");
-    expect(sessionStats).toHaveAttribute("data-session-stats-state", "absent");
-    expect(within(sessionStats).getAllByText("Unknown")).toHaveLength(5);
-    expect(sessionStats.textContent).not.toMatch(/0%|~0 tok\/s|(^|\s)0(\s|$)/);
+    // All-Unknown session stats are hidden instead of showing a five-cell Unknown wall.
+    expect(screen.queryByRole("group", { name: "Session statistics" })).toBeNull();
+    expect(screen.queryByText("Session stats")).toBeNull();
 
     const workersSection = await screen.findByRole("region", { name: "Workers" });
     const detail = await workerDetail(workersSection, 0);

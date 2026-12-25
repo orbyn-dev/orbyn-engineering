@@ -115,7 +115,7 @@ export function QuickLauncherSettingsSection() {
       <div className="setting-list">
         {recording ? (
           <Row
-            settingId="general-quick-launcher"
+            settingId="keybindings-quick-launcher"
             title="Shortcut"
             description="Press the keys you want, with at least one modifier. Escape cancels."
           >
@@ -130,7 +130,7 @@ export function QuickLauncherSettingsSection() {
           </Row>
         ) : (
           <Row
-            settingId="general-quick-launcher"
+            settingId="keybindings-quick-launcher"
             title="Shortcut"
             description="Open the quick launcher from any app."
           >
@@ -151,7 +151,7 @@ export function QuickLauncherSettingsSection() {
       ) : null}
       {!state.shortcut_registered ? (
         <div className="ql-warn-banner" role="alert">
-          <span>{QUICK_LAUNCHER_CONFLICT_SETTINGS_COPY}</span>
+          <span>{state.shortcut_message ?? QUICK_LAUNCHER_CONFLICT_SETTINGS_COPY}</span>
         </div>
       ) : null}
     </section>

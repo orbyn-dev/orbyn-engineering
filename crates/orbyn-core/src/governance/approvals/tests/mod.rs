@@ -7,13 +7,13 @@ use crate::store::{Admission, NewThread};
 use crate::testing::TempDir;
 use orbyn_contracts::{CreatePolicyRule, RunState};
 
-pub(super) struct Fixture {
-    pub(super) store: Arc<Store>,
-    pub(super) scope: RunScope,
+pub(crate) struct Fixture {
+    pub(crate) store: Arc<Store>,
+    pub(crate) scope: RunScope,
     _dir: TempDir,
 }
 
-pub(super) fn fixture() -> Fixture {
+pub(crate) fn fixture() -> Fixture {
     let dir = TempDir::new();
     let store = Arc::new(Store::open(&dir.path().join("db"), "e").unwrap());
     let project = store

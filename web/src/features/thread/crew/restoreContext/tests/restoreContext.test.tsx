@@ -214,7 +214,6 @@ describe("K9-a Restore context dialog", () => {
 
   it("links the trigger, dialog description, and disabled too_large reason for assistive tech", async () => {
     const user = userEvent.setup();
-    const onClose = vi.fn();
     render(<RestoreContextAction threadId="t-done" worker={targetWorker()} trusted onChanged={() => {}} />);
     const trigger = await screen.findByRole("button", { name: "Restore context…" });
     expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
@@ -240,8 +239,11 @@ describe("K9-a Restore context dialog", () => {
     const reasonId = too.getAttribute("aria-describedby");
     expect(reasonId).toBeTruthy();
     expect(document.getElementById(reasonId ?? "")?.textContent).toContain("Omitted · item is 5,120 bytes; the limit is 4,096 bytes. Nothing was trimmed.");
-    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    expect(cancel).toBeInTheDocument();
+    await user.click(cancel);
+    expect(screen.queryByRole("dialog", { name: "Restore recorded context" })).toBeNull();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
   });
 
   it("focuses the state heading and announces Pending, Cancelled and Applied without using alerts", async () => {

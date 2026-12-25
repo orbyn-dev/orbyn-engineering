@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pullsApi } from "../../../api/pulls";
 import type { PullList, PullRequest } from "../../../api/types";
@@ -7,6 +7,7 @@ import { QueueScope } from "../../../lib/useQueueReturn";
 import { forgetKept } from "../../../lib/keptData";
 import { useWorkspace } from "../../../product/state/workspace";
 import { PullsPage } from "./PullsPage";
+import { useProjectRepoPulls } from "./useProjectRepoPulls";
 
 const pr = (number: number, over: Partial<PullRequest> = {}): PullRequest => ({
   number,
@@ -244,8 +245,8 @@ describe("per-repository pull requests (#2735)", () => {
     expect(await screen.findByText("Eng one")).toBeInTheDocument();
     expect(screen.getByText("Planner one")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open · 3" })).toBeInTheDocument();
-    expect(screen.getByText(/orbyn-docs’s pull requests could not be read\./)).toBeInTheDocument();
-    expect(screen.getByText(/The list below is the other repositories; its count is left out of Open\./)).toBeInTheDocument();
+    expect(screen.getByText("Couldn’t load orbyn-docs.")).toBeInTheDocument();
+    expect(screen.getByText("The list and Open count exclude it.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "All repositories" }));
     expect(screen.getByRole("menuitemradio", { name: /^orbyn-docs/ })).toHaveTextContent("Could not read");
@@ -255,6 +256,71 @@ describe("per-repository pull requests (#2735)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry orbyn-docs" }));
     expect(await screen.findByText("Docs recovered")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open · 4" })).toBeInTheDocument();
+  });
+
+  it("never closes a hidden secondary PR after switching projects to another #7", async () => {
+    vi.mocked(pullsApi.list).mockResolvedValue({ pulls: [{ project_id: "solo", pull: pr(7, { title: "Solo change" }) }], failed: [] });
+    vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (_project, _q, _sig, id) =>
+      id === "r-planner" ? [pr(7, { title: "Planner change" })] : [],
+    );
+    const action = vi.spyOn(pullsApi, "action").mockResolvedValue(undefined);
+    const closeMany = vi.spyOn(pullsApi, "closeMany").mockResolvedValue([{ number: 7, ok: true, message: null }]);
+    await chooseMultiRepoProject();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select #7" }));
+    fireEvent.click(await screen.findByRole("button", { name: "orbyn-engineering", expanded: false }));
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /^solo-project/ }));
+    await screen.findByText("Solo change");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select #7" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close selected" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Close selected" })).toBeNull());
+    expect(closeMany).toHaveBeenCalledWith("solo", [7]);
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it("retains only visible picks and does not restore a filtered-out same-number row", async () => {
+    vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (_project, _q, _sig, id) =>
+      !id ? [pr(7, { title: "Primary draft", draft: true })] : id === "r-planner" ? [pr(7, { title: "Planner ready" })] : [],
+    );
+    await chooseMultiRepoProject();
+    const pick = (title: string) => within(screen.getByText(title).closest("li")!).getByRole("checkbox");
+    await screen.findByText("Planner ready");
+    fireEvent.click(pick("Primary draft"));
+    fireEvent.click(pick("Planner ready"));
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Drafts · 1" }));
+    expect(screen.queryByText("Planner ready")).toBeNull();
+    expect(screen.getByText("1 selected")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open · 2" }));
+    expect(pick("Primary draft")).toBeChecked();
+    expect(pick("Planner ready")).not.toBeChecked();
+  });
+
+  it("waits for every close and retries only the failed repository even with matching numbers", async () => {
+    vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (_project, _q, _sig, id) =>
+      !id ? [pr(7, { title: "Primary change" })] : id === "r-planner" ? [pr(7, { title: "Planner change" })] : [],
+    );
+    const pending = deferred<void>();
+    const action = vi.spyOn(pullsApi, "action").mockReturnValue(pending.promise);
+    const closeMany = vi.spyOn(pullsApi, "closeMany")
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce([{ number: 7, ok: true, message: null }]);
+    await chooseMultiRepoProject();
+    await screen.findByText("Planner change");
+    const pick = (title: string) => within(screen.getByText(title).closest("li")!).getByRole("checkbox");
+    const close = () => screen.getByRole("button", { name: "Close selected" });
+    fireEvent.click(pick("Primary change"));
+    fireEvent.click(pick("Planner change"));
+    await act(async () => { fireEvent.click(close()); });
+    expect(close()).toBeDisabled();
+    expect(action).toHaveBeenCalledWith("eng", 7, "close", "r-planner");
+    await act(async () => pending.resolve());
+    expect(pick("Primary change")).toBeChecked();
+    expect(pick("Planner change")).not.toBeChecked();
+    await act(async () => { fireEvent.click(close()); });
+    expect(closeMany).toHaveBeenCalledTimes(2);
+    expect(closeMany).toHaveBeenLastCalledWith("eng", [7]);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Close selected" })).toBeNull();
   });
 
   it("keeps same-numbered PRs in two repositories separate in details lookup and row actions", async () => {
@@ -285,5 +351,27 @@ describe("per-repository pull requests (#2735)", () => {
     fireEvent.click(within(plannerLi).getByRole("button", { name: "Close #7" }));
     fireEvent.click(screen.getByRole("button", { name: "Close pull request" }));
     await waitFor(() => expect(action).toHaveBeenCalledWith("eng", 7, "close", "r-planner"));
+  });
+
+  it("resets loadedAt across project changes when the new project fails to load", async () => {
+    vi.spyOn(pullsApi, "projectPulls").mockImplementation(async (projectId) => {
+      if (projectId === "p-ok") return [pr(1)];
+      throw new Error("boom");
+    });
+    const repos: RepoRow[] = [
+      { id: "r1", name: "primary", primary: true } as RepoRow,
+      { id: "r2", name: "secondary", primary: false } as RepoRow,
+    ];
+    const states = ["open"] as const;
+    const hook = renderHook(
+      ({ projectId }: { projectId: string }) =>
+        useProjectRepoPulls({ projectId, repos, selectedRepoId: null, states, query: "" }),
+      { initialProps: { projectId: "p-ok" } },
+    );
+    await waitFor(() => expect(hook.result.current.loadedAt).not.toBeNull());
+
+    hook.rerender({ projectId: "p-fail" });
+    await waitFor(() => expect(hook.result.current.allFailed).toBe(true));
+    expect(hook.result.current.loadedAt).toBeNull();
   });
 });

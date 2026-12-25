@@ -38,8 +38,31 @@ impl Scrollback {
         self.bytes.extend(chunk.iter().copied());
         self.lines += chunk.iter().filter(|byte| **byte == b'\n').count();
         let overflow = self.bytes.len().saturating_sub(max_bytes);
-        let cut: Vec<u8> = self.bytes.drain(..overflow).collect();
-        self.lines -= cut.iter().filter(|byte| **byte == b'\n').count();
+        if overflow > 0 {
+            let cut = match self
+                .bytes
+                .iter()
+                .skip(overflow)
+                .position(|byte| *byte == b'\n')
+            {
+                // Advance past the next newline so scrollback starts cleanly on a complete
+                // line (never mid-ANSI escape or mid-UTF-8), unless it is the final byte.
+                Some(rel) if overflow + rel + 1 < self.bytes.len() => overflow + rel + 1,
+                _ => {
+                    let mut cut = overflow;
+                    while cut < self.bytes.len() && (self.bytes[cut] & 0xC0) == 0x80 {
+                        cut += 1;
+                    }
+                    cut
+                }
+            };
+            let drained_lines = self
+                .bytes
+                .drain(..cut)
+                .filter(|byte| *byte == b'\n')
+                .count();
+            self.lines -= drained_lines;
+        }
         while self.lines > max_lines {
             let Some(end) = self.bytes.iter().position(|byte| *byte == b'\n') else {
                 break;
@@ -136,6 +159,7 @@ impl PtyChunk {
 }
 
 pub struct PtySession {
+    pub(super) browser: Option<super::browser::Bridge>,
     pub(super) writer: Mutex<Box<dyn Write + Send>>,
     pub(super) master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     pub(super) output: broadcast::Sender<PtyChunk>,
@@ -187,8 +211,8 @@ impl PtySession {
             .and_then(|control| {
                 control
                     .resize(PtySize {
-                        rows,
-                        cols,
+                        rows: rows.clamp(1, 1000),
+                        cols: cols.clamp(1, 1000),
                         pixel_width: 0,
                         pixel_height: 0,
                     })

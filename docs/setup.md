@@ -238,7 +238,7 @@ the native approval dialog remain required.
 
 ## First run on an unsigned build
 
-Builds we distribute are not signed with a Developer ID or an Authenticode certificate yet, so the first run needs one
+Builds we distribute are not signed with a Developer ID or an Authenticode certificate yet (the Windows Authenticode step is wired but its credentials are not provisioned), so the first run needs one
 approval. Copy these two lines into the release notes:
 
 - **macOS:** right-click the app and choose Open, or approve it under System Settings > Privacy & Security > Open Anyway.

@@ -72,7 +72,8 @@ test("an open draft rechecks the saved Chief, even with delegation off, without 
     expect(posts[2]!.body).toMatchObject({ prompt: text, effort: current.effort });
     await configure(service, projectId, "team");
     await page.reload();
-    await expect(page.locator("[data-model-trigger]").filter({ hasText: /Fake Big/i })).toBeVisible();
+    await page.getByRole("button", { name: "Composer actions", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: /Model.*Fake Big/i })).toBeVisible();
     expect(await service.api("GET", `/api/threads/${id}`)).toMatchObject(current);
     expect(posts).toHaveLength(3);
   } finally { await service.stop(); }

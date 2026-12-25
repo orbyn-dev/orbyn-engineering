@@ -183,6 +183,8 @@ impl Core {
                     name: text(args, "name")?.to_owned(),
                     prompt: text(args, "prompt")?.to_owned(),
                     engine: own.engine.clone(),
+                    model: None,
+                    permission_mode: None,
                     schedule: TaskSchedule {
                         kind: "interval".into(),
                         every_minutes: Some(minutes),
@@ -192,6 +194,8 @@ impl Core {
                         after_thread: None,
                         only_on_success: false,
                     },
+                    prerequisite: None,
+                    crew_workflow: None,
                     signature: None,
                     secret: None,
                     filters: Vec::new(),

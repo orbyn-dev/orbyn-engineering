@@ -9,24 +9,24 @@
   color-scheme: light;
   --ansi-black: #27272a;
   --ansi-red: #b91c1c;
-  --ansi-green: #15803d;
-  --ansi-yellow: #a16207;
+  --ansi-green: #166534;
+  --ansi-yellow: #854d0e;
   --ansi-blue: #1d4ed8;
   --ansi-magenta: #a21caf;
-  --ansi-cyan: #0e7490;
+  --ansi-cyan: #155e75;
   --ansi-white: #52525b;
   --ansi-bright-black: #71717a;
   --ansi-bright-red: #dc2626;
-  --ansi-bright-green: #16a34a;
-  --ansi-bright-yellow: #ca8a04;
+  --ansi-bright-green: #15803d;
+  --ansi-bright-yellow: #a16207;
   --ansi-bright-blue: #2563eb;
   --ansi-bright-magenta: #c026d3;
-  --ansi-bright-cyan: #0891b2;
+  --ansi-bright-cyan: #0e7490;
   --ansi-bright-white: #3f3f46;
   --color-background: #ffffff;
-  --color-surface: #ffffff;
+  --color-surface: #fafafa;
   --color-raised: #ffffff;
-  --color-sidebar: #f9f9fa;
+  --color-sidebar: #f6f6f6;
   --color-sunken: rgb(0 0 0 / 3.5%);
   --color-border: rgb(0 0 0 / 6.5%);
   --color-divider: rgb(0 0 0 / 6.5%);
@@ -75,11 +75,11 @@
   --code-text: #262626;
   /* Measured against the code card's own surface, not a solid swatch: WCAG 2.2 SC 1.4.3 needs 4.5:1 for the 13px comments. */
   --code-comment: #6d6d6d;
-  --code-string: #9a5b00;
+  --code-string: #046c4e;
   --code-number: #9a5b00;
-  --code-keyword: #000000;
-  --code-function: #262626;
-  --code-type: #4a4a4a;
+  --code-keyword: #6d28d9;
+  --code-function: #1d4ed8;
+  --code-type: #0e7490;
   --code-variable: #262626;
   --tint-0: #db2777;
   --tint-1: #2563eb;
@@ -156,17 +156,13 @@
   --spring-drawer: cubic-bezier(0.2, 0.9, 0.25, 1);
   --spring-handoff: cubic-bezier(0.32, 0.72, 0, 1);
   --m-reduce: 120ms linear;
-  /* Older names, kept as aliases until every rule uses the --m-* names. */
-  --motion-fast: var(--m-fast);
-  --motion-base: var(--m-base);
-  --ease-out: var(--m-io);
   --ease-drawer: var(--m-out);
   --panel-duration: var(--m-slow);
 
   --font-sans: "Geist", "Geist Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
-  --sidebar-w: 260px;
+  --sidebar-w: 224px;
   --titlebar-h: 44px;
   --topbar-h: 44px;
   /* The side panel: 380px by default, 320px at the narrowest, and where it overlays the thread it starts under the header. */
@@ -175,7 +171,7 @@
   --panel-overlay-top: var(--topbar-h);
   --drawer-w: 380px;
   --lights-w: 64px;
-  --reading-w: 760px;
+  --reading-w: 800px;
   --color-warnText: #8f5004;
   --color-green: #046c4e;
   --color-greenSoft: rgb(16 185 129 / 9%);
@@ -237,12 +233,25 @@
   --sem-del-bg: rgba(239, 68, 68, 0.09);
   --sem-del-bd: rgba(194, 32, 32, 0.24);
 
-  /* Native desktop primitives: popovers, sheets, and pane splitters. */
+  /* Native desktop primitives: popovers, sheets, vibrancy materials, and pane splitters. */
   --surface-popover: rgb(255 255 255 / 96%);
+  --surface-vibrancy: rgb(246 246 248 / 74%);
+  --surface-vibrancy-rail: rgb(242 242 245 / 68%);
+  --surface-vibrancy-titlebar: rgb(248 248 250 / 80%);
   --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.06);
   --shadow-sheet: 0 18px 44px rgba(0, 0, 0, 0.13), 0 2px 6px rgba(0, 0, 0, 0.06);
+  --shadow-composer: 0 6px 20px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03);
   --splitter-active: var(--color-blue);
   --splitter-active-bg: rgba(29, 78, 216, 0.12);
+
+  /* Theme-invariant capture flash and floating live-pill glass / voice orb highlights. */
+  --color-flash: #ffffff;
+  --live-pill-highlight: rgb(255 255 255 / 34%);
+  --live-orb-light: #60a5fa;
+  --live-orb-mid: #2563eb;
+  --live-orb-deep: #111827;
+  --live-orb-glint: rgb(255 255 255 / 42%);
+  --live-orb-glint-active: rgb(255 255 255 / 54%);
 }
 
 @media (max-width: 640px), (pointer: coarse) {
@@ -275,11 +284,11 @@
   --ansi-bright-blue: #93c5fd;
   --ansi-bright-magenta: #f0abfc;
   --ansi-bright-cyan: #67e8f9;
-  --ansi-bright-white: #3f3f46;
-  --color-background: #000000;
-  --color-surface: #0a0a0a;
-  --color-raised: #0a0a0a;
-  --color-sidebar: #0a0a0a;
+  --ansi-bright-white: #fafafa;
+  --color-background: #0a0a0a;
+  --color-surface: #111113;
+  --color-raised: #18181b;
+  --color-sidebar: #000000;
   --color-sunken: rgb(255 255 255 / 5%);
   --color-border: rgb(255 255 255 / 7.5%);
   --color-divider: rgb(255 255 255 / 7.5%);
@@ -324,11 +333,11 @@
   --color-diffDelText: #f87171;
   --code-text: #ededed;
   --code-comment: #878787;
-  --code-string: #e3b34a;
+  --code-string: #6ee7b7;
   --code-number: #e3b34a;
-  --code-keyword: #ffffff;
-  --code-function: #ededed;
-  --code-type: #cfcfcf;
+  --code-keyword: #c4b5fd;
+  --code-function: #60a5fa;
+  --code-type: #67e8f9;
   --code-variable: #ededed;
   --tint-0: #f472b6;
   --tint-1: #60a5fa;
@@ -391,8 +400,12 @@
   --sem-del-bd: rgba(240, 82, 82, 0.3);
 
   --surface-popover: rgba(18, 18, 20, 0.92);
+  --surface-vibrancy: rgb(10 10 12 / 64%);
+  --surface-vibrancy-rail: rgb(6 6 8 / 58%);
+  --surface-vibrancy-titlebar: rgb(12 12 14 / 72%);
   --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-sheet: 0 22px 48px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --shadow-composer: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --splitter-active: var(--color-blue);
   --splitter-active-bg: rgba(96, 165, 250, 0.15);
 }
@@ -401,8 +414,8 @@
    replaces the colours that differ from Dark; the rest is inherited. */
 :root[data-theme="dark"][data-preset="dim"] {
   --color-background: #161616;
-  --color-surface: #161616;
-  --color-raised: #161616;
+  --color-surface: #1b1b1e;
+  --color-raised: #222226;
   --color-sidebar: #101010;
   --color-sunken: rgb(255 255 255 / 4%);
   --color-border: rgb(255 255 255 / 8%);
@@ -447,6 +460,12 @@
   --color-diffDelText: hsl(4 82% 70%);
   /* Dim's card sits a touch lighter than Dark's, so its comment takes one more step to hold 4.5:1. */
   --code-comment: #939393;
+  --code-string: #6ee7b7;
+  --code-number: #ecc266;
+  --code-keyword: #d8b4fe;
+  --code-function: #93c5fd;
+  --code-type: #67e8f9;
+  --code-variable: #ededed;
   --color-warnText: hsl(40 78% 63%);
   --color-green: #6ee7b7;
   --color-greenSoft: rgb(16 185 129 / 12%);
@@ -499,8 +518,12 @@
   --sem-del-bd: hsl(4 82% 67% / 32%);
 
   --surface-popover: rgba(26, 26, 28, 0.94);
+  --surface-vibrancy: rgb(16 16 18 / 72%);
+  --surface-vibrancy-rail: rgb(12 12 14 / 66%);
+  --surface-vibrancy-titlebar: rgb(18 18 20 / 78%);
   --shadow-popover: 0 12px 30px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-sheet: 0 20px 44px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --shadow-composer: 0 8px 24px rgba(0, 0, 0, 0.40), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --splitter-active: var(--color-blue);
   --splitter-active-bg: rgba(147, 197, 253, 0.14);
 }

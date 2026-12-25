@@ -15,6 +15,18 @@ pub struct Checkpoint {
 }
 
 wire! {
+/// What one turn changed, in lines and files, summed over its thread's trusted repositories.
+pub struct ThreadTurnTotals {
+    pub run_id: String,
+    pub added: u32,
+    pub removed: u32,
+    pub files: u32,
+    /// Repositories left out because they are untrusted or their turn could not be read.
+    pub skipped: u32,
+}
+}
+
+wire! {
 pub struct CommitInfo {
     pub sha: String,
     pub subject: String,

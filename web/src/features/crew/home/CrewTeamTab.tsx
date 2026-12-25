@@ -12,6 +12,7 @@ import { TeamRequests, TeamResults, TeamWork } from "./TeamOverview";
 import { toWireProvider } from "./crewProfileCodec";
 import {
   formatCrewModelLabel,
+  resolveConfiguredBotAvatar,
   useCrewProfiles,
   type CrewRoleConfig,
   type ProjectSetupStatus,
@@ -49,8 +50,9 @@ export function CrewTeamTab({
   onEditRole,
   onSetupProject,
 }: CrewTeamTabProps): JSX.Element {
-  const globalRoles = useCrewProfiles((state) => state.global.roles);
-  const globalBotAnimations = useCrewProfiles((state) => state.global.botAnimations);
+  const global = useCrewProfiles((state) => state.global);
+  const globalRoles = global.roles;
+  const globalBotAnimations = global.botAnimations;
   const activeProfile = useCrewProfiles((state) =>
     projectId ? state.projects[projectId] : undefined,
   );
@@ -109,6 +111,12 @@ export function CrewTeamTab({
           {resolvedCards.map((card) => {
             const { role, canonical, state, pillLabel, tone, taskLine, sessions, unavailable } =
               card;
+            const roleAvatar = resolveConfiguredBotAvatar(global, activeProfile, canonical, role.id, {
+              face_style: role.faceStyle,
+              face_shape: role.savedFace?.face_shape,
+              face_color: role.savedFace?.face_color,
+              sunglasses: role.sunglasses,
+            });
             return (
               <article
                 key={role.id}
@@ -121,7 +129,10 @@ export function CrewTeamTab({
                   <div className="ch-bot-identity">
                     <BotFace
                       role={canonical}
-                      faceStyle={role.faceStyle}
+                      faceStyle={roleAvatar.faceStyle}
+                      shape={roleAvatar.silhouetteShape}
+                      color={roleAvatar.color}
+                      sunglasses={roleAvatar.sunglasses}
                       state={state}
                       size={32}
                       reaction={team.reactions[canonical]}
@@ -184,15 +195,23 @@ export function CrewTeamTab({
           className="ch-setup-banner cr-setup-banner"
           aria-label="Project team setup"
         >
-          <BotFace
-            role="chief_of_staff"
-            faceStyle={resolvedRoles.find((r) => r.role === "chief")?.faceStyle}
-            phaseSeed="chief"
-            state={bannerStatus === "probing" ? "thinking" : "idle"}
-            size={28}
-            halo
-            animated={animated}
-          />
+          {(() => {
+            const chiefAvatar = resolveConfiguredBotAvatar(global, activeProfile, "chief_of_staff", "chief");
+            return (
+              <BotFace
+                role="chief_of_staff"
+                faceStyle={chiefAvatar.faceStyle}
+                shape={chiefAvatar.silhouetteShape}
+                color={chiefAvatar.color}
+                sunglasses={chiefAvatar.sunglasses}
+                phaseSeed="chief"
+                state={bannerStatus === "probing" ? "thinking" : "idle"}
+                size={28}
+                halo
+                animated={animated}
+              />
+            );
+          })()}
           <div className="ch-banner-copy">
             <strong>
               {bannerStatus === "stale"

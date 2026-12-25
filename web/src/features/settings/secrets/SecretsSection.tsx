@@ -1,14 +1,16 @@
 import { Lock, MoreHorizontal, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { RedactionFormat } from "../../../generated/RedactionFormat";
 import type { RedactionPattern } from "../../../generated/RedactionPattern";
 import type { RedactionSettings } from "../../../generated/RedactionSettings";
 import { toFailure, useAsync } from "../../../lib/useAsync";
+import { routeHref } from "../../../product/state/route";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Menu } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { Button, IconButton } from "../../../ui/controls";
 import { ToggleSwitch } from "../../../ui/native";
+import { useCrewFlag } from "../../crew";
 import {
   changeSecretFormat,
   changeSecretProject,
@@ -32,8 +34,22 @@ const lookLike = (format: RedactionFormat) =>
 
 const appliesTo = (pattern: RedactionPattern) => (pattern.applies_to === "anywhere" ? "Anywhere" : "Environment values");
 
+/** A disclosure that opens when settings search reveals a row inside it. */
+function RevealDetails({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const open = () => { node.open = true; };
+    node.addEventListener("reveal-setting", open);
+    return () => node.removeEventListener("reveal-setting", open);
+  }, []);
+  return <details ref={ref} className="secrets-disclosure">{children}</details>;
+}
+
 /** Settings › Secrets: where values are hidden, the formats Orbyn recognises and the person's own patterns. */
 export function SecretsSection() {
+  const crewOn = useCrewFlag();
   const read = useAsync("settings-secrets", (signal) => readSecrets(signal), { keep: true });
   const [latest, setLatest] = useState<RedactionSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,7 +91,14 @@ export function SecretsSection() {
   return (
     <>
       <p className="secrets-intro">
-        Automatically hides API keys and secrets in terminal output, Crew records, and agent inputs.
+        {crewOn
+          ? "Automatically hides API keys and secrets in terminal output, Crew records, and agent inputs."
+          : "Automatically hides API keys and secrets in terminal output and agent inputs."}
+      </p>
+      <p className="secrets-providers-note">
+        OS keychain API keys live in{" "}
+        <a href={routeHref({ name: "settings", section: "providers", row: "harness-providers" })}>Settings › Providers &amp; Models</a>;
+        use <strong>Vault › API tokens</strong> for reusable project and workflow tokens.
       </p>
       {error ? <SettingsBanner tone="err">{error}</SettingsBanner> : null}
       <SettingGroup title="Where values are hidden">
@@ -87,29 +110,35 @@ export function SecretsSection() {
             checked={settings.terminal}
             onChange={(checked) => void quiet(changeSecretSurfaces({ terminal: checked }))}
             label="Terminal blocks"
-            className="setting-toggle-bare"
+            hideLabel
           />
-        </SettingRow>
-        <SettingRow title="What agents read" description="On by default per project. Masks sent text and text attachments up to 1 MiB; images and direct engine reads stay unmasked." />
-        <SettingRow
-          title="Crew ledger and Crew objects"
-          description="Locked on for all projects. Blocks every recognised format from Crew ledger and objects."
-        >
-          <span className="secrets-lock"><Lock size={13} aria-hidden />On, locked</span>
         </SettingRow>
         <SettingRow
           title="Projects with redaction off"
           description={
             settings.projects_off.length
-              ? `${settings.projects_off.map((project) => project.name).join(", ")}. Agents read their real values.`
-              : "None. Redaction is on in every project."
+              ? `${settings.projects_off.map((project) => project.name).join(", ")}. Agents read their real values; other projects mask sent text and text attachments up to 1 MiB (images and direct engine reads stay unmasked).`
+              : "None. Redaction is on in every project — masks sent text and text attachments up to 1 MiB; images and direct engine reads stay unmasked."
           }
         >
           <Button small onClick={() => setProjects(true)}>Manage</Button>
         </SettingRow>
+        {crewOn ? (
+          <p className="secrets-crew-note">
+            <Lock size={13} aria-hidden />
+            <span>Crew ledger and Crew objects always block all recognised formats in every project.</span>
+          </p>
+        ) : null}
       </SettingGroup>
 
-      <SettingGroup title="Your patterns" description="Applies to Crew ledger reads (including old rows), agent inputs, and terminal blocks.">
+      <SettingGroup
+        title="Your patterns"
+        description={
+          crewOn
+            ? "Applies to Crew ledger reads (including old rows), agent inputs, and terminal blocks."
+            : "Applies to agent inputs and terminal blocks."
+        }
+      >
         {settings.patterns.length ? (
           <div className="set-tbl" role="table" aria-label="Your patterns">
             <div role="row" className="set-tr h secrets-cols">
@@ -144,28 +173,38 @@ export function SecretsSection() {
         </div>
       </SettingGroup>
 
-      <details className="secrets-disclosure">
+      <RevealDetails>
         <summary>Built-in formats ({enabledFormats} on)</summary>
-        <SettingGroup title="Recognised formats" description="They apply to terminal blocks and to what agents read. Crew uses every format whatever is set here.">
+        <SettingGroup
+          title="Recognised formats"
+          description={
+            crewOn
+              ? "They apply to terminal blocks and to what agents read. Crew uses every format whatever is set here."
+              : "They apply to terminal blocks and to what agents read."
+          }
+        >
           {settings.formats.map((format) => (
             <SettingRow key={format.id} title={format.label} description={format.example}>
               <ToggleSwitch
                 checked={format.enabled}
                 onChange={(checked) => (checked ? void quiet(changeSecretFormat(format.id, true)) : setTurningOff(format))}
                 label={format.label}
-                className="setting-toggle-bare"
+                hideLabel
               />
             </SettingRow>
           ))}
         </SettingGroup>
-      </details>
+      </RevealDetails>
 
-      <details className="secrets-disclosure">
+      <RevealDetails>
         <summary>Recent redaction log</summary>
-        <SettingGroup title="Redaction ledger" description="Recent Crew ledger and settings redaction records. Values stay masked with no reveal control.">
+        <SettingGroup
+          ariaLabel="Recent redaction log"
+          description={crewOn ? "Crew and settings records. Masked values can’t be revealed." : "Settings records. Masked values can’t be revealed."}
+        >
           <RedactionLedger showLockBadge={false} title={null} />
         </SettingGroup>
-      </details>
+      </RevealDetails>
 
       <Presence>
         {menu ? (

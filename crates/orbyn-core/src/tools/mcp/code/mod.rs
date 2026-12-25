@@ -492,7 +492,7 @@ impl Core {
 }
 
 /// Every name a worker may not use in a script, from the whole tool universe, longest first.
-fn hidden_names(own: &str, devices_available: bool) -> Vec<String> {
+pub(crate) fn hidden_names(own: &str, devices_available: bool) -> Vec<String> {
     let args = json!({ "thread_id": own });
     let mut names: Vec<String> = super::tool_list(false, devices_available)
         .into_iter()
@@ -500,7 +500,7 @@ fn hidden_names(own: &str, devices_available: bool) -> Vec<String> {
         .chain(crate::crew::tool_specs())
         .filter_map(|spec| spec["name"].as_str().map(str::to_owned))
         .collect();
-    names.push("approve".to_owned());
+    names.extend(["approve".to_owned(), crate::crew::TELL_USER_TOOL.to_owned()]);
     names.retain(|name| {
         !is_inner_tool(name) || crate::crew::worker_refusal(name, &args, own).is_some()
     });

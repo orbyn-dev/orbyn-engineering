@@ -1,13 +1,16 @@
-import type { JSX } from "react";
-import { RecordSection } from "./ActivityRecords";
+import { useEffect, useState, type JSX } from "react";
 import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
+import type { CrewRoutineReceipt } from "../../../generated/CrewRoutineReceipt";
+import type { RoutineActionKind } from "../../../generated/RoutineActionKind";
+import { OutcomeDigestCard } from "../brief/OutcomeDigestCard";
+import type { OutcomeDigestQuery, OutcomeDigestReport } from "../brief/outcomeDigestApi";
 import { ReturnBriefingProofRows } from "../home/proof/ProofRows";
 import { ReturnBriefingRunRows } from "../home/continuity/ActivityRunRows";
 import type { ActivityRunRow } from "../home/continuity/activityRunRowsModel";
 import type { ProofRow } from "../home/proof/proofRowsModel";
-import { getBriefing } from "./api";
+import { crewNextGenApi, getBriefing } from "./api";
 import "./nextgen.css";
 
 export interface ReturnBriefingCardProps {
@@ -16,8 +19,12 @@ export interface ReturnBriefingCardProps {
   proofRows?: readonly ProofRow[];
   /** S2 run-state rows (turn budget, fallback, stopped, goal pause/stop); separate from ledger/proof. */
   runRows?: readonly ActivityRunRow[];
-  onApproveRoutine?: (routine: CrewRoutineChain) => void;
-  onKeepRoutinePaused?: (routine: CrewRoutineChain) => void;
+  /** Optional preloaded outcome digest report for this project. */
+  outcomeDigest?: OutcomeDigestReport | null;
+  /** Optional live outcome digest fetcher; hides cleanly on 404 when absent on server. */
+  outcomeDigestFetcher?: (projectId: string, query?: OutcomeDigestQuery) => Promise<OutcomeDigestReport>;
+  onApproveRoutine?: (routine: CrewRoutineChain, receipt: CrewRoutineReceipt) => void;
+  onKeepRoutinePaused?: (routine: CrewRoutineChain, receipt: CrewRoutineReceipt) => void;
   onStopRoutine?: (routine: CrewRoutineChain) => void;
   disabled?: boolean;
 }
@@ -35,6 +42,25 @@ function tagClass(tone: "ink" | "amber" | "red"): string {
   return "cng-tag";
 }
 
+export function formatLocaleTimestamp(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+const ROUTINE_ACTION_LABELS: Record<RoutineActionKind, string> = {
+  compare_design_drift: "Design drift check",
+  run_visual_check: "Visual check",
+  prepare_correction: "Prepare correction",
+  independent_review: "Independent review",
+  prepare_linked_pr: "Prepare linked PR",
+  revalidate_feature: "Revalidate feature",
+};
+
+function formatRoutineAction(kind: RoutineActionKind): string {
+  return ROUTINE_ACTION_LABELS[kind] ?? String(kind).replaceAll("_", " ");
+}
+
 function summarizeBucket(items: BriefingItem[]): string {
   if (items.length === 0) return "None recorded.";
   return items.map((item) => (item.summary ? `${item.title}: ${item.summary}` : item.title)).join(" · ");
@@ -48,7 +74,7 @@ export function hasBriefingContent(briefing: CrewReturnBriefing): boolean {
     briefing.decisionsNeedingAttention.length > 0 ||
     briefing.pausedCheckpoints.length > 0 ||
     briefing.discoveredRegressions.length > 0 ||
-    briefing.routines.some((routine) => routine.enabled && routine.requiresApproval)
+    (briefing.pausedRoutineReceipts ?? []).some((receipt) => receipt.status === "paused_for_approval")
   );
 }
 
@@ -57,6 +83,8 @@ export function ReturnBriefingCard({
   briefing,
   proofRows = [],
   runRows = [],
+  outcomeDigest,
+  outcomeDigestFetcher,
   onApproveRoutine,
   onKeepRoutinePaused,
   onStopRoutine,
@@ -98,7 +126,15 @@ export function ReturnBriefingCard({
     },
   ];
 
-  const pausedRoutines = briefing.routines.filter((routine) => routine.enabled && routine.requiresApproval);
+  // Only an actual PausedForApproval receipt pauses a routine. An enabled routine that
+  // requires approval but has never paused shows no banner.
+  const pausedEntries = (briefing.pausedRoutineReceipts ?? [])
+    .filter((receipt) => receipt.status === "paused_for_approval")
+    .map((receipt) => ({
+      receipt,
+      routine: briefing.routines.find((routine) => routine.id === receipt.routineId),
+    }))
+    .filter((entry): entry is { receipt: CrewRoutineReceipt; routine: CrewRoutineChain } => Boolean(entry.routine));
 
   return (
     <section className="cng-section" aria-label="Return Briefing">
@@ -110,17 +146,13 @@ export function ReturnBriefingCard({
       ) : null}
       <div className="cng-card cng-card-surface">
         <div className="cng-line">
-          <h3 className="cng-title">Return Briefing</h3>
           <div className="cng-tags">
-            <span className="cng-tag">LLM-free · Ledger only</span>
+            <span className="cng-tag">Verified record</span>
             {briefing.generatedAt ? (
-              <span className="cng-tag cng-tag-muted">{briefing.generatedAt}</span>
+              <span className="cng-tag cng-tag-muted">{formatLocaleTimestamp(briefing.generatedAt)}</span>
             ) : null}
           </div>
         </div>
-        <p className="cng-muted">
-          Deterministic summary compiled directly from verified ledger events. Zero generative text.
-        </p>
 
         <div className="cng-stack">
           {buckets.map((bucket) => (
@@ -148,9 +180,17 @@ export function ReturnBriefingCard({
         ) : null}
       </div>
 
-      {pausedRoutines.map((routine) => (
+      {briefing.projectId && (outcomeDigest !== undefined || outcomeDigestFetcher !== undefined) ? (
+        <OutcomeDigestCard
+          projectId={briefing.projectId}
+          report={outcomeDigest}
+          fetcher={outcomeDigestFetcher}
+        />
+      ) : null}
+
+      {pausedEntries.map(({ routine, receipt }) => (
         <div
-          key={routine.id}
+          key={`${routine.id}:${receipt.sourceRevision}`}
           className="cng-card cng-card-amber"
           role="status"
           aria-label="Conditional routine chain pause"
@@ -160,7 +200,8 @@ export function ReturnBriefingCard({
             <span className="cng-tag cng-tag-amber">{routine.name}</span>
           </div>
           <p className="cng-body">
-            Conditional guard paused <strong>{routine.name}</strong> ({routine.actionKind}). No further routine steps
+            Paused <strong>{routine.name}</strong> ({formatRoutineAction(routine.actionKind)}) at revision{" "}
+            <span className="cng-mono">{receipt.sourceRevision}</span>, step {receipt.hopCount + 1}. No further routine steps
             will run until you approve.
           </p>
           <div className="cng-actions">
@@ -169,7 +210,7 @@ export function ReturnBriefingCard({
                 type="button"
                 className="cng-btn cng-btn-primary"
                 disabled={disabled}
-                onClick={() => onApproveRoutine(routine)}
+                onClick={() => onApproveRoutine(routine, receipt)}
               >
                 Approve next step
               </button>
@@ -179,7 +220,7 @@ export function ReturnBriefingCard({
                 type="button"
                 className="cng-btn"
                 disabled={disabled}
-                onClick={() => onKeepRoutinePaused(routine)}
+                onClick={() => onKeepRoutinePaused(routine, receipt)}
               >
                 Keep paused
               </button>
@@ -201,13 +242,50 @@ export function ReturnBriefingCard({
   );
 }
 
-/** Keep the activity feed independent of the project briefing until it is opened. */
-export function ProjectReturnBriefing({ projectId, proofRows = [], runRows = [] }: { projectId: string; proofRows?: readonly ProofRow[]; runRows?: readonly ActivityRunRow[] }): JSX.Element {
-  return (
-    <RecordSection title="While you were away" projectId={projectId} load={getBriefing}>
-      {(briefing) => proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing)
-        ? <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} />
-        : <p>No updates yet.</p>}
-    </RecordSection>
-  );
+/** Destination view for the While you were away receipt; Back to Activity lives in RecordDestination. */
+export function ProjectReturnBriefing({
+  projectId,
+  proofRows = [],
+  runRows = [],
+  outcomeDigestFetcher,
+}: {
+  projectId: string;
+  proofRows?: readonly ProofRow[];
+  runRows?: readonly ActivityRunRow[];
+  outcomeDigestFetcher?: (projectId: string, query?: OutcomeDigestQuery) => Promise<OutcomeDigestReport>;
+}): JSX.Element {
+  const api = crewNextGenApi(projectId);
+  const [briefing, setBriefing] = useState<CrewReturnBriefing | null>(null);
+  const [error, setError] = useState(false);
+  const [writeError, setWriteError] = useState(false);
+  const [pending, setPending] = useState(0);
+  const [version, setVersion] = useState(0);
+  useEffect(() => { setBriefing(null); setError(false); setWriteError(false); }, [projectId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void getBriefing(projectId, controller.signal).then((value) => {
+      if (controller.signal.aborted) return;
+      if (value.projectId !== projectId) throw new Error("Wrong project");
+      setBriefing(value); setError(false);
+    }).catch(() => { if (!controller.signal.aborted) { setBriefing(null); setError(true); } });
+    return () => controller.abort();
+  }, [projectId, version]);
+  const retry = () => { setError(false); setWriteError(false); setVersion((count) => count + 1); };
+  const write = (action: () => Promise<unknown>) => {
+    setPending((count) => count + 1);
+    return action().then(() => { setWriteError(false); setVersion((count) => count + 1); return true; }, () => { setWriteError(true); return false; }).finally(() => { setPending((count) => count - 1); });
+  };
+  if (error) return <div className="cng-dest-error" role="alert">Could not refresh while you were away. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></div>;
+  if (!briefing) return <p role="status" className="cng-dest-loading">Loading…</p>;
+  return <>{writeError ? <p className="cng-rec-alert" role="alert">Could not refresh while you were away. <button type="button" className="cng-rec-act" onClick={retry}>Retry</button></p> : null}
+    {proofRows.length > 0 || runRows.length > 0 || hasBriefingContent(briefing) ? (
+      <ReturnBriefingCard briefing={briefing} proofRows={proofRows} runRows={runRows} outcomeDigestFetcher={outcomeDigestFetcher} disabled={pending > 0}
+        onApproveRoutine={(routine, receipt) => write(() => api.approveRoutineChain(routine.id, { sourceRevision: receipt.sourceRevision }))}
+        onStopRoutine={(routine) => write(() => api.deleteRoutineChain(routine.id))} />
+    ) : (
+      <>
+        <p>No updates yet.</p>
+        {outcomeDigestFetcher ? <OutcomeDigestCard projectId={projectId} fetcher={outcomeDigestFetcher} /> : null}
+      </>
+    )}</>;
 }

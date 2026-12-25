@@ -12,6 +12,8 @@ export function SettingRow({
   error,
   actions,
   stacked,
+  muted,
+  subordinate,
   children,
 }: {
   title: string;
@@ -26,11 +28,21 @@ export function SettingRow({
   actions?: ReactNode;
   /** Puts the control under the label, for one that needs the full width. */
   stacked?: boolean;
+  /** Dims the row's text when its control is disabled by another setting. */
+  muted?: boolean;
+  /** Indents a child row underneath its parent setting. */
+  subordinate?: boolean;
   children?: ReactNode;
 }) {
   const settingId = useContext(SettingRowIds)(title) ?? explicitId;
   return (
-    <div className={stacked ? "setting-line setting-line-stacked" : "setting-line"} id={settingId} tabIndex={settingId ? -1 : undefined}>
+    <div
+      className={stacked ? "setting-line setting-line-stacked" : "setting-line"}
+      id={settingId}
+      tabIndex={settingId ? -1 : undefined}
+      data-muted={muted || undefined}
+      data-subordinate={subordinate || undefined}
+    >
       <div className="setting-line-text">
         <div className="setting-line-heading">
           <span className="setting-line-title">{title}</span>
@@ -46,9 +58,34 @@ export function SettingRow({
 }
 
 /** A group of rows. With no title the rows stand alone, as the settings frames draw them. */
-export function SettingGroup({ title, description, dataUpdateState, children }: { title?: ReactNode; description?: ReactNode; dataUpdateState?: string; children: ReactNode }) {
+export function SettingGroup({
+  id,
+  tabIndex,
+  title,
+  description,
+  ariaLabel,
+  ariaLabelledBy,
+  dataUpdateState,
+  children,
+}: {
+  id?: string;
+  tabIndex?: number;
+  title?: ReactNode;
+  description?: ReactNode;
+  ariaLabel?: string;
+  ariaLabelledBy?: string;
+  dataUpdateState?: string;
+  children: ReactNode;
+}) {
   return (
-    <section className="setting-group" data-update-state={dataUpdateState}>
+    <section
+      id={id}
+      tabIndex={tabIndex}
+      className="setting-group"
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+      data-update-state={dataUpdateState}
+    >
       {title ? <h2>{title}</h2> : null}
       {description ? <div className="setting-group-desc">{description}</div> : null}
       <div className="setting-list">{children}</div>

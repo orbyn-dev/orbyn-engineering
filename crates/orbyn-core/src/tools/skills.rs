@@ -150,6 +150,11 @@ impl SkillService {
 
     /// The current validated index snapshot, built outside the chat render path.
     fn index(&self) -> Result<Arc<SkillIndex>> {
+        let _files = self.revisions.read_files();
+        self.index_unlocked()
+    }
+
+    pub(super) fn index_unlocked(&self) -> Result<Arc<SkillIndex>> {
         let root = self.library_root()?;
         self.index.snapshot(root.as_deref(), &self.local)
     }
@@ -237,10 +242,12 @@ impl SkillService {
     }
 
     pub fn route(&self, supported: &[SkillDelivery], profile: Option<&str>) -> Result<SkillRoute> {
+        let selection = self.selection(profile)?;
+        let _files = self.revisions.read_files();
         let root = self.library_root()?.ok_or(CoreError::WorkspaceRequired)?;
         Ok(SkillRoute {
             native: route_is_native(supported, native_skills_available(&root)),
-            selection: self.selection(profile)?,
+            selection,
             limited: profile.is_some_and(|id| id != DEFAULT_PROFILE),
         })
     }

@@ -16,7 +16,8 @@ use orbyn_contracts::{
     CrewDashboardWaiting, CrewDashboardWeek, CrewDashboardWorking, CrewNeeded, CrewRevertBy,
     DelegatedBotSummary, FlowDeliveryMode, FlowEdge, FlowEngineRow, FlowEngineStatus, FlowMap,
     FlowNode, FlowNodeTokens, FlowQuiet, FlowRole, FlowSubagentRow, FlowSubagentScope,
-    FlowSubagentSource, FlowSubagents, FlowWorking, NeedsYouKind,
+    FlowSubagentSource, FlowSubagents, FlowWorking, NeedsYouKind, SessionWorkspaceLease,
+    SessionWorkspaceMode,
 };
 use serde::Serialize;
 
@@ -48,9 +49,9 @@ pub(crate) fn assert_budget<T: Serialize>(
 
 #[test]
 fn delegated_bot_summary_stays_within_wire_budget() {
-    // Pinned to 20 top-level fields on `DelegatedBotSummary` (including `face_style`).
+    // Pinned to 25 top-level fields on `DelegatedBotSummary` (including #4434 attempt/timing/workspace).
     // 2 KiB per bot summary keeps thread channel polls & SSE snapshots lean.
-    const MAX_FIELDS: usize = 20;
+    const MAX_FIELDS: usize = 25;
     const MAX_BYTES: usize = 2048;
 
     let representative = DelegatedBotSummary {
@@ -103,6 +104,20 @@ fn delegated_bot_summary_stays_within_wire_budget() {
             source: Some(FlowSubagentSource::Native),
             scope: Some(FlowSubagentScope::Attempt),
         }],
+        attempt_id: Some("task_01j9example0001".to_owned()),
+        attempt_number: Some(1),
+        started_at: Some("2026-12-21T10:00:00Z".to_owned()),
+        ended_at: None,
+        workspace: Some(SessionWorkspaceLease {
+            workspace_id: "ws:code:bot_builder".to_owned(),
+            mode: SessionWorkspaceMode::Code,
+            generation: 1,
+            checkout: Some("wt/builder-wire-budgets".to_owned()),
+            profile_id: None,
+            preview_tab_id: None,
+            expires_at: None,
+            policy_revision: None,
+        }),
     };
     let representative_val = serde_json::to_value(&representative).unwrap();
     assert_eq!(
@@ -137,6 +152,11 @@ fn delegated_bot_summary_stays_within_wire_budget() {
         last_summary: None,
         subagents: None,
         helpers: Vec::new(),
+        attempt_id: None,
+        attempt_number: None,
+        started_at: None,
+        ended_at: None,
+        workspace: None,
     };
     let minimal_val = serde_json::to_value(&minimal).unwrap();
     let minimal_obj = minimal_val.as_object().unwrap();
@@ -148,10 +168,22 @@ fn delegated_bot_summary_stays_within_wire_budget() {
         !minimal_obj.contains_key("helpers"),
         "helpers must be omitted when empty"
     );
+    for key in [
+        "attempt_id",
+        "attempt_number",
+        "started_at",
+        "ended_at",
+        "workspace",
+    ] {
+        assert!(
+            !minimal_obj.contains_key(key),
+            "{key} must be omitted when None"
+        );
+    }
     assert_budget(
         "DelegatedBotSummary (minimal)",
         &minimal,
-        MAX_FIELDS - 2,
+        MAX_FIELDS - 7,
         1024,
     );
 

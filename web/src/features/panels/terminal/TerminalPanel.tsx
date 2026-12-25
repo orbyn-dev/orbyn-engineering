@@ -3,20 +3,29 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isTerminalShortcut } from "../../../product/shell/shortcuts";
 import { readingKey } from "./terminalKeys";
-import { api, forgetPersonKey, personKeyProtocols } from "../api";
-import { toFailure } from "../../../lib/useAsync";
+import { forgetPersonKey, personKeyProtocols } from "../api";
 import { useUi } from "../../../product/state/ui";
-import { useComposerChips } from "../../../product/state/composerChipStore";
-import { charactersOver, chipId, promptWithChips, terminalSelection } from "../../../product/composer/composerContext";
+import { useWorkspace } from "../../../product/state/workspace";
+import { terminalSelection } from "../../../product/composer/composerContext";
 import { Button } from "../../../ui/controls";
+import { addTerminalChip } from "./terminalChip";
+import { openThreadFileInCode } from "../files/openInEditor";
+import { terminalBrowser } from "./browser/terminalBrowser";
+import { detectLoopbackServerUrls } from "./browser/localhostDetector";
+import { LocalhostPreviewPill } from "./browser/LocalhostPreviewPill";
 import { terminalUrl } from "./terminalSocket";
 import { registerTerminal, terminalKey } from "./terminalControls";
 import { captureFocusReturn } from "../../../ui/focusReturn";
 import { linkProvider } from "./terminalLinks";
 import { ShellMarks, type Position, type ShellCommand } from "./shellMarks";
-import { hearShellFolder } from "./shellFolder";
+import { folderInRoot, hearShellFolder, shellFolderOf } from "./shellFolder";
 import { clearReportedCommands, publishFinished } from "./shellOutcomes";
 import { TerminalInput } from "./input/TerminalInput";
+import {
+  loadXterm,
+  mountXtermHost,
+  readCssVar,
+} from "../../../product/terminal";
 import type { Terminal as XTerm } from "@xterm/xterm";
 
 type Connection = "connecting" | "open" | "closed";
@@ -52,52 +61,6 @@ const commandFields = (shell: ShellCommand | null): { command?: string; exitCode
 
 type Selection = NonNullable<ReturnType<typeof terminalSelection>> & ReturnType<typeof commandFields>;
 
-const cssVar = (name: string) =>
-  getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-
-const terminalTheme = () => {
-  const bg = cssVar("--color-raised") || "#ffffff";
-  return {
-    background: bg,
-    foreground: cssVar("--color-text"),
-    cursor: cssVar("--color-text"),
-    selectionBackground: solid("--color-selected", bg),
-  };
-};
-
-/** Loaded on first use. xterm's default DOM renderer: WebGL is unsafe on WebKit. */
-const loadXterm = async () => {
-  const [{ Terminal }, { FitAddon }, { SearchAddon }] = await Promise.all([
-    import("@xterm/xterm"),
-    import("@xterm/addon-fit"),
-    import("@xterm/addon-search"),
-    import("@xterm/xterm/css/xterm.css"),
-  ]);
-  return { Terminal, FitAddon, SearchAddon };
-};
-
-/** A theme colour as the opaque #rrggbb the search marks need, laid over the terminal's own background. */
-function solid(name: string, backdrop: string): string {
-  const read = (value: string) => {
-    const numbers = value.match(/[\d.]+%?/g)?.map((part) => (part.endsWith("%") ? (parseFloat(part) / 100) * 255 : parseFloat(part)));
-    return numbers && numbers.length >= 3 ? numbers : null;
-  };
-  const probe = document.createElement("span");
-  const resolve = (color: string) => {
-    probe.style.color = color;
-    document.body.append(probe);
-    const computed = getComputedStyle(probe).color;
-    probe.remove();
-    return read(computed);
-  };
-  const front = resolve(cssVar(name) || `var(${name})`);
-  const back = resolve(backdrop) ?? [255, 255, 255];
-  if (!front) return "#808080";
-  const alpha = front[3] ?? 1;
-  const channel = (at: number) => Math.round((front[at] ?? 0) * alpha + (back[at] ?? 0) * (1 - alpha));
-  return `#${[0, 1, 2].map((at) => channel(at).toString(16).padStart(2, "0")).join("")}`;
-}
-
 export function TerminalPanel({
   threadId,
   terminalId,
@@ -121,11 +84,13 @@ export function TerminalPanel({
   statusSlot?: HTMLElement | null;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const fitHost = useRef<HTMLDivElement>(null);
   const focusOnOpen = useRef(autoFocus);
   focusOnOpen.current = autoFocus;
   const [connection, setConnection] = useState<Connection>("connecting");
   const [attempt, setAttempt] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
+  const [loopbackUrls, setLoopbackUrls] = useState<string[]>([]);
   const theme = useUi((state) => state.theme);
   const applyThemeRef = useRef<() => void>(() => undefined);
   /** A line for a shell that has just opened, held until a socket can take it: the next one that opens, after a close. */
@@ -137,39 +102,41 @@ export function TerminalPanel({
 
   useEffect(() => {
     const element = host.current;
-    if (!element) return;
+    const fitElement = fitHost.current;
+    if (!element || !fitElement) return;
     let disposed = false;
     let cleanup = () => {};
     setConnection("connecting");
+    setLoopbackUrls([]);
 
     // The key for the shell goes as a subprotocol: a socket has no headers and the key never goes in the URL.
-    void Promise.all([loadXterm(), personKeyProtocols()]).then(([{ Terminal, FitAddon, SearchAddon }, protocols]) => {
+    void Promise.all([loadXterm(), personKeyProtocols()]).then(([modules, protocols]) => {
       if (disposed) return;
-      const terminal = new Terminal({
-        convertEol: false,
-        cursorBlink: false,
-        fontFamily: cssVar("--font-mono"),
-        fontSize: useUi.getState().typography.terminalSize,
-        scrollback: 5000,
-        // The search marks are decorations, which xterm still calls proposed.
-        allowProposedApi: true,
-        theme: terminalTheme(),
+      let socket: WebSocket | null = null;
+      let sentSize = "";
+      const xtermHost = mountXtermHost({
+        modules,
+        mountElement: fitElement,
+        observeElement: element,
+        terminalOptions: {
+          cursorBlink: false,
+          fontFamily: readCssVar("--font-mono"),
+          fontSize: useUi.getState().typography.terminalSize,
+        },
+        customKeyEventHandler: (term, event) => {
+          if (isTerminalShortcut(event)) return false;
+          return !readingKey(term, event, /mac/i.test(navigator.platform));
+        },
+        onFit: (cols, rows) => {
+          const size = JSON.stringify({ cols, rows });
+          if (socket && socket.readyState === WebSocket.OPEN && size !== sentSize) {
+            sentSize = size;
+            socket.send(size);
+          }
+        },
       });
-      terminal.attachCustomKeyEventHandler((event) => {
-        if (isTerminalShortcut(event)) return false;
-        return !readingKey(terminal, event, /mac/i.test(navigator.platform));
-      });
-      const fit = new FitAddon();
-      terminal.loadAddon(fit);
-      const search = new SearchAddon();
-      terminal.loadAddon(search);
-      terminal.open(element);
-      applyThemeRef.current = () => {
-        terminal.options.theme = terminalTheme();
-      };
-      const themeFrame = requestAnimationFrame(() => {
-        if (!disposed) applyThemeRef.current();
-      });
+      const { terminal, searchControls, fit: resize } = xtermHost;
+      applyThemeRef.current = xtermHost.applyTheme;
       // The shared focus rule puts focus on the terminal's own input, which xterm has just made.
       if (focusOnOpen.current) captureFocusReturn(element.querySelector<HTMLElement>(".xterm-helper-textarea")).restore();
       const marks = new ShellMarks((fromLine, fromCol, toLine) => typedText(terminal, fromLine, fromCol, toLine));
@@ -193,48 +160,68 @@ export function TerminalPanel({
             else window.open(link.url, "_blank", "noopener,noreferrer");
             return;
           }
-          // A workspace file always opens in the in-app preview, wherever addresses go.
-          api.openPreviewFile(threadId, link.path).then(
-            () => useUi.getState().showInBrowser(""),
-            (failure: unknown) => useUi.getState().pushToast(`Couldn't open it. ${toFailure(failure).message}`),
-          );
+          // Route clickable workspace file links (`path:line:col`) directly into Code mode, preserving exact position.
+          let targetPath = link.path;
+          const reportedFolder = shellFolderOf(key);
+          const threadCwd = useWorkspace.getState().threads[threadId]?.cwd;
+          if (reportedFolder && threadCwd && /^\.\.?\//.test(link.path)) {
+            const sub = folderInRoot(threadCwd, reportedFolder);
+            if (sub) targetPath = `${sub}${link.path.replace(/^\.\//, "")}`;
+          }
+          void openThreadFileInCode(threadId, targetPath, {
+            line: link.line,
+            endLine: link.endLine ?? null,
+            column: link.column,
+          });
         }),
       );
 
-      const socket = new WebSocket(terminalUrl(threadId, window.location, terminalId, observe), protocols);
-      socket.binaryType = "arraybuffer";
+      socket = new WebSocket(terminalUrl(threadId, window.location, terminalId, observe, !observe), protocols);
+      const ws = socket;
+      const browser = observe ? null : terminalBrowser(threadId, terminalId, () => !disposed && ws.readyState === WebSocket.OPEN);
+      ws.binaryType = "arraybuffer";
       const encoder = new TextEncoder();
-
-      let sentSize = "";
-      const resize = () => {
-        if (element.clientWidth === 0 || element.clientHeight === 0) return;
-        fit.fit();
-        const size = JSON.stringify({ cols: terminal.cols, rows: terminal.rows });
-        if (socket.readyState === WebSocket.OPEN && size !== sentSize) {
-          sentSize = size;
-          socket.send(size);
-        }
-      };
+      const decoder = new TextDecoder();
 
       let opened = false;
-      socket.onopen = () => {
+      ws.onopen = () => {
         opened = true;
         setConnection("open");
         resize();
         // A Watch socket sends nothing, so it leaves the held lines for the next writable socket.
-        if (!observe) for (const data of held.current.splice(0)) socket.send(encoder.encode(data));
+        if (!observe) for (const data of held.current.splice(0)) ws.send(encoder.encode(data));
       };
-      socket.onclose = () => {
+      ws.onclose = () => {
         // A browser reports a refused upgrade (403 person_required, a stale key) only as a close with no open before it, so forget
         // the cached key: the reconnect then asks the shell for a fresh one.
         if (!opened) forgetPersonKey();
         if (!disposed) setConnection("closed");
       };
-      socket.onmessage = (message: MessageEvent<ArrayBuffer | string>) => {
-        terminal.write(typeof message.data === "string" ? message.data : new Uint8Array(message.data));
+      ws.onmessage = (message: MessageEvent<ArrayBuffer | string>) => {
+        if (disposed) return;
+        if (typeof message.data === "string" && browser?.(message.data)) return;
+        const payload = typeof message.data === "string" ? message.data : new Uint8Array(message.data);
+        terminal.write(payload);
+        if (!observe) {
+          const textChunk = typeof payload === "string" ? payload : decoder.decode(payload, { stream: true });
+          if (textChunk.includes("://")) {
+            const detected = detectLoopbackServerUrls(textChunk);
+            if (detected.length > 0) {
+              setLoopbackUrls((prev) => {
+                const next = [...prev];
+                for (const url of detected) {
+                  const existing = next.indexOf(url);
+                  if (existing !== -1) next.splice(existing, 1);
+                  next.push(url);
+                }
+                return next.slice(-8);
+              });
+            }
+          }
+        }
       };
       const input = terminal.onData((data) => {
-        if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
+        if (!observe && ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
       });
       const chosen = terminal.onSelectionChange(() => {
         const position = terminal.getSelectionPosition();
@@ -245,49 +232,26 @@ export function TerminalPanel({
         setSelection(picked ? { ...picked, ...commandFields(shell) } : null);
       });
 
-      let frame = 0;
-      const observer = new ResizeObserver(() => {
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(resize);
-      });
-      observer.observe(element);
-
-      const searchMarks = () => {
-        const back = cssVar("--color-raised") || "#ffffff";
-        const match = solid("--color-selected", back);
-        const text = solid("--color-textSoft", back);
-        return { matchBackground: match, matchOverviewRuler: match, activeMatchBackground: match, activeMatchBorder: text, activeMatchColorOverviewRuler: text };
-      };
       const unregister = registerTerminal(terminalKey(threadId, terminalId), {
-        find: (text, direction) => {
-          if (text === "") {
-            search.clearDecorations();
-            return;
-          }
-          const options = { decorations: searchMarks() };
-          if (direction === "previous") search.findPrevious(text, options);
-          else search.findNext(text, options);
-        },
-        onResults: (listener) => {
-          const hear = search.onDidChangeResults(({ resultIndex, resultCount }) => listener({ index: resultIndex, count: resultCount }));
-          return () => hear.dispose();
-        },
+        find: (text, direction) => searchControls?.find(text, direction),
+        onResults: (listener) => searchControls?.onResults(listener) ?? (() => undefined),
         clear: () => {
           marks.clear();
           clearReportedCommands(key);
+          setLoopbackUrls([]);
           terminal.clear();
         },
         fit: resize,
         write: (data) => {
-          if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
+          if (!observe && ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
         },
         writeWhenReady: (data) => {
           if (observe) return;
-          if (socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
-          else if (socket.readyState === WebSocket.CONNECTING) held.current.push(data);
+          if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+          else if (ws.readyState === WebSocket.CONNECTING) held.current.push(data);
         },
         interrupt: () => {
-          if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode("\x03"));
+          if (!observe && ws.readyState === WebSocket.OPEN) ws.send(encoder.encode("\x03"));
         },
         output: () => {
           const buffer = terminal.buffer.active;
@@ -304,20 +268,17 @@ export function TerminalPanel({
       });
       cleanup = () => {
         unregister();
-        cancelAnimationFrame(themeFrame);
-        cancelAnimationFrame(frame);
-        observer.disconnect();
         input.dispose();
         chosen.dispose();
         for (const osc of oscs) osc.dispose();
         folder.dispose();
         clearReportedCommands(key);
         links.dispose();
-        socket.onclose = null;
-        socket.close();
+        ws.onclose = null;
+        ws.close();
         applyThemeRef.current = () => undefined;
         marks.dispose();
-        terminal.dispose();
+        xtermHost.dispose();
       };
     });
 
@@ -340,6 +301,7 @@ export function TerminalPanel({
           Reconnect
         </Button>
       ) : null}
+      {observe ? null : <LocalhostPreviewPill threadId={threadId} urls={loopbackUrls} />}
       {observe ? null : (
         <Button
           small
@@ -349,26 +311,19 @@ export function TerminalPanel({
           disabled={selection === null}
           onClick={() => {
             if (!selection) return;
-            const chip = {
-              id: chipId(),
-              kind: "terminal" as const,
-              title: "Terminal selection",
-              output: selection.output,
-              lineStart: selection.lineStart,
-              lineEnd: selection.lineEnd,
-              ...(selection.command === undefined ? {} : { command: selection.command }),
-              ...(selection.exitCode === undefined ? {} : { exitCode: selection.exitCode }),
-            };
-            const chips = useComposerChips.getState().chips[threadId] ?? [];
-            const draft = useUi.getState().drafts[threadId] ?? "";
-            if (charactersOver(promptWithChips(draft, [...chips, chip])) > 0) {
-              useUi
-                .getState()
-                .pushToast("Terminal selection exceeds the message limit. Select a smaller excerpt.");
-              return;
-            }
-            useComposerChips.getState().add(threadId, chip);
-            useUi.getState().pushToast("Selection added to your message");
+            const added = addTerminalChip(
+              threadId,
+              {
+                title: "Terminal selection",
+                output: selection.output,
+                lineStart: selection.lineStart,
+                lineEnd: selection.lineEnd,
+                ...(selection.command === undefined ? {} : { command: selection.command }),
+                ...(selection.exitCode === undefined ? {} : { exitCode: selection.exitCode }),
+              },
+              "Terminal selection exceeds the message limit. Select a smaller excerpt.",
+            );
+            if (added) useUi.getState().pushToast("Selection added to your message");
           }}
         >
           Add selection
@@ -380,7 +335,9 @@ export function TerminalPanel({
   return (
     <div className="terminal-panel">
       {statusSlot ? createPortal(statusControls, statusSlot) : <div className="panel-bar">{statusControls}</div>}
-      <div ref={host} className="terminal-host" role="group" aria-label="Terminal" />
+      <div ref={host} className="terminal-host" role="group" aria-label="Terminal">
+        <div ref={fitHost} className="terminal-fit" />
+      </div>
       {!observe && connection === "open" && showInput ? <TerminalInput threadId={threadId} keyOf={terminalKey(threadId, terminalId)} /> : null}
     </div>
   );

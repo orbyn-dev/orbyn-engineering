@@ -12,13 +12,21 @@
 
 .inspect-sheet {
   width: 100%;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 28px 24px 40px;
+  max-width: none;
+  margin: 0;
+  padding: 16px 32px 32px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.shell:has(> .titlebar[data-nav="shown"][data-bar="float"]) .inspect-sheet > .inspect-header {
+  padding-right: max(0px, calc(var(--bar-end-w, 0px) + 14px + 12px - 32px));
+}
+
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-nav="hidden"][data-bar="float"]) .inspect-sheet {
+  padding-top: calc(var(--titlebar-h) + 12px);
 }
 
 .inspect-header {
@@ -38,11 +46,19 @@
   min-width: 0;
 }
 
+.inspect-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .inspect-title {
   margin: 0;
-  font-size: var(--text-heading);
-  font-weight: 600;
-  line-height: 1.25;
+  font-size: var(--text-page);
+  font-weight: 500;
+  line-height: 28px;
+  letter-spacing: -0.015em;
   color: var(--color-text);
 }
 

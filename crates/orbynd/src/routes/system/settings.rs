@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use orbyn_contracts::{
@@ -16,7 +17,13 @@ use serde::Deserialize;
 
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState, LOCAL_USER};
 
-pub fn routes() -> Router<AppState> {
+pub fn routes(state: AppState) -> Router<AppState> {
+    let local_writes = Router::new()
+        .route(
+            "/api/diagnostics/storage-hygiene/prune",
+            post(prune_storage_hygiene),
+        )
+        .route_layer(from_fn_with_state(state, local_only));
     Router::new()
         .route("/api/info", get(info))
         .route("/api/network", get(network_requests))
@@ -34,6 +41,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/diagnostics", get(diagnostics))
         .route("/api/diagnostics/host", get(host_resources))
         .route("/api/diagnostics/processes/history", get(process_history))
+        .route("/api/diagnostics/storage-hygiene", get(storage_hygiene))
         .route("/api/diagnostics/telemetry", get(telemetry_history))
         .route("/api/diagnostics/telemetry/retry", post(telemetry_retry))
         .route("/api/diagnostics/trace", get(trace_diagnostics))
@@ -54,22 +62,51 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/storage/cleanup/preview", get(storage_preview))
         .route("/api/health/dependencies", get(dependency_health))
+        .merge(local_writes)
 }
 
-async fn info(State(state): State<AppState>) -> Json<ServerInfo> {
-    Json(ServerInfo {
+async fn local_only(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiFailure> {
+    if state.remote {
+        return Err(ApiFailure::forbidden(
+            "local_only",
+            "Do this from the computer the app runs on.",
+        ));
+    }
+    Ok(next.run(request).await)
+}
+
+async fn info(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let label = state.core.environment_label();
+    let tag = crate::http::etag::weak_etag(&format!(
+        "info:{}:{}:{}:{}:{}:{label}",
+        state.core.store_epoch(),
+        state.core.store_write_revision(),
+        state.remote,
+        state.core.config.crew_preview,
+        super::stream_mux::VERSION,
+    ));
+    if crate::http::etag::matches_if_none_match(&headers, &tag) {
+        return crate::http::etag::with_weak_etag(StatusCode::NOT_MODIFIED.into_response(), &tag);
+    }
+    let body = Json(ServerInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         remote: state.remote,
         platform: std::env::consts::OS.to_owned(),
-        environment_label: state.core.environment_label(),
+        environment_label: label,
         // A storage error leaves the theme unpublished rather than failing /api/info.
         environment_theme: state.core.environment_theme().ok().flatten(),
         channel: Some(orbyn_core::settings::environment::release_channel()),
         environment_icon: state.core.environment_icon().ok().flatten(),
         database_upgrade: state.core.database_upgrade(),
+        database_quarantine: state.core.database_quarantine(),
         crew_preview: state.core.config.crew_preview.then_some(true),
         stream: Some(super::stream_mux::VERSION),
-    })
+    });
+    crate::http::etag::with_weak_etag(body.into_response(), &tag)
 }
 
 async fn network_requests(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
@@ -178,6 +215,11 @@ async fn trace_diagnostics(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<Response> {
+    let _ = tokio::task::spawn_blocking({
+        let c = state.core.clone();
+        move || c.timings.flush()
+    })
+    .await;
     if !query.contains_key("since_minutes") {
         let limit = query
             .get("limit")
@@ -259,6 +301,49 @@ async fn repair_database(State(state): State<AppState>) -> ApiResult<StatusCode>
     Ok(StatusCode::NO_CONTENT)
 }
 
+const DEFAULT_STORAGE_HYGIENE_RETENTION_DAYS: u32 = 30;
+
+async fn storage_hygiene(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> ApiResult<impl IntoResponse> {
+    let retention_days = match query.get("retention_days") {
+        None => DEFAULT_STORAGE_HYGIENE_RETENTION_DAYS,
+        Some(raw) => raw.parse::<u32>().map_err(|_| {
+            orbyn_core::CoreError::Invalid("retention_days must be a whole number >= 1.".into())
+        })?,
+    };
+    let core = state.core.clone();
+    let report = tokio::task::spawn_blocking(move || core.preview_storage_hygiene(retention_days))
+        .await
+        .map_err(|error| {
+            orbyn_core::CoreError::Internal(format!("The storage hygiene read stopped: {error}."))
+        })??;
+    Ok(Json(report))
+}
+
+#[derive(Deserialize)]
+struct StorageHygienePruneBody {
+    retention_days: u32,
+    #[serde(default)]
+    dry_run: bool,
+}
+
+async fn prune_storage_hygiene(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<StorageHygienePruneBody>,
+) -> ApiResult<impl IntoResponse> {
+    let core = state.core.clone();
+    let report = tokio::task::spawn_blocking(move || {
+        core.prune_storage_hygiene(body.retention_days, body.dry_run)
+    })
+    .await
+    .map_err(|error| {
+        orbyn_core::CoreError::Internal(format!("The storage hygiene prune stopped: {error}."))
+    })??;
+    Ok(Json(report))
+}
+
 async fn check_otlp(
     State(state): State<AppState>,
     ApiJson(body): ApiJson<OtlpCheck>,
@@ -334,14 +419,45 @@ async fn cleanup_report(State(state): State<AppState>) -> ApiResult<impl IntoRes
     Ok(Json(state.core.cleanup_report()?))
 }
 
-async fn get_settings(State(state): State<AppState>) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.settings()?))
+async fn get_settings(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    crate::http::etag::store_json(&state.core, &headers, "s", || Ok(state.core.settings()?))
 }
 
 async fn put_settings(
     State(state): State<AppState>,
-    ApiJson(settings): ApiJson<ServerSettings>,
+    ApiJson(raw): ApiJson<serde_json::Value>,
 ) -> ApiResult<impl IntoResponse> {
+    let Some(object) = raw.as_object() else {
+        return Err(ApiFailure::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_input",
+            "Settings must be a JSON object.",
+        ));
+    };
+    for required in ["auto_settle", "snooze_presets", "title_instructions"] {
+        if !object.contains_key(required) {
+            return Err(ApiFailure::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_input",
+                &format!("Missing required setting field `{required}`."),
+            ));
+        }
+    }
+    if let Some(auto_settle) = object
+        .get("auto_settle")
+        .and_then(serde_json::Value::as_object)
+    {
+        for required in ["after_days", "on_merge", "keep_pull_requests"] {
+            if !auto_settle.contains_key(required) {
+                return Err(ApiFailure::new(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_input",
+                    &format!("Missing required auto_settle field `{required}`."),
+                ));
+            }
+        }
+    }
+    let settings: ServerSettings = crate::http::deserialize_json_value(raw)?;
     state.core.save_settings(&settings, LOCAL_USER)?;
     state.core.updates.invalidate_status();
     Ok(Json(settings))

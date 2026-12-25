@@ -19,13 +19,11 @@ pub use crate::agents::providers::adapter::{
 use crate::app::Core;
 use crate::error::Result;
 
-/// Where an engine runtime comes from. DeepSeek is bundled in the Orbyn package; every
-/// other engine is an external program the person manages.
+/// Where an engine runtime comes from. Every product engine is an external program the
+/// person manages; fake and stand-in test engines report an unknown source.
 pub fn runtime_source(status: &EngineStatus) -> RuntimeSource {
     let family = status.instance_of.as_deref().unwrap_or(&status.id);
-    if family == "deepseek" {
-        RuntimeSource::Bundled
-    } else if family == "fake" || family == "stand-in" {
+    if family == "fake" || family == "stand-in" {
         RuntimeSource::Unknown
     } else {
         RuntimeSource::External
@@ -87,7 +85,7 @@ pub(crate) fn actions_for(
     match first {
         None => return actions,
         Some(ReadinessStep::RuntimeInstalled) | Some(ReadinessStep::RuntimeReachable) => {
-            // Locate executable is only for external providers; a bundled runtime is repaired.
+            // Locate executable is only offered for external providers.
             match source {
                 RuntimeSource::External => push(ReadinessAction::LocateExecutable),
                 RuntimeSource::Bundled => push(ReadinessAction::Repair),
@@ -175,20 +173,20 @@ pub fn provider_readiness_with(
         )
     });
 
-    // 2. Runtime reachable: a probe answered.
-    // `EngineManager::with_start_issue` mirrors `start_issue.message` into `status.problem`
-    // when no probe problem existed; that indicates a downstream auth or session issue, not an
-    // unreachable runtime.
-    let start_issue_mirrored_in_problem = status
-        .start_issue
-        .as_ref()
-        .is_some_and(|issue| problem == Some(issue.message.trim()));
+    // 2. Runtime reachable: a probe answered; auth/start-issue notes appear at step 3.
+    let harness_out = family == crate::agents::driver::harness::ORBYN_HARNESS_ENGINE_ID
+        && status.auth == AuthState::LoggedOut;
+    let mirrored = harness_out
+        || status
+            .start_issue
+            .as_ref()
+            .is_some_and(|issue| problem == Some(issue.message.trim()));
     let installed_ready =
         stage_status(&stages, ReadinessStep::RuntimeInstalled) == ReadinessStageStatus::Ready;
     stages.push(if !installed_ready {
         not_checked(ReadinessStep::RuntimeReachable)
     } else if let Some(problem) = problem
-        && !start_issue_mirrored_in_problem
+        && !mirrored
     {
         stage(
             ReadinessStep::RuntimeReachable,
@@ -220,12 +218,13 @@ pub fn provider_readiness_with(
         } else {
             "Sign-in could not be confirmed for this engine."
         };
+        let out_msg = problem.filter(|_| harness_out);
         match status.auth {
             AuthState::LoggedIn | AuthState::NotApplicable => ready(ReadinessStep::Authenticated),
             AuthState::LoggedOut => stage(
                 ReadinessStep::Authenticated,
                 ReadinessStageStatus::Failed,
-                Some("The engine is signed out."),
+                Some(out_msg.unwrap_or("The engine is signed out.")),
             ),
             AuthState::Unknown => stage(
                 ReadinessStep::Authenticated,
@@ -441,6 +440,12 @@ impl ReadinessLedger {
         self.in_flight.remove(engine);
     }
 
+    pub(crate) fn abandon_probe_generation(&mut self, engine: &str, generation: u64) {
+        if self.in_flight.get(engine) == Some(&generation) {
+            self.in_flight.remove(engine);
+        }
+    }
+
     /// Publish a probe answer. A stale generation is discarded and reported as false. A failed
     /// answer keeps the previous record's `last_good_at` so a repair screen can still name the
     /// last good probe while showing the current failure.
@@ -455,14 +460,9 @@ impl ReadinessLedger {
         mut record: ProviderReadiness,
         issue: Option<EngineStartIssue>,
     ) -> bool {
+        self.abandon_probe_generation(&record.engine, record.generation);
         if record.generation != self.generation(&record.engine) {
-            if self.in_flight.get(&record.engine) == Some(&record.generation) {
-                self.in_flight.remove(&record.engine);
-            }
             return false;
-        }
-        if self.in_flight.get(&record.engine) == Some(&record.generation) {
-            self.in_flight.remove(&record.engine);
         }
         if record.last_good_at.is_none() {
             record.last_good_at = self
@@ -523,10 +523,24 @@ fn lock_ledger(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+struct InFlightGuard<'a>(&'a std::sync::Mutex<ReadinessLedger>, String, u64, bool);
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        if self.3 {
+            lock_ledger(self.0).abandon_probe_generation(&self.1, self.2);
+        }
+    }
+}
+
 impl Core {
-    /// The shared readiness record for one engine. One probe is in flight per engine; a late
-    /// probe for an older account generation is discarded by the ledger. Discovery uses the
-    /// existing status and model list only, so it sends no prompt and no paid model traffic.
+    /// Drops any cached readiness record for `engine` and bumps its account/profile generation.
+    pub fn invalidate_readiness(&self, engine: &str) {
+        lock_ledger(&self.readiness).bump_generation(engine);
+    }
+
+    /// Shared readiness record for one engine (one in-flight probe per engine; stale generations
+    /// discarded; uses status and model list only, no paid model traffic).
     pub async fn engine_readiness(&self, id: &str, refresh: bool) -> Result<ProviderReadiness> {
         self.engines.driver(id)?;
         let current_issue = crate::agents::engines::start_issue::start_issue(id);
@@ -538,28 +552,20 @@ impl Core {
         }
         let generation = lock_ledger(&self.readiness).begin_probe(id);
         let Some(generation) = generation else {
-            // A probe is already running for this engine. Return the shared record when one is
-            // published; otherwise build from the same cached facts without starting a second
-            // probe or publishing over the in-flight answer.
             if let Some(record) = current {
                 return Ok(record);
             }
             let generation = lock_ledger(&self.readiness).generation(id);
             return self
-                .build_readiness(id, refresh, generation)
+                .build_readiness(id, false, generation)
                 .await
                 .map(|(record, _)| record);
         };
-        match self.build_readiness(id, refresh, generation).await {
-            Ok((record, issue)) => {
-                lock_ledger(&self.readiness).publish_with_issue(record.clone(), issue);
-                Ok(record)
-            }
-            Err(error) => {
-                lock_ledger(&self.readiness).abandon_probe(id);
-                Err(error)
-            }
-        }
+        let mut guard = InFlightGuard(&self.readiness, id.to_owned(), generation, true);
+        let (record, issue) = self.build_readiness(id, refresh, generation).await?;
+        guard.3 = false;
+        lock_ledger(&self.readiness).publish_with_issue(record.clone(), issue);
+        Ok(record)
     }
 
     async fn build_readiness(

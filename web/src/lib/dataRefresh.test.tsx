@@ -159,7 +159,7 @@ describe("coming back into view", () => {
       await vi.advanceTimersByTimeAsync(COALESCE_MS);
       expect(run).not.toHaveBeenCalled();
     } finally {
-      delete (document as unknown as Record<string, unknown>).hidden;
+      Reflect.deleteProperty(document, "hidden");
     }
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(COALESCE_MS);

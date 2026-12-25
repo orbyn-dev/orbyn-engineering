@@ -1,38 +1,129 @@
 import type {
+  LiveTalkerProvider,
+  VoiceCatalogPreset,
+  VoiceCatalogResponse,
   VoiceConfig,
-  VoiceStartResponse,
+  VoiceEngineKind,
+  VoicePreviewResponse,
   VoiceStatus,
   VoiceStopResponse,
   VoiceTranscriptEvent,
 } from "../../src/api/types.ts";
+import type {
+  LiveTalkerIngestResponse,
+  LiveTalkerInterruptResponse,
+  LiveTalkerMuteResponse,
+  LiveTalkerStatus,
+  LiveTalkerStopResponse,
+} from "../../src/api/endpoints/voice.ts";
+import { DEFAULT_VOICE_HOTKEY } from "../../src/product/shell/shortcutDefaults.ts";
 import { err, type MockResponse } from "./types.ts";
+import { isRecord } from "./harness/helpers.ts";
+
+const MOCK_VOICE_CATALOG: readonly VoiceCatalogPreset[] = [
+  { id: "sage", name: "Sage", tagline: "Warm & calm", provider: "all", default_bot: "Chief of Staff" },
+  { id: "helix", name: "Helix", tagline: "Crisp & clear", provider: "all", default_bot: "Builder" },
+  { id: "liora", name: "Liora", tagline: "Bright & steady", provider: "all", default_bot: null },
+  { id: "atlas", name: "Atlas", tagline: "Low & focused", provider: "all", default_bot: "Reviewer" },
+  { id: "nova", name: "Nova", tagline: "Neutral studio", provider: "all", default_bot: null },
+  { id: "cove", name: "Cove", tagline: "Light & fast", provider: "all", default_bot: null },
+];
 
 export type VoiceStreamFrame =
   | { event: "status"; data: VoiceStatus }
   | { event: "transcript"; data: VoiceTranscriptEvent };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+export type LiveVoiceStreamFrame = { event: string; data: unknown };
+
+const LIVE_PROVIDERS = new Set<LiveTalkerProvider>([
+  "local_hybrid",
+  "gemini_live",
+  "openai_realtime",
+]);
+
+export function isLiveTalkerProvider(value: unknown): value is LiveTalkerProvider {
+  return typeof value === "string" && LIVE_PROVIDERS.has(value as LiveTalkerProvider);
 }
 
-export function createVoicePluginMock(getVoiceConfig: () => VoiceConfig) {
-  let voiceListening = false;
-  let voiceSessionId: string | null = null;
-  let voiceSessionSeq = 0;
+export function defaultVoiceConfig(): VoiceConfig {
+  return {
+    enabled: false,
+    engine: "builtin_sherpa",
+    hotkey: DEFAULT_VOICE_HOTKEY,
+    floating_pill: true,
+    tts_replies: false,
+    include_active_window_default: false,
+    mode: "dictation",
+    live_provider: "local_hybrid",
+  };
+}
+
+export function voiceUnavailableMessage(engine: VoiceEngineKind): string {
+  return engine === "os_native"
+    ? "OS speech recognition is unavailable in this build."
+    : "The built-in speech recognizer is unavailable in this build.";
+}
+
+export function createVoicePluginMock(
+  getVoiceConfig: () => VoiceConfig,
+  isComputerUseEnabled: () => boolean = () => false,
+) {
   let lastTranscript: string | null = null;
+  let liveActive = false;
+  let liveSessionId: string | null = null;
+  let liveProvider: LiveTalkerProvider = "local_hybrid";
+  let liveThreadId: string | null = null;
+  let liveScreenFrames = false;
+  let liveMuted = false;
+  let liveSeq = 0;
   const voiceSubscribers = new Set<(frame: VoiceStreamFrame) => void>();
+  const liveSubscribers = new Set<(frame: LiveVoiceStreamFrame) => void>();
 
   function voiceSnapshot(): VoiceStatus {
     const voice = getVoiceConfig();
     return {
-      ready: voice.enabled,
+      ready: false,
       engine: voice.engine,
-      model_installed: true,
+      model_installed: false,
       model_name:
         voice.engine === "os_native"
           ? "os-native-speech"
           : "sherpa-onnx-streaming-zipformer-en",
-      listening: voiceListening,
+      listening: false,
+      error: voiceUnavailableMessage(voice.engine),
+    };
+  }
+
+  function liveSnapshot(): LiveTalkerStatus {
+    const voice = getVoiceConfig();
+    const cuEnabled = isComputerUseEnabled();
+    const provider = liveActive ? liveProvider : voice.live_provider;
+    const tools = cuEnabled
+      ? ["delegate_task", "steer_task", "task_status", "stop_task", "computer_act", "computer_draw"]
+      : ["delegate_task", "steer_task", "task_status", "stop_task"];
+    return {
+      active: liveActive,
+      session_id: liveSessionId,
+      provider,
+      thread_id: liveThreadId,
+      locale: "en-US",
+      tools,
+      screen_frames_enabled: liveActive && liveScreenFrames,
+      key_configured: provider === "local_hybrid",
+      muted: liveActive && liveMuted,
+      last_announcement: null,
+      error: null,
+    };
+  }
+
+  function emitLiveVoiceEvent(frame: LiveVoiceStreamFrame): void {
+    for (const subscriber of liveSubscribers) subscriber(structuredClone(frame));
+  }
+
+  function subscribeLiveVoice(listener: (frame: LiveVoiceStreamFrame) => void): () => void {
+    liveSubscribers.add(listener);
+    return () => {
+      liveSubscribers.delete(listener);
     };
   }
 
@@ -55,10 +146,14 @@ export function createVoicePluginMock(getVoiceConfig: () => VoiceConfig) {
   }
 
   function reset(): void {
-    voiceListening = false;
-    voiceSessionId = null;
-    voiceSessionSeq = 0;
     lastTranscript = null;
+    liveActive = false;
+    liveSessionId = null;
+    liveProvider = "local_hybrid";
+    liveThreadId = null;
+    liveScreenFrames = false;
+    liveMuted = false;
+    liveSeq = 0;
   }
 
   function handleStart(body: unknown): MockResponse {
@@ -66,55 +161,139 @@ export function createVoicePluginMock(getVoiceConfig: () => VoiceConfig) {
       return err(400, "invalid_input", "Invalid voice start request.");
     }
     const voice = getVoiceConfig();
-    const session_id = `vs-${++voiceSessionSeq}`;
-    voiceSessionId = session_id;
-    voiceListening = true;
-    emitVoiceStatus(voiceSnapshot());
-    const activeAppId =
-      isRecord(body) && typeof body.active_app_id === "string" ? body.active_app_id : undefined;
-    const activeWindowId =
-      isRecord(body) && typeof body.active_window_id === "string"
-        ? body.active_window_id
-        : undefined;
-    emitVoiceTranscript({
-      session_id,
-      text: "",
-      is_final: false,
-      vad_active: false,
-      ...(activeAppId ? { active_app_id: activeAppId } : {}),
-      ...(activeWindowId ? { active_window_id: activeWindowId } : {}),
-    });
-    const response: VoiceStartResponse = {
-      session_id,
-      listening: true,
-      engine: voice.engine,
-      ready: voice.enabled,
-      error: voice.enabled ? null : "Streaming Voice is disabled.",
-    };
-    return { status: 200, body: response };
+    if (!voice.enabled) {
+      return err(400, "invalid_input", "Streaming Voice is disabled in settings.");
+    }
+    return err(400, "invalid_input", voiceUnavailableMessage(voice.engine));
   }
 
   function handleStop(): MockResponse {
-    const stopped = voiceListening || voiceSessionId !== null;
-    const session_id = voiceSessionId;
-    voiceListening = false;
-    voiceSessionId = null;
     emitVoiceStatus(voiceSnapshot());
     const response: VoiceStopResponse = {
-      stopped,
-      session_id,
+      stopped: false,
+      session_id: null,
       last_transcript: lastTranscript,
     };
     return { status: 200, body: response };
   }
 
+  function handleLive(method: string, action: string | undefined, body: unknown): MockResponse | null {
+    if (method === "GET" && action === "status") {
+      return { status: 200, body: liveSnapshot() };
+    }
+    if (method === "POST" && action === "start") {
+      if (body !== undefined && !isRecord(body)) {
+        return err(400, "invalid_input", "Invalid live talker start request.");
+      }
+      const voice = getVoiceConfig();
+      if (!voice.enabled) {
+        return err(400, "invalid_input", "Streaming Voice is disabled in settings.");
+      }
+      const requestedProvider =
+        isRecord(body) && body.provider !== undefined ? body.provider : voice.live_provider;
+      if (!isLiveTalkerProvider(requestedProvider)) {
+        return err(400, "invalid_input", "Invalid live talker provider.");
+      }
+      if (requestedProvider !== "local_hybrid") {
+        return err(400, "invalid_input", "Cloud live talker requires an API key saved in the OS Keychain.");
+      }
+      liveActive = true;
+      liveMuted = false;
+      liveSessionId = `live-${++liveSeq}`;
+      liveProvider = requestedProvider;
+      liveThreadId = isRecord(body) && typeof body.thread_id === "string" ? body.thread_id : null;
+      liveScreenFrames =
+        isComputerUseEnabled() && isRecord(body) && body.enable_screen_frames === true;
+      emitLiveVoiceEvent({ event: "listening", data: { type: "listening" } });
+      return { status: 200, body: liveSnapshot() };
+    }
+    if (method === "POST" && action === "stop") {
+      const response: LiveTalkerStopResponse = {
+        stopped: liveActive || liveSessionId !== null,
+        session_id: liveSessionId,
+      };
+      liveActive = false;
+      liveMuted = false;
+      liveSessionId = null;
+      liveScreenFrames = false;
+      emitLiveVoiceEvent({ event: "closed", data: { type: "closed" } });
+      return { status: 200, body: response };
+    }
+    if (method === "POST" && action === "mute") {
+      if (!isRecord(body) || typeof body.muted !== "boolean") return err(400, "invalid_input", "Invalid live talker mute request.");
+      if (!liveActive) return err(400, "invalid_input", "No active Live Talker session.");
+      liveMuted = body.muted;
+      emitLiveVoiceEvent({ event: "muted", data: { type: "muted", muted: liveMuted } });
+      return { status: 200, body: { ok: true, muted: liveMuted } satisfies LiveTalkerMuteResponse };
+    }
+    if (method === "POST" && action === "interrupt") {
+      if (!liveActive) return err(400, "invalid_input", "No active Live Talker session.");
+      emitLiveVoiceEvent({ event: "barged_in", data: { type: "barged_in" } });
+      return { status: 200, body: { ok: true } satisfies LiveTalkerInterruptResponse };
+    }
+    if (method === "POST" && action === "transcript") {
+      if (!isRecord(body) || typeof body.text !== "string") return err(400, "invalid_input", "Invalid live talker transcript request.");
+      if (!liveActive) return err(400, "invalid_input", "No active Live Talker session.");
+      if (liveMuted) return { status: 200, body: { ok: true, accepted: false, muted: true } satisfies LiveTalkerIngestResponse };
+      const text = body.text.trim();
+      if (text) emitLiveVoiceEvent({ event: "user_transcript", data: { type: "user_transcript", text, is_final: body.is_final === true } });
+      return { status: 200, body: { ok: true, accepted: Boolean(text), muted: false } satisfies LiveTalkerIngestResponse };
+    }
+    if (method === "POST" && action === "audio") {
+      if (!isRecord(body) || typeof body.pcm16_base64 !== "string" || typeof body.sample_rate_hz !== "number") {
+        return err(400, "invalid_input", "Invalid live talker audio request.");
+      }
+      if (!liveActive) return err(400, "invalid_input", "No active Live Talker session.");
+      return { status: 200, body: { ok: true, accepted: !liveMuted, muted: liveMuted } satisfies LiveTalkerIngestResponse };
+    }
+    return null;
+  }
+
+  function handleCatalog(): MockResponse {
+    const response: VoiceCatalogResponse = {
+      voices: MOCK_VOICE_CATALOG.map((preset) => ({ ...preset })),
+      languages: ["auto", "en", "vi", "ja", "es", "fr", "de", "ko", "zh"],
+      default_voice: "sage",
+      default_speed: 1.0,
+    };
+    return { status: 200, body: response };
+  }
+
+  function handlePreview(body: unknown): MockResponse {
+    if (!isRecord(body) || typeof body.voice_id !== "string" || !body.voice_id.trim()) {
+      return err(400, "invalid_input", "voice_id is required.");
+    }
+    const response: VoicePreviewResponse = {
+      ok: true,
+      voice_id: body.voice_id.trim(),
+      spoken: true,
+    };
+    return { status: 200, body: response };
+  }
+
+  function handleRoute(method: string, seg: string[], body: unknown): MockResponse | null {
+    if (method === "GET" && seg[2] === "status" && seg.length === 3) return { status: 200, body: voiceSnapshot() };
+    if (method === "POST" && seg[2] === "start" && seg.length === 3) return handleStart(body);
+    if (method === "POST" && seg[2] === "stop" && seg.length === 3) return handleStop();
+    if (method === "POST" && seg[2] === "tts" && seg[3] === "stop" && seg.length === 4) return { status: 200, body: { stopped: true } };
+    if (method === "GET" && seg[2] === "catalog" && seg.length === 3) return handleCatalog();
+    if (method === "POST" && seg[2] === "preview" && seg.length === 3) return handlePreview(body);
+    if (seg[2] === "live" && seg.length === 4) return handleLive(method, seg[3], body);
+    return null;
+  }
+
   return {
     reset,
     voiceSnapshot,
+    liveSnapshot,
     emitVoiceStatus,
     emitVoiceTranscript,
     subscribeVoice,
+    emitLiveVoiceEvent,
+    subscribeLiveVoice,
     handleStart,
     handleStop,
+    handleLive,
+    handleRoute,
   };
 }

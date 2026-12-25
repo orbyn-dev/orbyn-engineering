@@ -10,6 +10,7 @@ import { Button } from "../../../ui/controls";
 import { useFlowTask, useRunPage, useTaskArtifacts } from "../flow/live/useFlow";
 import { AddCheckDialog } from "./AddCheckDialog";
 import { hasDesktopSave, revealSaved, savePage, type SaveFailure } from "./hostSave";
+import { isClickableCrewPath, openCrewPathInCode } from "./link";
 import { PlanSteps } from "./PlanSteps";
 import { PublishDialog } from "./PublishDialog";
 import {
@@ -44,6 +45,7 @@ const LIVE_ABSENT_REASON = "Live task not on this device";
  */
 export function RunPage({
   detail,
+  projectId: explicitProjectId = null,
   pull = null,
   currentHead = null,
   onBack,
@@ -54,6 +56,7 @@ export function RunPage({
   liveTaskAbsent: liveTaskAbsentProp = false,
 }: {
   detail: FlowTaskDetail;
+  projectId?: string | null;
   pull?: number | null;
   /** The pull request's head now, from the pull request page's own read; null when that page does not know it. */ currentHead?:
     string | null;
@@ -99,6 +102,7 @@ export function RunPage({
   const proof = useProof(
     detail.row,
     () => void runRead.reload(),
+    stale || (proved && !proved.passed) ? currentHead : null,
     liveTaskAbsent ? LIVE_ABSENT_REASON : null,
   );
   const [copy, setCopy] = useState<Copy>(null);
@@ -137,9 +141,7 @@ export function RunPage({
       setWhere({ path: outcome.path, at: new Date() });
       return;
     }
-    pushToast(
-      hasDesktopSave() ? "Run page saved on this device" : "Download started",
-    );
+    pushToast("Download started");
   };
   const reveal = async () => {
     if (!where) return;
@@ -186,6 +188,8 @@ export function RunPage({
       pushToast("Couldn’t copy. The clipboard is unavailable.");
     }
   };
+  const openRunFile = (path: string, line: number | null = null) =>
+    openCrewPathInCode(path, { projectId: explicitProjectId, line });
   /** The checks the page lists: the proof's when one covers the pull request's head now, else the run's own. */
   const checkList = proved ? proved.checks : model.checkList;
   // The page is built from two reads, so its shape covers both (frame `runpage-loading`): the task read above, and this
@@ -303,7 +307,16 @@ export function RunPage({
         <p>{model.purpose}</p>
         <dl>
           <dt>Files</dt>
-          <dd>{model.files.length === 0 ? "None" : model.files.join(", ")}</dd>
+          <dd>
+            {model.files.length === 0 ? "None" : model.files.map((file, index) => (
+              <span key={`${file}:${index}`}>
+                {index > 0 ? ", " : null}
+                {!liveTaskAbsent && isClickableCrewPath(file)
+                  ? <button type="button" className="rp-file-link" title={`Open ${file} in Code`} onClick={() => openRunFile(file)}>{file}</button>
+                  : file}
+              </span>
+            ))}
+          </dd>
           <dt>Budget</dt>
           <dd>{model.budget}</dd>
           <dt>Route</dt>
@@ -516,7 +529,10 @@ export function RunPage({
           <ul>
             {model.findings.map((one, at) => (
               <li key={at}>
-                <b>{one.claim}</b> <code>{one.where}</code>
+                <b>{one.claim}</b>{" "}
+                {!liveTaskAbsent && one.path
+                  ? <button type="button" className="rp-file-link" title={`Open ${one.where} in Code`} onClick={() => openRunFile(one.path, one.line > 0 ? one.line : null)}><code>{one.where}</code></button>
+                  : <code>{one.where}</code>}
                 <div className="rp-muted">
                   {one.who} · {one.severity} · {one.check} · {one.status}
                   {one.blocks ? " · blocks" : ""}

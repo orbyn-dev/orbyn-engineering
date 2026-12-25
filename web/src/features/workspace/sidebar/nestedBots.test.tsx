@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary as WireDelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
@@ -8,13 +8,12 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { readCrewThreadBotsSafe, useBotSessionFocus } from "../../crew";
+import * as crewShell from "../../crew/shell";
+import { installCrewShell } from "../crewShell";
 import { Sidebar } from "./Sidebar";
-import { renderHook } from "@testing-library/react";
 import {
-  deriveChiefState,
-  excludeNestedSubagents,
-  inferBotRole,
-  isChiefOfStaffBot,
+  deriveChiefState, excludeNestedSubagents,
+  inferBotRole, isChiefOfStaffBot,
   isNestedSubagentThread,
   mapThreadToBotState,
   mapWireBotRole,
@@ -25,6 +24,7 @@ import {
   useThreadBots,
   visibleParentIdsOf,
 } from "./threadBots";
+installCrewShell(crewShell);
 
 const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
   pinned_at: null,
@@ -106,7 +106,6 @@ beforeEach(() => {
     projectFilter: [],
     projectFolders: false,
     workspaceLayout: "console",
-    leftBarView: "threads",
     groups: {},
     confirmDelete: true,
     workingSection: true,
@@ -436,7 +435,6 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     useConnection.setState({ crewPreview: true });
     view.rerender(<Sidebar route={{ name: "home" }} />);
     expect(screen.queryByRole("link", { name: /Set up team/ })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Work" }));
     expect(screen.getByRole("link", { name: "Crew" })).toBeVisible();
   });
 
@@ -705,32 +703,15 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     expect(result.current.unconfiguredProjects.has("p1")).toBe(true);
   });
 
-  it("deduplicates by bot.id preferring live channel bot over matching subagent entry", async () => {
+  const stubThreadBotsFetch = (threadId: string, bots: readonly Record<string, unknown>[]) => {
     const baseFetch = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input === "/api/crew/threads/parent/bots") {
+        if (input === `/api/crew/threads/${threadId}/bots`) {
           return Promise.resolve(
             new Response(
-              JSON.stringify({
-                thread_id: "parent",
-                state: "dispatched",
-                bots: [
-                  {
-                    thread_id: "parent",
-                    bot_id: "sub-build",
-                    bot_name: "Live Builder",
-                    role: "builder",
-                    face_shape: "pill",
-                    face_color: "#2563eb",
-                    state: "paused",
-                    status_label: "Waiting on review",
-                    active_task_id: null,
-                    queue_depth: 0,
-                  },
-                ],
-              }),
+              JSON.stringify({ thread_id: threadId, state: "dispatched", bots }),
               { status: 200, headers: { "content-type": "application/json" } },
             ),
           );
@@ -746,6 +727,23 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
         return baseFetch(input, init);
       }),
     );
+  };
+
+  it("deduplicates by bot.id preferring live channel bot over matching subagent entry", async () => {
+    stubThreadBotsFetch("parent", [
+      {
+        thread_id: "parent",
+        bot_id: "sub-build",
+        bot_name: "Live Builder",
+        role: "builder",
+        face_shape: "pill",
+        face_color: "#2563eb",
+        state: "paused",
+        status_label: "Waiting on review",
+        active_task_id: null,
+        queue_depth: 0,
+      },
+    ]);
 
     useConnection.setState({ crewPreview: true });
     const items = [
@@ -820,47 +818,21 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
   });
 
   it("deduplicates live delegated bot without worker_thread_id against Crew @mention subagent of matching explicit role", async () => {
-    const baseFetch = globalThis.fetch;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: string, init?: RequestInit) => {
-        if (input === "/api/crew/threads/parent/bots") {
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                thread_id: "parent",
-                state: "dispatched",
-                bots: [
-                  {
-                    thread_id: "parent",
-                    bot_id: "bot-research",
-                    bot_name: "Researcher",
-                    role: "researcher",
-                    face_shape: "diamond",
-                    face_color: "#0ea5e9",
-                    state: "dormant",
-                    status_label: "Failed",
-                    active_task_id: null,
-                    queue_depth: 0,
-                    worker_thread_id: null,
-                  },
-                ],
-              }),
-              { status: 200, headers: { "content-type": "application/json" } },
-            ),
-          );
-        }
-        if (input.startsWith("/api/crew/flow/crews")) {
-          return Promise.resolve(
-            new Response(JSON.stringify({ crews: [], next_offset: null }), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            }),
-          );
-        }
-        return baseFetch(input, init);
-      }),
-    );
+    stubThreadBotsFetch("parent", [
+      {
+        thread_id: "parent",
+        bot_id: "bot-research",
+        bot_name: "Researcher",
+        role: "researcher",
+        face_shape: "diamond",
+        face_color: "#0ea5e9",
+        state: "dormant",
+        status_label: "Failed",
+        active_task_id: null,
+        queue_depth: 0,
+        worker_thread_id: null,
+      },
+    ]);
 
     useConnection.setState({ crewPreview: true });
     load([
@@ -873,46 +845,20 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
   });
 
   it("does not suppress unrecognized Crew @custom mention subagent behind a Builder live bot", async () => {
-    const baseFetch = globalThis.fetch;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: string, init?: RequestInit) => {
-        if (input === "/api/crew/threads/parent/bots") {
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                thread_id: "parent",
-                state: "dispatched",
-                bots: [
-                  {
-                    thread_id: "parent",
-                    bot_id: "bot-build",
-                    bot_name: "Builder",
-                    role: "builder",
-                    face_shape: "pill",
-                    face_color: "#2563eb",
-                    state: "executing",
-                    status_label: "Building",
-                    active_task_id: null,
-                    queue_depth: 0,
-                  },
-                ],
-              }),
-              { status: 200, headers: { "content-type": "application/json" } },
-            ),
-          );
-        }
-        if (input.startsWith("/api/crew/flow/crews")) {
-          return Promise.resolve(
-            new Response(JSON.stringify({ crews: [], next_offset: null }), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            }),
-          );
-        }
-        return baseFetch(input, init);
-      }),
-    );
+    stubThreadBotsFetch("parent", [
+      {
+        thread_id: "parent",
+        bot_id: "bot-build",
+        bot_name: "Builder",
+        role: "builder",
+        face_shape: "pill",
+        face_color: "#2563eb",
+        state: "executing",
+        status_label: "Building",
+        active_task_id: null,
+        queue_depth: 0,
+      },
+    ]);
 
     useConnection.setState({ crewPreview: true });
     load([
@@ -1364,58 +1310,32 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
 
     // 2. Wire bots from /api/crew/threads/{id}/bots
     setThreadBotsAdapter(null);
-    const baseFetch = globalThis.fetch;
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((input: string, init?: RequestInit) => {
-        if (input === "/api/crew/threads/parent/bots") {
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({
-                thread_id: "parent",
-                state: "dispatched",
-                bots: [
-                  {
-                    thread_id: "parent",
-                    bot_id: "chief",
-                    bot_name: "Chief of Staff",
-                    role: "custom",
-                    face_shape: "squircle",
-                    face_color: "#64748b",
-                    state: "executing",
-                    status_label: "Coordinating",
-                    active_task_id: null,
-                    queue_depth: 0,
-                  },
-                  {
-                    thread_id: "parent",
-                    bot_id: "bot-build-wire",
-                    bot_name: "Builder",
-                    role: "builder",
-                    face_shape: "pill",
-                    face_color: "#2563eb",
-                    state: "executing",
-                    status_label: "Building",
-                    active_task_id: null,
-                    queue_depth: 0,
-                  },
-                ],
-              }),
-              { status: 200, headers: { "content-type": "application/json" } },
-            ),
-          );
-        }
-        if (input.startsWith("/api/crew/flow/crews")) {
-          return Promise.resolve(
-            new Response(JSON.stringify({ crews: [], next_offset: null }), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            }),
-          );
-        }
-        return baseFetch(input, init);
-      }),
-    );
+    stubThreadBotsFetch("parent", [
+      {
+        thread_id: "parent",
+        bot_id: "chief",
+        bot_name: "Chief of Staff",
+        role: "custom",
+        face_shape: "squircle",
+        face_color: "#64748b",
+        state: "executing",
+        status_label: "Coordinating",
+        active_task_id: null,
+        queue_depth: 0,
+      },
+      {
+        thread_id: "parent",
+        bot_id: "bot-build-wire",
+        bot_name: "Builder",
+        role: "builder",
+        face_shape: "pill",
+        face_color: "#2563eb",
+        state: "executing",
+        status_label: "Building",
+        active_task_id: null,
+        queue_depth: 0,
+      },
+    ]);
 
     useConnection.setState({ crewPreview: true });
     load([thread("parent", "Fix login redirect")]);

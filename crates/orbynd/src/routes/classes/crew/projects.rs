@@ -14,8 +14,33 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/window-capacity/pause",
+        "Crew write behind local_only: the person pauses or resumes operating-window admission for a project",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/worker-provider/set",
         "Crew write behind local_only: the person chooses whether a project's workers stay on the lead's provider or may go to any allowed one",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals",
+        "Crew Project Rules: person key, local only, Preview, propose a reviewable project-scoped rule from a verified failure and human correction",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/approve",
+        "Crew Project Rules: person key, local only, Preview, human-only approval of a pending project rule proposal",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/reject",
+        "Crew Project Rules: person key, local only, Preview, human-only rejection of a pending project rule proposal",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/rule-proposals/{proposal_id}/disable",
+        "Crew Project Rules: person key, local only, Preview, human-only retirement/disabling of an approved project rule",
     ),
     (
         "PUT",
@@ -69,6 +94,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
     ),
     (
         "POST",
+        "/api/crew/projects/{id}/counterexamples/retention",
+        "Crew Counterexamples: person key, local only, Preview, trim oldest terminal rows to explicit caps with dry-run and audit",
+    ),
+    (
+        "POST",
         "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}/revise",
         "Crew Counterexamples: person key, local only, Preview, append one scenario revision",
     ),
@@ -88,9 +118,19 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "Crew Counterexamples: person key, local only, Preview, admit one bounded run for the current scenario version",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/scenarios/{scenario}",
+        "Crew Counterexamples: person key, local only, Preview, delete a scenario family with no active finding",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/runs/{run}/cancel",
         "Crew Counterexamples: person key, local only, Preview, cancel a live run and signal its runner",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/runs/{run}",
+        "Crew Counterexamples: person key, local only, Preview, delete one finished run with no finding",
     ),
     (
         "POST",
@@ -108,6 +148,11 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "Crew Counterexamples: person key, local only, Preview, dismiss a finding without recording policy",
     ),
     (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/findings/{finding}",
+        "Crew Counterexamples: person key, local only, Preview, delete one terminal finding",
+    ),
+    (
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons",
         "Crew Counterexamples: person key, local only, Preview, start a four-version comparison over relevant candidate pairs",
@@ -116,6 +161,16 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/decide",
         "Crew Counterexamples: person key, local only, Preview, answer a comparison question; only choosing fix 1 or fix 2 records a project rule",
+    ),
+    (
+        "POST",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}/cancel",
+        "Crew Counterexamples: person key, local only, Preview, cancel a live comparison and signal its runner",
+    ),
+    (
+        "DELETE",
+        "/api/crew/projects/{id}/counterexamples/comparisons/{comparison}",
+        "Crew Counterexamples: person key, local only, Preview, delete one settled comparison not bound to Reality",
     ),
     (
         "POST",
@@ -231,5 +286,10 @@ pub(super) const PERSON: &[(&str, &str, &str)] = &[
         "POST",
         "/api/crew/threads/{id}/stop-all",
         "Crew write behind local_only: the person stops all delegated Crew bots and clears queued bot tasks on a thread",
+    ),
+    (
+        "PUT",
+        "/api/crew/threads/{id}/comms-mode",
+        "Crew write behind local_only: the person sets or clears a thread's Chief communication mode override",
     ),
 ];

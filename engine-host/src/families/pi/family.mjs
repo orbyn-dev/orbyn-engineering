@@ -1,11 +1,12 @@
 import { resolve } from "node:path";
+import { createTtlCache, digestValue } from "../shared.mjs";
 import {
   ASYNC_SUBAGENT_WAKE_GRACE_MS, CANCEL_GRACE_MS, COMPACT_TIMEOUT_MS, HISTORY_BUDGET_BYTES, ONE_SHOT_TIMEOUT_MS,
   PROBE_TIMEOUT_MS, REQUEST_TIMEOUT_MS, SDK_VERSION, SETTLE_FALLBACK_MS, START_TIMEOUT_MS,
   hostError, normalizeRuntimeMode, owned, parseCompactCommand, verifyLaunch,
 } from "./launch.mjs";
 import { runPiOneShot } from "./oneShot.mjs";
-import { defaultSpawn, num, piModels, piStats, recordContextWindow, str, within } from "./protocol.mjs";
+import { compactUsageOf, defaultSpawn, piModels, piStats, recordContextWindow, str, within } from "./protocol.mjs";
 import { createPiRuntime } from "./runtime.mjs";
 import { rememberEntries } from "./compaction.mjs";
 
@@ -28,6 +29,7 @@ export function piFamily({
     ],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
+      const modelsCache = createTtlCache({ ttlMs: 45_000, maxEntries: 32 });
       const {
         sessionOf, runOf, call, failPending, failFrame, finish, lose, finalize, settle,
         startProcess, spawnError, readEntries, branchTurns, applySelection, applyRuntimeMode,
@@ -46,7 +48,7 @@ export function piFamily({
               if (operation === "resume" && typeof request.engineSessionId !== "string") throw hostError("InvalidOpen", "resume needs engineSessionId.", "invalid_request");
               const runtimeMode = normalizeRuntimeMode(options.runtimeMode);
               const session = {
-                id: sessionId, cwd, options, proc: undefined, pending: new Map(), nextId: 0, engineSessionId: undefined, leaf: undefined, turns: [],
+                id: sessionId, cwd, options, proc: undefined, engineSessionId: undefined, leaf: undefined, turns: [],
                 run: null, compacting: false, closing: false, broken: false, models: undefined, contextWindow: undefined, confinement: request.confinement,
                 resumeFile: operation === "resume" ? request.engineSessionId : undefined,
                 runtimeMode, serviceTier: undefined, serviceTierMayBeSet: false, compactionPoint: null,
@@ -69,7 +71,6 @@ export function piFamily({
                 session.engineSessionId = file;
                 const entries = await readEntries(session);
                 rememberEntries(session, entries, false);
-                session.leaf = str(entries, "leafId");
                 session.turns = branchTurns(entries);
                 await applySelection(session, {}, state);
               } catch (cause) {
@@ -105,15 +106,8 @@ export function piFamily({
                   void pending.then(
                     (data) => {
                       if (run.failure === null && !run.cancelling && !run.nativeAborted && run.compactUsage === undefined) {
-                        const afterTokens = num(data, "estimatedTokensAfter") ?? num(data, "tokensAfter");
-                        const compactUsage = {
-                          compacted: true,
-                          ...(afterTokens !== undefined ? { totalTokens: afterTokens } : {}),
-                          ...(session.contextWindow !== undefined ? { contextWindow: session.contextWindow } : {}),
-                        };
-                        if (compactUsage.totalTokens !== undefined || compactUsage.contextWindow !== undefined) {
-                          run.compactUsage = compactUsage;
-                        }
+                        const compactUsage = compactUsageOf(data, session.contextWindow);
+                        if (compactUsage !== undefined) run.compactUsage = compactUsage;
                       }
                       return finalize(session, run);
                     },
@@ -213,10 +207,7 @@ export function piFamily({
                 ? request.customInstructions.trim()
                 : undefined;
               const data = await call(session, { type: "compact", ...(customInstructions === undefined ? {} : { customInstructions }) }, COMPACT_TIMEOUT_MS);
-              const afterTokens = num(data, "estimatedTokensAfter") ?? num(data, "tokensAfter");
-              const usage = afterTokens !== undefined || session.contextWindow !== undefined
-                ? { compacted: true, ...(afterTokens !== undefined ? { totalTokens: afterTokens } : {}), ...(session.contextWindow !== undefined ? { contextWindow: session.contextWindow } : {}) }
-                : undefined;
+              const usage = compactUsageOf(data, session.contextWindow);
               return { result: data ?? null, ...(usage ? { usage } : {}) };
             }
             case "rollback": {
@@ -251,7 +242,6 @@ export function piFamily({
               session.engineSessionId = file;
               const entries = await readEntries(session);
               rememberEntries(session, entries, false);
-              session.leaf = str(entries, "leafId");
               session.turns = branchTurns(entries).slice(0, keptCount);
               return { ok: true, engineSessionId: file };
             }
@@ -264,9 +254,22 @@ export function piFamily({
                 session.models = listed?.models;
                 return piModels(listed, state);
               }
-              // Without a session, host-wide like Muse: a throwaway `pi --mode rpc --no-session --offline` lists what Pi reports and is stopped.
+              // Without a session, verify launch options/extension integrity first, then consult the short-TTL models cache.
+              const modelsOptions = {
+                piPath: request.piPath,
+                args: request.args,
+                extensionPath: request.extensionPath,
+                extensionSha256: request.extensionSha256,
+                env: request.options?.env ?? request.env,
+              };
+              await verifyLaunch(modelsOptions);
+              return await modelsCache.get(digestValue({ cwd: request.cwd ?? null, modelsOptions, confinement: request.confinement ?? null }), async () => {
               const session = await throwaway(
-                { cwd: request.cwd, options: { piPath: request.piPath, args: request.args, extensionPath: request.extensionPath, extensionSha256: request.extensionSha256 }, confinement: request.confinement },
+                {
+                  cwd: request.cwd,
+                  options: modelsOptions,
+                  confinement: request.confinement,
+                },
                 { ephemeral: true },
               );
               try {
@@ -278,6 +281,7 @@ export function piFamily({
               } finally {
                 await closeProcess(session);
               }
+              }, { bypass: request.refresh === true });
             }
             case "fork": {
               // A copy of the session in a new file (T3 adapter.ts forkThread and forkSessionIntoCwd): a throwaway `pi --fork <file>` is cut
@@ -357,6 +361,7 @@ export function piFamily({
         async close() {
           for (const session of sessions.values()) await closeProcess(session);
           sessions.clear();
+          modelsCache.clear();
         },
       };
     },

@@ -20,48 +20,52 @@ use crate::host::process::ManagedChild;
 
 const COMPACT_COMMANDS_WAIT: Duration = Duration::from_millis(500);
 
+/// Shared immutable handles for pre-compaction and Kiro native compaction helpers.
+pub(super) struct CompactContext<'a> {
+    pub(super) rpc: &'a RpcClient,
+    pub(super) stderr: &'a StderrTail,
+    pub(super) session: &'a str,
+    pub(super) init: &'a Value,
+    pub(super) family: &'a str,
+    pub(super) events: &'a mpsc::Sender<EngineEvent>,
+    pub(super) cancel: &'a CancellationToken,
+}
+
 /// Runs Kiro's native `/compact` extension or verifies that a non-Kiro ACP agent advertises
 /// `compact` before the prompt step. Returns `true` when the caller should proceed to send the
 /// `/compact` prompt, or `false` when compaction already finished or failed.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn prepare_compact(
-    rpc: &RpcClient,
+    ctx: &CompactContext<'_>,
     inbound: &mut mpsc::Receiver<Inbound>,
     child: &mut ManagedChild,
-    stderr: &StderrTail,
-    session: &str,
-    init: &Value,
-    family: &str,
-    events: &mpsc::Sender<EngineEvent>,
-    cancel: &CancellationToken,
     mapper: &mut UpdateMapper,
     sent: &mut usize,
 ) -> bool {
-    if family == KIRO_ENGINE_ID {
-        if !kiro_advertises_compact(init) {
-            let outcome = if cancel.is_cancelled() {
+    if ctx.family == KIRO_ENGINE_ID {
+        if !kiro_advertises_compact(ctx.init) {
+            let outcome = if ctx.cancel.is_cancelled() {
                 EngineOutcome::Cancelled
             } else {
                 EngineOutcome::Failed(UNSUPPORTED_KIRO_COMPACT_MESSAGE.into())
             };
-            let _ = events.send(EngineEvent::Finished(outcome)).await;
+            let _ = ctx.events.send(EngineEvent::Finished(outcome)).await;
             return false;
         }
-        run_kiro_compact(rpc, inbound, child, stderr, session, events, cancel).await;
+        run_kiro_compact(ctx, inbound, child).await;
         return false;
     }
-    let mut available_commands =
-        drain_available_commands(rpc, inbound, session, events, cancel, mapper, sent).await;
+    let mut available_commands = drain_available_commands(ctx, inbound, mapper, sent).await;
     if available_commands.is_none() {
         let deadline = tokio::time::Instant::now() + COMPACT_COMMANDS_WAIT;
         while available_commands.is_none() {
             tokio::select! {
                 biased;
-                () = cancel.cancelled() => {
+                () = ctx.cancel.cancelled() => {
                     for event in mapper.close() {
-                        let _ = events.send(event).await;
+                        let _ = ctx.events.send(event).await;
                     }
-                    let _ = events
+                    let _ = ctx
+                        .events
                         .send(EngineEvent::Finished(EngineOutcome::Cancelled))
                         .await;
                     return false;
@@ -71,11 +75,8 @@ pub(super) async fn prepare_compact(
                     match message {
                         Some(message) => {
                             if !handle_pre_compact_inbound(
-                                rpc,
+                                ctx,
                                 message,
-                                session,
-                                events,
-                                cancel,
                                 mapper,
                                 sent,
                                 &mut available_commands,
@@ -87,17 +88,17 @@ pub(super) async fn prepare_compact(
                         }
                         None => {
                             for event in mapper.close() {
-                                let _ = events.send(event).await;
+                                let _ = ctx.events.send(event).await;
                             }
-                            let outcome = if cancel.is_cancelled() {
+                            let outcome = if ctx.cancel.is_cancelled() {
                                 EngineOutcome::Cancelled
                             } else {
                                 let status =
                                     tokio::time::timeout(CANCEL_GRACE, child.wait()).await;
                                 let status = status.ok().and_then(Result::ok);
-                                EngineOutcome::Failed(exit_message(status, stderr).await)
+                                EngineOutcome::Failed(exit_message(status, ctx.stderr).await)
                             };
-                            let _ = events.send(EngineEvent::Finished(outcome)).await;
+                            let _ = ctx.events.send(EngineEvent::Finished(outcome)).await;
                             return false;
                         }
                     }
@@ -110,14 +111,14 @@ pub(super) async fn prepare_compact(
         .is_some_and(|cmds| cmds.contains("compact"));
     if !supports_compact {
         for event in mapper.close() {
-            let _ = events.send(event).await;
+            let _ = ctx.events.send(event).await;
         }
-        let outcome = if cancel.is_cancelled() {
+        let outcome = if ctx.cancel.is_cancelled() {
             EngineOutcome::Cancelled
         } else {
             EngineOutcome::Failed(UNSUPPORTED_COMPACT_MESSAGE.into())
         };
-        let _ = events.send(EngineEvent::Finished(outcome)).await;
+        let _ = ctx.events.send(EngineEvent::Finished(outcome)).await;
         return false;
     }
     true
@@ -135,27 +136,23 @@ fn kiro_advertises_compact(init: &Value) -> bool {
         })
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn handle_pre_compact_inbound(
-    rpc: &RpcClient,
+    ctx: &CompactContext<'_>,
     message: Inbound,
-    session: &str,
-    events: &mpsc::Sender<EngineEvent>,
-    cancel: &CancellationToken,
     mapper: &mut UpdateMapper,
     sent: &mut usize,
     available_commands: &mut Option<HashSet<String>>,
 ) -> bool {
     match message {
         Inbound::Notification { method, params } => {
-            if method == "session/update" && about_session(&params, session) {
+            if method == "session/update" && about_session(&params, ctx.session) {
                 let update = params.get("update").unwrap_or(&Value::Null);
                 for event in mapper.on_update(update) {
                     if let EngineEvent::Commands(ref cmds) = event {
                         *available_commands =
                             Some(cmds.iter().map(|(name, _)| name.clone()).collect());
                     }
-                    if events.send(event).await.is_err() {
+                    if ctx.events.send(event).await.is_err() {
                         return false;
                     }
                     *sent += 1;
@@ -163,51 +160,67 @@ async fn handle_pre_compact_inbound(
             }
         }
         Inbound::Request { id, method, params } => {
-            answer_request(rpc, events, cancel, None, id, method, params);
+            answer_request(ctx.rpc, ctx.events, ctx.cancel, None, id, method, params);
         }
     }
     true
 }
 
 async fn drain_available_commands(
-    rpc: &RpcClient,
+    ctx: &CompactContext<'_>,
     inbound: &mut mpsc::Receiver<Inbound>,
-    session: &str,
-    events: &mpsc::Sender<EngineEvent>,
-    cancel: &CancellationToken,
     mapper: &mut UpdateMapper,
     sent: &mut usize,
 ) -> Option<HashSet<String>> {
     let mut available_commands = None;
     while let Ok(message) = inbound.try_recv() {
-        if !handle_pre_compact_inbound(
-            rpc,
-            message,
-            session,
-            events,
-            cancel,
-            mapper,
-            sent,
-            &mut available_commands,
-        )
-        .await
-        {
+        if !handle_pre_compact_inbound(ctx, message, mapper, sent, &mut available_commands).await {
             break;
         }
     }
     available_commands
 }
 
+async fn handle_kiro_compact_inbound(
+    ctx: &CompactContext<'_>,
+    message: Inbound,
+    mapper: &mut UpdateMapper,
+    saw_compacted: &mut bool,
+    saw_compaction_failed: &mut bool,
+    stop_on_send_err: bool,
+) -> bool {
+    match message {
+        Inbound::Notification { method, params } => {
+            if method == "session/update" && about_session(&params, ctx.session) {
+                let update = params.get("update").unwrap_or(&Value::Null);
+                for event in mapper.on_update(update) {
+                    if let EngineEvent::Agui(AgUiEvent::Custom { ref name, .. }) = event {
+                        if name == "context.compacted" {
+                            *saw_compacted = true;
+                        } else if name == "context.compaction_failed" {
+                            *saw_compaction_failed = true;
+                        }
+                    }
+                    if ctx.events.send(event).await.is_err() && stop_on_send_err {
+                        return false;
+                    }
+                }
+            }
+        }
+        Inbound::Request { id, method, params } => {
+            answer_request(ctx.rpc, ctx.events, ctx.cancel, None, id, method, params);
+        }
+    }
+    true
+}
+
 async fn run_kiro_compact(
-    rpc: &RpcClient,
+    ctx: &CompactContext<'_>,
     inbound: &mut mpsc::Receiver<Inbound>,
     child: &mut ManagedChild,
-    stderr: &StderrTail,
-    session: &str,
-    events: &mpsc::Sender<EngineEvent>,
-    cancel: &CancellationToken,
 ) {
-    if events
+    if ctx
+        .events
         .send(
             AgUiEvent::Custom {
                 name: "context.compacting".into(),
@@ -220,9 +233,9 @@ async fn run_kiro_compact(
     {
         return;
     }
-    let compact_call = rpc.call(
+    let compact_call = ctx.rpc.call(
         "_kiro/session/compact",
-        json!({ "sessionId": session }),
+        json!({ "sessionId": ctx.session }),
         PROMPT_TIMEOUT,
     );
     tokio::pin!(compact_call);
@@ -233,10 +246,11 @@ async fn run_kiro_compact(
     let outcome = loop {
         tokio::select! {
             biased;
-            () = cancel.cancelled(), if !cancel_sent => {
+            () = ctx.cancel.cancelled(), if !cancel_sent => {
                 cancel_sent = true;
-                let _ = rpc
-                    .notify("session/cancel", Some(json!({ "sessionId": session })))
+                let _ = ctx
+                    .rpc
+                    .notify("session/cancel", Some(json!({ "sessionId": ctx.session })))
                     .await;
             }
             () = tokio::time::sleep(CANCEL_GRACE), if cancel_sent => {
@@ -244,63 +258,47 @@ async fn run_kiro_compact(
             }
             message = inbound.recv() => {
                 match message {
-                    Some(Inbound::Notification { method, params }) => {
-                        if method == "session/update" && about_session(&params, session) {
-                            let update = params.get("update").unwrap_or(&Value::Null);
-                            for event in mapper.on_update(update) {
-                                if let EngineEvent::Agui(AgUiEvent::Custom { ref name, .. }) = event {
-                                    if name == "context.compacted" {
-                                        saw_compacted = true;
-                                    } else if name == "context.compaction_failed" {
-                                        saw_compaction_failed = true;
-                                    }
-                                }
-                                if events.send(event).await.is_err() {
-                                    return;
-                                }
-                            }
+                    Some(message) => {
+                        if !handle_kiro_compact_inbound(
+                            ctx,
+                            message,
+                            &mut mapper,
+                            &mut saw_compacted,
+                            &mut saw_compaction_failed,
+                            true,
+                        )
+                        .await
+                        {
+                            return;
                         }
                     }
-                    Some(Inbound::Request { id, method, params }) => {
-                        answer_request(rpc, events, cancel, None, id, method, params);
-                    }
                     None => {
-                        if cancel.is_cancelled() {
+                        if ctx.cancel.is_cancelled() {
                             break EngineOutcome::Cancelled;
                         }
                         let status = tokio::time::timeout(CANCEL_GRACE, child.wait()).await;
                         let status = status.ok().and_then(Result::ok);
-                        break EngineOutcome::Failed(exit_message(status, stderr).await);
+                        break EngineOutcome::Failed(exit_message(status, ctx.stderr).await);
                     }
                 }
             }
             result = &mut compact_call => {
                 while let Ok(message) = inbound.try_recv() {
-                    if let Inbound::Request { id, method, params } = message {
-                        answer_request(rpc, events, cancel, None, id, method, params);
-                        continue;
-                    }
-                    if let Inbound::Notification { method, params } = message
-                        && method == "session/update"
-                        && about_session(&params, session)
-                    {
-                        let update = params.get("update").unwrap_or(&Value::Null);
-                        for event in mapper.on_update(update) {
-                            if let EngineEvent::Agui(AgUiEvent::Custom { ref name, .. }) = event {
-                                if name == "context.compacted" {
-                                    saw_compacted = true;
-                                } else if name == "context.compaction_failed" {
-                                    saw_compaction_failed = true;
-                                }
-                            }
-                            let _ = events.send(event).await;
-                        }
-                    }
+                    let _ = handle_kiro_compact_inbound(
+                        ctx,
+                        message,
+                        &mut mapper,
+                        &mut saw_compacted,
+                        &mut saw_compaction_failed,
+                        false,
+                    )
+                    .await;
                 }
                 break match result {
                     Ok(reply) if reply.get("success") == Some(&Value::Bool(true)) => {
                         if !saw_compacted && !saw_compaction_failed {
-                            let _ = events
+                            let _ = ctx
+                                .events
                                 .send(
                                     AgUiEvent::Custom {
                                         name: "context.compacted".into(),
@@ -319,12 +317,12 @@ async fn run_kiro_compact(
         }
     };
     for event in mapper.close() {
-        let _ = events.send(event).await;
+        let _ = ctx.events.send(event).await;
     }
-    let outcome = if cancel.is_cancelled() {
+    let outcome = if ctx.cancel.is_cancelled() {
         EngineOutcome::Cancelled
     } else {
         outcome
     };
-    let _ = events.send(EngineEvent::Finished(outcome)).await;
+    let _ = ctx.events.send(EngineEvent::Finished(outcome)).await;
 }

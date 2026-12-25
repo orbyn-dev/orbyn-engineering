@@ -95,7 +95,7 @@ function ensureState(ctx: MockContext): BehaviorState {
       state.accountDefaults.set(id, recordOf(provider, selection));
     }
   }
-  if (["providers", "providers-binding", "providers-repair", "providers-variant", "providers-config", "providers-config-conflict", "providers-usage-reported", "providers-antigravity-behavior", "providers-behavior", "providers-behavior-stale"].includes(ctx.scenario)) {
+  if (["providers", "providers-binding", "providers-deepseek-missing", "providers-variant", "providers-config", "providers-config-conflict", "providers-usage-reported", "providers-antigravity-behavior", "providers-behavior", "providers-behavior-stale"].includes(ctx.scenario)) {
     state.lastTurns.set("claude", { model: "sonnet-4.6", effort: "high" });
     if (ctx.scenario === "providers-behavior" || ctx.scenario === "providers-behavior-stale") state.lastTurns.set("deepseek", { model: "deepseek-chat", effort: "high" });
     if (ctx.scenario === "providers-antigravity-behavior") state.lastTurns.set("antigravity", { model: "antigravity-pro", effort: "high" });
@@ -120,8 +120,6 @@ function catalogFor(ctx: MockContext, target: string, family: string): EngineMod
 }
 
 const modelInfo = (id: string, isDefault: boolean): ModelInfo => ({ id, label: id, description: null, is_default: isDefault, custom: false, options: [] });
-
-const readbackFor = (matrix: ReturnType<typeof providerMatrix>["entries"][number]): ReadbackSupport => matrix.readback;
 
 function sentValue(last: ModelSelection | undefined, optionId: string, reasoning: boolean): BehaviorOption["sent"] {
   if (!last) return undefined;
@@ -178,7 +176,7 @@ function behaviorView(ctx: MockContext, engineRequested: string, account: string
   const family = familyOf(ctx, target);
   const provider = ctx.engines.find((entry) => entry.id === target)?.instance_of ?? engineRequested;
   const { matrix, catalog, accountDefault, roleDefault, last } = services(ctx, target, family, projectId, role);
-  const readback = readbackFor(matrix);
+  const readback = matrix.readback;
   const harnessModel = defaultModel(catalog);
   const harnessEffort = optionOf(catalog, harnessModel, EFFORT)?.values.find((value) => value.default)?.id;
   const harness: SelectionRecord = { version: 2, provider, model: harnessModel, ...(harnessEffort ? { effort: { id: harnessEffort } } : {}), options: {} };
@@ -416,6 +414,9 @@ export function handleProviderBehaviorRoutes(ctx: MockContext, method: string, s
     const account = query.get("account") ?? undefined;
     const project = query.get("project_id") ?? undefined;
     const role = query.get("role") ?? undefined;
+    if (!ctx.engines.some((entry) => entry.id === engineId) && !ctx.engines.some((entry) => entry.instance_of === engineId)) {
+      return err(404, "not_found", `Provider ${engineId} was not found.`);
+    }
     if (account && !ctx.engines.some((entry) => entry.id === account)) return err(404, "not_found", `Provider instance ${account} was not found.`);
     const target = account ?? engineId;
     const policy = nativePolicyFor(ctx.scenario, familyOf(ctx, target), project);

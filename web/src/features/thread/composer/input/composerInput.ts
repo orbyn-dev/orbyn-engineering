@@ -6,12 +6,20 @@ export { isBareCompactPrompt, isCrewWakePrompt };
 
 export const LARGE_PASTE_BYTES = 32 * 1024;
 
-const LOCAL = new Set(["usage-limits", "crew-goal"]);
+const LOCAL = new Set(["usage-limits", "crew-goal", "fork"]);
 
 /** Local commands act on the composer before a message is sent. */
 export function localCommand(text: string): string | null {
   const match = /^\/([a-z-]+)\s*$/.exec(text.trim());
   return match?.[1] && LOCAL.has(match[1]) ? match[1] : null;
+}
+
+/** Parses `/fork` with an optional title or note (e.g. `/fork investigate auth`). */
+export function parseForkCommand(text: string): { title: string | null } | null {
+  const match = /^\/fork(?:\s+([\s\S]+))?$/.exec(text.trim());
+  if (!match) return null;
+  const note = (match[1] ?? "").replace(/\s+/g, " ").trim();
+  return { title: note ? note : null };
 }
 
 const promptHistoryCache = new WeakMap<readonly ThreadItem[], string[]>();

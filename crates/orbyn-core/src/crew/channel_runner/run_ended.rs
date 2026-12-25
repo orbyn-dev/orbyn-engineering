@@ -15,8 +15,8 @@ use crate::crew::profile::ReviewerSetupError;
 
 impl Core {
     /// Handles completion, failure, or cancellation of a channel bot's child run, settling
-    /// Region B/C/D state, enforcing `IndependentReviewGate` & `TurnBudgetHit`, surfacing the
-    /// outcome on the parent thread, and triggering the next drain.
+    /// Region B/C/D state, enforcing `IndependentReviewGate`, surfacing the outcome on the
+    /// parent thread, and triggering the next drain.
     pub(crate) async fn crew_channel_run_ended(
         self: &Arc<Self>,
         child_thread_id: &str,
@@ -28,7 +28,21 @@ impl Core {
                 .channel_runs
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let active = reg.active_by_child.remove(child_thread_id);
+            if let Some(current) = reg.active_by_child.get(child_thread_id)
+                && let Some(fence) = reg.active_run_fence_by_child.get(child_thread_id)
+                && fence.task_id == current.task_id
+                && fence.run_id.as_deref() != Some(run_id)
+            {
+                tracing::debug!(
+                    child_thread_id,
+                    ended_run_id = run_id,
+                    active_run_id = fence.run_id.as_deref(),
+                    active_task_id = %current.task_id,
+                    "ignoring stale channel bot run_ended for superseded run"
+                );
+                return;
+            }
+            let active = reg.remove_active_child(child_thread_id);
             if let Some(active) = &active {
                 reg.retain_last_launch_turns(
                     &active.task_id,
@@ -38,7 +52,6 @@ impl Core {
                         turns_used: active
                             .turns_used
                             .saturating_add(active.step_count.saturating_sub(1)),
-                        turn_budget_hit: active.turn_budget_hit,
                     },
                 );
             }
@@ -98,8 +111,7 @@ impl Core {
             .goal_proofs
             .remove(&active.task_id);
         let goal_step = proof.is_some();
-        if !active.turn_budget_hit
-            && run_state == RunState::Completed
+        if run_state == RunState::Completed
             && let Some(proof) = proof
             && let Err(err) = self
                 .finish_goal_attempt(
@@ -114,19 +126,8 @@ impl Core {
             run_error = Some(redact(&err.public_message()));
         }
 
-        let stopped_or_budget =
-            active.turn_budget_hit || !matches!(run_state, RunState::Completed | RunState::Failed);
-
-        if stopped_or_budget {
-            let (status_label, err) = if active.turn_budget_hit {
-                (
-                    "Stopped · turn budget".to_owned(),
-                    Some(format!(
-                        "Turn budget ({}) reached. Reply \"continue\" to grant another turn window and resume.",
-                        active.turn_budget
-                    )),
-                )
-            } else if let Some(pause) = &stall_pause {
+        if !matches!(run_state, RunState::Completed | RunState::Failed) {
+            let (status_label, err) = if let Some(pause) = &stall_pause {
                 // E1: the one bounded stall pause, with its closed cause/summary already recorded
                 // on the paused goal and the cancelled attempt below.
                 tracing::info!(

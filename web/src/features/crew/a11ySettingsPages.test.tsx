@@ -19,19 +19,12 @@ beforeAll(async () => {
 
 const PAGES: [string, Scenario][] = [
   ["areas?repo=p-app", "crew"],
-  ["areas/thresholds?repo=p-app", "crew"],
   ["capacity?repo=p-app", "crew-capacity"],
   ["capacity/coverage?repo=p-app", "crew-capacity"],
   ["dashboard?repo=p-app", "crew"],
   ["escapes?repo=p-app", "crew-escapes"],
   ["escapes/possible?repo=p-app", "crew-escapes"],
-  ["escapes/settings", "crew-escapes"],
   ["escapes/detail?id=esc-1", "crew-escapes"],
-  ["oracle?repo=p-app", "crew-oracle"],
-  ["oracle/report?repo=p-app", "crew-oracle-report"],
-  ["backtest", "crew-backtest"],
-  ["backtest/estimate", "crew-backtest"],
-  ["backtest/report?id=run-4n", "crew-backtest"],
   ["lessons?repo=p-app", "crew-lessons"],
   ["lessons/lesson?repo=p-app&id=les-returnto", "crew-lessons"],
   ["lessons/add?repo=p-app", "crew-lessons"],
@@ -41,7 +34,7 @@ const PAGES: [string, Scenario][] = [
 describe("every Settings › Crew sub-page passes the structural audit", () => {
   it.each(PAGES)("#/settings/crew/%s", async (path, scenario) => {
     installMockFetch().reset(scenario);
-    useConnection.setState({ remote: false });
+    useConnection.setState({ remote: false, crewPreview: true });
     window.location.hash = `#/settings/crew/${path}`;
     const { container } = render(<CrewSettingsSection />);
     // A real wait: each page reads its own routes and settles on its own; there is no one event to wait for.

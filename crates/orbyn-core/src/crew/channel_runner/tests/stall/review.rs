@@ -237,13 +237,21 @@ async fn pending_chief_quiet_ask_and_failure_episode_keep_one_pending_ask() {
     assert!(evaluate(&f.core, &f.worker, unix_now() + 10_000).await);
     assert_eq!(requests(&f).len(), 1, "no second ask at pause");
     assert_eq!(requests(&f)[0].id, chief.id);
-    assert_eq!(goal(&f).state, "paused");
-    assert_eq!(goal(&f).attempts.len(), 1);
-    assert_eq!(goal(&f).attempts[0].state, "cancelled");
-    let (label, summary, cause) = pause_record(&f).expect("pause record");
-    assert_eq!(label, "Stopped · repeated failure");
-    assert_eq!(cause, "repeated_failure");
-    assert!(summary.contains("repeated_failure"));
+    let after = goal(&f);
+    assert_eq!(after.state, "paused");
+    assert_eq!(after.attempts.len(), 1);
+    assert_eq!(after.attempts[0].state, "cancelled");
+    assert!(
+        !f.core
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .stall_episodes
+            .contains_key(TASK)
+    );
+    let evidence = after.attempts[0].evidence.as_deref().unwrap_or_default();
+    assert!(evidence.contains("repeated_failure"), "{evidence}");
 }
 
 #[tokio::test]

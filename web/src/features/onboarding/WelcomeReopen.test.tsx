@@ -8,6 +8,7 @@ import type { EngineStatus, Project } from "../../api/types";
 import { SettingsPage } from "../settings";
 import { CommandPalette } from "../workspace";
 import { useUi } from "../../product/state/ui";
+import { useConnection } from "../../product/state/connection";
 import { useWorkspace } from "../../product/state/workspace";
 import { resetHistoryImportForTests, startHistoryImport, useHistoryImport } from "./historyImport";
 import { WelcomeHost } from "./WelcomeWizard";
@@ -68,21 +69,17 @@ it("welcome-reopen: skipping never marks a step done, so a closed welcome still 
   expect(screen.queryByText("Finished steps")).toBeNull();
 });
 
-it("welcome-reopen: the command palette has a Welcome steps command, and the Welcome command still opens the page", async () => {
+it("welcome-reopen: the command palette has one canonical Welcome command that opens the welcome page", async () => {
   const user = userEvent.setup();
   seed([engine], [project]);
   const onClose = vi.fn();
   render(<CommandPalette start="root" onClose={onClose} />);
   await user.type(await screen.findByRole("combobox"), "welcome");
-  expect(await screen.findByRole("button", { name: /^Welcome$/ })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /^Welcome steps/ }));
-  expect(useUi.getState().welcomeStep).toBe(4);
+  expect(screen.queryByRole("option", { name: /^Welcome steps/ })).toBeNull();
+  const welcomeOption = await screen.findByRole("option", { name: /^Welcome$/ });
+  expect(welcomeOption).toBeInTheDocument();
+  await user.click(welcomeOption);
   expect(onClose).toHaveBeenCalled();
-  expect(window.location.hash).toBe("#/");
-  window.location.hash = "#/settings/general";
-  render(<CommandPalette start="root" onClose={onClose} />);
-  await user.type((await screen.findAllByRole("combobox")).at(-1)!, "welcome");
-  await user.click((await screen.findAllByRole("button", { name: /^Welcome$/ })).at(-1)!);
   expect(window.location.hash).toBe("#/welcome");
 });
 
@@ -110,7 +107,7 @@ it("welcome-reopen: a failed scan on reopening says it could not look, not that 
   seed([engine], [project]);
   useUi.getState().setWelcomeStep(4);
   render(<WelcomeHost needsProject={false} />);
-  expect(await screen.findByText(/couldn’t look for past sessions/)).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn’t scan past sessions/)).toBeInTheDocument();
   expect(screen.queryByText(/No past agent sessions found/)).toBeNull();
   expect(screen.getByRole("button", { name: "Finish" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Scan again" }));
@@ -145,9 +142,31 @@ it("welcome-reopen: Back after a failed reopened scan, then Continue with a succ
   seed([engine], [project]);
   useUi.getState().setWelcomeStep(4);
   render(<WelcomeHost needsProject={false} />);
-  expect(await screen.findByText(/couldn’t look for past sessions/)).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn’t scan past sessions/)).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Back" }));
   await user.click(await screen.findByRole("button", { name: "Continue" }));
   expect(await screen.findByText(/No past agent sessions found/)).toBeInTheDocument();
-  expect(screen.queryByText(/couldn’t look for past sessions/)).toBeNull();
+  expect(screen.queryByText(/Couldn’t scan past sessions/)).toBeNull();
+});
+
+it("onboarding card: Start chat opens a new chat, and Create my own opens guided or Crew setup", async () => {
+  const user = userEvent.setup();
+  const atlas = { ...project, name: "Atlas" } as Project;
+  seed([engine], [atlas]);
+  useUi.setState({ welcomeStep: 0, welcomeDone: false });
+  const view = render(<WelcomeHost needsProject={false} />);
+  await user.click(screen.getByRole("button", { name: "Start chat" }));
+  expect(useUi.getState()).toMatchObject({ welcomeStep: null, welcomeDone: true });
+  expect(window.location.hash).toBe("#/new/p1");
+  useUi.setState({ welcomeStep: 0, welcomeDone: false });
+  view.rerender(<WelcomeHost needsProject={false} />);
+  await user.click(screen.getByRole("button", { name: "Create my own" }));
+  expect(useUi.getState().welcomeStep).toBe(1);
+  useConnection.setState({ crewPreview: true });
+  useUi.setState({ welcomeStep: 0, welcomeDone: false });
+  view.rerender(<WelcomeHost needsProject={false} />);
+  await user.click(screen.getByRole("button", { name: "Create my own" }));
+  expect(useUi.getState().welcomeStep).toBeNull();
+  expect(window.location.hash).toContain("/crew/setup");
+  useConnection.setState({ crewPreview: false });
 });

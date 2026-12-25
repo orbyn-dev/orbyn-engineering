@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { LicenceLists } from "./AboutSection";
+import { LicenceLists } from "../maintenance/about/AboutParts";
 
 const list = () => render(<LicenceLists onBack={() => undefined} />);
 
@@ -65,5 +65,11 @@ describe("Open-source licences", () => {
     await user.type(find, "jetbrains");
     expect(screen.getByText("@fontsource/jetbrains-mono")).toBeVisible();
     expect(screen.queryByText("@fontsource-variable/geist")).toBeNull();
+  });
+
+  it("labels the back button System instead of stale System & About", () => {
+    list();
+    expect(screen.getByRole("button", { name: "System" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "System & About" })).toBeNull();
   });
 });

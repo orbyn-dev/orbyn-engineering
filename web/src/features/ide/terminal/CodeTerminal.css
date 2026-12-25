@@ -3,26 +3,352 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--color-raised);
+  background: var(--color-background);
   color: var(--color-text);
   border-top: 1px solid var(--color-border);
-  font-size: 13px;
+  font-size: var(--text-small);
+  container-type: inline-size;
 }
-.code-pty[data-expanded] { position: absolute; inset: 0; z-index: 3; }
-.code-pty-tools, .code-pty-tools form {
+.code-pty[data-expanded] {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}
+
+/* Compact 36px browser-style tabbed terminal bar matching Orbyn panelTabs. */
+.code-pty-head {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 4px;
+  height: 36px;
+  min-height: 36px;
+  min-width: 0;
+  padding: 0 8px;
+  background: var(--color-sidebar);
+  border-bottom: 1px solid var(--color-divider);
+}
+.code-pty-label {
+  flex: none;
+  padding: 0 4px;
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.code-pty-tabs {
+  display: flex;
+  align-items: flex-end;
+  align-self: flex-end;
   min-width: 0;
   overflow-x: auto;
-  flex-shrink: 0;
+  overflow-y: hidden;
+  overscroll-behavior-inline: contain;
 }
-.code-pty-tools { min-height: 34px; padding: 2px 8px; }
-.code-pty-tools strong { margin-right: auto; font-weight: 500; }
-.code-pty-tools :is(select, input) { min-width: 70px; max-width: 180px; color: inherit; background: var(--color-raised); }
-.code-pty button { color: inherit; background: transparent; padding: 5px; border: 0; border-radius: 5px; white-space: nowrap; }
-.code-pty button:hover { background: var(--color-selected); }
-.code-pty button svg { display: block; width: 15px; height: 15px; }
-.code-pty-empty { margin: auto; }
-.code-pty-screen { flex: 1; overflow: hidden; min-height: 0; padding: 6px 8px; background: var(--color-surface); }
-.code-pty :is([role="alert"], [role="status"]) { padding-inline: 10px; }
+.code-pty-tab {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 72px;
+  max-width: 210px;
+  height: 30px;
+  padding: 0 3px 0 9px;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+  transition:
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io);
+}
+.code-pty-tab[data-selected] {
+  z-index: 1;
+  height: 31px;
+  margin-bottom: -1px;
+  background: var(--color-background);
+  box-shadow:
+    inset 1px 0 0 var(--color-divider),
+    inset -1px 0 0 var(--color-divider),
+    inset 0 1px 0 var(--color-divider);
+  color: var(--color-text);
+  font-weight: 500;
+}
+.code-pty-tab:not([data-selected]):hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.code-pty-tab:not([data-selected]) + .code-pty-tab:not([data-selected])::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  bottom: 9px;
+  left: 0;
+  width: 1px;
+  background: var(--color-divider);
+}
+.code-pty-tab > [role="tab"] {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.code-pty-tab-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.code-pty-failed {
+  color: var(--color-danger);
+}
+.code-pty-tab-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-pty-exited-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  background: var(--color-sunken);
+  color: var(--color-muted);
+  font-size: var(--text-label);
+  font-weight: 400;
+  line-height: 1.25;
+}
+.code-pty-tab[data-exited]:not([data-selected]) {
+  opacity: 0.82;
+}
+.code-pty-tab-close {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-5);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color var(--m-fast) var(--m-io),
+    color var(--m-fast) var(--m-io);
+}
+.code-pty-tab-close > svg {
+  width: 11px;
+  height: 11px;
+  color: var(--color-faint);
+}
+.code-pty-tab[data-selected] .code-pty-tab-close > svg {
+  color: var(--color-textSoft);
+}
+.code-pty-tab-close:hover {
+  background: var(--color-hover);
+}
+.code-pty-tab-close:hover > svg {
+  color: var(--color-text);
+}
+
+.code-pty-rename-form {
+  display: flex;
+  align-items: center;
+  min-width: 90px;
+  max-width: 180px;
+  height: 100%;
+  padding-right: 6px;
+}
+input.code-pty-rename-input:not([type="checkbox"]):not([type="radio"]) {
+  width: 100%;
+  min-width: 72px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--color-focus);
+  border-radius: var(--radius-xs);
+  background: var(--color-background);
+  color: var(--color-text);
+  font-size: var(--text-meta);
+  line-height: 1.2;
+}
+input.code-pty-rename-input:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.code-pty-head .icon-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--color-muted);
+}
+.code-pty-add.icon-btn {
+  border-radius: var(--radius-pill);
+}
+.code-pty-spacer {
+  flex: 1 1 0;
+  min-width: 4px;
+}
+.code-pty-meta {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.code-pty-head .term-localhost-pill {
+  flex: none;
+  white-space: nowrap;
+}
+.code-pty-cwd {
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+}
+.code-pty-readonly {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-size: var(--text-label);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.code-pty-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Inline status / error / exited / locked banners. */
+.code-pty-banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-sunken);
+  color: var(--color-textSoft);
+  font-size: var(--text-meta);
+}
+.code-pty-banner-locked,
+.code-pty-banner-warn {
+  background: var(--color-warnSoft);
+  border-bottom-color: var(--color-warnBorder);
+  color: var(--color-text);
+}
+.code-pty-banner-error {
+  background: var(--color-dangerSoft);
+  border-bottom-color: var(--color-dangerBorder);
+  color: var(--color-text);
+}
+.code-pty-banner-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.code-pty-banner-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+.code-pty-banner .btn {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: var(--text-label);
+}
+
+.code-pty-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--color-background);
+}
+.code-pty-empty {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+}
+
+/* Padding lives on the outer wrapper so the inner xterm mount stays padding-free for exact FitAddon metrics. */
+.code-pty-screen {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 6px 8px;
+  overflow: hidden;
+  background: var(--color-background);
+}
+.code-pty-mount {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  background: var(--color-background);
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+.code-pty-mount .xterm {
+  background-color: var(--color-background);
+}
+.code-pty-mount .xterm-viewport {
+  overscroll-behavior: contain;
+  background-color: var(--color-background) !important;
+}
+
+@container (max-width: 560px) {
+  .code-pty-cwd {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .code-pty-maximize {
+    display: none;
+  }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .code-pty-head {
+    height: 48px;
+    min-height: 48px;
+  }
+  .code-pty-tab {
+    height: 44px;
+  }
+  .code-pty-tab[data-selected] {
+    height: 45px;
+  }
+  .code-pty-tab-close {
+    width: 44px;
+    height: 44px;
+  }
+}

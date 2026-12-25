@@ -90,9 +90,6 @@ pub fn collect<T: Tree>(tree: &T, root: &T::Node, budget: &Budget) -> Option<Str
         let depth = match &visit {
             Visit::Borrowed(_, depth) | Visit::Owned(_, depth) => *depth,
         };
-        if depth > budget.max_depth {
-            continue;
-        }
         if visited >= budget.max_nodes || budget.expired() || budget.stopped() {
             break;
         }
@@ -277,10 +274,6 @@ mod tests {
         }
     }
 
-    fn budget() -> Budget {
-        Budget::new()
-    }
-
     #[test]
     fn the_default_budget_bounds_the_walk() {
         let budget = Budget::default();
@@ -300,7 +293,7 @@ mod tests {
         let root = arena.add(text("root", "", ""), &[first, second]);
 
         assert_eq!(
-            collect(&arena, &root, &budget()).as_deref(),
+            collect(&arena, &root, &Budget::new()).as_deref(),
             Some("root\nfirst\ngrandchild\nsecond")
         );
     }
@@ -314,7 +307,7 @@ mod tests {
         let root = arena.add(text("root", "", ""), &[value, title, description]);
 
         assert_eq!(
-            collect(&arena, &root, &budget()).as_deref(),
+            collect(&arena, &root, &Budget::new()).as_deref(),
             Some("root\nvalue\nonly title\nonly description")
         );
     }
@@ -327,7 +320,7 @@ mod tests {
         let root = arena.add(text("root", "", ""), &[block, heading]);
 
         assert_eq!(
-            collect(&arena, &root, &budget()).as_deref(),
+            collect(&arena, &root, &Budget::new()).as_deref(),
             Some("root\nhello world again\nspaced title")
         );
     }
@@ -349,7 +342,7 @@ mod tests {
         let root = arena.add(text("root", "", ""), &[secure, after]);
 
         assert_eq!(
-            collect(&arena, &root, &budget()).as_deref(),
+            collect(&arena, &root, &Budget::new()).as_deref(),
             Some("root\nafter")
         );
 
@@ -373,7 +366,7 @@ mod tests {
         let root = arena.add(text("root", "", ""), &[nested, near]);
 
         assert_eq!(
-            collect(&arena, &root, &budget()).as_deref(),
+            collect(&arena, &root, &Budget::new()).as_deref(),
             Some("root\nshown")
         );
     }
@@ -388,7 +381,7 @@ mod tests {
         let root = arena.add(text("same", "", ""), &[first, second, other, again]);
 
         assert_eq!(
-            collect(&arena, &root, &budget()).as_deref(),
+            collect(&arena, &root, &Budget::new()).as_deref(),
             Some("same\nother\nsame")
         );
     }
@@ -403,7 +396,7 @@ mod tests {
         let root = arena.add(text("root", "", ""), &children);
         let capped = Budget {
             max_nodes: 3,
-            ..budget()
+            ..Budget::new()
         };
 
         assert_eq!(
@@ -421,7 +414,7 @@ mod tests {
         let root = arena.add(text("root", "", ""), &[level_one]);
         let capped = Budget {
             max_depth: 1,
-            ..budget()
+            ..Budget::new()
         };
 
         assert_eq!(
@@ -436,7 +429,7 @@ mod tests {
         let root = arena.add(text("root", "", ""), &[]);
         let expired = Budget {
             deadline: Instant::now(),
-            ..budget()
+            ..Budget::new()
         };
 
         assert_eq!(collect(&arena, &root, &expired), None);
@@ -448,7 +441,7 @@ mod tests {
             let mut arena = Arena::default();
             let value = character.to_string().repeat(40_000);
             let root = arena.add(text(&value, "", ""), &[]);
-            let text = collect(&arena, &root, &budget()).expect("the long line is kept");
+            let text = collect(&arena, &root, &Budget::new()).expect("the long line is kept");
             assert_eq!(text.chars().count(), MAX_ACCESSIBLE_TEXT_CHARS);
             assert!(text.chars().all(|candidate| candidate == character));
         }
@@ -465,7 +458,7 @@ mod tests {
             &[],
         );
 
-        assert_eq!(collect(&arena, &root, &budget()), None);
+        assert_eq!(collect(&arena, &root, &Budget::new()), None);
     }
 
     #[test]
@@ -524,7 +517,7 @@ mod tests {
             fields: Cell::new(0),
             children: Cell::new(0),
         };
-        let text = collect(&tree, &root, &budget()).expect("the first nodes are kept");
+        let text = collect(&tree, &root, &Budget::new()).expect("the first nodes are kept");
         assert_eq!(text.chars().count(), MAX_ACCESSIBLE_TEXT_CHARS);
         assert!(
             tree.fields.get() <= 10,
@@ -560,7 +553,7 @@ mod tests {
         };
         let capped = Budget {
             max_queued: 10,
-            ..budget()
+            ..Budget::new()
         };
         let text = collect(&tree, &0, &capped).expect("the walk still finds text");
         assert_eq!(text.chars().count(), MAX_ACCESSIBLE_TEXT_CHARS);
@@ -591,7 +584,7 @@ mod tests {
     fn a_stopped_budget_returns_none() {
         let mut arena = Arena::default();
         let root = arena.add(text("text", "", ""), &[]);
-        let budget = budget();
+        let budget = Budget::new();
         budget
             .stop
             .store(true, std::sync::atomic::Ordering::Relaxed);

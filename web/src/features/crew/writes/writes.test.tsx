@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
-import { bodyOf, REASON_MAX, validTaskId } from "./api";
+import { addReviewLane, bodyOf, REASON_MAX, validTaskId, writesApi } from "./api";
 import { CHECK_THE_TASK, failureText, runWrite, useWrites } from "./store";
-import { ConfirmWrite } from "./TaskWrite";
+import { ConfirmWrite, WriteStatus } from "./TaskWrite";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -98,6 +98,30 @@ describe("each guard on its own", () => {
   });
 });
 
+it.each([true, false])("leaves a lost cancel reply unconfirmed after reconnect (service received it: %s)", async (received) => {
+  mock.reset("crew");
+  const real = vi.mocked(fetch).getMockImplementation()!;
+  let applied = false;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (init?.method !== "POST") return real(input, init);
+    if (received) applied = (await real(input, init)).ok;
+    throw new TypeError("Connection lost");
+  });
+  const refresh = vi.fn();
+  const cancel = runWrite("cancel", "b-running", "", refresh);
+  useConnection.getState().setOffline(true);
+  await cancel;
+  useConnection.getState().setOffline(false);
+  window.dispatchEvent(new Event("online"));
+
+  expect(applied).toBe(received);
+  expect(posts()).toHaveLength(1);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  render(<WriteStatus id="b-running" op={useWrites.getState().ops["b-running"]} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("We couldn’t confirm whether the task stopped.");
+  expect(screen.getByRole("alert")).toHaveTextContent(CHECK_THE_TASK);
+});
+
 describe("cancel 502 failureText and CHECK_THE_TASK", () => {
   it("preserves the service's two known engine_unavailable 502 messages as-is", () => {
     expect(failureText("cancel", 502, "engine_unavailable", "The task was not cancelled. Try again.")).toBe("The task was not cancelled. Try again.");
@@ -148,5 +172,16 @@ describe("a task id that would change the route", () => {
 
   it("accepts the ids the service accepts", () => {
     for (const id of ["b-running", "task_1", "a:b", "x.y", "A1", "x".repeat(96)]) expect(validTaskId(id)).toBe(true);
+  });
+
+  it("rejects Promises asynchronously instead of throwing synchronously on invalid writesApi and addReviewLane inputs", async () => {
+    await expect(writesApi.cancel("../bad", "")).rejects.toMatchObject({ code: "invalid" });
+    await expect(writesApi.retry("../bad")).rejects.toMatchObject({ code: "invalid" });
+    await expect(writesApi.reassign("../bad", "claude")).rejects.toMatchObject({ code: "invalid" });
+    await expect(writesApi.rerun("../bad", "")).rejects.toMatchObject({ code: "invalid" });
+    await expect(writesApi.prove("../bad")).rejects.toMatchObject({ code: "invalid" });
+    await expect(addReviewLane("../bad", { lane: "security" })).rejects.toMatchObject({ code: "invalid" });
+    await expect(addReviewLane("b-running", { lane: "BAD!" })).rejects.toMatchObject({ code: "invalid" });
+    expect(fetched()).toHaveLength(0);
   });
 });

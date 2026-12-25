@@ -85,10 +85,10 @@ it.each([false, true])("preserves saved enabled=%s when the refresh fails and re
   // made elsewhere; an optimistic override must not mask it indefinitely.
   mock.handle("POST", "/api/tasks/task-review/enabled", { enabled: !enabled });
   act(() => {
-    navigate({ name: "settings", section: "tasks" });
+    navigate({ name: "tasks" });
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
-  await waitFor(() => expect(window.location.hash).toContain("settings/tasks"));
+  await waitFor(() => expect(window.location.hash).toContain("tasks"));
   act(() => {
     navigate({ name: "thread", id: "t-approval" });
     window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -116,7 +116,7 @@ it("merges the saved row without discarding another row refreshed during the sav
   await openRow(user);
   await user.click(toggleOf());
   act(() => {
-    navigate({ name: "settings", section: "tasks" });
+    navigate({ name: "tasks" });
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
   act(() => {

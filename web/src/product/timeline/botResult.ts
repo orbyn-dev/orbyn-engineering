@@ -27,6 +27,13 @@ export function readBotResult(
   const botId = str("botId");
   const taskId = str("taskId");
   if (!botId || !taskId) return null;
+  const rawStatus = str("status");
+  const normalizedRaw = (rawStatus ?? "").trim().toLowerCase();
+  const needsPerson =
+    body.needsPerson === true
+    || body.needs_person === true
+    || normalizedRaw === "needs_person"
+    || normalizedRaw === "needs-person";
   return {
     ...base,
     key: `bot_result:${taskId}:${base.seq}`,
@@ -37,7 +44,7 @@ export function readBotResult(
     taskId,
     workerThreadId: str("workerThreadId"),
     worktree: str("worktree"),
-    status: normalizeStatus(str("status")),
+    status: normalizeStatus(rawStatus),
     summary: str("summary"),
     error: str("error"),
     fallbackMessageId: str("messageId"),
@@ -45,7 +52,9 @@ export function readBotResult(
     reviewerBotId: str("reviewerBotId"),
     reviewWarning: str("reviewWarning"),
     // Legacy status normalization defaults to Done. Never infer review success from it.
-    reviewDecision: str("status")?.trim().toLowerCase() === "done" ? str("reviewDecision") : null,
+    reviewDecision: normalizedRaw === "done" ? str("reviewDecision") : null,
+    ...(str("callerRunId") ? { callerRunId: str("callerRunId") } : {}),
+    ...(needsPerson ? { needsPerson: true } : {}),
   };
 }
 
@@ -83,10 +92,16 @@ export function matchesLegacyBotResultMessage(
 }
 
 const CREW_WAKE_PROMPT_RE = /^\s*<crew-bot-results\b[^>]*\btrust="data"[^>]*>/i;
+const CREW_CHIEF_NUDGE_RE = /^\s*<crew-chief-nudge\b[^>]*>/i;
 
-/** True when `text` is an internal Chief-of-Staff auto-wake note rather than a human turn. */
+/** True when `text` is an internal Quiet Chief empty-turn nudge (`<crew-chief-nudge>`). */
+export function isCrewChiefNudgePrompt(text: string): boolean {
+  return CREW_CHIEF_NUDGE_RE.test(text);
+}
+
+/** True when `text` is an internal Chief-of-Staff auto-wake or empty-turn nudge rather than a human turn. */
 export function isCrewWakePrompt(text: string): boolean {
-  return CREW_WAKE_PROMPT_RE.test(text);
+  return CREW_WAKE_PROMPT_RE.test(text) || CREW_CHIEF_NUDGE_RE.test(text);
 }
 
 

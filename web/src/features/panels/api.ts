@@ -1,8 +1,7 @@
 // The one door this feature uses to reach the API client. Named operations and
 // hooks live here; no file in the feature calls the transport directly.
-import { request, request as clientRequest } from "../../api/client";
+import { request } from "../../api/client";
 import type {
-  BrowserProfile,
   ForgeStatus,
   FileContent,
   LocalServer,
@@ -12,6 +11,7 @@ import type {
   TerminalInfo,
 } from "../../api/types";
 import type { PreviewCopy } from "../../generated/PreviewCopy";
+import type { ThreadRestorePreview } from "../../generated/ThreadRestorePreview";
 
 const q = encodeURIComponent;
 const thread = (threadId: string) => `/api/threads/${q(threadId)}`;
@@ -90,15 +90,8 @@ export function previewRecordingEndpoint(threadId: string, tabId: string) {
   return `${preview(threadId, tabId)}/recording`;
 }
 
-/** The transport a recording picks between writes and reads with. */
-export const previewTransport = clientRequest;
-
 export function choosePreviewFiles(threadId: string, tabId: string, files: string[]) {
   return request("POST", `${preview(threadId, tabId)}/chooser`, { files });
-}
-
-export function listBrowserProfiles(signal?: AbortSignal) {
-  return request<BrowserProfile[]>("GET", "/api/browser-profiles", undefined, signal);
 }
 
 export function listThreadServers(threadId: string, signal?: AbortSignal) {
@@ -138,7 +131,7 @@ export function listTerminals(threadId: string, signal?: AbortSignal) {
 }
 
 export function startTerminal(threadId: string, body: unknown) {
-  return request<TerminalInfo>("POST", `${thread(threadId)}/terminals`, body);
+  return request<TerminalInfo>("POST", `${thread(threadId)}/terminals?browser=true`, body);
 }
 
 export function startConsole(threadId: string) {
@@ -153,10 +146,21 @@ export function listThreadScripts(threadId: string, signal?: AbortSignal) {
   return request<ProjectFileView>("GET", `${thread(threadId)}/scripts`, undefined, signal);
 }
 
+/** Read-only preview of recreating the thread's missing managed Git worktree at its recorded branch tip. */
+export function previewThreadWorktreeRestore(threadId: string, signal?: AbortSignal) {
+  return request<ThreadRestorePreview>("GET", `${thread(threadId)}/worktree/restore`, undefined, signal);
+}
+
+/** Recreates the thread's missing managed Git worktree after explicit user confirmation of the preview. */
+export function restoreThreadWorktree(threadId: string, preview: ThreadRestorePreview) {
+  return request<ThreadRestorePreview>("POST", `${thread(threadId)}/worktree/restore`, preview);
+}
+
 export { ApiFailure, api, authHeaders } from "../../api/client";
 export { serviceSocketUrl, serviceUrl } from "../../api/origin";
 export { pullsApi } from "../../api/pulls";
-export { forgetPersonKey, personKeyProtocols } from "../../api/personKey";
+export { canSendPersonKey, forgetPersonKey, personKeyProtocols } from "../../api/personKey";
+export type { ThreadRestorePreview };
 export { inDesktopApp } from "../../api/shell";
 export { readToken } from "../../api/token";
 export { semDiff, semImpact } from "../../api/sem";

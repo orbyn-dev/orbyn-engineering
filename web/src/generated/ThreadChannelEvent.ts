@@ -6,4 +6,8 @@ import type { ThreadChannelState } from "./ThreadChannelState";
 /**
  * Live SSE event emitted by `GET /api/crew/threads/{id}/channel/stream`.
  */
-export type ThreadChannelEvent = { thread_id: string, state: ThreadChannelState, bots: Array<DelegatedBotSummary>, timestamp: string, handoff?: ThreadChannelHandoff, };
+export type ThreadChannelEvent = { thread_id: string, state: ThreadChannelState, bots: Array<DelegatedBotSummary>, timestamp: string, 
+/**
+ * Monotonic channel event sequence for reconnect recovery; absent on older payloads.
+ */
+seq?: number, handoff?: ThreadChannelHandoff, };

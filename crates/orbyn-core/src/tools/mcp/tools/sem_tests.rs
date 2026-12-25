@@ -189,6 +189,29 @@ async fn sem_tools_fall_back_when_missing_and_run_in_bound_checkout() {
         assert_eq!(diff_res["staged"], true);
         assert_eq!(diff_res["changes"][0]["entity_name"], "alpha");
 
+        // The MCP sem_impact tool is a live producer: its affected files mark a matching
+        // watched feature at risk through the same maintenance transition.
+        let project_id = w.core.store.thread(&w.thread).unwrap().project_id;
+        let bound_paths = vec!["src/caller.rs".to_owned()];
+        let ts = crate::util::now();
+        w.core
+            .store
+            .upsert_crew_feature_health(crate::store::crew_maintenance::RegisterFeatureParams {
+                id: "feat-sem-wiring",
+                project_id: &project_id,
+                feature_key: "alpha-caller",
+                title: "Alpha caller",
+                health_state: orbyn_contracts::FeatureHealthState::Verified,
+                bound_decision_ids: &[],
+                bound_check_ids: &[],
+                bound_paths: &bound_paths,
+                bound_design_frames: &[],
+                verified_revision: Some("rev-sem"),
+                watcher_enabled: true,
+                evidence_uri: Some("artifact://sem"),
+                now_ts: &ts,
+            })
+            .unwrap();
         let (impact_res, err) = call_wt(
             "sem_impact",
             json!({ "target": "alpha", "file": "src/lib.rs", "tests": true }),
@@ -204,6 +227,14 @@ async fn sem_tools_fall_back_when_missing_and_run_in_bound_checkout() {
         assert_eq!(
             impact_res["affected_files"],
             json!(["src/caller.rs", "tests/alpha_test.rs"])
+        );
+        assert_eq!(
+            w.core
+                .store
+                .get_crew_feature_health(&project_id, "feat-sem-wiring")
+                .unwrap()
+                .health_state,
+            orbyn_contracts::FeatureHealthState::AtRisk
         );
 
         let (certify_res, err) = call_wt("sem_certify", json!({})).await;

@@ -1,8 +1,9 @@
-﻿import { expect, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { openPanelTab, startProject, type Service } from "./service";
+import { tabMenuAction } from "../support/workspacePanel";
 
 /** The Browser surface driving the service's headless Chrome. */
 const SITE_PORT = 5293;
@@ -75,18 +76,18 @@ test("a page opens, streams, takes input under control, and tabs close", async (
   await address.fill(`localhost:${SITE_PORT}/two`);
   await address.press("Enter");
   await expect(address).toHaveValue(new RegExp(`/two$`));
-  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Page back", exact: true }).click();
   await expect(address).toHaveValue(new RegExp(`/one$`));
-  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Forward", exact: true }).click();
+  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Page forward", exact: true }).click();
   await expect(address).toHaveValue(new RegExp(`/two$`));
-  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Back", exact: true }).click();
+  await page.getByRole("region", { name: "Browser panel", exact: true }).getByRole("button", { name: "Page back", exact: true }).click();
   await expect(address).toHaveValue(new RegExp(`/one$`));
 
   const threadUrl = decodeURIComponent(page.url().split("/threads/")[1] ?? "");
   const size = async () => (await service.api<{ width: number }[]>("GET", `/api/threads/${threadUrl}/previews`))[0]?.width;
   const before = await size();
   // The panel is a fixed 380px; maximising it gives the preview a wider view to follow.
-  await page.getByRole("button", { name: "Maximise panel" }).click();
+  await tabMenuAction(page, "Maximise panel");
   await expect.poll(size, { timeout: 10_000 }).toBeGreaterThan(before ?? 0);
 
   const zoom = async () => (await service.api<{ zoom: number }[]>("GET", `/api/threads/${threadUrl}/previews`))[0]?.zoom;
@@ -162,7 +163,6 @@ test("the device toolbar resizes the page from its edges", async ({ page }) => {
   await page.mouse.up();
   expect((await resized).ok()).toBe(true);
   page.off("request", watched);
-  // The comment below promises one resize for the whole drag; now it is asserted.
   expect(resizes).toHaveLength(1);
 
   // One resize for the whole drag, and the page is no preset any more.
