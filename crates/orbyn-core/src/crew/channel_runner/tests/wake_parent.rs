@@ -434,3 +434,145 @@ async fn project_wake_cap_reads_chief_ceiling_independently_of_turn_budget() {
 
     core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn task_lead_bot_run_ended_settles_helper_wake_batch_and_leaf_worker_is_noop() {
+    let dir = TempDir::new();
+    let core = stub_core(&dir, Vec::new());
+    let project_id = project_for(&core);
+    let _ = save_wake_profile(&core, &project_id, 20, Some(20)).await;
+    let mk = |title: &str, parent: Option<String>, rel: Option<&str>| {
+        core.store
+            .create_thread(NewThread {
+                project_id: project_id.clone(),
+                title: title.into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: "/project".into(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: parent,
+                relation: rel.map(str::to_owned),
+                scratch: false,
+            })
+            .unwrap()
+    };
+    let parent = mk("CoS", None, None);
+    let task_lead = mk("Crew @builder", Some(parent.id.clone()), Some("subagent"));
+    let leaf = mk("Crew @helper", Some(parent.id.clone()), Some("subagent"));
+    {
+        let mut reg = core.crew.channel_runs.lock().unwrap();
+        reg.persistent_child
+            .insert((parent.id.clone(), "builder".into()), task_lead.id.clone());
+        reg.persistent_child
+            .insert((parent.id.clone(), "helper".into()), leaf.id.clone());
+    }
+    assert!(core.is_channel_bot_thread(&task_lead.id));
+    assert!(core.is_channel_bot_thread(&leaf.id));
+
+    // Completed Task Lead run with a settled helper batch settles and enqueues its wake note.
+    let run1 = core
+        .store
+        .admit_run(crate::store::Admission {
+            thread_id: &task_lead.id,
+            prompt: "lead turn 1",
+            actor: "test",
+        })
+        .unwrap();
+    core.store
+        .finish_run(&run1.id, RunState::Completed, None)
+        .unwrap();
+    {
+        let mut reg = core.crew.channel_runs.lock().unwrap();
+        reg.wake
+            .register_delegation(&task_lead.id, &run1.id, "helper-task-1");
+        let _ = reg.wake.on_bot_settled(
+            &task_lead.id,
+            crate::crew::channel_wake::BotWakeOutcome {
+                review_notice: None,
+                bot_id: "helper".into(),
+                bot_name: "Helper".into(),
+                task_id: "helper-task-1".into(),
+                status: "Done".into(),
+                summary: Some("helper-1 finished".into()),
+                error: None,
+            },
+            20,
+        );
+    }
+    core.crew_parent_run_ended(&task_lead.id, &run1.id);
+    assert!(
+        !core
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .wake
+            .has_pending_batches(&task_lead.id),
+        "Task Lead helper wake batch must settle on crew_parent_run_ended"
+    );
+    let woke = wait_until(200, Duration::from_millis(10), || {
+        let queued = core.store.list_queue(&task_lead.id).unwrap_or_default();
+        let events = core
+            .store
+            .events_after(&task_lead.id, 0, 100)
+            .unwrap_or_default();
+        (queued
+            .iter()
+            .any(|q| q.prompt.contains("helper-task-1") && q.prompt.contains("helper-1 finished"))
+            || events.iter().any(|row| match &row.event {
+                orbyn_contracts::AgUiEvent::TextMessageContent { delta, .. } => {
+                    delta.contains("helper-task-1") && delta.contains("helper-1 finished")
+                }
+                _ => false,
+            }))
+        .then_some(())
+    })
+    .await;
+    assert!(woke.is_some(), "Task Lead must receive helper wake note");
+
+    // Failed Task Lead run discards its pending helper batch without waking.
+    let run2 = core
+        .store
+        .admit_run(crate::store::Admission {
+            thread_id: &task_lead.id,
+            prompt: "lead turn 2",
+            actor: "test",
+        })
+        .unwrap();
+    core.store
+        .finish_run(&run2.id, RunState::Failed, Some("boom"))
+        .unwrap();
+    core.crew
+        .channel_runs
+        .lock()
+        .unwrap()
+        .wake
+        .register_delegation(&task_lead.id, &run2.id, "helper-task-2");
+    core.crew_parent_run_ended(&task_lead.id, &run2.id);
+    assert!(
+        !core
+            .crew
+            .channel_runs
+            .lock()
+            .unwrap()
+            .wake
+            .has_pending_batches(&task_lead.id)
+    );
+
+    // Leaf worker without pending batches is a safe no-op.
+    let leaf_run = core
+        .store
+        .admit_run(crate::store::Admission {
+            thread_id: &leaf.id,
+            prompt: "leaf turn",
+            actor: "test",
+        })
+        .unwrap();
+    core.store
+        .finish_run(&leaf_run.id, RunState::Completed, None)
+        .unwrap();
+    core.crew_parent_run_ended(&leaf.id, &leaf_run.id);
+
+    core.runs.shutdown().await;
+}
