@@ -8,15 +8,8 @@ import type { Approval, EngineStatus, Project, Thread, UpdateStatus, WorkspaceSt
 import { toFailure } from "../../lib/useAsync";
 import { acceptPolledThreads, beginThreadPoll, claimThread, reuseThreads, sameData, touchThread } from "./workspaceThreadMerge";
 import {
-  advanceSteps,
-  appHasUpdate,
-  engineHasUpdate,
-  noUpdateChannel,
-  plannedSteps,
-  settleSteps,
-  type UpdateRun,
-  type UpdateRunStep,
-  type UpdateStepState,
+  advanceSteps, appHasUpdate, engineHasUpdate, noUpdateChannel, plannedSteps, settleSteps,
+  type UpdateRun, type UpdateRunStep, type UpdateStepState,
 } from "./update/run";
 
 export { advanceSteps, appHasUpdate, engineHasUpdate, noUpdateChannel, plannedSteps, settleSteps };
@@ -26,6 +19,11 @@ export interface Loadable<T> {
   data: T | null;
   error: ApiFailure | null;
   loading: boolean;
+}
+
+function settled<T>(previous: Loadable<T>, data: T): Loadable<T> {
+  if (!sameData(previous.data, data)) return { data, error: null, loading: false };
+  return previous.loading || previous.error ? { data: previous.data, error: null, loading: false } : previous;
 }
 
 const projectImageChanged = (previous: Project, next: Project) =>
@@ -42,10 +40,7 @@ function projectRevision(project: Project): bigint | null {
 const idle = <T>(): Loadable<T> => ({ data: null, error: null, loading: false });
 
 /** `force`: the person asked, so read now. `quiet`: an event asked, so show no loading state. */
-interface ReadOptions {
-  force?: boolean;
-  quiet?: boolean;
-}
+interface ReadOptions { force?: boolean; quiet?: boolean }
 
 interface WorkspaceState {
   projects: Loadable<Project[]>;
@@ -189,7 +184,9 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     let failed = false;
     try {
       const data = await (quiet ? asBackground(() => api.updates(undefined, false)) : api.updates(undefined, options?.force === true));
-      if (current()) set({ updates: { data, error: null, loading: false } });
+      if (!current()) return;
+      const updates = settled(get().updates, data);
+      if (updates !== get().updates || get().updatesUnsupported) set({ updates, updatesUnsupported: false });
     } catch (error) {
       if (!current() || options?.quiet === true) return;
       failed = true;
@@ -222,10 +219,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     const current = claim("managed");
     running.managed += 1;
     let failed = false;
-    if (!quiet) set((state) => ({ managed: { ...state.managed, loading: true } }));
+    if (!quiet && !get().managed.data) set((state) => ({ managed: { ...state.managed, loading: true } }));
     try {
       const data = await (quiet ? asBackground(() => api.workspace(undefined, false)) : api.workspace(undefined, options?.force === true));
-      if (current()) set({ managed: { data, error: null, loading: false } });
+      if (!current()) return;
+      const managed = settled(get().managed, data);
+      if (managed !== get().managed || get().managedUnsupported) set({ managed, managedUnsupported: false });
     } catch (error) {
       if (!current() || options?.quiet === true) return;
       failed = true;
@@ -439,17 +438,21 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       return pending;
     }
     const current = claim("engines");
-    set((state) => ({ engines: { ...state.engines, loading: true } }));
+    if (!get().engines.data) set((state) => ({ engines: { ...state.engines, loading: true } }));
+    const accept = (data: EngineStatus[]) => {
+      const engines = settled(get().engines, data);
+      if (engines !== get().engines) set({ engines });
+    };
     try {
       const data = await api.engines(signal);
       if (!current()) return;
       if (signal?.aborted) { set((state) => (state.engines.loading ? { engines: { ...state.engines, loading: false } } : state)); return; }
-      set({ engines: { data, error: null, loading: false } });
+      accept(data);
     } catch (error) {
       if (!current()) return;
       const failure = toFailure(error);
       if (signal?.aborted || failure.status === 401) { set((state) => (state.engines.loading ? { engines: { ...state.engines, loading: false } } : state)); return; }
-      if (failure.code === LIBRARY_MISSING) set({ engines: { data: [], error: null, loading: false } });
+      if (failure.code === LIBRARY_MISSING) accept([]);
       else set((state) => ({ engines: { data: state.engines.data, error: failure, loading: false } }));
     }
   },
@@ -530,19 +533,15 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
 
   putThread(thread) {
     touchThread(thread.id);
-    set((state) => {
-      const known = state.threadIds[thread.project_id] ?? idle<string[]>();
-      const ids = known.data ?? [];
-      return {
-        threads: { ...state.threads, [thread.id]: thread },
-        threadIds: {
-          ...state.threadIds,
-          [thread.project_id]: {
-            ...known,
-            data: ids.includes(thread.id) ? ids : [thread.id, ...ids],
-          },
-        },
-      };
+    const { threads, threadIds } = get();
+    const known = threadIds[thread.project_id] ?? idle<string[]>();
+    const ids = known.data ?? [];
+    const listed = ids.includes(thread.id);
+    const unchanged = sameData(threads[thread.id], thread);
+    if (unchanged && listed) return;
+    set({
+      threads: unchanged ? threads : { ...threads, [thread.id]: thread },
+      threadIds: listed ? threadIds : { ...threadIds, [thread.project_id]: { ...known, data: [thread.id, ...ids] } },
     });
   },
 
