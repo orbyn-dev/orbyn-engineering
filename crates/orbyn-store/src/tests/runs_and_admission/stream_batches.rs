@@ -80,3 +80,50 @@ fn compare_stream_insert_throughput() {
         eprintln!("3200 deltas, batched={batched}, {:?}", start.elapsed());
     }
 }
+
+#[test]
+fn usage_request_totals_and_event_share_a_commit() {
+    let f = fixture();
+    let id = running(&f.store, &f.thread);
+    let request = crate::NewUsageRequest {
+        request_key: "stream-row".into(),
+        account: "local".into(),
+        harness: "fixture".into(),
+        at: "2026-12-10T01:00:00Z".into(),
+        day: "2026-12-10".into(),
+        evidence: "provider_response".into(),
+        run: Some(id.clone()),
+        ..Default::default()
+    };
+    let gauge = orbyn_contracts::ThreadUsage {
+        total_tokens: Some(8),
+        context_window: Some(99),
+        raw: serde_json::json!({}),
+    };
+    let before = f.store.write_revision();
+    let record = || {
+        f.store
+            .record_stream_usage(&id, Some(&request), &gauge, |added| {
+                assert_eq!(added, Some(true));
+                (false, None)
+            })
+    };
+    f.store.writer().execute_batch("CREATE TEMP TRIGGER refuse_usage BEFORE INSERT ON thread_events BEGIN SELECT RAISE(ABORT,'refused'); END;").unwrap();
+    assert!(record().is_err());
+    assert_eq!(f.store.write_revision(), before);
+    assert!(f.store.usage_request("stream-row").unwrap().is_none());
+    assert!(f.store.usage(&f.thread).unwrap().is_none());
+    f.store
+        .writer()
+        .execute_batch("DROP TRIGGER refuse_usage")
+        .unwrap();
+    record().unwrap();
+    assert_eq!(f.store.write_revision(), before + 1);
+    assert!(f.store.usage_request("stream-row").unwrap().is_some());
+    assert_eq!(
+        f.store.usage(&f.thread).unwrap().unwrap().total_tokens,
+        Some(8)
+    );
+    let events = f.store.events_after(&f.thread, 0, 100).unwrap();
+    assert!(matches!(&events.last().unwrap().event,AgUiEvent::Custom{name,..} if name=="usage"));
+}

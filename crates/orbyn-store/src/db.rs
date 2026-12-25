@@ -54,6 +54,7 @@ impl Store {
             quarantined,
             cancels: Mutex::default(),
             vault_needles: crate::governance::vault::VaultRedactionCache::default(),
+            usage_inserts: std::sync::atomic::AtomicU64::new(0),
             revisions: revisions::WriteRevisions::default(),
         })
     }

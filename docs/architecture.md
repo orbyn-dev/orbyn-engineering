@@ -1316,7 +1316,7 @@ an inclusive prompt count. A request key deduplicates repeated terminal frames, 
 same request imported again; cumulative snapshots collapse to the latest reading per session and
 attempt; replacement corrections supersede the row they name without rewriting it; retries are
 new requests. Retention is bounded: rows older than 90 days by `created_at` are pruned in bounded
-batches on write, in one bounded batch per startup open, and by explicit prune; explicit
+batches on the first insert and every 64 inserts thereafter, on startup and by explicit prune. Explicit
 prune keeps at most 50,000 newest rows, and repeated startup opens remove over-cap backlog
 one bounded batch at a time. Reads stream effective rows in bounded SQL pages over one read
 snapshot taken on a connection outside the pooled readers, resolving replacement and

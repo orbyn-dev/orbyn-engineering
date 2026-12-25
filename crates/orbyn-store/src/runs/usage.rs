@@ -47,6 +47,44 @@ impl Store {
         })
     }
 
+    /// Commit an optional provider request, live gauge, run total and the
+    /// corresponding event together. The pure summary callback receives the
+    /// ledger deduplication result. A replay leaves the run total untouched.
+    pub fn record_stream_usage(
+        &self,
+        run_id: &str,
+        request: Option<&crate::NewUsageRequest>,
+        usage: &ThreadUsage,
+        summarize: impl FnOnce(Option<bool>) -> (bool, Option<ThreadUsage>),
+    ) -> Result<()> {
+        self.commit(|tx, appended| {
+            let guard = guard_active(tx, &self.epoch, run_id)?;
+            let inserted = request
+                .map(|row| self.insert_usage_request(tx, row))
+                .transpose()?;
+            let (replay, summary) = summarize(inserted);
+            let text = serde_json::to_string(usage)?;
+            tx.prepare_cached("UPDATE threads SET usage = ?2 WHERE id = ?1")?
+                .execute(params![guard.thread_id, text])?;
+            if !replay {
+                let summary = summary.as_ref().map(serde_json::to_string).transpose()?;
+                tx.prepare_cached("UPDATE runs SET usage = ?2 WHERE id = ?1")?
+                    .execute(params![run_id, summary.as_deref().unwrap_or(&text)])?;
+            }
+            crate::insert_event(
+                tx,
+                appended,
+                &guard.thread_id,
+                Some(run_id),
+                &orbyn_contracts::AgUiEvent::Custom {
+                    name: "usage".into(),
+                    value: serde_json::to_value(usage)?,
+                },
+            )?;
+            Ok(())
+        })
+    }
+
     /// Clear a provisional reading only if the current run still holds that kind of usage.
     pub fn clear_run_usage_if(
         &self,

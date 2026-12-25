@@ -345,11 +345,12 @@ impl PumpState {
                 self.saw_context_usage = true;
             }
             let was_replay = self.requests.replay_only();
-            let summary = self.requests.record(runs, thread, scope, &usage, activity);
+
             if usage.context_window.is_none() && self.last_context_window.is_some() {
                 usage.context_window = self.last_context_window;
             }
             if !is_context && self.saw_context_usage {
+                let summary = self.requests.record(runs, thread, scope, &usage, activity);
                 // Keep the last context-occupancy reading on `threads.usage` (and Crew's
                 // context gauge) while recording the billable total on `runs.usage`.
                 if self.requests.replay_only() {
@@ -369,25 +370,19 @@ impl PumpState {
                 }
                 return None;
             }
-            let recorded = if self.requests.replay_only() {
-                runs.store.record_thread_usage_only(&scope.run_id, &usage)
-            } else {
-                runs.store
-                    .record_usage_with_summary(&scope.run_id, &usage, summary.as_ref())
-            };
-            if let Err(error) = recorded {
-                tracing::debug!(%error, "could not keep usage");
+            match self
+                .requests
+                .record_stream(runs, thread, scope, &usage, activity)
+            {
+                Ok(()) => {
+                    if let Some(core) = &self.crew {
+                        core.crew_channel_observe_usage(&scope.thread_id, Some(&usage));
+                    }
+                    None
+                }
+                Err(CoreError::RunClosed | CoreError::StaleOwner) => Some(EngineOutcome::Cancelled),
+                Err(error) => Some(EngineOutcome::Failed(error.public_message())),
             }
-            if let Some(core) = &self.crew {
-                core.crew_channel_observe_usage(&scope.thread_id, Some(&usage));
-            }
-            runs.write_events(
-                scope,
-                vec![AgUiEvent::Custom {
-                    name: "usage".into(),
-                    value: json!(usage),
-                }],
-            )
         }
     }
 

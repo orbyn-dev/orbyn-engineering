@@ -3,7 +3,7 @@ use crate::agents::usage::is_history_engine;
 use crate::agents::usage::provider_usage::{CanonicalTokens, Provider, parse_usage};
 use crate::agents::usage::requests::{RequestIdentity, ledger_request_from_parsed};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(in super::super) struct RequestUsage {
     usage_sequence: u32,
     last_usage_fingerprint: Option<String>,
@@ -14,7 +14,7 @@ pub(in super::super) struct RequestUsage {
 
 // Only the ledger knows whether an identified update is new. Keep the running sum
 // bounded, without another set of IDs or a scan of the session on every update.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct AcpTotals {
     session: Option<String>,
     input: Option<u64>,
@@ -121,6 +121,13 @@ fn prior_live_request(
             == Some(session)
 }
 
+struct PendingRequest {
+    row: crate::store::NewUsageRequest,
+    fingerprint: String,
+    tokens: CanonicalTokens,
+    prior: bool,
+}
+
 impl RequestUsage {
     pub(super) fn replay_only(&self) -> bool {
         self.replay_session.is_some()
@@ -154,10 +161,27 @@ impl RequestUsage {
         self.acp.as_ref().map(AcpTotals::summary)
     }
 
-    /// Records the provider's own usage for this call in the request-level ledger, so a live
-    /// run has the same identity, canonical counters, dedupe and cost evidence as imported rows.
-    /// Context-occupancy readings and compaction snapshots never add billable evidence; a repeat
-    /// of the same terminal reading inside one run is skipped.
+    fn finish_request(
+        &mut self,
+        pending: Option<&PendingRequest>,
+        inserted: Option<bool>,
+    ) -> Option<ThreadUsage> {
+        let Some(pending) = pending else {
+            return self.acp.as_ref().map(AcpTotals::summary);
+        };
+        if inserted.is_some() {
+            self.usage_sequence = self.usage_sequence.saturating_add(1);
+            self.last_usage_fingerprint = Some(pending.fingerprint.clone());
+        }
+        if inserted == Some(false) && pending.prior {
+            self.replay_session = pending.row.session.clone();
+            return None;
+        }
+        self.aggregate(inserted, pending.row.session.clone(), &pending.tokens)
+    }
+
+    /// Standalone ledger path for compaction and totals that must leave the
+    /// last context gauge intact.
     pub(super) fn record(
         &mut self,
         runs: &RunManager,
@@ -166,19 +190,69 @@ impl RequestUsage {
         usage: &ThreadUsage,
         activity: &str,
     ) -> Option<ThreadUsage> {
+        let pending = self.prepare(runs, thread, scope, usage, activity);
+        let inserted = pending.as_ref().and_then(|p| {
+            runs.store
+                .record_usage_request(&p.row)
+                .map_err(|error| {
+                    tracing::debug!(%error,"could not record request usage");
+                })
+                .ok()
+        });
+        self.finish_request(pending.as_ref(), inserted)
+    }
+
+    /// Stage the running total until SQLite confirms the ledger and event committed.
+    pub(super) fn record_stream(
+        &mut self,
+        runs: &RunManager,
+        thread: &Thread,
+        scope: &RunScope,
+        usage: &ThreadUsage,
+        activity: &str,
+    ) -> Result<()> {
+        let mut next = self.clone();
+        let pending = next.prepare(runs, thread, scope, usage, activity);
+        runs.store.record_stream_usage(
+            &scope.run_id,
+            pending.as_ref().map(|p| &p.row),
+            usage,
+            |inserted| {
+                let summary = next.finish_request(pending.as_ref(), inserted);
+                (next.replay_only(), summary)
+            },
+        )?;
+        *self = next;
+        Ok(())
+    }
+
+    /// Records the provider's own usage for this call in the request-level ledger, so a live
+    /// run has the same identity, canonical counters, dedupe and cost evidence as imported rows.
+    /// Context-occupancy readings and compaction snapshots never add billable evidence; a repeat
+    /// of the same terminal reading inside one run is skipped.
+    fn prepare(
+        &mut self,
+        runs: &RunManager,
+        thread: &Thread,
+        scope: &RunScope,
+        usage: &ThreadUsage,
+        activity: &str,
+    ) -> Option<PendingRequest> {
         if usage.raw.get("runSummaryOnly").and_then(Value::as_bool) == Some(true) {
-            return self.fallback();
+            let _ = self.fallback();
+            return None;
         }
         let provider = Provider::from_harness(&scope.family);
         let Some(parsed) = parse_usage(provider, &usage.raw) else {
             if usage.total_tokens.is_some() {
-                return self.fallback();
+                let _ = self.fallback();
+                return None;
             }
-            return self.acp.as_ref().map(AcpTotals::summary);
+            return None;
         };
         if parsed.operation != "billable" {
             // A later occupancy reading belongs to the composer, not the run total.
-            return self.acp.as_ref().map(AcpTotals::summary);
+            return None;
         }
         let request_id = raw_request_id(&usage.raw);
         let session = runs.store.run_usage_session(&scope.run_id);
@@ -210,7 +284,7 @@ impl RequestUsage {
             None => format!("{}:{:?}", parsed.semantics, parsed.tokens),
         };
         if self.last_usage_fingerprint.as_deref() == Some(fingerprint.as_str()) {
-            return self.acp.as_ref().map(AcpTotals::summary);
+            return None;
         }
         let sequence = self.usage_sequence;
         let context = runs
@@ -263,26 +337,14 @@ impl RequestUsage {
             overlap,
         };
         let row = ledger_request_from_parsed(&identity, provider, &parsed);
-        let inserted = runs
-            .store
-            .record_usage_request(&row)
-            .map_err(|error| {
-                tracing::debug!(%error, "could not record request usage");
-            })
-            .ok();
-        if inserted.is_some() {
-            self.usage_sequence = sequence.saturating_add(1);
-            self.last_usage_fingerprint = Some(fingerprint);
-        }
-        if inserted == Some(false)
-            && !self.raw_only
-            && self.acp.is_none()
-            && prior_live_request(runs, thread, &row)
-        {
-            self.replay_session = identity.session;
-            return None;
-        }
-        self.aggregate(inserted, identity.session, &parsed.tokens)
+        // Resolve replay metadata before entering the serialized writer.
+        let prior = !self.raw_only && self.acp.is_none() && prior_live_request(runs, thread, &row);
+        Some(PendingRequest {
+            row,
+            fingerprint,
+            tokens: parsed.tokens,
+            prior,
+        })
     }
 }
 

@@ -205,6 +205,14 @@ impl Store {
     /// already stored (a repeated terminal frame, a reconnect retry of the same snapshot or
     /// the same request seen again in imported history).
     pub fn record_usage_request(&self, request: &NewUsageRequest) -> Result<bool> {
+        self.commit(|tx, _| self.insert_usage_request(tx, request))
+    }
+
+    pub(super) fn insert_usage_request(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        request: &NewUsageRequest,
+    ) -> Result<bool> {
         if request.request_key.trim().is_empty() {
             return Err(CoreError::Invalid(
                 "a usage request needs a request key".into(),
@@ -216,10 +224,9 @@ impl Store {
             ));
         }
         let created_at = now();
-        let cutoff = super::usage_retention::retention_cutoff(&created_at)?;
-        let inserted = self.commit(|tx, _| {
-            let changed = tx.execute(
-                "INSERT OR IGNORE INTO usage_requests (
+
+        let changed = tx.execute(
+            "INSERT OR IGNORE INTO usage_requests (
                     request_key, workspace, account, harness, backend, endpoint, runtime_version,
                     session, run, bot, attempt, request_id, sequence, at, day, evidence, activity,
                     model, tier, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
@@ -231,52 +238,59 @@ impl Store {
                     ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31,
                     ?32, ?33, ?34, ?35, ?36
                  )",
-                params![
-                    request.request_key,
-                    request.workspace,
-                    request.account,
-                    request.harness,
-                    request.backend,
-                    request.endpoint,
-                    request.runtime_version,
-                    request.session,
-                    request.run,
-                    request.bot,
-                    i64::from(request.attempt),
-                    request.request_id,
-                    i64::from(request.sequence),
-                    request.at,
-                    request.day,
-                    request.evidence,
-                    request.activity,
-                    request.model,
-                    request.tier,
-                    opt_u64_to_i64(request.input_tokens),
-                    opt_u64_to_i64(request.output_tokens),
-                    opt_u64_to_i64(request.cache_read_tokens),
-                    opt_u64_to_i64(request.cache_write_tokens),
-                    opt_u64_to_i64(request.prompt_tokens),
-                    opt_u64_to_i64(request.reasoning_tokens),
-                    i64::from(request.reasoning_in_output),
-                    opt_u64_to_i64(request.total_tokens),
-                    request.semantics,
-                    request.operation,
-                    request.replaces_key,
-                    request.reported_cost,
-                    request.reported_currency,
-                    request.parent_key,
-                    request.overlap,
-                    request.raw_usage,
-                    created_at,
-                ],
-            )?;
-            if changed == 1 {
-                link_request_parents(tx, request)?;
+            params![
+                request.request_key,
+                request.workspace,
+                request.account,
+                request.harness,
+                request.backend,
+                request.endpoint,
+                request.runtime_version,
+                request.session,
+                request.run,
+                request.bot,
+                i64::from(request.attempt),
+                request.request_id,
+                i64::from(request.sequence),
+                request.at,
+                request.day,
+                request.evidence,
+                request.activity,
+                request.model,
+                request.tier,
+                opt_u64_to_i64(request.input_tokens),
+                opt_u64_to_i64(request.output_tokens),
+                opt_u64_to_i64(request.cache_read_tokens),
+                opt_u64_to_i64(request.cache_write_tokens),
+                opt_u64_to_i64(request.prompt_tokens),
+                opt_u64_to_i64(request.reasoning_tokens),
+                i64::from(request.reasoning_in_output),
+                opt_u64_to_i64(request.total_tokens),
+                request.semantics,
+                request.operation,
+                request.replaces_key,
+                request.reported_cost,
+                request.reported_currency,
+                request.parent_key,
+                request.overlap,
+                request.raw_usage,
+                created_at,
+            ],
+        )?;
+        if changed == 1 {
+            link_request_parents(tx, request)?;
+            // On the first insert and then every 64 requests. Each pass
+            // can retire up to 128 expired rows, outpacing ingestion.
+            if self
+                .usage_inserts
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .is_multiple_of(64)
+            {
+                let cutoff = super::usage_retention::retention_cutoff(&created_at)?;
                 super::usage_retention::prune_expired_on_record(tx, &cutoff)?;
             }
-            Ok(changed == 1)
-        })?;
-        Ok(inserted)
+        }
+        Ok(changed == 1)
     }
 
     /// One request row by its key.
