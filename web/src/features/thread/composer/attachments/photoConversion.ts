@@ -37,9 +37,9 @@ export function conversionKindOf(file: File): ConversionKind | null {
   return null;
 }
 
-let current: PhotoConversionApi | null = realPhotoConversionApi;
+let current: PhotoConversionApi = realPhotoConversionApi;
 
-export const photoConversionApi = (): PhotoConversionApi | null => current;
+export const photoConversionApi = (): PhotoConversionApi => current;
 
 /** Tests and the dev-only preview install a client here; `null` puts the production client back. */
 export function setPhotoConversionApi(next: PhotoConversionApi | null): void {

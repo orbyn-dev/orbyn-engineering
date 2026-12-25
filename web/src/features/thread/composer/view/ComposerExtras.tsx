@@ -4,7 +4,7 @@ import { offerCompact } from "./compactOffer";
 import { useCompacting } from "../../useCompacting";
 import type { ThreadItem } from "../../../../product/timeline/types";
 import { api, readChatHint } from "../../api";
-import type { EngineLimits, EngineStatus, JsonValue, UsageSessionRow } from "../../../../api/types";
+import type { EngineStatus, JsonValue, UsageSessionRow } from "../../../../api/types";
 import { relativeTime } from "../../../../lib/format";
 import { topics } from "../../../../lib/dataRefresh";
 import { toFailure, useAsync } from "../../../../lib/useAsync";
@@ -444,12 +444,10 @@ export function ComposerBanners({ engine }: { engine: EngineStatus | null }) {
   );
 }
 
-const windowsOf = (report: EngineLimits | null): EngineLimits["windows"] => report?.windows ?? [];
-
 /** The `/usage-limits` result, above the composer until dismissed. */
 export function InlineLimits({ threadId, onClose }: { threadId: string; onClose(): void }) {
   const limits = useAsync(`thread-limits:${threadId}`, (signal, context) => readLimits(limitsKey(engineOf(threadId), threadId), (force) => api.threadLimits(threadId, signal, force), { force: context.force, signal }), { fresh: true, keepOnManual: true, refreshOn: limitsRefreshOn(topics("limits", `limits:${engineOf(threadId)}`), () => limitsKey(engineOf(threadId), threadId)) });
-  const windows = windowsOf(limits.data);
+  const windows = limits.data?.windows ?? [];
   const checked = useLimitsChecked(limitsKey(engineOf(threadId), threadId), limits);
   return (
     <section className="composer-panel" aria-label="Usage limits">
