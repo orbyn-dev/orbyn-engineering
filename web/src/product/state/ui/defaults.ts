@@ -45,7 +45,6 @@ export const defaults: Prefs = {
   proactivePanels: false,
   recentUrls: [],
   linkTarget: "system",
-  autoFloatPreview: false,
   diffFilesCollapsed: false,
   diffIgnoreWhitespace: false,
   diffHideTests: false,

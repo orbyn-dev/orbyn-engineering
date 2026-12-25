@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import "./usage.css";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { tabKeys } from "../../ui/tabKeys";
 import { api } from "./api";
 import { useCommand } from "../../product/shell/shortcuts";
@@ -66,6 +66,8 @@ export function UsagePage() {
   const [device, setDevice] = useState<string>(saved?.device ?? "all");
   const [only, setOnly] = useState<string | null>(null);
   const tabsId = useId();
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const [tabsScrollRight, setTabsScrollRight] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [envMenu, setEnvMenu] = useState<{ x: number; y: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -102,6 +104,31 @@ export function UsagePage() {
   useEffect(() => {
     writeJson(PREFS_KEY, { days, metric, device });
   }, [days, metric, device]);
+
+  const updateTabsScroll = useCallback(() => {
+    const el = tabsRef.current;
+    if (!el) {
+      setTabsScrollRight(false);
+      return;
+    }
+    setTabsScrollRight(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
+  }, []);
+
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    el.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+    updateTabsScroll();
+  }, [metric, updateTabsScroll]);
+
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(updateTabsScroll);
+    observer.observe(el);
+    updateTabsScroll();
+    return () => observer.disconnect();
+  }, [updateTabsScroll]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -187,9 +214,12 @@ export function UsagePage() {
         </h1>
       </PageBar>
       <div
+        ref={tabsRef}
         className="usage-tabs"
         role="tablist"
         aria-label="Usage readings"
+        data-scroll-right={tabsScrollRight ? "true" : undefined}
+        onScroll={updateTabsScroll}
         onKeyDown={(event) => tabKeys(event, (at) => { const tab = TABS[at]; if (tab) setMetric(tab.id); })}
       >
         {TABS.map((tab) => (
@@ -346,7 +376,7 @@ export function UsagePage() {
                         return (
                           <div className="usage-callout usage-spend-caps" data-usage-spend-caps="true">
                             <div className="usage-spend-head">
-                              <span><b>{spendCaps.monthlyCapUsd !== null ? (days === 30 ? "Monthly budget" : `${days}-day spend vs monthly cap`) : "Daily budget"}</b> · {usd(spent)} / {usd(cap)}{spendCaps.monthlyCapUsd !== null && dCap !== null ? ` · Today: ${usd(dailyCost)} / ${usd(dCap)}` : ""}</span>
+                              <span className="usage-spend-figure"><b>{spendCaps.monthlyCapUsd !== null ? (days === 30 ? "Monthly budget" : `${days}-day spend vs monthly cap`) : "Daily budget"}</b> · {usd(spent)} / {usd(cap)}{spendCaps.monthlyCapUsd !== null && dCap !== null ? ` · Today: ${usd(dailyCost)} / ${usd(dCap)}` : ""}</span>
                               <span className="usage-spend-actions">
                                 {over ? <StatusPill tone="failed" label="Cap reached" /> : warn ? <StatusPill tone="waiting" label={`At ${pct}%`} /> : null}
                                 {spendCaps.monthlyCapUsd !== null && dCap !== null ? (dOver ? <StatusPill tone="failed" label="Daily cap reached" /> : dWarn ? <StatusPill tone="waiting" label={`Daily at ${dPct}%`} /> : null) : null}

@@ -164,7 +164,12 @@ input.code-input:not([type="checkbox"]):not([type="radio"]):focus-visible {
 .code-match { padding-right: 6px; }
 .code-match small { display: block; }
 .code-match > .btn { flex: none; }
-.code-area { position: relative; overflow: hidden; }
+.code-area {
+  position: relative;
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: code-area;
+}
 .code-tab [role="tab"], .code-status > button:not(.btn) { border: 0; background: transparent; color: inherit; cursor: default; padding: 0; }
 .code-status > button:not(.btn) {
   display: inline-flex;
@@ -392,7 +397,7 @@ input.code-input:not([type="checkbox"]):not([type="radio"]):focus-visible {
   position: relative;
   z-index: 4;
   flex: none;
-  gap: 12px;
+  gap: 10px;
   min-height: 30px;
   padding-inline: 8px 14px;
   background: var(--color-background);
@@ -400,7 +405,14 @@ input.code-input:not([type="checkbox"]):not([type="radio"]):focus-visible {
   color: var(--color-textSoft);
   font-size: var(--text-meta);
   white-space: nowrap;
-  overflow-x: auto;
+  overflow: hidden;
+}
+@container code-area (max-width: 560px) {
+  .code-status .code-wide { display: none; }
+  .code-status { gap: 8px; padding-inline: 6px 10px; }
+}
+@container code-area (max-width: 380px) {
+  .code-status .code-status-pos { display: none; }
 }
 .code-status .btn { flex: none; font-size: inherit; }
 .code-terminal { min-height: 0; max-height: 72%; flex: none; }
@@ -518,15 +530,14 @@ input.code-input:not([type="checkbox"]):not([type="radio"]):focus-visible {
 dialog.code-compare { width: min(90vw, 1080px); }
 .code-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .code-comparison pre { max-height: 58vh; }
-.code-grid[data-narrow] .code-rail { position: relative; z-index: 6; }
 .code-grid[data-narrow] .code-tools {
   position: absolute;
-  inset: 0 auto 0 44px;
+  inset: 0;
   z-index: 5;
-  width: min(300px, calc(100% - 104px)) !important;
-  max-width: calc(100% - 104px);
-  border-right: 1px solid var(--color-borderStrong);
-  box-shadow: var(--shadow-sheet);
+  width: 100% !important;
+  max-width: 100%;
+  border-right: 0;
+  box-shadow: none;
 }
 .code-narrow-scrim {
   position: absolute;
@@ -536,7 +547,7 @@ dialog.code-compare { width: min(90vw, 1080px); }
 }
 .code-narrow-close {
   position: absolute;
-  top: 6px;
+  top: 4px;
   right: 8px;
   z-index: 7;
   display: inline-grid;

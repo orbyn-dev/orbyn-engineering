@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useWorkbenchState } from "./workbench/useWorkbenchState";
-import { Command as CommandIcon, Files, GitBranch, Search, SquareTerminal } from "lucide-react";
+import { Command as CommandIcon, Files, GitBranch, Search } from "lucide-react";
 import { canSendPersonKey } from "../../api/personKey";
 import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -8,8 +8,8 @@ import { useUi } from "../../product/state/ui";
 import { Button, IconButton } from "../../ui/controls";
 import { PaneSplitter } from "../../ui/native";
 import type { EditorTarget } from "./CodeEditor";
+import { useIdeMode } from "./ideModeStore";
 import { detectFileStats } from "./editor/editorMenu";
-import { languageLabelForPath } from "./editor/extraGrammars";
 import { mergeFileDiffMarks, type GitChangeKind } from "./editor/gitGutter";
 import { dirty, hasConflict, type CodeSession, type Document, type Point, type Tool } from "./session/codeSession";
 import {
@@ -26,6 +26,8 @@ import { useExplorerOpen } from "./tools/useExplorerOpen";
 import { useFileHandoff } from "./tools/useFileHandoff";
 import { BinaryPreview } from "./workbench/BinaryPreview";
 import { BreadcrumbBar } from "./workbench/BreadcrumbBar";
+import { CodeStatusBar } from "./workbench/CodeStatusBar";
+import { NarrowToolSwitch, useCompactDesktopCollapse } from "./workbench/NarrowToolSwitch";
 import { TabStrip } from "./workbench/TabStrip";
 import { WorkbenchBanners, WorkbenchDialogs } from "./workbench/WorkbenchDialogs";
 import {
@@ -62,6 +64,10 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
   const set = session.store.setState;
   const layout = useLayoutWidth();
   const narrow = layout === "phone" || layout === "small";
+  const topBarHosted = useIdeMode((s) => s.topBarHosted);
+  useCompactDesktopCollapse(narrow, () => {
+    if (session.store.getState().tool) set({ tool: null });
+  });
   const wordWrap = useUi((ui) => ui.wordWrap);
   const [height, resize] = useState(() => readStoredTerminalHeight());
   const [splitRatio, setSplitRatio] = useState(() => readStoredSplitRatio());
@@ -356,22 +362,25 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
 
   return (
     <div className="code-grid" data-narrow={narrow || undefined}>
-      <nav className="code-rail" aria-label="Code tools">
-        {tools.map(([name, Glyph]) => (
-          <IconButton
-            key={name}
-            label={name}
-            pressed={toolVisible && tool === name}
-            onClick={() => (toolVisible && tool === name ? set({ tool: null }) : pickTool(name))}
-          >
-            <Glyph size={20} />
-          </IconButton>
-        ))}
-        <IconButton label="Run command" onClick={() => setPicker("command")}><CommandIcon size={18} /></IconButton>
-      </nav>
+      {!narrow && (
+        <nav className="code-rail" aria-label="Code tools">
+          {tools.map(([name, Glyph]) => (
+            <IconButton
+              key={name}
+              label={name}
+              pressed={toolVisible && tool === name}
+              onClick={() => (toolVisible && tool === name ? set({ tool: null }) : pickTool(name))}
+            >
+              <Glyph size={20} />
+            </IconButton>
+          ))}
+          <IconButton label="Run command" onClick={() => setPicker("command")}><CommandIcon size={18} /></IconButton>
+        </nav>
+      )}
       {toolVisible && (
         <>
           <aside ref={toolsRef} aria-label={tool} className="code-tools" style={{ width: sidebarWidth }}>
+            {narrow && <NarrowToolSwitch tool={tool} onPick={pickTool} />}
             <ToolPanel
               openFile={openFile} files={files} session={session} locked={locked} reveal={reveal}
               refreshCheckout={refreshCheckout} cwd={row.path} searchFocusTick={searchFocusTick}
@@ -406,6 +415,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
           currentConflicted={currentConflicted}
           canSplit={Boolean(split)}
           cwd={row.path}
+          showQuickOpen={!topBarHosted}
           onSelect={selectTab}
           onClose={close}
           onOpenPicker={() => setPicker("file")}
@@ -518,46 +528,27 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
             </div>
           </>
         )}
-        <div className="code-status" inert={blocked}>
-          {git && (
-            <Button small tone="quiet" icon={<GitBranch size={13} />} onClick={() => pickTool("Source Control")}>
-              {row.branch || row.head}{dirtyCount ? "*" : ""}
-            </Button>
-          )}
-          {(locked || current?.file.read_only) && <span>Read only</span>}
-          <div className="code-space" />
-          <Button
-            small
-            tone="quiet"
-            icon={<SquareTerminal size={14} />}
-            disabled={browserReadOnly}
-            title={browserReadOnly ? "Terminals require the Orbyn desktop app." : undefined}
-            aria-pressed={terminalVisible}
-            onClick={toggleTerminal}
-          >
-            Terminal
-          </Button>
-          {currentEditable && current && fileStats && (
-            <>
-              <button type="button" className="code-status-pos" onClick={() => activeEditor()?.run("line")}>
-                Ln {point.line}, Col {point.column}
-              </button>
-              <button
-                type="button"
-                className="code-wide code-status-toggle"
-                aria-pressed={wordWrap}
-                title="Toggle word wrap"
-                onClick={() => useUi.getState().setPrefs({ wordWrap: !wordWrap })}
-              >
-                Wrap
-              </button>
-              <span className="code-wide">{fileStats.indentLabel}</span>
-              <span className="code-wide">{fileStats.eolLabel}</span>
-              <span className="code-wide">UTF-8</span>
-              <span>{languageLabelForPath(current.file.path)}</span>
-            </>
-          )}
-        </div>
+        {!(narrow && docs.length === 0 && !diff && !terminalVisible) && (
+          <CodeStatusBar
+            git={git}
+            row={row}
+            dirtyCount={dirtyCount ?? 0}
+            locked={locked}
+            topBarHosted={topBarHosted}
+            narrow={narrow}
+            blocked={blocked}
+            browserReadOnly={browserReadOnly}
+            terminalVisible={terminalVisible}
+            current={current}
+            currentEditable={currentEditable}
+            fileStats={fileStats}
+            point={point}
+            wordWrap={wordWrap}
+            onPickTool={pickTool}
+            onToggleTerminal={toggleTerminal}
+            onGoToLine={() => activeEditor()?.run("line")}
+          />
+        )}
       </div>
       {picker && (
         <FilePicker

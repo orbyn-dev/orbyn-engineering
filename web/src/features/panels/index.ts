@@ -54,7 +54,6 @@ export { formatTerminalCwd } from "./terminal/terminalCwd";
 export { detectLoopbackServerUrls } from "./terminal/browser/localhostDetector";
 export { LocalhostPreviewPill } from "./terminal/browser/LocalhostPreviewPill";
 export { previewWindowRoute } from "./browser/browserPanels";
-export { PreviewFloat } from "./preview/PreviewFloat";
 export { PreviewWindow } from "./preview/PreviewWindow";
 export { checkSearchAddress, customSearchUrl, SEARCH_PREVIEW_WORDS } from "./browser/searchAddress";
 export { CommandBlocksPreview, commandBlocksPreviewRoute } from "./terminal/blocks/previews";

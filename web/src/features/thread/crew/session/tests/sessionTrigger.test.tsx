@@ -119,7 +119,7 @@ describe("ThreadView session panel trigger", () => {
     const user = userEvent.setup();
     await user.click(trigger);
     expect(trigger).toHaveAttribute("aria-pressed", "true");
-    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    expect(await screen.findByRole("tabpanel", { name: "Session" })).toBeInTheDocument();
     expect(await screen.findByText("Shared controls")).toBeInTheDocument();
     expect(screen.getByText("U2 · Builder")).toBeInTheDocument();
     expect(calls.some((call) => call.method === "POST" && call.url.includes("/runs"))).toBe(false);
@@ -130,10 +130,10 @@ describe("ThreadView session panel trigger", () => {
     const user = userEvent.setup();
     const trigger = await screen.findByRole("button", { name: "Show side panel" });
     await user.click(trigger);
-    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    expect(await screen.findByRole("tabpanel", { name: "Session" })).toBeInTheDocument();
     trigger.blur();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("tabpanel", { name: "Session" })).toBeNull());
     expect(document.activeElement).toBe(trigger);
     expect(trigger).toHaveAttribute("aria-pressed", "false");
   });
@@ -158,7 +158,7 @@ describe("ThreadView session panel trigger", () => {
     const user = userEvent.setup();
     const panelToggle = await screen.findByRole("button", { name: "Show side panel" });
     await user.click(panelToggle);
-    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    expect(await screen.findByRole("tabpanel", { name: "Session" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Thread menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Terminal" }));
     expect(await screen.findByRole("complementary", { name: "Thread context" })).toBeInTheDocument();
@@ -173,15 +173,15 @@ describe("ThreadView session panel trigger", () => {
     const user = userEvent.setup();
     const panelToggle = await screen.findByRole("button", { name: "Show side panel" });
     await user.click(panelToggle);
-    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    expect(await screen.findByRole("tabpanel", { name: "Session" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close session panel" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Close side panel" }));
-    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("tabpanel", { name: "Session" })).toBeNull());
     expect(document.activeElement).toBe(panelToggle);
 
     await user.click(panelToggle);
     await user.click(await screen.findByRole("button", { name: "Close side panel" }));
-    await waitFor(() => expect(screen.queryByRole("complementary", { name: "Session panel" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("tabpanel", { name: "Session" })).toBeNull());
     expect(document.activeElement).toBe(panelToggle);
   });
 
@@ -191,7 +191,7 @@ describe("ThreadView session panel trigger", () => {
     const side = await screen.findByRole("button", { name: "Show side panel" });
     expect(side).toHaveAttribute("aria-pressed", "false");
     await user.click(side);
-    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    expect(await screen.findByRole("tabpanel", { name: "Session" })).toBeInTheDocument();
     expect(side).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: "Thread menu" }));
     await user.click(await screen.findByRole("menuitem", { name: "Terminal" }));
@@ -216,7 +216,7 @@ describe("ThreadView session panel trigger", () => {
     render(<ThreadView id={thread.id} />);
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Show side panel" }));
-    expect(await screen.findByRole("complementary", { name: "Session panel" })).toBeInTheDocument();
+    expect(await screen.findByRole("tabpanel", { name: "Session" })).toBeInTheDocument();
     fireEvent.contextMenu(screen.getByRole("tab", { name: "Session" }));
     await user.click(await screen.findByRole("menuitem", { name: "Maximise panel" }));
     expect(useUi.getState().panelMaximized).toBe(true);

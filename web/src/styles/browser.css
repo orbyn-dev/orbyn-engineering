@@ -267,38 +267,6 @@
   max-width: 100%;
 }
 
-.preview-float {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  width: min(420px, calc(100vw - 32px));
-  height: min(300px, calc(100vh - 32px));
-  overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-background);
-  box-shadow: 0 18px 44px -18px var(--color-shadow);
-}
-
-.preview-float-bar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 4px 4px 8px;
-  font-size: 12px;
-}
-
-.preview-float-bar span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .browser-panel .browser-bar {
   flex-wrap: wrap;
 }
@@ -413,9 +381,6 @@ div.browser-bridge-row {
 }
 .browser-note {
   padding: 0 12px;
-}
-.browser-popout {
-  margin-left: auto;
 }
 /* The Browser tab offline: where the page would be, a notice and Retry. */
 .browser-offline {
