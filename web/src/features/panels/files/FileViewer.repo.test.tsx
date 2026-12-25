@@ -6,7 +6,6 @@ import { chipLabel, chipPrompt } from "../../../product/composer/composerContext
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { useEditorSessions } from "../editor/editorSessions";
 import { FileTab } from "./FileTab";
 import { Viewer } from "./FileViewer";
 import { buildZipArchive } from "../../../product/filePreview/zipArchive.test-support";
@@ -63,7 +62,6 @@ const contentAsk = (asked: string[]) => query(asked.find((url) => url.includes("
 const rawAsks = (asked: string[]) => asked.filter((url) => url.includes("/files/raw")).map(query);
 
 beforeEach(() => {
-  useEditorSessions.setState({ sessions: {}, locked: {} });
   useComposerChips.setState({ chips: {} });
   useWorkspace.setState({ threads: { t: { id: "t", project_id: "p", cwd: "/repo" } as never } });
 });
@@ -123,7 +121,7 @@ it("renders another repository's Markdown from the same read, named with its rep
   expect(await screen.findByRole("heading", { name: "planner" })).toBeInTheDocument();
   expect(screen.getByRole("radio", { name: "Preview" })).toBeChecked();
   expect(screen.getByRole("radio", { name: "Source" })).toBeInTheDocument();
-  expect(screen.getByRole("radio", { name: "Edit" })).toBeInTheDocument();
+  expect(screen.queryByRole("radio", { name: "Edit" })).toBeNull();
   expect(contentAsk(asked).get("repo_id")).toBe(REPO);
   // Rendered from the content read, so the raw route is asked for nothing.
   expect(rawAsks(asked)).toEqual([]);
@@ -172,7 +170,7 @@ const PRIMARY = "p";
 const APP = "orbyn-engineering";
 
 it("adds the primary repository's file to the message under its name, reading it as the thread's own", async () => {
-  const { asked, puts } = serve({ content: "# app\n" });
+  const { asked } = serve({ content: "# app\n" });
   render(<Viewer threadId="t" tabId="tab" path="README.md" repoName={APP} primaryRepo line={null} />);
 
   await screen.findByRole("heading", { name: "app" });
@@ -186,13 +184,6 @@ it("adds the primary repository's file to the message under its name, reading it
   expect(chip).not.toHaveProperty("repoId");
   expect(chipLabel(chip)).toBe(`${APP}/README.md`);
   expect(chipPrompt(chip)).toContain(`File \`${APP}/README.md\``);
-
-  // The save is the thread's own write too: no repo_id in the body.
-  await userEvent.click(screen.getByRole("radio", { name: "Edit" }));
-  await userEvent.type(screen.getByRole("textbox", { name: "Edit README.md" }), "more");
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(puts).toHaveLength(1));
-  expect(puts[0]).toEqual({ path: "README.md", content: "# app\nmore", base_revision: "r1" });
 });
 
 it("keeps Add file to message off on the primary repository's tab until the panel names the repository", async () => {
@@ -265,24 +256,13 @@ it("keeps browser previews scoped for a foreign file and unchanged for an ordina
   await waitFor(() => expect(previews).toEqual([{ path: "index.html", repo_id: REPO }, { path: "index.html" }]));
 });
 
-it("draws another repository's plain text file as the editor, read with its repo_id", async () => {
+it("draws another repository's plain text file read-only, read with its repo_id", async () => {
   const { asked } = serve({ content: "notes\n" });
-  render(<Viewer threadId="t" tabId="tab" path="notes.txt" repoId={REPO} line={null} />);
+  const { container } = render(<Viewer threadId="t" tabId="tab" path="notes.txt" repoId={REPO} line={null} />);
 
-  expect(await screen.findByRole("textbox", { name: "Edit notes.txt" })).toHaveValue("notes\n");
+  expect(await screen.findByRole("region", { name: "Read notes.txt" })).toHaveTextContent("notes");
+  expect(container.querySelector("textarea")).toBeNull();
   expect(contentAsk(asked).get("repo_id")).toBe(REPO);
-});
-
-it("saves an edit of another repository's rendered file with its repo_id in the body", async () => {
-  const { puts } = serve({ content: "# planner\n" });
-  render(<Viewer threadId="t" tabId="tab" path="README.md" repoId={REPO} line={null} />);
-
-  await screen.findByRole("heading", { name: "planner" });
-  await userEvent.click(screen.getByRole("radio", { name: "Edit" }));
-  await userEvent.type(screen.getByRole("textbox", { name: "Edit README.md" }), "more");
-  await userEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(puts).toHaveLength(1));
-  expect(puts[0]).toEqual({ path: "README.md", content: "# planner\nmore", base_revision: "r1", repo_id: REPO });
 });
 
 it("makes a line comment on another repository's file name its repository", async () => {
@@ -326,7 +306,7 @@ it("opens another repository's tab for its own comment reveal, and the thread's 
   const consume = vi.spyOn(useUi.getState(), "consumeFileReveal");
   const id = fileTabId({ kind: "thread", path: "notes.txt", repoId: REPO });
   const view = render(<FileTab id={id} threadId="t" repoName="orbyn-planner" />);
-  await screen.findByRole("textbox", { name: "Edit notes.txt" });
+  await screen.findByRole("region", { name: "Read notes.txt" });
   act(() => useUi.getState().revealFile("notes.txt", 2, { threadId: "t", cwd: "/repo" }, REPO));
   expect(consume).toHaveBeenCalled();
   view.unmount();
@@ -361,7 +341,7 @@ it("opens another repository's Word document in the document viewer, read with i
 });
 
 it("offers the outside editor for another repository as it does for the thread's own file", async () => {
-  // The request body that carries the repo_id is checked in client.test.ts and FileEditor.repo.test.tsx.
+  // The request body that carries the repo_id is checked in client.test.ts.
   serve({ binary: true, size: 64 }, new Uint8Array([1, 2]));
   const foreign = render(<Viewer threadId="t" tabId="tab" path="art/logo.png" repoId={REPO} line={null} />);
   expect(await screen.findByRole("button", { name: "Open in External Editor" })).toBeEnabled();
@@ -430,20 +410,4 @@ it("keeps the thread's own rendered Markdown media and links in its own checkout
   expect(useUi.getState().fileReveal).toMatchObject({ path: "docs/plan.md", threadId: "t" });
   expect(useUi.getState().fileReveal).not.toHaveProperty("repoId");
   window.location.hash = "#/";
-});
-
-it("keeps the active draft in preview while marking saved source separately", async () => {
-  serve({ content: "# Original heading\n" });
-  render(<Viewer threadId="t" tabId="tab" path="README.md" line={null} />);
-  await userEvent.click(await screen.findByRole("radio", { name: "Edit" }));
-  const input = screen.getByRole("textbox", { name: "Edit README.md" });
-  await userEvent.clear(input);
-  await userEvent.type(input, "# Draft heading");
-  await userEvent.click(screen.getByRole("radio", { name: "Preview" }));
-  expect(await screen.findByRole("heading", { name: "Draft heading" })).toBeVisible();
-  expect(screen.getByText("Unsaved changes")).toBeVisible();
-  await userEvent.click(screen.getByRole("radio", { name: "Source" }));
-  expect(screen.getByText("Unsaved changes · Showing saved source")).toBeVisible();
-  await userEvent.click(screen.getByRole("radio", { name: "Edit" }));
-  expect(screen.getByRole("textbox", { name: "Edit README.md" })).toHaveValue("# Draft heading");
 });
