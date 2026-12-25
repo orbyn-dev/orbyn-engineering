@@ -552,15 +552,7 @@ async fn tool(
     name: &str,
     args: Value,
 ) -> String {
-    service.admit(thread, &call(name, args)).await;
-    let events = service
-        .events_until(thread, *seen, |event| {
-            event["event"]["type"] == "RUN_FINISHED"
-        })
-        .await;
-    *seen = events.last().unwrap()["seq"].as_i64();
-    assert_eq!(service.finished(thread).await, "completed");
-    let text = text_of(&events);
+    let text = tool_turn(service, thread, seen, name, args).await;
     assert!(text.contains("tool error=false"), "{name}: {text}");
     text
 }
