@@ -150,19 +150,36 @@ pub(super) fn wrap_proof_at(
     account: Option<PathBuf>,
 ) -> Result<()> {
     let secrets = proof_secrets(home, account)?;
-    if let Some(reason) = unavailable() {
-        return Err(CoreError::EngineUnavailable(reason));
-    }
     let abi = landlock_abi();
     let helper = resolve_helper_bin();
+    let bwrap = bwrap::bwrap_proof();
+    wrap_proof_with_probe(confinement, command, secrets, abi, helper.as_deref(), bwrap)
+}
+
+pub(super) fn wrap_proof_with_probe(
+    confinement: &Confinement,
+    command: &mut ResolvedCommand,
+    secrets: Vec<PathBuf>,
+    abi: Option<u32>,
+    helper: Option<&Path>,
+    bwrap: Option<&PathBuf>,
+) -> Result<()> {
+    if let Some(reason) = proof_unavailable_with(
+        Ok(secrets.clone()),
+        abi,
+        helper,
+        bwrap.map(PathBuf::as_path),
+    ) {
+        return Err(CoreError::EngineUnavailable(reason));
+    }
     if abi.is_some_and(|version| version >= 4)
-        && let Some(helper) = helper.as_deref()
+        && let Some(helper) = helper
         && let Ok(plan) = build_landlock_plan(confinement, Some(&secrets))
     {
         apply_landlock_plan(&plan, helper, command);
         return Ok(());
     }
-    if let Some(bwrap) = bwrap::bwrap_proof() {
+    if let Some(bwrap) = bwrap {
         let args = build_bwrap_args(confinement, Some(&secrets))?;
         apply_bwrap(bwrap, args, command);
         return Ok(());

@@ -56,7 +56,7 @@ use crate::util::write_private;
 use account::env::{instance_env_for_spawn, probe_claude_login, resolve_config_dir};
 #[cfg(test)]
 use account::env::{parse_auth_account, parse_auth_status};
-use args::{run_args_with_config, run_env};
+use args::{run_args_with_resume_at, run_env};
 use catalog::documented_catalog;
 use mcp::{SERVERS_LEARNED, claude_tools, learn_servers, list_mcp};
 #[cfg(test)]
@@ -385,11 +385,15 @@ impl EngineDriver for ClaudeDriver {
         let mut neutral = spec.clone();
         neutral.run_dir = std::path::PathBuf::from("run");
         let config_dir = resolve_config_dir(self.config_dir.as_deref());
-        let args: Vec<String> =
-            run_args_with_config(&neutral, Path::new("run/mcp.json"), config_dir.as_deref())
-                .iter()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect();
+        let args: Vec<String> = run_args_with_resume_at(
+            &neutral,
+            Path::new("run/mcp.json"),
+            config_dir.as_deref(),
+            None,
+        )
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
         Some(
             json!({
                 "program": command.program,

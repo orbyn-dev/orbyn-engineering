@@ -10,13 +10,13 @@ use crate::governance::approvals::RunScope;
 use crate::store::{NewProject, NewThread};
 use crate::testing::{TempDir, run_git};
 use crate::tools::mcp::McpBinding;
+use crate::tools::mcp::tools::tests::McpTestWorld;
 
 struct ThreadReadWorld {
     core: Arc<Core>,
     token: String,
     project: String,
     thread: String,
-    run_id: String,
     _dir: TempDir,
 }
 
@@ -91,42 +91,8 @@ impl ThreadReadWorld {
             token,
             project: project.id,
             thread: thread.id,
-            run_id: run.id,
             _dir: dir,
         }
-    }
-
-    async fn rpc(&self, method: &str, params: Value) -> Value {
-        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-        self.core
-            .mcp
-            .handle(&self.token, &message)
-            .await
-            .unwrap()
-            .unwrap()
-    }
-
-    async fn call_text(&self, name: &str, args: Value) -> (String, bool) {
-        let reply = self
-            .rpc("tools/call", json!({ "name": name, "arguments": args }))
-            .await;
-        if let Some(text) = reply["result"]["content"][0]["text"].as_str() {
-            return (text.to_owned(), reply["result"]["isError"] == json!(true));
-        }
-        (
-            reply["error"]["message"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            true,
-        )
-    }
-
-    async fn call_json(&self, name: &str, args: Value) -> (Value, bool) {
-        let (text, error) = self.call_text(name, args).await;
-        let answer = serde_json::from_str(&text)
-            .unwrap_or_else(|why| panic!("{name} answered non-JSON ({why}): {text}"));
-        (answer, error)
     }
 
     fn record_completed_turn(&self, events: &[AgUiEvent]) -> String {
@@ -465,10 +431,19 @@ async fn thread_read_item_paginates_multibyte_utf8_chunks_and_default_page_size(
     assert_eq!(p3["next_text_offset"], Value::Null);
 }
 
+impl McpTestWorld for ThreadReadWorld {
+    fn core(&self) -> &Core {
+        &self.core
+    }
+
+    fn token(&self) -> &str {
+        &self.token
+    }
+}
+
 #[tokio::test]
 async fn thread_read_item_rejects_missing_unknown_item_id_and_invalid_parameters() {
     let w = ThreadReadWorld::new();
-    let _ = &w.run_id;
 
     let (missing, is_err) = w
         .call_text(

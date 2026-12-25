@@ -49,16 +49,6 @@ impl Core {
         {
             return Ok(outcome);
         }
-        // A `needs_person` intent never reaches here: the lane skips it and a person's answer is the only way out.
-        if intent.phase == ForgePhase::NeedsPerson {
-            return Ok(MergeOutcome::NeedsPerson {
-                task_id: task.into(),
-                why: intent
-                    .note
-                    .clone()
-                    .unwrap_or_else(|| "reconcile the forge intent".into()),
-            });
-        }
         // No person release can stand in for actual current-head CI.
         if self.config.crew_merge_required_checks.is_empty() {
             return Ok(blocked(task, "required forge CI policy is not configured"));

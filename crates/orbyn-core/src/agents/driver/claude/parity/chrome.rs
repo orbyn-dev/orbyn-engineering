@@ -50,11 +50,9 @@ pub(crate) fn is_chrome_enabled(config_dir: Option<&Path>) -> bool {
     let Some(home) = crate::util::home_dir().filter(|h| !h.as_os_str().is_empty()) else {
         return false;
     };
-    let account_config = account_config_path(
-        config_dir,
-        std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(),
-        &home,
-    );
+    let Some(account_config) = super::super::account::env::account_config_path(config_dir) else {
+        return false;
+    };
     let local_app_data = std::env::var_os("LOCALAPPDATA");
     let app_data = std::env::var_os("APPDATA");
     let xdg_config = std::env::var_os("XDG_CONFIG_HOME");
@@ -66,20 +64,6 @@ pub(crate) fn is_chrome_enabled(config_dir: Option<&Path>) -> bool {
         xdg_config.as_deref(),
         &account_config,
     )
-}
-
-fn account_config_path(
-    explicit_config_dir: Option<&Path>,
-    env_config_dir: Option<&OsStr>,
-    home: &Path,
-) -> PathBuf {
-    if let Some(dir) = explicit_config_dir {
-        return dir.join(".claude.json");
-    }
-    if let Some(env_dir) = env_config_dir.filter(|v| !v.is_empty()) {
-        return PathBuf::from(env_dir).join(".claude.json");
-    }
-    home.join(".claude.json")
 }
 
 fn is_chrome_enabled_with(

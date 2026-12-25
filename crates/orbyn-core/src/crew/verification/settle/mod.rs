@@ -25,16 +25,6 @@ pub(super) const REASON_CHARS: usize = 2500;
 pub(in crate::crew) const UNDECIDED_CHECKS: &str =
     "No check this version can run decided the task, so a person decides.";
 
-pub(super) fn short(text: &str) -> CrewShortText {
-    let cut: String = text.chars().take(1000).collect();
-    CrewShortText::new(if cut.trim().is_empty() {
-        "(empty)".to_owned()
-    } else {
-        cut
-    })
-    .expect("1 to 1000 characters")
-}
-
 pub(in crate::crew) fn stop_name(reason: StopReason) -> &'static str {
     match reason {
         StopReason::RepeatedFailure => "repeated_failure",
@@ -125,9 +115,14 @@ impl Core {
             Some(tid) => self.store.thread_cumulative_tokens(tid).map_err(internal)?,
             None => crate::store::CumulativeTokens::default(),
         };
-        let mut not_verified: Vec<CrewShortText> = judged
-            .map(|j| j.not_verified.iter().map(|s| short(s)).collect())
-            .unwrap_or_default();
+        let mut not_verified: Vec<CrewShortText> = match judged {
+            Some(j) => j
+                .not_verified
+                .iter()
+                .map(|s| crate::crew::verify::short(s))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => Vec::new(),
+        };
         if let Some(report) = &report {
             not_verified.extend(report.not_verified.iter().cloned());
         }

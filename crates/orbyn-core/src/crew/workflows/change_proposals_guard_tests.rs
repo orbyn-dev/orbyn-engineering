@@ -1,7 +1,6 @@
 //! Guard, parser, and schema-hardening tests for conversational workflow change proposals (#4444).
 
 use crate::app::{Core, CoreConfig};
-use crate::crew::capacity::OperatingWindowBudget;
 use crate::crew::workflows::change_proposals::{
     ProposalSourceOrigin, WorkflowChangeError, WorkflowChangePatch, WorkflowChangePolicy,
     WorkflowChangeProposalRequest, parse_conversational_workflow_request,
@@ -69,19 +68,6 @@ fn parser_extracts_target_values_supports_commas_and_rejects_malformed_caps() {
 
 #[test]
 fn rejects_untrusted_origins_invisible_unicode_expansions_and_secrets() {
-    let (core, _dir) = test_core(true);
-    let project_id = "proj-guard";
-    core.crew_configure_window_capacity(project_id, OperatingWindowBudget::default());
-    core.crew_set_workflow_change_policy(
-        project_id,
-        WorkflowChangePolicy {
-            policy_hard_max_workers: 4,
-            policy_hard_max_computers: 2,
-            policy_hard_max_cost_micros: 10_000_000,
-        },
-    )
-    .unwrap();
-
     for origin in [
         ProposalSourceOrigin::IssueContent,
         ProposalSourceOrigin::UntrustedExternal,

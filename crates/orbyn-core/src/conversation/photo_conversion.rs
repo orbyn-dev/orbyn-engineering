@@ -474,10 +474,6 @@ mod tests {
         !crc
     }
 
-    fn code(error: &CoreError) -> &str {
-        error.code()
-    }
-
     #[test]
     fn the_type_comes_from_the_bytes_and_a_non_image_is_unreadable() {
         assert_eq!(
@@ -490,7 +486,7 @@ mod tests {
         );
         assert_eq!(kind_of(&webp(&photo(8, 8))).unwrap(), PhotoKind::WebP);
         let plain = b"this is not an image, whatever the browser said";
-        assert_eq!(code(&kind_of(plain).unwrap_err()), "unreadable_image");
+        assert_eq!(kind_of(plain).unwrap_err().code(), "unreadable_image");
     }
 
     #[test]
@@ -499,13 +495,13 @@ mod tests {
         heic.extend_from_slice(b"ftypheic");
         heic.extend_from_slice(&[0u8; 16]);
         let error = kind_of(&heic).unwrap_err();
-        assert_eq!(code(&error), "unsupported_type");
+        assert_eq!(error.code(), "unsupported_type");
         assert_eq!(error.status(), 415);
         assert!(error.to_string().contains("HEIC"), "{error}");
         let mut heif = vec![0u8, 0, 0, 0x18];
         heif.extend_from_slice(b"ftypmif1");
         heif.extend_from_slice(&[0u8; 16]);
-        assert_eq!(code(&kind_of(&heif).unwrap_err()), "unsupported_type");
+        assert_eq!(kind_of(&heif).unwrap_err().code(), "unsupported_type");
     }
 
     #[test]
@@ -513,7 +509,7 @@ mod tests {
         let mut gif = b"GIF89a".to_vec();
         gif.extend_from_slice(&[0u8; 16]);
         let error = kind_of(&gif).unwrap_err();
-        assert_eq!(code(&error), "unsupported_type");
+        assert_eq!(error.code(), "unsupported_type");
         assert_eq!(error.status(), 415);
     }
 
@@ -560,7 +556,7 @@ mod tests {
         let kind = kind_of(&bytes).unwrap();
         assert_eq!(kind, PhotoKind::WebP);
         let error = decode(&bytes, kind.format()).unwrap_err();
-        assert_eq!(code(&error), "unreadable_image");
+        assert_eq!(error.code(), "unreadable_image");
     }
 
     #[test]
@@ -568,7 +564,7 @@ mod tests {
         let bytes = webp_declaring(&photo(8, 8), 12_000, 12_000);
         assert!(bytes.len() < 100_000, "the fixture is small on disk");
         let error = decode(&bytes, ImageFormat::WebP).unwrap_err();
-        assert_eq!(code(&error), "unreadable_image");
+        assert_eq!(error.code(), "unreadable_image");
         assert!(error.to_string().contains("megapixels"), "{error}");
     }
 
@@ -613,7 +609,7 @@ mod tests {
         let bytes = written(&photo(64, 64), kind);
         let error =
             write_within(decode(&bytes, kind.format()).unwrap(), kind, 1, true).unwrap_err();
-        assert_eq!(code(&error), "still_too_large");
+        assert_eq!(error.code(), "still_too_large");
         assert_eq!(error.status(), 422);
     }
 
@@ -622,7 +618,7 @@ mod tests {
         let bytes = png_declaring(20_000, 20_000);
         assert!(bytes.len() < 100_000, "the fixture is small on disk");
         let error = decode(&bytes, ImageFormat::Png).unwrap_err();
-        assert_eq!(code(&error), "unreadable_image");
+        assert_eq!(error.code(), "unreadable_image");
         assert!(error.to_string().contains("megapixels"), "{error}");
     }
 

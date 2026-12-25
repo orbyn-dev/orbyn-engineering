@@ -6,11 +6,13 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use orbyn_contracts::LiveTalkerProvider;
 use orbyn_voice::asr::VoiceEngine;
-use orbyn_voice::{AudioFrame, AudioSource, FakeAudioSource, VoiceResult, pcm16_le_to_f32};
+use orbyn_voice::{
+    AudioFrame, AudioSource, FakeAudioSource, LiveTurnEagerness, VoiceResult, pcm16_le_to_f32,
+};
 
 use super::super::live_capture::{
-    LIVE_MIC_FRAME_SAMPLES, LiveCaptureLoopParams, StopSignal, TURN_RESUME_GRACE_MS,
-    run_live_capture_loop,
+    DEFAULT_LIVE_GRACE_MS, LIVE_MIC_FRAME_SAMPLES, LiveCaptureLoopParams, StopSignal,
+    TURN_RESUME_GRACE_MS, run_live_capture_loop,
 };
 use super::{FakeTransport, MultiTurnAsr, run_test, run_test_with_grace};
 
@@ -160,6 +162,7 @@ fn openai_resamples_16k_to_24k_smoothly_while_gemini_keeps_native_rate() {
         provider: LiveTalkerProvider::OpenAiRealtime,
         locale: "en-US".into(),
         turn_end_silence_ms: 450,
+        turn_eagerness: LiveTurnEagerness::Auto,
         grace_ms: 0,
         source: Box::new(ZeroRateSource(false)),
         asr: None,
@@ -173,4 +176,159 @@ fn openai_resamples_16k_to_24k_smoothly_while_gemini_keeps_native_rate() {
         zero_tr.at("/api/voice/live/audio").is_empty(),
         "empty resampled PCM from sample_rate_hz=0 must never POST /audio"
     );
+}
+
+fn run_hybrid(
+    samples: Vec<f32>,
+    turns: &[(&'static str, &'static str)],
+    speaking_init: bool,
+    mute_at: Option<usize>,
+) -> (Arc<FakeTransport>, usize, bool) {
+    struct MuteAt(FakeAudioSource, Option<usize>, usize, Arc<AtomicBool>);
+    impl AudioSource for MuteAt {
+        fn sample_rate_hz(&self) -> u32 {
+            16_000
+        }
+        fn read_chunk(&mut self, max: usize) -> VoiceResult<Option<AudioFrame>> {
+            if self.1 == Some(self.2) {
+                self.3.store(true, Ordering::Release);
+            }
+            self.2 += 1;
+            self.0.read_chunk(max)
+        }
+        fn stop(&mut self) {
+            self.0.stop();
+        }
+    }
+    let starts = Arc::new(AtomicUsize::new(0));
+    let q: VecDeque<_> = turns
+        .iter()
+        .map(|&(p, f)| Ok((if p.is_empty() { vec![] } else { vec![p] }, f)))
+        .collect();
+    let eng = Box::new(MultiTurnAsr(Mutex::new(q), Arc::clone(&starts)));
+    let init = eng.start_stream("lv", "en-US").unwrap();
+    let tr = Arc::new(FakeTransport::default());
+    let muted = Arc::new(AtomicBool::new(false));
+    let speaking = Arc::new(AtomicBool::new(speaking_init));
+    run_live_capture_loop(LiveCaptureLoopParams {
+        session_id: "lv-v2a".into(),
+        provider: LiveTalkerProvider::LocalHybrid,
+        locale: "en-US".into(),
+        turn_end_silence_ms: 640,
+        turn_eagerness: LiveTurnEagerness::Auto,
+        grace_ms: DEFAULT_LIVE_GRACE_MS,
+        source: Box::new(MuteAt(
+            FakeAudioSource::from_16k_samples(samples),
+            mute_at,
+            0,
+            Arc::clone(&muted),
+        )),
+        asr: Some((eng, init)),
+        transport: tr.clone(),
+        stop: Arc::new(StopSignal::default()),
+        muted,
+        assistant_speaking: Arc::clone(&speaking),
+        fast_for_test: true,
+    });
+    (
+        tr,
+        starts.load(Ordering::Acquire),
+        speaking.load(Ordering::Acquire),
+    )
+}
+
+fn burst(s: u32, q: u32) -> Vec<f32> {
+    let mut pcm = FakeAudioSource::sine_wave_ms(440.0, 0.25, s);
+    pcm.extend(FakeAudioSource::silence_ms(q));
+    pcm
+}
+
+#[test]
+fn semantic_eot_and_adaptive_barge_in_flow() {
+    let finals = |tr: &FakeTransport| -> Vec<String> {
+        tr.at("/api/voice/live/transcript")
+            .into_iter()
+            .filter(|v| v["is_final"] == true)
+            .map(|v| v["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (half, full) = (
+        "Oh so I'm thinking about",
+        "Oh so I'm thinking about upgrading the database",
+    );
+    let mut held = burst(160, 1_200);
+    held.extend(burst(160, 700));
+    assert_eq!(
+        finals(&run_hybrid(held, &[(half, full), ("", "Unused")], false, None).0),
+        vec![full]
+    );
+
+    let (ctr, cs, _) = run_hybrid(
+        burst(160, 2_200),
+        &[(half, half), ("", "Unused")],
+        false,
+        None,
+    );
+    assert_eq!((finals(&ctr), cs), (vec![half.into()], 2));
+
+    let mut fast = burst(160, 700);
+    fast.extend(burst(160, 700));
+    let (ftr, fs, _) = run_hybrid(
+        fast,
+        &[
+            ("Hello how are you doing", "Hello how are you doing"),
+            ("Run tests", "Run tests"),
+        ],
+        false,
+        None,
+    );
+    assert_eq!(
+        (DEFAULT_LIVE_GRACE_MS, finals(&ftr)),
+        (
+            0,
+            vec!["Hello how are you doing".into(), "Run tests".into()]
+        )
+    );
+    assert!(
+        fs >= 3,
+        "complete turn must commit at ~640ms without 350ms stacked grace"
+    );
+
+    let cnt = |t: &FakeTransport| {
+        (
+            t.at("/api/voice/live/tts-pause").len(),
+            t.at("/api/voice/live/tts-resume").len(),
+            t.at("/api/voice/live/interrupt").len(),
+        )
+    };
+    let (c, _, sp) = run_hybrid(burst(128, 544), &[("", ""), ("", "")], true, None);
+    assert_eq!((cnt(&c), sp), ((1, 1, 0), true));
+
+    let (n, _, _) = run_hybrid(
+        burst(160, 544),
+        &[("uh-huh", "uh-huh"), ("", "")],
+        true,
+        None,
+    );
+    assert_eq!((cnt(&n), finals(&n).is_empty()), ((1, 1, 0), true));
+
+    let tone = |ms| FakeAudioSource::sine_wave_ms(440.0, 0.25, ms);
+    let (s, _, ssp) = run_hybrid(tone(64), &[("Stop", "Stop")], true, None);
+    assert_eq!((cnt(&s).2, ssp), (1, false));
+    let (w, _, wsp) = run_hybrid(
+        tone(96),
+        &[("actually check", "actually check")],
+        true,
+        None,
+    );
+    assert_eq!((cnt(&w).2, wsp), (1, false));
+
+    let (eof_tr, _, _) = run_hybrid(burst(96, 64), &[("uh-huh", "uh-huh")], true, None);
+    assert_eq!(
+        (cnt(&eof_tr), finals(&eof_tr).is_empty()),
+        ((1, 0, 0), true)
+    );
+
+    let (mtr, _, _) = run_hybrid(burst(128, 128), &[("uh-huh", "uh-huh")], true, Some(2));
+    assert_eq!((cnt(&mtr), finals(&mtr).is_empty()), ((1, 1, 0), true));
 }

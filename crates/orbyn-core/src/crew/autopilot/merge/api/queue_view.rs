@@ -53,10 +53,7 @@ impl Core {
                     branch: forge.as_ref().map(|f| f.source.clone()),
                 });
             row.forge = forge.map(|f| wire::AutopilotForgeIntent {
-                phase: serde_json::to_value(f.phase)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_default(),
+                phase: crate::crew::wire_name(&f.phase),
                 revision: f.revision,
                 pull: f.pull,
                 correction: leftover,

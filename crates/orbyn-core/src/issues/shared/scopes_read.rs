@@ -4,7 +4,6 @@
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::issues::display_name;
 use crate::store::{TrackerConnection, tracker_of};
 use orbyn_contracts::{
     CreateIssue, ProjectIssueBinding, ProjectIssueBindingRead, TrackerKind, TrackerScopes,
@@ -55,18 +54,7 @@ impl Core {
         {
             return Err(CoreError::Invalid("The search text is not valid.".into()));
         }
-        let connected = self
-            .issue_trackers()
-            .await?
-            .into_iter()
-            .find(|row| row.tracker == tracker)
-            .is_some_and(|row| row.connected);
-        if !connected {
-            return Err(CoreError::TrackerNotConnected(format!(
-                "{} is not connected.",
-                display_name(tracker)
-            )));
-        }
+        self.require_connected(tracker).await?;
         let connection = self
             .store
             .tracker_connections()?

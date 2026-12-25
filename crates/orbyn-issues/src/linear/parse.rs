@@ -201,7 +201,7 @@ pub(super) fn after_of(scope: &str, query: &IssueQuery) -> Result<Option<String>
         return Err(refused());
     }
     let (tag, end) = cursor.split_once('.').ok_or_else(refused)?;
-    if end.is_empty() || end.len() > MAX_CURSOR_BYTES || tag != cursor_tag(scope, query) {
+    if end.is_empty() || tag != cursor_tag(scope, query) {
         return Err(refused());
     }
     Ok(Some(end.to_owned()))
@@ -302,25 +302,7 @@ pub(super) fn reaction_emoji(reaction: IssueReaction) -> &'static str {
 /// The reactions in these rows, grouped by Linear's own emoji word as counts. Only rows the tracker returned are
 /// counted, so an emoji nobody used is never reported.
 pub(super) fn reaction_counts(rows: &[Value]) -> Option<Vec<IssueReactionCount>> {
-    let mut counts: Vec<IssueReactionCount> = Vec::new();
-    for row in rows {
-        let Some(emoji) = row
-            .get("emoji")
-            .and_then(Value::as_str)
-            .filter(|emoji| !emoji.is_empty())
-        else {
-            continue;
-        };
-        if let Some(count) = counts.iter_mut().find(|count| count.content == emoji) {
-            count.count = count.count.saturating_add(1);
-        } else {
-            counts.push(IssueReactionCount {
-                content: emoji.to_owned(),
-                count: 1,
-            });
-        }
-    }
-    Some(counts)
+    Some(crate::shared::group_reaction_counts(rows, "emoji"))
 }
 
 pub(super) fn clip(text: &str, max_chars: usize) -> String {

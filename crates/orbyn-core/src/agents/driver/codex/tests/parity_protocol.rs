@@ -11,15 +11,15 @@ use super::super::audio::{
     CODEX_AUDIO_MAX_BYTES, build_turn_input, is_audio_mp4, is_audio_webm, is_mp3, is_ogg, is_wav,
 };
 use super::super::catalog::{
-    apply_cyber_access_config, apply_preferred_default, min_cli_version, parse_model,
-    read_daybreak_config_toml,
+    apply_cyber_access_config, apply_preferred_default, parse_model, read_daybreak_config_toml,
 };
 use super::super::events::TurnMapper;
 use super::super::protocol::{
-    approval_response, format_async_question_steer, is_tool_approval, parse_async_questions,
+    approval_response, format_async_question_steer, parse_async_questions,
 };
 use super::super::sandbox::{
-    approvals_reviewer, elicitation_detail, form_content, parse_elicitation_form,
+    approvals_reviewer, elicitation_detail, form_content, is_tool_approval_schema,
+    parse_elicitation_form,
 };
 use super::super::turn::{thread_params, turn_params};
 use super::super::{CodexDriver, EngineDriver, EngineEvent, EngineOutcome, RunSpec};
@@ -84,16 +84,6 @@ fn write_script(dir: &TempDir, name: &str, body: &str) -> String {
 
 #[test]
 fn models_catalog_covers_parity_families_tiers_cyber_access_and_defaults() {
-    for (slug, ver) in [
-        ("gpt-6.3-astra", Some("0.177.3")),
-        ("openai.gpt-6.3-astra", Some("0.177.3")),
-        ("gpt-6.1-sol", Some("0.153.0")),
-        ("gpt-6-astra", Some("0.153.0")),
-        ("gpt-6-luna", Some("0.155.0")),
-        ("gpt-daybreak-blue-latest", None),
-    ] {
-        assert_eq!(min_cli_version(slug), ver, "{slug}");
-    }
     let astra = parse_model(&j(r#"{"model":"gpt-6-astra","defaultReasoningEffort":"low","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"medium"},{"reasoningEffort":"persistent"}],"serviceTiers":[{"id":"ultrafast"}],"availableAccessPrograms":{"cyber":["standard","daybreakBlue","daybreakRed"]}}"#)).unwrap();
     assert_eq!(astra.label, "GPT-6 Astra");
     assert!(
@@ -526,7 +516,7 @@ fn persistent_dynamic_tool_and_upgraded_elicitation_work() {
     let form = j(
         r#"{"mode":"form","requestedSchema":{"type":"object","required":["env","flag"],"properties":{"env":{"type":"string","enum":["prod","staging"],"enumNames":["Production","Staging"]},"flag":{"type":"boolean"},"region":{"type":"string","oneOf":[{"const":"us","title":"US"}],"default":"us"}}}}"#,
     );
-    assert!(!is_tool_approval(&form));
+    assert!(!is_tool_approval_schema(&form));
     let (qs, fields) = parse_elicitation_form(&form).unwrap();
     assert_eq!(qs.len(), 3);
     let answers = Answers::from([

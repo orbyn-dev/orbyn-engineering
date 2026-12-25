@@ -4,11 +4,11 @@
 //! adding a check here never modifies the task's answer key, never writes verification evidence or gates,
 //! and never re-runs the closed task automatically.
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Row, params};
 use serde_json::json;
 
 use super::crew::find_task;
-use super::crew_rerun::audit;
+use super::crew_rerun::{audit, trusted_task_project};
 use super::{Store, new_id, now};
 use crate::error::{CoreError, Result};
 use crate::util::primitives::crew_lifecycle::is_final;
@@ -52,37 +52,6 @@ fn task_check_row(row: &Row<'_>) -> rusqlite::Result<CrewTaskCheck> {
         created_at: row.get("created_at")?,
         created_by: row.get("created_by")?,
     })
-}
-
-fn trusted_task_project(conn: &Connection, task_id: &str) -> Result<(String, String)> {
-    let owner: String = conn
-        .query_row(
-            "SELECT COALESCE((SELECT lead_thread_id FROM crew_runs WHERE task_id = ?1), crew_id)
-             FROM crew_tasks WHERE id = ?1",
-            [task_id],
-            |row| row.get(0),
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound(format!("crew task {task_id}")))?;
-    let row: Option<(String, String, bool)> = conn
-        .query_row(
-            "SELECT p.id, p.path, p.trusted FROM threads t
-             JOIN projects p ON p.id = t.project_id
-             WHERE t.id = ?1 AND p.removed_at IS NULL
-             UNION ALL
-             SELECT p.id, p.path, p.trusted FROM crew_background_runs r
-             JOIN crew_background b ON b.id = r.background_id
-             JOIN projects p ON p.id = b.project_id
-             WHERE r.id = ?1 AND p.removed_at IS NULL
-             LIMIT 1",
-            [&owner],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-    match row {
-        Some((project_id, path, true)) => Ok((project_id, path)),
-        _ => Err(CoreError::FolderUntrusted),
-    }
 }
 
 impl Store {
@@ -135,7 +104,7 @@ impl Store {
                 [&task.id],
                 |row| row.get(0),
             )?;
-            if count >= i64::try_from(MAX_SAVED_CHECKS_PER_TASK).unwrap_or(50) {
+            if count >= MAX_SAVED_CHECKS_PER_TASK as i64 {
                 return Err(CoreError::CrewTaskBusy(format!(
                     "This task already has the maximum of {MAX_SAVED_CHECKS_PER_TASK} saved checks."
                 )));

@@ -382,10 +382,9 @@ pub async fn git_user(cwd: &Path, args: &[&str], timeout: std::time::Duration) -
     })
 }
 
-/// Builds a Git process for `cwd`. Every Git Orbyn runs starts here, so its
-/// environment, streams and drop behaviour are set once.
-/// Applies the shared Git environment to a command: non-interactive, no repository overrides
-/// from the service environment, null stdin and piped output, with the tool child environment.
+/// Applies the shared Git environment to a `std::process::Command`: sets `cwd`, disables
+/// interactive prompts and optional locks, removes inherited `GIT_*` repo overrides, and configures
+/// null stdin with piped stdout/stderr. Callers apply `for_tool` and any async drop behaviour.
 fn configure_git_command(cwd: &Path, command: &mut std::process::Command) {
     command
         .current_dir(cwd)

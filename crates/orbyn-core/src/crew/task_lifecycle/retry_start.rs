@@ -163,8 +163,12 @@ impl Core {
         };
         between();
         let cancelled = self.crew_cancel_task(task_id, Some(reason), actor).await?;
+        if cancelled.already {
+            return Err(CoreError::CrewTaskBusy(
+                "This task was already cancelled, so nothing was started again.".into(),
+            ));
+        }
         self.retry_after_cancel(
-            cancelled.already,
             could_not_start,
             task_id,
             &run.lead_thread_id,
@@ -176,10 +180,8 @@ impl Core {
 
     /// The lead is asked only when this call made the cancel. A task already cancelled was dismissed or retried by someone else
     /// meanwhile (another window): asking again would override the dismiss or start the task twice.
-    #[allow(clippy::too_many_arguments)]
     fn retry_after_cancel(
-        self: &Arc<Self>,
-        already: bool,
+        &self,
         could_not_start: bool,
         task_id: &str,
         lead_thread_id: &str,
@@ -187,11 +189,6 @@ impl Core {
         chosen: Option<&str>,
         why: &str,
     ) -> Result<CrewTaskRetried> {
-        if already {
-            return Err(CoreError::CrewTaskBusy(
-                "This task was already cancelled, so nothing was started again.".into(),
-            ));
-        }
         let on = current.map_or_else(String::new, |engine| format!(" on {engine}"));
         let ask = match chosen {
             Some(engine) => format!(

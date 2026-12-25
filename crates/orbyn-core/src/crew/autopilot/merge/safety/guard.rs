@@ -106,12 +106,12 @@ const RUNNER_CONFIGS: &[(&[&str], &[&str])] = &[
 pub fn runner_configs(commands: &[String]) -> Vec<&'static str> {
     let mut found: Vec<&'static str> = Vec::new();
     for command in commands.iter().flat_map(|c| simple_commands(c)) {
-        let mut names = vec![command.program.clone()];
+        let mut names = vec![command.program.as_str()];
         if let Some(at) = command.args.iter().position(|a| a == "-m") {
-            names.extend(command.args.get(at + 1).cloned());
+            names.extend(command.args.get(at + 1).map(String::as_str));
         }
         for (programs, configs) in RUNNER_CONFIGS {
-            if names.iter().any(|n| programs.contains(&n.as_str())) {
+            if names.iter().any(|n| programs.contains(n)) {
                 found.extend(configs.iter().copied());
             }
         }

@@ -31,7 +31,7 @@ fn add_project(store: &Store, dir: &TempDir) -> String {
     project.id
 }
 
-fn at(offset: u32) -> String {
+pub(super) fn at(offset: u32) -> String {
     format!("2026-12-16T01:{:02}:{:02}Z", offset / 60, offset % 60)
 }
 
@@ -71,7 +71,7 @@ fn scenario(
     .unwrap()
 }
 
-fn run(project: &str, id: &str, status: &str, offset: u32) -> CounterexampleRun {
+pub(super) fn run(project: &str, id: &str, status: &str, offset: u32) -> CounterexampleRun {
     serde_json::from_value(json!({
         "id": id,
         "projectId": project,
@@ -88,14 +88,20 @@ fn run(project: &str, id: &str, status: &str, offset: u32) -> CounterexampleRun 
     .unwrap()
 }
 
-fn finding(project: &str, id: &str, state: &str, offset: u32) -> CounterexampleFinding {
+pub(super) fn finding_in(
+    project: &str,
+    id: &str,
+    run_id: &str,
+    state: &str,
+    offset: u32,
+) -> CounterexampleFinding {
     serde_json::from_value(json!({
         "id": id,
         "projectId": project,
         "scenarioId": "scenario-1",
         "scenarioVersion": 1,
         "scenarioDigest": "a".repeat(64),
-        "runId": format!("run-{id}"),
+        "runId": run_id,
         "digest": format!("digest-{id}"),
         "title": "Switching reviews keeps the detail",
         "state": state,
@@ -108,6 +114,10 @@ fn finding(project: &str, id: &str, state: &str, offset: u32) -> CounterexampleF
         "updatedAt": at(offset)
     }))
     .unwrap()
+}
+
+fn finding(project: &str, id: &str, state: &str, offset: u32) -> CounterexampleFinding {
+    finding_in(project, id, &format!("run-{id}"), state, offset)
 }
 
 fn insert_record(store: &Store, sql: &str, params: impl rusqlite::Params) {

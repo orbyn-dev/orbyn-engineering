@@ -14,11 +14,6 @@ use crate::app::Core;
 /// Exact evidence sentence written when a person stops a goal (`orbyn-crew::goal::control`).
 pub(crate) const HUMAN_STOP_EVIDENCE: &str = "Stopped by the person running this goal.";
 
-/// The project policy read (saved/effective/fallback/turn window/ceiling) from the profile.
-pub(crate) fn project_policy(profile: &ProjectCrewProfile) -> CrewPolicyRead {
-    profile.policy_read()
-}
-
 /// Launch facts a worker read may expose: the live launch while it runs, or a bounded
 /// last-launch snapshot retained when the run ended.
 /// The snapshot is persisted (bounded to 256 tasks) and restored across daemon restarts.

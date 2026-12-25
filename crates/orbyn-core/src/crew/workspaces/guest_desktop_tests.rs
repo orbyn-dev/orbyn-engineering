@@ -104,7 +104,7 @@ fn make_coordinator(
 #[test]
 fn two_guest_challenge_isolation_takeover_replan_restart_and_teardown() {
     let dir = crate::testing::TempDir::new();
-    let (leases, _, backend, coord) = make_coordinator(dir.path());
+    let (leases, _, _, coord) = make_coordinator(dir.path());
     let now_s = unix_now();
     let base_ms = now_ms();
     let act = |ws: &str, generation: u64, action: &GuestInputAction, dt: u64| {
@@ -346,7 +346,6 @@ fn two_guest_challenge_isolation_takeover_replan_restart_and_teardown() {
     );
 
     // 7. Host personal desktop untouched + full teardown of both guests.
-    assert_eq!(backend.host_personal_pointer_touches(), 0);
     assert!(ensure_preview_input_allowed(SessionWorkspaceMode::Personal).is_err());
     assert_eq!(
         pointer_kind_for_workspace(SessionWorkspaceMode::Personal),

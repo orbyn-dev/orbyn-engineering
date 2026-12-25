@@ -143,10 +143,6 @@ impl ProjectCrewStore {
                 ) {
                     validate_profile_transition(current.state, ProjectCrewProfileState::Probing)?;
                 }
-                validate_profile_transition(
-                    ProjectCrewProfileState::Probing,
-                    ProjectCrewProfileState::Proposed,
-                )?;
                 let mut proposal = SetupProber::probe_with_models(
                     project_id,
                     repo_root,
