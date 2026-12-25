@@ -1,8 +1,7 @@
-import { utf8Prefix, utf8Size } from "../../lib/utf8";
 import type { ExplorerChange } from "../../generated/ExplorerChange";
 import type { FileDiff } from "../../api/types";
 import { CHIP_EXCERPT_LIMIT } from "../composer/composerContext";
-import { gutterNumber, numberRows, parsePatch, splitRows, type DiffLine, type Row, type SplitPair } from "../../lib/diffPatch";
+import { gutterNumber, numberRows, parsePatch, splitRows, utf8Prefix, utf8Size, type DiffLine, type Row, type SplitPair } from "../../lib/diffPatch";
 
 export { gutterNumber, numberRows, parsePatch, splitRows, type DiffLine, type Row, type SplitPair };
 
