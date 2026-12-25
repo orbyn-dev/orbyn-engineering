@@ -25,6 +25,7 @@ import { registerTranscript } from "./timeline/transcriptRegistry";
 import { registerTimelineScroll, runIdOf } from "../codemode";
 import { OpenStateScope } from "../../ui/openState";
 import { isBareCompactPrompt } from "../../product/timeline/compaction";
+import { isChiefEligibleThread } from "./crew/chiefComms/chiefWorkLogModel";
 import { isCrewWakePrompt } from "./prompts/runFailures";
 import { isUnmanaged } from "../../product/engines/unmanaged";
 import { engineById, useWorkspace } from "../../product/state/workspace";
@@ -52,7 +53,6 @@ const scrollMemory = new Map<string, Anchor>();
 const Row = memo(TimelineRow);
 
 const turnPromptsCache = new WeakMap<ReadonlyMap<string, number>, MinimapItem[]>();
-export { isCrewWakePrompt };
 
 function isOmittedInternalPrompt(item: ThreadItem): boolean {
   if (item.kind !== "message" || item.role !== "user") return false;
@@ -176,8 +176,7 @@ export function Transcript({
   // G11: one derived delegated-work status feeds the Chief reply footer; reads the same session
   // record as the Session panel, only on a trusted Chief thread in Crew preview (never a worker/side thread).
   const crewPreview = useCrewFlag();
-  const relation = thread?.lifecycle?.relation ?? null;
-  const chiefThread = Boolean(crewPreview && thread && thread.imported_at === undefined && !thread.scratch && !thread.project_removed && relation !== "crew" && relation !== "subagent" && relation !== "side");
+  const chiefThread = Boolean(crewPreview && isChiefEligibleThread(thread));
   const lastTranscriptMessage = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const item = items[i];

@@ -2,14 +2,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applySteerEvents, steerMarksOf, steerWithMark, useSteerMarks, withSteerMarks } from "./steerMarks";
 import type { MessageItem } from "../timeline/types";
-import type { WireThreadEvent } from "../../api/types";
+import type { JsonValue, WireThreadEvent } from "../../api/types";
 import { api } from "../../api/client";
 import type { SteerResult } from "../../generated/SteerResult";
 
-const custom = (seq: number, name: string, value: object, run_id: string | null = null): WireThreadEvent =>
-  ({ seq, ts: "2026-01-01T00:00:00Z", run_id, event: { type: "CUSTOM", name, value } }) as unknown as WireThreadEvent;
+const custom = (seq: number, name: string, value: JsonValue, run_id: string | null = null): WireThreadEvent =>
+  ({ seq, thread_id: "t1", ts: "2026-01-01T00:00:00Z", run_id, event: { type: "CUSTOM", name, value } });
 const run = (seq: number, type: "RUN_STARTED"): WireThreadEvent =>
-  ({ seq, ts: "2026-01-01T00:00:00Z", run_id: "r2", event: { type } }) as unknown as WireThreadEvent;
+  ({ seq, thread_id: "t1", ts: "2026-01-01T00:00:00Z", run_id: "r2", event: { type, threadId: "t1", runId: "r2" } });
 const logged = (messageId: string): MessageItem => ({
   kind: "message", key: `msg:r1:${messageId}`, seq: 3, ts: "", runId: "r1", role: "user", text: "Also check the signup redirect", done: true,
 });
@@ -75,8 +75,8 @@ describe("steer marks", () => {
     // delivered, because that is where the service had it when the request arrived.
     vi.spyOn(api, "steer").mockImplementationOnce(async (threadId: string, _prompt: string, messageId?: string) => {
       applySteerEvents(threadId, [
-        custom(7, "steer.failed", { message_id: messageId, prompt: "refused" }),
-        custom(8, "steer.state", { message_id: messageId, state: "failed" }),
+        custom(7, "steer.failed", { message_id: messageId ?? null, prompt: "refused" }),
+        custom(8, "steer.state", { message_id: messageId ?? null, state: "failed" }),
       ]);
       return { message_id: messageId ?? "m1", state: "delivered" } satisfies SteerResult;
     });

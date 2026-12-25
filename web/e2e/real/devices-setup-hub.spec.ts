@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { openPanelTab, startProject, type Service } from "./service";
+import { writeFakeDeviceTool } from "./service/devices";
 
 /**
  * H21/H27: the Devices setup hub's own steps against the real orbynd, with the shared fake adb/emulator fixture
@@ -14,7 +15,6 @@ import { openPanelTab, startProject, type Service } from "./service";
  */
 test.describe.configure({ mode: "serial" });
 
-const FIXTURE = resolve(import.meta.dirname, "../../../crates/orbynd/tests/fixtures/devices-fake-tool.js");
 const OFF = "Off. Agents cannot use devices.";
 
 let service: Service;
@@ -22,16 +22,7 @@ let bin = "";
 let stateDir = "";
 let threadId = "";
 
-function writeTool(tool: string): void {
-  const path = join(bin, tool);
-  if (process.platform === "win32") {
-    const node = process.execPath.replace(/%/g, "%%");
-    writeFileSync(`${path}.cmd`, `@echo off\r\n"${node}" "${FIXTURE.replace(/%/g, "%%")}" ${tool} "${stateDir.replace(/%/g, "%%")}" %*\r\n`);
-    return;
-  }
-  writeFileSync(path, `#!/bin/sh\nexec "${process.execPath}" "${FIXTURE}" ${tool} "${stateDir}" "$@"\n`);
-  chmodSync(path, 0o755);
-}
+const writeTool = (tool: string) => writeFakeDeviceTool(bin, stateDir, tool);
 
 test.beforeAll(async () => {
   bin = mkdtempSync(join(tmpdir(), "orbyn-setup-hub-bin-"));

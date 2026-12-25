@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installMockFetch } from "../../../test-support";
-import { resetComputerControlStore } from "../../computer";
+import { useComputerControlStore } from "../../computer";
 import { resetPluginsStore, usePluginsStore } from "../../plugins";
 import { PermissionsSafetySection } from "./PermissionsSafetySection";
 
@@ -13,14 +13,14 @@ describe("PermissionsSafetySection", () => {
   beforeEach(() => {
     clearTauriBridge();
     resetPluginsStore();
-    resetComputerControlStore();
+    useComputerControlStore.getState().reset();
     installMockFetch();
   });
 
   afterEach(() => {
     clearTauriBridge();
     resetPluginsStore();
-    resetComputerControlStore();
+    useComputerControlStore.getState().reset();
     vi.restoreAllMocks();
   });
 

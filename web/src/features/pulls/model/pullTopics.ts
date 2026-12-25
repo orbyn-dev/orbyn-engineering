@@ -4,8 +4,10 @@ export function parsePullTopic(what: string): { project: string; number: number 
   const rest = what.slice("pull:".length);
   const at = rest.lastIndexOf(":");
   if (at <= 0) return null;
-  const number = Number(rest.slice(at + 1));
-  return Number.isInteger(number) ? { project: rest.slice(0, at), number } : null;
+  const raw = rest.slice(at + 1);
+  if (!/^\d+$/.test(raw)) return null;
+  const number = Number(raw);
+  return Number.isSafeInteger(number) ? { project: rest.slice(0, at), number } : null;
 }
 
 /**

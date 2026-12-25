@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { dirname, join } from "node:path";
 import { readForgeState } from "./forge-state";
-import { settled, startProject, type Service } from "./service";
+import { startProject, type Service } from "./service";
+import { createIssueToolThread, forgeWrites, runDecidedIssueTool, runIssueTool } from "./service/issueTools";
 
 /**
  * N24, the disconnected half: a thread whose project has no connected issue tracker calls the issue tools through a real
@@ -41,11 +42,6 @@ interface ForgeState {
   issues: { number: number; state: string; comments?: unknown[] }[];
   creates?: unknown[];
 }
-interface Message {
-  role: string;
-  text: string;
-}
-
 let service: Service;
 let projectId = "";
 
@@ -62,92 +58,18 @@ const forge = () =>
   readForgeState(
     join(dirname(service.dataDir), "gh-state.json"),
   ) as unknown as ForgeState;
-const writes = () =>
-  service
-    .ghCalls()
-    .filter((call) => call.includes("POST") || call.includes("PATCH"));
+const writes = () => forgeWrites(service);
 const pending = () =>
   service.api<{ id: string; thread_id: string }[]>(
     "GET",
     "/api/approvals?state=pending",
   );
-const prompt = (tool: string, args: Record<string, unknown>) =>
-  `[mcp-call:${tool}]${JSON.stringify(args)}[/mcp-call]`;
-
-async function newThread(title: string, permission: "supervised" | "full_access" = "supervised") {
-  const thread = await service.api<{ id: string }>("POST", "/api/threads", {
-    project_id: projectId,
-    engine: "codex",
-    title,
-  });
-  await service.api("PATCH", `/api/threads/${thread.id}`, {
-    permission_mode: permission,
-  });
-  return thread.id;
-}
-
-/** What the run's tool call answered: the assistant text the fake engine was given, after the messages already there. */
-async function answer(threadId: string, before: number): Promise<string> {
-  const messages = await service.api<Message[]>(
-    "GET",
-    `/api/threads/${threadId}/messages`,
-  );
-  return messages
-    .slice(before)
-    .filter((message) => message.role === "assistant")
-    .map((message) => message.text)
-    .join("\n");
-}
-const count = async (threadId: string) =>
-  (await service.api<Message[]>("GET", `/api/threads/${threadId}/messages`))
-    .length;
-
-/** One run for one tool call that is never held. */
-async function run(
-  threadId: string,
-  tool: string,
-  args: Record<string, unknown>,
-): Promise<string> {
-  const before = await count(threadId);
-  await service.api("POST", `/api/threads/${threadId}/runs`, {
-    prompt: prompt(tool, args),
-  });
-  await settled(service, threadId);
-  return answer(threadId, before);
-}
-
-/** One run of a supervised thread's effect tool: held for an approval, nothing sent, then decided through the route. */
-async function runDecided(
-  threadId: string,
-  tool: string,
-  args: Record<string, unknown>,
-  allow: boolean,
-): Promise<string> {
-  const before = await count(threadId);
-  const calls = service.ghCalls().length;
-  await service.api("POST", `/api/threads/${threadId}/runs`, {
-    prompt: prompt(tool, args),
-  });
-  let approvalId = "";
-  await expect
-    .poll(
-      async () => {
-        approvalId =
-          (await pending()).find((approval) => approval.thread_id === threadId)
-            ?.id ?? "";
-        return approvalId;
-      },
-      { timeout: 30_000 },
-    )
-    .not.toBe("");
-  expect(service.ghCalls().slice(calls)).toHaveLength(0);
-  await service.api("POST", `/api/approvals/${approvalId}/decide`, {
-    allow,
-    remember: false,
-  });
-  await settled(service, threadId);
-  return answer(threadId, before);
-}
+const newThread = (title: string, permission: "supervised" | "full_access" = "supervised") =>
+  createIssueToolThread(service, projectId, title, permission);
+const run = (threadId: string, tool: string, args: Record<string, unknown>) =>
+  runIssueTool(service, threadId, tool, args);
+const runDecided = (threadId: string, tool: string, args: Record<string, unknown>, allow: boolean) =>
+  runDecidedIssueTool(service, threadId, tool, args, allow);
 
 function nothingReachedATracker(base: {
   calls: number;

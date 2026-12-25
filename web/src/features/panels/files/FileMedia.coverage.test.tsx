@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BytesFallback, FileBytes, FileMedia } from "../../../product/filePreview/FileMedia";
@@ -138,6 +138,50 @@ describe("FileBytes", () => {
     expect(screen.getByLabelText("Bytes")).not.toHaveTextContent("31 ");
     expect(String(fetchMock.mock.calls[1]![0])).toContain("repo_id=planner");
     view.unmount();
+  });
+
+  it("aborts an in-flight Load more request when the file changes so old chunks never append", async () => {
+    let resolveLoadMore!: (value: ReturnType<typeof answer>) => void;
+    let loadMoreSignal: AbortSignal | undefined;
+    let call = 0;
+    const fetchMock = vi.fn((_input: string, init?: RequestInit) => {
+      call += 1;
+      if (call === 1) return Promise.resolve(answer([0x41]));
+      if (call === 2) {
+        loadMoreSignal = init?.signal ?? undefined;
+        return new Promise<ReturnType<typeof answer>>((resolve) => { resolveLoadMore = resolve; });
+      }
+      return Promise.resolve(answer([0x42]));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    const view = render(<FileBytes threadId="t1" path="a.bin" size={2} as="hex" />);
+    await waitFor(() => expect(screen.getByText("Showing 1 of 2 bytes")).toBeVisible());
+    await user.click(screen.getByRole("button", { name: "Load more" }));
+    expect(loadMoreSignal).toBeDefined();
+    expect(loadMoreSignal?.aborted).toBe(false);
+
+    view.rerender(<FileBytes threadId="t1" path="b.bin" size={1} as="hex" />);
+    expect(loadMoreSignal?.aborted).toBe(true);
+    await waitFor(() => expect(screen.getByLabelText("Bytes")).toHaveTextContent("42"));
+
+    let resolveArrayBuffer!: (buf: ArrayBuffer) => void;
+    const arrayBufferDone = new Promise<ArrayBuffer>((resolve) => { resolveArrayBuffer = resolve; });
+    await act(async () => {
+      resolveLoadMore({
+        ok: true,
+        status: 200,
+        arrayBuffer: () => {
+          const buf = new Uint8Array([0x43]).buffer;
+          resolveArrayBuffer(buf);
+          return arrayBufferDone;
+        },
+      });
+      await arrayBufferDone;
+      for (let i = 0; i < 4; i += 1) await Promise.resolve();
+    });
+    expect(screen.getByText("Showing 1 of 1 bytes")).toBeVisible();
+    expect(screen.getByLabelText("Bytes")).not.toHaveTextContent("43");
   });
 });
 

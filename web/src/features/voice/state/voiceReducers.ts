@@ -117,18 +117,26 @@ export function botStateForVoicePhase(phase: VoicePhase, vadActive = false): Bot
   }
 }
 
+export function sessionMatchesEvent(state: VoiceState, event: VoiceTranscriptEvent): boolean {
+  const incomingSessionId = event.session_id.trim();
+  if (state.activeSessionId && incomingSessionId && incomingSessionId !== state.activeSessionId) {
+    return false;
+  }
+  if (!state.activeSessionId && state.phase === "idle" && incomingSessionId) {
+    return false;
+  }
+  return true;
+}
+
 export function reduceTranscriptEvent(
   state: VoiceState,
   event: VoiceTranscriptEvent,
   onServerRoutedSession: (sessionId: string) => void,
 ): VoiceState | Partial<VoiceState> {
+  if (!sessionMatchesEvent(state, event)) {
+    return state;
+  }
   const incomingSessionId = event.session_id.trim();
-  if (state.activeSessionId && incomingSessionId && incomingSessionId !== state.activeSessionId) {
-    return state;
-  }
-  if (!state.activeSessionId && state.phase === "idle" && incomingSessionId) {
-    return state;
-  }
 
   const rawError =
     (typeof event.error === "string" && event.error.trim()) ||

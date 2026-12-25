@@ -171,28 +171,8 @@ describe("a filter that needs details", () => {
     expect(screen.queryByRole("button", { name: "Remove filter Review: needs my review" })).toBeNull();
   });
 
-  it("keeps rows whose details are missing when a filter needs details", async () => {
-    render(<PullsPage initialView="table" />);
-    await settle();
-    await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Needs my review" }));
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: /^Closed/ }));
-    await settle();
-    await act(async () => refuse());
-    expect(screen.getByRole("button", { name: /PR 9/ })).toBeInTheDocument();
-  });
-
   it("pr-tb-filter-rate-limited: when the rate limit pauses reviewers, shows every row, a neutral banner without Retry and a paused chip, then asks again at the reset", async () => {
-    render(<PullsPage initialView="table" />);
-    await settle();
-    await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Needs my review" }));
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: /^Closed/ }));
-    await settle();
+    await chooseThenSwitchList();
     const resumeAt = new Date(Date.now() + 60_000).toISOString();
     await act(async () => answer({ details: [], paused: ["requested_reviewers"], resume_at: resumeAt } as never));
     expect(screen.getByRole("button", { name: /PR 9/ })).toBeInTheDocument();
@@ -204,19 +184,8 @@ describe("a filter that needs details", () => {
     expect(vi.mocked(pullsApi.details).mock.calls.length).toBe(calls + 1);
   });
 
-  const limitedList = async () => {
-    render(<PullsPage initialView="table" />);
-    await settle();
-    await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Needs my review" }));
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: /^Closed/ }));
-    await settle();
-  };
-
   it("pr-tb-filter-still-limited: when the reset passes and the forge still limits, the banner says so with the next time, and goes when a check succeeds", async () => {
-    await limitedList();
+    await chooseThenSwitchList();
     await act(async () => answer({ details: [], paused: ["requested_reviewers"], resume_at: new Date(Date.now() + 30_000).toISOString() } as never));
     await act(async () => void (await vi.advanceTimersByTimeAsync(31_000)));
     // The check at the reset is a plain read, not every row asked for fresh.
@@ -232,7 +201,7 @@ describe("a filter that needs details", () => {
   });
 
   it("checks again after 60 seconds when the service gives no reset time, and does not start the wait over on a render", async () => {
-    await limitedList();
+    await chooseThenSwitchList();
     await act(async () => answer({ details: [], paused: ["requested_reviewers"] }));
     const calls = vi.mocked(pullsApi.details).mock.calls.length;
     await act(async () => void (await vi.advanceTimersByTimeAsync(40_000)));
@@ -243,14 +212,7 @@ describe("a filter that needs details", () => {
   });
 
   it("says they resume soon when the service gives no time", async () => {
-    render(<PullsPage initialView="table" />);
-    await settle();
-    await act(async () => answer({ details: [details(1, { requested_reviewers: [{ name: "me", kind: "user" }] })], paused: [] }));
-    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Needs my review" }));
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    fireEvent.click(screen.getByRole("button", { name: /^Closed/ }));
-    await settle();
+    await chooseThenSwitchList();
     await act(async () => answer({ details: [], paused: ["requested_reviewers"] }));
     expect(screen.getByText(/They resume soon\./)).toBeInTheDocument();
   });

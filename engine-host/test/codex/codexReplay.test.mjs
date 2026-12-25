@@ -4,9 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SDK_VERSION } from "../../src/families/codex.mjs";
-import { replayCodex } from "./replayCodex.mjs";
-import { handshake, settle } from "../support/harness.mjs";
-import { assertAsking, basicEngine, boot, fakeServer, fixture, open, ready, runs, send } from "./codexHelpers.mjs";
+import { settle } from "../support/harness.mjs";
+import { assertAsking, basicEngine, boot, fakeServer, ready, runs, send } from "./codexHelpers.mjs";
 
 test("hello names the codex family, the pinned app-server version and the requests it implements", async () => {
   const fake = fakeServer(basicEngine);
@@ -374,7 +373,7 @@ test("thread_merge_back_siblings: forks and the source share one app-server and 
     assert.equal((await h.next((frame) => frame.id === sendId)).ok, true);
     assert.equal((await h.next((frame) => frame.type === "runDone" && frame.sendId === sendId)).result.reason, "completed");
   }
-  for (const [index, id] of [3, 4, 5].entries()) {
+  for (const index of [0, 1, 2]) {
     h.send({ id: 8 + index, type: "send", sessionId: "s", message: replay.promptTexts()[index + 3] });
     assert.equal((await h.next((frame) => frame.id === 8 + index)).ok, true);
     assert.equal((await h.next((frame) => frame.type === "runDone" && frame.sendId === 8 + index)).result.reason, "completed");

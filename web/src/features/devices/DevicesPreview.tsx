@@ -182,7 +182,7 @@ function Frame({ frame }: { frame: string }) {
           float: frame === "device-float" ? { id: m.stateFixture("booted").id, x: 48, y: 96, width: 360 } : null,
         },
       });
-      setPrepared({ narrow: frame.includes("narrow") || frame === "device-narrow-window", platforms, deviceToOpen: m.deviceFixtures()[3]! });
+      setPrepared({ narrow: frame.includes("narrow"), platforms, deviceToOpen: m.deviceFixtures()[3]! });
     });
     return () => {
       live = false;

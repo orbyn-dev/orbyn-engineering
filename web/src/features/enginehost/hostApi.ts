@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { followTopic } from "../../api/streamHub";
+import { createApiSlot } from "../../lib/async/apiSlot";
 import { forgetKept } from "../../lib/keptData";
 import { useAsync } from "../../lib/useAsync";
 import { loadDevMock } from "../../product/devMocks";
@@ -59,9 +60,7 @@ const real: EngineHostApi = {
   retryKeychain: (id) => credentials.retryKeychain(id),
 };
 
-let current: EngineHostApi = real;
-let version = 0;
-const listeners = new Set<() => void>();
+const slot = createApiSlot<EngineHostApi>(real, () => forgetKept("engine-hosts:"));
 
 // Dev only: `#/preview/engine-host` installs the mock so the screens can be seen before the routes exist. In a
 // production build the flag is false, this branch is dead code and the mock is never emitted.
@@ -71,26 +70,14 @@ if (__ORBYN_PREVIEWS__ && typeof location !== "undefined" && location.hash.start
   });
 }
 
-export const engineHostApi = (): EngineHostApi => current;
+export const engineHostApi = (): EngineHostApi => slot.get();
 
 /** Tests and the dev-only preview install the mock here; `null` puts the real client back. */
 export function setEngineHostApi(next: EngineHostApi | null): void {
-  forgetKept("engine-hosts:");
-  current = next ?? real;
-  version += 1;
-  for (const listener of listeners) listener();
+  slot.set(next);
 }
 
-function useApiVersion(): number {
-  const [seen, setSeen] = useState(version);
-  useEffect(() => {
-    const listener = () => setSeen(version);
-    listeners.add(listener);
-    listener();
-    return () => { listeners.delete(listener); };
-  }, []);
-  return seen;
-}
+const useApiVersion = () => slot.useVersion();
 
 const TRANSITIONAL = new Set(["starting", "crashed", "restarting"]);
 const POLL_MS = 1500;

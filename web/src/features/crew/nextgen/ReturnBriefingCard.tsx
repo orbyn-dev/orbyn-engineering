@@ -3,6 +3,7 @@ import type { BriefingItem } from "../../../generated/BriefingItem";
 import type { CrewReturnBriefing } from "../../../generated/CrewReturnBriefing";
 import type { CrewRoutineChain } from "../../../generated/CrewRoutineChain";
 import type { CrewRoutineReceipt } from "../../../generated/CrewRoutineReceipt";
+import type { RoutineActionKind } from "../../../generated/RoutineActionKind";
 import { OutcomeDigestCard } from "../brief/OutcomeDigestCard";
 import type { OutcomeDigestQuery, OutcomeDigestReport } from "../brief/outcomeDigestApi";
 import { ReturnBriefingProofRows } from "../home/proof/ProofRows";
@@ -39,6 +40,25 @@ function tagClass(tone: "ink" | "amber" | "red"): string {
   if (tone === "amber") return "cng-tag cng-tag-amber";
   if (tone === "red") return "cng-tag cng-tag-red";
   return "cng-tag";
+}
+
+export function formatLocaleTimestamp(iso: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+const ROUTINE_ACTION_LABELS: Record<RoutineActionKind, string> = {
+  compare_design_drift: "Design drift check",
+  run_visual_check: "Visual check",
+  prepare_correction: "Prepare correction",
+  independent_review: "Independent review",
+  prepare_linked_pr: "Prepare linked PR",
+  revalidate_feature: "Revalidate feature",
+};
+
+function formatRoutineAction(kind: RoutineActionKind): string {
+  return ROUTINE_ACTION_LABELS[kind] ?? String(kind).replaceAll("_", " ");
 }
 
 function summarizeBucket(items: BriefingItem[]): string {
@@ -126,17 +146,13 @@ export function ReturnBriefingCard({
       ) : null}
       <div className="cng-card cng-card-surface">
         <div className="cng-line">
-          <h3 className="cng-title">Return Briefing</h3>
           <div className="cng-tags">
-            <span className="cng-tag">LLM-free · Ledger only</span>
+            <span className="cng-tag">Verified record</span>
             {briefing.generatedAt ? (
-              <span className="cng-tag cng-tag-muted">{briefing.generatedAt}</span>
+              <span className="cng-tag cng-tag-muted">{formatLocaleTimestamp(briefing.generatedAt)}</span>
             ) : null}
           </div>
         </div>
-        <p className="cng-muted">
-          Deterministic summary compiled directly from verified ledger events. Zero generative text.
-        </p>
 
         <div className="cng-stack">
           {buckets.map((bucket) => (
@@ -184,8 +200,8 @@ export function ReturnBriefingCard({
             <span className="cng-tag cng-tag-amber">{routine.name}</span>
           </div>
           <p className="cng-body">
-            Conditional guard paused <strong>{routine.name}</strong> ({routine.actionKind}) at revision{" "}
-            <span className="cng-mono">{receipt.sourceRevision}</span> (hop {receipt.hopCount}). No further routine steps
+            Paused <strong>{routine.name}</strong> ({formatRoutineAction(routine.actionKind)}) at revision{" "}
+            <span className="cng-mono">{receipt.sourceRevision}</span>, step {receipt.hopCount + 1}. No further routine steps
             will run until you approve.
           </p>
           <div className="cng-actions">

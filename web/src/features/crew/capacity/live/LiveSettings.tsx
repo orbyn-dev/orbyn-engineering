@@ -5,7 +5,7 @@ import type { CapacitySampling } from "../../../../generated/CapacitySampling";
 import type { CapacityState } from "../../../../generated/CapacityState";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
 import { ToggleSwitch } from "../../../../ui/native";
-import { useNarrow } from "../../board/useWidth";
+import { useNarrow } from "../../shared/useWidth";
 import { Frame } from "../../shared/Frame";
 import { Ic } from "../../shared/parts";
 import { CoverageLink } from "./CoverageLink";

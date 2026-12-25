@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { startProject, type Service } from "./service";
+import { serviceStatus, serviceToken } from "./service/helpers";
 
 /**
  * R8 Server core and R10 Diagnostics/usage, through the real service routes: info, settings, an
@@ -19,12 +20,7 @@ let projectId = "";
 interface CleanupReport { dry_run: boolean; ran_at: string; entries: unknown[] }
 interface Diagnostics { processes: unknown[]; database?: unknown }
 
-const api = <T,>(method: string, path: string, body?: unknown) => service.api<T>(method, path, body);
-const token = () => new URL(service.page).searchParams.get("token") ?? "";
-async function rawStatus(method: string, path: string): Promise<number> {
-  const response = await fetch(`${service.url}${path}`, { method, headers: { Authorization: `Bearer ${token()}` } });
-  return response.status;
-}
+const rawStatus = (method: string, path: string) => serviceStatus(service, method, path);
 
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ fakeEngines: true, forge: true }));
@@ -32,67 +28,70 @@ test.beforeAll(async () => {
 test.afterAll(() => service.stop());
 
 test("the server core routes answer: info, settings, engine refresh, keybindings and storage cleanup", async () => {
-  const info = await api<{ version: string; remote?: unknown }>("GET", "/api/info");
+  const info = await service.api<{ version: string; remote?: unknown }>("GET", "/api/info");
   expect(typeof info.version).toBe("string");
   expect(info.version).not.toBe("");
-  expect(typeof (await api<unknown>("GET", "/api/settings"))).toBe("object");
-  const engines = await api<unknown[]>("POST", "/api/engines/refresh");
+  expect(typeof (await service.api<unknown>("GET", "/api/settings"))).toBe("object");
+  const engines = await service.api<unknown[]>("POST", "/api/engines/refresh");
   expect(Array.isArray(engines)).toBe(true);
 
   interface BindingRule { key: string; command: string }
-  const bindings = await api<{ path: string; rules: BindingRule[] }>("GET", "/api/keybindings");
+  const bindings = await service.api<{ path: string; rules: BindingRule[] }>("GET", "/api/keybindings");
   expect(Array.isArray(bindings.rules)).toBe(true);
   expect(bindings.rules.length).toBeGreaterThan(0);
   const rule = bindings.rules[0]!;
-  const saved = await api<{ rules: BindingRule[] }>("POST", "/api/keybindings", { key: rule.key, command: rule.command, remove: true });
+  const saved = await service.api<{ rules: BindingRule[] }>("POST", "/api/keybindings", { key: rule.key, command: rule.command, remove: true });
   // A removal rule is written and the view no longer lists that key for that command.
   expect(saved.rules.some((entry) => entry.key === rule.key && entry.command === rule.command)).toBe(false);
   expect(readFileSync(bindings.path, "utf8")).toContain(rule.command);
-  const reread = await api<{ rules: BindingRule[] }>("GET", "/api/keybindings");
+  const reread = await service.api<{ rules: BindingRule[] }>("GET", "/api/keybindings");
   expect(reread.rules.some((entry) => entry.key === rule.key && entry.command === rule.command)).toBe(false);
 
   // No run yet: the kept report is absent (null), and the preview is the dry run.
-  const report = await api<CleanupReport | null>("GET", "/api/storage/cleanup");
+  const report = await service.api<CleanupReport | null>("GET", "/api/storage/cleanup");
   expect(report === null || Array.isArray(report.entries)).toBe(true);
-  const preview = await api<{ groups: unknown[]; count: number; entries: unknown[] }>("GET", "/api/storage/cleanup/preview");
+  const preview = await service.api<{ groups: unknown[]; count: number; entries: unknown[] }>("GET", "/api/storage/cleanup/preview");
   expect(Array.isArray(preview.groups)).toBe(true);
   expect(typeof preview.count).toBe("number");
   expect(Array.isArray(preview.entries)).toBe(true);
   // dry_run=true is the safe run-now form: the report names what a real run would remove.
-  const ran = await api<CleanupReport>("POST", "/api/storage/cleanup?dry_run=true");
+  const ran = await service.api<CleanupReport>("POST", "/api/storage/cleanup?dry_run=true");
   expect(ran.dry_run).toBe(true);
   expect(Array.isArray(ran.entries)).toBe(true);
 });
 
-test("the diagnostics, triage and update reads answer", async () => {
-  const diagnostics = await api<Diagnostics>("GET", "/api/diagnostics");
-  expect(Array.isArray(diagnostics.processes)).toBe(true);
-  expect(typeof (await api<unknown>("GET", "/api/diagnostics/host"))).toBe("object");
-  expect(typeof (await api<unknown>("GET", "/api/diagnostics/processes/history"))).toBe("object");
-  expect(typeof (await api<unknown>("GET", "/api/diagnostics/telemetry"))).toBe("object");
-  expect(typeof (await api<unknown>("GET", "/api/diagnostics/trace?since_minutes=60"))).toBe("object");
-  expect(typeof (await api<unknown>("GET", "/api/triage/playbook"))).toBe("object");
-  expect(await api<unknown>("GET", "/api/updates")).not.toBeUndefined();
+test("the updates read carries the service version and stopping an unknown pid returns 404", async () => {
+  const info = await service.api<{ version: string }>("GET", "/api/info");
+  const updates = await service.api<{
+    app: { current: string; phase: string; can_apply: boolean };
+    library: Record<string, unknown>;
+    engines: unknown[];
+  }>("GET", "/api/updates");
+  expect(updates.app.current).toBe(info.version);
+  expect(typeof updates.app.phase).toBe("string");
+  expect(typeof updates.app.can_apply).toBe("boolean");
+  expect(updates.library).toBeTruthy();
+  expect(Array.isArray(updates.engines)).toBe(true);
   // A process that is not this service tree's child is a not_found, not a kill.
   expect(await rawStatus("POST", "/api/diagnostics/processes/999999/stop")).toBe(404);
 });
 
 test("usage, forge discovery and the text-generator read answer", async () => {
-  expect(typeof (await api<unknown>("GET", "/api/usage"))).toBe("object");
-  expect(typeof (await api<unknown>("POST", "/api/usage/refresh"))).toBe("object");
-  expect(typeof (await api<unknown>("GET", "/api/limits"))).toBe("object");
-  const forges = await api<{ id: string; signed_in: boolean }[]>("GET", "/api/forges");
+  expect(typeof (await service.api<unknown>("GET", "/api/usage"))).toBe("object");
+  expect(typeof (await service.api<unknown>("POST", "/api/usage/refresh"))).toBe("object");
+  expect(typeof (await service.api<unknown>("GET", "/api/limits"))).toBe("object");
+  const forges = await service.api<{ id: string; signed_in: boolean }[]>("GET", "/api/forges");
   expect(forges.some((forge) => forge.id === "github" && forge.signed_in)).toBe(true);
-  expect(typeof (await api<unknown>("GET", "/api/text-generators"))).toBe("object");
-  expect(typeof (await api<unknown>("GET", `/api/text-generators?project=${encodeURIComponent(projectId)}`))).toBe("object");
+  expect(typeof (await service.api<unknown>("GET", "/api/text-generators"))).toBe("object");
+  expect(typeof (await service.api<unknown>("GET", `/api/text-generators?project=${encodeURIComponent(projectId)}`))).toBe("object");
 });
 
 interface ServiceProcess { pid: number; parent: number | null; name: string; memory_bytes: number; running_seconds: number; started: number }
 interface DiagnosticsFull extends Diagnostics { pid: number; version: string; processes: ServiceProcess[]; history: unknown[]; events: unknown[] }
 
 test("the host, history, telemetry, trace and triage answers carry their literal fields", async () => {
-  const info = await api<{ version: string }>("GET", "/api/info");
-  const diagnostics = await api<DiagnosticsFull>("GET", "/api/diagnostics");
+  const info = await service.api<{ version: string }>("GET", "/api/info");
+  const diagnostics = await service.api<DiagnosticsFull>("GET", "/api/diagnostics");
   expect(diagnostics.version).toBe(info.version);
   // The service tree starts at the service itself.
   const self = diagnostics.processes.find((process) => process.pid === diagnostics.pid);
@@ -101,7 +100,7 @@ test("the host, history, telemetry, trace and triage answers carry their literal
   expect(Array.isArray(diagnostics.history)).toBe(true);
   expect(Array.isArray(diagnostics.events)).toBe(true);
 
-  const host = await api<Record<string, number | null>>("GET", "/api/diagnostics/host");
+  const host = await service.api<Record<string, number | null>>("GET", "/api/diagnostics/host");
   expect(host.total_memory_bytes).toBeGreaterThan(0);
   expect(host.used_memory_bytes).toBeLessThanOrEqual(host.total_memory_bytes!);
   expect(host.cpu_count).toBeGreaterThan(0);
@@ -111,7 +110,7 @@ test("the host, history, telemetry, trace and triage answers carry their literal
   // Load averages exist off Windows.
   if (process.platform !== "win32") expect(typeof host.load_one).toBe("number");
 
-  const history = await api<{ processes: { pid: number; name: string; samples: { at: string; memory_bytes: number }[] }[] }>("GET", "/api/diagnostics/processes/history");
+  const history = await service.api<{ processes: { pid: number; name: string; samples: { at: string; memory_bytes: number }[] }[] }>("GET", "/api/diagnostics/processes/history");
   expect(Array.isArray(history.processes)).toBe(true);
   for (const series of history.processes) {
     expect(typeof series.pid).toBe("number");
@@ -120,18 +119,18 @@ test("the host, history, telemetry, trace and triage answers carry their literal
   }
 
   // No collector was saved, so no exporter runs and nothing was sent.
-  const telemetry = await api<{ active: boolean; attempts: unknown[] }>("GET", "/api/diagnostics/telemetry");
+  const telemetry = await service.api<{ active: boolean; attempts: unknown[] }>("GET", "/api/diagnostics/telemetry");
   expect(telemetry.active).toBe(false);
   expect(telemetry.attempts).toEqual([]);
   // retryResourceTelemetry with no collector saved sends nothing, says the exporter is not running, and
   // answers the same history as the read above (crates/orbynd/tests/telemetry_retry.rs, the no-collector case).
-  const retried = await api<{ active: boolean; attempts: unknown[] }>("POST", "/api/diagnostics/telemetry/retry");
+  const retried = await service.api<{ active: boolean; attempts: unknown[] }>("POST", "/api/diagnostics/telemetry/retry");
   expect(retried.active).toBe(false);
   expect(retried.attempts).toEqual([]);
   expect(retried).toEqual(telemetry);
 
   // Earlier requests in this file are the service's own timings.
-  const trace = await api<{ span_count: number; skipped_lines: number; spans: { name: string; count: number; p50_ms: number; p90_ms: number; max_ms: number; failed: number; interrupted: number }[] }>(
+  const trace = await service.api<{ span_count: number; skipped_lines: number; spans: { name: string; count: number; p50_ms: number; p90_ms: number; max_ms: number; failed: number; interrupted: number }[] }>(
     "GET", "/api/diagnostics/trace?since_minutes=60",
   );
   expect(trace.span_count).toBeGreaterThan(0);
@@ -143,13 +142,13 @@ test("the host, history, telemetry, trace and triage answers carry their literal
     expect(span.p90_ms).toBeLessThanOrEqual(span.max_ms);
   }
   expect(await rawStatus("GET", "/api/diagnostics/trace?since_minutes=0")).toBe(400);
-  const recent = await api<{ requests: { name: string; duration_ms: number; ended_at: string; outcome: string }[] }>("GET", "/api/diagnostics/trace?limit=5");
+  const recent = await service.api<{ requests: { name: string; duration_ms: number; ended_at: string; outcome: string }[] }>("GET", "/api/diagnostics/trace?limit=5");
   expect(recent.requests.length).toBeGreaterThan(0);
   expect(recent.requests.length).toBeLessThanOrEqual(5);
   for (const request of recent.requests) expect(["succeeded", "failed", "interrupted"]).toContain(request.outcome);
 
   // prepareTriage is the service playbook for this build: no session is created.
-  const playbook = await api<{ prompt: string; source_url: string; source_exact: boolean }>("GET", "/api/triage/playbook");
+  const playbook = await service.api<{ prompt: string; source_url: string; source_exact: boolean }>("GET", "/api/triage/playbook");
   expect(playbook.prompt).toContain(`Service version: ${info.version}`);
   expect(playbook.source_url.startsWith("https://")).toBe(true);
   expect(typeof playbook.source_exact).toBe("boolean");
@@ -169,13 +168,13 @@ test("checkOtlpEndpoint reports what a collector answered and refuses a bad addr
   await new Promise<void>((done) => collector.listen(0, "127.0.0.1", done));
   const base = `http://127.0.0.1:${(collector.address() as AddressInfo).port}`;
   try {
-    const ok = await api<{ ok: boolean; status: number | null; message: string | null }>("POST", "/api/diagnostics/otlp", { url: `${base}/v1/traces` });
+    const ok = await service.api<{ ok: boolean; status: number | null; message: string | null }>("POST", "/api/diagnostics/otlp", { url: `${base}/v1/traces` });
     expect(ok).toEqual({ ok: true, status: 200, message: null });
     expect(seen[0]).toEqual({ method: "POST", type: "application/json", body: "{}" });
-    const refused = await api<{ ok: boolean; status: number | null }>("POST", "/api/diagnostics/otlp", { url: `${base}/refuse` });
+    const refused = await service.api<{ ok: boolean; status: number | null }>("POST", "/api/diagnostics/otlp", { url: `${base}/refuse` });
     expect(refused.ok).toBe(false);
     expect(refused.status).toBe(503);
-    const bad = await api<{ ok: boolean; status: number | null; message: string | null }>("POST", "/api/diagnostics/otlp", { url: "not a url" });
+    const bad = await service.api<{ ok: boolean; status: number | null; message: string | null }>("POST", "/api/diagnostics/otlp", { url: "not a url" });
     expect(bad.ok).toBe(false);
     expect(bad.status).toBeNull();
     expect(bad.message).toContain("absolute http or https URL");
@@ -186,66 +185,66 @@ test("checkOtlpEndpoint reports what a collector answered and refuses a bad addr
 
 test("signalProcess stops a process the service started, and it is gone from the service tree", async () => {
   test.skip(process.platform === "win32", "Stopping a terminal's shell by pid is checked on unix; Windows is not driven here.");
-  const thread = await api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: "Signal child" });
-  const before = new Set((await api<DiagnosticsFull>("GET", "/api/diagnostics")).processes.map((process) => process.pid));
+  const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: "Signal child" });
+  const before = new Set((await service.api<DiagnosticsFull>("GET", "/api/diagnostics")).processes.map((process) => process.pid));
   // A terminal's shell is a process this service started: the service owns it, the test only names it.
-  const terminal = await api<{ id: string; alive: boolean }>("POST", `/api/threads/${thread.id}/terminals`, {});
+  const terminal = await service.api<{ id: string; alive: boolean }>("POST", `/api/threads/${thread.id}/terminals`, {});
   expect(terminal.alive).toBe(true);
   let child: ServiceProcess | undefined;
   await expect.poll(async () => {
-    const now = await api<DiagnosticsFull>("GET", "/api/diagnostics");
+    const now = await service.api<DiagnosticsFull>("GET", "/api/diagnostics");
     child = now.processes.find((process) => !before.has(process.pid) && process.parent === now.pid);
     return child?.pid ?? 0;
   }, { timeout: 15_000 }).toBeGreaterThan(0);
   const pid = child!.pid;
 
   expect(await rawStatus("POST", `/api/diagnostics/processes/${pid}/stop`)).toBe(204);
-  await expect.poll(async () => (await api<DiagnosticsFull>("GET", "/api/diagnostics")).processes.some((process) => process.pid === pid), { timeout: 15_000 }).toBe(false);
+  await expect.poll(async () => (await service.api<DiagnosticsFull>("GET", "/api/diagnostics")).processes.some((process) => process.pid === pid), { timeout: 15_000 }).toBe(false);
   // The pid really ended, not only left the list.
   await expect.poll(() => { try { process.kill(pid, 0); return true; } catch { return false; } }, { timeout: 15_000 }).toBe(false);
   // A second stop of the same pid is a not_found, not a kill of whatever reused it.
   expect(await rawStatus("POST", `/api/diagnostics/processes/${pid}/stop`)).toBe(404);
   // The service refuses to stop itself.
-  const own = (await api<DiagnosticsFull>("GET", "/api/diagnostics")).pid;
+  const own = (await service.api<DiagnosticsFull>("GET", "/api/diagnostics")).pid;
   expect(await rawStatus("POST", `/api/diagnostics/processes/${own}/stop`)).toBe(400);
 });
 
 test("reclaimDatabaseSpace: repair rewrites the database, frees what deleted threads left and keeps the data readable", async () => {
   interface Storage { database: { bytes: number; reclaimable_bytes: number; repair_suggested: boolean } }
-  const keep = await api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: "Repair keeps me" });
+  const keep = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: "Repair keeps me" });
   // Rows with long text, then deleted: the pages they held go to the database's free list.
   const filler = "x".repeat(400);
   const ids: string[] = [];
   for (let index = 0; index < 150; index += 1) {
-    ids.push((await api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: `Repair filler ${index} ${filler}` })).id);
+    ids.push((await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: `Repair filler ${index} ${filler}` })).id);
   }
   for (const id of ids) expect(await rawStatus("DELETE", `/api/threads/${id}`)).toBeLessThan(300);
 
-  const before = (await api<Storage>("GET", "/api/diagnostics")).database;
+  const before = (await service.api<Storage>("GET", "/api/diagnostics")).database;
   expect(before.bytes).toBeGreaterThan(0);
   // Without free pages to give back, a route that answered 204 and did nothing would pass every check below.
   expect(before.reclaimable_bytes).toBeGreaterThan(0);
   expect(before.repair_suggested).toBe(false);
   // 204, no body: this is the same route `orbyn doctor --fix` calls.
   expect(await rawStatus("POST", "/api/diagnostics/repair")).toBe(204);
-  const after = (await api<Storage>("GET", "/api/diagnostics")).database;
+  const after = (await service.api<Storage>("GET", "/api/diagnostics")).database;
   expect(after.reclaimable_bytes).toBe(0);
   expect(after.bytes).toBeLessThanOrEqual(before.bytes);
   // The rewrite lost nothing the person had.
-  const thread = await api<{ id: string; title: string }>("GET", `/api/threads/${keep.id}`);
+  const thread = await service.api<{ id: string; title: string }>("GET", `/api/threads/${keep.id}`);
   expect(thread.title).toBe("Repair keeps me");
 });
 
 test("reclaimDatabaseSpace (POST /api/diagnostics/repair) is refused while a run is active and runs after it ends", async () => {
-  const thread = await api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: "Repair held" });
-  const run = await api<{ id: string }>("POST", `/api/threads/${thread.id}/runs`, { prompt: "[hang]" });
-  await expect.poll(async () => (await api<{ active_run: { state: string } | null }>("GET", `/api/threads/${thread.id}`)).active_run?.state, { timeout: 30_000 }).toBe("running");
-  expect((await api<{ active_runs: number }>("GET", "/api/diagnostics")).active_runs).toBeGreaterThan(0);
-  const refused = await fetch(`${service.url}/api/diagnostics/repair`, { method: "POST", headers: { Authorization: `Bearer ${token()}`, "Content-Type": "application/json" }, body: "{}" });
+  const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "claude", title: "Repair held" });
+  const run = await service.api<{ id: string }>("POST", `/api/threads/${thread.id}/runs`, { prompt: "[hang]" });
+  await expect.poll(async () => (await service.api<{ active_run: { state: string } | null }>("GET", `/api/threads/${thread.id}`)).active_run?.state, { timeout: 30_000 }).toBe("running");
+  expect((await service.api<{ active_runs: number }>("GET", "/api/diagnostics")).active_runs).toBeGreaterThan(0);
+  const refused = await fetch(`${service.url}/api/diagnostics/repair`, { method: "POST", headers: { Authorization: `Bearer ${serviceToken(service)}`, "Content-Type": "application/json" }, body: "{}" });
   expect(refused.status).toBe(409);
   expect(await refused.json()).toMatchObject({ code: "runs_active" });
 
-  await api("POST", `/api/runs/${run.id}/cancel`, {});
-  await expect.poll(async () => (await api<{ active_runs: number }>("GET", "/api/diagnostics")).active_runs, { timeout: 30_000 }).toBe(0);
+  await service.api("POST", `/api/runs/${run.id}/cancel`, {});
+  await expect.poll(async () => (await service.api<{ active_runs: number }>("GET", "/api/diagnostics")).active_runs, { timeout: 30_000 }).toBe(0);
   expect(await rawStatus("POST", "/api/diagnostics/repair")).toBe(204);
 });

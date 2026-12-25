@@ -111,10 +111,3 @@ export function resolvePluginPanel(
 ): PanelResolution<PluginDetailPanelProps> {
   return PLUGIN_PANEL_REGISTRY.resolve(pluginId, descriptor);
 }
-
-export function resolvePluginDetailPanel(
-  pluginId: string,
-  descriptor?: PluginDescriptor | null,
-): PluginDetailPanelComponent | null {
-  return resolvePluginPanel(pluginId, descriptor).Component;
-}

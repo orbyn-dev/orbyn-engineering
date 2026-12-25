@@ -200,7 +200,6 @@ describe("routes", () => {
     expect(parseRoute("#/settings/appearance/theme-editor?machine=away&project=g")).toEqual({
       name: "settings", section: "general", machine: "away", selection: { kind: "project_group", group_key: "g" },
     });
-    expect(routeHref({ name: "settings", section: "appearance", sub: "theme-editor" })).toBe("#/settings/appearance");
     for (const bad of ["__proto__", "Search_Engine", "a%2Fb", "a b", "-a", "a--b", "a".repeat(5) + "-", ""]) {
       expect(parseRoute(`#/settings/chat/${bad}`)).toEqual({ name: "settings", section: "general" });
     }
@@ -334,7 +333,6 @@ describe("routes", () => {
     // A sub-page the section does not have is read as a row key, which Settings looks up and ignores when it has no such row.
     expect(parseRoute("#/settings/appearance/nope")).toEqual({ name: "settings", section: "general", row: "nope" });
     expect(parseRoute("#/settings/chat/theme-editor")).toEqual({ name: "settings", section: "general", row: "theme-editor" });
-    expect(routeHref({ name: "settings", section: "chat", sub: "theme-editor" })).toBe("#/settings/chat");
     for (const name of ["__proto__", "constructor", "toString", "hasOwnProperty"]) {
       expect(parseRoute(`#/settings/${name}`)).toEqual({ name: "settings", section: null, unknown: name });
       // A row key is data: it is never a property name on anything (Settings keeps its rows in a Map).

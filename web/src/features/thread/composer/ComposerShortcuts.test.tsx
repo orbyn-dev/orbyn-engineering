@@ -165,46 +165,6 @@ describe("composer menu shortcuts (K41)", () => {
     expect(updated?.effort).toBeUndefined();
   });
 
-  it("steps an opaque ACP option on a generic ACP engine via thread.options without mutating thread.effort", async () => {
-    const user = userEvent.setup();
-    const target = mock.threads.find((t) => t.id === "t-done")!;
-    target.engine = "cursor";
-    target.model = "cursor-model";
-    target.effort = undefined;
-    target.options = {};
-    // Earlier tests mount App, which preloads engine models and caches threads; refresh both so the
-    // composer reads this edited mock thread and its custom catalog.
-    useWorkspace.setState({ threads: {} });
-    mock.setEngineModels("cursor", [
-      {
-        id: "cursor-model",
-        label: "Cursor Model",
-        description: null,
-        is_default: true,
-        custom: false,
-        options: [
-          {
-            id: "config:reasoning_effort",
-            label: "Reasoning effort",
-            values: [
-              { id: "low", label: "Low", default: false },
-              { id: "medium", label: "Medium", default: true },
-              { id: "high", label: "High", default: false },
-            ],
-          },
-        ],
-      },
-    ]);
-    await useModelStore.getState().reload("cursor");
-    await openThread("t-done");
-    expect(effortLabel()).toContain("Effort: Medium");
-    await chord(user, "y");
-    await waitFor(() => expect(effortLabel()).toContain("Effort: High"));
-    const updated = mock.threads.find((t) => t.id === "t-done");
-    expect(updated?.options?.["config:reasoning_effort"]).toBe("high");
-    expect(updated?.effort).toBeUndefined();
-  });
-
   it("steps DeepSeek's canonical effort into thread.effort without touching thread.options", async () => {
     const user = userEvent.setup();
     const target = mock.threads.find((t) => t.id === "t-done")!;

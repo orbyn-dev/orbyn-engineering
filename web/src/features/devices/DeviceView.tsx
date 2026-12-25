@@ -261,10 +261,10 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
     }
   };
 
-  const actions = detail.status === "ready" && detail.data && detail.data.id === device.id ? detail.data.actions : [];
-  const frameAvailable = Array.isArray(actions) && actions.includes("frame");
+  const actions = detail.status === "ready" && detail.data.id === device.id ? detail.data.actions : [];
+  const frameAvailable = actions.includes("frame");
   const waitingForFrame = streaming || (device.state === "booted" && frameAvailable);
-  const controls = controlsFor(device, Array.isArray(actions) ? actions : []);
+  const controls = controlsFor(device, actions);
   const offered = controls.buttons || controls.rotate || controls.screenshot || controls.powerOff || controls.fold || controls.hinge || controls.planned.length > 0;
   const fold = device.fold;
   const closed = fold?.posture === "closed";
@@ -389,7 +389,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
         <div className="dev-rail" role="toolbar" aria-label="Device controls">
           {tool("Screenshot", <Camera size={16} strokeWidth={1.5} aria-hidden />, () => void run({ type: "screenshot" }, "take a screenshot of"))}
         </div>
-      ) : viewingShot || stopped ? null : device.state === "shutdown" ? <p className="dev-note">Start this device in its own tools to use the controls.</p> : device.state === "booting" || device.state === "frozen" || device.state === "crashed" ? null : detail.status === "loading" ? <p className="dev-note" role="status">Reading what this device can do…</p> : detail.status === "error" ? detailGone ? null : <p className="field-error" role="alert">Could not read what this device can do.</p> : controls && offered ? (
+      ) : viewingShot || stopped ? null : device.state === "shutdown" ? <p className="dev-note">Start this device in its own tools to use the controls.</p> : device.state === "booting" || device.state === "frozen" || device.state === "crashed" ? null : detail.status === "loading" ? <p className="dev-note" role="status">Reading what this device can do…</p> : detail.status === "error" ? detailGone ? null : <p className="field-error" role="alert">Could not read what this device can do.</p> : offered ? (
         <div className="dev-rail" data-agent={agentDriving ? "driving" : undefined} role="toolbar" aria-label="Device controls">
           {controls.buttons ? <>{tool("Back", <ChevronLeft size={16} strokeWidth={1.5} aria-hidden />, () => press("back"))}{tool("Home", <House size={16} strokeWidth={1.5} aria-hidden />, () => press("home"))}{tool("Recents", <Square size={16} strokeWidth={1.5} aria-hidden />, () => press("recents"))}</> : null}
           {controls.rotate ? tool("Rotate", <RotateCw size={16} strokeWidth={1.5} aria-hidden />, rotate) : null}
@@ -402,7 +402,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
           {controls.hinge ? tool("Hinge angle", <SlidersHorizontal size={16} strokeWidth={1.5} aria-hidden />, () => setHingeOpen((open) => !open), { pressed: hingeOpen }) : null}
         </div>
       ) : null}
-      {!viewingShot && !stopped && controls?.hinge && hingeOpen ? (
+      {!viewingShot && !stopped && controls.hinge && hingeOpen ? (
         <div className="dev-hinge" role="dialog" aria-label="Hinge angle">
           <div className="dev-hinge-head"><b>Hinge angle</b><span>{draft}°</span></div>
           <input type="range" aria-label="Angle in degrees" min={HINGE_MIN} max={HINGE_MAX} step={1} value={draft} disabled={busy} onChange={(event) => setDraft(clampAngle(Number(event.target.value)))} />
@@ -417,7 +417,7 @@ export function DeviceView({ device, onChanged, onGone, onRestart, initialTyping
       {failure ? (
         <div className="dev-fail" role="alert"><span>{failure.text}</span><NativeButton size="sm" variant="ghost" disabled={busy} onClick={failure.again}>Try again</NativeButton></div>
       ) : null}
-      {!viewingShot && <p className="dev-planned"><DeviceToolsButton device={device} live={streaming && !stopped} /></p>}
+      {!viewingShot && <p className="dev-planned"><DeviceToolsButton device={device} /></p>}
       {confirming ? (
         <Dialog
           title="Restart this device?"

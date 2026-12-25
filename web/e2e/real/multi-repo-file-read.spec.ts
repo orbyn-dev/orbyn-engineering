@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openPanelTab, startProject, type Service } from "./service";
+import { makeRepo, trustRepository, type FileContent, type FileEntry, type TaskFolder } from "./service/multiRepo";
 
 /**
  * F70 / #1001: a multi-repository thread's whole-file editor reads ANOTHER repository's file through the real service.
@@ -18,29 +19,6 @@ test.setTimeout(60_000);
 const PRIMARY_TEXT = "# Primary checkout\n\nOnly the primary repository says this.\n";
 const SECOND_TEXT = "# Second checkout\n\nOnly the second repository says this.\n";
 
-interface RepoRow {
-  id: string;
-  name: string;
-  path: string;
-  trusted: boolean;
-}
-interface TaskFolder {
-  root: string;
-  branch: string;
-  repos: { repo_id: string; name: string }[];
-}
-interface FileEntry {
-  name: string;
-  path: string;
-  is_dir: boolean;
-  size: number;
-  ignored: boolean;
-}
-interface FileContent {
-  content: string;
-  revision: string;
-}
-
 let service: Service;
 let projectId = "";
 let secondRepo = "";
@@ -51,31 +29,10 @@ let secondName = "";
 let primaryWorktree = "";
 let secondWorktree = "";
 
-/** A real Git repository with one commit on main, beside the fixture project, with the same-named file the primary also has. */
-function makeRepo(parent: string, name: string): string {
-  const path = join(parent, name);
-  mkdirSync(path);
-  writeFileSync(join(path, "notes.txt"), "# second base\n");
-  writeFileSync(join(path, "README.md"), `# ${name}\n`);
-  for (const args of [["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "First"]]) {
-    execFileSync("git", args, { cwd: path, stdio: "ignore" });
-  }
-  return path;
-}
-
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
 
 /** The id a file tab of another repository is saved under (`web/src/product/state/ui/fileTab.ts`): ["t", path, repo_id]. */
 const repoFileTabId = (path: string, repoId: string) => `file:${encodeURIComponent(JSON.stringify(["t", path, repoId]))}`;
-
-/** Registers and trusts one repository of the project through the real routes. */
-async function trustRepository(path: string): Promise<RepoRow> {
-  const view = await service.api<{ repositories: RepoRow[] }>("GET", `/api/projects/${projectId}/repos`);
-  const found = view.repositories.find((entry) => entry.path === path);
-  const repository = found ?? (await service.api<RepoRow>("POST", `/api/projects/${projectId}/repos/add-folder`, { path }));
-  if (!repository.trusted) await service.api("POST", `/api/projects/${projectId}/repos/${repository.id}/trust`);
-  return repository;
-}
 
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ multiRepo: true, fakeEngines: true }));
@@ -84,8 +41,8 @@ test.beforeAll(async () => {
   writeFileSync(join(service.repo, "notes.txt"), "# primary base\n");
   git(service.repo, "add", "notes.txt");
   git(service.repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "A same-named file");
-  secondRepo = makeRepo(dirname(service.dataDir), "second-repo");
-  secondRepoId = (await trustRepository(secondRepo)).id;
+  secondRepo = makeRepo(dirname(service.dataDir), "second-repo", { extraFiles: { "notes.txt": "# second base\n" } });
+  secondRepoId = (await trustRepository(service, projectId, secondRepo)).id;
 
   // One thread in both repositories: one task folder, one worktree per repository on the thread's branch.
   const thread = await service.api<{ id: string }>("POST", `/api/projects/${projectId}/repo-threads`, {

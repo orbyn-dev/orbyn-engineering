@@ -22,18 +22,6 @@ export interface SnapShotSettings {
 export type SnapShotPlatform = "macos" | "windows";
 export type SnapShotNeedsSetup = "screen_recording" | "accessibility" | null;
 
-/**
- * Screen Recording setup is built (docs/snapshots.md): the shell's `snapshot_setup` allow action prompts once and opens the
- * System Settings pane, so the setup entry and dialog show. Flip this to false if the shell stops answering it.
- */
-export const SNAPSHOT_SETUP_AVAILABLE = true;
-
-/**
- * The shell's `allow_accessibility` only reads the grant back (accessible text is Planned), so no Allow Accessibility button
- * is offered. Flip this when the shell prompts for it.
- */
-export const SNAPSHOT_ACCESSIBILITY_SETUP_AVAILABLE = false;
-
 export interface SnapShotState {
   supported: boolean;
   platform: SnapShotPlatform;
@@ -114,17 +102,6 @@ export interface SnapShotTarget {
   /** Focuses the composer input after a capture attaches directly to the draft. */
   focus?(): void;
 }
-
-export const DEFAULT_SNAPSHOT_SETTINGS: SnapShotSettings = {
-  snapshot_enabled: true,
-  snapshot_shortcut: { kind: "chord", key: " ", mod: false, shift: false, alt: true, ctrl: false },
-  snapshot_include_accessibility: false,
-  snapshot_play_sound: true,
-  snapshot_sound: "soft-pop",
-  snapshot_flash: true,
-  snapshot_animations: true,
-  snapshot_excluded_apps: [],
-};
 
 export const MAX_EXCLUDED_APPS = 64;
 export const MAX_EXCLUDED_APP_LENGTH = 255;
@@ -239,16 +216,11 @@ export function attachmentSourceOf(attachment: SnapShotAttachment | null | undef
   return isSnapShotSource(attachment?.source) ? attachment.source : null;
 }
 
-/** Decodes the one take answer into a File. The base64 string is never logged, stored or put in a URL. */
+/** Decodes the one take answer into a File. Throws on invalid base64; the base64 string is never logged, stored or put in a URL. */
 export function fileOfTake(take: SnapShotTake): File {
-  let bytes: Uint8Array;
-  try {
-    const raw = atob(take.png_base64);
-    bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
-  } catch {
-    bytes = new Uint8Array();
-  }
+  const raw = atob(take.png_base64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
   return new File([bytes.buffer as ArrayBuffer], take.name, { type: take.mime_type });
 }
 
@@ -280,10 +252,6 @@ export function shortcutText(shortcut: SnapShotShortcut, platform: SnapShotPlatf
   if (!mods) return last;
   return last === "Space" ? `${mods} ${last}` : `${mods}${last}`;
 }
-
-/** The chord the button's hint names. */
-export const shortcutHint = (shortcut: SnapShotShortcut, platform: SnapShotPlatform): string =>
-  shortcutText(shortcut, platform);
 
 export interface FailureCopy { title: string; body: string; action: "allow_screen_recording" | "setup" | null }
 
@@ -332,8 +300,6 @@ export const BUILT_IN_EXCLUDED_APPS = [
   "Keychain Access",
   "Passwords",
 ] as const;
-
-export const SNAPSHOT_BUTTON_LABEL = "Snap Shot";
 
 /** The design frame ids the preview draws through the mock (docs/match-kit.md). */
 export const SNAPSHOT_FRAMES = [

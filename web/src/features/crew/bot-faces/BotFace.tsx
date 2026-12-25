@@ -8,8 +8,7 @@ import "./botFacesReactions.css";
 import { resolveBotColor } from "./styles/palette";
 import { resolveBotReaction } from "./reactions";
 import { normalizeBotSilhouette, renderOrganicSilhouetteFace } from "./styles/silhouettes";
-import { useFaceMotion } from "./useFaceMotion";
-import { motionPhase } from "./phase";
+import { motionPhase, useFaceMotion } from "./useFaceMotion";
 import { DEFAULT_BOT_FACE_STYLE } from "./styles/meta";
 import { renderBabyFounderFace } from "./styles/renderBabyFounder";
 import {
@@ -54,13 +53,12 @@ export const BotFace = memo(function BotFace({
   const resolvedStyle = faceStyle ?? defaultBotFaceStyle ?? DEFAULT_BOT_FACE_STYLE;
   const compact = size <= 24;
   const showHalo = halo ?? size >= 24;
-  const isAnimated = !reduceMotion && (animated ?? (botAnimations && botAnimMode !== "off"));
+  const isAnimated = !reduceMotion && animMode !== "off" && (animated ?? (botAnimations && botAnimMode !== "off"));
   const resolvedAnimMode: BotAnimMode = !isAnimated
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");
 
-  // W7 reactions are canonical (verified, failure, handoff...); legacy names (success, look-up,
-  // focus, send, receive) are mapped before the style components see the event.
+  // Resolve canonical W7 reactions (verified, failure, handoff...) before style components see the event.
   const resolvedReaction = resolveBotReaction(reaction);
   const faceReaction = resolvedReaction && reaction ? { ...reaction, kind: resolvedReaction.kind } : undefined;
   const root = useFaceMotion(

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure } from "../../../api/client";
+import type { CounterexampleComparison } from "../../../generated/CounterexampleComparison";
 import type { CounterexampleComparisonView } from "../../../generated/CounterexampleComparisonView";
 import type { CounterexampleProject } from "../../../generated/CounterexampleProject";
 import { forgetKept } from "../../../lib/keptData";
@@ -62,17 +63,43 @@ const variantReady: CounterexampleProject = {
   },
 };
 
-function comparisonView(overrides: Record<string, unknown> = {}): CounterexampleComparisonView {
+const runningRun = {
+  id: "r1",
+  projectId: "p1",
+  scenarioId: "s1",
+  scenarioVersion: 1,
+  digest: scenario.digest,
+  fixture: "reviewsSwitchIdentity" as const,
+  fixtureDigest: scenario.fixtureDigest,
+  revision: "runner",
+  status: "running" as const,
+  createdAt: "2026-12-16T01:00:00Z",
+  updatedAt: "2026-12-16T01:00:00Z",
+};
+
+function comparisonView(overrides: Partial<CounterexampleComparison> = {}): CounterexampleComparisonView {
   return {
     comparison: {
       id: "c1",
       projectId: "p1",
       scenarioId: "s1",
       scenarioVersion: 1,
+      scenarioDigest: scenario.digest,
+      fixture: "reviewsSwitchIdentity",
+      fixtureDigest: scenario.fixtureDigest,
       title: "Switching reviews keeps the detail",
-      state: "running",
-      versions: [],
+      items: [],
+      revision: "runner",
+      schedule: { id: 1, label: "s1", steps: [{ kind: "open" }], cache: "cold", replies: [], seed: 1 },
+      elapsedMs: 0,
       candidates: [],
+      pairSelection: { pairs: [], candidates: 0, overlappingPairs: 0, skippedUnrelated: 0, truncated: false, exhaustive: true },
+      versions: [],
+      interactionClaim: false,
+      state: "running",
+      digest: "c".repeat(64),
+      createdAt: "2026-12-16T01:00:00Z",
+      updatedAt: "2026-12-16T01:00:00Z",
       classificationReason: undefined,
       error: undefined,
       answer: undefined,
@@ -83,7 +110,7 @@ function comparisonView(overrides: Record<string, unknown> = {}): Counterexample
     canAcceptBoth: false,
     canDefer: false,
     canDismiss: false,
-  } as unknown as CounterexampleComparisonView;
+  };
 }
 
 const api = {
@@ -149,22 +176,9 @@ describe("Counterexamples composer action", () => {
   });
 
   it("starts a bounded run with the scenario digest and shows the live state until cancelled", async () => {
-    const running = {
-      id: "r1",
-      projectId: "p1",
-      scenarioId: "s1",
-      scenarioVersion: 1,
-      digest: scenario.digest,
-      fixture: "reviewsSwitchIdentity" as const,
-      fixtureDigest: scenario.fixtureDigest,
-      revision: "runner",
-      status: "running" as const,
-      createdAt: "2026-12-16T01:00:00Z",
-      updatedAt: "2026-12-16T01:00:00Z",
-    };
-    api.list.mockResolvedValueOnce(ready).mockResolvedValue({ ...ready, runs: [running] });
-    api.startRun.mockResolvedValue(running);
-    api.cancelRun.mockResolvedValue({ ...running, status: "cancelled" });
+    api.list.mockResolvedValueOnce(ready).mockResolvedValue({ ...ready, runs: [runningRun] });
+    api.startRun.mockResolvedValue(runningRun);
+    api.cancelRun.mockResolvedValue({ ...runningRun, status: "cancelled" });
     const user = await open();
     const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
     const run = await within(dialog).findByRole("button", { name: "Run" });
@@ -236,20 +250,7 @@ describe("Counterexamples composer action", () => {
 
   it("labels only the live scenario as Running while another active scenario stays Run", async () => {
     const second = { ...scenario, id: "s2", title: "Second scenario" };
-    const running = {
-      id: "r1",
-      projectId: "p1",
-      scenarioId: "s1",
-      scenarioVersion: 1,
-      digest: scenario.digest,
-      fixture: "reviewsSwitchIdentity" as const,
-      fixtureDigest: scenario.fixtureDigest,
-      revision: "runner",
-      status: "running" as const,
-      createdAt: "2026-12-16T01:00:00Z",
-      updatedAt: "2026-12-16T01:00:00Z",
-    };
-    api.list.mockResolvedValue({ ...ready, scenarios: [scenario, second], runs: [running] });
+    api.list.mockResolvedValue({ ...ready, scenarios: [scenario, second], runs: [runningRun] });
     await open();
     const dialog = await screen.findByRole("dialog", { name: "Counterexamples" });
     expect(await within(dialog).findByRole("button", { name: "Running" })).toBeDisabled();
@@ -260,21 +261,8 @@ describe("Counterexamples composer action", () => {
 
   it("hides stale project controls and stops the 900ms poll loop on 401/403", async () => {
     vi.useFakeTimers();
-    const running = {
-      id: "r1",
-      projectId: "p1",
-      scenarioId: "s1",
-      scenarioVersion: 1,
-      digest: scenario.digest,
-      fixture: "reviewsSwitchIdentity" as const,
-      fixtureDigest: scenario.fixtureDigest,
-      revision: "runner",
-      status: "running" as const,
-      createdAt: "2026-12-16T01:00:00Z",
-      updatedAt: "2026-12-16T01:00:00Z",
-    };
     api.list
-      .mockResolvedValueOnce({ ...ready, runs: [running] })
+      .mockResolvedValueOnce({ ...ready, runs: [runningRun] })
       .mockRejectedValueOnce(new ApiFailure("unauthorized", "Session expired.", 401))
       .mockRejectedValueOnce(new ApiFailure("service_unavailable", "Service temporarily unavailable.", 503))
       .mockResolvedValueOnce(ready);
@@ -323,22 +311,9 @@ describe("Counterexamples composer action", () => {
 
   it("disables mutating controls and stops polling on transient read errors", async () => {
     vi.useFakeTimers();
-    const running = {
-      id: "r1",
-      projectId: "p1",
-      scenarioId: "s1",
-      scenarioVersion: 1,
-      digest: scenario.digest,
-      fixture: "reviewsSwitchIdentity" as const,
-      fixtureDigest: scenario.fixtureDigest,
-      revision: "runner",
-      status: "running" as const,
-      createdAt: "2026-12-16T01:00:00Z",
-      updatedAt: "2026-12-16T01:00:00Z",
-    };
     const draft = { ...scenario, id: "s2", title: "Draft scenario", status: "draft" as const };
     api.list
-      .mockResolvedValueOnce({ ...variantReady, scenarios: [scenario, draft], runs: [running] })
+      .mockResolvedValueOnce({ ...variantReady, scenarios: [scenario, draft], runs: [runningRun] })
       .mockRejectedValueOnce(new ApiFailure("service_unavailable", "Service temporarily unavailable.", 503));
     render(<CounterexamplesAction projectId="p1" threadId="t1" />);
     fireEvent.click(screen.getByRole("button", { name: "Counterexamples" }));
@@ -366,21 +341,8 @@ describe("Counterexamples composer action", () => {
 
   it("pauses polling while disconnected and triggers a fresh reload on reconnect", async () => {
     vi.useFakeTimers();
-    const running = {
-      id: "r1",
-      projectId: "p1",
-      scenarioId: "s1",
-      scenarioVersion: 1,
-      digest: scenario.digest,
-      fixture: "reviewsSwitchIdentity" as const,
-      fixtureDigest: scenario.fixtureDigest,
-      revision: "runner",
-      status: "running" as const,
-      createdAt: "2026-12-16T01:00:00Z",
-      updatedAt: "2026-12-16T01:00:00Z",
-    };
     api.list
-      .mockResolvedValueOnce({ ...ready, runs: [running] })
+      .mockResolvedValueOnce({ ...ready, runs: [runningRun] })
       .mockResolvedValueOnce(ready);
     render(<CounterexamplesAction projectId="p1" threadId="t1" />);
     fireEvent.click(screen.getByRole("button", { name: "Counterexamples" }));

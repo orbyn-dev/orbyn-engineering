@@ -53,14 +53,6 @@ const parentIdOf = (thread: Thread): string | null => thread.lifecycle?.parent_t
 /** The other threads in the family: what the chip counts. */
 export const otherCount = (family: ThreadFamily): number => Math.max(0, family.threads.length - 1);
 
-/** "Fork of <parent>": only when the thread has a parent that is known and a relation the app names. */
-export function parentLine(thread: Thread, threads: Readonly<Record<string, Thread>>): { relation: string; parent: Thread } | null {
-  const parentId = parentIdOf(thread);
-  const parent = parentId ? threads[parentId] : undefined;
-  const relation = relationLabel(thread.lifecycle?.relation);
-  return parent && relation ? { relation, parent } : null;
-}
-
 export type RowStatus = { kind: "running" | "waiting" | "failed" | "age"; label: string };
 
 /** Where a thread stands: working, waiting for the person, failed, or how long since it last moved. */

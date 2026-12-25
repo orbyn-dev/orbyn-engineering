@@ -1,38 +1,13 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { MockApi } from "../../../../../mock/api";
-import { useConnection } from "../../../../product/state/connection";
+import { describe, expect, it } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { installMockFetch } from "../../../../test-support";
 import { wire, wireWrites } from "../../../../wire.test-support";
 import { ProvidersSection } from "../Providers";
+import { installProvidersMockLifecycle, mutationWrites as writes, openProvider, openWorkspaceTab as openTab } from "./tests/test-support";
 
 /** provider-config, provider-config-conflict: real config ownership read/preview/write/reset and the 409 conflict state. */
-let mock: MockApi;
-beforeEach(async () => {
-  mock = installMockFetch();
-  mock.reset("providers");
-  useConnection.setState({ offline: false });
-  await useWorkspace.getState().refreshEngines();
-});
-afterEach(() => {
-  useConnection.setState({ offline: false });
-});
-
-const openProvider = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  const table = await screen.findByRole("table", { name: "Providers" });
-  await user.click(within(table).getByRole("button", { name: `Open ${name}` }));
-  return screen.findByRole("heading", { level: 2, name });
-};
-
-const openTab = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(await screen.findByRole("tab", { name: name === "Config" ? "Advanced" : name }));
-  return screen.findByRole("tabpanel");
-};
-
-/** Writes only: preference queries are POST reads and are not mutations. */
-const writes = () => wireWrites().filter((call) => !call.path.endsWith("/preferences/query"));
+const mock = installProvidersMockLifecycle();
 
 describe("config ownership and conflict", () => {
   it("provider-config: reads Codex's supported profile, previews a managed-key edit, writes atomically and resets", async () => {

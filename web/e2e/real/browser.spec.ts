@@ -163,7 +163,6 @@ test("the device toolbar resizes the page from its edges", async ({ page }) => {
   await page.mouse.up();
   expect((await resized).ok()).toBe(true);
   page.off("request", watched);
-  // The comment below promises one resize for the whole drag; now it is asserted.
   expect(resizes).toHaveLength(1);
 
   // One resize for the whole drag, and the page is no preset any more.

@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { resolve } from "node:path";
 import { readForgeState } from "./forge-state";
 import { startProject, type Service } from "./service";
+import { noHorizontalOverflow } from "../support/layout";
 
 /**
  * The phone layout at 390 px of two designed frames, against a real `orbynd` with `ORBYN_ISSUES=1` and a stand-in `gh` (no
@@ -26,8 +27,6 @@ const PHONE = { width: 390, height: 844 };
 
 const LONG_PR = "Retry the queue after the worker restarts and keep every job that was running when the process was stopped";
 const LONG_THREAD = "Investigate why the retry queue loses a running job when the worker is restarted twice in a row";
-const LONG_TEMPLATE = "Report a reproducible crash that happens only while the worker is restarting under load";
-const LONG_ABOUT = "Use this form when the service stops, restarts or loses work and you can describe the steps that lead to it";
 
 let service: Service;
 let projectId = "";
@@ -42,16 +41,10 @@ const rect = (locator: Locator) =>
     return { x: box.x, y: box.y, right: box.right, bottom: box.bottom, width: box.width, height: box.height };
   });
 
-/** The element has no horizontal overflow: what it holds fits its own width. */
-async function noHorizontalOverflow(page: Page, selector: string) {
-  const widths = await page.locator(selector).first().evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }));
-  expect(widths.scroll, `${selector} scrolls sideways`).toBeLessThanOrEqual(widths.client);
-}
-
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ fakeEngines: true, forge: true, issues: true }));
   await service.api("POST", "/api/issues/trackers/github/connect", { scope: "o/r" });
-  // Issue #7 reports two pull requests, the first with a long title, and the repository holds one long template file.
+  // Issue #7 reports two pull requests, the first with a long title.
   const state = readForgeState(statePath());
   const issues = (state.issues as { number: number }[]).map((issue) =>
     issue.number === 7
@@ -64,10 +57,7 @@ test.beforeAll(async () => {
         }
       : issue,
   );
-  service.ghEdit(0, {
-    issues,
-    templates: [{ name: "crash.md", content: `---\nname: ${LONG_TEMPLATE}\nabout: ${LONG_ABOUT}\n---\n\n**What happened?**\n` }],
-  });
+  service.ghEdit(0, { issues });
   // A thread with a long title is linked to the issue, so the Linked threads card has a row to measure.
   const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine: "codex", title: LONG_THREAD });
   threadId = thread.id;

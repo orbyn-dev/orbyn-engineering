@@ -1,8 +1,38 @@
 // Nested Playwright/Chromium process-tree and wrapper temp-folder helpers for the browser runner.
 import { spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, rmSync } from "node:fs";
 import process from "node:process";
 import { clearInterval, setInterval, setTimeout } from "node:timers";
+
+export const SLOTS = ["base", "a", "b", "combined"];
+
+export function argValue(flag) {
+  const at = process.argv.indexOf(flag);
+  return at > 1 && at + 1 < process.argv.length ? process.argv[at + 1] : null;
+}
+
+export function sha256(data) {
+  return createHash("sha256").update(data).digest("hex");
+}
+
+export function git(root, args) {
+  const run = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
+  return run.status === 0 ? run.stdout.trim() : null;
+}
+
+export function treeState(root) {
+  if (!existsSync(root)) return null;
+  const commit = git(root, ["rev-parse", "HEAD"]);
+  const tree = git(root, ["rev-parse", "HEAD^{tree}"]);
+  const status = git(root, ["status", "--porcelain"]);
+  if (!commit || !tree || status === null) return null;
+  return { commit, tree, treeDigest: sha256(`tree:${tree}\nstatus:${status}`), clean: status === "" };
+}
+
+export const validBuilder = (builder) =>
+  typeof builder === "string" && builder.trim().length > 0 && builder.length <= 200 &&
+  ![...builder].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
 function processRows() {
   const run = spawnSync("ps", ["-axo", "pid=,ppid=,pgid="], { encoding: "utf8" });
   if (run.status !== 0) return [];

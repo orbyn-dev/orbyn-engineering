@@ -124,7 +124,6 @@ export function createMockApi(options: MockOptions = {}) {
         return (
           ctx.crewNextgenMock.handle(method, parsed.pathname, body, parsed.searchParams) ??
           ctx.crewChannelMock.handle(method, parsed.pathname, body, parsed.searchParams) ??
-          ctx.workflowsMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           ctx.crewBriefMock.handle(method, parsed.pathname, body) ??
           ctx.reviewControlsMock.handle(ctx.scenario, method, parsed.pathname, body) ??
           mapMock(ctx.scenario, method, parsed.pathname, parsed.searchParams, body) ??

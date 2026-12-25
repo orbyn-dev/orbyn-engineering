@@ -6,54 +6,23 @@ import { useAsync } from "../../../lib/useAsync";
 import type { CounterexampleFindingItem } from "../../../product/timeline/types";
 import { Button } from "../../../ui/controls";
 import { counterexamplesApi } from "./api";
-import { fixtureName, surfaceFor, type SurfaceCopy } from "./comparisonText";
+import { VisibleFrameView, useReducedMotion } from "./ComparisonCard";
+import {
+  describeVisible,
+  fixtureName,
+  labelOf,
+  labelsFor,
+  shortRevision,
+  surfaceFor,
+  violationWords,
+  type Labels,
+  type SurfaceCopy,
+} from "./comparisonText";
 import "./counterexamples.css";
 
 const PLAY_MS = 500;
 
-function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const update = () => setReduced(media.matches);
-    update();
-    media.addEventListener?.("change", update);
-    return () => media.removeEventListener?.("change", update);
-  }, []);
-  return reduced;
-}
-
-function labelsFor(scenario: { spec: { items: { key: string; label: string }[] } } | null): Map<string, string> {
-  return new Map((scenario?.spec.items ?? []).map((item) => [item.key, item.label]));
-}
-
-function labelOf(key: string | null | undefined, labels: Map<string, string>): string | null {
-  if (!key) return null;
-  return labels.get(key) ?? key;
-}
-
-/** One plain sentence for a sampled frame. Synthetic item labels only; never raw DOM or model text. */
-function describeFrame(frame: CounterexampleSample, labels: Map<string, string>): string {
-  const selected = labelOf(frame.selected, labels);
-  const detail = labelOf(frame.detail, labels);
-  const body = labelOf(frame.body, labels);
-  const actions = frame.actions.map((key) => labelOf(key, labels)).filter((one): one is string => one !== null);
-  if (frame.loading) {
-    if (!detail) return `Loading: the panel is blank${selected ? ` while ${selected} is selected` : ""}.`;
-    return `Loading: ${detail} stays visible with its own label and its actions are off${selected && selected !== detail ? ` while ${selected} is selected` : ""}.`;
-  }
-  if (detail && body && detail !== body) {
-    return `Mismatch: the header says ${detail}${selected ? ` and ${selected} is selected` : ""}, but the body belongs to ${body}${actions.length > 0 ? ` and an enabled action belongs to ${actions.join(", ")}` : ""}.`;
-  }
-  if (detail && body) {
-    return `${detail} is shown: the header and body both belong to ${detail}${actions.length > 0 ? ` and enabled actions belong to ${actions.join(", ")}` : ""}.`;
-  }
-  if (!detail && !body) return "Nothing is shown yet.";
-  return `The header names ${detail ?? "nothing"} and the body belongs to ${body ?? "nothing"}.`;
-}
-
-function describeSteps(steps: readonly { kind: string; item?: string }[], labels: Map<string, string>, surface: SurfaceCopy): string {
+function describeSteps(steps: readonly { kind: string; item?: string }[], labels: Labels, surface: SurfaceCopy): string {
   if (steps.length === 0) return "No reduced sequence is recorded.";
   return steps
     .map((step) => {
@@ -62,45 +31,6 @@ function describeSteps(steps: readonly { kind: string; item?: string }[], labels
       return step.kind === "waitFor" ? `Wait for ${label}` : `Select ${label}`;
     })
     .join(" → ");
-}
-
-function shortRevision(value: string | null | undefined): string {
-  if (!value) return "revision unknown";
-  return value === "runner" ? "runner tree" : `rev ${value.slice(0, 8)}`;
-}
-
-function FrameView({ frame, labels, surface }: { frame: CounterexampleSample; labels: Map<string, string>; surface: SurfaceCopy }) {
-  const selected = labelOf(frame.selected, labels);
-  const detail = labelOf(frame.detail, labels);
-  const body = labelOf(frame.body, labels);
-  const mismatchedBody = !!detail && !!body && detail !== body;
-  return (
-    <div className="ce-frame">
-      <div className="ce-frame-row">
-        <span className="ce-frame-label">Selected row</span>
-        <b>{selected ?? "None"}</b>
-      </div>
-      <div className="ce-frame-detail">
-        <div className="ce-frame-head">{detail ?? (frame.loading ? "Loading…" : surface.empty)}</div>
-        {body ? (
-          <p className={`ce-frame-body${mismatchedBody ? " is-mismatch" : ""}`}>{`${surface.body} ${body}`}</p>
-        ) : frame.loading ? (
-          <span className="ce-skel" aria-hidden="true" />
-        ) : null}
-        <div className="ce-frame-actions">
-          {frame.actions.length === 0 ? (
-            <span className="ce-muted">No enabled actions</span>
-          ) : (
-            frame.actions.map((key) => {
-              const label = labelOf(key, labels) ?? key;
-              const wrong = !!detail && key !== frame.detail;
-              return <span key={key} className={`ce-mock-action${wrong ? " is-mismatch" : ""}`}>{`Action · ${label}`}</span>;
-            })
-          )}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function pillFor(finding: { state: string; confidence: string | null } | null, runStatus: string | null, fallback: { confidence: string | null }): { tone: string; label: string } {
@@ -117,17 +47,6 @@ function pillFor(finding: { state: string; confidence: string | null } | null, r
 }
 
 const DISMISSABLE = new Set(["open", "assigned", "verifying", "escalated", "preExisting", "stale"]);
-
-function violationWords(violation: string): string {
-  if (violation === "bodyMismatch") return "body mismatch";
-  if (violation === "actionMismatch") return "action mismatch";
-  if (violation === "detailMismatch") return "detail mismatch";
-  if (violation === "notCompleted") return "not completed";
-  if (violation === "observerMissing") return "observer missing";
-  if (violation === "fixtureError") return "fixture error";
-  if (violation === "timedOut") return "timed out";
-  return violation;
-}
 
 /**
  * The inline Counterexample finding in the Chief conversation. Persisted from
@@ -151,7 +70,7 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
   const finding = read.data?.finding ?? null;
   const run = read.data?.run ?? null;
   const scenario = scenarioRead.data ?? null;
-  const labels = useMemo(() => labelsFor(scenario), [scenario]);
+  const labels = useMemo(() => labelsFor(scenario?.spec.items), [scenario]);
   const surface = useMemo(() => surfaceFor(scenario?.spec.fixture), [scenario?.spec.fixture]);
   const reduced = finding?.reduced ?? run?.report?.reduced ?? null;
   const timeline = useMemo<CounterexampleSample[]>(() => reduced?.timeline ?? [], [reduced]);
@@ -247,10 +166,10 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
             <p className="ce-note">No recorded frames are available here. Run the scenario again to replay it.</p>
           ) : (
             <>
-              <div className="ce-stage" role="img" aria-label={describeFrame(frame, labels)}>
-                <FrameView frame={frame} labels={labels} surface={surface} />
+              <div className="ce-stage" role="img" aria-label={describeVisible(frame, labels)}>
+                <VisibleFrameView frame={frame} labels={labels} surface={surface} className="ce-frame" emptyText={surface.empty} />
               </div>
-              <p className="ce-caption" role="status">{describeFrame(frame, labels)}</p>
+              <p className="ce-caption" role="status">{describeVisible(frame, labels)}</p>
               <div
                 className="ce-transport"
                 role="group"
@@ -296,7 +215,7 @@ export function InlineFindingCard({ item }: { item: CounterexampleFindingItem })
                 <ol>
                   {timeline.map((one, index) => (
                     <li key={`${one.seq}:${index}`} className={index === frameIndex ? "is-current" : undefined}>
-                      <b>{(Number(one.tMs) / 1000).toFixed(1)} s</b> {describeFrame(one, labels)}
+                      <b>{(Number(one.tMs) / 1000).toFixed(1)} s</b> {describeVisible(one, labels)}
                     </li>
                   ))}
                 </ol>

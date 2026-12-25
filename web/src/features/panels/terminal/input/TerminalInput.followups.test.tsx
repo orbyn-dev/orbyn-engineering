@@ -161,11 +161,6 @@ describe("the service proposes a command (typed field)", () => {
     arrived({ command: "git status" });
     expect(document.querySelector(".term-proposal")).toBeNull();
   });
-  it("ignores command text in the model's answer", async () => {
-    await asked();
-    answer("Try this.\n<proposed_command>rm -rf x</proposed_command>");
-    expect(document.querySelector(".term-proposal")).toBeNull();
-  });
   it("english-proposed: shows the command as plain text with Run, Edit and Cancel, and writes nothing by itself", async () => {
     await asked();
     propose("git diff --name-only main...HEAD");

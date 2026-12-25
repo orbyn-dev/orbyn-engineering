@@ -262,22 +262,19 @@ export function CodeTerminalView({
         terminal.clear();
       };
 
-      const links =
-        typeof terminal.registerLinkProvider === "function"
-          ? terminal.registerLinkProvider(
-              linkProvider(terminal, (link) => {
-                if (link.kind === "url") {
-                  window.open(link.url, "_blank", "noopener,noreferrer");
-                  return;
-                }
-                const base = callbacksRef.current.sessionCwd ?? callbacksRef.current.cwd;
-                const relative = resolveCheckoutFilePath(link.path, base);
-                if (relative) {
-                  callbacksRef.current.onOpenFileLink?.(relative, link.line ?? 1, link.column ?? 1);
-                }
-              }),
-            )
-          : null;
+      const links = terminal.registerLinkProvider(
+        linkProvider(terminal, (link) => {
+          if (link.kind === "url") {
+            window.open(link.url, "_blank", "noopener,noreferrer");
+            return;
+          }
+          const base = callbacksRef.current.sessionCwd ?? callbacksRef.current.cwd;
+          const relative = resolveCheckoutFilePath(link.path, base);
+          if (relative) {
+            callbacksRef.current.onOpenFileLink?.(relative, link.line ?? 1, link.column ?? 1);
+          }
+        }),
+      );
 
       if (searchControls) {
         callbacksRef.current.onControlsReady(searchControls);

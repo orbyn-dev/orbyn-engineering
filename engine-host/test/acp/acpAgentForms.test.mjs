@@ -9,13 +9,11 @@ import { acpAgentHooks } from "../../src/families/acpAgents.mjs";
 // packages/provider-kiro/src/server/{acpSupport,status}.ts and live Kiro 2.3x sessions. Nothing
 // here is a recorded transcript; test/fixtures/kiro/ holds those.
 
-const WORKSPACE = "/work";
-
 // ---------------------------------------------------------------------------------------------
 // Droid and OMP elicit forms.
 // ---------------------------------------------------------------------------------------------
 
-const droidField = (id, title, description, options) => ({
+const droidField = (title, description, options) => ({
   type: "string",
   title,
   description,
@@ -26,7 +24,7 @@ function droidSchema({ extra = {}, required = ["question_1"] } = {}) {
   return {
     type: "object",
     properties: {
-      question_1: droidField("question_1", "Fixture choice", "Which fixture choice?", [
+      question_1: droidField("Fixture choice", "Which fixture choice?", [
         ["option_1", "First fixture choice"],
         ["option_2", "Second fixture choice"],
         ["other", "Other"],
@@ -89,7 +87,7 @@ test("droid: incomplete or foreign forms return undefined so the generic parser 
     hooks.extractElicitationForm({
       mode: "form",
       requestedSchema: droidSchema({
-        extra: { question_2: droidField("question_2", "Second", "Second?", [["option_1", "One"], ["other", "Other"]]) },
+        extra: { question_2: droidField("Second", "Second?", [["option_1", "One"], ["other", "Other"]]) },
         required: ["question_1", "question_2"],
       }),
     }),
@@ -99,7 +97,7 @@ test("droid: incomplete or foreign forms return undefined so the generic parser 
   assert.ok(
     fallback(
       droidSchema({
-        extra: { question_2: droidField("question_2", "Second", "Second?", [["option_1", "One"], ["other", "Other"]]) },
+        extra: { question_2: droidField("Second", "Second?", [["option_1", "One"], ["other", "Other"]]) },
         required: ["question_1", "question_2"],
       }),
     ),

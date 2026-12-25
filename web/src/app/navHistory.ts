@@ -77,9 +77,6 @@ const subscribe = (listener: () => void) => {
   };
 };
 
-export const goBack = () => window.history.back();
-export const goForward = () => window.history.forward();
-
 export function useNavHistory(): { back: boolean; forward: boolean } {
   return useSyncExternalStore(subscribe, () => snapshot);
 }

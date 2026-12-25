@@ -33,7 +33,7 @@ test("a thread renames with F2 and regenerates its title", async ({ page }) => {
   await page.goto(service.page);
   await row(page, "Rename me").locator("a, button").first().focus();
   await page.keyboard.press("F2");
-  const field = page.getByRole("textbox", { name: "Thread title" });
+  const field = page.getByRole("textbox", { name: "Chat title" });
   await field.fill("Renamed thread");
   await field.press("Enter");
   await expect.poll(async () => (await thread(made.id)).title).toBe("Renamed thread");
@@ -65,7 +65,7 @@ test("mark unread, auto-settle choice and the copy menu act on the thread", asyn
   await expect.poll(async () => (await thread(made.id)).lifecycle.auto_settle).toBe(false);
   await row(page, "Marked").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Copy" }).click();
-  await expect(page.getByRole("menuitem", { name: "Thread ID" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Chat ID" })).toBeVisible();
   await page.keyboard.press("Escape");
 });
 
@@ -163,7 +163,7 @@ test("new threads keep their project; the shelf pages; hover shows the card; pre
   await expect(page.locator(".sidebar-scroll").getByText("my-repo").first()).toBeVisible();
   await expect(page.locator("[data-multiline]").first()).toBeAttached();
   await row(page, "Hover me").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Find in thread" }).click();
+  await page.getByRole("menuitem", { name: "Find in chat" }).click();
   await expect(page.getByRole("textbox", { name: "Find in thread" })).toBeVisible();
   await page.goto(`${service.page}#/threads/${held.id}`);
   await expect(page.locator(".thread-main").getByRole("textbox", { name: /^Message/ })).toBeVisible();
@@ -210,9 +210,33 @@ test("scheduled tasks: create, pause, run and delete through the form", async ({
 });
 
 test("the keybindings page rebinds and the new key runs", async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
   await page.goto(`${service.page}#/settings/keybindings`);
-  await expect(page.getByText("Toggle sidebar", { exact: true })).toBeVisible();
+  const toggleRow = page.getByRole("row").filter({ has: page.getByText("Toggle sidebar", { exact: true }) });
+  await expect(toggleRow).toBeVisible();
   await expect(page.getByText(/Couldn't/)).toHaveCount(0);
+
+  try {
+    await page.getByRole("button", { name: "Change shortcut for Toggle sidebar" }).click();
+    await expect(toggleRow.getByRole("button", { name: "Press keys…" })).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+Shift+y");
+    await expect(toggleRow.getByText("Custom", { exact: true })).toBeVisible();
+    await expect
+      .poll(async () => {
+        const view = await service.api<{ rules: { command: string; key: string; custom?: boolean }[] }>("GET", "/api/keybindings");
+        return view.rules.find((entry) => entry.command === "sidebar.toggle")?.key;
+      })
+      .toBe("mod+shift+y");
+
+    await page.goto(service.page);
+    await expect(page.locator(".sidebar-scroll")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Shift+y");
+    await expect(page.getByRole("button", { name: "Show sidebar" })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+Shift+y");
+    await expect(page.getByRole("button", { name: "Show sidebar" })).toHaveCount(0);
+  } finally {
+    await service.api("POST", "/api/keybindings/reset", { command: "sidebar.toggle", when: null });
+  }
 });
 
 test("project defaults, scripts and the worktree settings save", async ({ page }) => {

@@ -4,12 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../../../api/client";
 import * as sse from "../../../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../../../api/types";
+import type { DelegatedBotSummary } from "../../../../../generated/DelegatedBotSummary";
 import { useComposerChips } from "../../../../../product/state/composerChipStore";
 import { useConnection } from "../../../../../product/state/connection";
 import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
 import { BotSessionPanel } from "../../BotSessionPanel";
-import type { DelegatedBotSummaryExt } from "../../botSessionTypes";
 import { clearBotTranscriptCacheForTest } from "../../useBotSessionTranscript";
 import { directDraftKey } from "../directModel";
 import { directQuoteKey, quoteChipHeader } from "../directQuote";
@@ -18,7 +18,7 @@ import { clearDirectStoreForTest, getDirectDraft, getDirectQuote, setDirectDraft
 const replyAt = new Date(2026, 11, 16, 10, 41).toISOString();
 const replyText = "The keyboard check passes after the dialog fix. The trace is attached.";
 
-function makeBot(state: DelegatedBotSummaryExt["state"]): DelegatedBotSummaryExt {
+function makeBot(state: DelegatedBotSummary["state"]): DelegatedBotSummary {
   return {
     thread_id: "thread-main",
     bot_id: "U2",

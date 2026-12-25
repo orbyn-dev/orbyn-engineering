@@ -2,7 +2,6 @@ import type { FileContent } from "../../../api/types";
 import {
   clearStagedBuffer,
   consumeDirectoryIntent,
-  hasExternalDirtyBuffers,
   hasStagedBuffer,
   listDirtyBuffers,
   matchesCheckoutIdentity,
@@ -132,8 +131,4 @@ export function uniqueExternalDirtyBuffers(
         matchesCheckoutIdentity(entry.root, buffer),
     );
   });
-}
-
-export function hasAnyExternalDirtyBuffers(): boolean {
-  return hasExternalDirtyBuffers();
 }

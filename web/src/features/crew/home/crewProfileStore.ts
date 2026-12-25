@@ -30,7 +30,6 @@ import {
   DEFAULT_CHECKS,
   DEFAULT_CREW_GLOBAL,
   DEFAULT_CREW_ROLES,
-  PROVIDER_MODELS,
   buildDefaultProjectProfile,
   buildProposedProfile,
   cloneRoles,
@@ -66,7 +65,6 @@ export {
   DEFAULT_CREW_GLOBAL,
   DEFAULT_CREW_MODEL,
   DEFAULT_CREW_ROLES,
-  PROVIDER_MODELS,
   buildDefaultProjectProfile,
   buildProposedProfile,
   defaultEffortForModel,
@@ -372,7 +370,8 @@ export const useCrewProfiles = create<CrewProfileStoreState>()(
           : nextFace && nextFace !== prev.defaultFaceStyle
             ? prev.roles.map((r) => (r.faceStyle === prev.defaultFaceStyle ? { ...r, faceStyle: nextFace } : r))
             : prev.roles;
-        const next: CrewGlobalDefaults = { ...prev, ...patch, roles };
+        const explicit = patch.defaultFaceStyleExplicit ?? (nextFace !== undefined ? true : prev.defaultFaceStyleExplicit);
+        const next: CrewGlobalDefaults = { ...prev, ...patch, roles, ...(explicit !== undefined ? { defaultFaceStyleExplicit: explicit } : {}) };
         set({ global: next });
         syncUiCrewPrefs(next);
         syncGlobal(next, (reconciled) => {

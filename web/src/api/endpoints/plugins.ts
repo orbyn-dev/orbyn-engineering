@@ -1,6 +1,7 @@
 import { request } from "./transport.ts";
 import type {
   AppConsentGrant,
+  BrowserProfile,
   ComputerHelperRestartResult,
   ComputerHistoryEntry,
   ComputerPermissionPane,
@@ -17,6 +18,11 @@ import type {
 } from "../types";
 
 const q = encodeURIComponent;
+
+/** Lists named browser profiles managed by the service. */
+export function listBrowserProfiles(signal?: AbortSignal) {
+  return request<BrowserProfile[]>("GET", "/api/browser-profiles", undefined, signal);
+}
 
 export const pluginEndpoints = {
   /** Built-in, beta, and installed plugin catalog plus Computer Use and Streaming Voice configs. */

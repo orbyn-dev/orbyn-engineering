@@ -57,7 +57,6 @@ const calls = (needle: string) => service.ghCalls().filter((args) => args.some((
 /** Waits for pass `n` to have read everything it reads, then a moment for its writes; the next pass is a minute later. */
 async function afterPass(n: number): Promise<void> {
   await expect.poll(() => calls("issues/events"), { timeout: PASS_MS * 2, intervals: [500, 1000] }).toBeGreaterThanOrEqual(n);
-  await expect.poll(() => calls("issues/events"), { timeout: PASS_MS * 2, intervals: [500, 1000] }).toBeGreaterThanOrEqual(n);
   await expect.poll(() => calls("dependabot/alerts"), { timeout: PASS_MS, intervals: [500, 1000] }).toBeGreaterThanOrEqual(n * 2);
   await new Promise((done) => setTimeout(done, 4000));
 }

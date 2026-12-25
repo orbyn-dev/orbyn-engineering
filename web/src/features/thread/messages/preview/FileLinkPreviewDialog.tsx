@@ -39,20 +39,15 @@ export interface ResolvedPreviewLocation {
   repoId?: string;
 }
 
-export function parseLineRange(raw: string, fallbackLine: number | null): { startLine: number | null; endLine: number | null } {
-  const parsed = parseFileLocation(raw, fallbackLine);
-  return { startLine: parsed.line, endLine: parsed.endLine };
-}
-
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${bytes} B`;
 }
 
-const cleanPath = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "");
+export const cleanPath = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "");
 
-function matchingWorktreeId(projectId: string, threadId: string, worktreePath: string, repoId?: string): string | undefined {
+export function matchingWorktreeId(projectId: string, threadId: string, worktreePath: string, repoId?: string): string | undefined {
   const rows = useExplorer.getState().worktrees[projectId]?.data?.worktrees;
   if (!rows) return undefined;
   const target = cleanPath(worktreePath);

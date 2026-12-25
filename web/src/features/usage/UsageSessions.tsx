@@ -4,17 +4,7 @@ import { ErrorState } from "../../product/ui/states";
 import type { ApiFailure } from "./api";
 import { formatCount, formatHit, readSessionPage } from "./usageReadings";
 import type { UsageDays, UsageMetric } from "./usageModel";
-import { UsageDisclosure } from "./UsageParts";
-
-function ReadingCard({ label, value, note }: { label: string; value: string; note: string }) {
-  return (
-    <div className="usage-reading-card">
-      <small>{label}</small>
-      <b>{value}</b>
-      <span>{note}</span>
-    </div>
-  );
-}
+import { ReadingCard, UsageDisclosure } from "./UsageParts";
 
 const turnsText = (row: UsageSessionRow): string => (row.unknown || row.turns === null || row.steps === null ? "Unknown" : `${row.turns} · ${row.steps}`);
 

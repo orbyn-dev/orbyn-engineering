@@ -88,7 +88,7 @@ for (const [name, theme] of themes) {
     await page.goto("/__mock/scenario/default?to=/%23/threads/t-done");
     const context = panel(page);
     const capture = async (state: string) => {
-      await expect(page.getByRole("group", { name: "Threads grouped by project" })).toHaveCount(0);
+      await expect(page.getByRole("group", { name: "Chats grouped by project" })).toHaveCount(0);
       const path = info.outputPath(`${name}-${state}.png`);
       await context.screenshot({ path, animations: "disabled" });
       await info.attach(`${name}-${state}`, { path, contentType: "image/png" });

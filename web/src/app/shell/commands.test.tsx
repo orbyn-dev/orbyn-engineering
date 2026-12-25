@@ -8,25 +8,11 @@ import { parseRoute } from "../../product/state/route";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
-import { installMockFetch, setViewportWidth } from "../../test-support";
+import { installMockFetch, makeLifecycle, setViewportWidth } from "../../test-support";
 import { useFocusView } from "../../product/shell/focusView";
 import { getScreenSharePrivacy, setScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 import { onShellEvent } from "./events";
 import { editing, openThread, runShellCommand } from "./commands";
-
-const lifecycle = (patch: Partial<NonNullable<Thread["lifecycle"]>> = {}) => ({
-  pinned_at: null,
-  archived_at: null,
-  settled_at: null,
-  snoozed_until: null,
-  unread: false,
-  auto_settle: null,
-  position: 0,
-  parent_thread_id: null,
-  relation: null,
-  permission_mode: "supervised" as const,
-  ...patch,
-});
 
 const thread = (id: string, patch: Partial<Thread> = {}, life: Partial<NonNullable<Thread["lifecycle"]>> = {}): Thread => ({
   id,
@@ -42,7 +28,7 @@ const thread = (id: string, patch: Partial<Thread> = {}, life: Partial<NonNullab
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   scratch: false,
-  lifecycle: lifecycle(life),
+  lifecycle: makeLifecycle(life),
   ...patch,
 });
 
@@ -199,7 +185,7 @@ describe("the sidebar command", () => {
     expect(useSidebarDrawer.getState().open).toBe(true);
   });
 
-  it("leaves the empty-home sheet closed before there are any projects", () => {
+  it("opens the phone's sidebar sheet on empty home before there are any projects", () => {
     setViewportWidth(390);
     useWorkspace.setState({ projects: { data: [], error: null, loading: false } });
     expect(runShellCommand("sidebar.toggle", route("#/"))).toBe(true);

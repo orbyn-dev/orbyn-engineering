@@ -4,7 +4,6 @@ import type { Approval, LimitsOverview, Project, RunState, Thread } from "../../
 import {
   buildPopoverGroups,
   buildQuickLauncherModel,
-  formatPlanUsage,
   orderProjectsForLauncher,
   popoverAge,
   quickLauncherConflictText,
@@ -98,7 +97,7 @@ describe("Pass 514 shortcut formatting", () => {
   });
 });
 
-describe("popoverAge & formatPlanUsage", () => {
+describe("popoverAge & extractPlanUsage", () => {
   it("formats relative ages in minutes, hours, days, and now", () => {
     expect(popoverAge(new Date(NOW - 10_000).toISOString(), NOW)).toBe("now");
     expect(popoverAge(minutesAgo(2), NOW)).toBe("2 min");
@@ -124,12 +123,12 @@ describe("popoverAge & formatPlanUsage", () => {
         },
       ],
     };
-    expect(formatPlanUsage(withPlan)).toBe("Pro · 38% of weekly limit");
-    expect(formatPlanUsage({ pooled: [], engines: [], unavailable: [] })).toBe("Free / local engines");
-    expect(formatPlanUsage(null)).toBe("Free / local engines");
+    expect(extractPlanUsage(withPlan).text).toBe("Pro · 38% of weekly limit");
+    expect(extractPlanUsage({ pooled: [], engines: [], unavailable: [] }).text).toBe("Free / local engines");
+    expect(extractPlanUsage(null).text).toBe("Free / local engines");
   });
 
-  it("extracts structured plan usage, tones, clamping, and reset labels", () => {
+  it("extracts structured plan usage, clamping, and reset labels", () => {
     const resetsAt = new Date(2026, 11, 10, 9, 5, 0).toISOString(); // Thu Dec 10 2026 09:05 local
     const overview = (usedPercent: number, plan: string | null = "Pro", reset: string | null = resetsAt): LimitsOverview => ({
       pooled: [],
@@ -153,28 +152,24 @@ describe("popoverAge & formatPlanUsage", () => {
       plan: "Pro",
       usedPercent: 38,
       resetsLabel: "Resets Thu 09:05",
-      tone: "normal",
     });
     expect(extractPlanUsage(overview(95, "Max", "not-a-date"))).toEqual({
       text: "Max · 95% of weekly limit",
       plan: "Max",
       usedPercent: 95,
       resetsLabel: null,
-      tone: "warn",
     });
     expect(extractPlanUsage(overview(112, null, null))).toEqual({
       text: "100% of weekly limit",
       plan: null,
       usedPercent: 100,
       resetsLabel: null,
-      tone: "danger",
     });
     expect(extractPlanUsage(null)).toEqual({
       text: "Free / local engines",
       plan: null,
       usedPercent: null,
       resetsLabel: null,
-      tone: "normal",
     });
   });
 
@@ -184,28 +179,24 @@ describe("popoverAge & formatPlanUsage", () => {
       plan: "Pro",
       usedPercent: 38,
       resetsLabel: null,
-      tone: "normal",
     });
     expect(parsePlanUsageText("95% of weekly limit")).toEqual({
       text: "95% of weekly limit",
       plan: null,
       usedPercent: 95,
       resetsLabel: null,
-      tone: "warn",
     });
     expect(parsePlanUsageText("Max · 120% of weekly limit")).toEqual({
       text: "Max · 120% of weekly limit",
       plan: "Max",
       usedPercent: 100,
       resetsLabel: null,
-      tone: "danger",
     });
     expect(parsePlanUsageText("Free / local engines")).toEqual({
       text: "Free / local engines",
       plan: null,
       usedPercent: null,
       resetsLabel: null,
-      tone: "normal",
     });
   });
 });

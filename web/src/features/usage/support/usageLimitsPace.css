@@ -1,4 +1,4 @@
-/* Pace ticks, bucket subheadings, pooled multi-account bars, and draft fallback notice. */
+/* Pace ticks, bucket subheadings, and pooled multi-account bars. */
 
 .limit-bucket h3 {
   margin: 0;
@@ -39,6 +39,14 @@
   border-radius: var(--radius-pill);
   background: var(--color-textSoft);
   transition: width var(--m-fast) var(--m-out);
+}
+
+.limit-bar[data-limit-tone="warn"] .limit-bar-track > i {
+  background: var(--color-amberSolid);
+}
+
+.limit-bar[data-limit-tone="danger"] .limit-bar-track > i {
+  background: var(--color-danger);
 }
 
 .limit-pace-tick {

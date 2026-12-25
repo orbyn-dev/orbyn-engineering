@@ -141,30 +141,24 @@ export function buildSessionPermissions({ basePermissions, mcpNames = [], disabl
   return rules;
 }
 
-/** Lists skills for a directory via `client.skill.list({ location: { directory } })`. */
-export async function listSkills(client, directory) {
-  if (typeof client?.skill?.list !== "function") {
-    throw hostError("UnsupportedSkills", "This version of OpenCode does not support listing skills.", "unsupported");
+async function listResource(client, directory, { prop, unsupportedName, label }) {
+  const resource = client?.[prop];
+  if (typeof resource?.list !== "function") {
+    throw hostError(unsupportedName, `This version of OpenCode does not support listing ${label}.`, "unsupported");
   }
   const input = directory ? { location: { directory: stripTrailingSlash(directory) } } : {};
   const res = await withTimeout(
-    Promise.resolve().then(() => client.skill.list(input)),
+    Promise.resolve().then(() => resource.list(input)),
     INVENTORY_TIMEOUT_MS,
-    () => hostError("OpenCodeTimeout", "Timed out reading OpenCode's skills.", "network"),
+    () => hostError("OpenCodeTimeout", `Timed out reading OpenCode's ${label}.`, "network"),
   );
   return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
 }
 
+/** Lists skills for a directory via `client.skill.list({ location: { directory } })`. */
+export const listSkills = (client, directory) =>
+  listResource(client, directory, { prop: "skill", unsupportedName: "UnsupportedSkills", label: "skills" });
+
 /** Lists commands for a directory via `client.command.list({ location: { directory } })`. */
-export async function listCommands(client, directory) {
-  if (typeof client?.command?.list !== "function") {
-    throw hostError("UnsupportedCommands", "This version of OpenCode does not support listing commands.", "unsupported");
-  }
-  const input = directory ? { location: { directory: stripTrailingSlash(directory) } } : {};
-  const res = await withTimeout(
-    Promise.resolve().then(() => client.command.list(input)),
-    INVENTORY_TIMEOUT_MS,
-    () => hostError("OpenCodeTimeout", "Timed out reading OpenCode's commands.", "network"),
-  );
-  return Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
-}
+export const listCommands = (client, directory) =>
+  listResource(client, directory, { prop: "command", unsupportedName: "UnsupportedCommands", label: "commands" });

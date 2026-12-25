@@ -6,11 +6,11 @@ import * as panels from "../../panels";
 import { DeleteWorktreesDialog, deleteWorktreesLine } from "./DeleteWorktrees";
 
 const entry = (name: string, reason: string, eligible = true, bytes = 1_000_000) =>
-  ({ kind: "worktree", path: `/work/${name}`, removed: false, reason, eligible, bytes: BigInt(bytes) });
+  ({ kind: "worktree", path: `/work/${name}`, removed: false, reason, eligible, bytes });
 const preview = (entries: ReturnType<typeof entry>[], held = 0, partial = false, inUse = 0): CleanupPreview => ({
-  groups: [{ kind: "worktree", count: BigInt(entries.filter((one) => one.eligible).length), bytes: BigInt(2_100_000_000), held: BigInt(held), held_in_use: BigInt(inUse) }],
-  count: BigInt(entries.length), bytes: BigInt(2_100_000_000), partial, entries,
-} as unknown as CleanupPreview);
+  groups: [{ kind: "worktree", count: entries.filter((one) => one.eligible).length, bytes: 2_100_000_000, held, held_in_use: inUse }],
+  count: entries.length, bytes: 2_100_000_000, partial, entries,
+});
 
 const three = [
   entry("design-shell", "Settled over 7 days ago"),

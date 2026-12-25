@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CrewPolicyRead } from "../../../../../generated/CrewPolicyRead";
 import { DirectStopNotice } from "../DirectStopNotice";
 import { StoppedRunCard } from "../StoppedRunCard";
-import { clearLiveHumanStop, clearLiveHumanStopsForTest, markLiveHumanStop } from "../liveStop";
+import { clearLiveHumanStop, clearLiveHumanStopsForTest, markLiveHumanStop } from "../../../../crew";
 import { auditA11y } from "../../../../crew/shared/a11yAudit.test-support";
 const continuous = (): CrewPolicyRead => ({
   saved_policy: { mode: "continuous", version: 2 },

@@ -84,6 +84,19 @@ describe("the sync icon in the title bar", () => {
     await user.click(await screen.findByRole("button", { name: "Sync: Synced" }));
     expect(await screen.findByRole("dialog", { name: "Sync" })).toHaveTextContent("Up to date");
   });
+
+  it("surfaces an error and reloads when a sync action fails in the popover", async () => {
+    mock.reset("account");
+    await fetch("/api/account/sign-in", { method: "POST", body: JSON.stringify({ email: "dev@example.com", password: "correct horse battery" }) });
+    const pauseSync = vi.spyOn(accountApi, "pauseSync").mockRejectedValueOnce(new Error("boom"));
+    const user = userEvent.setup();
+    render(<Narrow />);
+    await user.click(await screen.findByRole("button", { name: "Sync: Synced" }));
+    const popover = await screen.findByRole("dialog", { name: "Sync" });
+    await user.click(within(popover).getByRole("button", { name: "Pause sync" }));
+    await waitFor(() => expect(pauseSync).toHaveBeenCalledTimes(1));
+    expect(await within(popover).findByText("Couldn’t change sync. Nothing was changed.")).toBeVisible();
+  });
 });
 
 describe("ConnectChoice", () => {

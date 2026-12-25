@@ -81,12 +81,15 @@ export function useUsageRequests(active: boolean, days: UsageDays, usagePending:
     }
   }, [active, days, state.data, state.loadingMore]);
 
-  const current = active && state.days === days ? state : { ...state, days, data: null, pending: active && usagePending === false && state.days !== days };
+  const current =
+    active && state.days === days
+      ? state
+      : { days, data: null, pending: active && usagePending === false && state.days !== days, loadingMore: false, error: null };
   return {
     data: active ? current.data : null,
     pending: active && (current.pending || (usagePending === false && current.days !== days)),
-    loadingMore: current.loadingMore,
-    error: active && current.days === days ? current.error : null,
+    loadingMore: active ? current.loadingMore : false,
+    error: active ? current.error : null,
     loadMore,
   };
 }

@@ -5,11 +5,10 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { MessageActions } from "../messages/MessageActions";
 import type { CrewQuoteAction } from "../crew/direct/quoteContext";
 import { isHistoricalRecord } from "../crew/AskChief";
-import { usageLimitCopy } from "../../../lib/providers/usageLimitCopy";
 import { failureWantsResend } from "../prompts/runFailures";
 import { Brain, Check, ChevronRight, Info, Loader2, Clock, FileDiff as FileDiffIcon, OctagonAlert, Square, Terminal, Users } from "lucide-react";
 import { memo, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { clockTime, elapsed } from "../../../lib/format";
+import { clockTime, elapsed, usageLimitCopy } from "../../../lib/format";
 import { useNow } from "../../../lib/useNow";
 import { EngineGlyph } from "../../../product/ui/badges";
 import { Collapsible } from "../../../ui/Collapsible";
@@ -94,7 +93,7 @@ function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean;
     >
       {chief?.kind === "question" ? <div className="chief-question-card">{body}</div> : body}
       {item.done ? (
-        <MessageActions text={item.text} runId={item.runId} role="assistant" at={item.ts} done={item.role === "assistant" && item.done} quoteToBot={quoteToBot} />
+        <MessageActions text={item.text} runId={item.runId} role="assistant" at={item.ts} done={item.role === "assistant"} quoteToBot={quoteToBot} />
       ) : live ? (
         <div className="msg-streaming" aria-hidden><span className="caret" /></div>
       ) : null}

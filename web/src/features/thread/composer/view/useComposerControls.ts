@@ -1,11 +1,12 @@
 import { useMemo, useRef, type RefObject } from "react";
 import type { EngineStatus, QueuedMessage, Thread } from "../../../../api/types";
 import { toFailure } from "../../../../lib/useAsync";
+import { neverAsks, offeredModes, shownAccess } from "../../../../product/composer/access";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
 import { effortOption, effortSelectedValue, resolveModel, useEngineModels } from "../../../../product/state/modelStore";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { api } from "../../api";
-import { accessViewOf, neverAsks, offeredModes, shownAccess, useTraitsMenu } from "../chips/ComposerTraits";
+import { accessViewOf, useTraitsMenu } from "../chips/ComposerTraits";
 import { useThreadSettings } from "../chips/useThreadSettings";
 import { useComposerCommands } from "./useComposerCommands";
 

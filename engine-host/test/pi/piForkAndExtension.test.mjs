@@ -227,20 +227,17 @@ const BEARER = "orbyn-bearer-7f3a91c2d4";
 /** Boots a host whose Pi spawns are recorded; `open` takes the extension options. */
 async function extensionHost({ confinement } = {}) {
   const started = [];
-  const pis = [];
   const h = boot({
     spawn: (options) => {
       started.push(options);
-      const pi = started.length === 1 ? piFor(() => {}, { entries: { entries: [user("u1", null), user("u2", "u1")], leafId: "u2" } }) : forkingPi({ state: idleState({ sessionFile: "/s/copy.jsonl" }) });
-      pis.push(pi);
-      return pi;
+      return started.length === 1 ? piFor(() => {}, { entries: { entries: [user("u1", null), user("u2", "u1")], leafId: "u2" } }) : forkingPi({ state: idleState({ sessionFile: "/s/copy.jsonl" }) });
     },
   });
   await h.until((f) => f.type === "hello");
   h.send({ id: 1, type: "init", protocol: 1 });
   await h.until((f) => f.id === 1);
   const open = (options) => h.request({ type: "open", operation: "create", sessionId: "s", cwd: "/work", options, ...(confinement ? { confinement } : {}) });
-  return { h, started, pis, open };
+  return { h, started, open };
 }
 const refusal = (res) => (res.ok ? "ok" : res.error.cause.name);
 
@@ -486,10 +483,9 @@ test("extension environment: any other name, a relative path, a non-object and o
     ["no extension", { extensionEnv: { ORBYN_PI_MCP_ENDPOINT_FILE: ENDPOINT_FILE } }],
   ];
   for (const [why, options] of cases) {
-    const { h, started, open } = await extensionHost();
+    const { started, open } = await extensionHost();
     assert.equal(refusal(await open({ piPath: "/opt/pi", ...options })), "PiExtensionRefused", why);
     assert.equal(started.length, 0, why);
-    void h;
   }
 });
 

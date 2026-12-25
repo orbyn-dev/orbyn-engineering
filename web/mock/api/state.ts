@@ -64,6 +64,7 @@ export function createMockContext(options: MockOptions = {}) {
   const stepMs = options.stepMs ?? 90;
   const lessonsMock = createLessonsMock();
   const sessionPlans = createSessionPlansMock();
+  const needsYouMock = createNeedsYouMock();
 
   const ctx = {
     stepMs,
@@ -157,8 +158,8 @@ export function createMockContext(options: MockOptions = {}) {
     stepWatches: createStepWatchesMock(),
     foldersMock: createFoldersMock(),
     keybindingsMock: createKeybindingsMock(),
-    needsYouMock: createNeedsYouMock(),
-    crewNotifyMock: null as unknown as ReturnType<typeof createCrewNotifyMock>,
+    needsYouMock,
+    crewNotifyMock: createCrewNotifyMock(needsYouMock),
     workflowsMock: null as unknown as ReturnType<typeof createWorkflowsMock>,
     deviceToolsMock: createDeviceToolsMock(),
     vaultMock: createVaultMock(),
@@ -368,7 +369,6 @@ export function createMockContext(options: MockOptions = {}) {
   };
 
   // Wired after ctx exists so the session-view and job-log mock reads see live threads/projects.
-  ctx.crewNotifyMock = createCrewNotifyMock(ctx.needsYouMock);
   ctx.workflowsMock = createWorkflowsMock(() => ctx.projects.map((project) => project.id));
   ctx.crewChannelMock = createCrewChannelMock({
     threads: () => ctx.threads,

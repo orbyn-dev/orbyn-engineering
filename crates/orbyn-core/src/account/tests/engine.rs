@@ -195,6 +195,83 @@ fn only_a_loopback_address_builds_the_real_client() {
     assert!(connect("http://[::1]:9", "This computer").is_ok());
 }
 
+#[tokio::test]
+async fn sign_out_clears_device_tag_and_re_sign_in_updates_it() {
+    use crate::account::device_api::DeviceApi as _;
+    use crate::account::engine::FileKeyStore;
+
+    let dir = TempDir::new();
+    let key_path = dir.path().join("keys.json");
+    let server = Server::new();
+
+    let save_identity = |id: &str| {
+        let keys = dc::DeviceKeys::generate().unwrap();
+        let token = server.add_device(
+            id,
+            "Mac mini",
+            Some(dc::DeviceApp::Engineering.as_str()),
+            &keys.public(),
+            true,
+        );
+        FileKeyStore::new(key_path.clone())
+            .save(&dc::StoredIdentity {
+                device_keys: keys.to_bytes(),
+                account_id: ACCOUNT.to_owned(),
+                device_id: id.to_owned(),
+                email: EMAIL.to_owned(),
+                session: Some(dc::StoredSession {
+                    token: dc::Zeroizing::new(token),
+                    expires_at: "2099-01-01T00:00:00Z".to_owned(),
+                }),
+                vault_key: dc::Zeroizing::new(crate::util::random_bytes::<32>().unwrap()),
+            })
+            .unwrap();
+    };
+
+    save_identity(APPROVER);
+    let client = dc::DeviceClient::new(
+        Retrying::with_pause(Wire(server.clone()), Duration::from_millis(1)),
+        FileKeyStore::new(key_path.clone()),
+        dc::SystemClock,
+        dc::ClientConfig {
+            device_name: "Mac mini".to_owned(),
+            platform: dc::DevicePlatform::Macos,
+            app: Some(dc::DeviceApp::Engineering),
+        },
+    );
+    let (account, zones) = parts(
+        client,
+        Duration::from_millis(300),
+        Duration::from_millis(10),
+    );
+
+    let _ = zones
+        .pull(crate::account::settings_record::ZONE)
+        .await
+        .unwrap();
+    let first_tag = zones.device_tag().expect("device tag set after first open");
+
+    account.sign_out().await.unwrap();
+    assert_eq!(
+        zones.device_tag(),
+        None,
+        "sign_out must clear the cached device tag"
+    );
+
+    save_identity(NEWCOMER);
+    let _ = zones
+        .pull(crate::account::settings_record::ZONE)
+        .await
+        .unwrap();
+    let second_tag = zones
+        .device_tag()
+        .expect("device tag set after second sign-in");
+    assert_ne!(
+        first_tag, second_tag,
+        "re-sign-in with a new device identity must update the device tag"
+    );
+}
+
 fn labelled_client(
     server: &Arc<Server>,
     id: &str,

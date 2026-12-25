@@ -31,8 +31,8 @@ export interface NewThreadCrewControls {
   ) => Promise<"admit" | "dispatched" | "blocked">;
 }
 
-function Choice({ row, ticked, branch, disabled, limitReached, onTick, onBranch }: {
-  row: RepoRow; ticked: boolean; branch: string; disabled: boolean; limitReached: boolean; onTick(on: boolean): void; onBranch(branch: string): void;
+function Choice({ row, ticked, branch, limitReached, onTick, onBranch }: {
+  row: RepoRow; ticked: boolean; branch: string; limitReached: boolean; onTick(on: boolean): void; onBranch(branch: string): void;
 }) {
   const id = useId();
   const joinable = canJoinThread(row);
@@ -41,7 +41,7 @@ function Choice({ row, ticked, branch, disabled, limitReached, onTick, onBranch 
     <li className="repos-pick" data-dim={!joinable || undefined}>
       <label htmlFor={id} className="repos-pick-choice">
         <span className="repos-pick-check">
-          <input id={id} type="checkbox" checked={ticked} disabled={disabled || !joinable || (!ticked && limitReached)} onChange={(event) => onTick(event.target.checked)} />
+          <input id={id} type="checkbox" checked={ticked} disabled={!joinable || (!ticked && limitReached)} onChange={(event) => onTick(event.target.checked)} />
         </span>
         <span className="repos-pick-text">
           <span className="repos-name">{plain(row.name)}</span>
@@ -52,7 +52,7 @@ function Choice({ row, ticked, branch, disabled, limitReached, onTick, onBranch 
         ariaLabel={`Branch in ${plain(row.name)}`}
         className="repos-branch-pick"
         value={branch}
-        disabled={disabled || !joinable || row.branches.length === 0}
+        disabled={!joinable || row.branches.length === 0}
         options={(row.branches.length === 0 ? [row.branch ?? ""] : row.branches).map((name) => ({ value: name, label: plain(name) }))}
         onChange={onBranch}
       />
@@ -221,7 +221,7 @@ export function NewThreadDialog({ projectId, projectName, start, engineControl, 
           ) : null}
           <ul className="repos-picks" aria-labelledby={rows.length >= 2 ? listLabelId : undefined} aria-label={rows.length >= 2 ? undefined : "Repositories"}>
             {rows.map((row) => (
-              <Choice key={row.id} row={row} ticked={ticked.includes(row.id)} branch={baseOf(row)} disabled={false} limitReached={ticked.length >= limit}
+              <Choice key={row.id} row={row} ticked={ticked.includes(row.id)} branch={baseOf(row)} limitReached={ticked.length >= limit}
                 onTick={(on) => change({ ticked: on ? [...ticked, row.id] : ticked.filter((entry) => entry !== row.id) })}
                 onBranch={(name) => change({ branches: { ...branches, [row.id]: name } })} />
             ))}

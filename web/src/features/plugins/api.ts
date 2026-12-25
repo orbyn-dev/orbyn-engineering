@@ -8,11 +8,6 @@ export { semStatus } from "../../api/sem";
 
 const q = encodeURIComponent;
 
-/** Lists named browser profiles managed by the service. */
-export function listBrowserProfiles(signal?: AbortSignal) {
-  return request<BrowserProfile[]>("GET", "/api/browser-profiles", undefined, signal);
-}
-
 /** Creates a named browser profile. */
 export function createBrowserProfile(name: string) {
   return request<BrowserProfile>("POST", "/api/browser-profiles", { name });

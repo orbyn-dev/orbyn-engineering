@@ -67,13 +67,16 @@ function collectEntries(stageDir) {
 }
 
 /** Normalizes every staged file and directory mtime to the archive's fixed time. */
-export function normalizeStageTimes(stageDir, mtime) {
+export function normalizeStageTimes(stageDir, mtime, { skipSymlinks = false } = {}) {
   if (!Number.isInteger(mtime) || mtime < 0) throw new Error("The stage mtime must be a non-negative integer.");
   const visit = (dir) => {
     for (const child of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, child.name);
       const meta = lstatSync(full);
-      if (meta.isSymbolicLink()) throw new Error("Cannot normalize a symlink at " + full + ".");
+      if (meta.isSymbolicLink()) {
+        if (skipSymlinks) continue;
+        throw new Error("Cannot normalize a symlink at " + full + ".");
+      }
       if (meta.isDirectory()) visit(full);
       utimesSync(full, mtime, mtime);
     }

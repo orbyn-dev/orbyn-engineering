@@ -9,11 +9,14 @@ import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { api } from "../api";
 import { useEngineUpdates } from "./engineUpdates";
+import { makeEngine, makeInstanceStore } from "./workspace/tests/test-support";
 import { RuntimeExtras } from "./workspace/providerRuntimeExtras";
 
-const codex = { id: "codex", name: "Codex", tier: "native", installed: true, version: "0.166.0", latest: "0.167.0", auth: "logged_in", path: "/usr/local/bin/codex",
-  capabilities: {}, support: "tested", update_command: "npm install -g @openai/codex@latest", sign_in_command: null, updating: false, problem: null } as unknown as EngineStatus;
-const store = { instances: [], raw: [], disabled: false, save: async () => null } as never;
+const codex = makeEngine({
+  id: "codex", name: "Codex", version: "0.166.0", latest: "0.167.0", path: "/usr/local/bin/codex",
+  update_command: "npm install -g @openai/codex@latest",
+});
+const store = makeInstanceStore();
 const COMMAND = "npm install -g @openai/codex@latest";
 
 function outcome(patch: Partial<InstallOutcome> = {}): InstallOutcome {

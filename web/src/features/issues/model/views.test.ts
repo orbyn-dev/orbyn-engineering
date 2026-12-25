@@ -1,8 +1,9 @@
 import { afterEach, expect, it } from "vitest";
-import { addView, forgetView, matches, nameProblem, parseView, readViews, summary, viewOf, VIEWS_KEY } from "./views";
+import { addView, forgetView, matches, nameProblem, parseView, readViews, summary, viewOf, VIEWS_KEY, type SavedView } from "./views";
+import type { IssueQuery } from "../contract";
 
 afterEach(() => window.localStorage.removeItem(VIEWS_KEY));
-const good = { name: "A", state: "open", labels: ["bug"], assignee: "any", text: "", sort: "updated" };
+const good: SavedView = { name: "A", state: "open", labels: ["bug"], assignee: "any", text: "", sort: "updated" };
 
 it("issues-views-failed: parseView accepts exactly a view and nothing else, whatever was stored", () => {
   expect(parseView(good)).toEqual(good);
@@ -32,11 +33,11 @@ it("issues-views-save-refused: names are unique ignoring case, at most 40 charac
 });
 
 it("issues-views-menu: the summary names the tab, labels, assignee, search and sort", () => {
-  expect(summary({ ...good, state: "closed", labels: ["bug", "auth"], assignee: "none", text: "login", sort: "created" } as never)).toBe("Closed · labels bug, auth · unassigned · “login” · sort Created");
+  expect(summary({ ...good, state: "closed", labels: ["bug", "auth"], assignee: "none", text: "login", sort: "created" })).toBe("Closed · labels bug, auth · unassigned · “login” · sort Created");
 });
 
 it("issues-views-save: a search over the stored limits is cut so the saved view stays readable", () => {
-  const long = { tracker: "all", state: "open", labels: Array.from({ length: 60 }, (_, i) => `l${i}`), assignee: "any", text: "x".repeat(1500) } as unknown as Parameters<typeof viewOf>[1];
+  const long: IssueQuery = { tracker: null, state: "open", labels: Array.from({ length: 60 }, (_, i) => `l${i}`), assignee: "any", text: "x".repeat(1500), sort: "updated" };
   const view = viewOf("Big", long);
   expect(view.labels).toHaveLength(50);
   expect(view.text).toHaveLength(1000);
@@ -44,7 +45,7 @@ it("issues-views-save: a search over the stored limits is cut so the saved view 
 });
 
 it("issues-views-save: a view cut or deduped on save still matches the query it was saved from, so it is not shown as edited", () => {
-  const long = { tracker: "all", state: "open", labels: ["a", "a", "", ...Array.from({ length: 60 }, (_, i) => `l${i}`)], assignee: "any", text: `  ${"x".repeat(1500)}  ` } as unknown as Parameters<typeof viewOf>[1];
+  const long: IssueQuery = { tracker: null, state: "open", labels: ["a", "a", "", ...Array.from({ length: 60 }, (_, i) => `l${i}`)], assignee: "any", text: `  ${"x".repeat(1500)}  `, sort: "updated" };
   const saved = viewOf("Big", long);
   expect(matches(saved, long, true)).toBe(true);
   expect(matches(saved, { ...long, state: "closed" }, true)).toBe(false);

@@ -15,7 +15,6 @@ export {
   type BotFaceShape,
   type BotFaceStyle,
   type BotRole,
-  type BotShape,
   type BotState,
 } from "./bot-faces/types";
 export { useBotStateReaction } from "./bot-faces/useFaceMotion";

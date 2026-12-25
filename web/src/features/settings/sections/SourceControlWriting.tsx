@@ -115,7 +115,63 @@ export function WritingStyleControl({
   );
 }
 
-type FailedEdit = { message: string; edit: PreferenceEdit; canRetry: boolean; revision: string; membership: string };
+export type ScopedPreferenceFailure<TMeta> = TMeta & {
+  message: string;
+  canRetry: boolean;
+  membership: string;
+};
+
+/** Shared save/feedback/error-handling lifecycle for scoped preference controls. */
+export function useScopedPreferenceSave<TMeta>(
+  query: ProjectScopesQuery,
+  reload: () => void,
+) {
+  const [feedback, setFeedback] = useState<"saving" | "saved" | null>(null);
+  const [failure, setFailure] = useState<ScopedPreferenceFailure<TMeta> | null>(null);
+  const pending = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    if (feedback !== "saved") return;
+    const timer = window.setTimeout(() => setFeedback(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  const submit = (
+    disabled: boolean,
+    membership: string,
+    ifMatch: Record<string, string>,
+    edits: Record<string, PreferenceEdit>,
+    meta: TMeta,
+  ) => {
+    if (pending.current || disabled || Object.keys(edits).length === 0) return;
+    pending.current = true;
+    setFeedback("saving");
+    void updatePreferences({
+      scope: query,
+      membership_version: membership,
+      if_match: ifMatch,
+      edits,
+    }).then(() => {
+      useUi.getState().bumpPreferencesRevision();
+      if (mounted.current) {
+        setFailure(null);
+        setFeedback("saved");
+        reload();
+      }
+    }).catch((cause) => {
+      const { message, status } = toFailure(cause);
+      if (mounted.current) {
+        setFeedback(null);
+        setFailure({ ...meta, message, membership, canRetry: status !== 409 });
+      }
+    }).finally(() => {
+      pending.current = false;
+    });
+  };
+
+  return { feedback, failure, clearFailure: () => setFailure(null), submit };
+}
 
 export function SourceControlWriting() {
   const scope = useSettingsScope();
@@ -128,16 +184,7 @@ function ScopedWritingStyle({ query }: { query: ProjectScopesQuery }) {
   const showInheritance = scope?.inheritance ?? false;
   const list = useAsync(JSON.stringify([query, [KEY]]), (signal) =>
     queryPreferences({ scope: query, keys: [KEY] }, signal), { keep: true });
-  const [feedback, setFeedback] = useState<"saving" | "saved" | null>(null);
-  const [failure, setFailure] = useState<FailedEdit | null>(null);
-  const pending = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  useEffect(() => {
-    if (feedback !== "saved") return;
-    const timer = window.setTimeout(() => setFeedback(null), 2500);
-    return () => window.clearTimeout(timer);
-  }, [feedback]);
+  const { feedback, failure, clearFailure, submit } = useScopedPreferenceSave<{ edit: PreferenceEdit; revision: string }>(query, list.reload);
   if (list.status === "loading") return <Loading label="Loading settings" rows={2} />;
   if (list.status === "error") return <ErrorState title="Couldn't load settings" failure={list.error} onRetry={list.reload} />;
   const result = list.data;
@@ -146,30 +193,7 @@ function ScopedWritingStyle({ query }: { query: ProjectScopesQuery }) {
   const all = result.catalog.selection.kind === "all_projects";
   const disabled = feedback === "saving" || list.refreshing || result.catalog.selection.kind === "unavailable" || (!all && !row.project_scoped);
   const save = (target: ScopedPreferenceRow, edit: PreferenceEdit) => {
-    if (pending.current || disabled) return;
-    pending.current = true;
-    setFeedback("saving");
-    void updatePreferences({
-      scope: query,
-      membership_version: result.catalog.version,
-      if_match: { [KEY]: target.revision },
-      edits: { [KEY]: edit },
-    }).then(() => {
-      useUi.getState().bumpPreferencesRevision();
-      if (mounted.current) {
-        setFailure(null);
-        setFeedback("saved");
-        list.reload();
-      }
-    }).catch((cause) => {
-      const { message, status } = toFailure(cause);
-      if (mounted.current) {
-        setFeedback(null);
-        setFailure({ message, edit, revision: target.revision, membership: result.catalog.version, canRetry: status !== 409 });
-      }
-    }).finally(() => {
-      pending.current = false;
-    });
+    submit(disabled, result.catalog.version, { [KEY]: target.revision }, { [KEY]: edit }, { edit, revision: target.revision });
   };
   const title = settingsLabel("source-control-writing-style");
   const hasOverride = row.members.some((member) => member.view.source === "project");
@@ -225,7 +249,7 @@ function ScopedWritingStyle({ query }: { query: ProjectScopesQuery }) {
             {shownFailure.message}{" "}
             {retry
               ? <NativeButton size="sm" variant="ghost" disabled={disabled} onClick={() => save(row, retry)}>Retry</NativeButton>
-              : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={() => { setFailure(null); list.reload(); }}>Reload</NativeButton>}
+              : <NativeButton size="sm" variant="ghost" disabled={list.refreshing} onClick={() => { clearFailure(); list.reload(); }}>Reload</NativeButton>}
           </>
         )}
         actions={actions}

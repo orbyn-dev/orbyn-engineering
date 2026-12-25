@@ -180,10 +180,6 @@ html.window-translucent[data-window-frame="windows"] .shell[data-nav][data-ide-i
   background: var(--sel);
   color: var(--t1);
 }
-.window-menu-trigger:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: -2px;
-}
 /* Flush against one another and the top-right corner. The box is the whole bar height so the drag
    layer treats the area under the controls as no-drag. */
 .window-controls {
@@ -248,10 +244,6 @@ html.window-translucent[data-window-frame="windows"] .shell[data-nav][data-ide-i
 .window-controls[data-inactive] .window-control-close:hover,
 .window-controls[data-inactive] .window-control-close:active {
   color: var(--color-onDangerFill);
-}
-.window-control:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: -2px;
 }
 /* Maximized, the window has no corner to round: the page draws no corner in any state, and
    data-maximized is carried for the shell and the tests. */

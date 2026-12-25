@@ -15,10 +15,11 @@ import {
   clampTerminalHeight, maxTerminalHeight, readStoredTerminalHeight, TERMINAL_DEFAULT_HEIGHT,
   TERMINAL_MIN_HEIGHT, TerminalResizer, writeStoredTerminalHeight,
 } from "./terminal/TerminalResizer";
-import { ExplorerTool, GitTool, SearchTool } from "./tools/CodeTools";
+import { ExplorerTool, SearchTool } from "./tools/CodeTools";
 import { FilePicker, type Command } from "./tools/FilePicker";
 import { ConflictResolverPane } from "./tools/sourceControl/ConflictResolverPane";
 import { DiffViewerPane } from "./tools/sourceControl/DiffViewerPane";
+import { SourceControlTool } from "./tools/sourceControl/SourceControlTool";
 import { resolveCheckoutThreadId } from "./tools/sourceControl/sourceControlApi";
 import { useWorkbenchDiffSync } from "./tools/sourceControl/useWorkbenchDiffSync";
 import { useExplorerOpen } from "./tools/useExplorerOpen";
@@ -338,7 +339,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     );
   }
 
-  const ToolPanel = tool === "Explorer" ? ExplorerTool : tool === "Search" ? SearchTool : GitTool;
+  const ToolPanel = tool === "Explorer" ? ExplorerTool : tool === "Search" ? SearchTool : SourceControlTool;
   const conflict = current?.conflict;
   const deletedOnDisk = current?.conflictKind === "deleted_on_disk";
   const currentConflicted = !!conflict || deletedOnDisk;
@@ -571,13 +572,9 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
       <WorkbenchDialogs
         session={session}
         closeDoc={closeDoc}
-        comparing={false}
-        conflict={conflict}
-        current={current}
         locked={locked}
         onDismissClose={() => setClosing(undefined)}
         onSaveBeforeClose={saveBeforeClose}
-        onDismissCompare={() => setComparing(false)}
       />
       {comparing && conflict && current && (
         <ConflictResolverPane

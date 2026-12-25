@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../../api/client";
+import { ApiFailure, api } from "../../api/client";
 import type { EngineControlMatrixEntry } from "../../generated/EngineControlMatrixEntry";
 import type { ProviderReadiness } from "../../generated/ProviderReadiness";
 import type { ReadinessStep } from "../../generated/ReadinessStep";
@@ -9,6 +9,7 @@ interface EngineEntry {
   readiness: ProviderReadiness | null;
   loading: boolean;
   error: string | null;
+  unsupported: boolean;
   listeners: Set<() => void>;
   pending: Promise<ProviderReadiness | null> | null;
   pendingRefresh: boolean;
@@ -20,6 +21,11 @@ const entries = new Map<string, EngineEntry>();
 const forcedBatch = new Set<string>();
 let matrixPromise: Promise<EngineControlMatrixEntry[]> | null = null;
 
+/** Clear memoized 404 readiness states (for tests). */
+export function resetEngineReadiness404Cache(): void {
+  for (const target of entries.values()) target.unsupported = false;
+}
+
 function messageOf(cause: unknown): string {
   return cause instanceof Error && cause.message ? cause.message : "Couldn't read provider readiness.";
 }
@@ -27,7 +33,7 @@ function messageOf(cause: unknown): string {
 function entry(engine: string): EngineEntry {
   let found = entries.get(engine);
   if (!found) {
-    found = { readiness: null, loading: false, error: null, listeners: new Set(), pending: null, pendingRefresh: false, sequence: 0 };
+    found = { readiness: null, loading: false, error: null, unsupported: false, listeners: new Set(), pending: null, pendingRefresh: false, sequence: 0 };
     entries.set(engine, found);
   }
   return found;
@@ -47,11 +53,17 @@ function startRead(engine: string, refreshProbe: boolean): Promise<ProviderReadi
   publish(engine, { loading: true, error: null });
   const started: Promise<ProviderReadiness | null> = api.readiness(engine, undefined, refreshProbe).then(
     (record) => {
-      if (target.sequence === sequence) publish(engine, { readiness: record, loading: false, error: null });
+      if (target.sequence === sequence) {
+        target.unsupported = false;
+        publish(engine, { readiness: record, loading: false, error: null });
+      }
       return record;
     },
     (cause) => {
-      if (target.sequence === sequence) publish(engine, { loading: false, error: messageOf(cause) });
+      if (target.sequence === sequence) {
+        target.unsupported = cause instanceof ApiFailure && cause.status === 404;
+        publish(engine, { loading: false, error: messageOf(cause) });
+      }
       return null;
     },
   ).finally(() => {
@@ -88,7 +100,7 @@ export function refreshEngineReadiness(engine: string): Promise<ProviderReadines
 
 function ensureLoaded(engine: string): void {
   const target = entry(engine);
-  if (target.pending || target.loading) return;
+  if (target.pending || target.loading || target.unsupported) return;
   void startRead(engine, false);
 }
 
@@ -128,6 +140,16 @@ export function useEngineReadiness(
 
 /** Subscribes to shared readiness records for a dynamic list of engines without breaking hook order. */
 export function useEnginesReadiness(engineIds: readonly string[]): Record<string, ProviderReadiness | null> {
+  const states = useEnginesReadinessStates(engineIds);
+  const snapshot: Record<string, ProviderReadiness | null> = {};
+  for (const id of engineIds) snapshot[id] = states[id]?.readiness ?? null;
+  return snapshot;
+}
+
+/** Subscribes to full shared readiness states (record, loading, error) for a dynamic list of engines. */
+export function useEnginesReadinessStates(
+  engineIds: readonly string[],
+): Record<string, Omit<EngineReadinessState, "refresh">> {
   const [, setRevision] = useState(0);
   const key = engineIds.join("\0");
   useEffect(() => {
@@ -143,8 +165,11 @@ export function useEnginesReadiness(engineIds: readonly string[]): Record<string
       for (const id of ids) entry(id).listeners.delete(bump);
     };
   }, [key]);
-  const snapshot: Record<string, ProviderReadiness | null> = {};
-  for (const id of engineIds) snapshot[id] = entry(id).readiness;
+  const snapshot: Record<string, Omit<EngineReadinessState, "refresh">> = {};
+  for (const id of engineIds) {
+    const target = entry(id);
+    snapshot[id] = { readiness: target.readiness, loading: target.loading, error: target.error };
+  }
   return snapshot;
 }
 export interface EngineCapabilitiesState {

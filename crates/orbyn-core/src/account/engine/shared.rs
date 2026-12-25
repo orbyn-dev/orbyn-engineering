@@ -1,7 +1,7 @@
 //! What the account half and the sync half share: the client, the Engine's state and where its
 //! snapshot is kept.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use orbyn_device_client as dc;
 use tokio::sync::{Mutex, MutexGuard};
@@ -15,7 +15,7 @@ pub(super) struct Shared<T, S, C> {
     engine: Mutex<Option<dc::Engine>>,
     snapshots: Arc<dyn SnapshotStore>,
     /// The name this device's stamps carry, known once the Engine is open.
-    tag: OnceLock<String>,
+    tag: std::sync::Mutex<Option<String>>,
     /// Zone keys this device owes a device it just approved, because sending them failed.
     owed: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
     /// A wipe was started and the keys could not all be deleted. Nothing opens the client again
@@ -37,7 +37,7 @@ where
             client,
             engine: Mutex::new(None),
             snapshots,
-            tag: OnceLock::new(),
+            tag: std::sync::Mutex::new(None),
             owed: std::sync::Mutex::default(),
             wipe_owed: std::sync::atomic::AtomicBool::new(false),
         }
@@ -66,7 +66,7 @@ where
                 }
             };
             let now = u64::try_from(unix_secs()).unwrap_or(0).saturating_mul(1000);
-            let _ = self.tag.set(format!("{:016x}", opened.tick(now).device));
+            *self.tag_lock() = Some(format!("{:016x}", opened.tick(now).device));
             *guard = Some(opened);
         }
         Ok(guard)
@@ -93,6 +93,7 @@ where
         self.wipe_owed
             .store(true, std::sync::atomic::Ordering::SeqCst);
         *engine = None;
+        *self.tag_lock() = None;
         self.owed().clear();
         self.snapshots.clear();
         let cleared = self.client.store().clear();
@@ -106,7 +107,13 @@ where
     }
 
     pub(super) fn tag(&self) -> Option<String> {
-        self.tag.get().cloned()
+        self.tag_lock().clone()
+    }
+
+    fn tag_lock(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.tag
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn owed(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, String>> {

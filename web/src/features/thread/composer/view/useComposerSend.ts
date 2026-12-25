@@ -59,7 +59,7 @@ export function useComposerSend({
   attachments: readonly ShownAttachment[];
   setAttachments: Dispatch<SetStateAction<ShownAttachment[]>>;
   transcripts: { ids: readonly string[]; consume: () => void };
-  routeChannelPost: (prompt: string, hasOutboundAttachments: boolean) => Promise<ChannelRouteOutcome>;
+  routeChannelPost: (prompt: string) => Promise<ChannelRouteOutcome>;
   gate: { clear: () => void; onSendFailure: (failure: unknown) => boolean };
   openGoal: () => void;
   beforeSend?: () => Promise<void>;
@@ -188,8 +188,7 @@ export function useComposerSend({
     setError(null);
     if (!withoutApprovals) gate.clear();
     try {
-      const hasOutboundAttachments = attachments.length > 0 || transcripts.ids.length > 0;
-      const routeOutcome = await routeChannelPost(prompt.trim(), hasOutboundAttachments);
+      const routeOutcome = await routeChannelPost(prompt.trim());
       if (routeOutcome === "blocked") return false;
       await beforeSend?.();
       // Claude hears a typed reply as the reason it was declined, so nothing is queued.

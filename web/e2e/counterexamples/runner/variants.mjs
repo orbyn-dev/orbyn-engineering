@@ -11,40 +11,10 @@
 //   service binary (the shared --orbynd stays the default for slots without one).
 //
 // See README.md for the map schema and the build-stamp formula.
-import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import process from "node:process";
-
-const SLOTS = ["base", "a", "b", "combined"];
-
-function sha256(data) {
-  return createHash("sha256").update(data).digest("hex");
-}
-
-function git(root, args) {
-  const run = spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
-  return run.status === 0 ? run.stdout.trim() : null;
-}
-
-function treeState(root) {
-  if (!existsSync(root)) return null;
-  const commit = git(root, ["rev-parse", "HEAD"]);
-  const tree = git(root, ["rev-parse", "HEAD^{tree}"]);
-  const status = git(root, ["status", "--porcelain"]);
-  if (!commit || !tree || status === null) return null;
-  return { commit, tree, treeDigest: sha256(`tree:${tree}\nstatus:${status}`), clean: status === "" };
-}
-
-const validBuilder = (builder) =>
-  typeof builder === "string" && builder.trim().length > 0 && builder.length <= 200 &&
-  ![...builder].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
-
-function arg(flag) {
-  const at = process.argv.indexOf(flag);
-  return at > 1 && at + 1 < process.argv.length ? process.argv[at + 1] : null;
-}
+import { SLOTS, argValue as arg, treeState, validBuilder } from "./runner-process.mjs";
 
 function fail(message) {
   process.stderr.write(`${message}\n`);

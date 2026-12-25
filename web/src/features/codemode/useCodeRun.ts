@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { create } from "zustand";
 import { getCodeRun } from "./api";
 import type { CodeRunRecord } from "./types";
@@ -17,7 +17,7 @@ const inflight = new Map<string, Promise<void>>();
 const settled = (record: CodeRunRecord | undefined) => record !== undefined && (record.status === "completed" || record.status === "error");
 
 /** One read of a run record, shared by every block that shows the run. (Maps and sets, not plain objects: a run id comes from a model and may be `__proto__`.) A failed read marks the run missing; it never throws. */
-function refresh(runId: string): Promise<void> {
+export function refreshCodeRun(runId: string): Promise<void> {
   const open = inflight.get(runId);
   if (open) return open;
   const read = getCodeRun(runId)
@@ -49,9 +49,21 @@ export function applyCodeRun(record: CodeRunRecord): void {
   });
 }
 
-/** Reads a run again now, as the two-second poll does. A failed read marks it missing and never throws. */
-export function refreshCodeRun(runId: string): Promise<void> {
-  return refresh(runId);
+/** Polls on an interval while active and the document is visible, re-polling on visibility return. */
+export function useVisibilityPoll(active: boolean, tick: () => void, immediate = false): void {
+  useEffect(() => {
+    if (!active) return;
+    const poll = () => {
+      if (!document.hidden) tick();
+    };
+    if (immediate) tick();
+    const timer = setInterval(poll, POLL_MS);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [active, tick, immediate]);
 }
 
 /**
@@ -62,23 +74,10 @@ export function refreshCodeRun(runId: string): Promise<void> {
 export function useCodeRun(runId: string | null, keepWatching = false): CodeRunRecord | null {
   const record = useRuns((state) => (runId ? state.records.get(runId) : undefined));
   const missing = useRuns((state) => !!runId && state.missing.has(runId));
-  const watching = !missing && (keepWatching || !settled(record));
-  useEffect(() => {
-    if (!runId || !watching) return;
-    const tick = () => void refresh(runId);
-    const poll = () => {
-      if (!document.hidden) tick();
-    };
-    const onVisibilityChange = () => {
-      if (!document.hidden) tick();
-    };
-    tick();
-    const timer = setInterval(poll, POLL_MS);
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [runId, watching]);
+  const watching = Boolean(runId) && !missing && (keepWatching || !settled(record));
+  const tick = useCallback(() => {
+    if (runId) void refreshCodeRun(runId);
+  }, [runId]);
+  useVisibilityPoll(watching, tick, true);
   return record ?? null;
 }

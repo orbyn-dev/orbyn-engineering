@@ -156,13 +156,14 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
     if (repoPulls.active) repoPulls.reload();
     else void list.reload();
   };
+  const currentRefresh = useRef(refresh);
+  currentRefresh.current = refresh;
   // Coming back from a pull request, by any way, reads the list again: what it did may have changed a row.
   const wasOpen = useRef(false);
   const open = addressed !== null;
   useEffect(() => {
-    if (wasOpen.current && !open) refresh();
+    if (wasOpen.current && !open) currentRefresh.current();
     wasOpen.current = open;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   /** The row may leave the list: focus goes to the row now in its place, or else the heading. */
   const afterRowAction = (entry: PullRowEntry) => {
@@ -226,8 +227,6 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
       (failure: unknown) => pushToast(`Couldn't do that. ${toFailure(failure).message}`),
     );
   };
-  const currentRefresh = useRef(refresh);
-  currentRefresh.current = refresh;
   const closePicked = async () => {
     if (closingPicked || !picked.length) return;
     setClosingPicked(true);
@@ -311,7 +310,7 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
   };
   const refreshButton = (
     <IconButton label="Refresh" aria-busy={loading || refreshing || undefined} onClick={refreshByPerson}>
-      {loading || refreshing ? <i className="pulls-refresh-spin spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}
+      {loading || refreshing ? <i className="pull-spin spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}
     </IconButton>
   );
   const emptyCols = emptyColumns(rows, details.byKey, viewers);

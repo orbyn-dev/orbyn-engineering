@@ -5,6 +5,8 @@ mod history_proto;
 pub(crate) mod limits;
 mod limits_parse;
 #[cfg(test)]
+mod limits_tests;
+#[cfg(test)]
 mod tests;
 
 #[allow(unused_imports)]

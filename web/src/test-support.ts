@@ -1,5 +1,6 @@
 /** Serves the mock API through a stubbed fetch, including a live SSE stream. */
 import { vi } from "vitest";
+import type { Thread } from "./api/types";
 import { withoutSharedStream } from "./api/streamHub";
 import { createMockApi, type MockApi } from "../mock/api";
 
@@ -134,4 +135,32 @@ export function setViewportWidth(width: number) {
       dispatchEvent: () => false,
     };
   });
+}
+
+export type TauriInvoke = (command: string, args?: Record<string, unknown>) => unknown;
+
+/** Installs or clears `window.__TAURI_INTERNALS__` for desktop bridge tests. */
+export function withTauriBridge(invoke?: TauriInvoke) {
+  const win = window as unknown as { __TAURI_INTERNALS__?: { invoke: TauriInvoke } };
+  if (invoke) win.__TAURI_INTERNALS__ = { invoke };
+  else delete win.__TAURI_INTERNALS__;
+}
+
+/** Builds a complete `ThreadLifecycle` fixture with optional overrides. */
+export function makeLifecycle(
+  patch: Partial<NonNullable<Thread["lifecycle"]>> = {},
+): NonNullable<Thread["lifecycle"]> {
+  return {
+    pinned_at: null,
+    archived_at: null,
+    settled_at: null,
+    snoozed_until: null,
+    unread: false,
+    auto_settle: null,
+    position: 0,
+    parent_thread_id: null,
+    relation: null,
+    permission_mode: "supervised",
+    ...patch,
+  };
 }

@@ -328,13 +328,17 @@ impl crate::app::Core {
     }
 }
 
+async fn run_sample_once(work: impl FnOnce() + Send + 'static) {
+    let _ = tokio::task::spawn_blocking(work).await;
+}
+
 /// Takes a sample now and one a minute after that, for the life of the runtime.
 pub fn start_sampling() {
     tokio::spawn(async {
         let mut tick = tokio::time::interval(SAMPLE_EVERY);
         loop {
             tick.tick().await;
-            sample();
+            run_sample_once(sample).await;
         }
     });
 }
@@ -551,5 +555,20 @@ mod tests {
             keep(&mut ring, entry, 3);
         }
         assert_eq!(ring, [1, 2, 3]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn run_sample_once_offloads_off_tokio_worker_thread() {
+        let worker_thread = std::thread::current().id();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        run_sample_once(move || {
+            let _ = tx.send(std::thread::current().id());
+        })
+        .await;
+        let sample_thread = rx.await.unwrap();
+        assert_ne!(
+            sample_thread, worker_thread,
+            "sampling must execute on Tokio's blocking pool, not the async worker thread"
+        );
     }
 }

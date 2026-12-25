@@ -9,10 +9,10 @@ import { useUi } from "../../../product/state/ui";
 import { Button, IconButton } from "../../../ui/controls";
 import { ToolbarPopover } from "../../pulls";
 import { issuesApi, useTrackers } from "../api";
-import type { IssueRef } from "../contract";
+import { TRACKER_NAMES, type IssueRef } from "../contract";
 import { IssueGlyph } from "../list/IssueGlyph";
 import { useThreadIssues } from "../model/links";
-import { notFoundWords, numberOf, refKey, trackerName } from "../model/model";
+import { notFoundWords, numberOf, refKey, stateWord } from "../model/model";
 
 const LONG_PRESS_MS = 500;
 
@@ -53,8 +53,8 @@ function Row({ thread, issue, phone, onOpen, onUnlinked }: { thread: Thread; iss
       >
         <span className="iss-prow-title"><span className="iss-key">{issue.display_key}</span><b>{issue.title}</b></span>
         <span className="iss-prow-meta">
-          <span className="iss-state"><IssueGlyph state={issue.state} size={12} />{issue.state.category === "open" ? "Open" : issue.state.close_reason === "not_planned" ? "Closed as not planned" : "Closed"}</span>
-          <span>{trackerName(issue.tracker)}</span>
+          <span className="iss-state"><IssueGlyph state={issue.state} size={12} />{stateWord(issue.state)}</span>
+          <span>{TRACKER_NAMES[issue.tracker]}</span>
           {issue.labels.slice(0, 3).map((label, at) => <span key={`${at}:${label.name}`} className="iss-label">{label.name}</span>)}
         </span>
       </button>
@@ -74,15 +74,30 @@ export function LinkForm({ thread, onDone, onCancel }: { thread: Thread; onDone(
   const [options, setOptions] = useState<IssueRef[]>([]);
   const [chosen, setChosen] = useState<IssueRef | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Search as the person types, after a short pause, and ignore an answer that a newer search has passed.
   const latest = useRef(0);
   useEffect(() => {
     const text = value.trim();
     const id = ++latest.current;
+    setSearchError(null);
     if (!text) { setOptions([]); return; }
     const timer = setTimeout(() => {
-      issuesApi().find(text).then((found) => { if (id === latest.current) setOptions(found); }, () => { if (id === latest.current) setOptions([]); });
+      issuesApi().find(text).then(
+        (found) => {
+          if (id === latest.current) {
+            setOptions(found);
+            setSearchError(null);
+          }
+        },
+        (failure: unknown) => {
+          if (id === latest.current) {
+            setOptions([]);
+            setSearchError(toFailure(failure).message);
+          }
+        },
+      );
     }, 150);
     return () => clearTimeout(timer);
   }, [value]);
@@ -93,6 +108,7 @@ export function LinkForm({ thread, onDone, onCancel }: { thread: Thread; onDone(
     setError(null);
     let target = chosen;
     if (!target) {
+      if (searchError) { setError(searchError); return; }
       const text = value.trim();
       const exact = options.filter((option) => numberOf(text) !== null ? option.key === numberOf(text) : option.display_key.toLowerCase() === text.toLowerCase());
       if (exact.length === 1) target = exact[0]!;
@@ -126,8 +142,8 @@ export function LinkForm({ thread, onDone, onCancel }: { thread: Thread; onDone(
           aria-autocomplete="list"
           autoFocus
           value={value}
-          data-invalid={error ? "" : undefined}
-          onChange={(event) => { setValue(event.target.value); setChosen(null); setError(null); }}
+          data-invalid={error || searchError ? "" : undefined}
+          onChange={(event) => { setValue(event.target.value); setChosen(null); setError(null); setSearchError(null); }}
         />
       </label>
       {options.length > 0 ? (
@@ -135,12 +151,12 @@ export function LinkForm({ thread, onDone, onCancel }: { thread: Thread; onDone(
           {options.map((option) => (
             <li key={refKey(option)} role="option" aria-selected={chosen !== null && refKey(chosen) === refKey(option)} tabIndex={-1} onClick={() => { setChosen(option); setValue(`${option.display_key} ${option.title}`); setOptions([option]); }}>
               <span className="iss-key">{option.display_key}</span><b>{option.title}</b>
-              <span className="iss-state"><IssueGlyph state={option.state} size={12} />{option.state.category === "open" ? "Open" : "Closed"}</span><span className="iss-quiet">{trackerName(option.tracker)}</span>
+              <span className="iss-state"><IssueGlyph state={option.state} size={12} />{stateWord(option.state)}</span><span className="iss-quiet">{TRACKER_NAMES[option.tracker]}</span>
             </li>
           ))}
         </ul>
       ) : <p className="iss-quiet">Search by number or words. Or paste an issue link.</p>}
-      {error ? <p className="iss-link-error" role="alert">{error}</p> : null}
+      {error ?? searchError ? <p className="iss-link-error" role="alert">{error ?? searchError}</p> : null}
       <div className="iss-link-acts">
         <Button small onClick={onCancel}>Cancel</Button>
         <Button small tone="primary" type="submit" busy={busy}>Link</Button>
@@ -169,7 +185,7 @@ function IssueList({ thread, anchor, onOpen, sheet = false }: { thread: Thread; 
     <div className="iss-pop" ref={root} data-sheet={sheet || undefined}>
       <div className="iss-pop-head">{issues.length === 1 ? "1 linked issue" : `${issues.length} linked issues`}</div>
       {issues.map((issue) => <Row key={refKey(issue)} thread={thread} issue={issue} phone={phone} onOpen={onOpen} onUnlinked={() => onUnlinked(issue)} />)}
-      <button type="button" className="iss-link-open" aria-expanded={linking} onClick={() => setLinking(true)}><Plus size={14} aria-hidden />Link an issue…</button>
+      <button type="button" className="iss-link-open" aria-expanded={false} onClick={() => setLinking(true)}><Plus size={14} aria-hidden />Link an issue…</button>
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { boxOf, type Box } from "./support/layout";
 
 /**
  * Two design frames at a 640 px window, measured in a real layout (unlike jsdom tests that
@@ -14,19 +15,10 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 const WIDTH = 640;
 const HEIGHT = 720;
 
-type Box = { x: number; y: number; width: number; height: number };
-
-async function boxOf(locator: Locator): Promise<Box> {
-  const box = await locator.boundingBox();
-  expect(box, "the element has a box").not.toBeNull();
-  return box!;
-}
-
 /** The box lies inside the window, with a pixel of rounding room. */
-function expectInsideWindow(box: Box, label: string, vertical = true) {
+function expectInsideWindow(box: Box, label: string) {
   expect(box.x, `${label}: left edge`).toBeGreaterThanOrEqual(-1);
   expect(box.x + box.width, `${label}: right edge`).toBeLessThanOrEqual(WIDTH + 1);
-  if (!vertical) return; // a page or list that scrolls down may hold content below the window
   expect(box.y, `${label}: top edge`).toBeGreaterThanOrEqual(-1);
   expect(box.y + box.height, `${label}: bottom edge`).toBeLessThanOrEqual(HEIGHT + 1);
 }

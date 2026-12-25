@@ -284,8 +284,19 @@ fn listeners_are_read_from_each_tool() {
         [(12, "node".to_owned(), 3000), (30, "vite".to_owned(), 5173)]
     );
     let netstat = "  TCP    127.0.0.1:8080   0.0.0.0:0   LISTENING   4242\n\
+                       TCP    [::1]:8080       [::]:0      LISTENING   4242\n\
+                       TCP    0.0.0.0:3000     0.0.0.0:0   LISTENING   5151\n\
+                       TCP    [::]:5173        [::]:0      LISTENING   6161\n\
+                       TCP    192.168.1.50:9090 0.0.0.0:0  LISTENING   7171\n\
                        TCP    10.0.0.1:50000   1.2.3.4:443   ESTABLISHED   7\n";
-    assert_eq!(parse_netstat(netstat), [(4242, String::new(), 8080)]);
+    assert_eq!(
+        parse_netstat(netstat),
+        [
+            (4242, String::new(), 8080),
+            (5151, String::new(), 3000),
+            (6161, String::new(), 5173),
+        ]
+    );
 }
 
 #[test]

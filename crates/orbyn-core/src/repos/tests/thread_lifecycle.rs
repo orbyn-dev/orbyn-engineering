@@ -252,3 +252,73 @@ async fn a_repository_leaves_a_thread_only_when_it_is_not_primary_and_holds_noth
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn pull_repo_defaults_to_first_thread_repo_when_project_is_absent() {
+    let dir = TempDir::new();
+    let (core, project, repo_a_id, _main, _repo_a) = two_trusted(&dir).await;
+    let repo_b_dir = repo(&dir.path().join("repo-b"));
+    let repo_b = core
+        .add_repo_folder(
+            &project,
+            AddRepoFolder {
+                path: repo_b_dir.to_string_lossy().into_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    core.trust_repo(&project, &repo_b.id).await.unwrap();
+
+    // Multi-repo thread containing only secondary repositories (not the project repo itself).
+    let thread = core
+        .start_repo_thread(
+            &project,
+            start_input(&[(&repo_a_id, "main"), (&repo_b.id, "main")]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        core.pull_repo(&thread.id).unwrap(),
+        repo_a_id,
+        "pull_repo must match scoped_thread and diff_repo by falling back to thread_repos[0]"
+    );
+    assert_eq!(
+        core.diff_repo(&thread.id, None).unwrap().as_deref(),
+        Some(repo_a_id.as_str())
+    );
+}
+
+#[tokio::test]
+async fn create_repo_skips_project_taken_names_on_clone_dir_disk_collision() {
+    let dir = TempDir::new();
+    let (core, project, _other_id, _main, _other) = two_trusted(&dir).await;
+    // Add an external folder named `app-2` to the project.
+    let external = repo(&dir.path().join("app-2"));
+    let added = core
+        .add_repo_folder(
+            &project,
+            AddRepoFolder {
+                path: external.to_string_lossy().into_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(added.name, "app-2");
+
+    // Pre-create an unrelated folder named `app` inside the clone directory to force a disk collision.
+    let clone_dir = core
+        .repos_view(&project)
+        .await
+        .unwrap()
+        .clone_directory
+        .unwrap();
+    std::fs::create_dir_all(Path::new(&clone_dir).join("app")).unwrap();
+
+    // Creating `app` collides with `app` on disk and must skip `app-2` (already taken in project),
+    // landing on `app-3`.
+    let created = core
+        .create_repo(&project, orbyn_contracts::CreateRepo { name: "app".into() })
+        .await
+        .unwrap();
+    assert_eq!(created.name, "app-3");
+}

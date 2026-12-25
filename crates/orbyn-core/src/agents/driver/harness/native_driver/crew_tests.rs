@@ -222,3 +222,45 @@ async fn host_serialization_privileges_budget_and_unknown_replay_block() {
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn temp_checkout_prepare_and_cleanup_run_off_tokio_worker() {
+    let worker_tid = std::thread::current().id();
+    let dir = TempDir::new();
+    let src = dir.path().join("src-repo");
+    std::fs::create_dir_all(src.join("nested")).unwrap();
+    std::fs::write(src.join("nested/file.txt"), b"hello crew").unwrap();
+    let run_dir = dir.path().join("run");
+
+    let _ = super::crew_worker::take_checkout_threads();
+    let guard = super::crew_worker::TempCheckoutGuard::prepare_async(
+        run_dir,
+        "run-1".into(),
+        "task-1".into(),
+        src,
+    )
+    .await
+    .expect("prepare_async");
+    let isolated_path = guard.path().to_path_buf();
+    assert_eq!(
+        std::fs::read(isolated_path.join("nested/file.txt")).unwrap(),
+        b"hello crew"
+    );
+    guard.cleanup().await;
+    assert!(
+        !isolated_path.exists(),
+        "cleanup must remove isolated checkout before returning"
+    );
+    let (prepare_tid, cleanup_tid) = super::crew_worker::take_checkout_threads();
+    assert!(prepare_tid.is_some() && cleanup_tid.is_some());
+    assert_ne!(
+        prepare_tid,
+        Some(worker_tid),
+        "TempCheckoutGuard::prepare_async must run off the Tokio worker thread"
+    );
+    assert_ne!(
+        cleanup_tid,
+        Some(worker_tid),
+        "TempCheckoutGuard::cleanup must run off the Tokio worker thread"
+    );
+}

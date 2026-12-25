@@ -10,52 +10,24 @@ import { installMockFetch } from "../../../test-support";
 import { useAttention } from "../../panels/terminal/attention/store";
 import { Sidebar } from "./Sidebar";
 import "./DeleteThreadsDialog"; // Preload the real chunk before timing the interaction.
-
-const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
-  pinned_at: null,
-  archived_at: null,
-  settled_at: null,
-  snoozed_until: null,
-  unread: false,
-  auto_settle: null,
-  position: 0,
-  parent_thread_id: null,
-  relation: null,
-  permission_mode: "supervised",
-  ...patch,
-});
-
-const project = (id: string, name: string): Project => ({
-  id,
-  name,
-  path: `/code/${name.toLowerCase()}`,
-  trusted: true,
-  is_git: true,
-  created_at: "2026-01-01T00:00:00Z",
-  managed: false,
-  scratch: false,
-});
+import { makeSidebarProject as project, makeSidebarThread } from "./tests/test-support";
 
 const NOW = Date.now();
 const iso = (offsetMs: number) => new Date(NOW + offsetMs).toISOString();
 
-const thread = (id: string, title: string, patch: Partial<Thread> = {}, life: Partial<ThreadLifecycle> = {}): Thread => ({
-  id,
-  project_id: "p1",
-  title,
-  engine: "claude",
-  model: null,
-  cwd: `/code/${id}`,
-  worktree: null,
-  skill_profile: null,
-  active_run: null,
-  last_run_state: "completed",
-  created_at: iso(-3_600_000),
-  updated_at: iso(-60_000),
-  scratch: false,
-  lifecycle: lifecycle(life),
-  ...patch,
-});
+const thread = (id: string, title: string, patch: Partial<Thread> = {}, life: Partial<ThreadLifecycle> = {}): Thread =>
+  makeSidebarThread(
+    {
+      id,
+      title,
+      cwd: `/code/${id}`,
+      last_run_state: "completed",
+      created_at: iso(-3_600_000),
+      updated_at: iso(-60_000),
+      ...patch,
+    },
+    life,
+  );
 
 const load = (threads: Thread[], projects: Project[] = [project("p1", "Alpha")]) => {
   const byId = Object.fromEntries(threads.map((t) => [t.id, t]));
@@ -120,7 +92,7 @@ describe("the sidebar while the lists load", () => {
       threads: {},
     });
     render(<Sidebar route={home} />);
-    expect(screen.getByText("Couldn't load threads")).toBeVisible();
+    expect(screen.getByText("Couldn't load chats")).toBeVisible();
   });
 });
 
@@ -160,7 +132,7 @@ describe("the flat thread list", () => {
     load([thread("t1", "Pinned one", {}, { pinned_at: iso(-1000) })]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: "Unpin thread" }));
+    await user.click(screen.getByRole("button", { name: "Unpin chat" }));
     await waitFor(() => expect(calls("PATCH", "/api/threads/t1")).toHaveLength(1));
     expect(JSON.parse(String(calls("PATCH", "/api/threads/t1")[0]?.[1]?.body))).toMatchObject({ pinned: false });
   });
@@ -169,7 +141,7 @@ describe("the flat thread list", () => {
     load([thread("t1", "Fix login")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: "Settle thread" }));
+    await user.click(screen.getByRole("button", { name: "Settle chat" }));
     await waitFor(() => expect(calls("PATCH", "/api/threads/t1")).toHaveLength(1));
     expect(JSON.parse(String(calls("PATCH", "/api/threads/t1")[0]?.[1]?.body))).toMatchObject({ settled: true });
   });
@@ -187,8 +159,8 @@ describe("the flat thread list", () => {
     });
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(await screen.findByRole("button", { name: "Snooze thread" }));
-    const menu = await screen.findByRole("menu", { name: "Snooze thread" });
+    await user.click(await screen.findByRole("button", { name: "Snooze chat" }));
+    const menu = await screen.findByRole("menu", { name: "Snooze chat" });
     await waitFor(() => expect(within(menu).getByRole("menuitem", { name: /^Later today/ })).toBeVisible());
     const items = within(menu).getAllByRole("menuitem");
     expect(items.some((item) => item.textContent === "Custom…")).toBe(true);
@@ -202,7 +174,7 @@ describe("the flat thread list", () => {
     load([thread("t1", "Fix login")]);
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
-    await user.click(screen.getByRole("button", { name: "Snooze thread" }));
+    await user.click(screen.getByRole("button", { name: "Snooze chat" }));
     await user.click(await screen.findByRole("menuitem", { name: "Custom…" }));
     expect(await screen.findByRole("dialog")).toBeVisible();
   });
@@ -212,7 +184,7 @@ describe("the flat thread list", () => {
     const user = userEvent.setup();
     render(<Sidebar route={home} />);
     expect(screen.getByText("Snoozed", { selector: ".group-head span" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Wake thread now" }));
+    await user.click(screen.getByRole("button", { name: "Wake chat now" }));
     await waitFor(() => expect(calls("PATCH", "/api/threads/t1")).toHaveLength(1));
   });
 
@@ -229,7 +201,7 @@ describe("the flat thread list", () => {
     await user.click(screen.getByRole("button", { name: "Show 3 more" }));
     expect(screen.getAllByRole("link", { name: /Done \d\d/ })).toHaveLength(13);
     expect(screen.queryByRole("button", { name: /Show \d+ more/ })).toBeNull();
-    await user.click(screen.getAllByRole("button", { name: "Un-settle thread" })[0] as HTMLElement);
+    await user.click(screen.getAllByRole("button", { name: "Un-settle chat" })[0] as HTMLElement);
     await waitFor(() => expect(calls("PATCH", "/api/threads/s0")).toHaveLength(1));
     expect(JSON.parse(String(calls("PATCH", "/api/threads/s0")[0]?.[1]?.body))).toMatchObject({ settled: false });
   });
@@ -399,11 +371,14 @@ describe("selecting and acting on threads", () => {
     three();
     render(<Sidebar route={home} />);
     fireEvent.click(link(/Alpha one/), { ctrlKey: true });
+    fireEvent.click(link(/Beta two/), { ctrlKey: true });
+    expect(selectedIds().sort()).toEqual(["t1", "t2"]);
     fireEvent.keyDown(document, { key: "Escape" });
+    expect(selectedIds()).toEqual([]);
+    fireEvent.click(link(/Alpha one/), { ctrlKey: true });
+    expect(selectedIds()).toEqual(["t1"]);
     fireEvent.pointerDown(document.body);
-    fireEvent.mouseDown(document.body);
-    fireEvent.click(document.body);
-    expect(selectedIds().length).toBeLessThanOrEqual(1);
+    expect(selectedIds()).toEqual([]);
   });
 
   it("renames a thread on double click and sends the new title", async () => {
@@ -463,11 +438,11 @@ describe("selecting and acting on threads", () => {
     const items = within(menu).getAllByRole("menuitem");
     // "New chat on <branch>" rows come first when the project reports a branch; the frame draws none.
     expect(items.map((item) => item.textContent?.trim() ?? "").filter((label) => !label.startsWith("New chat"))).toEqual([
-      "Pin thread",
-      "Settle thread",
+      "Pin chat",
+      "Settle chat",
       "Snooze",
-      "Find in thread",
-      "Rename thread",
+      "Find in chat",
+      "Rename chat",
       "Regenerate title",
       "Mark unread",
       "Filter by Alpha",
@@ -475,7 +450,7 @@ describe("selecting and acting on threads", () => {
       "Copy",
       "Export transcript",
       "Project settings",
-      "Archive thread",
+      "Archive chat",
       "Delete",
     ]);
     for (const name of ["Snooze", "Auto-settle behavior", "Copy"]) {
@@ -483,7 +458,7 @@ describe("selecting and acting on threads", () => {
     }
     expect(items.filter((item) => item.hasAttribute("data-destructive")).map((item) => item.textContent?.trim())).toEqual(["Delete"]);
     expect(menu.querySelector(".menu-shortcut")).toBeNull();
-    await user.click(within(menu).getByRole("menuitem", { name: "Archive thread" }));
+    await user.click(within(menu).getByRole("menuitem", { name: "Archive chat" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     const notice = await waitFor(() => {
       const found = document.querySelector<HTMLElement>(".undo-notice");
@@ -521,7 +496,7 @@ describe("selecting and acting on threads", () => {
     fireEvent.click(link(/Alpha one/), { ctrlKey: true });
     fireEvent.click(link(/Beta two/), { ctrlKey: true });
     fireEvent.contextMenu(link(/Beta two/), { clientX: 4, clientY: 4 });
-    const menu = await screen.findByRole("menu", { name: "Actions for 2 threads" });
+    const menu = await screen.findByRole("menu", { name: "Actions for 2 chats" });
     expect(within(menu).getByRole("menuitem", { name: "Settle (2)" })).toBeVisible();
   });
 
@@ -585,21 +560,18 @@ describe("dragging rows", () => {
   const rect = (top: number) => ({ top, bottom: top + 30, left: 0, right: 200, width: 200, height: 30, x: 0, y: top, toJSON: () => ({}) });
 
   it("shows the drop boundaries while a row is dragged and clears them on release", () => {
-    vi.useFakeTimers();
-    try {
-      load([thread("t1", "Fix login"), thread("t2", "Add search")]);
-      render(<Sidebar route={home} />);
-      const li = document.querySelector('[data-thread-item="t1"]') as HTMLElement;
-      li.getBoundingClientRect = () => rect(10) as DOMRect;
-      const anchor = li.querySelector("a") as HTMLElement;
-      fireEvent.pointerDown(anchor, { button: 0, clientX: 20, clientY: 20, pointerId: 1, pointerType: "mouse" });
-      act(() => { fireEvent.pointerMove(window, { clientX: 20, clientY: 80, pointerId: 1, pointerType: "mouse" }); });
-      act(() => { fireEvent.pointerMove(window, { clientX: 20, clientY: 90, pointerId: 1, pointerType: "mouse" }); });
-      act(() => { fireEvent.pointerUp(window, { clientX: 20, clientY: 90, pointerId: 1, pointerType: "mouse" }); });
-      expect(document.querySelector(".drag-boundary")).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
+    load([thread("t1", "Fix login"), thread("t2", "Add search")]);
+    render(<Sidebar route={home} />);
+    const li = document.querySelector('[data-thread-item="t1"]') as HTMLElement;
+    li.getBoundingClientRect = () => rect(10) as DOMRect;
+    expect(document.querySelector(".drag-boundary")).toBeNull();
+    fireEvent.pointerDown(li.querySelector("a") as HTMLElement, { button: 0, clientX: 20, clientY: 20, pointerId: 1, pointerType: "mouse" });
+    act(() => { fireEvent.pointerMove(window, { clientX: 20, clientY: 80, pointerId: 1, pointerType: "mouse" }); });
+    expect([...document.querySelectorAll(".drag-boundary")].map((el) => el.getAttribute("data-drop-section"))).toEqual(["pinned", "active"]);
+    expect(document.querySelector(".sidebar-scroll")).toHaveAttribute("data-dragging", "true");
+    act(() => { fireEvent.pointerUp(window, { clientX: 20, clientY: 80, pointerId: 1, pointerType: "mouse" }); });
+    expect(document.querySelector(".drag-boundary")).toBeNull();
+    expect(document.querySelector(".sidebar-scroll")).not.toHaveAttribute("data-dragging");
   });
 
   it("ignores a press on a Working row and a press with a modifier", () => {
@@ -618,7 +590,7 @@ describe("dragging rows", () => {
   it("sweeps with a press on the settle button and settles the rows it crossed", async () => {
     load([thread("t1", "Fix login"), thread("t2", "Add search")]);
     render(<Sidebar route={home} />);
-    const settle = document.querySelector('[data-thread-item="t1"] button[aria-label="Settle thread"]') as HTMLElement;
+    const settle = document.querySelector('[data-thread-item="t1"] button[aria-label="Settle chat"]') as HTMLElement;
     fireEvent.pointerDown(settle, { button: 0, clientX: 5, clientY: 5, pointerId: 1 });
     fireEvent.pointerMove(window, { clientX: 5, clientY: 30, pointerId: 1 });
     expect(document.querySelector('[data-thread-item="t1"] .row-drop-badge')).toHaveTextContent("Settle");

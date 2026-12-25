@@ -14,16 +14,17 @@ export const CLEARED_PREVIEW_STATE: PreviewStateSlice = {
   previewMasked: false, previewMaskedReason: null, previewUnavailableReason: null,
 };
 
-export function reducePreviewThumbnail<
-  T extends PreviewStateSlice & { operating: boolean; activeAppName: string | null },
->(state: T, payload: unknown): Partial<T> | null {
+export function reducePreviewThumbnail(
+  state: PreviewStateSlice & { operating: boolean; activeAppName: string | null },
+  payload: unknown,
+): Partial<PreviewStateSlice & { activeAppName: string | null }> | null {
   const p = parsePreviewThumbnail(payload);
   if (!p) return null;
-  if (!p.awake) return { ...CLEARED_PREVIEW_STATE } as Partial<T>;
+  if (!p.awake) return { ...CLEARED_PREVIEW_STATE };
   const base = { previewWidth: p.width, previewHeight: p.height, previewMasked: false, previewMaskedReason: null, previewUnavailableReason: null };
-  if (p.masked) return { ...base, previewThumbnailUrl: null, previewMasked: true, previewMaskedReason: p.masked_reason } as Partial<T>;
-  if (p.unavailable_reason) return { ...base, previewThumbnailUrl: null, previewUnavailableReason: p.unavailable_reason } as Partial<T>;
-  return { ...base, previewThumbnailUrl: p.data_url ?? state.previewThumbnailUrl, activeAppName: state.operating ? (p.app_name ?? state.activeAppName) : state.activeAppName } as Partial<T>;
+  if (p.masked) return { ...base, previewThumbnailUrl: null, previewMasked: true, previewMaskedReason: p.masked_reason };
+  if (p.unavailable_reason) return { ...base, previewThumbnailUrl: null, previewUnavailableReason: p.unavailable_reason };
+  return { ...base, previewThumbnailUrl: p.data_url ?? state.previewThumbnailUrl, activeAppName: state.operating ? (p.app_name ?? state.activeAppName) : state.activeAppName };
 }
 
 /** Acquires the refcounted Rust `PreviewEmitter` while mounted, visible, awake, and permitted. */

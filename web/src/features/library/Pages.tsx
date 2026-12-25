@@ -3,9 +3,9 @@ import { useRef, useState } from "react";
 import { ApiFailure } from "../../api/client";
 import { NativeButton, StatusPill } from "../../ui/native";
 import { ConfirmDialog } from "../../ui/Dialog";
-import { libraryApi, type LibraryData } from "./api";
+import { libraryApi } from "./api";
 import { ApplyEnvSetDialog } from "./ApplyEnvSetDialog";
-import type { EnvSet, Param, Prompt, RepoEnvSet, RepoPrompt, RepoWorkflow, SuggestionFile, WorkflowEntry } from "./contract";
+import type { EnvSet, Param, Prompt, RepoEnvSet, RepoPrompt, RepoWorkflow, WorkflowEntry } from "./contract";
 import { capped, describeAppliedSets, keychainNote, kindLabel, plain, sourceLabel, workflowReadOnlyState } from "./model";
 import { ValueForm } from "./ValueForm";
 
@@ -271,5 +271,3 @@ export function DeleteItem({ kind, id, name, onDone, onClose }: { kind: "workflo
     </ConfirmDialog>
   );
 }
-
-export type { LibraryData, SuggestionFile };

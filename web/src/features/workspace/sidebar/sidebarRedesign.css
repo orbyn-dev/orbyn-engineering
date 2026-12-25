@@ -125,11 +125,6 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
 .sidebar-ws-disclosure .native-disclosure-trigger {
   flex: 1 1 auto;
   width: 100%;
-  min-height: 32px;
-  gap: 9px;
-  padding: 0 9px;
-  color: var(--color-textSoft);
-  font-size: var(--text-nav);
   font-weight: 400;
   transition: background-color var(--m-fast) var(--m-io), color var(--m-fast) var(--m-io);
 }

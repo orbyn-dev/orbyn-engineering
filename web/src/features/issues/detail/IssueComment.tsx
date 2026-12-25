@@ -3,7 +3,7 @@ import { useId } from "react";
 import { createStore, useStore } from "zustand";
 import { ApiFailure } from "../../../api/client";
 import { Button } from "../../../ui/controls";
-import { issuesApi, markNotOffered, useCommentRefused } from "../api";
+import { issuesApi, markNotOffered, useRefused } from "../api";
 import type { IssueDetail } from "../contract";
 import { COMMENT_MAX, byteLength, commentProblem, routeAbsent } from "../model/edit";
 import type { IssueWriter } from "./IssueEdit";
@@ -32,7 +32,7 @@ const issueDrafts = () => createStore<Record<string, Draft>>(() => ({}));
  *   box stays disabled with a calm note for the life of this client.
  */
 export function CommentBox({ issue, draftKey: key, write, writing, refreshing, failed = null }: { issue: IssueDetail | null; refreshing: boolean; failed?: "missing" | "retry" | null; draftKey: string; write: IssueWriter; writing: boolean }) {
-  const refused = useCommentRefused();
+  const refused = useRefused("comment");
   const drafts = useQueuePlace(issueDrafts);
   const entry = useStore(drafts, (all) => all[key]);
   const draft = entry?.draft ?? "";

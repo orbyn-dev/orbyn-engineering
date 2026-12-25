@@ -5,9 +5,9 @@ import { useQueuePlace } from "../../../lib/useQueueReturn";
 import { ApiFailure } from "../../../api/client";
 import { Button } from "../../../ui/controls";
 import { issuesApi, markNotOffered } from "../api";
-import type { IssueCandidates, IssueDetail, IssuePerson, TrackerKind } from "../contract";
+import { TRACKER_NAMES, type IssueCandidates, type IssueDetail, type IssuePerson, type TrackerKind } from "../contract";
 import { ASSIGNEES_MAX, BODY_MAX, LABELS_MAX, assigneeChoice, byteLength, routeAbsent, updateProblem } from "../model/edit";
-import { capText, reasonOf, trackerName } from "../model/model";
+import { capped, reasonOf } from "../model/model";
 
 /**
  * The editors of an issue page (issue-write-title, issue-write-description, -description-refused, -labels, -assignees, -not-offered): the title, the description, and
@@ -221,7 +221,6 @@ interface PickerProps {
   busy: boolean;
   /** The plus's accessible name and the picker's heading, in the frame's words ("Change labels", "Choose labels"). */
   label: string;
-  heading: string;
   /** Called with the whole new set on Apply and the candidates it was resolved from; a rejection is shown as the page does and keeps the picker open. */
   save(choice: PickChoice, candidates: readonly IssuePerson[]): Promise<boolean> | boolean;
 }
@@ -231,7 +230,7 @@ interface PickerProps {
  * reopen drops the one still on its way), and the whole new set goes to `save` on Apply. The issue page writes it and the
  * new-issue dialog holds it, so the reading, filtering, limits and refusals live in one place.
  */
-export function Picker({ kind, target, current, mine, offered, busy, label, heading, save }: PickerProps) {
+export function Picker({ kind, target, current, mine, offered, busy, label, save }: PickerProps) {
   const [open, setOpen] = useState(false);
   const [read, setRead] = useState<{ status: "loading" } | { status: "error"; message: string } | { status: "ready"; data: IssueCandidates }>({ status: "loading" });
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -308,7 +307,7 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
     <>
       {button}
       <form className="iss-edit iss-pick-form" role="group" aria-labelledby={group} onSubmit={(event) => { event.preventDefault(); void apply(); }} onKeyDown={(event) => { if (event.key === "Escape" && !busy) { event.stopPropagation(); close(); } }}>
-        <b id={group}>{single ? "Assign one person" : heading}</b>
+        <b id={group}>{single ? "Assign one person" : label}</b>
         {read.status === "loading" ? <p className="iss-quiet" role="status">Loading {noun}…</p> : null}
         {read.status === "error" ? (
           <div className="iss-start-fail" role="alert">
@@ -334,12 +333,12 @@ export function Picker({ kind, target, current, mine, offered, busy, label, head
                     {single
                       ? <input type="radio" name={group} checked={picked.has(item.id)} disabled={busy} onChange={() => pickOne(item.id)} />
                       : <input type="checkbox" checked={picked.has(item.id)} disabled={busy} onChange={() => toggle(item.id)} />}
-                    <span>{capText(item.name, 80)}</span>
+                    <span>{capped(item.name, 80)}</span>
                   </label>
                 </li>
               ))}
             </ul>
-            {replaced ? <p className="iss-quiet">Choosing {replaced.to} replaces {replaced.from}. Only one person can be assigned on {trackerName(target.tracker)}.</p> : null}
+            {replaced ? <p className="iss-quiet">Choosing {replaced.to} replaces {replaced.from}. Only one person can be assigned on {TRACKER_NAMES[target.tracker]}.</p> : null}
             {read.data.truncated ? <p className="iss-quiet">The list is cut short. One that is missing may still exist.</p> : null}
           </>
         ) : null}
@@ -365,7 +364,6 @@ export function PickerEditor({ kind, issue, offered, write, writing }: EditProps
       offered={offered}
       busy={writing}
       label={kind === "labels" ? "Change labels" : "Change assignees"}
-      heading={kind === "labels" ? "Change labels" : "Change assignees"}
       save={async (choice, candidates) => {
         const input = kind === "labels" ? { labels: choice.labels ?? [] } : { assignees: (choice.assignees ?? []).map((who) => who.id) };
         return (await write(() => issuesApi().update(issue, input, candidates))) !== null;

@@ -22,7 +22,7 @@ import type { LiveHandoff } from "./liveHandoff";
 import { useSessionReactions } from "./session/sessionMotion";
 import { useThreadSessionView } from "./session/useThreadSessionView";
 import { workerSummary } from "./delegation/workerSummary";
-import { RunStateCard, type WorkerRunRead } from "./continuity/RunStateCard";
+import { RunStateCard } from "./continuity/RunStateCard";
 import { BotMentionText } from "./studio/BotMentionText";
 import "./crewThread.css";
 import "./studio/studioTimeline.css";
@@ -50,7 +50,6 @@ export function ThreadDelegationCard({
   onSelectBot,
   onStopAll,
   onStopBot,
-  onContinueBot,
   policy,
   goalState,
 }: {
@@ -63,7 +62,6 @@ export function ThreadDelegationCard({
   onSelectBot: (botId: string) => void;
   onStopAll?: () => Promise<unknown> | void;
   onStopBot?: (botId: string) => Promise<unknown> | void;
-  onContinueBot?: (worker: WorkerRunRead) => void;
   /** P0 A thread policy when the bots read answered; the session view policy is the fallback. */
   policy?: CrewPolicyRead | null;
   /** Goal state for the run-state card copy. */
@@ -124,7 +122,6 @@ export function ThreadDelegationCard({
       workers={sessionRead.view?.workers ?? []}
       goalState={goalState}
       live={live > 0}
-      onContinue={onContinueBot ?? ((worker) => { if (worker.bot_id) onSelectBot(worker.bot_id); })}
       canStop={(worker) => !offline && bots.some((bot) =>
         bot.bot_id === worker.bot_id && isDelegatedBotLive(bot)
         && (!threadId || bot.thread_id === threadId)

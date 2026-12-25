@@ -8,6 +8,11 @@ import { installMockFetch } from "../../test-support";
 import { SettingsPage } from "./SettingsPage";
 import { SETTINGS, searchSettings } from "./settingsSearch";
 
+function Harness() {
+  const route = useRoute();
+  return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
+}
+
 afterEach(() => {
   useConnection.setState({ crewPreview: false });
   vi.restoreAllMocks();
@@ -46,10 +51,6 @@ it("navigates from an exact result to an asynchronously loaded row", async () =>
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";
-  function Harness() {
-    const route = useRoute();
-    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
-  }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Branch prefix");
   await user.click(screen.getByRole("option", { name: "Branch prefix · Providers & Models" }));
@@ -79,10 +80,6 @@ it("auto-expands the Advanced disclosure in Crew when navigating from search to 
   useConnection.setState({ crewPreview: true });
   await useWorkspace.getState().refreshEngines();
   window.location.hash = "#/settings/general";
-  function Harness() {
-    const route = useRoute();
-    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
-  }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Crew turn budget");
   await user.click(screen.getByRole("option", { name: "Crew turn budget · Crew & Bots" }));
@@ -159,10 +156,6 @@ it("keeps Crew settings searchable in SettingsPage across the 7-tab navigation",
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";
-  function Harness() {
-    const route = useRoute();
-    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
-  }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Max parallel bots");
   expect(screen.getByRole("option", { name: "Max parallel bots · Crew & Bots" })).toBeVisible();
@@ -220,10 +213,6 @@ it("opens Settings → Crew and auto-expands CrewAdvancedGroup when picking an A
   useConnection.setState({ crewPreview: true });
   await useWorkspace.getState().refreshEngines();
   window.location.hash = "#/settings/general";
-  function Harness() {
-    const route = useRoute();
-    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
-  }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Max parallel bots");
   await user.click(screen.getByRole("option", { name: "Max parallel bots · Crew & Bots" }));
@@ -250,10 +239,6 @@ it.each([
   useConnection.setState({ crewPreview: true });
   await useWorkspace.getState().refreshEngines();
   window.location.hash = "#/settings/general";
-  function Harness() {
-    const route = useRoute();
-    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
-  }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), query);
   await user.click(screen.getByRole("option", { name: linkName }));
@@ -325,10 +310,6 @@ it("focuses top-level Contrast and auto-expands Fonts & code size when navigatin
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";
-  function Harness() {
-    const route = useRoute();
-    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
-  }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Contrast");
   await user.click(screen.getByRole("option", { name: "Contrast · General" }));
@@ -357,10 +338,6 @@ it("auto-expands Advanced in Chat & Threads when navigating from search to Recov
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";
-  function Harness() {
-    const route = useRoute();
-    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
-  }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Recover context automatically");
   await user.click(screen.getByRole("option", { name: "Recover context automatically · General" }));
@@ -380,10 +357,6 @@ it("auto-expands Automatic worktree cleanup and switches to Worktrees tab when n
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";
-  function Harness() {
-    const route = useRoute();
-    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
-  }
   render(<Harness />);
   await user.type(screen.getByRole("combobox", { name: "Search settings" }), "Automatic worktree cleanup");
   await user.click(screen.getByRole("option", { name: "Automatic worktree cleanup · Providers & Models" }));
@@ -404,10 +377,6 @@ it("navigates Settings search results with ArrowDown, ArrowUp, and Enter while t
   const user = userEvent.setup();
   installMockFetch();
   window.location.hash = "#/settings/general";
-  function Harness() {
-    const route = useRoute();
-    return <SettingsPage section={route.name === "settings" ? route.section : null} onClose={() => undefined} />;
-  }
   render(<Harness />);
   const search = screen.getByRole("combobox", { name: "Search settings" });
   expect(search).toHaveAttribute("aria-expanded", "false");

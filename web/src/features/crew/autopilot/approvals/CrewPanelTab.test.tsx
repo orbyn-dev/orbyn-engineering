@@ -127,9 +127,9 @@ describe("the Crew tab body", () => {
     expect(bgTab).toHaveAttribute("aria-selected", "false");
 
     const queue = await screen.findByRole("region", { name: "Merge queue" });
-    expect(within(queue).getByText("task-keys")).toBeVisible();
+    expect(within(queue).getByText("Keys")).toBeVisible();
     expect(within(queue).getByText("Re-checking combined")).toBeVisible();
-    expect(within(queue).getByText("task-docs")).toBeVisible();
+    expect(within(queue).getByText("Docs")).toBeVisible();
     expect(screen.queryByRole("region", { name: "How the queue works" })).toBeNull();
     expect(screen.queryByRole("region", { name: "Merging is code" })).toBeNull();
 
@@ -137,7 +137,7 @@ describe("the Crew tab body", () => {
     expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&view=merge-queue");
 
     window.location.hash = "";
-    await user.click(within(queue).getByText("task-redirect").closest("button")!);
+    await user.click(within(queue).getByText("Redirect").closest("button")!);
     expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&view=merge-queue");
     expect(crewWrites()).toEqual([]);
 
@@ -170,7 +170,7 @@ describe("the Crew tab body", () => {
       expect(alert).toHaveTextContent("Can’t read the merge queue");
       failing = false;
       await user.click(within(alert).getByRole("button", { name: "Retry" }));
-      expect(await screen.findByText("task-keys")).toBeVisible();
+      expect(await screen.findByText("Keys")).toBeVisible();
       expect(screen.queryByRole("alert")).toBeNull();
       unmount();
     } finally {
@@ -184,7 +184,7 @@ describe("the Crew tab body", () => {
     render(<CrewPanelTab />);
     expect(screen.getByRole("tab", { name: "Merge queue" })).toHaveAttribute("aria-selected", "true");
     expect(useCrewPanelFocus.getState().view).toBeNull();
-    expect(await screen.findByText("task-keys")).toBeVisible();
+    expect(await screen.findByText("Keys")).toBeVisible();
 
     act(() => {
       useCrewPanelFocus.getState().ask("background");

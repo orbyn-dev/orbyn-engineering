@@ -41,9 +41,8 @@ type WsPage =
 
 interface Opener { row?: string; label?: string }
 
-function MissingProvider({ id, engines, catalog, headingRef, onBack, onAddProvider, onRecheckAll }: {
+function MissingProvider({ id, catalog, headingRef, onBack, onAddProvider, onRecheckAll }: {
   id: string;
-  engines: readonly EngineStatus[];
   catalog: ProviderList | null;
   headingRef: RefObject<HTMLHeadingElement | null>;
   onBack(): void;
@@ -57,7 +56,6 @@ function MissingProvider({ id, engines, catalog, headingRef, onBack, onAddProvid
   const kind = family?.kind ?? (id === "__custom" ? "Custom ACP" : "External");
   const cantStart = entry?.labels.includes("cant_start") ?? false;
   const status = id === "__custom" ? { tone: "muted" as const, label: "Not added" } : cantStart ? { tone: "wait" as const, label: "Can't start" } : { tone: "muted" as const, label: "Not found" };
-  void engines;
   const recheck = async () => { setRechecking(true); try { await onRecheckAll(); } finally { setRechecking(false); } };
   return (
     <div className="pw-provider">
@@ -252,7 +250,6 @@ export function ProviderWorkspace({
       <MissingProvider
         key={page.id}
         id={page.id}
-        engines={engines}
         catalog={catalog}
         headingRef={headingRef}
         onBack={goBack}

@@ -398,3 +398,44 @@ fn removing_all_default_keys_of_a_multi_default_command_keeps_every_removal_mark
         "expected all defaults for composer.sendBackground to be unbound"
     );
 }
+
+#[test]
+fn merged_normalizes_keys_and_respects_when_on_remove() {
+    // 1. Differently-spelled key (`Mod + B`) removes and displaces built-in `mod+b`.
+    let removed = KeybindingRule {
+        remove: true,
+        ..rule("Mod + B", "sidebar.toggle", None)
+    };
+    assert!(
+        !merged_rules(&[removed])
+            .iter()
+            .any(|r| r.command == "sidebar.toggle"),
+        "normalized key must match built-in default on remove"
+    );
+    let displaced = merged_rules(&[rule("MOD + B", "my.other.command", None)]);
+    assert!(
+        !displaced.iter().any(|r| r.command == "sidebar.toggle"),
+        "normalized key must displace existing binding in the same context"
+    );
+    assert!(displaced.iter().any(|r| r.command == "my.other.command"));
+
+    // 2. Removing a binding in one `when` context leaves another `when` context intact.
+    let kept = merged_rules(&[
+        rule("mod+y", "custom.cmd", Some("editor")),
+        rule("mod+y", "custom.cmd", Some("sidebar")),
+        KeybindingRule {
+            remove: true,
+            ..rule("Mod+Y", "custom.cmd", Some("editor"))
+        },
+    ]);
+    assert!(
+        !kept
+            .iter()
+            .any(|r| r.command == "custom.cmd" && r.when.as_deref() == Some("editor"))
+    );
+    assert!(
+        kept.iter()
+            .any(|r| r.command == "custom.cmd" && r.when.as_deref() == Some("sidebar")),
+        "remove rule must only remove the matching `when` context"
+    );
+}

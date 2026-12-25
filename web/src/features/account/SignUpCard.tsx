@@ -6,7 +6,8 @@ import { accountApi } from "./api";
 import { Card, Failure, TextLink } from "./Card";
 import { emailCodeInput, inviteInput, isEmailCodeComplete, isInviteComplete, retryText } from "./codes";
 import { NETWORK_TEXT, problemOf, type Problem } from "./problem";
-import { useAfter, useCountdown, type Wait } from "./useCountdown";
+import { useWaited } from "../../lib/motion";
+import { useCountdown, type Wait } from "./useCountdown";
 
 type Step = "invite" | "details" | "password" | "code" | "done";
 
@@ -41,7 +42,7 @@ export function SignUpCard({ inviteRequired, connectNext, onSignIn, onFinished }
   const [problem, setProblem] = useState<Problem | null>(null);
   const [wait, setWait] = useState<Wait | null>(null);
   const [sent, setSent] = useState(false);
-  const spinning = useAfter(busy);
+  const spinning = useWaited(busy);
   const checking = useRef<AbortController | null>(null);
   // Try again after a network failure repeats whichever request failed: the code or a new code.
   const lastCall = useRef<"verify" | "resend">("verify");

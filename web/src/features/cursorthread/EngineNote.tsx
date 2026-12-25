@@ -1,7 +1,7 @@
+import { unmanagedNoticeText } from "../../product/engines/unmanaged";
 import { DRow } from "../../product/ui/DetailRows";
 import { ProviderLogo, type ProviderIdentity } from "../../product/ui/ProviderLogo";
 import { useEngineNotice } from "./api";
-import { noticeText } from "./NoticeCard";
 
 /**
  * The Engine row of the thread's Details, for every engine: its name, and the model under it. An engine the service has a notice
@@ -21,7 +21,7 @@ export function EngineNote({
   modelName?: string | null;
 }) {
   const notice = useEngineNotice(projectId, engine);
-  const sub = notice?.acknowledged ? noticeText(engine, engineName) : (modelName ?? null);
+  const sub = notice?.acknowledged ? unmanagedNoticeText(engine, engineName) : (modelName ?? null);
   return (
     <DRow
       icon={<ProviderLogo engine={engineIdentity ?? { id: engine, name: engineName }} size={16} decorative />}

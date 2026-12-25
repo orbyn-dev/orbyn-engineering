@@ -158,11 +158,6 @@ export function engineInstalls(engineId: string, signal?: AbortSignal) {
   return request<EngineInstalls>("GET", `/api/engines/${q(engineId)}/installs`, undefined, signal);
 }
 
-/** Installs a missing engine using its official non-interactive installer. */
-export function installEngine(engineId: string) {
-  return api.installEngine(engineId);
-}
-
 export function addRegistryEntry(id: string, distribution: string | undefined) {
   return request("POST", `/api/acp/registry/${q(id)}`, { distribution });
 }
@@ -332,11 +327,6 @@ export const createVaultItem = (input: VaultCreateItemInput) => request<VaultIte
 export const updateVaultItem = (id: string, input: VaultUpdateItemInput) => request<VaultItemSummary>("PATCH", `/api/vault/items/${q(id)}`, input);
 export const deleteVaultItem = (id: string) => request<void>("DELETE", `/api/vault/items/${q(id)}`);
 export const revealVaultItem = (id: string) => request<VaultRevealResponse>("POST", `/api/vault/items/${q(id)}/reveal`, {});
-
-/** The named browser profiles: a folder each, held by one Browser tab at a time. */
-export function listBrowserProfiles(signal?: AbortSignal) {
-  return request<BrowserProfile[]>("GET", "/api/browser-profiles", undefined, signal);
-}
 
 export function createBrowserProfile(name: string) {
   return request<BrowserProfile>("POST", "/api/browser-profiles", { name });

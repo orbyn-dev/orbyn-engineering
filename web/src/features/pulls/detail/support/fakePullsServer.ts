@@ -160,7 +160,7 @@ export class FakePullsServer {
   };
   linkedThreads: Thread[] = [];
   revisions: PullRevision[] = [];
-  stack: PullStack = { layers: [], position: 0 } as unknown as PullStack;
+  stack: PullStack = { layers: [], position: 0 };
   reviewerCandidates: PullCandidate[] = [];
   labelCandidates: PullCandidate[] = [];
   repos: RepoRow[] = [];

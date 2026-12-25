@@ -7,8 +7,10 @@ import { NativeButton } from "../../ui/native";
 import { usePopover } from "../../ui/usePopover";
 import type { AccountView } from "../../generated/AccountView";
 import { accountApi } from "./api";
+import { Failure } from "./Card";
 import { requestConnect } from "./changes";
 import { pauseInfo } from "./pauseCopy";
+import { NETWORK_TEXT, problemOf } from "./problem";
 import { lastSynced, syncLine } from "./syncCopy";
 import { useAccount } from "./useAccount";
 import "./account.css";
@@ -59,6 +61,7 @@ function SyncPopover({ view, anchor, place, reload, onClose }: { view: AccountVi
   const root = useRef<HTMLDivElement>(null);
   usePopover({ kind: "fields", root, trigger: () => anchor, onClose });
   const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const sync = view.sync;
   const rect = anchor.getBoundingClientRect();
   const style =
@@ -72,11 +75,13 @@ function SyncPopover({ view, anchor, place, reload, onClose }: { view: AccountVi
   const last = lastSynced(sync);
   const act = async (work: () => Promise<void>) => {
     setBusy(true);
+    setProblem(null);
     try {
       await work();
       reload();
-    } catch {
-      // The status says what is true; a failed request changes nothing.
+    } catch (error) {
+      setProblem(problemOf(error).kind === "network" ? NETWORK_TEXT : "Couldn’t change sync. Nothing was changed.");
+      reload();
     } finally {
       setBusy(false);
     }
@@ -134,6 +139,7 @@ function SyncPopover({ view, anchor, place, reload, onClose }: { view: AccountVi
           </>
         )}
       </div>
+      {problem ? <Failure>{problem}</Failure> : null}
       {pause?.off ? <p className="ac-sub">{pause.off}</p> : null}
       <button type="button" className="ac-lnk" onClick={() => { onClose(); navigate({ name: "settings", section: "account" }); }}>Account settings</button>
     </div>,

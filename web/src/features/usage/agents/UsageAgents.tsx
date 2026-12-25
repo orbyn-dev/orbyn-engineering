@@ -1,9 +1,9 @@
 import type { AgentUsage, AgentUsagePage } from "../../../api/types";
 import { ErrorState } from "../../../product/ui/states";
 import type { ApiFailure } from "../api";
-import { costLines } from "../UsageView";
+import { UsageModelsCell, UsageTokenCacheCostCells } from "../UsageView";
 import { ReadingTag, UsageDisclosure } from "../UsageParts";
-import { cacheHitOf, formatCost, formatCount, formatHit } from "../usageReadings";
+import { formatCount } from "../usageReadings";
 
 function splitList(value: string): string[] {
   return value.split(", ").map((entry) => entry.trim()).filter(Boolean);
@@ -27,11 +27,6 @@ function AgentRow({ agent, nameOf }: { agent: AgentUsage; nameOf(engine: string)
     : engines.length > 0
       ? `${engines.join(" · ")}${accounts.length > 0 ? ` · ${accounts.join(", ")}` : ""}`
       : "No engine attribution";
-  const hit = cacheHitOf(agent.input_tokens, agent.cache_read_tokens, agent.cache_write_tokens);
-  const lines = costLines(agent);
-  const unpriced = agent.unpriced_tokens ?? 0;
-  const models = agent.models ?? [];
-  const shownModels = models.slice(0, 3);
   const notes = agent.coverage ?? [];
   const { steps, turns } = activityText(agent);
   return (
@@ -40,57 +35,12 @@ function AgentRow({ agent, nameOf }: { agent: AgentUsage; nameOf(engine: string)
         <b>{label}</b>
         <small>{scope}</small>
       </td>
-      <td>
-        <b>{formatCount(agent.tokens)}</b>
-        <small>Input {formatCount(agent.input_tokens)} · Output {formatCount(agent.output_tokens)}</small>
-        {agent.reasoning_tokens > 0 ? (
-          <small>{formatCount(agent.reasoning_tokens)} reasoning · included in output, not added again</small>
-        ) : null}
-        {agent.unknown_tokens > 0 ? (
-          <small>{formatCount(agent.unknown_tokens)} tokens with an unknown split · counted in total, not in input</small>
-        ) : null}
-      </td>
-      <td>
-        <b>{formatCount(agent.cache_read_tokens)} read</b>
-        <small>
-          {hit === null ? "Cache hit Unknown" : `${formatHit(hit)} hit`}
-          {agent.cache_write_tokens > 0 ? ` · ${formatCount(agent.cache_write_tokens)} write` : ""}
-        </small>
-      </td>
-      <td>
-        {lines.map((line) => (
-          <span key={line.currency} data-currency={line.currency}>
-            {line.reported !== null ? (
-              <><b>{formatCost(line.reported, line.currency)}</b><small>Reported · {line.currency}</small></>
-            ) : null}
-            {line.estimated !== null ? (
-              <><b>{formatCost(line.estimated, line.currency)}</b><small>Estimated · {line.currency}</small></>
-            ) : null}
-          </span>
-        ))}
-        {unpriced > 0 ? (
-          <><ReadingTag tone="unavailable">Unpriced</ReadingTag><small>{formatCount(unpriced)} tokens with no rate or reported charge</small></>
-        ) : null}
-        {lines.length === 0 && unpriced === 0 ? (
-          <><ReadingTag tone="unavailable">Unavailable</ReadingTag><small>No rate card or reported charge in this window</small></>
-        ) : null}
-      </td>
+      <UsageTokenCacheCostCells row={agent} />
       <td>
         <b>{steps}</b>
         <small>{turns}</small>
       </td>
-      <td>
-        {models.length === 0 ? (
-          <><b>Unavailable</b><small>no model attribution</small></>
-        ) : (
-          <>
-            <b>{models.length} model{models.length === 1 ? "" : "s"}</b>
-            <small title={models.join(", ")} aria-label={`Models: ${models.join(", ")}`}>
-              {shownModels.join(", ")}{models.length > 3 ? ` +${models.length - 3} more` : ""}
-            </small>
-          </>
-        )}
-      </td>
+      <UsageModelsCell models={agent.models ?? []} />
       <td>
         {notes.length > 0 ? (
           <>
@@ -151,13 +101,6 @@ export function UsageAgents({
         <UsageDisclosure summary="By agent" meta="Loading…">
           <p className="usage-reading-sub" role="status">Reading agent usage…</p>
         </UsageDisclosure>
-      </section>
-    );
-  }
-  if (!page && error) {
-    return (
-      <section className="usage-section" id="usage-agents" aria-label="By agent" data-usage-agents="true">
-        <ErrorState title="Couldn't load agent usage" failure={error} onRetry={onRetry} />
       </section>
     );
   }

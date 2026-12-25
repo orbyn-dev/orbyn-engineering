@@ -1,10 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /** Settings <= 767px narrow (UX-060): replaces the sidebar with a single horizontally scrollable category strip. */
-const openSettings = async (page: Page, width: number, hash = "#/settings/general") => {
+const openSettings = async (page: Page, width: number) => {
   await page.setViewportSize({ width, height: 768 });
   await page.goto("/__mock/scenario/default");
-  await page.goto(`/${hash}`);
+  await page.goto("/#/settings/general");
   await expect(page.getByRole("region", { name: "Settings" })).toBeVisible();
 };
 

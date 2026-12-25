@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { Button } from "../../../ui/controls";
-import { CHOICES, DEFAULT_CHOICES, commentOf, kb, sizesOf, type Choice } from "./publishChoices";
-import { hasDiff, type Include, type RunPageModel } from "./runExport";
+import { CHOICES, DEFAULT_CHOICES, kb, sizesOf, type Choice } from "./publishChoices";
+import { hasDiff, runPageMarkdown, type Include, type RunPageModel } from "./runExport";
 
 interface Props {
   model: RunPageModel;
@@ -124,7 +124,7 @@ export function PublishDialog({ model, pull, saved, onSave, onCopy, onClose }: P
         </p>
         <b>The comment, as Markdown</b>
         <div className="rp-md-box">
-          <pre className="rp-md" aria-label="The comment, as Markdown">{commentOf(model, pull, saved, effective)}</pre>
+          <pre className="rp-md" aria-label="The comment, as Markdown">{runPageMarkdown(model, pull, saved, effective)}</pre>
         </div>
         <p className="rp-muted">Save as file writes one static HTML page locally. Copy PR comment copies the Markdown to your clipboard. Neither uploads anything.</p>
       </Dialog>

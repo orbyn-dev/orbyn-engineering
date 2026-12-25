@@ -1,37 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { useWorkspace } from "../../../../product/state/workspace";
-import { useConnection } from "../../../../product/state/connection";
 import { LiveEscapes } from "./LiveEscapes";
-import { log, project, stubFetch, type Answer, type Call } from "./support";
-
-let calls: Call[] = [];
-let answers: {
-  preview: Answer;
-  projects: Answer;
-  log: Answer;
-  logConfirmed: Answer;
-  possible: Answer;
-  detail: Answer;
-  decide: Answer;
-  gap: Answer;
-};
+import { setupEscapeTest } from "./support";
 
 beforeEach(() => {
-  calls = [];
-  useConnection.setState({ crewPreview: true });
-  answers = {
-    preview: { status: 200, body: { enabled: true } },
-    projects: { status: 200, body: [project] },
-    log: { status: 200, body: log() },
-    logConfirmed: { status: 200, body: log() },
-    possible: { status: 200, body: { project: "p-app", as_of: 1, total: 0, rows: [] } },
-    detail: { status: 200, body: { escape: log().rows[0], events: [], truncated: false, check: null } },
-    decide: { status: 200, body: log().rows[0] },
-    gap: { status: 200, body: log().rows[0] },
-  };
-  useWorkspace.setState({ projects: { data: [project], loading: false, error: null } });
-  stubFetch(answers, calls);
+  setupEscapeTest();
 });
 
 describe("the escape table when the shared 460 px rule stacks it", () => {
