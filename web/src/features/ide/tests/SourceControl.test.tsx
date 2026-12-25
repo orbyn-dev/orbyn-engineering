@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dataChanged } from "../../../api/shell";
@@ -551,5 +553,18 @@ describe("IDE-P10: Native SourceControlTool (git init, branches, detached HEAD, 
     fireEvent.click(screen.getByRole("button", { name: "Commit" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Pre-commit hook rejected lint");
     expect(textarea).toHaveValue("fix: keep me");
+  });
+
+  it("hides SCM badges on hover/focus with opaque row-action backing and keeps labels >= 11px without resize grip", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/features/ide/tools/sourceControl/sourceControl.css"), "utf8");
+    expect(css).not.toContain("--text-micro");
+    expect(css).toMatch(/\.ide-scm-commit-input\s*\{[^}]*resize:\s*none;/s);
+    expect(css).toMatch(/\.ide-scm-file-item:hover\s*\{\s*background:\s*var\(--color-rowHover\);/);
+    expect(css).toMatch(/\.ide-scm-file-item:hover > \.ide-scm-file-row:hover,\s*\.ide-scm-file-item\[data-current="true"\] > \.ide-scm-file-row:hover\s*\{\s*background:\s*transparent;/s);
+    expect(css).toMatch(/\.ide-scm-file-item:hover \.ide-scm-badge,\s*\.ide-scm-file-item:focus-within \.ide-scm-badge\s*\{\s*opacity:\s*0;/s);
+    expect(css).toMatch(/linear-gradient\(var\(--color-rowHover\), var\(--color-rowHover\)\), var\(--color-sidebar\)/);
+    expect(css).toMatch(/linear-gradient\(var\(--color-selected\), var\(--color-selected\)\), var\(--color-sidebar\)/);
+    expect(css).toMatch(/html\.window-translucent \.ide-scm-file-item:hover \.ide-scm-row-actions[\s\S]*?var\(--surface-vibrancy\)/);
+    expect(css).toMatch(/@media \(pointer: coarse\)[\s\S]*?\.ide-scm-file-item:hover \.ide-scm-badge[\s\S]*?opacity:\s*1;/);
   });
 });
