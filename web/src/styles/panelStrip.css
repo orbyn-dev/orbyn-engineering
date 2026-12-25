@@ -430,3 +430,50 @@
   flex: 1 1 0;
   min-width: 80px;
 }
+/* While the edge is dragged: a line on it and the width beside it. */
+.context[data-resizing] {
+  box-shadow: inset 2px 0 0 var(--color-muted);
+}
+/* A faint dashed line at each snap point while the edge is dragged, labelled at the foot. */
+.panel-tick {
+  position: absolute;
+  z-index: 5;
+  top: var(--titlebar-h);
+  bottom: 0;
+  width: 0;
+  border-left: 1px solid var(--color-border);
+  pointer-events: none;
+}
+.panel-tick > i {
+  position: absolute;
+  bottom: 92px;
+  left: 0;
+  z-index: 6;
+  padding: 1px 5px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-5);
+  background: var(--color-background);
+  color: var(--color-textSoft);
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 10.5px;
+  font-style: normal;
+  line-height: normal;
+  transform: translateX(-50%);
+}
+.panel-width {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-onAccent);
+  font-size: var(--text-label);
+  white-space: nowrap;
+  pointer-events: none;
+}
