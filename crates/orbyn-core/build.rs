@@ -26,6 +26,12 @@ fn main() {
         // Rebuild when the checked-out commit changes (a worktree's HEAD is not under `./.git`).
         println!("cargo:rerun-if-changed={head}");
     }
+    // Committing on a branch updates its ref while HEAD still names the same branch.
+    if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"])
+        && let Some(path) = git(&["rev-parse", "--git-path", &branch])
+    {
+        println!("cargo:rerun-if-changed={path}");
+    }
     if let Some(revision) = git(&["rev-parse", "HEAD"]).filter(|rev| is_commit_id(rev)) {
         println!("cargo:rustc-env=ORBYN_SOURCE_REVISION={revision}");
     }
