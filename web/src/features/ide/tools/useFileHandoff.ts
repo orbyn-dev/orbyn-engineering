@@ -25,7 +25,6 @@ export type FileHandoff = {
   canOpenOutside: boolean;
   revealLabel: string;
   attach(path: string, selection?: FileHandoffSelection): void;
-  sendSelectionToChat(path: string, selection: FileHandoffSelection): void;
   outside(path: string, position?: OutsidePosition): void;
   reveal(path: string): void;
 };
@@ -222,7 +221,6 @@ export function useFileHandoff(session: CodeSession, row: ExplorerWorktree): Fil
     canOpenOutside,
     revealLabel,
     attach: (path, selection) => void attachToChat(path, selection),
-    sendSelectionToChat: (path, selection) => void attachToChat(path, selection),
     outside: (path, position) => void openOutside(path, { line: position?.line, column: position?.column }),
     reveal: (path) => void openOutside(path, { reveal: true }),
   };
