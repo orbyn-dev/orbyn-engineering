@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openPanelTab, startProject, type Service } from "./service";
+import { startProject, type Service } from "./service";
+import { openLibraryPanel } from "./service/helpers";
 
 /**
  * The Library against a real `orbynd` started with no usable keychain (#1064). The Planned state of an
@@ -21,15 +22,7 @@ let service: Service;
 let threadId = "";
 let setId = "";
 
-/** Open Library through Tools, which requests its summary on demand. */
-async function openLibrary(page: Page) {
-  await page.goto(`${service.page}#/threads/${threadId}`);
-  const panel = await openPanelTab(page, "Library");
-  const library = panel.getByRole("region", { name: "Library" });
-  await expect(library).toBeVisible({ timeout: 15_000 });
-  await expect(library.getByRole("tablist", { name: "Library" })).toBeVisible();
-  return library;
-}
+const openLibrary = (page: Page) => openLibraryPanel(page, service.page, threadId);
 
 test.beforeAll(async () => {
   // The switch: this service's keychain answers every call as a machine without one does.
