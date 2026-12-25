@@ -1,5 +1,4 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useStore } from "zustand";
 import { Command as CommandIcon, Files, GitBranch, Search } from "lucide-react";
 import { canSendPersonKey } from "../../api/personKey";
 import type { ExplorerWorktree } from "../../generated/ExplorerWorktree";
@@ -35,6 +34,7 @@ import {
   SIDEBAR_DEFAULT_WIDTH, SPLIT_DEFAULT_RATIO, writeStoredSidebarWidth, writeStoredSplitRatio,
 } from "./workbench/tabUtils";
 import { useWorkbenchMenuCommands } from "./workbench/useWorkbenchMenuCommands";
+import { useWorkbenchSessionState } from "./workbench/useWorkbenchSessionState";
 import { useWorkbenchShortcuts } from "./workbench/useWorkbenchShortcuts";
 
 const CodeEditor = lazy(() => import("./CodeEditor").then((module) => ({ default: module.CodeEditor })));
@@ -46,7 +46,20 @@ const isAgentLockReason = (reason: ExplorerWorktree["read_only_reason"]) => reas
 type Props = { session: CodeSession; row: ExplorerWorktree; git: boolean; refreshed: number; refreshCheckout(): void };
 
 export function Workbench({ session, row, git, refreshed, refreshCheckout }: Props) {
-  const state = useStore(session.store);
+  const {
+    docs,
+    hasClosedTabs,
+    active,
+    second,
+    tool,
+    diff,
+    terminal,
+    width,
+    loading,
+    error,
+    version,
+    recoveryLimited,
+  } = useWorkbenchSessionState(session);
   const { request, openFile, openFromPicker } = useExplorerOpen(session);
   useEffect(() => {
     const storedWidth = readStoredSidebarWidth();
@@ -61,7 +74,6 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     };
   }, [session]);
 
-  const { docs, closedTabs, active, second, tool, diff, terminal, width, loading, error, version } = state;
   const set = session.store.setState;
   const layout = useLayoutWidth();
   const narrow = layout === "phone" || layout === "small";
@@ -278,7 +290,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
     { label: "Show Source Control", run: () => pickTool("Source Control") },
     ...(!browserReadOnly ? [{ label: "Toggle terminal", run: toggleTerminal }] : []),
     ...(!narrow && split ? [{ label: "Toggle split editor", run: toggleSplit }] : []),
-    ...(closedTabs.length > 0 ? [{ label: "Reopen closed tab", run: () => void session.reopenClosed() }] : []),
+    ...(hasClosedTabs ? [{ label: "Reopen closed tab", run: () => void session.reopenClosed() }] : []),
     ...(hasDirtySavable ? [{ label: "Save all files", run: saveAll }] : []),
     { label: wordWrap ? "Disable word wrap" : "Enable word wrap", run: () => useUi.getState().setPrefs({ wordWrap: !wordWrap }) },
     ...(currentEditable && current ? [
@@ -431,7 +443,7 @@ export function Workbench({ session, row, git, refreshed, refreshCheckout }: Pro
           blockerThreadId={blockerThreadId}
           blockerThreadTitle={blockerThreadTitle}
           error={error}
-          recoveryLimited={state.recoveryLimited}
+          recoveryLimited={recoveryLimited}
           loading={loading}
           current={current}
           diffActive={Boolean(diff)}
