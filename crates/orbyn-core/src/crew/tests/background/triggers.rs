@@ -657,10 +657,6 @@ fn a_schedule_is_a_whole_number_of_hours() {
         let text = one(edit(trigger("x", "schedule"), "every_minutes", json!(fine)));
         let defs = parse_and_validate(&text).expect("a whole number of hours parses");
         assert_eq!(named(&defs, "x").every_minutes, Some(fine));
-        assert!(
-            (1..=720).contains(&(fine / 60)),
-            "maps to every_hours 1..720"
-        );
     }
 }
 

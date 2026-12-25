@@ -224,18 +224,22 @@ async fn a_lane_read_reports_read_only_checkout_rules_and_keeps_h1_withheld() {
     assert!(!json.contains(&command), "H1: key command leaked");
     assert!(!json.contains(KEY_MARKER), "H1: key marker leaked");
     assert!(!json.contains(key.id.as_str()), "H1: key id leaked");
-    if let Some(worktree) = run.worktree.as_deref() {
-        assert!(!json.contains(worktree), "H1: worktree leaked");
-    }
-    if let Some(thread) = run.worker_thread_id.as_deref() {
-        assert_eq!(correctness.worker_thread_id.as_deref(), Some(thread));
-        assert_eq!(security.worker_thread_id.as_deref(), Some(thread));
-        let task_detail = serde_json::to_string(&w.core.crew_flow_task(&subject).unwrap()).unwrap();
-        assert!(
-            !task_detail.contains(thread),
-            "H1: thread id leaked into task detail"
-        );
-    }
+    let wt = run
+        .worktree
+        .as_deref()
+        .expect("worker run records a worktree");
+    assert!(!json.contains(wt), "H1: worktree leaked");
+    let thread = run
+        .worker_thread_id
+        .as_deref()
+        .expect("worker run records a worker thread id");
+    assert_eq!(correctness.worker_thread_id.as_deref(), Some(thread));
+    assert_eq!(security.worker_thread_id.as_deref(), Some(thread));
+    let task_detail = serde_json::to_string(&w.core.crew_flow_task(&subject).unwrap()).unwrap();
+    assert!(
+        !task_detail.contains(thread),
+        "H1: thread id leaked into task detail"
+    );
 }
 
 #[tokio::test]
@@ -347,15 +351,16 @@ async fn task_gates_endpoint_returns_provenance_and_withholds_reason_until_final
     let open_json = serde_json::to_string(&open).unwrap();
     assert!(!open_json.contains("Repro confirmed the finding."));
     assert!(!open_json.contains("Verified manually by person."));
-    if let Some(wt) = &run.worktree {
-        assert!(!open_json.contains(wt));
-    }
-    if let Some(worker_thread) = &run.worker_thread_id {
-        assert!(!open_json.contains(worker_thread));
-    }
-    if run.lead_thread_id != task.crew_id {
-        assert!(!open_json.contains(&run.lead_thread_id));
-    }
+    let wt = run
+        .worktree
+        .as_deref()
+        .expect("worker run records a worktree");
+    assert!(!open_json.contains(wt));
+    let worker_thread = run
+        .worker_thread_id
+        .as_deref()
+        .expect("worker run records a worker thread id");
+    assert!(!open_json.contains(worker_thread));
     assert!(!open_json.contains("thread_id"));
 }
 

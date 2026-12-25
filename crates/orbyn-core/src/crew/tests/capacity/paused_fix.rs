@@ -107,10 +107,14 @@ async fn a_paused_comment_fix_says_it_is_waiting_for_capacity_and_a_later_commen
     assert_eq!(refused.key, id, "the row is the refused fix's own trigger");
     assert!(!refused.started);
 
-    // No timer retries it: nothing changes by itself.
+    // No timer retries it: freeing capacity, yielding, and ticking the merge processor leave the
+    // refused fix untouched until a later trigger asks for it.
     let events = || m.w.core.store.crew_autopilot_events(&id).unwrap().len();
     let ledger = events();
-    assert_eq!(tasks(), before);
+    capacity_frees(&m.w);
+    tokio::task::yield_now().await;
+    let _ = m.process(NOW + 3).await;
+    assert_eq!(tasks(), before, "freeing capacity alone does not retry it");
     assert_eq!(events(), ledger, "no second attempt left a ledger row");
     assert_eq!(
         m.w.core
@@ -123,7 +127,6 @@ async fn a_paused_comment_fix_says_it_is_waiting_for_capacity_and_a_later_commen
     );
 
     // A later trigger (the lead's tool) after capacity frees starts it, and the waiting note goes.
-    capacity_frees(&m.w);
     let (answer, error) =
         m.w.call(
             &m.w.lead_token,

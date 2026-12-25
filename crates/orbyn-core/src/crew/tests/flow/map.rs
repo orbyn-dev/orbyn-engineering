@@ -741,10 +741,7 @@ async fn a_worker_node_names_the_branch_its_run_published() {
         .unwrap();
     assert_eq!(node.branch.as_deref(), Some("crew/the-work"));
     let lead = after.nodes.iter().find(|n| n.role == FlowRole::Lead);
-    assert!(
-        lead.is_none_or(|lead| lead.branch.is_none()),
-        "a lead has no branch"
-    );
+    assert_eq!(lead.expect("the map has its lead").branch, None);
 }
 
 #[tokio::test]
