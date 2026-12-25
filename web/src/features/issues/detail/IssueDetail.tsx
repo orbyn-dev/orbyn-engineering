@@ -296,9 +296,17 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
   const issue = read.status === "ready" && matches(read.data) ? read.data : null;
   const href = issue ? safeHref(issue.url) : null;
   const display = issue?.display_key ?? (/^\d+$/.test(issueKey) ? `#${issueKey}` : issueKey);
+  const headerActions = issue ? (
+    embedded ? (
+      <>
+        {href ? <a className="btn btn-secondary btn-small" href={href} target="_blank" rel="noopener noreferrer"><ExternalIcon size={13} aria-hidden />Open on {trackerName(issue.tracker)}</a> : null}
+        <Button small tone="primary" onClick={() => setStarting(true)}>Start a thread</Button>
+      </>
+    ) : issue.linked_threads.length > 0 ? <LinkedThreadsChip issue={issue} /> : undefined
+  ) : undefined;
   return (
     <>
-      <PageBar back={embedded ? undefined : { name: "issues" }} actions={issue && issue.linked_threads.length > 0 ? <LinkedThreadsChip issue={issue} /> : undefined}>
+      <PageBar back={embedded ? undefined : { name: "issues" }} actions={headerActions}>
         {issue ? <IssueTitle issue={issue} writeKey={writeKey} refreshing={read.refreshing} offered={offered} write={write} writing={writing} /> : <h1 tabIndex={-1} data-page-title>{embedded ? `Issue ${display}` : "Issue"}</h1>}
         {issue ? (
           <span className="page-sub iss-page-sub">
@@ -325,7 +333,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
         ) : null}
         <div className="iss-cols">
           <div className="iss-left">
-            {read.status === "ready" ? (
+            {read.status === "ready" && !embedded ? (
               <div className="iss-actions">
                 {href ? <a className="btn btn-secondary" href={href} target="_blank" rel="noopener noreferrer"><ExternalIcon size={14} aria-hidden />Open on {trackerName(read.data.tracker)}</a> : null}
                 <Button tone="primary" onClick={() => setStarting(true)}>Start a thread</Button>
