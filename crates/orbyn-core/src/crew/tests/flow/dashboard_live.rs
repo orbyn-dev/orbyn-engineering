@@ -581,7 +581,7 @@ async fn the_live_row_is_idle_only_after_work_that_has_finished_with_nothing_wai
         .await;
     // The rig leaves the worker running, so the repository is working, not idle.
     assert!(!r.read(Some(30), 0, NOW).live.idle, "a worker is at work");
-    // Finish it and acknowledge its merge's review: nothing works and nothing waits.
+    // Finish the task so nothing works and nothing waits.
     r.w.core
         .store
         .reader()
