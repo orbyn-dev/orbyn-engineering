@@ -71,9 +71,10 @@ mod macos {
         let Ok(out) = std::env::var("OUT_DIR") else {
             return false;
         };
-        let arch = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
-            Ok("aarch64") | Err(_) => "arm64",
-            Ok(other) => other,
+        let raw_arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+        let arch = match raw_arch.as_str() {
+            "aarch64" | "" => "arm64",
+            other => other,
         };
         let raw_dep = std::env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_default();
         let dep_m = raw_dep
@@ -84,7 +85,7 @@ mod macos {
         let dep = if dep_m.is_some_and(|m| m >= 12) {
             raw_dep.trim()
         } else {
-            "14.0"
+            "13.0"
         };
         let (obj, arc) = (
             format!("{out}/macos_speech_analyzer.o"),
@@ -109,6 +110,7 @@ mod macos {
         run("ar", &["rcs", &arc, &obj]);
         println!("cargo:rustc-link-search=native={out}");
         println!("cargo:rustc-link-lib=static=orbyn_macos_speech_analyzer");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
         let mut dirs = vec![PathBuf::from(&sdk).join("usr/lib/swift")];
         if let Some(dev) = stdout("xcode-select", &["-p"]).map(PathBuf::from) {
             dirs.extend([
