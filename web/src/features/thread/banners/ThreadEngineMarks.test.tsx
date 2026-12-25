@@ -41,9 +41,10 @@ describe("the thread header, the engine of an Unmanaged thread (frame engine-pic
     expect(chip).toHaveTextContent("Kiro");
     expect(screen.getByText("Unmanaged")).toBeVisible();
     await waitFor(() => expect(screen.getByText("Not verified")).toBeVisible());
-    // After the branch, before Details.
+    // Inside .page-sub.
     const row = chip.parentElement!;
-    expect([...row.children].map((node) => node.textContent?.slice(0, 11))).toEqual(["fix/login", "KiroUnmanag"]);
+    expect(row).toHaveClass("page-sub");
+    expect([...row.children].map((node) => node.textContent?.slice(0, 9))).toEqual(["KiroUnman"]);
     expect(screen.queryByText(/Ran on/)).toBeNull();
   });
 

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
 import { RIGHT_TAB_IDS, type RightTab } from "../../../product/state/ui";
-import { CTRL_PITCH, FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PRIMARY_TAB_IDS, RIGHT_TABS, SLOT_PITCH, TAB_MIN_PITCH, tabOf, tabSlots, visibleTabs } from "./tabs";
+import { CTRL_PITCH, FLUSH_TABS, LAUNCHER_COMMANDS, NEEDS_NETWORK, PHONE_CTRL_WIDTH, PHONE_TAB_MIN_WIDTH, PRIMARY_TAB_IDS, RIGHT_TABS, SLOT_PITCH, TAB_MIN_PITCH, tabOf, tabSlots, visibleTabs } from "./tabs";
 
 const ids: RightTab[] = ["diff", "file:a", "browser", "activity", "review", "tools"];
 
@@ -84,6 +84,30 @@ it("does not take the last slot from the open tab for a tab picked earlier", () 
   const result = visibleTabs(ids, "browser", "activity", 3);
   expect(result.shown).toEqual(["diff", "file:a", "browser"]);
   expect(result.holder).toBeNull();
+});
+
+it("folds mobile and overlay strips with 96px tabs and 44px controls so 0px overflows across 390, 360, 320, and 600px", () => {
+  const pitches = { tabMinWidth: PHONE_TAB_MIN_WIDTH, addWidth: PHONE_CTRL_WIDTH, moreWidth: PHONE_CTRL_WIDTH };
+  const gap = 4;
+  // Minimum rendered width of the strip for `slots` visible tabs and `folded` overflow button.
+  const usedWidth = (slots: number, count: number, endWidth: number) => {
+    const folded = slots < count;
+    const tabsWidth = slots * PHONE_TAB_MIN_WIDTH + Math.max(0, slots - 1) * 2 + 4;
+    return 12 + tabsWidth + (folded ? gap + PHONE_CTRL_WIDTH : 0) + gap + PHONE_CTRL_WIDTH + endWidth;
+  };
+  const cases = [
+    { label: "390px sheet with 3 tabs", width: 390, count: 3, endWidth: 55, expectSlots: 2 },
+    { label: "360px sheet with 4 tabs", width: 360, count: 4, endWidth: 55, expectSlots: 1 },
+    { label: "320px sheet with 4 tabs", width: 320, count: 4, endWidth: 55, expectSlots: 1 },
+    // At 600px overlay, panel max-width is 60vw = 360px and .ctx-end holds Maximise + Close (103px).
+    { label: "600px overlay with 2 tabs", width: 360, count: 2, endWidth: 103, expectSlots: 1 },
+  ];
+  for (const item of cases) {
+    const room = item.width - 16 - item.endWidth;
+    const slots = tabSlots(room, item.count, gap, pitches);
+    expect(slots, item.label).toBe(item.expectSlots);
+    expect(usedWidth(slots, item.count, item.endWidth), item.label).toBeLessThanOrEqual(item.width);
+  }
 });
 
 it("always shows the open tab, once and within the slots, for every width, open tab and earlier pick", () => {

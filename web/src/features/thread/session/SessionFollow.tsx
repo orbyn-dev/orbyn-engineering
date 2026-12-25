@@ -17,6 +17,24 @@ function describe(plan: SessionPlan): string {
   return `${plan.title} · ${completed}/${plan.steps.length} · ${next ? next.title : "All steps checked"}`;
 }
 
+function followSubtitle(summary: string | null, threadTitle: string | null | undefined): string | null {
+  if (!summary) return null;
+  const needle = (threadTitle ?? "").trim().toLowerCase();
+  if (!needle) return summary;
+  const sep = " · ";
+  const idx = summary.indexOf(sep);
+  if (idx !== -1 && summary.slice(0, idx).trim().toLowerCase() === needle) {
+    return summary.slice(idx + sep.length);
+  }
+  const trimmed = summary.trimStart();
+  if (trimmed.toLowerCase().startsWith(needle)) {
+    const after = trimmed.slice(needle.length).trimStart();
+    if (after.startsWith("· ")) return after.slice(2);
+    if (!after) return "Session plan";
+  }
+  return summary;
+}
+
 export function useSessionHeader(thread: Thread, project: Project | null) {
   const connection = useConnectionKind();
   const projectsFailed = useWorkspace((store) => !!store.projects.error);
@@ -48,13 +66,14 @@ export function SessionFollowTitle({ thread, summary, narrow, bots }: {
   useEffect(() => {
     if (target && !allowed) usePlanStepTarget.setState(null, true);
   }, [target, allowed]);
+  const subtitle = followSubtitle(summary, thread.title);
   return <>
-    <div className="session-follow-title" data-follow={summary ? "true" : undefined}>
+    <div className="session-follow-title" data-follow={subtitle ? "true" : undefined}>
       <h1 tabIndex={-1} data-page-title title={thread.title}>{thread.title}</h1>
-      {summary && (narrow
-        ? <span className="session-follow" title={summary}>{summary}</span>
-        : <button className="session-follow" type="button" aria-haspopup="dialog" title={summary}
-            aria-label={`Open Session · ${summary}`} onClick={() => setOpen(true)}>{summary}</button>)}
+      {subtitle && (narrow
+        ? <span className="session-follow" title={subtitle}>{subtitle}</span>
+        : <button className="session-follow" type="button" aria-haspopup="dialog" title={subtitle}
+            aria-label={`Open Session · ${subtitle}`} onClick={() => setOpen(true)}>{subtitle}</button>)}
     </div>
     {allowed ? <SessionPlanDialog key={JSON.stringify(target)} threadId={thread.id} bots={bots} target={target}
       onClose={() => usePlanStepTarget.setState(null, true)} />

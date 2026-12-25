@@ -2,7 +2,7 @@ import { useSyncExternalStore, type ComponentType } from "react";
 import type { AccountView } from "../../generated/AccountView";
 import { create } from "zustand";
 import type { BotSessionState } from "../../generated/BotSessionState";
-import type { ThreadChannelEvent } from "../../generated/ThreadChannelEvent";
+import type { ThreadBotsResponse } from "../../generated/ThreadBotsResponse";
 import type { FlowCrewRow } from "../../generated/FlowCrewRow";
 import type {
   BotFaceProps,
@@ -62,7 +62,7 @@ export interface CrewShell {
     roster?: readonly CrewRosterEntryLike[],
   ): ResolvedCrewSubagentBot | null;
   readCrewFlowCrewsSafe(signal?: AbortSignal): Promise<FlowCrewRow[]>;
-  readCrewThreadBotSummarySafe(ids: readonly string[], signal?: AbortSignal): Promise<ThreadChannelEvent[]>;
+  readCrewThreadBotSummarySafe(ids: readonly string[], signal?: AbortSignal): Promise<Record<string, ThreadBotsResponse>>;
   resolveBotFaceState(bot: BotStatusInput | BotSessionState): BotState;
   isBotFaceStyle(value: unknown): value is BotFaceStyle;
   DEFAULT_BOT_STATUS_LABEL: Record<BotState, string>;

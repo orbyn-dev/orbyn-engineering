@@ -372,7 +372,7 @@ describe("the phone's panel button", () => {
     expect(stripClearance).toMatch(/padding-right:\s*max\(6px,\s*calc\(var\(--bar-end-w,\s*0px\) \+ 14px \+ 6px\)\);/);
   });
 
-  it("wraps composer bar/context and ellipsizes repos chip & forked mobile thread topbar cleanly", () => {
+  it("wraps composer bar/context and keeps the mobile thread topbar single-row without wrapping branch or chips", () => {
     const composerCss = readFileSync(join(process.cwd(), "src/styles/composer.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const reposCss = readFileSync(join(process.cwd(), "src/features/repos/repos.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const threadCss = [
@@ -391,10 +391,8 @@ describe("the phone's panel button", () => {
     expect(reposChip).toMatch(/overflow:\s*hidden;/);
 
     const threadMobile = [...threadCss.matchAll(/@media \(max-width: 599px\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "").join("\n");
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\)\s*\{[^}]*height:\s*auto;[^}]*flex-wrap:\s*wrap;/s);
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.crumbs\s*\{[^}]*order:\s*2;[^}]*flex-wrap:\s*nowrap;/s);
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line,\s*\.fam-chip,\s*\.pr-chip,\s*\.iss-chip,\s*\.repos-chip\) \.topbar-branch-group\s*\{[^}]*order:\s*4;[^}]*flex:\s*1\s+0\s+100%;/s);
-    expect(threadMobile).toMatch(/\.thread-main > \.topbar:has\(\.fam-line\) \.crumbs \.page-sub\s*\{[^}]*flex:\s*1\s+0\s+100%;[^}]*flex-wrap:\s*wrap;/s);
+    expect(threadMobile).not.toMatch(/flex-wrap:\s*wrap/);
+    expect(threadMobile).not.toMatch(/\.topbar-branch-group\s*\{[^}]*flex:\s*1\s+0\s+100%/s);
     expect(threadMobile).toMatch(/\.thread-main > \.topbar \.fam-line\s*\{[^}]*max-width:\s*100%;/s);
     const chipNorm = /\.thread-main > \.topbar \.crumbs :is\(\.fam-chip,\s*\.pr-chip,\s*\.repos-chip,\s*\.iss-chip-btn\)\s*\{([^}]*)\}/.exec(threadCss)?.[1] ?? "";
     expect(chipNorm).toMatch(/min-height:\s*24px;/);
@@ -403,6 +401,28 @@ describe("the phone's panel button", () => {
     expect(chipNorm).toMatch(/padding:\s*0 7px;/);
     expect(chipNorm).toMatch(/border-radius:\s*var\(--radius-sm\);/);
     expect(chipNorm).toMatch(/font-size:\s*var\(--text-caption\);/);
+  });
+
+  it("suppresses duplicate NarrowBack in phone ThreadTopBar and surfaces Branch, Git and Pull requests inside Thread menu", async () => {
+    setViewportWidth(390);
+    useUi.setState({ layoutKey: "t-done", panelOpen: false });
+    const user = userEvent.setup();
+    render(<App />);
+    const toggle = await showPanel();
+    const topbar = toggle.closest(".topbar") as HTMLElement;
+    expect(within(topbar).queryByRole("link", { name: "Back to threads" })).toBeNull();
+    expect(topbar.querySelector(".topbar-branch-group")).toBeNull();
+    expect(within(topbar).queryByRole("button", { name: "Pull requests" })).toBeNull();
+
+    await user.click(within(topbar).getByRole("button", { name: "Thread menu" }));
+    const menu = await screen.findByRole("menu", { name: "Thread menu" });
+    const branchItem = within(menu).getByRole("menuitem", { name: "Branch" });
+    expect(branchItem).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "Git…" })).toBeVisible();
+    expect(within(menu).getByRole("menuitem", { name: "Pull requests" })).toBeVisible();
+
+    await user.click(branchItem);
+    expect(await screen.findByRole("dialog", { name: "Switch branch" })).toBeVisible();
   });
 
   it("gives CommandPalette a backdrop scrim, visible search focus ring, and ellipsized input", () => {

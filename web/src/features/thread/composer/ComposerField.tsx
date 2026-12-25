@@ -89,6 +89,8 @@ export function ComposerField({
           ? engine?.capabilities.decline_feedback
             ? "Type a reply to decline with feedback"
             : "Reply to decline and redirect"
+          : layout === "phone"
+          ? "Ask anything…"
           : "Ask anything. @ files, $ skills, / commands"
       }
       data-autofocus={layout === "phone" ? undefined : true}

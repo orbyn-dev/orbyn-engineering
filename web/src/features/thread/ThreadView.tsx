@@ -337,6 +337,7 @@ export function ThreadView({ id }: { id: string }) {
           project={project}
           detailsShown={panelOpen && panelTab === "activity"}
           panelShown={panelOpen && !phone}
+          focused={focused}
           ideIntegrated={ideIntegrated}
           onToggleDetails={() => { if (focused) useFocusView.getState().leave(); openActivityDetails(thread.id); }}
           onTogglePanel={() => {

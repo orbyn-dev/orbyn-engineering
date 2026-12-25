@@ -6,10 +6,10 @@ import { ProviderLogo } from "../../../../product/ui/ProviderLogo";
 /** Renders a single connected Orbyn Harness model option with per-profile official logo and clean profile pill. */
 export function HarnessModelOptionContent({
   model,
-  hasReasoningEffort,
+  reasoningEffortLabel,
 }: {
   model: ModelInfo;
-  hasReasoningEffort: boolean;
+  reasoningEffortLabel: string | null;
 }) {
   const parsed = parseHarnessModel(model);
   return (
@@ -20,7 +20,7 @@ export function HarnessModelOptionContent({
         ) : null}
         <b>{parsed.modelName}</b>
         {parsed.profileName ? <span className="model-via-pill">{parsed.profileName}</span> : null}
-        {hasReasoningEffort ? <span className="model-option-tag">reasoning_effort</span> : null}
+        {reasoningEffortLabel ? <span className="model-option-tag">{reasoningEffortLabel}</span> : null}
       </span>
       {parsed.detail ? <small>{parsed.detail}</small> : null}
     </span>

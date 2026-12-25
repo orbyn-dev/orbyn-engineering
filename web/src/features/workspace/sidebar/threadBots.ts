@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Thread } from "../../../api/types";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
-import type { ThreadChannelEvent } from "../../../generated/ThreadChannelEvent";
+import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import type { BotFaceStyle, BotRole, BotState } from "../../crew";
 import { CREW_MENTION_FALLBACK_RE, getBotSessionFocusStore, getCrewShell, loadCrewShell, readPersistedProfilesFallback, useBotSessionFocusedThreadId, useCrewShell, type CrewShell } from "../crewShell";
 import type { ThreadSections } from "./groups";
@@ -324,16 +324,17 @@ function selectCandidateParentThreads(threads: readonly Thread[], parentIds: Rea
 async function readLiveThreadBots(
   candidates: readonly Thread[],
   signal: AbortSignal,
-): Promise<Map<string, ThreadChannelEvent>> {
-  const responses = new Map<string, ThreadChannelEvent>();
+): Promise<Map<string, ThreadBotsResponse>> {
+  const responses = new Map<string, ThreadBotsResponse>();
   if (candidates.length === 0 || signal.aborted) return responses;
   const readSummary = (getCrewShell() ?? (await loadCrewShell()))?.readCrewThreadBotSummarySafe;
   if (!readSummary || signal.aborted) return responses;
   const ids = candidates.map((thread) => thread.id);
   const snapshots = await readSummary(ids, signal);
   if (signal.aborted) return responses;
-  for (const snapshot of snapshots) {
-    if (ids.includes(snapshot.thread_id)) responses.set(snapshot.thread_id, snapshot);
+  for (const id of ids) {
+    const snapshot = snapshots[id];
+    if (snapshot?.thread_id === id) responses.set(id, snapshot);
   }
   return responses;
 }
@@ -568,4 +569,18 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
     const overlay = overlayState?.scopeKey === scopeKey ? overlayState.snapshot : EMPTY_SNAPSHOT;
     return mergeSnapshots(syncSnapshot, overlay, validParents);
   }, [adapter, crewPreview, overlayState, scopeKey, syncSnapshot, validParents]);
+}
+
+const BOT_PRIORITY: readonly string[] = ["waiting", "failed", "working", "compacting", "thinking", "idle"];
+
+/** Compact delegation summary shown in hover card and accessible details for active Crew bots or specialist roles. */
+export function delegatedSubtitle(bots: readonly DelegatedBotSummary[], skillProfile: string | null): string | null {
+  const active = bots.filter((bot) => bot.state !== "idle" || bot.statusLabel === "Queued");
+  if (active.length > 0) {
+    const primary = [...active].sort((a, b) => BOT_PRIORITY.indexOf(a.state) - BOT_PRIORITY.indexOf(b.state))[0]!;
+    const suffix = active.length > 1 ? ` +${active.length - 1}` : "";
+    return primary.statusLabel ? `${primary.name} · ${primary.statusLabel}${suffix}` : `${primary.name}${suffix}`;
+  }
+  const specialist = skillProfile?.trim() ?? "";
+  return specialist && !/^(?:default|chief|chief[_\s-]of[_\s-]staff)$/i.test(specialist) ? specialist : null;
 }

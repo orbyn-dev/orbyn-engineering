@@ -177,6 +177,7 @@
     ["GET","/api/crew/stops","local"],
     ["GET","/api/crew/tasks/{id}/ledger","local"],
     ["GET","/api/crew/tasks/{id}/samples","local"],
+    ["GET","/api/crew/threads/bots-summary","local"],
     ["GET","/api/crew/threads/{id}/bots","local"],
     ["GET","/api/crew/threads/{id}/bots/{bot_id}/attachments","local"],
     ["GET","/api/crew/threads/{id}/bots/{bot_id}/messages","local"],

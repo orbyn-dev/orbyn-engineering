@@ -120,6 +120,50 @@ describe("standalone controls' 24px hit target minimum", () => {
 
     const composerBarCss = read("features/thread/composer/composerBar.css");
     const composerCoarse = composerBarCss.slice(composerBarCss.lastIndexOf("@media (max-width: 640px), (pointer: coarse)"));
+    expect(composerCoarse).toMatch(/\.composer-pill-btn\s*\{[^}]*width:\s*44px;\s*height:\s*44px;/s);
+    expect(composerCoarse).toMatch(/\.composer-pill-row \.composer-model-chip,\s*\.composer-bar \.composer-control\s*\{[^}]*min-height:\s*44px;/s);
+    expect(composerCoarse).toMatch(/\.composer-pill \.send-btn,\s*\.composer-bar \.send-btn\s*\{[^}]*width:\s*44px;\s*height:\s*44px;/s);
     expect(composerCoarse).toMatch(/\.composer-plus-chief \.crew-tseg-btn\s*\{[^}]*min-height:\s*44px;/s);
+
+    const voiceCss = read("features/voice/ui/voiceDuplex.css");
+    const voiceCoarse = voiceCss.slice(voiceCss.lastIndexOf("@media (max-width: 640px), (pointer: coarse)"));
+    expect(voiceCoarse).toMatch(/\.dictate-mic-btn,\s*:is\(\.composer-pill,\s*\.composer-bar\) \.voice-start-btn\s*\{[^}]*width:\s*44px;\s*height:\s*44px;/s);
+
+    const shellCss = read("styles/shell.css");
+    expect(shellCss).toMatch(/\.shell\s*\{[^}]*--tbi-size:\s*28px;/s);
+    expect(shellCss).toMatch(/--bar-lead:\s*calc\([^)]*var\(--tbi-size,\s*28px\)/);
+    expect(shellCss).toMatch(/@media \(max-width:\s*640px\),\s*\(pointer:\s*coarse\)\s*\{[^}]*\.shell\s*\{\s*--tbi-size:\s*44px;\s*\}\s*\.tbi\s*\{\s*width:\s*44px;\s*height:\s*44px;\s*\}\s*\}/s);
+
+    const composerCss = read("styles/composer.css");
+    expect(composerCss).toMatch(/\.attachment-strip \.photo-retry\s*\{[^}]*width:\s*24px;\s*height:\s*24px;/s);
+    expect(composerCss).toMatch(/\.attachment-strip button\s*\{[^}]*width:\s*24px;\s*height:\s*24px;/s);
+    expect(composerCss).toMatch(/\.context-chips button\s*\{[^}]*min-width:\s*24px;\s*min-height:\s*24px;/s);
+    expect(composerCss).toMatch(/\.composer-codebar select\s*\{[^}]*min-height:\s*24px;/s);
+    const composerCssCoarse = composerCss.slice(composerCss.lastIndexOf("@media (max-width: 640px), (pointer: coarse)"));
+    expect(composerCssCoarse).toMatch(/\.attachment-strip button,\s*\.attachment-strip \.photo-retry,\s*\.context-chips button,\s*\.composer-codebar select,\s*\.context-action\s*\{[^}]*min-width:\s*44px;\s*min-height:\s*44px;/s);
+  });
+
+  it("raises mobile panel strip and terminal header targets to 44px (--hit) without ::after overflow", () => {
+    const strip = read("styles/panelStrip.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    const tabs = read("styles/panelTabs.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    const stripMobile = [...strip.matchAll(/@media \(max-width: 640px\), \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "").join("\n");
+    const tabsMobile = [...tabs.matchAll(/@media \(max-width: 640px\), \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/g)].map((m) => m[1] ?? "").join("\n");
+
+    expect(stripMobile).not.toMatch(/::after/);
+    expect(tabsMobile).not.toMatch(/::after/);
+    expect(stripMobile).toMatch(/\.ctx-strip\s*\{[^}]*border-bottom:\s*0;[^}]*box-shadow:\s*inset 0 -1px var\(--color-divider\);/s);
+    expect(stripMobile).toMatch(/\.ctx-tab-close\s*\{[^}]*width:\s*var\(--hit\);[^}]*height:\s*var\(--hit\);[^}]*min-width:\s*var\(--hit\);[^}]*min-height:\s*var\(--hit\);/s);
+    expect(stripMobile).toMatch(/\.ctx-add,\s*\.ctx-end \.icon-btn,\s*\.ctx-title \.icon-btn\s*\{[^}]*width:\s*var\(--hit\);[^}]*height:\s*var\(--hit\);[^}]*min-width:\s*var\(--hit\);[^}]*min-height:\s*var\(--hit\);/s);
+    expect(stripMobile).toMatch(/\.ctx-more\s*\{[^}]*min-width:\s*var\(--hit\);[^}]*min-height:\s*var\(--hit\);[^}]*height:\s*var\(--hit\);/s);
+    expect(stripMobile).toMatch(/\.context \.term-head\[data-panel-host="true"\]\s*\{[^}]*min-height:\s*var\(--hit\);[^}]*height:\s*auto;/s);
+    expect(tabsMobile).toMatch(/\.term-head\s*\{[^}]*min-height:\s*var\(--hit\);[^}]*height:\s*auto;/s);
+    expect(tabsMobile).toMatch(/\.padd\.icon-btn,\s*\.term-head \.icon-btn,\s*\.term-search \.icon-btn\s*\{[^}]*width:\s*var\(--hit\);[^}]*height:\s*var\(--hit\);[^}]*min-width:\s*var\(--hit\);[^}]*min-height:\s*var\(--hit\);/s);
+    expect(tabsMobile).toMatch(/\.terminal-tab-frame:has\(\.ptab\)\s*\{\s*flex:\s*1 0 calc\(100% - var\(--hit\) - 8px\);\s*\}/);
+    expect(tabsMobile).toMatch(/\.ptab:not\(\[data-selected\]\)\s*\{\s*flex:\s*0 0 var\(--hit\);\s*min-width:\s*var\(--hit\);\s*\}/);
+
+    const workflow = read("features/panels/strip/panelWorkflow.css").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(workflow).not.toMatch(/\.ctx-more\[data-attention\]::before/);
+    expect(workflow).toMatch(/\.context \.ctx-more-attn\s*\{/);
+    expect(workflow).toMatch(/\.context \.ctx-more\s*\{[^}]*min-width:\s*44px;/s);
   });
 });
