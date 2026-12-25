@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PullRequest, Thread } from "../../../api/types";
+import type { PullRequest } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import * as routeModule from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
@@ -8,6 +8,7 @@ import { useUi } from "../../../product/state/ui";
 import { emptyLog } from "../../../product/timeline/projection";
 import { PRIMARY_REPO, repoKey, useThreadPulls } from "../../pulls";
 import * as threadApi from "../api";
+import { makeTestThread } from "../tests/threadFixtures";
 import { BackgroundWorkLine } from "../view/ThreadStatusLines";
 import { BackgroundWorkStrip } from "./BackgroundWorkStrip";
 import { buildBackgroundWorkSummary, type BackgroundWorkSummary } from "./backgroundWorkModel";
@@ -183,14 +184,12 @@ describe("BackgroundWorkStrip", () => {
 });
 
 describe("BackgroundWorkLine integration", () => {
-  const thread = {
+  const thread = makeTestThread({
     id: "t-bg-1",
     project_id: "proj-1",
     title: "Test thread",
     engine: "codex",
-    active_run: null,
-    last_run_state: null,
-  } as unknown as Thread;
+  });
 
   beforeEach(() => {
     useThreadLogs.setState({ logs: {} });
