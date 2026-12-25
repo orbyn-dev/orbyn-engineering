@@ -3,7 +3,7 @@ import { useRoute } from "../../../product/state/route";
 import { useRepo } from "../autopilot/approvals/AutonomyAreas";
 import { useCrewFlag } from "../flow/live/useCrewFlag";
 import { SharedNeedsContext, useSharedNeeds, type SharedNeeds } from "../sharedNeeds";
-import { refreshNeedsYou, useNeedsYou } from "./useNeedsYou";
+import { refreshNeedsYou, useNeedsYou, useNeedsYouSummary } from "./useNeedsYou";
 
 export { refreshNeedsYou, useSharedNeeds };
 
@@ -51,6 +51,14 @@ function Live({ children }: { children: ReactNode }) {
   return <SharedNeedsContext.Provider value={value}>{children}</SharedNeedsContext.Provider>;
 }
 
+interface RuntimeSlotProps {
+  project: string | null;
+  inboxProject: string | null;
+  requestId: string | undefined;
+  setRequestId: (id?: string) => void;
+  onChange: (value: SharedNeeds | null) => void;
+}
+
 /** Sibling runtime mounted by Shell so shellContent stays synchronously mounted without blanking under Suspense. */
 export function NeedsYouRuntime({ onChange }: { onChange: (value: SharedNeeds | null) => void }) {
   const active = useCrewFlag();
@@ -58,10 +66,50 @@ export function NeedsYouRuntime({ onChange }: { onChange: (value: SharedNeeds | 
 }
 
 function NeedsYouRuntimeActive({ onChange }: { onChange: (value: SharedNeeds | null) => void }) {
-  const value = useLiveSharedNeeds();
-  useEffect(() => {
+  const repo = useRepo();
+  const route = useRoute();
+  const project = repo === "loading" || repo === null ? null : repo.id;
+  const full = route.name === "crew" && (route.tab === "inbox" || route.tab === "team");
+  const entry = route.name === "crew" && route.tab === "inbox" ? route.repo ?? null : undefined;
+  const [last, setLast] = useState<string | null>(null);
+  const inboxProject = entry === undefined ? last : entry;
+  const [requestId, setRequestId] = useState<string>();
+  useLayoutEffect(() => {
+    if (entry !== undefined) setLast(entry);
+  }, [entry]);
+  useEffect(() => () => onChange(null), [onChange]);
+  return full
+    ? <NeedsYouRuntimeFull project={project} entry={entry} inboxProject={inboxProject} requestId={requestId} setRequestId={setRequestId} onChange={onChange} />
+    : <NeedsYouRuntimeSummary project={project} inboxProject={inboxProject} requestId={requestId} setRequestId={setRequestId} onChange={onChange} />;
+}
+
+function NeedsYouRuntimeFull({ project, entry, inboxProject, requestId, setRequestId, onChange }: RuntimeSlotProps & { entry: string | null | undefined }) {
+  const state = useNeedsYou(entry ?? null);
+  const previous = useRef(entry);
+  useLayoutEffect(() => {
+    if (entry !== undefined && previous.current !== entry && state.status !== "loading" && !(state.status === "ready" && state.checking)) {
+      state.retry();
+    }
+    previous.current = entry;
+  }, [entry, state]);
+  const value = useMemo<SharedNeeds>(
+    () => ({ project, inboxProject, state, requestId, setRequestId }),
+    [project, inboxProject, state, requestId, setRequestId],
+  );
+  useLayoutEffect(() => {
     onChange(value);
   }, [value, onChange]);
-  useEffect(() => () => onChange(null), [onChange]);
+  return null;
+}
+
+function NeedsYouRuntimeSummary({ project, inboxProject, requestId, setRequestId, onChange }: RuntimeSlotProps) {
+  const state = useNeedsYouSummary();
+  const value = useMemo<SharedNeeds>(
+    () => ({ project, inboxProject, state, requestId, setRequestId }),
+    [project, inboxProject, state, requestId, setRequestId],
+  );
+  useLayoutEffect(() => {
+    onChange(value);
+  }, [value, onChange]);
   return null;
 }

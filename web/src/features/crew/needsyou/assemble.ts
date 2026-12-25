@@ -13,11 +13,11 @@ import type { NeedsYouItem } from "../../../generated/NeedsYouItem";
 import { SECRET_WHY, type TerminalWait } from "../../../product/state/terminalWaits";
 import { whenLong } from "../autopilot/approvals/when";
 import { friendlyBotName, looksLikeInternalId } from "../home/crewFormat";
-import { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard } from "./lowDisk";
+import { couldNotStartItems, couldNotStartNeedsSummaryItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard } from "./lowDisk";
 import { type NeedsItem } from "./model";
 export { only, rank, viewOf } from "./rank";
 
-export { couldNotStartItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard };
+export { couldNotStartItems, couldNotStartNeedsSummaryItems, lowDiskNeedsItems, NEVER_RAN, type CouldNotStartCard };
 
 const time = (text: string | null | undefined) => {
   const at = text ? Date.parse(text) : Number.NaN;
