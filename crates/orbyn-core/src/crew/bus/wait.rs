@@ -109,11 +109,29 @@ impl Core {
 
     /// What `crew_ask` returns for an answer. The text passes the same check on the way out as
     /// any message to a worker, against the keys as they are now: a key added since the answer
-    /// was posted counts.
+    /// was posted counts. Fails closed if answer-key needles cannot be read while `guard` is true.
     pub(crate) fn answered_view(&self, question: &str, answer: &CrewMessage, guard: bool) -> Value {
-        let needles = self
-            .crew_key_needles(answer.crew_id.as_str())
-            .unwrap_or_default();
+        let needles = if guard {
+            match self.crew_key_needles(answer.crew_id.as_str()) {
+                Ok(needles) => needles,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        crew_id = %answer.crew_id,
+                        question,
+                        "could not load crew answer-key needles; withholding answer"
+                    );
+                    return json!({
+                        "state": "answered",
+                        "question": question,
+                        "withheld": true,
+                        "delivered_as": "A crew message for you was withheld because the answer-key guard could not be verified. Ask the lead if you need it.",
+                    });
+                }
+            }
+        } else {
+            Vec::new()
+        };
         let (text, withheld) = self.outbound(answer, guard, &needles);
         if withheld {
             return json!({
