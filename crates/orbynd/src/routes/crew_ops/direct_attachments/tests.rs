@@ -7,22 +7,12 @@ use orbyn_contracts::{
     ProjectCrewProfileState,
 };
 use orbyn_core::crew::fixtures::{self, ThreadSeed};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::crew_tasks_tests::{Served, serve_with};
 use super::fixture;
 
 const KEY: &str = "person-key";
-
-async fn call(
-    app: &Served,
-    method: &str,
-    path: &str,
-    body: Option<Value>,
-    person: Option<&str>,
-) -> (u16, Value) {
-    app.call_as(method, path, body, Some("token"), person).await
-}
 
 fn bot(id: &str, provider: &str, role: CrewBotRole) -> CrewBotConfig {
     CrewBotConfig {
@@ -101,14 +91,11 @@ async fn capability_read_reports_the_real_target_kinds_and_bounds() {
     let (thread, _other, _project) = seed(&app);
 
     // Codex truly sends images natively; the Codex family is image-capable.
-    let (status, body) = call(
-        &app,
-        "GET",
-        &format!("/api/crew/threads/{thread}/bots/codex-bot/attachments"),
-        None,
-        None,
-    )
-    .await;
+    let (status, body) = app
+        .get(&format!(
+            "/api/crew/threads/{thread}/bots/codex-bot/attachments"
+        ))
+        .await;
     assert_eq!(status, 200, "{body}");
     let caps: DirectAttachmentCapabilities = serde_json::from_value(body).unwrap();
     assert!(caps.supported);
@@ -123,37 +110,26 @@ async fn capability_read_reports_the_real_target_kinds_and_bounds() {
     assert!(caps.reason.is_none());
 
     // The alpha family receives files as readable paths only; images are honestly refused.
-    let (status, body) = call(
-        &app,
-        "GET",
-        &format!("/api/crew/threads/{thread}/bots/alpha-bot/attachments"),
-        None,
-        None,
-    )
-    .await;
+    let (status, body) = app
+        .get(&format!(
+            "/api/crew/threads/{thread}/bots/alpha-bot/attachments"
+        ))
+        .await;
     assert_eq!(status, 200, "{body}");
     let caps: DirectAttachmentCapabilities = serde_json::from_value(body).unwrap();
     assert_eq!(caps.kinds, vec![DirectAttachmentKind::File]);
     assert!(caps.reason.unwrap().contains("image"));
 
     // Unknown bot and unknown thread are ordinary errors; preview off hides the read.
-    let (status, _) = call(
-        &app,
-        "GET",
-        &format!("/api/crew/threads/{thread}/bots/missing/attachments"),
-        None,
-        None,
-    )
-    .await;
+    let (status, _) = app
+        .get(&format!(
+            "/api/crew/threads/{thread}/bots/missing/attachments"
+        ))
+        .await;
     assert_eq!(status, 400);
-    let (status, _) = call(
-        &app,
-        "GET",
-        "/api/crew/threads/missing/bots/codex-bot/attachments",
-        None,
-        None,
-    )
-    .await;
+    let (status, _) = app
+        .get("/api/crew/threads/missing/bots/codex-bot/attachments")
+        .await;
     assert_eq!(status, 404);
     let off = serve_with(
         "direct-attachments-off",
@@ -162,14 +138,11 @@ async fn capability_read_reports_the_real_target_kinds_and_bounds() {
         fixture::person_access(KEY),
     )
     .await;
-    let (status, _) = call(
-        &off,
-        "GET",
-        &format!("/api/crew/threads/{thread}/bots/codex-bot/attachments"),
-        None,
-        None,
-    )
-    .await;
+    let (status, _) = off
+        .get(&format!(
+            "/api/crew/threads/{thread}/bots/codex-bot/attachments"
+        ))
+        .await;
     assert_eq!(status, 404);
 }
 
@@ -201,7 +174,7 @@ async fn direct_send_persists_attachment_metadata_and_refuses_bad_attachments_be
         .add_attachment(&other_thread, "other.txt", "text/plain", b"other")
         .unwrap();
     let base = format!("/api/crew/threads/{thread}/bots");
-    let send = |_bot: &str, client: &str, ids: Vec<String>| {
+    let send = |client: &str, ids: Vec<String>| {
         json!({
             "project_id": app.core.store.thread(&thread).unwrap().project_id,
             "client_message_id": client,
@@ -212,14 +185,13 @@ async fn direct_send_persists_attachment_metadata_and_refuses_bad_attachments_be
     };
 
     // A file rides with the message and the row carries safe metadata, never a path.
-    let (status, body) = call(
-        &app,
-        "POST",
-        &format!("{base}/alpha-bot/messages"),
-        Some(send("alpha-bot", "client-ok", vec![notes.id.clone()])),
-        Some(KEY),
-    )
-    .await;
+    let (status, body) = app
+        .post_json_person(
+            &format!("{base}/alpha-bot/messages"),
+            send("client-ok", vec![notes.id.clone()]),
+            Some(KEY),
+        )
+        .await;
     assert_eq!(status, 200, "{body}");
     let attachments = body["message"]["attachments"].as_array().unwrap();
     assert_eq!(attachments.len(), 1, "{body}");
@@ -235,14 +207,13 @@ async fn direct_send_persists_attachment_metadata_and_refuses_bad_attachments_be
     );
 
     // An image on an engine that cannot take images is refused before any record exists.
-    let (status, body) = call(
-        &app,
-        "POST",
-        &format!("{base}/alpha-bot/messages"),
-        Some(send("alpha-bot", "client-image", vec![image.id.clone()])),
-        Some(KEY),
-    )
-    .await;
+    let (status, body) = app
+        .post_json_person(
+            &format!("{base}/alpha-bot/messages"),
+            send("client-image", vec![image.id.clone()]),
+            Some(KEY),
+        )
+        .await;
     assert_eq!(status, 422, "{body}");
     assert_eq!(body["code"], "unsupported_attachment_kind");
     assert!(body["message"].as_str().unwrap().contains("image"));
@@ -256,44 +227,33 @@ async fn direct_send_persists_attachment_metadata_and_refuses_bad_attachments_be
     );
 
     // An attachment from another thread/project is not ready for this parent thread.
-    let (status, body) = call(
-        &app,
-        "POST",
-        &format!("{base}/codex-bot/messages"),
-        Some(send("codex-bot", "client-other", vec![other.id.clone()])),
-        Some(KEY),
-    )
-    .await;
+    let (status, body) = app
+        .post_json_person(
+            &format!("{base}/codex-bot/messages"),
+            send("client-other", vec![other.id.clone()]),
+            Some(KEY),
+        )
+        .await;
     assert_eq!(status, 400, "{body}");
     assert_eq!(body["message"], "That attachment is not ready.");
 
     // The codex bot takes the image and records its kind.
-    let (status, body) = call(
-        &app,
-        "POST",
-        &format!("{base}/codex-bot/messages"),
-        Some(send(
-            "codex-bot",
-            "client-codex-image",
-            vec![image.id.clone()],
-        )),
-        Some(KEY),
-    )
-    .await;
+    let (status, body) = app
+        .post_json_person(
+            &format!("{base}/codex-bot/messages"),
+            send("client-codex-image", vec![image.id.clone()]),
+            Some(KEY),
+        )
+        .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["message"]["attachments"][0]["kind"], "image");
 
     // A steer cannot carry attachments: refuse it before enqueue, honestly.
-    let mut steer = send("codex-bot", "client-steer", vec![notes.id.clone()]);
+    let mut steer = send("client-steer", vec![notes.id.clone()]);
     steer["action"] = json!(DirectBotAction::Steer);
-    let (status, body) = call(
-        &app,
-        "POST",
-        &format!("{base}/codex-bot/messages"),
-        Some(steer),
-        Some(KEY),
-    )
-    .await;
+    let (status, body) = app
+        .post_json_person(&format!("{base}/codex-bot/messages"), steer, Some(KEY))
+        .await;
     assert_eq!(status, 422, "{body}");
     assert_eq!(body["code"], "attachments_unsupported");
 }

@@ -351,6 +351,23 @@ impl Served {
         self.call_as("POST", path, Some(body), Some(&self.token), person_key)
             .await
     }
+
+    pub(super) async fn call_person(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        person: bool,
+    ) -> (u16, Value) {
+        self.call_as(
+            method,
+            path,
+            body,
+            Some(&self.token),
+            person.then_some("person-key"),
+        )
+        .await
+    }
 }
 
 pub(super) struct ProviderServed {
