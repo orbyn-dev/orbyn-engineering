@@ -13,6 +13,15 @@ pub(super) const SPENT_PRIMARY_RESET: i64 = 1_800_000_000;
 pub(super) const SPENT_SECONDARY_RESET: i64 = 1_800_003_600;
 pub(super) const USAGE_LIMIT_MESSAGE: &str = "You have hit your usage limit.";
 
+// Scripted Crew prompts include the full assignment and verification plan.
+fn model_context_window() -> u64 {
+    if sibling_exists("crew-builders-scripted") || sibling_exists("crew-goal-scripted") {
+        8192
+    } else {
+        1000
+    }
+}
+
 struct CodexState {
     cwd: Option<std::path::PathBuf>,
     prompt: String,
@@ -506,7 +515,7 @@ pub(crate) fn codex() {
                         "tokenUsage": {
                             "total": { "totalTokens": 120 },
                             "last": { "totalTokens": 10 },
-                            "modelContextWindow": 1000,
+                            "modelContextWindow": model_context_window(),
                         },
                     },
                 }));
