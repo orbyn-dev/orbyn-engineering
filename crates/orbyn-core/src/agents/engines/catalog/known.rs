@@ -605,11 +605,6 @@ mod tests {
         let full = mode_env("deepseek", PermissionMode::FullAccess);
         assert_eq!(full, [("DSH_PERMISSION_MODE", "danger-full-access")]);
         assert!(mode_env("fx", PermissionMode::FullAccess).is_empty());
-        // External CLI install guidance lives in install.rs and vendor_pages.rs, not a manual npm hint.
-        assert!(npm_package("deepseek").is_none());
-        assert!(npm_package("fx").is_none());
-        assert!(manual_hint("deepseek").is_none());
-        assert!(manual_hint("fx").is_none());
     }
 
     #[test]

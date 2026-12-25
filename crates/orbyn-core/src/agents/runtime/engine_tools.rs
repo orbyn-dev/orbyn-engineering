@@ -103,10 +103,7 @@ impl Core {
         // loads its folder's `.codex` config and servers, and a project's must not run
         // because a tab was opened. A project's own servers show through a run's frame.
         let cwd: PathBuf = std::env::temp_dir();
-        let probe = lock(&self.tool_probes)
-            .entry(engine.to_owned())
-            .or_default()
-            .clone();
+        let probe = self.tool_probe(engine);
         let reported_value = init.map(|(_, value)| value);
         // The last answer is served at once and the engine is asked again in the
         // background, so a tab never waits on an engine process it has already heard from.
@@ -160,6 +157,13 @@ impl Core {
         });
         tools.not_reported.retain(|id| id != "skills");
     }
+
+    fn tool_probe(&self, engine: &str) -> std::sync::Arc<crate::agents::tools_report::ToolsProbe> {
+        lock(&self.tool_probes)
+            .entry(engine.to_owned())
+            .or_default()
+            .clone()
+    }
 }
 
 fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -170,8 +174,6 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use super::*;
 
     fn list(error: Option<&str>, names: &[&str]) -> EngineTools {
@@ -232,17 +234,19 @@ mod tests {
 
     #[test]
     fn engine_ids_each_get_their_own_probe_so_an_instance_is_cached_too() {
-        let probes: Mutex<
-            std::collections::HashMap<
-                String,
-                std::sync::Arc<crate::agents::tools_report::ToolsProbe>,
-            >,
-        > = Mutex::default();
-        let get = |id: &str| lock(&probes).entry(id.to_owned()).or_default().clone();
+        let dir = crate::testing::TempDir::new();
+        let core = Core::open(crate::CoreConfig::new(
+            dir.path().to_path_buf(),
+            "http://127.0.0.1:0".into(),
+        ))
+        .expect("core opens");
         assert!(std::sync::Arc::ptr_eq(
-            &get("claude-wide"),
-            &get("claude-wide")
+            &core.tool_probe("claude-wide"),
+            &core.tool_probe("claude-wide"),
         ));
-        assert!(!std::sync::Arc::ptr_eq(&get("claude-wide"), &get("claude")));
+        assert!(!std::sync::Arc::ptr_eq(
+            &core.tool_probe("claude-wide"),
+            &core.tool_probe("claude"),
+        ));
     }
 }
