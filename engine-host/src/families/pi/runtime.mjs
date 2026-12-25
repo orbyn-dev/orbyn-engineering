@@ -11,7 +11,7 @@ import {
 } from "./protocol.mjs";
 import { createPiRpcChannel, piSpawnError, preparePiLaunch, pumpPiStdout } from "./rpc.mjs";
 import { createPiUiBridge } from "./ui.mjs";
-import { beginCompactionProbe, clearCompactionProbe, compactedUpdate, rememberEntries } from "./compaction.mjs";
+import { beginCompactionProbe, branchEntriesFrom, clearCompactionProbe, compactedUpdate, rememberEntries } from "./compaction.mjs";
 
 export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeTimeoutMs, settleFallbackMs, asyncWakeGraceMs }) {
   // Frames for a run wait until the send response is written, so a fast engine never lets a delta or runDone overtake the
@@ -321,16 +321,7 @@ export function createPiRuntime({ ctx, sessions, spawn, requestTimeoutMs, probeT
   };
 
   /** Every user message on the active branch, oldest first: after a resume each counts as a turn (steered ones too). */
-  const branchTurns = (data) => {
-    const entries = Array.isArray(data?.entries) ? data.entries : [];
-    const byId = new Map(entries.filter((e) => typeof e?.id === "string").map((e) => [e.id, e]));
-    const chain = [];
-    for (let id = str(data, "leafId"); id !== undefined && byId.has(id) && chain.length <= entries.length; ) {
-      chain.push(byId.get(id));
-      id = byId.get(id).parentId ?? undefined;
-    }
-    return chain.reverse().filter(isUserEntry).map((e) => e.id);
-  };
+  const branchTurns = (data) => branchEntriesFrom(data).filter(isUserEntry).map((e) => e.id);
 
   const sendExtensionCommand = async (session, commandLine) => {
     try {

@@ -1,5 +1,3 @@
-export { matchSelectedModelId } from "../../../../product/state/modelStore";
-
 /** Formats raw capability identifiers (e.g. `config:reasoning_effort` or `reasoning_effort`) into readable labels. */
 export function formatCapabilityLabel(raw: string): string {
   const stripped = raw.includes(":") ? raw.slice(raw.indexOf(":") + 1) : raw;
