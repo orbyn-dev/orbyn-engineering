@@ -4,7 +4,7 @@ import { PERSON_HEADER } from "../../api/personKey";
 import { withoutSharedStream } from "../../api/streamHub";
 import { readKept, writeKept } from "../../lib/keptData";
 import type { EngineHostState } from "../../generated/EngineHostState";
-import { EngineHostGroup } from "../settings/engineHost/HostGroup";
+import { EngineHostCard } from "../settings/engineHost/HostCard";
 import { HostProcessRows, useHostProcesses } from "../settings/engineHost/HostProcesses";
 import { engineHostApi, setEngineHostApi } from "./index";
 import { toHostRow } from "./hostStatus";
@@ -130,11 +130,11 @@ it("the row is absent where no action makes sense: Stop only while restarting, R
 
 it("Try again appears for a host that can't start and for a crashed one, once per click, and restarts only that host without a question", async () => {
   const stub = service([{ family: "acp", state: "cant_start" }, { family: "codex", state: "crashed" }, { family: "claude", state: "running" }]);
-  render(<EngineHostGroup />);
+  render(<><EngineHostCard engineId="acp" /><EngineHostCard engineId="codex" /><EngineHostCard engineId="claude" /></>);
   const buttons = await screen.findAllByRole("button", { name: "Try again" });
   expect(buttons).toHaveLength(2);
   const crashed = buttons[1]!;
-  expect(crashed.closest("[role=row]")).toHaveTextContent("Crashed");
+  expect(crashed.closest(".setting-line")).toHaveTextContent("Crashed");
   fireEvent.click(crashed);
   fireEvent.click(crashed);
   await waitFor(() => expect(stub.writes()).toHaveLength(1));
@@ -142,9 +142,9 @@ it("Try again appears for a host that can't start and for a crashed one, once pe
   expect(stub.writes()[0]).toMatchObject({ path: "/api/engine-host/codex/restart" });
 });
 
-it("a crashed host's Try again says why in red under the row when the restart fails", async () => {
+it("a crashed host's Try again says why in red under the card when the restart fails", async () => {
   service([{ family: "codex", state: "crashed" }], [refusal(500, "internal", "The service did not answer. Nothing changed.")]);
-  render(<EngineHostGroup />);
+  render(<EngineHostCard engineId="codex" />);
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("The service did not answer. Nothing changed.");
   expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();

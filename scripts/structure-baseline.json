@@ -344,7 +344,7 @@
     "web/src/features/pulls/detail": 36,
     "web/src/features/pulls/list": 20,
     "web/src/features/repos": 36,
-    "web/src/features/settings": 25,
+    "web/src/features/settings": 23,
     "web/src/features/settings/maintenance": 22,
     "web/src/features/settings/projects": 17,
     "web/src/features/settings/providers": 30,

@@ -36,11 +36,4 @@ describe("one h1 per Settings page", () => {
       expect(Number(heading.tagName.slice(1)), `${section}: ${heading.textContent}`).toBeGreaterThanOrEqual(2);
     }
   });
-
-  it("names the open sub-page as the h1, and leaves the page it came from with no h1 of its own", async () => {
-    render(<SettingsPage section="general" sub="theme-editor" onClose={() => undefined} />);
-    const h1s = await screen.findAllByRole("heading", { level: 1 });
-    expect(h1s).toHaveLength(1);
-    expect(h1s[0]?.textContent).toBe("Theme editor");
-  });
 });

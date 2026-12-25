@@ -1,7 +1,7 @@
 import type { SettingsSection } from "../../../product/state/route";
 import { groups, sectionIcons } from "./settingsGroups";
 
-/** The calm 7-tab Settings side list: every top-level section is a single click away. */
+/** The calm 8-tab Settings side list: every top-level section is a single click away. */
 export function SettingsPanelList({ current, visible, labelOf, hrefOf, onOpen }: {
   current: SettingsSection;
   visible(section: SettingsSection): boolean;
