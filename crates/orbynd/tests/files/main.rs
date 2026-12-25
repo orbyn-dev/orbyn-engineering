@@ -1,3 +1,5 @@
+#[path = "../support/multi_repo.rs"]
+mod multi_repo_support;
 #[path = "../support/mod.rs"]
 mod support;
 

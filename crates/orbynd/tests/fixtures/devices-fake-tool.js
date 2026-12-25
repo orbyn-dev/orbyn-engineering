@@ -292,12 +292,6 @@ if (tool === 'adb') {
     fs.writeSync(1, read('android_apps', 'package:com.example.app\npackage:com.orbyn.preview') + '\n');
     process.exit(0);
   }
-  if (args.includes('pm') && (args.includes('grant') || args.includes('revoke'))) {
-    if (maybeAction()) process.exit(0);
-  }
-  if (args.includes('emu') && args.includes('geo') && args.includes('fix')) {
-    if (maybeAction()) process.exit(0);
-  }
   if (args.includes('exec-out') && args.includes('screencap')) {
     // A held screenshot waits on the gate file, not on the clock.
     for (let waited = 0; read('screenshot_hold', '0') === '1' && waited < 30000; waited += 20) sleep(20);
@@ -458,15 +452,9 @@ if (tool === 'xcrun') {
     fs.writeSync(1, read('ui_content_size', 'large') + '\n');
     process.exit(0);
   }
-  if (args.includes('privacy')) {
-    if (maybeAction()) process.exit(0);
-  }
   if (args.includes('push')) {
     const file = args[args.length - 1];
     try { write('push_payload', fs.readFileSync(file)); } catch { }
-    if (maybeAction()) process.exit(0);
-  }
-  if (args.includes('location')) {
     if (maybeAction()) process.exit(0);
   }
   if (maybeAction()) process.exit(0);
