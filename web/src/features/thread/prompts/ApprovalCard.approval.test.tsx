@@ -29,7 +29,7 @@ describe("approval frames", () => {
     expect(screen.getByText("Reaches").nextElementSibling).toHaveTextContent("github.com");
     const line = screen.getByRole("button", { name: "Allow" }).parentElement!;
     expect([...line.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
-      "Cancel",
+      "Stop run",
       "Always allow this command",
       "Deny",
       "Allow",
@@ -37,13 +37,13 @@ describe("approval frames", () => {
     expect(screen.queryByText("Allow applies only to this request.")).toBeNull();
   });
 
-  it("approval: Cancel cancels the run directly without a More menu, and Always allow asks once more for every project", async () => {
+  it("approval: Stop run cancels the run directly without a More menu, and Always allow asks once more for every project", async () => {
     const user = userEvent.setup();
     const cancel = vi.spyOn(api, "cancelRun").mockResolvedValue({} as never);
     try {
       render(<ApprovalCard approval={{ ...base, id: "frame-a2" }} />);
       expect(screen.queryByRole("button", { name: "More" })).toBeNull();
-      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await user.click(screen.getByRole("button", { name: "Stop run" }));
       expect(cancel).toHaveBeenCalledExactlyOnceWith("frame-run");
       await user.click(screen.getByRole("button", { name: "Always allow this command" }));
       const dialog = await screen.findByRole("dialog", { name: "Always allow git push origin fix/login?" });
