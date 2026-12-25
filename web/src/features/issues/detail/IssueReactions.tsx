@@ -9,7 +9,7 @@ import { issuesApi, markNotOffered, useReactRefused } from "../api";
 import type { IssueDetail, IssueReaction } from "../contract";
 import { routeAbsent } from "../model/edit";
 import type { IssueWriter } from "./IssueEdit";
-import { capText, reasonOf } from "../model/model";
+import { capped, reasonOf } from "../model/model";
 
 /** The eight the react route takes, in issue-write-reactions' order and words. Azure DevOps has six and refuses the other two. */
 const REACTIONS: { value: IssueReaction; label: string }[] = [
@@ -30,7 +30,7 @@ const KNOWN: Record<string, string> = {
 
 /** The tracker's own word for a reaction (`THUMBS_UP`) mapped to the name every tracker's word means; an unknown one keeps its word. */
 function reactionWord(content: string): string {
-  return KNOWN[content.toLowerCase().replace(/[^a-z]/g, "")] ?? capText(content, 40);
+  return KNOWN[content.toLowerCase().replace(/[^a-z]/g, "")] ?? capped(content, 40);
 }
 
 /**

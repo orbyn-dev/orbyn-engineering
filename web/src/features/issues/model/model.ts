@@ -126,7 +126,7 @@ export function trackerStatus(row: TrackerRow): TrackerStatus {
   return "not_connected";
 }
 
-const capped = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
+export const capped = (text: string, length: number): string => (text.length > length ? `${text.slice(0, length - 1)}…` : text);
 
 /** The service's reason a tracker is not working, as text, capped. Empty when it gave none. */
 export const trackerDetail = (row: TrackerRow): string => (row.detail ? capped(row.detail, 200) : "");
@@ -250,5 +250,3 @@ export const linkedChecksWord = (checks: PullChecks | null | undefined): LinkedC
   const { tone, label } = checksWord(checks, 60);
   return { tone, label };
 };
-
-export const capText = capped;

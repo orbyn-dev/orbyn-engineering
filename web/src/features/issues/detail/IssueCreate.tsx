@@ -142,10 +142,6 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
     if (body === "" || body === before) setBody(chosen.body);
     else if (body !== chosen.body) setReplacing(id);
   };
-  const checkList = () => {
-    // The one answer that can mean the issue exists: the list is re-read, and this draft is never sent again.
-    onCheckList();
-  };
   const submit = async () => {
     if (busy || unknown !== null || locked.current || !ready) return;
     locked.current = true;
@@ -190,7 +186,6 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
       // A create whose outcome is unknown has no write left to make: the picks stay on screen and no picker opens.
       busy={busy || unknown !== null}
       label={kind === "labels" ? "Choose labels" : "Choose assignees"}
-      heading={kind === "labels" ? "Choose labels" : "Choose assignees"}
       save={save}
     />
   );
@@ -199,7 +194,7 @@ function NewIssueDialog({ rows, preferred, onClose, onCheckList }: { rows: Track
     <Dialog title="New issue" className="iss-dialog" busy={busy} onClose={onClose} footer={unknown !== null ? (
       <>
         <Button onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button tone="primary" onClick={checkList}>Check the list</Button>
+        <Button tone="primary" onClick={onCheckList}>Check the list</Button>
       </>
     ) : (
       <>

@@ -14,7 +14,7 @@ import { StatusPill, type StatusPillTone } from "../../../ui/native";
 import { ApiFailure } from "../../../api/client";
 import { Markdown } from "../../content";
 import { issuesApi, useApiVersion, useEditOffered } from "../api";
-import { activityEventWords, capText, closedWords, isIssueKey, isTracker, linkedChecksWord, pullWord, stateWord, trackerName } from "../model/model";
+import { activityEventWords, capped, closedWords, isIssueKey, isTracker, linkedChecksWord, pullWord, stateWord, trackerName } from "../model/model";
 import type { IssueDetail as Detail, LinkedPullRequest } from "../contract";
 import { CommentBox } from "./IssueComment";
 import { IssueTitle, PickerEditor, useDescriptionEditor, type EditProps, type IssueWriter, type TextEdit } from "./IssueEdit";
@@ -86,12 +86,12 @@ function PullRow({ pull }: { pull: LinkedPullRequest }) {
     <>
       <span className="iss-pr-line">
         <Icon size={14} aria-hidden />
-        <b>{capText(pull.title, 200)}</b>
+        <b>{capped(pull.title, 200)}</b>
         {word ? <span className="iss-pr-state">{word}</span> : null}
       </span>
       <span className="iss-pr-sub">
         <span>#{pull.number}</span>
-        <span>{capText(pull.repository, 80)}</span>
+        <span>{capped(pull.repository, 80)}</span>
         {pull.closes_issue ? <span>Closes this issue</span> : null}
         {checks ? (
           <span className="iss-pr-checks" data-tone={checks.tone}>
@@ -259,7 +259,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
       // empty what the page already showed: the bar would blink off after an unrelated edit.
       const previous = activeKey.current === detailKey ? shown.current : null;
       const merged = { ...next, states: next.states ?? previous?.states, reactions: next.reactions ?? previous?.reactions };
-      if (activeKey.current === detailKey && next.tracker === tracker && next.scope === scope && next.key === issueKey) {
+      if (activeKey.current === detailKey) {
         metadataRead.current += 1;
         metadata.current = { key: detailKey, states: merged.states, reactions: merged.reactions };
         read.setData(merged);
@@ -326,10 +326,7 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
         {read.status === "loading" ? (
           waited ? <div className="iss-detail-skel" aria-hidden><span className="iss-bar" style={{ width: "50%", height: 16 }} /><span className="iss-bar" style={{ width: "90%", height: 12 }} /><span className="iss-bar" style={{ width: "80%", height: 12 }} /></div> : null
         ) : read.status === "error" ? (
-          <div className="iss-block" role="alert">
-            {read.error.status === 404 ? <h2>{`No issue ${display} on ${isTracker(tracker) ? trackerName(tracker) : "that tracker"}.`}</h2> : <><h2>Couldn’t load this issue</h2><p>Nothing changed.</p></>}
-            {read.error.status === 404 ? null : <div className="iss-block-actions"><Button tone="primary" onClick={() => void read.reload()}>Retry</Button></div>}
-          </div>
+          <IssueLoadError error={read.error} display={display} tracker={tracker} onRetry={() => void read.reload()} />
         ) : null}
         <div className="iss-cols">
           <div className="iss-left">
@@ -364,5 +361,24 @@ export function IssueDetail({ tracker, scope, issueKey, host, cacheScope }: { ca
       </div>
       {starting && issue ? <StartThreadDialog issue={issue} onClose={() => setStarting(false)} /> : null}
     </>
+  );
+}
+
+export function IssueLoadError({
+  error,
+  display,
+  tracker,
+  onRetry,
+}: {
+  error: ApiFailure;
+  display: string;
+  tracker: string;
+  onRetry(): void;
+}) {
+  return (
+    <div className="iss-block" role="alert">
+      {error.status === 404 ? <h2>{`No issue ${display} on ${isTracker(tracker) ? trackerName(tracker) : "that tracker"}.`}</h2> : <><h2>Couldn’t load this issue</h2><p>Nothing changed.</p></>}
+      {error.status === 404 ? null : <div className="iss-block-actions"><Button tone="primary" onClick={onRetry}>Retry</Button></div>}
+    </div>
   );
 }
