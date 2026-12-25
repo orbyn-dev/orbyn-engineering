@@ -62,9 +62,17 @@ export type Call = { url: string; init?: RequestInit };
 /** What a lessons write answers: the method, the path with its query, and the parsed body when it has one. */
 export type Write = { method: string; url: string; body: Record<string, unknown> | undefined };
 
-const json = (answer: Answer): Response => {
+export const json = (answer: Answer, signal?: AbortSignal | null): Response | Promise<Response> => {
   if (answer === "network") throw new TypeError("Failed to fetch");
-  if (answer === "never") return new Promise<Response>(() => undefined) as unknown as Response;
+  if (answer === "never") {
+    return new Promise<Response>((_resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    });
+  }
   return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), { status: answer.status });
 };
 
@@ -92,19 +100,20 @@ export function stubFetch(
       const method = (init?.method ?? "GET").toUpperCase();
       calls.push({ url, init });
       const body = init?.body === undefined ? undefined : (JSON.parse(String(init.body)) as Record<string, unknown>);
-      if (url.startsWith("/api/projects")) return json(answers.projects ?? { status: 200, body: [project] });
-      if (url.includes("/api/crew/preview")) return json(answers.preview ?? { status: 200, body: { enabled: true } });
+      const reply = (answer: Answer) => json(answer, init?.signal);
+      if (url.startsWith("/api/projects")) return reply(answers.projects ?? { status: 200, body: [project] });
+      if (url.includes("/api/crew/preview")) return reply(answers.preview ?? { status: 200, body: { enabled: true } });
       if (url.includes("/api/crew/lessons/settings"))
-        return json(answers.settings ?? { status: 200, body: { repo: "p-app", use_lessons: true } });
-      if (method !== "GET") return json(answers.write ? await answers.write({ method, url, body }) : { status: 404, body: { code: "not_found", message: "No such route." } });
+        return reply(answers.settings ?? { status: 200, body: { repo: "p-app", use_lessons: true } });
+      if (method !== "GET") return reply(answers.write ? await answers.write({ method, url, body }) : { status: 404, body: { code: "not_found", message: "No such route." } });
       if (url.includes("/api/crew/lessons?")) {
         const hidden = url.includes("filter=hidden");
-        return json((hidden ? answers.hidden : undefined) ?? answers.list ?? { status: 200, body: list() });
+        return reply((hidden ? answers.hidden : undefined) ?? answers.list ?? { status: 200, body: list() });
       }
       const path = url.split("?")[0] ?? url;
       if (/\/api\/crew\/lessons\/[A-Za-z0-9_.:-]+$/.test(path))
-        return json(answers.detail ?? { status: 404, body: { code: "not_found", message: "No such lesson." } });
-      return json({ status: 404, body: { code: "not_found", message: "No such route." } });
+        return reply(answers.detail ?? { status: 404, body: { code: "not_found", message: "No such lesson." } });
+      return reply({ status: 404, body: { code: "not_found", message: "No such route." } });
     }),
   );
 }
