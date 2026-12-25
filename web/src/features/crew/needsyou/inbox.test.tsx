@@ -226,15 +226,19 @@ describe("the Needs you inbox on live data", () => {
     await waitFor(() => expect(screen.queryByText(/moved from Full to On/)).toBeNull());
   });
 
-  it("a background run's Open goes to Activity; the break on main has no screen to open yet", async () => {
+  it("a background run's Open goes to Activity, and a break on main opens Activity filtered to Reviewer without false unavailable tooltips", async () => {
     const { user } = await open("crew");
     const run = (await screen.findByText("Paused: budget reached")).closest("li") as HTMLElement;
     await user.click(within(run).getByRole("button", { name: /^Open/ }));
     expect(window.location.hash).toBe("#/crew/activity");
     const main = screen.getByText("Main broke and the cause isn’t certain").closest("li") as HTMLElement;
     const openMain = within(main).getByRole("button", { name: /^Open/ });
-    expect(openMain).toBeDisabled();
-    expect(openMain).toHaveAttribute("aria-description", "Crew is not connected to this app yet");
+    expect(openMain).toBeEnabled();
+    expect(openMain).not.toHaveAttribute("aria-description", "Crew is not connected to this app yet");
+    expect(openMain).not.toHaveAttribute("title", "Crew is not connected to this app yet");
+    await user.click(openMain);
+    expect(window.location.hash).toBe("#/crew/activity?filter=reviewer&task=task-redirect");
+    expect(writes()).toHaveLength(0);
   });
 
   it("keeps the project scope when opening Activity from an empty Inbox", async () => {

@@ -13,7 +13,7 @@ export const SUPPORTED_PROVIDER_FAMILIES: readonly { id: string; name: string; d
   { id: "antigravity", name: "Antigravity", description: "Antigravity agent runtime" },
   { id: "grok", name: "Grok", description: "Grok CLI agent" },
   { id: "gemini", name: "Gemini", description: "Google Gemini CLI over ACP" },
-  { id: "deepseek", name: "DeepSeek", description: "DeepSeek Harness (dsh) over ACP · Preview" },
+  { id: "deepseek", name: "DeepSeek", description: "DeepSeek Harness (dsh) over ACP" },
 ];
 
 const DETAIL_FAMILIES = new Set([
