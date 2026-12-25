@@ -5,7 +5,7 @@
     "web/src/generated/*"
   ],
   "files": {
-    "crates/orbyn-code-sandbox/src/quickjs.rs": 696,
+    "crates/orbyn-code-sandbox/src/quickjs.rs": 695,
     "crates/orbyn-code-sandbox/tests/sandbox.rs": 601,
     "crates/orbyn-contracts/tests/crew_protocol/model.rs": 773,
     "crates/orbyn-core/src/account/records/usage_record.rs": 850,

@@ -229,19 +229,14 @@ impl Default for EngineCapabilities {
 
 wire_enum! {
 /// Which Crew roles an engine may take.
+#[derive(Default)]
 pub enum EngineCrewRole {
     /// Any role.
+    #[default]
     Any,
     /// May review, never writes: its writing work is not confined yet.
     ReviewerOnly,
 }
-}
-
-#[allow(clippy::derivable_impls)] // the enum's derives come from `wire_enum!`
-impl Default for EngineCrewRole {
-    fn default() -> Self {
-        Self::Any
-    }
 }
 
 wire! {
