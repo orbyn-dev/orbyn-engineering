@@ -225,3 +225,109 @@ fn push_if_changed_with_rolls_back_on_error_without_clobbering_concurrent_clear(
     // Because `clear()` ran, even thumb_b (previously `prev_thumb`) is accepted fresh.
     assert!(ring.push_if_changed(sample_frame(200)).is_some());
 }
+
+#[test]
+fn push_if_changed_with_preserves_seq_order_under_out_of_order_completion() {
+    use std::sync::{Arc, Barrier};
+
+    let ring = FrameRing::new(4, 0.015);
+    let entered_build = Arc::new(Barrier::new(2));
+    let finish_seq1 = Arc::new(Barrier::new(2));
+
+    let ring_t1 = ring.clone();
+    let entered_t1 = Arc::clone(&entered_build);
+    let finish_t1 = Arc::clone(&finish_seq1);
+    let t1 = std::thread::spawn(move || {
+        ring_t1
+            .push_if_changed_with(vec![40u8; THUMB_WIDTH * THUMB_HEIGHT], |seq, t| {
+                assert_eq!(seq, 1);
+                entered_t1.wait();
+                finish_t1.wait();
+                Ok(CapturedFrame {
+                    seq,
+                    thumb_luma: t,
+                    ..sample_frame(40)
+                })
+            })
+            .unwrap()
+    });
+
+    // Wait until seq 1 has reserved its seq and released the mutex.
+    entered_build.wait();
+    let f2 = ring
+        .push_if_changed(sample_frame(200))
+        .expect("seq 2 accepted");
+    assert_eq!(f2.seq, 2);
+
+    // Let seq 1 complete after seq 2 is already buffered.
+    finish_seq1.wait();
+    let f1 = t1.join().unwrap().expect("seq 1 returned");
+    assert_eq!(f1.seq, 1);
+
+    assert_eq!(ring.latest().expect("latest").seq, 2);
+    assert_eq!(ring.latest_since(1).expect("latest_since 1").seq, 2);
+    assert!(ring.latest_since(2).is_none());
+}
+
+#[test]
+fn push_if_changed_with_full_capacity_handles_out_of_order_pos_zero_and_middle() {
+    use std::sync::{Arc, Barrier};
+
+    // Case 1 (pos == 0 at full capacity): seq 1 completes after seq 2 and seq 3 fill cap=2.
+    let ring = FrameRing::new(2, 0.015);
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let (ring_t1, entered_t1, release_t1) =
+        (ring.clone(), Arc::clone(&entered), Arc::clone(&release));
+    let t1 = std::thread::spawn(move || {
+        ring_t1
+            .push_if_changed_with(vec![20u8; THUMB_WIDTH * THUMB_HEIGHT], |seq, t| {
+                assert_eq!(seq, 1);
+                entered_t1.wait();
+                release_t1.wait();
+                Ok(CapturedFrame {
+                    seq,
+                    thumb_luma: t,
+                    ..sample_frame(20)
+                })
+            })
+            .unwrap()
+    });
+    entered.wait();
+    assert_eq!(ring.push_if_changed(sample_frame(120)).unwrap().seq, 2);
+    assert_eq!(ring.push_if_changed(sample_frame(220)).unwrap().seq, 3);
+    release.wait();
+    assert_eq!(t1.join().unwrap().unwrap().seq, 1);
+    assert_eq!(ring.latest().unwrap().seq, 3);
+    assert_eq!(ring.latest_since(2).unwrap().seq, 3);
+    assert_eq!(ring.stats().buffered, 2);
+    assert_eq!(ring.stats().frames_evicted, 1);
+
+    // Case 2 (pos > 0 at full capacity): seq 2 completes after seq 1 and seq 3 fill cap=2.
+    let ring2 = FrameRing::new(2, 0.015);
+    assert_eq!(ring2.push_if_changed(sample_frame(20)).unwrap().seq, 1);
+    let entered2 = Arc::new(Barrier::new(2));
+    let release2 = Arc::new(Barrier::new(2));
+    let (r2_t, e2_t, rel2_t) = (ring2.clone(), Arc::clone(&entered2), Arc::clone(&release2));
+    let t2 = std::thread::spawn(move || {
+        r2_t.push_if_changed_with(vec![120u8; THUMB_WIDTH * THUMB_HEIGHT], |seq, t| {
+            assert_eq!(seq, 2);
+            e2_t.wait();
+            rel2_t.wait();
+            Ok(CapturedFrame {
+                seq,
+                thumb_luma: t,
+                ..sample_frame(120)
+            })
+        })
+        .unwrap()
+    });
+    entered2.wait();
+    assert_eq!(ring2.push_if_changed(sample_frame(220)).unwrap().seq, 3);
+    release2.wait();
+    assert_eq!(t2.join().unwrap().unwrap().seq, 2);
+    assert_eq!(ring2.latest().unwrap().seq, 3);
+    assert_eq!(ring2.latest_since(1).unwrap().seq, 3);
+    assert_eq!(ring2.stats().buffered, 2);
+    assert_eq!(ring2.stats().frames_evicted, 1);
+}

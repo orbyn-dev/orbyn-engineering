@@ -32,28 +32,25 @@ pub(crate) struct Snapshot {
     pub preserved_fields: usize,
 }
 
-fn parse(text: &str) -> Result<Value, String> {
+fn parse(text: &str) -> Result<serde_json::Map<String, Value>, String> {
     if text.trim().is_empty() {
-        return Ok(Value::Object(serde_json::Map::new()));
+        return Ok(serde_json::Map::new());
     }
     let value: Value = serde_json::from_str(text).map_err(|_| {
         "Claude's settings file is not valid JSON. Fix it in Claude's own configuration, then recheck."
             .to_owned()
     })?;
-    if !value.is_object() {
-        return Err("Claude's settings file is not a JSON object.".to_owned());
+    match value {
+        Value::Object(map) => Ok(map),
+        _ => Err("Claude's settings file is not a JSON object.".to_owned()),
     }
-    Ok(value)
 }
 
 /// Reads `model` from the user settings bytes. Only the managed keys are returned.
 pub(crate) fn snapshot(raw: &[u8]) -> Result<Snapshot, String> {
     let text = std::str::from_utf8(raw)
         .map_err(|_| "Claude's settings file is not valid UTF-8 text.".to_owned())?;
-    let value = parse(text)?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| "Claude's settings file is not a JSON object.".to_owned())?;
+    let object = parse(text)?;
     let mut base = BTreeMap::new();
     for key in MANAGED {
         match object.get(*key) {
@@ -102,10 +99,7 @@ pub(crate) fn apply(
 ) -> Result<Vec<u8>, String> {
     let text = std::str::from_utf8(raw)
         .map_err(|_| "Claude's settings file is not valid UTF-8 text.".to_owned())?;
-    let mut value = parse(text)?;
-    let object = value
-        .as_object_mut()
-        .ok_or_else(|| "Claude's settings file is not a JSON object.".to_owned())?;
+    let mut object = parse(text)?;
     for (key, new_value) in edits {
         match new_value {
             Some(text) => {
@@ -116,7 +110,7 @@ pub(crate) fn apply(
             }
         }
     }
-    let mut out = serde_json::to_string_pretty(&value)
+    let mut out = serde_json::to_string_pretty(&Value::Object(object))
         .map_err(|_| "Claude's settings could not be written.".to_owned())?;
     out.push('\n');
     Ok(out.into_bytes())

@@ -316,7 +316,7 @@ impl HostHub {
         inner: Arc<dyn EngineDriver>,
         program: String,
     ) -> Arc<dyn EngineDriver> {
-        self.wrap_with_args(family, inner, program, Vec::new())
+        self.wrap_with_instance(family, inner, program, Vec::new(), None)
     }
 
     /// Like [`Self::wrap`], with the launch arguments the person configured for the program; the
@@ -328,7 +328,7 @@ impl HostHub {
         program: String,
         args: Vec<String>,
     ) -> Arc<dyn EngineDriver> {
-        self.wrap_with_args(family, inner, program, args)
+        self.wrap_with_instance(family, inner, program, args, None)
     }
 
     /// Wraps a Cursor driver or named Cursor instance through the host when Cursor runs on the host.
@@ -339,16 +339,6 @@ impl HostHub {
         instance_id: Option<String>,
     ) -> Arc<dyn EngineDriver> {
         self.wrap_with_instance("cursor", inner, program, Vec::new(), instance_id)
-    }
-
-    fn wrap_with_args(
-        &self,
-        family: &str,
-        inner: Arc<dyn EngineDriver>,
-        program: String,
-        args: Vec<String>,
-    ) -> Arc<dyn EngineDriver> {
-        self.wrap_with_instance(family, inner, program, args, None)
     }
 
     fn wrap_with_instance(

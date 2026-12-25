@@ -118,8 +118,10 @@ impl Core {
         }
         // The state is final now, so any later start or retry meets its own guard, and any earlier one is visible to this second
         // pass: it reads the worker again and stops what the first pass could not have seen.
-        let again = self.store.crew_run(task_id).ok().flatten();
-        let stopped = self.stop_crew_worker_by(again.as_ref(), force).await;
+        let stopped = match self.store.crew_run(task_id) {
+            Ok(again) => self.stop_crew_worker_by(again.as_ref(), force).await,
+            Err(error) => Err(error),
+        };
         // Exactly one of this call and the worker's run end (which the stop above triggers) moves the task, and that one ends it:
         // leases, the final result, the lead.
         if moved {
@@ -211,5 +213,53 @@ impl Core {
             }
         }
         Err(CoreError::Internal("The worker's run did not stop.".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use crate::crew::tests::support::harness::{Turn, brief, key, world};
+    use crate::error::CoreError;
+
+    #[tokio::test]
+    async fn post_cancel_crew_run_store_error_fails_closed_and_flags_cancel_failed() {
+        let w = world(true, Arc::new(|_, _| Turn::Hang)).await;
+        let (started, is_err) = w.start(brief(json!({})), key()).await;
+        assert!(!is_err, "{started}");
+        let task_id = started["task"].as_str().unwrap().to_owned();
+        let db_path = w.core.config.data_dir.join("orbyn.sqlite3");
+
+        let res = w
+            .core
+            .crew_cancel_with(
+                &task_id,
+                Some("stop now"),
+                "person",
+                |_run_id| async { Ok(()) },
+                || {
+                    rusqlite::Connection::open(&db_path)
+                        .unwrap()
+                        .execute_batch("DROP TABLE crew_runs")
+                        .unwrap();
+                },
+            )
+            .await;
+        assert!(
+            matches!(res, Err(CoreError::EngineUnavailable(_))),
+            "post-cancel crew_run error must fail closed with EngineUnavailable (502), got: {res:?}"
+        );
+        let cancel_failed: i64 = rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM audit_events WHERE action = 'crew.task.cancel_failed' AND target = ?1",
+                rusqlite::params![task_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(cancel_failed, 1, "cancel_failed audit row must be recorded");
     }
 }

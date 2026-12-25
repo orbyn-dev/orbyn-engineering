@@ -62,6 +62,14 @@ export function applyVoiceOptimistic(
     ) {
       next.live_provider = config.live_provider;
     }
+    if (config.routing_mode === "fast_companion" || config.routing_mode === "direct_thread") {
+      next.routing_mode = config.routing_mode;
+    }
+    if (typeof config.fast_talker_model === "string") {
+      const trimmed = config.fast_talker_model.trim();
+      if (trimmed) next.fast_talker_model = trimmed;
+      else delete next.fast_talker_model;
+    }
   }
   return next;
 }

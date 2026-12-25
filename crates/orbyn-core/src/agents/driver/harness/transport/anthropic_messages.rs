@@ -16,13 +16,12 @@ use orbyn_harness::{
     TurnInput, UsageDelta, build_anthropic_request, build_deepseek_messages_request,
     is_loopback_route, normalize_and_validate_route,
 };
-use reqwest::{Client, StatusCode, redirect};
+use reqwest::{Client, redirect};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::openai_chat::{
-    CONNECT_TIMEOUT, TransportError, extract_and_scrub_error, parse_retry_after, read_bounded_body,
-    scrub_error_text, scrub_protocol_error, send_chunks,
+    CONNECT_TIMEOUT, TransportError, scrub_protocol_error, send_and_check_status, send_chunks,
 };
 use crate::agents::driver::harness::credentials::{CredentialError, HarnessCredentialResolver};
 use crate::agents::driver::harness::receipts::redact_and_bound_result;
@@ -131,6 +130,22 @@ impl AnthropicMessagesTransport {
             .unwrap_or_default()
     }
 
+    fn prepare_request_options(
+        &self,
+        opts: &mut AnthropicRequestOptions,
+        input: &TurnInput,
+    ) -> String {
+        if opts.signed_continuation.is_empty() && !input.tool_results.is_empty() {
+            opts.signed_continuation = self.snapshot_signed_continuation();
+        }
+        let version = opts.anthropic_version.trim();
+        if version.is_empty() {
+            DEFAULT_ANTHROPIC_VERSION.to_owned()
+        } else {
+            version.to_owned()
+        }
+    }
+
     pub async fn stream_turn_typed(
         &self,
         input: &TurnInput,
@@ -143,29 +158,13 @@ impl AnthropicMessagesTransport {
 
         let (payload, anthropic_version) = if let Some(ds_opts) = &self.deepseek_options {
             let mut effective_ds = ds_opts.clone();
-            if effective_ds.base.signed_continuation.is_empty() && !input.tool_results.is_empty() {
-                effective_ds.base.signed_continuation = self.snapshot_signed_continuation();
-            }
-            let version = effective_ds.base.anthropic_version.trim().to_owned();
-            let anthropic_version = if version.is_empty() {
-                DEFAULT_ANTHROPIC_VERSION.to_owned()
-            } else {
-                version
-            };
+            let anthropic_version = self.prepare_request_options(&mut effective_ds.base, input);
             let payload =
                 build_deepseek_messages_request(&self.plan, input, &self.tools, &effective_ds)?;
             (payload, anthropic_version)
         } else {
             let mut effective_opts = self.request_options.clone();
-            if effective_opts.signed_continuation.is_empty() && !input.tool_results.is_empty() {
-                effective_opts.signed_continuation = self.snapshot_signed_continuation();
-            }
-            let version = effective_opts.anthropic_version.trim().to_owned();
-            let anthropic_version = if version.is_empty() {
-                DEFAULT_ANTHROPIC_VERSION.to_owned()
-            } else {
-                version
-            };
+            let anthropic_version = self.prepare_request_options(&mut effective_opts, input);
             let payload = build_anthropic_request(&self.plan, input, &self.tools, &effective_opts)?;
             (payload, anthropic_version)
         };
@@ -199,36 +198,7 @@ impl AnthropicMessagesTransport {
         self.set_last_usage(None);
         self.set_signed_continuation(Vec::new());
 
-        let response = tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err(TransportError::Cancelled),
-            res = req.send() => res.map_err(|e| {
-                TransportError::RequestFailed(scrub_error_text(&e.to_string(), secret.as_ref()))
-            })?,
-        };
-
-        let status = response.status();
-        if status.is_redirection() {
-            drop(secret);
-            return Err(TransportError::RedirectRejected {
-                status: status.as_u16(),
-            });
-        }
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            let retry_after_secs = parse_retry_after(response.headers());
-            drop(secret);
-            return Err(TransportError::RateLimited { retry_after_secs });
-        }
-        if !status.is_success() {
-            let body = read_bounded_body(response, &cancel).await?;
-            let message = extract_and_scrub_error(&body, secret.as_ref());
-            drop(secret);
-            return Err(TransportError::HttpStatus {
-                status: status.as_u16(),
-                message,
-            });
-        }
-        drop(secret);
+        let response = send_and_check_status(req, secret, &cancel).await?;
 
         let mut parser = AnthropicMessagesStreamParser::new();
         let mut stream = response.bytes_stream();

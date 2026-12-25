@@ -21,6 +21,13 @@ fn a_quoted_program_path_with_plain_arguments_runs_without_a_shell() {
         Some((r"C:\a b\T.EXE".to_string(), vec![]))
     );
     assert_eq!(
+        plain(r#""C:\Program Files (x86)\Tool\tool.exe" --flag"#),
+        Some((
+            r"C:\Program Files (x86)\Tool\tool.exe".to_string(),
+            vec!["--flag".into()]
+        ))
+    );
+    assert_eq!(
         plain(r#""C:\a b\t.exe" "" y"#).map(|(_, args)| args),
         Some(vec![String::new(), "y".into()])
     );
@@ -35,6 +42,7 @@ fn a_line_that_needs_cmd_keeps_its_shell() {
         r#""C:\a b\t.exe" x && echo done"#,
         r#""C:\a b\t.exe" > out.txt"#,
         r#""C:\a b\t.exe" %PATH%"#,
+        r#""%ProgramFiles%\Tool\tool.exe" --flag"#,
         r#""C:\a b\t.exe"x"#,
         r#""C:\a b\t.exe" "unclosed"#,
         r#""""#,

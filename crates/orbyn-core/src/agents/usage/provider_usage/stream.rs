@@ -32,7 +32,7 @@ impl UsageStream {
         let kind = frame.get("type").and_then(Value::as_str);
         match self.provider {
             Provider::Anthropic => self.observe_anthropic(kind, frame),
-            _ => self.observe_openai(kind, frame),
+            _ => self.observe_openai(frame),
         }
     }
 
@@ -78,7 +78,7 @@ impl UsageStream {
         true
     }
 
-    fn observe_openai(&mut self, kind: Option<&str>, frame: &Value) -> bool {
+    fn observe_openai(&mut self, frame: &Value) -> bool {
         let usage = frame
             .get("usage")
             .filter(|value| value.is_object())
@@ -87,7 +87,6 @@ impl UsageStream {
                     .pointer("/response/usage")
                     .filter(|value| value.is_object())
             });
-        let _ = kind;
         let Some(usage) = usage else {
             return false;
         };
@@ -120,8 +119,7 @@ impl UsageStream {
         let tokens = self.usage?;
         let raw = self.raw.clone().unwrap_or(Value::Null);
         let evidence = self.first_usage.unwrap_or(raw);
-        let provider = self.provider;
-        let mut usage = parsed(provider, &evidence, tokens, "increment", "billable");
+        let mut usage = parsed(&evidence, tokens, "increment", "billable");
         usage.raw_usage = self.raw.map(|value| value.to_string());
         Some(usage)
     }

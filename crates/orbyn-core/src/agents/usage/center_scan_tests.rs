@@ -2,7 +2,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::scan::{EngineProgress, ScanCache, scan_root};
+use super::scan::{EngineProgress, ScanCache, scan_root_with_costs};
 use super::*;
 
 #[test]
@@ -45,7 +45,7 @@ fn scan_progress_rises_file_by_file_and_settles_at_the_total() {
     let progress = EngineProgress::default();
     assert_eq!(progress.snapshot(), (0, 0), "nothing counted before a scan");
     let mut seen = Vec::new();
-    scan_root(
+    scan_root_with_costs(
         Engine::Claude,
         dir.path(),
         &mut ScanCache::default(),
@@ -90,7 +90,7 @@ fn a_folder_named_like_a_log_is_not_counted() {
     std::fs::remove_dir_all(dir.path().join("p0")).unwrap();
     std::fs::create_dir_all(dir.path().join("p0/s.jsonl")).unwrap();
     // A folder named like a log is not listed, so the total is zero and nothing is left over.
-    scan_root(
+    scan_root_with_costs(
         Engine::Claude,
         dir.path(),
         &mut cache,

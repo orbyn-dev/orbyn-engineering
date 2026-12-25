@@ -12,7 +12,7 @@ use super::super::permissions::{answer_request, classify, gate_paths};
 use super::super::{EngineEvent, MCP_SERVER_NAME};
 use super::{
     COMMAND_INPUT_KEYS, ClientDisposition, EDIT_PATH_KEYS, FAMILY, client_disposition,
-    current_run_context, spawn_confined, with_run_context,
+    current_run_context, spawn_confined_with_secret, with_run_context,
 };
 use crate::agents::driver::pipes::EngineProcess;
 use crate::testing::TempDir;
@@ -34,7 +34,7 @@ fn spawn_echo_rpc(
         stdin,
         stdout,
         ..
-    } = spawn_confined(&node, &args, dir.path(), env, None).unwrap();
+    } = spawn_confined_with_secret(&node, &args, dir.path(), env, None, None).unwrap();
     let (rpc, inbound) = RpcClient::start(stdin, stdout, true);
     (dir, child, rpc, inbound)
 }

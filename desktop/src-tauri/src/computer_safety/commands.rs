@@ -90,11 +90,12 @@ fn decode_chunked(mut raw: &[u8]) -> Option<Vec<u8>> {
         if n == 0 {
             return Some(out);
         }
-        if raw.len() < n + 2 || &raw[n..n + 2] != b"\r\n" {
+        let end = n.checked_add(2)?;
+        if raw.len() < end || &raw[n..end] != b"\r\n" {
             return None;
         }
         out.extend_from_slice(&raw[..n]);
-        raw = &raw[n + 2..];
+        raw = &raw[end..];
     }
 }
 
@@ -343,5 +344,15 @@ mod tests {
         assert_eq!(g.finish(t0 + ms(620), ms(300)), None);
         let c = SnapshotChecker([true, false, true]);
         assert!(c.is_granted(P::Accessibility) && !c.is_granted(P::ScreenRecording));
+    }
+
+    #[test]
+    fn decode_chunked_rejects_overflowing_chunk_lengths_without_panicking() {
+        assert_eq!(
+            decode_chunked(b"5\r\nhello\r\n0\r\n\r\n"),
+            Some(b"hello".to_vec())
+        );
+        assert_eq!(decode_chunked(b"ffffffffffffffff\r\n"), None);
+        assert_eq!(decode_chunked(b"fffffffffffffffe\r\n"), None);
     }
 }

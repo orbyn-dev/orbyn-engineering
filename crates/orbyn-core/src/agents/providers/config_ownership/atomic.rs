@@ -173,12 +173,6 @@ fn sync_folder(folder: &Path) {
 mod tests {
     use super::*;
 
-    fn temp_dir(name: &str) -> crate::testing::TempDir {
-        let dir = crate::testing::TempDir::new();
-        let _ = name;
-        dir
-    }
-
     fn siblings(dir: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir)
             .unwrap()
@@ -191,7 +185,7 @@ mod tests {
 
     #[test]
     fn generation_follows_content_and_absent_is_its_own_token() {
-        let dir = temp_dir("gen");
+        let dir = crate::testing::TempDir::new();
         let path = dir.path().join("config.toml");
         let absent = read_profile(&path).unwrap();
         assert!(!absent.exists);
@@ -206,7 +200,7 @@ mod tests {
 
     #[test]
     fn a_successful_write_replaces_atomically_and_leaves_no_temp_file() {
-        let dir = temp_dir("atomic");
+        let dir = crate::testing::TempDir::new();
         let path = dir.path().join("settings.json");
         fs::write(&path, "old").unwrap();
         write_atomic(&path, b"new", Some(b"old"), |bytes| {
@@ -219,7 +213,7 @@ mod tests {
 
     #[test]
     fn a_failed_verification_restores_the_prior_version_and_says_so() {
-        let dir = temp_dir("rollback");
+        let dir = crate::testing::TempDir::new();
         let path = dir.path().join("config.toml");
         fs::write(&path, "# keep me\nmodel = \"old\"\n").unwrap();
         let prior = fs::read(&path).unwrap();
@@ -234,7 +228,7 @@ mod tests {
 
     #[test]
     fn a_failed_verification_of_a_new_file_removes_it() {
-        let dir = temp_dir("rollback-new");
+        let dir = crate::testing::TempDir::new();
         let path = dir.path().join("config.toml");
         let error = write_atomic(&path, b"model = 1\n", None, |_| {
             Err("The written profile did not parse.".into())
@@ -247,7 +241,7 @@ mod tests {
 
     #[test]
     fn a_new_file_is_private_on_unix() {
-        let dir = temp_dir("mode");
+        let dir = crate::testing::TempDir::new();
         let path = dir.path().join("settings.json");
         write_atomic(&path, b"{}", None, |_| Ok(())).unwrap();
         #[cfg(unix)]
@@ -261,7 +255,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlink_profile_is_refused_rather_than_replaced() {
-        let dir = temp_dir("symlink");
+        let dir = crate::testing::TempDir::new();
         let target = dir.path().join("real.toml");
         fs::write(&target, "model = \"a\"\n").unwrap();
         let link = dir.path().join("config.toml");

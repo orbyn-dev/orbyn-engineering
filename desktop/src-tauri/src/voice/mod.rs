@@ -142,6 +142,19 @@ impl DesktopVoiceState {
         Ok((session_id, finish_flag, cancel_flag))
     }
 
+    /// Claims the dictation audio lease on `arb` before stopping any active live-capture session,
+    /// eliminating the TOCTOU window where a concurrent live-capture start could acquire the
+    /// microphone between `live_capture.stop` and `begin_session`.
+    pub fn begin_session_preempting_live(
+        &self,
+        configured_engine: VoiceEngineKind,
+        arb: Option<&AudioArbiter>,
+    ) -> Result<(String, Arc<AtomicBool>, Arc<AtomicBool>), String> {
+        let started = self.begin_session(configured_engine, arb)?;
+        let _ = self.live_capture.stop(true);
+        Ok(started)
+    }
+
     /// Requests graceful finalization of any active session (`stream.finish()` -> final transcript),
     /// optionally waiting up to `timeout` for the worker to flush `Final`.
     pub fn stop_session_wait(&self, timeout: Duration) -> Result<DesktopVoiceStopResult, String> {
@@ -452,8 +465,8 @@ pub fn voice_start(
     let worker_app = app.clone();
     let arbiter = app.try_state::<AudioArbiter>();
     let arb = arbiter.as_deref();
-    let _ = state.live_capture.stop(true);
-    let (session_id, finish_flag, cancel_flag) = state.begin_session(requested_engine, arb)?;
+    let (session_id, finish_flag, cancel_flag) =
+        state.begin_session_preempting_live(requested_engine, arb)?;
     let inner = Arc::clone(&state.inner);
     let worker_session_id = session_id.clone();
     if let Err(err) = std::thread::Builder::new()

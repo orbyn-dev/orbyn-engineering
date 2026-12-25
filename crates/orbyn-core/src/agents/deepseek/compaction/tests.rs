@@ -18,7 +18,7 @@ const SESSION: &str = "b2c31325-f830-4e5f-a421-85847d366f2f";
 const CWD: &str = "/Users/me/project";
 const SUMMARY_TEXT: &str = "fixture-only summary must never leave the reader";
 
-fn header(id: &str) -> String {
+pub(super) fn header(id: &str) -> String {
     serde_json::to_string(&json!({
         "type": "session", "version": 4, "id": id, "createdAt": 1u64,
         "cwd": CWD, "isSeeded": false, "delegationDepth": 0
@@ -26,7 +26,7 @@ fn header(id: &str) -> String {
     .unwrap()
 }
 
-fn event(kind: &str, seq: u64, data: Value) -> String {
+pub(super) fn event(kind: &str, seq: u64, data: Value) -> String {
     serde_json::to_string(&json!({"type": kind, "seq": seq, "time": 1000 + seq, "data": data}))
         .unwrap()
 }
@@ -68,7 +68,7 @@ fn prune_row(seq: u64, shadowed: &[u64], tokens: u64) -> String {
     )
 }
 
-fn write_log(
+pub(super) fn write_log(
     dsh_home: &Path,
     cwd: &Path,
     session_id: &str,
@@ -91,10 +91,6 @@ fn write_log(
         fs::write(&path, body).unwrap();
         path
     }
-}
-
-fn read(dsh_home: &Path, cwd: &Path, session_id: &str) -> Option<SessionLog> {
-    read_session_log(dsh_home, cwd, session_id)
 }
 
 #[test]
@@ -127,7 +123,7 @@ fn reads_exact_items_and_estimated_tokens_from_generated_logs() {
             ),
         ];
         write_log(&home, cwd, SESSION, &rows, compressed);
-        let log = read(&home, cwd, SESSION).expect("the synthetic log is readable");
+        let log = read_session_log(&home, cwd, SESSION).expect("the synthetic log is readable");
         assert_eq!(log.last_seq, Some(20), "highest event seq");
         assert_eq!(log.compactions.len(), 2);
 
@@ -189,7 +185,7 @@ fn auto_summary_without_a_command_is_auto() {
         summary_row(7, "comp-auto", false, &[1], 42),
     ];
     write_log(&home, cwd, SESSION, &rows, true);
-    let log = read(&home, cwd, SESSION).unwrap();
+    let log = read_session_log(&home, cwd, SESSION).unwrap();
     assert_eq!(log.compactions.len(), 1);
     assert_eq!(log.compactions[0].trigger, "auto");
     assert_eq!(log.compactions[0].covered_items, 1);
@@ -203,11 +199,11 @@ fn missing_malformed_and_unmapped_logs_do_not_invent_counts() {
     let cwd = Path::new(CWD);
 
     // Missing session: nothing.
-    assert!(read(&home, cwd, "no-such-session").is_none());
+    assert!(read_session_log(&home, cwd, "no-such-session").is_none());
 
     // Header-only log: readable, no compactions, no last seq.
     let only = write_log(&home, cwd, "header-only", &[header("header-only")], true);
-    let log = read(&home, cwd, "header-only").unwrap();
+    let log = read_session_log(&home, cwd, "header-only").unwrap();
     assert_eq!(log.last_seq, None);
     assert!(log.compactions.is_empty());
     assert!(only.ends_with("session.v4.jsonl.zstd"));
@@ -220,7 +216,7 @@ fn missing_malformed_and_unmapped_logs_do_not_invent_counts() {
         "{\"type\":\"compaction/summary\",\"seq\":12,\"data\":{\"shadowedSeqs\":[".to_owned(),
     ];
     write_log(&home, cwd, SESSION, &rows, true);
-    let log = read(&home, cwd, SESSION).unwrap();
+    let log = read_session_log(&home, cwd, SESSION).unwrap();
     assert_eq!(log.last_seq, Some(10));
     assert_eq!(log.compactions.len(), 1);
     assert_eq!(log.compactions[0].covered_items, 2);
@@ -232,7 +228,7 @@ fn missing_malformed_and_unmapped_logs_do_not_invent_counts() {
         summary_row(13, "good", false, &[4, 5, 6], 300),
     ];
     write_log(&home, cwd, SESSION, &rows, true);
-    let log = read(&home, cwd, SESSION).unwrap();
+    let log = read_session_log(&home, cwd, SESSION).unwrap();
     assert_eq!(log.last_seq, Some(13));
     assert_eq!(log.compactions.len(), 1);
     assert_eq!(log.compactions[0].compaction_id.as_deref(), Some("good"));
@@ -241,24 +237,24 @@ fn missing_malformed_and_unmapped_logs_do_not_invent_counts() {
     // A header id that does not match the requested session is not read.
     let wrong = write_log(&home, cwd, "wrong-id", &[header("another-session")], true);
     assert!(wrong.exists());
-    assert!(read(&home, cwd, "wrong-id").is_none());
+    assert!(read_session_log(&home, cwd, "wrong-id").is_none());
 
     // Corrupt compressed bytes and an unsupported format version are refused.
     let dir = home.join("sessions").join(project_key(cwd)).join("corrupt");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("session.v4.jsonl.zstd"), b"not a zstd frame").unwrap();
-    assert!(read(&home, cwd, "corrupt").is_none());
+    assert!(read_session_log(&home, cwd, "corrupt").is_none());
     let mut future = json!({"type": "session", "version": 9, "id": "future", "createdAt": 1u64});
     future["cwd"] = json!(CWD);
     let rows = vec![future.to_string(), summary_row(1, "c", false, &[1], 1)];
     write_log(&home, cwd, "future", &rows, true);
-    assert!(read(&home, cwd, "future").is_none());
+    assert!(read_session_log(&home, cwd, "future").is_none());
 
     // The project key is lossy; the session id still finds the one session directory.
     let fallback_cwd = Path::new("/somewhere/else");
     let rows = vec![header(SESSION), summary_row(3, "c", false, &[1, 2], 9)];
     write_log(&home, cwd, SESSION, &rows, true);
-    let log = read(&home, fallback_cwd, SESSION).unwrap();
+    let log = read_session_log(&home, fallback_cwd, SESSION).unwrap();
     assert_eq!(log.compactions.len(), 1);
     assert_eq!(log.compactions[0].covered_items, 2);
 
@@ -280,7 +276,7 @@ fn missing_malformed_and_unmapped_logs_do_not_invent_counts() {
         summary_row(9, "new", false, &[1, 2, 3], 90),
     ];
     write_log(&home, cwd, "older", &rows, true);
-    let log = read(&home, cwd, "older").unwrap();
+    let log = read_session_log(&home, cwd, "older").unwrap();
     assert_eq!(
         log.compactions.len(),
         1,
@@ -302,7 +298,7 @@ fn compacted_values(events: &[EngineEvent]) -> Vec<Value> {
         .collect()
 }
 
-async fn forward(events: &mut mpsc::Receiver<EngineEvent>) -> Vec<EngineEvent> {
+pub(super) async fn forward(events: &mut mpsc::Receiver<EngineEvent>) -> Vec<EngineEvent> {
     let mut seen = Vec::new();
     while let Some(event) = events.recv().await {
         seen.push(event);

@@ -487,8 +487,6 @@ impl EngineDriver for HostDriver {
                     &self.args,
                     prompt,
                     model,
-                    None,
-                    None,
                     &env,
                 )
                 .await
@@ -512,8 +510,6 @@ impl EngineDriver for HostDriver {
                     &self.args,
                     prompt,
                     model,
-                    None,
-                    None,
                     &env,
                 )
                 .await

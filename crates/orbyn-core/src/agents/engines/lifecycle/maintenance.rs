@@ -2,7 +2,7 @@
 //! the resolved path together with the installer's own answer about where it
 //! installs. Anything less stays `Unknown`, which means manual instructions.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use orbyn_contracts::InstallerKind;
@@ -284,7 +284,7 @@ async fn install_roots(path: &str) -> InstallRoots {
             roots.pnpm = tool_answer("pnpm", &["root", "-g"]).await;
         }
         if path.contains("/.bun/") {
-            roots.bun = home_dir().map(|home| {
+            roots.bun = crate::util::home_dir().map(|home| {
                 home.join(".bun/install/global/node_modules")
                     .to_string_lossy()
                     .into_owned()
@@ -309,12 +309,6 @@ fn volta_home(real: &Path, command: &Path, spec: &PackageSpec) -> Option<String>
         |dir, part| dir.join(part),
     );
     image.is_dir().then(|| home.to_string_lossy().into_owned())
-}
-
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
 }
 
 pub async fn plan_update(probe: &EngineProbe, spec: &PackageSpec) -> Option<UpdatePlan> {

@@ -45,8 +45,7 @@ fn decode_map(value: Value) -> Result<BTreeMap<String, Vec<String>>> {
 
 /// Every account's saved favourite IDs, keyed by connection id.
 pub(crate) fn read_favorites(store: &Store) -> Result<BTreeMap<String, Vec<String>>> {
-    let value =
-        crate::settings::preferences::stored_preference(store, MODEL_FAVORITES, None)?.clone();
+    let value = crate::settings::preferences::stored_preference(store, MODEL_FAVORITES, None)?;
     decode_map(value)
 }
 
@@ -289,8 +288,7 @@ mod tests {
         );
         assert_eq!(
             crate::settings::preferences::stored_preference(&core.store, "favorite_models", None)
-                .unwrap()
-                .clone(),
+                .unwrap(),
             json!(["legacy-id"])
         );
         // Clearing the last account removes the stored map entirely, and reads honestly empty.

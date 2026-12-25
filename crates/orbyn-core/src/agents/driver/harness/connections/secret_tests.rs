@@ -21,7 +21,12 @@ use crate::testing::TempDir;
 const SENTINEL_KEY: &str = "sk-ant-harness-secret-9988776655";
 const SECOND_KEY: &str = "sk-ant-harness-rotated-1122334455";
 
-fn keyed_spec(id: &str, name: &str, url: &str, api_key: Option<&str>) -> UpsertProfileSpec {
+pub(super) fn keyed_spec(
+    id: &str,
+    name: &str,
+    url: &str,
+    api_key: Option<&str>,
+) -> UpsertProfileSpec {
     UpsertProfileSpec {
         profile_id: id.into(),
         name: name.into(),
@@ -39,7 +44,7 @@ fn keyed_spec(id: &str, name: &str, url: &str, api_key: Option<&str>) -> UpsertP
     }
 }
 
-fn plan_for(profile: &ManagedProviderProfile) -> AdmittedProviderPlan {
+pub(super) fn plan_for(profile: &ManagedProviderProfile) -> AdmittedProviderPlan {
     AdmittedProviderPlan::from_profile(
         &ProviderProfile {
             profile_id: profile.profile_id.clone(),

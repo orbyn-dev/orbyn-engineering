@@ -78,7 +78,6 @@ impl AdminApiKey {
         Ok(Self(Zeroizing::new(trimmed.to_owned())))
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn expose(&self) -> &str {
         self.0.as_str()
     }
@@ -228,7 +227,6 @@ fn read_meta_state(store: &Store, provider: &str) -> Result<StoredMetaState, Org
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn read_meta(
     store: &Store,
     provider: &str,

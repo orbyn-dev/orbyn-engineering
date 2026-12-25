@@ -380,37 +380,44 @@ fn fts_bench_20k_search_and_100k_backfill() {
 }
 
 #[test]
-fn paged_search_keeps_every_key_tied_at_the_page_boundary() {
+fn paged_search_breaks_same_thread_ties_by_run_and_message_at_the_hit_limit() {
     let f = fixture();
     let s = &f.store;
-    let other = thread_in(s, &s.thread(&f.thread).unwrap().project_id);
-    // A fork can copy the parent's timestamps and sequence numbers verbatim.
+    // Both run and message id are needed to distinguish the tied rows. The
+    // short CJK fallback also scans a nonmatching row before the first hit.
     s.writer()
         .execute(
             "INSERT INTO thread_messages(thread_id,run_key,message_id,seq,role,ts,text) VALUES
             (?1,'a','skip',8,'assistant','now','unrelated'),
-            (?1,'a','m',7,'assistant','now','oauth 日本 one'),
-            (?1,'a','n',7,'assistant','now','oauth 日本 two'),
             (?1,'b','m',7,'assistant','now','oauth 日本 three'),
-            (?2,'a','m',7,'assistant','now','oauth 日本 four'),
-            (?1,'c','m',6,'assistant','now','oauth 日本 five')",
-            params![f.thread, other],
+            (?1,'a','n',7,'assistant','now','oauth 日本 two'),
+            (?1,'a','m',7,'assistant','now','oauth 日本 one'),
+            (?1,'c','m',6,'assistant','now','oauth 日本 four')",
+            [&f.thread],
         )
         .unwrap();
+    let expected = [
+        "oauth 日本 one",
+        "oauth 日本 two",
+        "oauth 日本 three",
+        "oauth 日本 four",
+    ];
     for term in ["auth", "日本"] {
-        for limit in [3, 5] {
-            let sc = scope(None, None, Some(limit));
-            let full = s.search_messages(term, &sc).unwrap();
-            assert_eq!(full.hits.len(), limit);
+        for limit in [2, 4] {
+            let sc = scope(None, Some(f.thread.clone()), Some(limit));
             let mut cursor = SearchCursor::default();
             let mut snippets = Vec::new();
-            while !cursor.done() {
+            // Five candidates plus one final empty page must exhaust the scan.
+            for _ in 0..6 {
+                if cursor.done() {
+                    break;
+                }
                 let page = s.search_messages_page(term, &sc, &mut cursor, 1).unwrap();
                 snippets.extend(page.hits.into_iter().map(|hit| hit.snippet));
             }
-            let expected: Vec<_> = full.hits.into_iter().map(|hit| hit.snippet).collect();
-            assert_eq!(snippets, expected, "{term}, limit {limit}");
-            assert_eq!(cursor.truncated(), limit < 5);
+            assert!(cursor.done(), "{term}, limit {limit}");
+            assert_eq!(snippets, expected[..limit], "{term}, limit {limit}");
+            assert_eq!(cursor.truncated(), limit < expected.len());
         }
     }
 }
