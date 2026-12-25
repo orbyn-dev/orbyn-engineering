@@ -15,6 +15,8 @@ const ALL_SECTIONS: readonly SettingsSection[] = [
   "general",
   "crew",
   "providers",
+  "projects",
+  "keybindings",
   "safety",
   "secrets",
   "maintenance",
@@ -71,7 +73,7 @@ describe("settingsPanelRegistry", () => {
     await settleAsyncRender();
 
     expect(screen.getByRole("region", { name: "Settings" })).toBeVisible();
-    expect(screen.getByRole("status")).toHaveTextContent(/Unable to render “System & Shortcuts” settings right now\./);
+    expect(screen.getByRole("status")).toHaveTextContent(/Unable to render “System” settings right now\./);
     expect(screen.getByRole("status")).toHaveAttribute("data-settings-panel-fallback", "unavailable");
     const callsAfterCrash = renderCount.mock.calls.length;
 

@@ -46,11 +46,11 @@ afterEach(() => {
 });
 
 describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
-  it("renders all 8 calm top-level Settings tabs and preserves prototype-safe legacy aliases", async () => {
+  it("renders the split top-level Settings tabs and preserves legacy aliases", async () => {
     render(<SettingsPage section="general" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
     expect(within(nav).getAllByRole("link").map((link) => link.textContent)).toEqual([
-      "General", "Crew & Bots", "Providers & Models", "Permissions & Safety", "Vault", "System & Shortcuts",
+      "General", "Crew & Bots", "Providers & Models", "Projects", "Keybindings", "Permissions & Safety", "Vault", "System",
     ]);
     for (const [hash, expected] of [
       ["#/settings/appearance", { name: "settings", section: "general" }], ["#/settings/chat", { name: "settings", section: "general" }],
@@ -60,7 +60,8 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
       ["#/settings/privacy", { name: "settings", section: "secrets" }], ["#/settings/vault", { name: "settings", section: "secrets" }],
       ["#/settings/permissions", { name: "settings", section: "safety" }],
       ["#/settings/budgets", { name: "usage" }], ["#/settings/usage", { name: "usage" }], ["#/settings/usage-budgets", { name: "usage" }],
-      ["#/settings/keybindings", { name: "settings", section: "maintenance" }], ["#/settings/projects", { name: "settings", section: "maintenance" }],
+      ["#/settings/keybindings", { name: "settings", section: "keybindings" }], ["#/settings/shortcuts", { name: "settings", section: "keybindings" }],
+      ["#/settings/projects", { name: "settings", section: "projects" }],
       ["#/settings/account", { name: "settings", section: "maintenance" }], ["#/settings/system", { name: "settings", section: "maintenance" }],
     ] as const) expect(parseRoute(hash)).toEqual(expected);
     expect(canonicalSettingsSection("constructor" as never)).toBe("constructor");
@@ -69,7 +70,7 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
   it("omits dead General controls, removes fake MCP modal, and only inspects supported MCP providers", async () => {
     const gen = render(<SettingsPage section="general" onClose={() => undefined} />); await screen.findByRole("heading", { level: 2, name: "Notifications" });
     expect(screen.queryByRole("button", { name: "Language" })).toBeNull(); expect(screen.queryByRole("switch", { name: "Launch at login" })).toBeNull(); expect(searchSettings("Launch at login", true)).toEqual([]); gen.unmount();
-    const prov = render(<SettingsPage section="providers" onClose={() => undefined} />); expect(await screen.findByRole("link", { name: "Inspect MCP & tools" })).toHaveAttribute("href", "#/plugins/mcp"); expect(screen.queryByRole("button", { name: "Add MCP Server" })).toBeNull(); prov.unmount();
+    const prov = render(<SettingsPage section="providers" onClose={() => undefined} />); await screen.findByRole("button", { name: "Git, Pull Requests & Forges" }); expect(screen.queryByRole("button", { name: "Add MCP Server" })).toBeNull(); expect(screen.queryByRole("link", { name: "Inspect MCP & tools" })).toBeNull(); prov.unmount();
     useWorkspace.setState({ engines: { data: [{ id: "claude", name: "Claude Code", installed: true }, { id: "codex", name: "Codex", installed: true }, { id: "opencode", name: "OpenCode", installed: true }, { id: "antigravity", name: "Antigravity", installed: true }] as never, error: null, loading: false } });
     render(<PluginsPage plugin="mcp" />);
     for (const l of ["Claude Code", "Codex"]) expect(await screen.findByText(`${l} tools & MCP inspection`)).toBeVisible();
@@ -172,14 +173,20 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
       p.unmount();
     }
 
-    window.location.hash = "#/settings/maintenance?project=mock%3Ap-app&checkout=p-app";
-    const sys = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
+    const kb = render(<SettingsPage section="keybindings" onClose={() => undefined} />);
     for (const label of ["Dictate (in composer)", "Point & Chat", "Quick Launcher", "Toggle Sidebar", "Toggle Diff", "Toggle Terminal"]) expect(await screen.findByText(label)).toBeVisible();
-    const shortcutsEl = sys.container.querySelector("#maintenance-shortcuts") as HTMLElement;
+    const shortcutsEl = kb.container.querySelector("#maintenance-shortcuts") as HTMLElement;
     await waitFor(() => expect(within(shortcutsEl).queryByText("Not set")).toBeNull());
-    expect(sys.container.querySelector(".set-card.set-version-card")).not.toBeNull();
+    kb.unmount();
+
+    window.location.hash = "#/settings/projects?project=mock%3Ap-app&checkout=p-app";
+    const proj = render(<SettingsPage section="projects" onClose={() => undefined} />);
     await user.click(await screen.findByRole("button", { name: "Back to All projects" }));
-    expect(window.location.hash).toBe("#/settings/maintenance");
+    expect(window.location.hash).toBe("#/settings/projects");
+    proj.unmount();
+
+    const sys = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
+    await waitFor(() => expect(sys.container.querySelector(".set-card.set-version-card")).not.toBeNull());
     sys.unmount();
 
     // Hidden in browser-only / unsupported mode (no snapshot runtime).

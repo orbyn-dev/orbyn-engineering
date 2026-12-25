@@ -34,9 +34,11 @@ describe("the wide settings panel", () => {
       "General",
       "Crew & Bots",
       "Providers & Models",
+      "Projects",
+      "Keybindings",
       "Permissions & Safety",
       "Vault",
-      "System & Shortcuts",
+      "System",
     ]);
     expect(within(nav).getAllByRole("link", { current: "page" }).map((link) => link.textContent)).toEqual(["Providers & Models"]);
     expect(nav.querySelectorAll(".settings-leaves")).toHaveLength(0);
@@ -62,10 +64,10 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
       const { unmount } = render(<SettingsPage section="providers" onClose={() => undefined} />);
       const nav = await screen.findByRole("navigation", { name: "Settings sections" });
       expect(nav).toHaveClass("settings-nav-strip");
-      expect(within(nav).getAllByRole("link")).toHaveLength(6);
+      expect(within(nav).getAllByRole("link")).toHaveLength(8);
       expect(within(nav).getByRole("link", { name: "Providers & Models" })).toHaveAttribute("aria-current", "page");
       expect(within(nav).getByRole("link", { name: "Vault" })).toHaveAttribute("href", "#/settings/secrets");
-      expect(within(nav).getByRole("link", { name: "System & Shortcuts" })).toHaveAttribute("href", "#/settings/maintenance");
+      expect(within(nav).getByRole("link", { name: "System" })).toHaveAttribute("href", "#/settings/maintenance");
       expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ inline: "nearest", block: "nearest" });
       expect(screen.queryByRole("button", { name: "Open Settings navigation" })).toBeNull();
       expect(document.querySelector(".settings-narrow-bar")).toBeNull();
@@ -87,9 +89,9 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
     expect(search).toHaveFocus();
     await user.type(search, "shortcut");
     const results = within(screen.getByRole("listbox", { name: "Search results" }));
-    expect(results.getByRole("option", { name: "System & Shortcuts" })).toBeVisible();
-    results.getByRole("option", { name: "System & Shortcuts" }).addEventListener("click", (event) => event.preventDefault());
-    await user.click(results.getByRole("option", { name: "System & Shortcuts" }));
+    expect(results.getByRole("option", { name: "Keybindings" })).toBeVisible();
+    results.getByRole("option", { name: "Keybindings" }).addEventListener("click", (event) => event.preventDefault());
+    await user.click(results.getByRole("option", { name: "Keybindings" }));
     expect(screen.queryByRole("combobox", { name: "Search settings" })).toBeNull();
 
     fireEvent.keyDown(document, { key: "f", metaKey: true });
@@ -104,7 +106,7 @@ describe("the narrow settings horizontal category strip (UX-060)", () => {
     observeWidth(390);
     render(<SettingsPage section="general" onClose={() => undefined} />);
     const nav = await screen.findByRole("navigation", { name: "Settings sections" });
-    const last = within(nav).getByRole("link", { name: "System & Shortcuts" });
+    const last = within(nav).getByRole("link", { name: "System" });
     vi.mocked(Element.prototype.scrollIntoView).mockClear();
     last.focus();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
