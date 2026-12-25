@@ -165,8 +165,8 @@ export function ContextAttemptsCompare({ model }: { model: ContextAttemptsModel 
       </div>
     );
   }
-  const safeLeft = Math.min(Math.max(leftIndex, 0), last);
-  const safeRight = rightIndex >= 0 ? Math.min(rightIndex, last) : -1;
+  const safeLeft = leftIndex < 0 ? last : Math.min(leftIndex, last);
+  const safeRight = last < 1 ? -1 : rightIndex >= 0 ? Math.min(rightIndex, last) : Math.max(0, last - 1);
   const left = model.attempts[safeLeft]!;
   const right = safeRight >= 0 ? model.attempts[safeRight]! : null;
   const rows = metadataRows(left, right);

@@ -518,4 +518,18 @@ describe("unmanaged-thread frames", () => {
     expectUnmanagedComposerChrome();
     expectNarrowNoticeCss();
   });
+
+  it("disconnects the model-picker MutationObserver when unmounted before the picker closes", async () => {
+    transport.fail("POST", "/api/threads/t1/runs", 409, "engine_notice_required");
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const user = userEvent.setup();
+    const view = setup();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(await screen.findByRole("button", { name: "Choose another engine" }));
+    expect(await screen.findByRole("dialog", { name: "Choose a model" })).toBeVisible();
+    const before = disconnect.mock.calls.length;
+    view.unmount();
+    expect(disconnect.mock.calls.length).toBeGreaterThan(before);
+    disconnect.mockRestore();
+  });
 });
