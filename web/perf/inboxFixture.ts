@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, type Request } from "@playwright/test";
-import { clearResources, journey, quietFrames, readResources, stats, twoFrames, type Journey, type Stats } from "./harness";
+import { clearResources, journey, mean, quietFrames, raw, stats, readResources, twoFrames, type Journey, type Stats } from "./harness";
 
 export const INBOX_PLAN_MARKER = "Verify Inbox lead only";
 export const INBOX_LEAD_TITLE = "Kernel inbox lead thread";
@@ -80,9 +80,6 @@ export interface InboxChatWarmReport {
   open_chat: { page_ms: Stats; wall_ms: Stats; raw: { page_ms: number[]; wall_ms: number[] } };
   back_to_inbox: { page_ms: Stats; wall_ms: Stats; raw: { page_ms: number[]; wall_ms: number[] } };
 }
-
-const mean = (journeys: Journey[], key: "page_ms" | "wall_ms"): Stats => stats(journeys.map((j) => j[key]));
-const raw = (journeys: Journey[]) => ({ page_ms: journeys.map((j) => j.page_ms), wall_ms: journeys.map((j) => j.wall_ms) });
 
 /**
  * Seeds a real, worker-capable Crew task whose undecided licence_scan check puts a

@@ -352,8 +352,9 @@ export function createEscapesMock() {
 
   function handle(method: string, pathname: string, search: URLSearchParams, body: unknown): MockResponse | undefined {
     if (!pathname.startsWith("/api/crew/escapes")) return undefined;
-    const id = /^\/api\/crew\/escapes\/([A-Za-z0-9_.:-]+)(?:\/(confirm|dismiss|gap))?$/.exec(pathname)?.[1] ?? "";
-    const suffix = /^\/api\/crew\/escapes\/([A-Za-z0-9_.:-]+)(?:\/(confirm|dismiss|gap))?$/.exec(pathname)?.[2] ?? "";
+    const match = /^\/api\/crew\/escapes\/([A-Za-z0-9_.:-]+)(?:\/(confirm|dismiss|gap))?$/.exec(pathname);
+    const id = match?.[1] ?? "";
+    const suffix = match?.[2] ?? "";
     if (method === "GET" && pathname === "/api/crew/escapes") {
       const known = project(search);
       if (known) return known;

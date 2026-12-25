@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { settled, startProject, type Service } from "./service";
 
 /**
- * Phase 0 performance baseline (local only, not committed). Production UI served by the
+ * Phase 0 performance baseline (manual maintainer harness). Production UI served by the
  * real service, protocol-double engine, fresh headless Chromium per measurement.
  */
 const OUT = process.env.PERF_OUT ?? "perf-baseline.json";
@@ -46,7 +46,7 @@ async function fresh() {
   return { browser, page, heap };
 }
 
-const perf = (page: Page) => page.evaluate(() => (window as unknown as { __perf: { lcp: number; cls: number; firstUsable: number; events: { name: string; duration: number }[] } }).__perf);
+const perf = (page: Page) => page.evaluate(() => (window as unknown as { __perf: { lcp: number; cls: number; firstUsable: number; events: { name: string; duration: number }[]; shifts: unknown[]; lcpEl: string } }).__perf);
 
 async function makeThread(title: string, turns: number): Promise<string> {
   const thread = await service.api<{ id: string }>("POST", "/api/threads", { project_id: projectId, engine, model: null, title, worktree: null, skill_profile: null });
@@ -80,8 +80,8 @@ test("startup to first usable screen, LCP, CLS, idle memory", async () => {
     const p = await perf(page);
     usable.push(Math.round(p.firstUsable)); lcp.push(Math.round(p.lcp)); cls.push(+p.cls.toFixed(4));
     const h = await heap(); heaps.push(h.heap_used_mb); nodes.push(h.dom_nodes);
-    shifts.push((p as unknown as { shifts: unknown }).shifts);
-    if (i === 0) { await page.screenshot({ path: "perf-home.png" }); report.startup_detail = { lcp_element: (p as unknown as { lcpEl: string }).lcpEl }; }
+    shifts.push(p.shifts);
+    if (i === 0) { await page.screenshot({ path: "perf-home.png" }); report.startup_detail = { lcp_element: p.lcpEl }; }
     await browser.close();
   }
   report.layout_shifts_per_run = shifts;

@@ -141,9 +141,7 @@ export function RunPage({
       setWhere({ path: outcome.path, at: new Date() });
       return;
     }
-    pushToast(
-      hasDesktopSave() ? "Run page saved on this device" : "Download started",
-    );
+    pushToast("Download started");
   };
   const reveal = async () => {
     if (!where) return;

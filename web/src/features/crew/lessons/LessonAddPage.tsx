@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { toFailure } from "../../../lib/useAsync";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
@@ -23,11 +23,6 @@ import {
 } from "./LessonParts";
 import "./lessons.css";
 
-/** The page card these screens draw in, so a state before a project is known is not flush to the corner. */
-function Card({ children }: { children: ReactNode }) {
-  return <Frame sheet live>{children}</Frame>;
-}
-
 /**
  * Add a lesson by hand (KC5, part B): the person's own words, up to 300 characters, for this repository or for all of them.
  * Nothing is drawn, and no lessons route is read, while Crew Preview is off or the route names a repository the project
@@ -46,19 +41,19 @@ export function LessonAddPage({ repo }: { repo?: string }) {
   if (!on) return null;
   if (projects === null)
     return (
-      <Card>
+      <Frame sheet live>
         {failure ? (
           <>
             <BackToLessons repo={repo ?? ""} />
             <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} />
           </>
         ) : <Loading label="Reading projects" rows={2} />}
-      </Card>
+      </Frame>
     );
   // A named repository must be one the person sees; only an address that names none falls back to the first project.
   const named = repo !== undefined && repo !== "";
   const project = named ? projects.find((entry) => entry.id === repo) : projects[0];
-  if (!project) return named ? null : <Card><Empty title="No project to show" /></Card>;
+  if (!project) return named ? null : <Frame sheet live><Empty title="No project to show" /></Frame>;
   return <GatedAdd key={project.id} repo={project.id} name={project.name} />;
 }
 
@@ -66,9 +61,9 @@ export function LessonAddPage({ repo }: { repo?: string }) {
 function GatedAdd({ repo, name }: { repo: string; name: string }) {
   const read = useLessons(repo, "all");
   if (read.status === "missing") return null;
-  if (read.status === "loading") return <Card><Loading label="Reading lessons" rows={2} /></Card>;
+  if (read.status === "loading") return <Frame sheet live><Loading label="Reading lessons" rows={2} /></Frame>;
   if (read.status === "error")
-    return <Card><ErrorState title="Can’t read the lessons" failure={read.failure} onRetry={() => void read.reload()} /></Card>;
+    return <Frame sheet live><ErrorState title="Can’t read the lessons" failure={read.failure} onRetry={() => void read.reload()} /></Frame>;
   return <AddLesson repo={repo} name={name} />;
 }
 

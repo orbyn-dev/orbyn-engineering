@@ -36,9 +36,7 @@ export interface ConnectionsAreaProps {
   onAddProvider(): void;
 }
 
-function backendOf(engine: EngineStatus, instance?: ProviderInstanceRecord | null): string {
-  if (instance?.server_url) return "OpenCode server";
-  if (instance?.base_url) return "Anthropic-compatible router";
+function backendOf(engine: EngineStatus): string {
   switch (familyOf(engine)) {
     case "claude": return "Anthropic via Claude Code";
     case "codex": return "OpenAI via Codex";
@@ -72,7 +70,6 @@ function addMethods(family: string): { label: string; kind: "signin" | "account"
   }
 }
 
-/** Changing an endpoint never moves a stored credential silently; the instance editor asks for explicit binding. */
 /** Changing an endpoint never moves a stored credential silently; the service keeps the binding and asks for explicit rebind. */
 function EndpointBinding({ endpointKey, binding, loading, error, covers, onEdit, onRebind, rebinding }: {
   endpointKey: string;

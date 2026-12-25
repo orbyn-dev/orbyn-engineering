@@ -502,5 +502,5 @@ export function codeModeApproval(): Approval {
     decided_at: null,
     created_at: iso(-60),
     via: { code_run: "run_paused", call: 5, script_sha256: "3f9a1c8d2b7e4f60a1b2c3d4e5f60718293a4b5c6d7e8f9012345678901e07" },
-  } as Approval;
+  };
 }

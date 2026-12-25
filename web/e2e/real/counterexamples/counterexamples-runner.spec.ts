@@ -1,29 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { resolve } from "node:path";
-import { startProject, type Service } from "../service";
-
-const WEB = resolve(import.meta.dirname, "../../..");
-const RUNNER = resolve(WEB, "e2e/counterexamples/runner/runner.mjs");
-
-interface ScenarioAnswer {
-  id: string;
-  digest: string;
-  version: number;
-}
-
-interface RunAnswer {
-  id: string;
-  status: string;
-  error?: string;
-  report?: {
-    confidence: string;
-    schedulesPlanned: number;
-    schedulesRun: number;
-    elapsedMs: number;
-    reduced?: unknown;
-    results: { outcome: string; label: string; replyOrder: string[]; samples: number; completed: boolean; durationMs: number }[];
-  };
-}
+import type { Service } from "../service";
+import {
+  expectRepeatablePass,
+  startCounterexamplesRunner,
+  waitForCounterexampleRun,
+  type CounterexampleRunAnswer,
+  type CounterexampleScenarioAnswer,
+} from "./runnerHarness";
 
 interface ProjectAnswer {
   runner: { available: boolean; reason?: string; capabilities?: { name: string; version: string; maxSchedules: number } };
@@ -39,18 +22,7 @@ test.describe("Counterexamples browser runner", () => {
   let projectId = "";
 
   test.beforeAll(async () => {
-    const started = await startProject({
-      forge: true,
-      env: {
-        ORBYN_COUNTEREXAMPLES_RUNNER: JSON.stringify({
-          program: process.execPath,
-          args: [RUNNER],
-          cwd: WEB,
-        }),
-      },
-    });
-    service = started.service;
-    projectId = started.projectId;
+    ({ service, projectId } = await startCounterexamplesRunner());
   });
 
   test.afterAll(async () => {
@@ -73,7 +45,7 @@ test.describe("Counterexamples browser runner", () => {
 
   test("a clean Reviews page passes every bounded schedule with repeatable evidence", async () => {
     test.setTimeout(240_000);
-    const scenario = await service.api<ScenarioAnswer>(
+    const scenario = await service.api<CounterexampleScenarioAnswer>(
       "POST",
       `/api/crew/projects/${projectId}/counterexamples/scenarios`,
       draft,
@@ -84,29 +56,14 @@ test.describe("Counterexamples browser runner", () => {
     expect(before.runner.capabilities?.name).toBe("orbyn-browser-runner");
     expect(before.runner.capabilities?.maxSchedules).toBe(8);
 
-    const started = await service.api<RunAnswer>(
+    const started = await service.api<CounterexampleRunAnswer>(
       "POST",
       `/api/crew/projects/${projectId}/counterexamples/scenarios/${scenario.id}/run`,
       { digest: scenario.digest, threadId: null },
     );
     expect(started.status).toBe("running");
-    let run: RunAnswer = started;
-    const deadline = Date.now() + 180_000;
-    while (Date.now() < deadline) {
-      run = await service.api<RunAnswer>("GET", `/api/crew/projects/${projectId}/counterexamples/runs/${started.id}`);
-      if (run.status !== "running" && run.status !== "proposed") break;
-      await new Promise((done) => setTimeout(done, 1000));
-    }
-    expect(run.status, JSON.stringify(run).slice(0, 1600)).toBe("passed");
-    const report = run.report;
-    expect(report).toBeDefined();
-    if (!report) return;
-    expect(report.confidence).toBe("repeatable");
-    expect(report.schedulesPlanned).toBeGreaterThan(1);
-    expect(report.schedulesRun).toBe(report.schedulesPlanned);
-    expect(report.results.every((result) => result.outcome === "pass")).toBe(true);
-    expect(report.results.every((result) => result.completed)).toBe(true);
-    expect(report.results.every((result) => result.samples > 0)).toBe(true);
+    const run = await waitForCounterexampleRun(service, projectId, started);
+    const report = expectRepeatablePass(run, { minSchedules: 2 });
     // The out-of-order schedule really released the target first and the earlier reply last.
     expect(
       report.results.some((result) => result.replyOrder[0] === "new" && result.replyOrder[1] === "old"),
@@ -119,7 +76,7 @@ test.describe("Counterexamples browser runner", () => {
   });
 
   test("a retired scenario and a stale digest cannot start work", async () => {
-    const scenario = await service.api<ScenarioAnswer>(
+    const scenario = await service.api<CounterexampleScenarioAnswer>(
       "POST",
       `/api/crew/projects/${projectId}/counterexamples/scenarios`,
       { ...draft, title: "Retired reviews check" },

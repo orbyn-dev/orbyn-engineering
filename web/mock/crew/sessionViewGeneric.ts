@@ -18,7 +18,7 @@ import {
 import {
   DIGEST_A, DIGEST_B, DIGEST_C, DIGEST_D, DIGEST_E, DIGEST_F, REV,
   PLAN_RESTORE_AWAITING, PLAN_RESTORE_RESTORED, PLAN_RESTORE_UNAVAILABLE,
-  PLAN_E_CONTEXT, PLAN_E_EMPTY_CONTEXT, RESTORE_APPLIED_CONTEXT, SKILL_INVENTORY_SAMPLE, baseEnvironment, big, deliveryJob, iso, restoreInitialState, restoreScenarioKind, threadContext,
+  PLAN_E_CONTEXT, PLAN_E_EMPTY_CONTEXT, RESTORE_APPLIED_CONTEXT, SKILL_INVENTORY_SAMPLE, baseEnvironment, big, deliverableRow, deliveryJob, iso, restoreInitialState, restoreScenarioKind, threadContext,
   type CrewSessionMockContext,
 } from "./sessionViewShared.ts";
 export { PLAN_RESTORE_DIGEST, PLAN_RESTORE_NOTE, planRestoreWorkerLog } from "./sessionViewShared.ts";
@@ -498,10 +498,7 @@ export function genericView(thread: Thread, ctx: CrewSessionMockContext): Thread
   })();
 
   const deliverables: SessionDeliverable[] = (() => {
-    const row = (input: Omit<SessionDeliverable, "size" | "selected_at"> & { size: number; selected_at: string }): SessionDeliverable => ({
-      ...input, size: big(input.size),
-      ...(input.current_size !== undefined && input.current_size !== null ? { current_size: big(Number(input.current_size)) } : {}),
-    });
+    const row = deliverableRow;
     switch (thread.id) {
       case "t-done":
         return [

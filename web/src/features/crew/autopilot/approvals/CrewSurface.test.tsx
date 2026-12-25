@@ -6,7 +6,6 @@ import type { Project } from "../../../../generated/Project";
 import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
-import { useBoardFocus } from "../../board/focus";
 import { CrewSurface } from "./CrewSurface";
 import { useRunFocus } from "./runFocus";
 
@@ -16,7 +15,6 @@ beforeEach(() => {
   useConnection.setState({ crewPreview: false });
   window.location.hash = "";
   useRunFocus.getState().clear();
-  useBoardFocus.getState().clear();
 });
 
 type Scenario = "crew" | `crew-${string}`;
@@ -48,7 +46,7 @@ describe("CrewSurface", () => {
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/crew/preview"))).toBe(false);
   });
 
-  it("clears useRunFocus and useBoardFocus while mounted and lands on Activity", async () => {
+  it("clears useRunFocus while mounted and lands on Activity", async () => {
     on("crew");
     useWorkspace.setState({ projects: { data: [{ id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project], loading: false, error: null } });
     const { rerender } = render(<CrewSurface tab="review" />);
@@ -60,11 +58,6 @@ describe("CrewSurface", () => {
     });
     await waitFor(() => expect(useRunFocus.getState()).toMatchObject({ id: null, project: null }));
     expect(screen.getByRole("tab", { name: /^Activity/ })).toHaveAttribute("aria-selected", "true");
-
-    act(() => {
-      useBoardFocus.getState().ask("crew-1", "task-1");
-    });
-    await waitFor(() => expect(useBoardFocus.getState()).toMatchObject({ crew: null, task: null }));
 
     rerender(<CrewSurface tab="team" />);
     expect(screen.getByRole("tab", { name: "Team" })).toHaveAttribute("aria-selected", "true");

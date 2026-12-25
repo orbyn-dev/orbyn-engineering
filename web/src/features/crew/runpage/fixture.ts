@@ -67,3 +67,30 @@ export function runningRunPage(over: Partial<FlowRunPage> = {}): FlowRunPage {
     ...over,
   });
 }
+
+export const PROOF_HEAD = `a41c9e2${"0".repeat(33)}`;
+export const PROOF_NOW = `e7d03bb${"1".repeat(33)}`;
+
+export const proofOn = (head: string, passed = true) => ({
+  head,
+  outcome: passed ? "passed" : "failed",
+  at: "2026-11-07T15:10:00Z",
+  checks: [
+    { label: "unit", outcome: "pass", exit_code: 0, duration_ms: 1200, proves: "Unit tests pass.", commit: head.slice(0, 7) },
+    { label: "keyboard", outcome: "pass", exit_code: 0, duration_ms: 900, proves: "Keyboard access passes.", commit: head.slice(0, 7) },
+    { label: "docs", outcome: passed ? "pass" : "fail", exit_code: passed ? 0 : 1, duration_ms: 600, proves: "Docs match.", commit: head.slice(0, 7) },
+  ],
+});
+
+export const withProof = (head: string, passed = true, over: Partial<FlowRunPage> = {}) =>
+  runPage({
+    pull: {
+      number: 142,
+      branch: "crew/task-redirect",
+      commit: PROOF_HEAD,
+      url: "https://forge.example/acme/app/pull/142",
+      head,
+      proof: proofOn(head, passed),
+    },
+    ...over,
+  });

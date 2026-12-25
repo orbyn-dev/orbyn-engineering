@@ -386,7 +386,7 @@ async fn stream_thread_channel(
     Path(id): Path<String>,
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     // Subscribe BEFORE reading the initial snapshot to eliminate the subscribe/snapshot race.
-    let rx = state.core.crew_subscribe_thread_channel()?;
+    let rx = state.core.crew_subscribe_thread_channel_for(&id)?;
     let initial_event = state.core.crew_thread_channel_snapshot(&id)?;
     let initial_frame = Event::default()
         .event("snapshot")

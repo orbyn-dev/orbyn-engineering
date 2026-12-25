@@ -1,6 +1,7 @@
 import { Planned } from "../capacity/Planned";
 import { Frame } from "../shared/Frame";
-import { Btn, Ic, PageHead, Seg } from "../shared/parts";
+import { Btn, Ic, PageHead } from "../shared/parts";
+import { EscapeReviewQueueBody } from "./create-check";
 
 /** The mark's Planned fields, in the words their pills give. */
 const WHY = {
@@ -31,19 +32,7 @@ export function EscapeReport() {
           </span>
           <span className="cx-end">claude 412k of 1M tokens · codex 62% of its weekly limit · 2h 14m</span>
         </div>
-        <div className="cx-cwtool">
-          <Seg kind="cwseg" on={0} items={["Review queue · 7", "Merge queue · 3", "Digest", "Trust", "Dashboard", "Background"]} />
-          <span style={{ marginLeft: "auto" }}>Main is healthy · watched since 09:00</span>
-        </div>
-        <div className="cx-cwtool" style={{ borderTop: "0" }}>
-          <span className="cx-fil cx-on">To review 7</span>
-          <span className="cx-fil">High 1</span>
-          <span className="cx-fil">Overdue 0</span>
-          <span className="cx-fil">Reverted 1</span>
-          <span className="cx-fil"><Ic n="down" sm />Engine: any</span>
-          <span style={{ marginLeft: "auto" }}>Ranked by risk, then by the time you have left</span>
-        </div>
-        <div style={{ padding: "4px 20px 12px", display: "flex", flexDirection: "column", gap: "8px", overflow: "hidden", minHeight: "0" }}>
+        <EscapeReviewQueueBody>
           <div className="cx-apq">
             <div className="cx-rt"><span className="cx-aprk cx-rmd">Medium</span></div>
             <div className="cx-tt">
@@ -95,7 +84,7 @@ export function EscapeReport() {
             <div className="cx-ac"><Btn className="cx-btn">Looks good</Btn><Btn className="cx-ghost">Comment</Btn><Btn className="cx-ghost">Revert</Btn></div>
             <div className="cx-rb">Batch review · no deadline</div>
           </div>
-        </div>
+        </EscapeReviewQueueBody>
         <div className="cx-cwov">
           <div>
             <div className="cx-cwdlg" style={{ width: "600px" }}>

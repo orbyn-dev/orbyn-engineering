@@ -151,7 +151,7 @@ function SectionBody({
   const approve = async (proposal: SkillProposal) => {
     try {
       const answer = await skillProposalsApi.approve(proposal.id, { text: proposal.text, rev: proposal.rev });
-      onSetAdded({ name: answer.skill?.name ?? skillText(proposal.text).name ?? proposalName(proposal), lessons: answer.lessons.length });
+      onSetAdded({ name: answer.skill?.name ?? proposalName(proposal), lessons: answer.lessons.length });
       await proposals.reload();
       onLessonsChanged?.();
     } catch (failure) {
@@ -232,7 +232,7 @@ function SectionBody({
 }
 
 /** The narrow window the design draws at 640 px: the app's phone and small layouts. */
-const isNarrow = (layout: LayoutWidth): boolean => layout === "phone" || layout === "small";
+export const isNarrow = (layout: LayoutWidth): boolean => layout === "phone" || layout === "small";
 
 /** The lines a card previews of the text, and the label that says so: 8 when wide, 6 when narrow. */
 const previewOf = (lines: number, narrow: boolean): { shown: number; label: string } => {
@@ -454,7 +454,7 @@ function DismissConfirm({
   onClose(): void;
   onConfirm(): Promise<void>;
 }) {
-  const title = skillText(proposal.text).name ?? "Proposed skill";
+  const title = proposalName(proposal);
   return (
     <ConfirmDialog title="Dismiss this proposal?" confirmLabel="Dismiss" className="lessons-dialog" onClose={onClose} onConfirm={onConfirm}>
       <p>{DISMISS_NOTE}</p>

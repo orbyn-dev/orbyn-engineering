@@ -3,7 +3,6 @@ import { readdirSync, readFileSync } from "node:fs";
 
 /** Timing, memory and page-side journey helpers for the Kernel perf matrix. Linux-only memory probes return null elsewhere. */
 
-export const now = () => performance.now();
 export const round = (value: number) => +value.toFixed(2);
 export type Stats = { n: number; p50: number; p95: number; mean: number; min: number; max: number };
 export const sorted = (xs: number[]) => [...xs].sort((a, b) => a - b);
@@ -33,6 +32,8 @@ export type Target = {
 
 export type Journey = { page_ms: number; wall_ms: number; feedback_ms?: number };
 type PageJourney = { start: number; end: number; feedback?: number; done: boolean };
+export const mean = (journeys: Journey[], key: "page_ms" | "wall_ms"): Stats => stats(journeys.map((j) => j[key]));
+export const raw = (journeys: Journey[]) => ({ page_ms: journeys.map((j) => j.page_ms), wall_ms: journeys.map((j) => j.wall_ms) });
 
 /**
  * Measures a user gesture to a visible (or hidden) sentinel on the page itself, with Node wall time only
@@ -84,10 +85,10 @@ export async function journey(page: Page, action: () => Promise<void>, target: T
     };
     requestAnimationFrame(check);
   }, { target, pointer, timeout });
-  const wallStart = now();
+  const wallStart = performance.now();
   await action();
   await page.waitForFunction(() => (window as unknown as { __journey?: PageJourney }).__journey?.done, null, { timeout });
-  const wall_ms = now() - wallStart;
+  const wall_ms = performance.now() - wallStart;
   const { start, end, feedback } = await page.evaluate(() => (window as unknown as { __journey: PageJourney }).__journey);
   if (target.feedbackSelector && feedback === undefined) throw new Error("Destination appeared before the feedback control disappeared");
   return {

@@ -1,5 +1,5 @@
 /** Maps the W10 ProviderBehaviorView to table rows: per-model offers, labels, sent/confirmed states and the effective readback. */
-import type { EngineModels, ModelInfo, ModelOption } from "../../../../../api/types";
+import type { EngineModels, ModelOption } from "../../../../../api/types";
 import type { AppliesTiming } from "../../../../../generated/AppliesTiming";
 import type { BehaviorOption } from "../../../../../generated/BehaviorOption";
 import type { ProviderBehaviorView } from "../../../../../generated/ProviderBehaviorView";
@@ -97,9 +97,7 @@ export function buildRows(view: ProviderBehaviorView, matrix: MatrixEntry | null
         : confirmedValue === "unconfirmed"
           ? { tone: "wait", label: "Unconfirmed" }
           : { tone: "good", label: labelOf(confirmedValue, offered.labels) };
-    const note = option.id === "model"
-      ? (offered.defaultId ? `Advertised default: ${labelOf(offered.defaultId, offered.labels)}` : undefined)
-      : offered.defaultId ? `Advertised default: ${labelOf(offered.defaultId, offered.labels)}` : undefined;
+    const note = offered.defaultId ? `Advertised default: ${labelOf(offered.defaultId, offered.labels)}` : undefined;
     return {
       key: option.id,
       label: option.label || option.id,
@@ -128,6 +126,3 @@ export function optionsForModel(row: BehaviorRow, models: EngineModels | null, m
   const offered = offeredLabels(row.raw, models, modelId, matrix);
   return { ids: offered.ids, labels: offered.labels };
 }
-
-export const defaultModelOf = (models: EngineModels | null): ModelInfo | null =>
-  models?.models.find((model) => model.is_default) ?? models?.models[0] ?? null;

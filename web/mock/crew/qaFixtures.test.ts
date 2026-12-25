@@ -248,7 +248,7 @@ describe("Round-18 QA gap: worker tool-groups", () => {
 describe("Round-20 Plan E fixtures (crew-plan-e)", () => {
   it("serves K5 inventory, K7 attempt history, K3 selected/receipts and provider compaction rows only on crew-plan-e", () => {
     api.reset("crew-plan-e");
-    const view = api.handle("GET", "/api/crew/threads/t-done/session").body as unknown as {
+    const view = api.handle("GET", "/api/crew/threads/t-done/session").body as {
       skill_inventory?: { added: string[]; changed: string[]; removed: string[]; added_omitted: number; changed_omitted: number; inventory_complete: boolean; at: string; note: string };
       workers: Array<{ bot_id: string; context?: { attempts?: Array<{ attempt_id: string; added_count: number; changed_count: number }>; history_complete?: boolean; attempts_omitted?: number } }>;
     };
@@ -267,12 +267,12 @@ describe("Round-20 Plan E fixtures (crew-plan-e)", () => {
     expect(api.events("t-done", 0).some((event) => event.event.type === "CUSTOM" && event.event.name === "skill.inventory")).toBe(true);
 
     api.reset("crew-plan-e");
-    const approval = api.handle("GET", "/api/crew/threads/t-approval/session").body as unknown as { workers: Array<{ bot_id: string; context?: { attempts?: unknown[]; history_complete?: boolean } }> };
+    const approval = api.handle("GET", "/api/crew/threads/t-approval/session").body as { workers: Array<{ bot_id: string; context?: { attempts?: unknown[]; history_complete?: boolean } }> };
     expect(approval.workers.find((worker) => worker.bot_id === "build")?.context).toMatchObject({ attempts: [], history_complete: true });
 
     // Existing scenarios stay untouched: no Plan E inventory/attempts/events.
     api.reset("crew-goals");
-    const plain = api.handle("GET", "/api/crew/threads/t-done/session").body as unknown as { skill_inventory?: unknown; workers: Array<{ bot_id: string; context?: unknown }> };
+    const plain = api.handle("GET", "/api/crew/threads/t-done/session").body as { skill_inventory?: unknown; workers: Array<{ bot_id: string; context?: unknown }> };
     expect(plain.skill_inventory).toBeUndefined();
     expect(plain.workers.find((worker) => worker.bot_id === "build")?.context).toBeUndefined();
     expect(api.events("w-trace-replay-1", 0).some((event) => event.event.type === "CUSTOM" && event.event.name === "skill.loaded")).toBe(false);
@@ -281,7 +281,7 @@ describe("Round-20 Plan E fixtures (crew-plan-e)", () => {
 
 describe("Round-21 K9-a restore-context fixtures", () => {
   it("serves restore states, candidates and applied context evidence only on restore scenarios", () => {
-    const session = (thread = "t-done") => api.handle("GET", `/api/crew/threads/${thread}/session`).body as unknown as {
+    const session = (thread = "t-done") => api.handle("GET", `/api/crew/threads/${thread}/session`).body as {
       environment: { trusted: boolean };
       workers: Array<{ worker_thread_id: string; context_restore?: { state: string; reason?: string | null; items?: Array<{ id: string; kind: string }> }; context?: { required_restored?: string[]; sources?: Array<{ kind: string; name?: string; version?: string; bytes?: number }> } }>;
     };
@@ -325,7 +325,7 @@ describe("Round-21 K9-a restore-context fixtures", () => {
 
 describe("Round-24 G11 delegated-work fixtures", () => {
   type G11View = { workers: Array<{ group: string }>; shared_tasks: Array<{ state: string; verification: string }>; background_jobs: Array<{ state: string }>; delegated_work?: { state: string; reason?: string; running_workers: number; waiting_workers: number; open_tasks: number; awaiting_verification: number; blocked_tasks: number; ready_tasks: number; running_jobs: number; queued_direct_messages: number; at: string } };
-  const viewOf = (scenario: Parameters<typeof api.reset>[0]) => { api.reset(scenario); return api.handle("GET", "/api/crew/threads/t-done/session").body as unknown as G11View; };
+  const viewOf = (scenario: Parameters<typeof api.reset>[0]) => { api.reset(scenario); return api.handle("GET", "/api/crew/threads/t-done/session").body as G11View; };
   it("derives work_remaining, queued/jobs, waiting-only, complete, none and unknown consistently with the view", () => {
     const open = viewOf("crew-g11");
     expect(open.delegated_work).toMatchObject({ state: "work_remaining", running_workers: 1, waiting_workers: 1, open_tasks: 1, awaiting_verification: 1, blocked_tasks: 4, ready_tasks: 1, running_jobs: 0, queued_direct_messages: 0 });
@@ -422,7 +422,7 @@ describe("Round-26 G11 dedicated Explain row fixture", () => {
     const row = injectionValue.sources.find((entry) => entry.kind === "delegated_work")!;
     expect(row).toMatchObject({ name: "Delegated work status", origin: "Crew board", state: "work_remaining", running_workers: 1, blocked_tasks: 4 });
     expect(row.note).toContain("Counts may change while work runs; does not prove the model used it. Data only; starts no work.");
-    const session = api.handle("GET", "/api/crew/threads/t-approval/session").body as unknown as { workers: Array<{ worker_thread_id: string; bot_id: string }> };
+    const session = api.handle("GET", "/api/crew/threads/t-approval/session").body as { workers: Array<{ worker_thread_id: string; bot_id: string }> };
     expect(session.workers.some((worker) => worker.worker_thread_id === "w-build" && worker.bot_id === "build")).toBe(true);
   });
 });

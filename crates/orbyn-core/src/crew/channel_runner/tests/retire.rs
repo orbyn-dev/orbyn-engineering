@@ -495,3 +495,70 @@ async fn retire_crew_channel_thread_stops_sessions_cancels_active_child_and_clea
 
     core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn retire_worktree_cleanup_skips_all_removals_when_list_threads_errors() {
+    let dir = TempDir::new();
+    let core = super::stub_core(&dir, Vec::new());
+    let repo = dir.path().join("repo");
+    let wt_in_use = dir.path().join("wt-in-use");
+    let wt_unused = dir.path().join("wt-unused");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&wt_in_use).unwrap();
+    std::fs::create_dir_all(&wt_unused).unwrap();
+
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: &repo.to_string_lossy(),
+            name: "repo",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let mk = |title: &str, cwd: &std::path::Path| {
+        core.store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: title.into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: cwd.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap()
+    };
+    let retiring = mk("Retiring", &repo);
+    let _other_active = mk("Active", &wt_in_use);
+
+    let retired = vec![
+        ("b1".into(), Some(wt_in_use.to_string_lossy().into_owned())),
+        ("b2".into(), Some(wt_unused.to_string_lossy().into_owned())),
+    ];
+    let normal = core.collect_worktrees_to_remove(&retiring.id, &project.id, &retired);
+    assert_eq!(normal.len(), 1, "only unshared worktree should be queued");
+    assert_eq!(
+        normal[0],
+        crate::util::canonicalize(&wt_unused).unwrap_or_else(|_| wt_unused.clone())
+    );
+
+    // Fail `list_threads`: must fail closed and refuse to schedule any worktree removal.
+    let db_path = core.config.data_dir.join("orbyn.sqlite3");
+    rusqlite::Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("DROP TABLE threads")
+        .unwrap();
+    assert!(core.store.list_threads(Some(&project.id), false).is_err());
+    let on_error = core.collect_worktrees_to_remove(&retiring.id, &project.id, &retired);
+    assert!(
+        on_error.is_empty(),
+        "must not prune any worktrees when list_threads fails: {on_error:?}"
+    );
+
+    core.runs.shutdown().await;
+}

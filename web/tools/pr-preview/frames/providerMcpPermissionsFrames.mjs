@@ -1,6 +1,6 @@
 /** Round-25: read-only Permissions & MCP section in Behavior (Codex/Claude full; other providers absent copy); host Behavior frames refreshed. */
-const click = (role, name, more = {}) => ({ do: "click", role, name, ...more });
-const openBehavior = (provider, more = {}) => [click("button", provider), click("tab", "Behavior"), ...(more.after ?? [])];
+import { click } from "../crewSessionFrames.mjs";
+const openBehavior = (provider) => [click("button", provider), click("tab", "Behavior")];
 const toPolicy = { do: "hover", selector: "[data-policy-section]", text: "Permissions & MCP" };
 const toPolicyHeading = { do: "hover", selector: "[data-policy-section] h3", text: "Permissions & MCP" };
 const wait = { do: "wait", ms: 700 };

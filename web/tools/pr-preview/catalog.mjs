@@ -1,5 +1,7 @@
 // DEVELOPMENT ONLY. The screens a pull request can name in its "Frames built" line, and how the mock app is driven to each one.
-import { workspaceFrames } from "./workspace.mjs"; import { crewSelectionFrames } from "./crewSelectionFrames.mjs";
+import { workspaceFrames } from "./workspace.mjs";
+import { crewSelectionFrames } from "./crewSelectionFrames.mjs";
+import { click } from "./crewSessionFrames.mjs";
 // An id is the name of a screen (the design's frame id where the screen has one). Each entry says where to go and what to do there:
 //   route     the hash route to open ("#/pulls")
 //   scenario  the mock API's scenario (web/mock/api.ts); "default" when omitted
@@ -23,7 +25,6 @@ import { workspaceFrames } from "./workspace.mjs"; import { crewSelectionFrames 
 /** Settings › Crew › Autopilot by area, for the mock's first repository. */
 const AREAS = "#/settings/crew/areas?repo=p-app";
 const pull = (n) => `#/pulls/p-app/${n}`;
-const click = (role, name, more = {}) => ({ do: "click", role, name, ...more });
 const note = [{ do: "fill", label: "What needs to change?", value: "Should this reject //evil.com? The check also accepts //evil.com/x." }];
 const send = click("button", "Request changes", { within: "Request changes" });
 const filterNeedsMyReview = [
@@ -78,14 +79,19 @@ const passwords = (password, confirm) => [
   { do: "fill", label: "Confirm password", value: confirm },
 ];
 
+/** Open Sign in, enter `email` and the fixture password, optionally intercept before submit, and submit. */
+const signIn = (email, beforeSubmit = []) => [
+  click("button", "Sign in"),
+  { do: "fill", label: "Email", value: email },
+  { do: "fill", label: "Password", value: "correct horse battery" },
+  ...beforeSubmit,
+  click("button", "Sign in"),
+];
 /** Six digits into the six boxes, one each, then Continue. */
 const typeDigits = (digits) => [...[...digits].map((digit, index) => ({ do: "fill", label: `Digit ${index + 1} of 6`, value: digit })), click("button", "Continue")];
 /** A new device whose trusted device allows it, with `digits` typed once. */
 const approveAndType = (digits) => [
-  click("button", "Sign in"),
-  { do: "fill", label: "Email", value: "approve@example.com" },
-  { do: "fill", label: "Password", value: "correct horse battery" },
-  click("button", "Sign in"),
+  ...signIn("approve@example.com"),
   { do: "wait", ms: 2600 },
   ...typeDigits(digits),
 ];
@@ -801,53 +807,28 @@ export const FRAMES = { ...crewSelectionFrames,
   "acct-2fa-code": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "two@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-    ],
+    steps: signIn("two@example.com"),
   },
   "acct-settings-signed-in": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "dev@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-    ],
+    steps: signIn("dev@example.com"),
   },
   "sync-popover": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "dev@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-      click("button", "Account and sync", { prefix: true }),
-    ],
+    steps: [...signIn("dev@example.com"), click("button", "Account and sync", { prefix: true })],
   },
   "devices-list": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "dev@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-      click("button", "Manage devices"),
-    ],
+    steps: [...signIn("dev@example.com"), click("button", "Manage devices")],
   },
   "devices-remove-confirm": {
     route: "#/settings/account",
     scenario: "account",
     steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "dev@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
+      ...signIn("dev@example.com"),
       click("button", "Manage devices"),
       click("button", "Device menu", { first: true }),
       click("menuitem", "Remove"),
@@ -856,66 +837,33 @@ export const FRAMES = { ...crewSelectionFrames,
   "signout-confirm": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "dev@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-      click("button", "Sign out", { exact: true }),
-    ],
+    steps: [...signIn("dev@example.com"), click("button", "Sign out", { exact: true })],
   },
   "signout-everywhere": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "dev@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-      click("button", "Sign out everywhere…"),
-    ],
+    steps: [...signIn("dev@example.com"), click("button", "Sign out everywhere…")],
   },
   "acct-device-waiting": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "late@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-    ],
+    steps: signIn("late@example.com"),
   },
   "devices-waiting-approval": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "dev@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-      click("button", "Manage devices"),
-    ],
+    steps: [...signIn("dev@example.com"), click("button", "Manage devices")],
   },
   "acct-device-approve-prompt": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "dev@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-      click("button", "Manage devices"),
-      click("button", "Review"),
-    ],
+    steps: [...signIn("dev@example.com"), click("button", "Manage devices"), click("button", "Review")],
   },
   "acct-device-approve-digits": {
     route: "#/settings/account",
     scenario: "account",
     steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "dev@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
+      ...signIn("dev@example.com"),
       click("button", "Manage devices"),
       click("button", "Review"),
       click("button", "Allow"),
@@ -927,10 +875,7 @@ export const FRAMES = { ...crewSelectionFrames,
     route: "#/settings/account",
     scenario: "account",
     steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "dev@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
+      ...signIn("dev@example.com"),
       click("button", "Sign out everywhere…"),
       { do: "fill", label: "Password", value: "correct horse battery" },
       { do: "route", route: "**/api/account/confirm", status: 503, code: "account_offline" },
@@ -941,45 +886,25 @@ export const FRAMES = { ...crewSelectionFrames,
     route: "#/settings/account",
     scenario: "account",
     wait: 2600,
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "approve@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-    ],
+    steps: signIn("approve@example.com"),
   },
   "acct-device-denied": {
     route: "#/settings/account",
     scenario: "account",
     wait: 4200,
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "deny@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-    ],
+    steps: signIn("deny@example.com"),
   },
   "acct-device-timeout": {
     route: "#/settings/account",
     scenario: "account",
     wait: 3200,
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "expired@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-    ],
+    steps: signIn("expired@example.com"),
   },
   "acct-device-enter-digits": {
     route: "#/settings/account",
     scenario: "account",
     wait: 2600,
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "approve@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-    ],
+    steps: signIn("approve@example.com"),
   },
   "acct-device-codes-mismatch": {
     route: "#/settings/account",
@@ -997,33 +922,20 @@ export const FRAMES = { ...crewSelectionFrames,
     route: "#/settings/account",
     scenario: "account",
     steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "late@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      { do: "route", route: "**/api/account/sign-in/approval", status: 502 },
-      click("button", "Sign in"),
+      ...signIn("late@example.com", [{ do: "route", route: "**/api/account/sign-in/approval", status: 502 }]),
       { do: "wait", ms: 7500 },
     ],
   },
   "acct-settings-not-connected": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "connect@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-      click("button", "Not now"),
-    ],
+    steps: [...signIn("connect@example.com"), click("button", "Not now")],
   },
   "sync-popover-not-connected": {
     route: "#/settings/account",
     scenario: "account",
     steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "connect@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
+      ...signIn("connect@example.com"),
       click("button", "Not now"),
       click("button", "Account and sync", { prefix: true }),
     ],
@@ -1031,45 +943,23 @@ export const FRAMES = { ...crewSelectionFrames,
   "acct-connect-workspace": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "connect@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-    ],
+    steps: signIn("connect@example.com"),
   },
   "acct-connect-progress": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "connect@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-      click("button", "Connect", { exact: true }),
-    ],
+    steps: [...signIn("connect@example.com"), click("button", "Connect", { exact: true })],
   },
   "acct-connect-done": {
     route: "#/settings/account",
     scenario: "account",
     wait: 5500,
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "connect@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-      click("button", "Connect", { exact: true }),
-    ],
+    steps: [...signIn("connect@example.com"), click("button", "Connect", { exact: true })],
   },
   "signout-other-device-removed": {
     route: "#/settings/account",
     scenario: "account",
-    steps: [
-      click("button", "Sign in"),
-      { do: "fill", label: "Email", value: "removed@example.com" },
-      { do: "fill", label: "Password", value: "correct horse battery" },
-      click("button", "Sign in"),
-    ],
+    steps: signIn("removed@example.com"),
   },
 
   // Crew, the 3-tab home's Team tab and the Bot Face avatar showcase (engineer-designs' crew-home-team and crew-bot-faces).

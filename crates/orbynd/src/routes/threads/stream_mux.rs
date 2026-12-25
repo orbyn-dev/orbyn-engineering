@@ -287,7 +287,7 @@ async fn start(
         Topic::Thread(thread) => thread::start(core, hub, id, tx, key, thread, last)?,
         Topic::CrewChannel(thread_id) => {
             // Subscribe BEFORE snapshot to match `/api/crew/threads/{id}/channel/stream` race-freedom.
-            let mut rx = core.crew_subscribe_thread_channel()?;
+            let mut rx = core.crew_subscribe_thread_channel_for(&thread_id)?;
             let initial = core.crew_thread_channel_snapshot(&thread_id)?;
             tokio::spawn(async move {
                 let mut seq: i64 = 1;

@@ -132,6 +132,6 @@ export function frameOf(rows: AutopilotAreaRow[], restored: boolean, promoted = 
   if (rows.some((row) => row.state === "criteria_met" && row.ceiling === "full")) return "autonomy-criteria-met";
   if (restored) return "autonomy-restored";
   if (promoted) return "autonomy-promoted";
-  if (rows.length > 0 && rows.every((row) => row.state === "not_enough_data")) return "autonomy-lowdata";
+  if (rows.every((row) => row.state === "not_enough_data")) return "autonomy-lowdata";
   return "autonomy-table";
 }

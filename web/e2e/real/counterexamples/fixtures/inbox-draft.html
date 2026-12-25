@@ -78,13 +78,11 @@
           detail.textContent = titles[id];
           draft.setAttribute('data-ce-key', id);
           draft.textContent = id === '41' ? 'DRAFT-41' : 'DRAFT-42';
-          draft.hidden = mode === 'broken' && transient === false && finalised === true && pendingCleared === true;
-          send.hidden = draft.hidden;
+          draft.hidden = false;
+          send.hidden = false;
           send.setAttribute('data-ce-target', id);
         };
-        let pendingCleared = false;
         const finish = (id) => {
-          pendingCleared = mode === 'broken';
           showChat(id);
           if (mode === 'broken') {
             draft.hidden = true;
@@ -104,7 +102,6 @@
           selected = id;
           finalised = false;
           transient = true;
-          pendingCleared = false;
           showChat(id);
           // The Inbox -> Chat round trip: leaving the chat and coming back must keep the draft.
           setTimeout(() => {

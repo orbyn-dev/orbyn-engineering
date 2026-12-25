@@ -1,4 +1,9 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
+
+const centreOf = async (locator: Locator) => {
+  const box = await locator.boundingBox();
+  return box ? box.y + box.height / 2 : NaN;
+};
 
 /** The bar's buttons and every page's heading share one centre line, 22px from the top of the window. */
 test("the page heading sits on the title bar's centre line", async ({ page }) => {
@@ -7,21 +12,11 @@ test("the page heading sits on the title bar's centre line", async ({ page }) =>
     await page.goto(`/${hash}`);
     const heading = page.locator(".main h1").first();
     await expect(heading).toBeVisible();
-    const centre = async (selector: string) => {
-      const box = await page.locator(selector).first().boundingBox();
-      return box ? box.y + box.height / 2 : NaN;
-    };
-    const bar = await centre(".titlebar .tbi");
-    const title = await heading.boundingBox();
+    const bar = await centreOf(page.locator(".titlebar .tbi").first());
     expect(bar, hash).toBeCloseTo(22, 0);
-    expect((title?.y ?? 0) + (title?.height ?? 0) / 2, hash).toBeCloseTo(bar, 0);
+    expect(await centreOf(heading), hash).toBeCloseTo(bar, 0);
   }
 });
-
-const centreOf = async (locator: import("@playwright/test").Locator) => {
-  const box = await locator.boundingBox();
-  return box ? box.y + box.height / 2 : NaN;
-};
 
 /** shell-console, and the same thread with the sidebar hidden and in a small window: one bar band, one title. */
 for (const [name, width, hideSidebar] of [["wide", 1280, false], ["sidebar hidden", 1280, true], ["small window", 800, false]] as const) {
