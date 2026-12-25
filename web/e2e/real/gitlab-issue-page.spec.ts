@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { expect, test, type Page, type Response } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { startProject, type Service } from "./service";
+import { countRouteRequests as counter, waitForRouteResponse as answered } from "./service/trackers";
 import { startGitLabStandIn, type GitLabIssueFixture, type GitLabStandIn, type RecordedGitLabRequest } from "./gitlab-standin";
 
 /**
@@ -63,17 +64,6 @@ test.beforeEach(({ page }) => page.setViewportSize(WINDOW));
 const line = (request: RecordedGitLabRequest) => `${request.method} ${request.path.replace(gitlab.prefix, "")}`;
 /** The non-GET requests the stand-in recorded after `from`, as `[line, body]`. */
 const writesSince = (from: number) => gitlab.requests.slice(from).filter((request) => request.method !== "GET").map((request) => [line(request), request.body] as const);
-
-const answered = (page: Page, method: string, path: string): Promise<Response> =>
-  page.waitForResponse((response) => response.request().method() === method && new URL(response.url()).pathname === path);
-/** Counts the page's own requests to one route from now on. */
-function counter(page: Page, method: string, path: string): () => number {
-  let count = 0;
-  page.on("request", (request) => {
-    if (request.method() === method && new URL(request.url()).pathname === path) count += 1;
-  });
-  return () => count;
-}
 
 async function openIssue(page: Page, key: number): Promise<void> {
   await page.goto(`${service.page}${ROUTE}/${key}`);

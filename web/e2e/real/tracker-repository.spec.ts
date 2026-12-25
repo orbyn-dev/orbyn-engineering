@@ -1,8 +1,14 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test, type Locator, type Page, type Response, type TestInfo } from "@playwright/test";
 import { projectSettingsUrl, startProject, type Service } from "./service";
+import {
+  addBatchedRemoteProjects,
+  addRemoteProject as addProject,
+  countRouteRequests as counter,
+  gitTracker as git,
+  waitForRouteResponse as answered,
+} from "./service/trackers";
 import { startForgejoStandIn, type ForgejoStandIn } from "./forgejo-standin";
 import { LINEAR_STANDIN_TOKEN, startLinearStandIn, type LinearStandIn } from "./tracker-standin";
 
@@ -50,35 +56,12 @@ interface BindingRead {
   binding: { tracker: string; scope: string; connected: boolean } | null;
 }
 
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args], { cwd, stdio: "ignore" });
-
-/** A further project: a git folder beside the service's own, with an origin remote and one commit, registered by its path. */
-async function addProject(service: Service, name: string, remote: string): Promise<void> {
-  const folder = join(dirname(service.folder), name);
-  execFileSync("git", ["init", "-q", "-b", "main", folder], { stdio: "ignore" });
-  git(folder, "remote", "add", "origin", remote);
-  git(folder, "commit", "--allow-empty", "-qm", "First");
-  await service.api<{ id: string }>("POST", "/api/projects/add", { path: folder });
-}
 const folderOf = (service: Service, name: string) => join(dirname(service.folder), name);
 
 const bindingPath = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/issue-tracker`;
 const readBinding = async (service: Service, projectId: string) => (await service.api<BindingRead>("GET", bindingPath(projectId))).binding;
 
-/** The page's own request to one route, awaited. `match` narrows it (a search text, a method). */
-const answered = (page: Page, method: string, path: string, match: (response: Response) => boolean = () => true): Promise<Response> =>
-  page.waitForResponse((response) => response.request().method() === method && new URL(response.url()).pathname === path && match(response));
 const searched = (text: string) => (response: Response) => new URL(response.url()).searchParams.get("search") === text;
-
-/** Counts the page's own requests to one route from now on. */
-function counter(page: Page, method: string, path: string): () => number {
-  let count = 0;
-  page.on("request", (request) => {
-    if (request.method() === method && new URL(request.url()).pathname === path) count += 1;
-  });
-  return () => count;
-}
 
 /** The Repository row of one tracker, with the controls the frames draw. */
 function rowOf(page: Page, tracker: string) {
@@ -330,10 +313,7 @@ test.describe("Forgejo Repository row, list cut short", () => {
     }));
     git(service.repo, "remote", "add", "origin", MAIN_REMOTE);
     // Added in small batches so the service is not asked for everything at once.
-    for (let start = 1; start <= MORE; start += 10) {
-      const batch = Array.from({ length: Math.min(10, MORE - start + 1) }, (_, offset) => start + offset);
-      await Promise.all(batch.map((index) => addProject(service, `more-${index}`, `${HOST}/${name(index)}.git`)));
-    }
+    await addBatchedRemoteProjects(service, MORE, (index) => `more-${index}`, (index) => `${HOST}/${name(index)}.git`);
     await service.api("POST", "/api/issues/trackers/forgejo/connect", { host: HOST, token: standIn.token });
   });
   test.afterAll(async () => {
