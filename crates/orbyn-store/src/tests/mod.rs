@@ -14,6 +14,7 @@ mod approvals_and_migrations;
 mod chief_comms;
 mod chief_comms_reply;
 mod migration_checksums;
+mod perf_budgets;
 mod read_pool;
 mod runs_and_admission;
 mod store_cascades;
