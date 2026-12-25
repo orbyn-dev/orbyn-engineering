@@ -84,7 +84,7 @@
     "crates/orbyn-core/src/crew/tests/background/watch.rs": 907,
     "crates/orbyn-core/src/crew/tests/background/watch_runner.rs": 738,
     "crates/orbyn-core/src/crew/tests/bus/lease_tools.rs": 665,
-    "crates/orbyn-core/src/crew/tests/bus/steer.rs": 866,
+    "crates/orbyn-core/src/crew/tests/bus/steer.rs": 835,
     "crates/orbyn-core/src/crew/tests/capacity/backtest_api.rs": 882,
     "crates/orbyn-core/src/crew/tests/capacity/hooks.rs": 602,
     "crates/orbyn-core/src/crew/tests/capacity/sampling.rs": 648,

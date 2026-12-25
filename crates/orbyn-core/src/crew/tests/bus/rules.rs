@@ -47,10 +47,10 @@ fn bus_sections_are_strict_lower_only_and_diagnostics_do_not_quote_values() {
 async fn committed_bus_posts_include_board_writes_and_refresh_without_resetting_counts() {
     let d = duo().await;
     commit_crew(&d.w.repo, r#"{"bus":{"posts":2}}"#);
-    let (answer, error) = d.call(&d.ta, "crew_post", Duo::fact("lead", "one")).await;
+    let (answer, error) = d.w.call(&d.ta, "crew_post", Duo::fact("lead", "one")).await;
     assert!(!error, "{answer}");
-    let (answer, error) = d
-        .call(
+    let (answer, error) =
+        d.w.call(
             &d.ta,
             "crew_board_write",
             json!({
@@ -65,7 +65,9 @@ async fn committed_bus_posts_include_board_writes_and_refresh_without_resetting_
         "post_limit_exceeded"
     );
     commit_crew(&d.w.repo, r#"{"bus":{"posts":3}}"#);
-    let (answer, error) = d.call(&d.ta, "crew_post", Duo::fact("lead", "three")).await;
+    let (answer, error) =
+        d.w.call(&d.ta, "crew_post", Duo::fact("lead", "three"))
+            .await;
     assert!(!error, "{answer}");
     assert_eq!(
         d.refused(
@@ -84,7 +86,7 @@ async fn committed_bus_posts_include_board_writes_and_refresh_without_resetting_
 async fn committed_bus_hops_tighten_the_existing_pair_counter() {
     let d = duo().await;
     commit_crew(&d.w.repo, r#"{"bus":{"exchanges":1}}"#);
-    let (answer, error) = d.call(&d.ta, "crew_post", Duo::fact(&d.mb, "one")).await;
+    let (answer, error) = d.w.call(&d.ta, "crew_post", Duo::fact(&d.mb, "one")).await;
     assert!(!error, "{answer}");
     assert_eq!(
         d.refused(&d.tb, "crew_post", Duo::fact(&d.ma, "two")).await,
@@ -97,8 +99,8 @@ async fn a_missing_bus_section_keeps_default_bus_behavior() {
     let d = duo().await;
     commit_crew(&d.w.repo, r#"{}"#);
     for n in 0..3 {
-        let (answer, error) = d
-            .call(
+        let (answer, error) =
+            d.w.call(
                 &d.ta,
                 "crew_post",
                 Duo::fact(&d.mb, &format!("message {n}")),
@@ -137,9 +139,9 @@ async fn whole_document_failures_refuse_the_start_without_starting_a_worker() {
 
     let d = duo().await;
     commit_crew(&d.w.repo, "{ not json");
-    let (answer, error) = d
-        .call(&d.ta, "crew_post", Duo::fact("lead", "refused"))
-        .await;
+    let (answer, error) =
+        d.w.call(&d.ta, "crew_post", Duo::fact("lead", "refused"))
+            .await;
     assert!(error, "{answer}");
     assert_eq!(d.w.core.store.count_crew_posts(&d.a, &d.ma).unwrap(), 0);
     d.w.core.shutdown().await;
@@ -175,9 +177,9 @@ async fn a_damaged_pin_keeps_start_refusal_audit_and_blocks_an_existing_workers_
     );
     let task = answer["task"].as_str().unwrap();
     assert!(!d.w.core.store.crew_results(task).unwrap().is_empty());
-    let (answer, error) = d
-        .call(&d.ta, "crew_post", Duo::fact("lead", "refused"))
-        .await;
+    let (answer, error) =
+        d.w.call(&d.ta, "crew_post", Duo::fact("lead", "refused"))
+            .await;
     assert!(error, "{answer}");
     assert!(
         answer["message"].as_str().unwrap().contains("damaged"),
@@ -294,7 +296,7 @@ async fn uncommitted_edits_do_not_change_rules_and_default_branch_can_only_tight
     crate::crew::tests::classes::support::pin_origin_here(&d.w.repo);
     commit_crew(&d.w.repo, r#"{"bus":{"posts":5}}"#);
     std::fs::write(d.w.repo.join(".orbyn/crew.json"), r#"{"bus":{"posts":0}}"#).unwrap();
-    let (answer, error) = d.call(&d.ta, "crew_post", Duo::fact("lead", "one")).await;
+    let (answer, error) = d.w.call(&d.ta, "crew_post", Duo::fact("lead", "one")).await;
     assert!(!error, "{answer}");
     assert_eq!(
         d.refused(&d.ta, "crew_post", Duo::fact("lead", "two"))
@@ -374,9 +376,9 @@ async fn a_worker_never_borrows_rules_from_a_moved_lead_project() {
     d.w.core.store.trust_project(&other.id, "test").unwrap();
     // The fake lead token has no actual lead run. Real lead threads with runs cannot move.
     d.w.core.store.move_thread(&d.w.lead, &other).unwrap();
-    let (answer, error) = d
-        .call(&d.ta, "crew_post", Duo::fact("lead", "wrong project"))
-        .await;
+    let (answer, error) =
+        d.w.call(&d.ta, "crew_post", Duo::fact("lead", "wrong project"))
+            .await;
     assert!(error, "{answer}");
     assert_eq!(d.w.core.store.count_crew_posts(&d.a, &d.ma).unwrap(), 0);
     d.w.core.shutdown().await;
@@ -386,7 +388,7 @@ async fn a_worker_never_borrows_rules_from_a_moved_lead_project() {
 async fn reopening_core_rereads_committed_policy_and_preserves_the_stored_counter() {
     let d = duo().await;
     commit_crew(&d.w.repo, r#"{"bus":{"posts":1}}"#);
-    let (answer, error) = d.call(&d.ta, "crew_post", Duo::fact("lead", "one")).await;
+    let (answer, error) = d.w.call(&d.ta, "crew_post", Duo::fact("lead", "one")).await;
     assert!(!error, "{answer}");
     let lead_id = d.w.lead.clone();
     let task = d.a.clone();
