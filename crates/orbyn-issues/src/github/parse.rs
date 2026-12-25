@@ -91,28 +91,7 @@ pub(super) fn next_cursor(headers: &str) -> NextPage {
         })
 }
 
-pub(super) fn percent_decode(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = (bytes[i] == b'%' && i + 2 < bytes.len())
-            .then(|| {
-                std::str::from_utf8(&bytes[i + 1..i + 3])
-                    .ok()
-                    .and_then(|h| u8::from_str_radix(h, 16).ok())
-            })
-            .flatten();
-        if let Some(byte) = hex {
-            out.push(byte);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
+pub(super) use orbyn_util::util::percent_decode;
 
 /// The open Dependabot alerts in `gh api`'s answer: one update per alert, keyed by the alert's number. Only the
 /// number and the package ecosystem are read; no package name, advisory text or title is kept, so no alert text

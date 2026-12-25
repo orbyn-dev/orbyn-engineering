@@ -1,7 +1,7 @@
 use super::client::unreadable;
 use crate::MAX_SCOPE_BYTES;
 use crate::frame::cut;
-use crate::query::{IssueQuery, StateFilter};
+use crate::query::IssueQuery;
 use orbyn_contracts::{
     IssueActivity, IssueActivityKind, IssueActor, IssueComment, IssueLabel, IssueReaction,
     IssueReactionCount, IssueState, IssueStateCategory, IssueSummary, TrackerKind,
@@ -10,7 +10,6 @@ use orbyn_util::error::{CoreError, Result};
 use reqwest::Url;
 use reqwest::header::HeaderMap;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 pub(super) const MAX_PAGE: u32 = 1000;
 /// Forgejo's own default and maximum page size.
@@ -121,38 +120,8 @@ pub fn forgejo_path_of_remote(url: &str, host: &str) -> Option<String> {
 
 /// What binds a cursor to its scope and filters: a cursor made for other ones does not verify.
 pub(super) fn cursor_tag(scope: &str, query: &IssueQuery, page: u32) -> String {
-    let state = match query.state {
-        StateFilter::Open => "open",
-        StateFilter::Closed => "closed",
-        StateFilter::All => "all",
-    };
-    let labels = query.labels.join("\u{1f}");
-    let assignee = format!("{:?}", query.assignee);
-    let limit = query.limit.to_string();
     let page = page.to_string();
-    // The order is part of the filter: a cursor issued for one order is not accepted for another.
-    let sort = format!("{:?}", query.sort);
-    let parts: [&str; 9] = [
-        "forgejo-cursor",
-        scope,
-        state,
-        &labels,
-        &assignee,
-        &query.text,
-        &sort,
-        &limit,
-        &page,
-    ];
-    let mut hash = Sha256::new();
-    for part in parts {
-        hash.update(part.as_bytes());
-        hash.update([0]);
-    }
-    hash.finalize()
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::shared::cursor_tag("forgejo-cursor", scope, query, Some(&page))
 }
 
 pub(super) fn cursor_for(scope: &str, query: &IssueQuery, page: u32) -> String {

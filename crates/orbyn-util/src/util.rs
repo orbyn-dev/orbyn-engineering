@@ -9,8 +9,10 @@ use sha2::{Digest, Sha256};
 
 pub use crate::device_name::{local_device_name, sanitize_text};
 pub mod json;
+mod percent;
 pub use crate::link_scan;
 pub use crate::path_patterns;
+pub use percent::percent_decode;
 pub mod primitives;
 pub mod swr;
 pub use crate::text_models;
