@@ -15,7 +15,8 @@ use orbyn_contracts::{
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::json;
 
-use super::{AuditRecord, Store, ensure_live, insert_audit, project_row};
+use super::{AuditRecord, Store, insert_audit};
+use crate::crew_always_on::check_trusted_conn;
 use crate::error::{CoreError, Result};
 
 const MAX_RUNS_PER_PROJECT: usize = 200;
@@ -86,38 +87,6 @@ pub struct FinalizeRealityComparisonParams<'a> {
     pub run_id: &'a str,
     pub actor: &'a str,
     pub now_ts: &'a str,
-}
-
-fn check_trusted(tx: &Transaction<'_>, project_id: &str) -> Result<()> {
-    let owner = tx
-        .query_row(
-            "SELECT * FROM projects WHERE id = ?1",
-            [project_id],
-            project_row,
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound("project".into()))?;
-    ensure_live(tx, &owner)?;
-    if !owner.trusted {
-        return Err(CoreError::FolderUntrusted);
-    }
-    Ok(())
-}
-
-fn check_trusted_conn(conn: &Connection, project_id: &str) -> Result<()> {
-    let owner = conn
-        .query_row(
-            "SELECT * FROM projects WHERE id = ?1",
-            [project_id],
-            project_row,
-        )
-        .optional()?
-        .ok_or_else(|| CoreError::NotFound("project".into()))?;
-    ensure_live(conn, &owner)?;
-    if !owner.trusted {
-        return Err(CoreError::FolderUntrusted);
-    }
-    Ok(())
 }
 
 fn audit(
@@ -353,7 +322,7 @@ impl Store {
             .map_err(|e| CoreError::Internal(format!("encode criteria json: {e}")))?;
 
         self.commit(|tx, _| {
-            check_trusted(tx, p.project_id)?;
+            check_trusted_conn(tx, p.project_id)?;
 
             audit(
                 tx,
@@ -461,7 +430,7 @@ impl Store {
             let first = entries
                 .first()
                 .ok_or_else(|| CoreError::Invalid("Empty batch.".into()))?;
-            check_trusted(tx, first.project_id)?;
+            check_trusted_conn(tx, first.project_id)?;
             let run = load_run(tx, first.project_id, first.run_id)?;
             if run.status != RealityRunStatus::Proposed || entries.len() != run.candidates.len() {
                 return Err(CoreError::Stale(
@@ -507,7 +476,7 @@ impl Store {
         p: FinalizeRealityComparisonParams<'_>,
     ) -> Result<CrewRealityRun> {
         self.commit(|tx, _| {
-            check_trusted(tx, p.project_id)?;
+            check_trusted_conn(tx, p.project_id)?;
 
             let run = load_run(tx, p.project_id, p.run_id)?;
             if is_terminal_run(run.status) {
@@ -529,7 +498,7 @@ impl Store {
         now_ts: &str,
     ) -> Result<CrewRealityRun> {
         self.commit(|tx, _| {
-            check_trusted(tx, project_id)?;
+            check_trusted_conn(tx, project_id)?;
 
             let run = load_run(tx, project_id, run_id)?;
             if run.status == RealityRunStatus::Cancelled {

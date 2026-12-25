@@ -77,10 +77,7 @@ pub(super) fn shared_client() -> Result<Client> {
     Ok(CLIENT.get_or_init(|| client).clone())
 }
 
-pub(super) struct Fetched {
-    pub(super) headers: HeaderMap,
-    pub(super) body: Vec<u8>,
-}
+pub(super) use crate::shared::{Fetched, wait_words};
 
 /// A failed status in the service's own words. The tracker's body is never passed on.
 pub(super) fn rate_limited(headers: &HeaderMap) -> CoreError {
@@ -121,15 +118,6 @@ pub(super) fn wait_seconds(headers: &HeaderMap) -> Option<u64> {
         .ok()?;
     let millis = reset.saturating_sub(orbyn_util::util::unix_now_ms()).max(0);
     Some(u64::try_from(millis / 1000).unwrap_or(u64::MAX))
-}
-
-pub(super) fn wait_words(seconds: Option<u64>) -> String {
-    match seconds.map(|s| s.min(24 * 60 * 60)) {
-        None => "in a minute".to_owned(),
-        Some(0 | 1) => "in a second".to_owned(),
-        Some(s) if s < 120 => format!("in {s} seconds"),
-        Some(s) => format!("in {} minutes", s.div_ceil(60)),
-    }
 }
 
 /// Case, spaces, underscores and hyphens do not change an error kind: `AUTHENTICATION_ERROR`,

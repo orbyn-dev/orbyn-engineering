@@ -83,10 +83,6 @@ fn clean_name(name: &str) -> Result<String> {
     Ok(name.to_owned())
 }
 
-fn kind_of(step: &CrewWorkflowStep) -> &'static str {
-    kind_name(step.kind)
-}
-
 /// Checks the template-only fields that the shared plan rules do not know about: role per kind,
 /// the independent review flag, check definitions and prompt bounds. Secrets are scanned on the
 /// whole template by the caller.
@@ -220,7 +216,7 @@ pub(crate) fn validate_workflow(
             .map(|step| CrewGoalStep {
                 id: step.id.clone(),
                 title: step.label.clone(),
-                kind: kind_of(step).to_owned(),
+                kind: kind_name(step.kind).to_owned(),
                 depends_on: step.depends_on.clone(),
                 ..Default::default()
             })

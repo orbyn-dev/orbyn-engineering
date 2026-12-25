@@ -172,12 +172,11 @@ pub(super) async fn probe_login(
 pub(super) async fn probe_driver_login(
     driver: &CodexDriver,
     program: &str,
-    parse: fn(i32, &str) -> orbyn_contracts::AuthState,
 ) -> (orbyn_contracts::AuthState, Option<String>) {
     probe_login(
         program,
         driver.shadow_home.as_deref(),
-        parse,
+        parse_login,
         &driver.instance_spawn_env(false),
     )
     .await
@@ -198,11 +197,14 @@ impl super::CodexDriver {
                 .collect()
         };
         Self {
-            program: instance.program.clone().unwrap_or(self.program.clone()),
+            program: instance
+                .program
+                .clone()
+                .unwrap_or_else(|| self.program.clone()),
             sandbox: self.sandbox.clone(),
             named: Some((
                 instance.id.clone(),
-                instance.name.clone().unwrap_or(instance.id.clone()),
+                instance.name.clone().unwrap_or_else(|| instance.id.clone()),
             )),
             data_dir: self.data_dir.clone(),
             shadow_home: self

@@ -328,11 +328,11 @@ impl Core {
                 let waited =
                     |age: Option<i64>| age.is_some_and(|age| unix_now() - settled >= age * DAY);
                 // The settled rule needs no Git state. The two Git rules read the worktree itself.
-                let reason = if waited(rules.settled) {
-                    Some(format!(
-                        "Settled over {} days ago",
-                        rules.settled.unwrap_or_default()
-                    ))
+                let reason = if let Some(age) = rules
+                    .settled
+                    .filter(|&age| unix_now() - settled >= age * DAY)
+                {
+                    Some(format!("Settled over {age} days ago"))
                 } else if waited(rules.merged) || waited(rules.unchanged) {
                     git_rule_reason(
                         &rules,
@@ -381,7 +381,7 @@ impl Core {
                         partial = cut;
                     }
                     if partial {
-                        entry.reason = with_partial_notice(&entry.reason);
+                        entry.reason.push_str(PARTIAL_NOTICE);
                     }
                 } else if from_git
                     && git_rule_reason(
@@ -424,9 +424,4 @@ impl Core {
         }
         Ok(())
     }
-}
-
-/// The rule's own reason, kept, with the note that its size is only partly known.
-pub(super) fn with_partial_notice(reason: &str) -> String {
-    format!("{reason}{PARTIAL_NOTICE}")
 }

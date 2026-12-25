@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use orbyn_contracts::{ComparisonChoice, ComparisonState};
 use rusqlite::params;
 
-use super::CoreError;
-use super::comparison_tests::{add_project, answer, comparison, open, rule_request, seed_scenario};
+use super::comparison_tests::{add_project, answer, comparison, rule_request, seed_scenario};
+use super::{CoreError, open};
 
 #[test]
 fn accepting_both_rechecks_the_current_scenario_version_and_digest_inside_the_commit() {

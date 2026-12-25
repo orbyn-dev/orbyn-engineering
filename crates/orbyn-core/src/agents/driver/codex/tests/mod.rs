@@ -5,7 +5,7 @@ use protocol_and_sandbox::turn_spec;
 
 mod auth_and_runtime;
 mod background_and_errors;
-mod instance_env;
+pub(in crate::agents::driver) mod instance_env;
 mod parity_protocol;
 mod protocol_and_sandbox;
 mod usage_and_session;
@@ -14,11 +14,10 @@ mod usage_and_session;
 use super::protocol::answer_request;
 use super::protocol::{
     approval_content, approval_response, classify_request, feedback_params, feedback_receipt,
-    is_tool_approval,
 };
 use super::sandbox::{
-    approval_policy, approvals_reviewer, collaboration_mode, sandbox_policy, thread_config,
-    tier_param,
+    approval_policy, approvals_reviewer, collaboration_mode, is_tool_approval_schema,
+    sandbox_policy, thread_config, tier_param,
 };
 use super::tools::codex_tools;
 use super::turn::{exit_outcome, started_turn, turn_params};

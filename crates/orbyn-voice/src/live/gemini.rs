@@ -482,12 +482,17 @@ impl LiveTalkerBackend for GeminiLiveBackend {
             }
         });
 
-        *self.active.lock().await = Some(GeminiSessionHandle {
+        let previous = self.active.lock().await.replace(GeminiSessionHandle {
             session,
             screen_frames_enabled: config.enable_screen_frames,
             reader_task,
             closed_emitted,
         });
+        if let Some(old) = previous {
+            old.closed_emitted.store(true, Ordering::SeqCst);
+            old.reader_task.abort();
+            let _ = old.session.close().await;
+        }
 
         Ok(rx)
     }

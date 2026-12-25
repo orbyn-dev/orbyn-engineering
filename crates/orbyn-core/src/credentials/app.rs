@@ -7,13 +7,15 @@ use std::sync::Arc;
 
 use orbyn_contracts::{EngineCredentialsState, EngineCredentialsStatus};
 
+#[cfg(any(test, debug_assertions))]
+use super::MemoryVaultKeyProvider;
 #[cfg(any(test, feature = "test-support"))]
 use super::VaultKeyProvider;
 #[cfg(debug_assertions)]
 use super::backend::{DebugMemory, Failure};
 use super::{
     CredentialError, Credentials, ENGINES, EnvSets, InstanceSecretError, InstanceSecretStatus,
-    InstanceSecrets, MemoryVaultKeyProvider, SecretBackend, SpawnSecret, Status, VaultService,
+    InstanceSecrets, SecretBackend, SpawnSecret, Status, VaultService,
 };
 #[cfg(any(not(test), feature = "test-support"))]
 use super::{KeychainOrFileKeyProvider, default_vault_service};
@@ -24,6 +26,19 @@ fn setting_key(engine: &str) -> String {
     format!("engine_credentials.{engine}")
 }
 
+fn credentials_opt_in_from(store: &Store, engine: &str) -> Result<bool, CredentialError> {
+    if !ENGINES.iter().any(|e| e.engine == engine) {
+        return Err(CredentialError::UnknownEngine);
+    }
+    match store.setting(&setting_key(engine)) {
+        Ok(value) => Ok(value.as_deref() == Some("1")),
+        Err(error) => {
+            tracing::error!(%error, "engine credentials opt-in could not be read");
+            Err(CredentialError::Failed)
+        }
+    }
+}
+
 /// Reads an allowlisted engine's keychain secret when its opt-in setting is enabled.
 /// Shared by [`Core::engine_spawn_secret`] and `EngineManager` so both enforce the exact same
 /// opt-in and keychain-only policy.
@@ -32,16 +47,7 @@ pub(crate) fn engine_spawn_secret_from(
     credentials: &Credentials,
     engine: &str,
 ) -> Result<Option<SpawnSecret>, CredentialError> {
-    if !ENGINES.iter().any(|e| e.engine == engine) {
-        return Err(CredentialError::UnknownEngine);
-    }
-    let opted_in = match store.setting(&setting_key(engine)) {
-        Ok(value) => value.as_deref() == Some("1"),
-        Err(error) => {
-            tracing::error!(%error, "engine credentials opt-in could not be read");
-            return Err(CredentialError::Failed);
-        }
-    };
+    let opted_in = credentials_opt_in_from(store, engine)?;
     credentials.take_for_spawn(engine, opted_in)
 }
 
@@ -140,7 +146,6 @@ impl Core {
             if std::env::var("ORBYN_E2E_MEMORY_CREDENTIALS").as_deref() == Ok("1") {
                 return VaultService::new(store, Arc::new(MemoryVaultKeyProvider::new()));
             }
-            let _ = MemoryVaultKeyProvider::new;
             Self::keychain_vault(store, dir, backend)
         }
     }
@@ -217,16 +222,7 @@ impl Core {
     }
 
     fn credentials_opt_in(&self, engine: &str) -> Result<bool, CredentialError> {
-        if !ENGINES.iter().any(|e| e.engine == engine) {
-            return Err(CredentialError::UnknownEngine);
-        }
-        match self.store.setting(&setting_key(engine)) {
-            Ok(value) => Ok(value.as_deref() == Some("1")),
-            Err(error) => {
-                tracing::error!(%error, "engine credentials opt-in could not be read");
-                Err(CredentialError::Failed)
-            }
-        }
+        credentials_opt_in_from(&self.store, engine)
     }
 
     /// What the person may be told: the engine, the opt-in and whether a key is saved. Never the key.

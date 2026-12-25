@@ -220,15 +220,11 @@ pub fn build_responses_request(
         items.push(json!({"type": "function_call_output", "call_id": res.call_id, "output": out}));
     }
 
-    let mut body = json!({
-        "model": plan.requested_model,
-        "stream": true,
-        "store": false,
-        "input": items,
-    });
-    let map = body
-        .as_object_mut()
-        .ok_or_else(|| ResponsesError::MalformedFrame("request body is not an object".into()))?;
+    let mut map = serde_json::Map::new();
+    map.insert("model".into(), Value::String(plan.requested_model.clone()));
+    map.insert("stream".into(), Value::Bool(true));
+    map.insert("store".into(), Value::Bool(false));
+    map.insert("input".into(), Value::Array(items));
     if let Some(inst) = opts
         .instructions
         .as_deref()
@@ -261,7 +257,7 @@ pub fn build_responses_request(
         }
         map.insert("tools".into(), Value::Array(wire));
     }
-    Ok(body)
+    Ok(Value::Object(map))
 }
 
 #[cfg(test)]

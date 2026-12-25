@@ -15,7 +15,7 @@ use orbyn_contracts::{
     RunnerResponse, ScenarioCache, ScenarioDraft, ScenarioItem, ScenarioRule, ScenarioSpec,
     ScenarioStep, Thread, ViolationKind,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
 use super::{RunnerFailure, ScenarioRunner, fixture_digest};
@@ -98,20 +98,9 @@ pub(super) fn stub_core(dir: &TempDir) -> Arc<Core> {
 
 /// A trusted project at a fresh directory and its Chief thread on the stub engine.
 pub(super) fn trusted_project(core: &Arc<Core>, dir: &TempDir, name: &str) -> (String, Thread) {
-    let path = dir.path().join(format!("project-{name}"));
-    std::fs::create_dir_all(&path).unwrap();
-    let project = fixtures::project(core, &path.to_string_lossy(), name, false);
-    core.store.trust_project(&project.id, "test").unwrap();
-    let thread = fixtures::thread(
-        core,
-        fixtures::ThreadSeed::new(
-            &project.id,
-            "Chief reviews",
-            "alpha",
-            &path.to_string_lossy(),
-        ),
-    );
-    (project.id, thread)
+    let (project_id, thread) = untrusted_project(core, dir, name);
+    core.store.trust_project(&project_id, "test").unwrap();
+    (project_id, thread)
 }
 
 /// A project without trust or team configuration, for the untrusted-planning test.
@@ -129,6 +118,23 @@ pub(super) fn untrusted_project(core: &Arc<Core>, dir: &TempDir, name: &str) -> 
         ),
     );
     (project.id, thread)
+}
+
+pub(super) async fn call_tool(
+    core: &Arc<Core>,
+    binding: &McpBinding,
+    tool: &str,
+    args: &Value,
+) -> (Value, bool) {
+    let (text, failed) = core.crew_tool_text(binding, tool, args).await;
+    (
+        serde_json::from_str(&text).unwrap_or_else(|_| json!(text)),
+        failed,
+    )
+}
+
+pub(super) fn error_message(reply: &Value) -> String {
+    reply["message"].as_str().unwrap_or_default().to_owned()
 }
 
 pub(super) fn bot(id: &str, role: CrewBotRole) -> CrewBotConfig {

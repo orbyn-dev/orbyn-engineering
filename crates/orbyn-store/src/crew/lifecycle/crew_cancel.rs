@@ -8,9 +8,10 @@ use std::sync::Arc;
 use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
+use super::Store;
 use super::crew::{CrewTask, find_task};
+use super::crew_rerun::audit;
 use super::crew_runs::{CrewRun, find_run, step};
-use super::{AuditRecord, Store, insert_audit};
 use crate::error::{CoreError, Result};
 
 /// What the start of a cancel found.
@@ -22,29 +23,6 @@ pub enum CancelStart {
     Retry(Option<Box<CrewRun>>),
     /// The cancel is recorded and may go on, with the task's worker side if it has one.
     Begun(Option<Box<CrewRun>>),
-}
-
-fn audit(
-    tx: &rusqlite::Transaction<'_>,
-    actor: &str,
-    action: &str,
-    task: &str,
-    detail: Value,
-) -> Result<()> {
-    insert_audit(
-        tx,
-        &AuditRecord {
-            actor: actor.to_owned(),
-            action: action.to_owned(),
-            target: task.to_owned(),
-            decision: None,
-            source: if actor == "user" { "user" } else { "core" }.to_owned(),
-            thread_id: None,
-            run_id: None,
-            detail,
-        },
-    )?;
-    Ok(())
 }
 
 /// True when the task's latest `crew.task.cancel_failed` row is newer than every `crew.task.cancelled` and
@@ -160,8 +138,8 @@ impl Store {
     }
 
     /// The engine is confirmed stopped: the task moves to `cancelled` and its row is written together. A task a worker's own run end
-    /// already cancelled (its run was the one stopped) gets the row and no second move. One that ended some other way meanwhile is
-    /// `TaskEnded`, with a row saying so.
+    /// already cancelled (its run was the one stopped) gets the row and no second move. One that ended some other way meanwhile
+    /// records `crew.task.cancel_failed` and returns `Ok((task, false))` so the audit row commits and the caller maps it to `TaskEnded`.
     pub fn finish_crew_cancel(&self, task_id: &str, actor: &str) -> Result<(CrewTask, bool)> {
         self.commit(|tx, _| {
             let task = find_task(tx, task_id)?;

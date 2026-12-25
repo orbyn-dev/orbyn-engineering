@@ -9,33 +9,6 @@ use crate::store::Snapshot;
 
 use super::*;
 
-fn thread_custom_events(core: &Core, thread_id: &str, name: &str) -> Vec<Value> {
-    core.store
-        .events_after(thread_id, 0, 500)
-        .unwrap()
-        .into_iter()
-        .filter_map(|record| match record.event {
-            AgUiEvent::Custom {
-                name: event_name,
-                value,
-            } if event_name == name => Some(value),
-            _ => None,
-        })
-        .collect()
-}
-
-fn capture_script(seen: Arc<Mutex<Vec<RunSpec>>>) -> Script {
-    Arc::new(move |spec: RunSpec, events, _| {
-        seen.lock().unwrap().push(spec.clone());
-        tokio::spawn(async move {
-            let _ = events.send(text("done")).await;
-            let _ = events
-                .send(EngineEvent::Finished(EngineOutcome::Completed))
-                .await;
-        })
-    })
-}
-
 fn instruction_source<'a>(event: &'a Value, path: &str) -> &'a Value {
     event["sources"]
         .as_array()
@@ -48,7 +21,7 @@ fn instruction_source<'a>(event: &'a Value, path: &str) -> &'a Value {
 #[tokio::test]
 async fn an_ordinary_run_resolves_nested_instructions_from_a_previous_changed_path() {
     let seen = Arc::new(Mutex::new(Vec::<RunSpec>::new()));
-    let f = fixture(capture_script(seen.clone())).await;
+    let f = fixture(recording(&seen)).await;
     let checkout = PathBuf::from(&f.core.store.thread(&f.thread).unwrap().cwd);
     std::fs::create_dir_all(checkout.join("src")).unwrap();
     std::fs::write(checkout.join("src/AGENTS.md"), "nested src rule\n").unwrap();
@@ -244,7 +217,7 @@ async fn a_mid_run_scope_change_is_not_injected_into_the_running_attempt_and_is_
 async fn a_warmed_next_turn_still_resolves_and_records_scope_hints_at_actual_start() {
     let seen = Arc::new(Mutex::new(Vec::<RunSpec>::new()));
     let f = fixture_full(
-        capture_script(seen.clone()),
+        recording(&seen),
         "echo updated",
         Duration::from_secs(30),
         None,

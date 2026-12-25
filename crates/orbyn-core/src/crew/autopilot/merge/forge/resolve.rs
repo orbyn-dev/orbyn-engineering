@@ -16,13 +16,6 @@ use crate::source_control::forge::crew::{
 };
 use crate::store::{ForgeMerge, ForgePhase, ForgeResolution, MergeEntry};
 
-fn phase_word(phase: ForgePhase) -> String {
-    serde_json::to_value(phase)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
 impl Core {
     /// `POST /api/crew/autopilot/merge-queue/{id}/resolve`. Reads the forge first, because a person may have merged the PR by
     /// hand: then the intent is recorded as merged and the asked-for answer is not applied. A PR that cannot be read refuses
@@ -285,7 +278,7 @@ fn resolved(intent: &ForgeMerge, outcome: &str) -> wire::CrewForgeResolved {
     wire::CrewForgeResolved {
         task_id: intent.task_id.clone(),
         outcome: outcome.into(),
-        phase: phase_word(intent.phase),
+        phase: crate::crew::wire_name(&intent.phase),
         revision: intent.revision,
     }
 }

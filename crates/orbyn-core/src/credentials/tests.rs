@@ -1,54 +1,10 @@
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-
-use zeroize::Zeroizing;
+use std::sync::Arc;
 
 use super::*;
 use crate::app::Core;
 
-#[derive(Default)]
-struct Memory {
-    items: Mutex<HashMap<(String, String), Vec<u8>>>,
-    fail: Mutex<Option<Failure>>,
-}
-
-impl SecretBackend for Memory {
-    fn get(&self, service: &str, account: &str) -> Result<Option<Zeroizing<Vec<u8>>>, Failure> {
-        if let Some(f) = *self.fail.lock().unwrap() {
-            return Err(f);
-        }
-        Ok(self
-            .items
-            .lock()
-            .unwrap()
-            .get(&(service.into(), account.into()))
-            .cloned()
-            .map(Zeroizing::new))
-    }
-    fn set(&self, service: &str, account: &str, bytes: &[u8]) -> Result<(), Failure> {
-        if let Some(f) = *self.fail.lock().unwrap() {
-            return Err(f);
-        }
-        self.items
-            .lock()
-            .unwrap()
-            .insert((service.into(), account.into()), bytes.to_vec());
-        Ok(())
-    }
-    fn delete(&self, service: &str, account: &str) -> Result<(), Failure> {
-        if let Some(f) = *self.fail.lock().unwrap() {
-            return Err(f);
-        }
-        self.items
-            .lock()
-            .unwrap()
-            .remove(&(service.into(), account.into()));
-        Ok(())
-    }
-}
-
-fn store() -> (Credentials, Arc<Memory>) {
-    let memory = Arc::new(Memory::default());
+fn store() -> (Credentials, Arc<MemoryBackend>) {
+    let memory = Arc::new(MemoryBackend::default());
     (Credentials::new(memory.clone(), DEV_SERVICE), memory)
 }
 
@@ -60,7 +16,7 @@ fn off_by_default_reads_and_writes_nothing() {
         c.save("cursor", false, "key_123"),
         Err(CredentialError::Off)
     );
-    assert!(m.items.lock().unwrap().is_empty());
+    assert!(m.accounts().is_empty());
     assert!(c.take_for_spawn("cursor", false).unwrap().is_none());
 }
 
@@ -76,7 +32,7 @@ fn only_listed_engines_keep_a_key() {
         Err(CredentialError::UnknownEngine)
     );
     assert_eq!(c.remove("claude"), Err(CredentialError::UnknownEngine));
-    assert!(m.items.lock().unwrap().is_empty());
+    assert!(m.accounts().is_empty());
 }
 
 #[test]
@@ -122,7 +78,7 @@ fn bad_keys_are_refused_before_the_keychain() {
             "{bad:?}"
         );
     }
-    assert!(m.items.lock().unwrap().is_empty());
+    assert!(m.accounts().is_empty());
 }
 
 #[test]
@@ -136,19 +92,19 @@ fn removal_works_with_the_opt_in_off() {
 #[test]
 fn keychain_failures_map_to_what_the_person_is_told() {
     let (c, m) = store();
-    *m.fail.lock().unwrap() = Some(Failure::Unusable);
+    m.fail_with(Some(Failure::Unusable));
     assert_eq!(c.status("cursor", true), Ok(Status::Unavailable));
     assert_eq!(
         c.save("cursor", true, "key_abc"),
         Err(CredentialError::Unavailable)
     );
-    *m.fail.lock().unwrap() = Some(Failure::Blocked);
+    m.fail_with(Some(Failure::Blocked));
     assert_eq!(c.status("cursor", true), Ok(Status::Blocked));
     assert_eq!(
         c.take_for_spawn("cursor", true).unwrap_err(),
         CredentialError::Blocked
     );
-    *m.fail.lock().unwrap() = Some(Failure::Other);
+    m.fail_with(Some(Failure::Other));
     assert_eq!(c.status("cursor", true), Err(CredentialError::Failed));
 }
 
@@ -169,7 +125,7 @@ fn nothing_prints_the_key() {
 
 #[test]
 fn the_service_name_separates_dev_and_release_items() {
-    let memory = Arc::new(Memory::default());
+    let memory = Arc::new(MemoryBackend::default());
     let dev = Credentials::new(memory.clone(), DEV_SERVICE);
     let release = Credentials::new(memory, "app.orbyn.engineering.engine-keys");
     dev.save("cursor", true, "key_abc").unwrap();
@@ -215,12 +171,7 @@ fn a_tracker_token_is_kept_under_its_own_account_and_only_for_known_trackers() {
         c.tracker_token("gitlab").unwrap().unwrap().as_str(),
         "glpat-abc123"
     );
-    assert!(
-        m.items
-            .lock()
-            .unwrap()
-            .contains_key(&(DEV_SERVICE.to_owned(), "tracker:gitlab".to_owned()))
-    );
+    assert!(m.bytes(DEV_SERVICE, "tracker:gitlab").is_some());
     assert_eq!(
         c.tracker_save("github", "x"),
         Err(CredentialError::UnknownEngine),

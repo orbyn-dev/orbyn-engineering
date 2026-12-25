@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::agents::engines::probe::real_path;
 use crate::util::canonicalize;
 
 const MAX_FRONTMATTER_BYTES: usize = 64 * 1024;
@@ -68,10 +69,6 @@ pub fn discover(home_dir: Option<&Path>, cwd: &Path, include_workspace: bool) ->
     }
     found.sort_by_key(|(rank, _)| *rank);
     found.into_iter().map(|(_, skill)| skill).collect()
-}
-
-fn real_path(path: &Path) -> PathBuf {
-    canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn skill_roots(cwd: &Path, home: &Path, include_workspace: bool) -> Vec<ScanRoot> {

@@ -256,7 +256,6 @@ impl Store {
             return Err(CoreError::Invalid("plugin_id must not be empty.".into()));
         }
         let encoded_config = serde_json::to_string(config_json)?;
-        let canonical_config: Value = serde_json::from_str(&encoded_config)?;
         let updated_at = now();
         self.commit(|tx, _| {
             tx.execute(
@@ -273,7 +272,7 @@ impl Store {
         Ok(StoredPluginState {
             plugin_id: plugin_id.to_owned(),
             enabled,
-            config_json: canonical_config,
+            config_json: config_json.clone(),
             updated_at,
         })
     }

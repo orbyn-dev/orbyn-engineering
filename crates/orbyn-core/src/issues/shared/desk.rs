@@ -19,18 +19,9 @@ pub(crate) struct IssueDesk {
     pub(in crate::issues) cache: Mutex<Listings>,
     /// Linear's teams fallback, which every no-scope read would otherwise ask for again.
     scope_cache: Mutex<HashMap<String, (Instant, Vec<String>)>>,
-    /// Tests send the reader GitLab builds to a local fake server instead of the stored host.
+    /// Tests send HTTP tracker readers to local fake servers instead of the stored host.
     #[cfg(test)]
-    gitlab_test_base: Mutex<Option<String>>,
-    /// Tests send the reader Forgejo builds to a local fake server instead of the stored host.
-    #[cfg(test)]
-    forgejo_test_base: Mutex<Option<String>>,
-    /// Tests send the reader Azure DevOps builds to a local fake server instead of the stored host.
-    #[cfg(test)]
-    azure_test_base: Mutex<Option<String>>,
-    /// Tests send the reader Linear builds to a local fake server instead of the fixed host.
-    #[cfg(test)]
-    linear_test_base: Mutex<Option<String>>,
+    test_bases: Mutex<HashMap<TrackerKind, String>>,
 }
 
 /// The 30-second listing cache, and how many times the cache has been dropped.
@@ -83,13 +74,7 @@ impl IssueDesk {
             cache: Mutex::new(Listings::default()),
             scope_cache: Mutex::new(HashMap::new()),
             #[cfg(test)]
-            gitlab_test_base: Mutex::new(None),
-            #[cfg(test)]
-            forgejo_test_base: Mutex::new(None),
-            #[cfg(test)]
-            azure_test_base: Mutex::new(None),
-            #[cfg(test)]
-            linear_test_base: Mutex::new(None),
+            test_bases: Mutex::new(HashMap::new()),
         }
     }
 
@@ -116,72 +101,45 @@ impl IssueDesk {
             .insert(kind, source);
     }
 
-    /// A local plain-http server the GitLab source built by `gitlab_source` talks to, in tests only.
     #[cfg(test)]
-    pub(crate) fn set_gitlab_test_base(&self, base: &str) {
-        *self
-            .gitlab_test_base
+    fn set_test_base(&self, kind: TrackerKind, base: &str) {
+        self.test_bases
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(base.trim_end_matches('/').to_owned());
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(kind, base.trim_end_matches('/').to_owned());
     }
 
     #[cfg(test)]
-    pub(in crate::issues) fn gitlab_test_base(&self) -> Option<String> {
-        self.gitlab_test_base
+    pub(in crate::issues) fn test_base(&self, kind: TrackerKind) -> Option<String> {
+        self.test_bases
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .get(&kind)
+            .cloned()
+    }
+
+    /// A local plain-http server the GitLab source built by `gitlab_source` talks to, in tests only.
+    #[cfg(test)]
+    pub(crate) fn set_gitlab_test_base(&self, base: &str) {
+        self.set_test_base(TrackerKind::Gitlab, base);
     }
 
     /// A local plain-http server the Forgejo source built by `forgejo_source` talks to, in tests only.
     #[cfg(test)]
     pub(crate) fn set_forgejo_test_base(&self, base: &str) {
-        *self
-            .forgejo_test_base
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(base.trim_end_matches('/').to_owned());
-    }
-
-    #[cfg(test)]
-    pub(in crate::issues) fn forgejo_test_base(&self) -> Option<String> {
-        self.forgejo_test_base
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.set_test_base(TrackerKind::Forgejo, base);
     }
 
     /// A local plain-http server the Azure DevOps source built by `azure_source` talks to, in tests only.
     #[cfg(test)]
     pub(crate) fn set_azure_test_base(&self, base: &str) {
-        *self
-            .azure_test_base
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(base.trim_end_matches('/').to_owned());
-    }
-
-    #[cfg(test)]
-    pub(in crate::issues) fn azure_test_base(&self) -> Option<String> {
-        self.azure_test_base
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.set_test_base(TrackerKind::AzureDevops, base);
     }
 
     /// A local plain-http server the Linear source built by `linear_source` talks to, in tests only.
     #[cfg(test)]
     pub(crate) fn set_linear_test_base(&self, base: &str) {
-        *self
-            .linear_test_base
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(base.trim_end_matches('/').to_owned());
-    }
-
-    #[cfg(test)]
-    pub(in crate::issues) fn linear_test_base(&self) -> Option<String> {
-        self.linear_test_base
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.set_test_base(TrackerKind::Linear, base);
     }
 
     /// A tracker-named scope list cached for [`CACHE_FOR`]. Only the Linear teams fallback uses this.

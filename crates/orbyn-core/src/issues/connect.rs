@@ -13,6 +13,7 @@ use orbyn_contracts::{
 use std::sync::{Arc, PoisonError};
 #[cfg(test)]
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 impl Core {
     pub(super) fn issue_source(&self, kind: TrackerKind) -> Result<Arc<dyn IssueSource>> {
@@ -36,149 +37,101 @@ impl Core {
         }
     }
 
-    /// The GitLab reader of the stored connection: its https host and the token from the keychain.
-    pub(crate) fn gitlab_source(&self) -> Result<Arc<dyn IssueSource>> {
-        let not_connected = |why: &str| CoreError::TrackerNotConnected(why.to_owned());
+    fn stored_tracker_credentials(
+        &self,
+        kind: TrackerKind,
+        default_host: Option<&str>,
+    ) -> Result<(String, Zeroizing<String>)> {
+        let label = display_name(kind);
+        let not_connected = |why: String| CoreError::TrackerNotConnected(why);
         let connection = self
             .store
             .tracker_connections()?
             .into_iter()
-            .find(|c| c.tracker == TrackerKind::Gitlab)
-            .ok_or_else(|| not_connected("GitLab is not connected."))?;
+            .find(|c| c.tracker == kind)
+            .ok_or_else(|| not_connected(format!("{label} is not connected.")))?;
         let token = self
             .issues
             .creds()
-            .tracker_token(tracker_name(TrackerKind::Gitlab))
+            .tracker_token(tracker_name(kind))
             .map_err(|error| match error {
-                CredentialError::Unavailable => not_connected("There is no usable keychain here"),
-                CredentialError::Blocked => {
-                    not_connected("The keychain refused for now. Unlock it and try again.")
+                CredentialError::Unavailable => {
+                    not_connected("There is no usable keychain here".into())
                 }
-                _ => not_connected("The saved GitLab token could not be read."),
+                CredentialError::Blocked => {
+                    not_connected("The keychain refused for now. Unlock it and try again.".into())
+                }
+                _ => not_connected(format!("The saved {label} token could not be read.")),
             })?
-            .ok_or_else(|| not_connected("No token is saved"))?;
-        let host = connection.host.as_deref().unwrap_or(GITLAB_DEFAULT_HOST);
+            .ok_or_else(|| not_connected("No token is saved".into()))?;
+        let host = connection
+            .host
+            .as_deref()
+            .or(default_host)
+            .ok_or_else(|| not_connected(format!("{label} has no host saved.")))?
+            .to_owned();
+        Ok((host, token))
+    }
+
+    /// The GitLab reader of the stored connection: its https host and the token from the keychain.
+    pub(crate) fn gitlab_source(&self) -> Result<Arc<dyn IssueSource>> {
+        let (host, token) =
+            self.stored_tracker_credentials(TrackerKind::Gitlab, Some(GITLAB_DEFAULT_HOST))?;
         #[cfg(test)]
-        if let Some(base) = self.issues.gitlab_test_base() {
-            validate_host(host)?;
+        if let Some(base) = self.issues.test_base(TrackerKind::Gitlab) {
+            validate_host(&host)?;
             return Ok(Arc::new(gitlab::GitLab::for_test(
                 &base,
                 token.as_str(),
                 Duration::from_secs(10),
             )));
         }
-        Ok(Arc::new(gitlab::GitLab::new(host, token)?))
+        Ok(Arc::new(gitlab::GitLab::new(&host, token)?))
     }
 
     /// The Forgejo reader of the stored connection: its https host and the token from the keychain.
     pub(crate) fn forgejo_source(&self) -> Result<Arc<dyn IssueSource>> {
-        let not_connected = |why: &str| CoreError::TrackerNotConnected(why.to_owned());
-        let connection = self
-            .store
-            .tracker_connections()?
-            .into_iter()
-            .find(|c| c.tracker == TrackerKind::Forgejo)
-            .ok_or_else(|| not_connected("Forgejo is not connected."))?;
-        let token = self
-            .issues
-            .creds()
-            .tracker_token(tracker_name(TrackerKind::Forgejo))
-            .map_err(|error| match error {
-                CredentialError::Unavailable => not_connected("There is no usable keychain here"),
-                CredentialError::Blocked => {
-                    not_connected("The keychain refused for now. Unlock it and try again.")
-                }
-                _ => not_connected("The saved Forgejo token could not be read."),
-            })?
-            .ok_or_else(|| not_connected("No token is saved"))?;
-        let host = connection
-            .host
-            .as_deref()
-            .ok_or_else(|| not_connected("Forgejo has no host saved."))?;
+        let (host, token) = self.stored_tracker_credentials(TrackerKind::Forgejo, None)?;
         #[cfg(test)]
-        if let Some(base) = self.issues.forgejo_test_base() {
-            validate_host(host)?;
+        if let Some(base) = self.issues.test_base(TrackerKind::Forgejo) {
+            validate_host(&host)?;
             return Ok(Arc::new(forgejo::Forgejo::for_test(
                 &base,
                 token.as_str(),
                 Duration::from_secs(10),
             )));
         }
-        Ok(Arc::new(forgejo::Forgejo::new(host, token)?))
+        Ok(Arc::new(forgejo::Forgejo::new(&host, token)?))
     }
 
     /// The Azure DevOps reader of the stored connection: its https host and the token from the keychain.
     pub(crate) fn azure_source(&self) -> Result<Arc<dyn IssueSource>> {
-        let not_connected = |why: &str| CoreError::TrackerNotConnected(why.to_owned());
-        let connection = self
-            .store
-            .tracker_connections()?
-            .into_iter()
-            .find(|c| c.tracker == TrackerKind::AzureDevops)
-            .ok_or_else(|| not_connected("Azure DevOps is not connected."))?;
-        let token = self
-            .issues
-            .creds()
-            .tracker_token(tracker_name(TrackerKind::AzureDevops))
-            .map_err(|error| match error {
-                CredentialError::Unavailable => not_connected("There is no usable keychain here"),
-                CredentialError::Blocked => {
-                    not_connected("The keychain refused for now. Unlock it and try again.")
-                }
-                _ => not_connected("The saved Azure DevOps token could not be read."),
-            })?
-            .ok_or_else(|| not_connected("No token is saved"))?;
-        let host = connection
-            .host
-            .as_deref()
-            .ok_or_else(|| not_connected("Azure DevOps has no host saved."))?;
+        let (host, token) = self.stored_tracker_credentials(TrackerKind::AzureDevops, None)?;
         #[cfg(test)]
-        if let Some(base) = self.issues.azure_test_base() {
-            validate_host(host)?;
+        if let Some(base) = self.issues.test_base(TrackerKind::AzureDevops) {
+            validate_host(&host)?;
             return Ok(Arc::new(azure::Azure::for_test(
                 &base,
                 token.as_str(),
                 Duration::from_secs(10),
             )));
         }
-        Ok(Arc::new(azure::Azure::new(host, token)?))
+        Ok(Arc::new(azure::Azure::new(&host, token)?))
     }
 
     /// The Linear reader of the stored connection: the one endpoint and the token from the keychain.
     pub(crate) fn linear_source(&self) -> Result<Arc<dyn IssueSource>> {
-        let not_connected = |why: &str| CoreError::TrackerNotConnected(why.to_owned());
-        let connection = self
-            .store
-            .tracker_connections()?
-            .into_iter()
-            .find(|c| c.tracker == TrackerKind::Linear)
-            .ok_or_else(|| not_connected("Linear is not connected."))?;
-        let token = self
-            .issues
-            .creds()
-            .tracker_token(tracker_name(TrackerKind::Linear))
-            .map_err(|error| match error {
-                CredentialError::Unavailable => not_connected("There is no usable keychain here"),
-                CredentialError::Blocked => {
-                    not_connected("The keychain refused for now. Unlock it and try again.")
-                }
-                _ => not_connected("The saved Linear token could not be read."),
-            })?
-            .ok_or_else(|| not_connected("No token is saved"))?;
-        let host = connection
-            .host
-            .as_deref()
-            .ok_or_else(|| not_connected("Linear has no host saved."))?;
+        let (host, token) = self.stored_tracker_credentials(TrackerKind::Linear, None)?;
         #[cfg(test)]
-        if let Some(base) = self.issues.linear_test_base() {
-            linear::validate_linear_host(host)?;
+        if let Some(base) = self.issues.test_base(TrackerKind::Linear) {
+            linear::validate_linear_host(&host)?;
             return Ok(Arc::new(linear::Linear::for_test(
                 &base,
                 token.as_str(),
                 Duration::from_secs(10),
             )));
         }
-        Ok(Arc::new(linear::Linear::new(host, token)?))
+        Ok(Arc::new(linear::Linear::new(&host, token)?))
     }
 
     /// Every tracker, whether it is connected, and why not.
@@ -261,21 +214,25 @@ impl Core {
             TrackerKind::Gitlab => Some(validate_host(
                 input.host.as_deref().unwrap_or(GITLAB_DEFAULT_HOST),
             )?),
-            TrackerKind::AzureDevops | TrackerKind::Forgejo => {
+            TrackerKind::AzureDevops => {
+                let host = validate_host(
+                    input
+                        .host
+                        .as_deref()
+                        .ok_or_else(|| CoreError::Invalid("This tracker needs a host.".into()))?,
+                )?;
+                azure::check_connect_host(&host)?;
+                if let Some(scope) = scope {
+                    azure::check_connect_scope(scope)?;
+                }
+                Some(host)
+            }
+            TrackerKind::Forgejo => {
                 Some(validate_host(input.host.as_deref().ok_or_else(|| {
                     CoreError::Invalid("This tracker needs a host.".into())
                 })?)?)
             }
         };
-        if kind == TrackerKind::AzureDevops {
-            let host = host
-                .as_deref()
-                .ok_or_else(|| CoreError::Invalid("This tracker needs a host.".into()))?;
-            azure::check_connect_host(host)?;
-            if let Some(scope) = scope {
-                azure::check_connect_scope(scope)?;
-            }
-        }
         if kind == TrackerKind::Linear
             && let Some(scope) = scope
         {
@@ -370,26 +327,7 @@ impl Core {
                 display_name(tracker)
             )));
         }
-        let connection = self
-            .store
-            .tracker_connections()?
-            .into_iter()
-            .find(|connection| connection.tracker == tracker)
-            .unwrap_or(TrackerConnection {
-                tracker,
-                host: None,
-                scopes: Vec::new(),
-            });
-        if !self
-            .issue_scopes(&connection)
-            .await?
-            .iter()
-            .any(|known| known == scope)
-        {
-            return Err(CoreError::Invalid(
-                "That scope is not part of this connection.".into(),
-            ));
-        }
+        self.check_issue_scope(tracker, scope).await?;
         // The audit row is written before the effect it describes (docs/architecture.md rule 6): an audit failure
         // leaves no binding behind.
         self.store.append_audit(&AuditRecord {

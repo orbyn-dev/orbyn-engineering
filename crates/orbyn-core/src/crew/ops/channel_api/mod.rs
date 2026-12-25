@@ -254,15 +254,25 @@ impl Core {
             .save_global_settings(settings, "person")
     }
 
-    pub async fn crew_project_profile(&self, project_id: &str) -> Result<ProjectCrewProfile> {
-        self.crew_preview_only()?;
-        require_non_empty_id("project_id", project_id)?;
-        self.store.project(project_id)?;
+    pub(super) async fn load_profile_with_statuses(
+        &self,
+        project_id: &str,
+    ) -> Result<(ProjectCrewProfile, Vec<orbyn_contracts::EngineStatus>)> {
         let statuses = self.engines.statuses(false).await?;
         let crew_store = self.project_crew_store();
         let stored = crew_store.profile(project_id)?;
         let (models, custom) = self.crew_models_for_roster(&stored.roster, &statuses).await;
-        crew_store.profile_with_staleness_and_models(project_id, &statuses, &models, &custom)
+        let profile = crew_store
+            .profile_with_staleness_and_models(project_id, &statuses, &models, &custom)?;
+        Ok((profile, statuses))
+    }
+
+    pub async fn crew_project_profile(&self, project_id: &str) -> Result<ProjectCrewProfile> {
+        self.crew_preview_only()?;
+        require_non_empty_id("project_id", project_id)?;
+        self.store.project(project_id)?;
+        let (profile, _) = self.load_profile_with_statuses(project_id).await?;
+        Ok(profile)
     }
 
     /// Resolves the enabled `Reviewer` bot for `project_id` as the single source of truth
@@ -275,12 +285,7 @@ impl Core {
         self.crew_preview_only()?;
         require_non_empty_id("project_id", project_id)?;
         self.store.project(project_id)?;
-        let statuses = self.engines.statuses(false).await?;
-        let crew_store = self.project_crew_store();
-        let stored = crew_store.profile(project_id)?;
-        let (models, custom) = self.crew_models_for_roster(&stored.roster, &statuses).await;
-        let profile = crew_store
-            .profile_with_staleness_and_models(project_id, &statuses, &models, &custom)?;
+        let (profile, statuses) = self.load_profile_with_statuses(project_id).await?;
         Ok(resolve_reviewer_bot(&profile, &statuses))
     }
 

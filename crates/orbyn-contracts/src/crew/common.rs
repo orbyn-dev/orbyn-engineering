@@ -137,7 +137,7 @@ pub type Verdict = Result<(), CrewError>;
 
 /// A field that must be present but may be null (`"route": null`). Serde would read a
 /// missing `Option` as `None`; this keeps a missing field an error.
-pub(super) fn required<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn required<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,

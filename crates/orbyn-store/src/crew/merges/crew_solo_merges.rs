@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use rusqlite::{Row, params};
 use serde_json::json;
 
+use super::crew_person_commits::full_commit;
 use super::{AuditRecord, Store};
 use crate::error::{CoreError, Result};
 
@@ -45,10 +46,6 @@ pub struct SoloMergeRecord {
     pub tokens: Option<u64>,
     pub source: String,
     pub merged_unix: i64,
-}
-
-fn full_commit(id: &str) -> bool {
-    matches!(id.len(), 40 | 64) && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn solo_row(row: &Row<'_>) -> rusqlite::Result<SoloMergeRecord> {

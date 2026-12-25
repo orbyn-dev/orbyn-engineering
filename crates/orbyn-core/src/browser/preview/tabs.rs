@@ -218,10 +218,7 @@ impl PreviewManager {
         let mut session = tab.session.lock().await;
         tab.in_flight_navigation.store(true, Ordering::Release);
         let _nav_guard = NavGuard(&tab.in_flight_navigation);
-        {
-            let _info = lock(&tab.info);
-            tab.bump_viewport_epoch();
-        }
+        tab.bump_viewport_epoch();
         tab.clear_pointer();
         let history = session.step_history(back).await?;
         tab.note_history(&history);
@@ -342,10 +339,7 @@ impl PreviewManager {
         let mut session = tab.session.lock().await;
         tab.in_flight_navigation.store(true, Ordering::Release);
         let _nav_guard = NavGuard(&tab.in_flight_navigation);
-        {
-            let _info = lock(&tab.info);
-            tab.bump_viewport_epoch();
-        }
+        tab.bump_viewport_epoch();
         tab.clear_pointer();
         session.reload(hard).await?;
         Ok(tab.view())

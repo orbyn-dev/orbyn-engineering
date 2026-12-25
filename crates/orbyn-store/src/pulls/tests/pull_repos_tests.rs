@@ -8,7 +8,7 @@ use crate::*;
 use orbyn_contracts::PullRequest;
 
 /// A row for `table` with every required column filled, so a fixture does not depend on the table's full shape.
-fn insert_minimal(conn: &Connection, table: &str, set: &[(&str, &str)]) {
+pub(super) fn insert_minimal(conn: &Connection, table: &str, set: &[(&str, &str)]) {
     let mut names = Vec::new();
     let mut values: Vec<String> = Vec::new();
     let mut statement = conn
@@ -46,7 +46,7 @@ fn insert_minimal(conn: &Connection, table: &str, set: &[(&str, &str)]) {
     .unwrap();
 }
 
-fn pull(number: u64, title: &str) -> PullRequest {
+pub(super) fn pull(number: u64, title: &str) -> PullRequest {
     PullRequest {
         number,
         title: title.into(),

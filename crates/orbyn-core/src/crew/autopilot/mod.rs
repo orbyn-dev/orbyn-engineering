@@ -22,6 +22,7 @@ pub(in crate::crew::autopilot) use hard::tools as hard_tools;
 #[allow(unused_imports)]
 pub(in crate::crew::autopilot) use runtime::{chain, comment, exit, notices, presence, screen};
 
+pub(in crate::crew) use areas::valid_area;
 pub(crate) use areas::{AreaCache, PROMOTE_WINDOW_DAYS, event_record};
 pub use chain::{Answer, Approver, Approvers, Outcome, Summary};
 pub use hard::{RULES, Refusal, Scene, refuse};

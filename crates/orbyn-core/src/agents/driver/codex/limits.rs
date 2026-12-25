@@ -1,6 +1,5 @@
 use serde_json::Value;
 
-/// The latest reset among windows at their limit.
 /// Only the subscription windows and the plan leave the driver. The reply also
 /// carries an account ID, upsell copy and reset-credit offers, which are dropped.
 pub(super) fn limit_fields(report: Value) -> Value {
@@ -16,6 +15,7 @@ pub(super) fn limit_fields(report: Value) -> Value {
     }
 }
 
+/// The latest reset among windows at their limit.
 pub(super) fn spent_window_reset(params: &Value) -> Option<i64> {
     let bucket = params
         .pointer("/rateLimitsByLimitId/codex")

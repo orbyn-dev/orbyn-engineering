@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 use orbyn_contracts::{AgUiEvent, LinkSuggestionKind};
 
+#[cfg(test)]
 use crate::app::Core;
 use crate::store::Store;
 pub use crate::util::link_scan::{DetectedLink, extract_forge_links};
@@ -67,17 +68,6 @@ impl LinkCollector {
     pub(crate) fn finish(self) -> Vec<DetectedLink> {
         extract_forge_links(&self.buffer)
     }
-}
-
-/// Records detected links via `Core`, skipping already-linked PRs/issues and already-dismissed suggestions.
-#[allow(dead_code)]
-pub fn record_detected_links(
-    core: &Core,
-    thread_id: &str,
-    run_id: &str,
-    detected: &[DetectedLink],
-) {
-    record_detected_links_in_store(&core.store, thread_id, run_id, detected);
 }
 
 /// Records detected links directly into `Store`, skipping already-linked PRs/issues
@@ -565,7 +555,12 @@ mod tests {
                 role: Some("tool".into()),
             });
             let detected = collector.finish();
-            record_detected_links(&core, &thread.id, &format!("run-{engine}"), &detected);
+            record_detected_links_in_store(
+                &core.store,
+                &thread.id,
+                &format!("run-{engine}"),
+                &detected,
+            );
             let suggestions = core.list_link_suggestions(&thread.id).unwrap();
             assert_eq!(suggestions.len(), 2, "engine {engine}");
 

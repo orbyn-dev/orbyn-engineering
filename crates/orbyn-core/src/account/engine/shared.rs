@@ -65,7 +65,9 @@ where
                     return Err(map(error));
                 }
             };
-            let now = u64::try_from(unix_secs()).unwrap_or(0).saturating_mul(1000);
+            let now = u64::try_from(crate::util::unix_now())
+                .unwrap_or(0)
+                .saturating_mul(1000);
             *self.tag_lock() = Some(format!("{:016x}", opened.tick(now).device));
             *guard = Some(opened);
         }
@@ -175,8 +177,4 @@ where
             device_name: device_name.to_owned(),
         })
     }
-}
-
-pub(super) fn unix_secs() -> i64 {
-    crate::util::unix_now()
 }
