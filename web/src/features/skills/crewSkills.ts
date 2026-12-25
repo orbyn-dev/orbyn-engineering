@@ -9,62 +9,6 @@ import {
 } from "../crew";
 import { useVisibleProjects } from "../../product/state/workspace";
 
-/** Persistent Crew Bot role identifiers aligned with the Skills catalog. */
-export type CrewBotRoleId = "chief" | "build" | "design" | "review" | "qa" | "research";
-
-export interface CrewBotRoleDefinition {
-  readonly id: CrewBotRoleId;
-  readonly label: string;
-}
-
-export const CREW_BOT_ROLES: readonly CrewBotRoleDefinition[] = [
-  { id: "chief", label: "Chief of Staff" },
-  { id: "build", label: "Builder" },
-  { id: "design", label: "UI/UX Designer" },
-  { id: "review", label: "Reviewer" },
-  { id: "qa", label: "QA / Release" },
-  { id: "research", label: "Researcher" },
-];
-
-const CREW_BOT_ROLE_LABELS: Record<CrewBotRoleId, string> = Object.fromEntries(
-  CREW_BOT_ROLES.map((entry) => [entry.id, entry.label]),
-) as Record<CrewBotRoleId, string>;
-
-const RESEARCH_NAME_PATTERN = /\b(how|why)\b/i;
-
-const CREW_BOT_ROLE_PATTERNS: readonly (readonly [CrewBotRoleId, RegExp])[] = [
-  ["chief", /\b(plan|plans|planning|workflow|workflows|architect|architecture|orchestrat\w*|chief)\b/i],
-  ["build", /\b(build|builder|building|code|coding|implement|implementation|fix|fixes|fixing|redirect|redirects)\b/i],
-  ["design", /\b(design|designer|designing|ui|ux)\b/i],
-  ["review", /\b(review|reviewer|reviewing|audit|auditing|security|interrogate|interrogation)\b/i],
-  ["qa", /\b(qa|test|tests|testing|tdd|ci|release|releases|verify|verification)\b/i],
-  ["research", /\b(research|researcher|researching|investigate|investigation)\b/i],
-];
-
-export function crewBotRoleLabel(role: CrewBotRoleId): string {
-  return CREW_BOT_ROLE_LABELS[role];
-}
-
-export function inferSkillBotRoles(input: {
-  name: string;
-  category?: string;
-  description?: string;
-  skillText?: string;
-}): readonly CrewBotRoleId[] {
-  const normalizedName = input.name.replace(/[-_/]+/g, " ");
-  const haystack = [input.name, input.category, input.description, input.skillText]
-    .filter((part): part is string => Boolean(part && part.trim()))
-    .join(" ")
-    .replace(/[-_/]+/g, " ");
-  const matched: CrewBotRoleId[] = [];
-  for (const [role, pattern] of CREW_BOT_ROLE_PATTERNS) {
-    if (pattern.test(haystack) || (role === "research" && RESEARCH_NAME_PATTERN.test(normalizedName))) {
-      matched.push(role);
-    }
-  }
-  return matched.length > 0 ? matched : ["build"];
-}
-
 /** A skill a person approved from a Crew proposal: the Skills page lists it as Personal. */
 export interface AddedSkill {
   name: string;
