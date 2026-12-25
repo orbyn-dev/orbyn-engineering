@@ -124,6 +124,9 @@ async function makeThread(title: string, turns: number): Promise<string> {
     await api("POST", `/api/threads/${thread.id}/runs`, { prompt: `[scene:chunk] turn ${n}` });
     await settled(thread.id);
   }
+  // The inspector returns at most 500 rows. Reused scene ids silently overwrite earlier turns.
+  const items = await api<unknown[]>("GET", `/api/threads/${thread.id}/items`);
+  expect(items, "distinct inspector items after seeding").toHaveLength(Math.min(turns * 50, 500));
   return thread.id;
 }
 

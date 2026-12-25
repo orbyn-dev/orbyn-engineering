@@ -7,12 +7,13 @@
  * instead of the double's secret one, so a custom answer can carry files.
  */
 import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { createInterface } from "node:readline";
 import { setTimeout } from "node:timers";
-import { scenes } from "./scenes.mjs";
+import { chunkScene, scenes } from "./scenes.mjs";
 
 const fake = process.env.ORBYN_E2E_FAKE;
 const args = process.argv.slice(2);
@@ -50,7 +51,8 @@ if (args[0] !== "app-server") {
     send({ method: "turn/completed", params: { threadId: thread, turn: { id, items: [], status, error: error ?? null } } });
 
   const play = async (name, id) => {
-    for (const step of scenes[name] ?? []) {
+    const steps = name === "chunk" ? chunkScene(randomUUID()) : scenes[name];
+    for (const step of steps ?? []) {
       if (step.wait) await delay(step.wait);
       if (step.write) writeFileSync(join(checkout, step.write.path), step.write.text);
       if (step.hold) await new Promise((done) => (waiting = done));
