@@ -21,14 +21,18 @@ pub(super) const HARNESS_ENGINE: &str = "orbyn-harness";
 pub(super) const CODING_MODEL: &str = "local-coding-model";
 pub(super) const INITIAL_FIXTURE: &str = "alpha-line\nold-token-4400\nomega-line\n";
 
-pub(super) fn init_coding_repo(repo: &Path) {
+pub(super) fn init_repo_with(repo: &Path, content: &str) {
     std::fs::create_dir_all(repo).expect("mkdir repo");
     run_git(repo, &["init", "-q", "-b", "main"]);
     run_git(repo, &["config", "user.email", "t@example.com"]);
     run_git(repo, &["config", "user.name", "T"]);
-    std::fs::write(repo.join("fixture.txt"), INITIAL_FIXTURE).expect("write fixture");
+    std::fs::write(repo.join("fixture.txt"), content).expect("write fixture");
     run_git(repo, &["add", "."]);
     run_git(repo, &["commit", "-q", "-m", "init"]);
+}
+
+pub(super) fn init_coding_repo(repo: &Path) {
+    init_repo_with(repo, INITIAL_FIXTURE);
 }
 
 pub(super) fn coding_options(endpoint_url: &str, verify_profiles: Value) -> Options {

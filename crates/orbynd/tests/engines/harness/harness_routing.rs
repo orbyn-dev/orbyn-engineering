@@ -12,12 +12,13 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
+use super::harness_coding::init_repo_with;
 use super::routing_mock::{
     LoopbackProviderServer, MockReply, anthropic_text_step, anthropic_tool_step, is_probe_req,
     openai_chunk, openai_done, openai_text_step, openai_tool_step, probe_reply,
     responses_text_step, responses_tool_step,
 };
-use crate::support::{Options, Service, TempDir, run_git, text_of};
+use crate::support::{Options, Service, TempDir, text_of};
 
 const HARNESS_ENGINE: &str = "orbyn-harness";
 const FIXTURE_CONTENT: &str = "unified-routing-fixture-4399\n";
@@ -63,13 +64,7 @@ impl<'a> ProfileDef<'a> {
 }
 
 fn init_fixture_repo(repo: &Path) {
-    std::fs::create_dir_all(repo).unwrap();
-    run_git(repo, &["init", "-q", "-b", "main"]);
-    run_git(repo, &["config", "user.email", "t@example.com"]);
-    run_git(repo, &["config", "user.name", "T"]);
-    std::fs::write(repo.join("fixture.txt"), FIXTURE_CONTENT).unwrap();
-    run_git(repo, &["add", "."]);
-    run_git(repo, &["commit", "-q", "-m", "init"]);
+    init_repo_with(repo, FIXTURE_CONTENT);
 }
 
 fn harness_beta_options() -> Options {
