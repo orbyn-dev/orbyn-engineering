@@ -130,7 +130,7 @@ impl ModelDirResolver {
     }
 
     /// Returns candidate model directories ordered from highest to lowest priority.
-    pub fn search_dirs(&self) -> Vec<PathBuf> {
+    pub fn candidate_dirs(&self) -> Vec<PathBuf> {
         let mut dirs = Vec::new();
         let mut seen = HashSet::new();
 
@@ -167,11 +167,6 @@ impl ModelDirResolver {
         }
 
         dirs
-    }
-
-    /// Alias for [`Self::search_dirs`].
-    pub fn candidate_dirs(&self) -> Vec<PathBuf> {
-        self.search_dirs()
     }
 }
 

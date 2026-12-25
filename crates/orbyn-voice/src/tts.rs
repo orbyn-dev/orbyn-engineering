@@ -267,17 +267,6 @@ impl OsNativeTts {
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
-
-    /// Speaks `text` non-blockingly using an optional BCP-47 `locale` hint and clamped speed
-    /// multiplier (`0.75..=1.50`, `None` uses the OS default speech rate).
-    pub fn speak_with_rate(
-        &self,
-        text: &str,
-        locale: Option<&str>,
-        rate: Option<f32>,
-    ) -> VoiceResult<()> {
-        self.speak_with_options(text, locale, rate, None)
-    }
 }
 
 impl TtsEngine for OsNativeTts {
