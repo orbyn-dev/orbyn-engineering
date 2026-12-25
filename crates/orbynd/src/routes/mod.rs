@@ -458,6 +458,9 @@ pub fn router(state: AppState) -> Router {
         .merge(agent_mcp::routes())
         .merge(agent_device::agent_routes())
         .fallback(ui::serve)
+        .layer(axum::middleware::from_fn(
+            crate::http::compression::compress_json,
+        ))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(from_fn_with_state(access, access::guard_origin))
         .with_state(state)
