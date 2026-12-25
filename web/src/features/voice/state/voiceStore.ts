@@ -29,12 +29,7 @@ import {
   type VoiceState,
 } from "./voiceReducers";
 
-export {
-  botStateForVoicePhase,
-  type TranscriptFinalCallback,
-  type VoicePhase,
-  type VoiceState,
-} from "./voiceReducers";
+export { botStateForVoicePhase, type TranscriptFinalCallback, type VoicePhase, type VoiceState } from "./voiceReducers";
 
 const STREAM_RECONNECT_BASE_MS = 1000;
 const STREAM_RECONNECT_MAX_MS = 15000;
@@ -77,6 +72,10 @@ function teardownStream(): void {
   streamSubscribers = 0;
   closeActiveStream();
 }
+
+let nativeHotkeyRegistered = false;
+export const isNativeVoiceHotkeyRegistered = (): boolean => nativeHotkeyRegistered;
+export const setNativeVoiceHotkeyRegistered = (next: boolean): void => { nativeHotkeyRegistered = next; };
 
 export const useVoiceStore = create<VoiceState>((set, get) => {
   const scheduleReconnect = (rSeq: number) => {

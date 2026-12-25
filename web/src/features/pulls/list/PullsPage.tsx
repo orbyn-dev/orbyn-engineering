@@ -1,6 +1,7 @@
 import { RefreshCw, Search, X } from "lucide-react";
 import "../pulls.css";
 import "../pullsWorkspace.css";
+import "../styles/pulls-pages.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { agoWords, relativeTime } from "../../../lib/format";
 import { useQueuePlace, useQueuePreview, useQueueReturn, type QueueBookmark } from "../../../lib/useQueueReturn";

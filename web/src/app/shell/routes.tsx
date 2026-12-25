@@ -5,7 +5,8 @@ import { QueueScope } from "../../lib/useQueueReturn";
 import { useConnection } from "../../product/state/connection";
 import { useThreadStream } from "../../product/state/threadLogs";
 import { useWorkspace } from "../../product/state/workspace";
-import { useExplorer } from "../../features/workspace";
+// eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling explorer/workspace barrels into initial boot
+import { useExplorer } from "../../features/workspace/explorer/store";
 import { DraftPreviewScope, previewFiles, type PreviewScope } from "../../product/state/navigation/filePreview";
 import { isFileTab, parseFileTab, useUi } from "../../product/state/ui";
 import { Empty, Loading, NarrowBack } from "../../product/ui/states";

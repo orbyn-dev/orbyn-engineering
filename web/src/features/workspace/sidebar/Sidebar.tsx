@@ -1,4 +1,6 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import "./styles/sidebar-layout.css";
+import "./styles/sidebar-groups.css";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../../api/types";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { useDraftStore } from "../../../product/state/draftStore";
@@ -44,11 +46,14 @@ import { useDrawnOrder } from "./drawnOrder";
 import { DragBoundary, DraftRow, DropPlaceholder, EmptyProjectRow, FolderHeader, Group } from "./listRows";
 import { SidebarFoot, SidebarNav, SidebarProjectsHeader, SidebarRail, SidebarTopBar, SlimSidebar } from "./SidebarChrome";
 import { dropTargetAt, finishDrop, mentionInComposer, sameTarget, sweepVerbs, threadIdAt, type DragState } from "./dragDrop";
-import { DeleteThreadsDialog } from "./DeleteThreadsDialog";
 import { folderMenuItems } from "./folderMenu";
 import { handleTreeKey } from "./treeKeys";
 import { useJumpHeld, useSelectionDismiss, useSidebarCatalog, useStableActions } from "./sidebarHooks";
 import { excludeNestedSubagents, useSyncFocusedBot, useThreadBots } from "./threadBots";
+
+const DeleteThreadsDialog = lazy(() =>
+  import("./DeleteThreadsDialog").then((module) => ({ default: module.DeleteThreadsDialog })),
+);
 
 const SETTLED_PAGE = 10;
 
@@ -556,7 +561,9 @@ function ChatSidebar({ route, inert }: SidebarProps) {
       {renamingThread ? <RenameThreadDialog thread={renamingThread} onClose={() => setRenaming(null)} /> : null}
       {snoozing ? <CustomSnoozeDialog threads={snoozing} onClose={() => setSnoozing(null)} /> : null}
       {deleting ? (
-        <DeleteThreadsDialog key={deleting.map((thread) => thread.id).join(",")} threads={deleting} onClose={() => setDeletingState(null)} />
+        <Suspense fallback={null}>
+          <DeleteThreadsDialog key={deleting.map((thread) => thread.id).join(",")} threads={deleting} onClose={() => setDeletingState(null)} />
+        </Suspense>
       ) : null}
     </nav>
   );
