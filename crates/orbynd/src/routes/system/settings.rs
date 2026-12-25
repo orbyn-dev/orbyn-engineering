@@ -202,6 +202,11 @@ async fn trace_diagnostics(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
 ) -> ApiResult<Response> {
+    let _ = tokio::task::spawn_blocking({
+        let c = state.core.clone();
+        move || c.timings.flush()
+    })
+    .await;
     if !query.contains_key("since_minutes") {
         let limit = query
             .get("limit")
