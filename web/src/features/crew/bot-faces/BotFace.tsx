@@ -54,7 +54,7 @@ export const BotFace = memo(function BotFace({
   const resolvedStyle = faceStyle ?? defaultBotFaceStyle ?? DEFAULT_BOT_FACE_STYLE;
   const compact = size <= 24;
   const showHalo = halo ?? size >= 24;
-  const isAnimated = !reduceMotion && (animated ?? (botAnimations && botAnimMode !== "off"));
+  const isAnimated = !reduceMotion && animMode !== "off" && (animated ?? (botAnimations && botAnimMode !== "off"));
   const resolvedAnimMode: BotAnimMode = !isAnimated
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");

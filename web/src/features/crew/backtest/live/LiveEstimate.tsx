@@ -323,9 +323,11 @@ export function LiveEstimate({ project, projects, onPick }: { project: Project; 
                 <div className="cx-h">Your budget</div>
                 {estimate.lanes.flatMap((lane, index) => {
                   const cap = budgetForEngine(settings.budgets, lane.engine);
+                  const unit = activeLanes[index]?.kind === "check" ? "runs" : "reviews";
+                  const replaysText = `${count(lane.replays)} ${unit}`;
                   return [
                     <div key={`${lane.lane}:${lane.engine}:${index}:dl`}><b>{`${lane.lane} · ${lane.engine} · ${lane.model}`}</b></div>,
-                    <div key={`${lane.lane}:${lane.engine}:${index}:dr`}><b className="cx-bt-wide">{count(lane.replays)} reviews</b><small className="cx-bt-narrow">{`Replays: ${count(lane.replays)} reviews`}</small></div>,
+                    <div key={`${lane.lane}:${lane.engine}:${index}:dr`}><b className="cx-bt-wide">{replaysText}</b><small className="cx-bt-narrow">{`Replays: ${replaysText}`}</small></div>,
                     <div key={`${lane.lane}:${lane.engine}:${index}:de`}><b className="cx-bt-wide">{lane.estimated_tokens > 0 ? `about ${tokens(lane.estimated_tokens)}` : "No tokens"}</b><small className="cx-bt-narrow">{`Estimate: ${lane.estimated_tokens > 0 ? `about ${tokens(lane.estimated_tokens)}` : "No tokens"}`}</small></div>,
                     <div key={`${lane.lane}:${lane.engine}:${index}:db`}><b className="cx-bt-wide">{cap === null ? "Not set" : tokens(cap)}</b><small className="cx-bt-wide">{cap === null ? "" : "within it"}</small><small className="cx-bt-narrow">{`Your budget: ${cap === null ? "Not set" : tokens(cap)}`}</small></div>,
                   ];

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import { useWorkspace } from "../../../../product/state/workspace";
@@ -143,5 +143,15 @@ describe("one escape's own page", () => {
     answers.detail = { status: 500, body: { code: "unreadable", message: "The escape log on this device can’t be read." } };
     render(<LiveEscapes view="detail" id="esc-1" />);
     expect(await screen.findByText("Can’t read the escape")).toBeInTheDocument();
+  });
+
+  it("guards decide() against synchronous double-clicks with sending.current", async () => {
+    answers.detail = { status: 200, body: detail({ escape: row({ state: "possible" }) }) };
+    answers.decide = "never";
+    render(<LiveEscapes view="detail" id="esc-1" />);
+    const confirm = await screen.findByRole("button", { name: "Confirm" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(posts(calls)).toHaveLength(1));
   });
 });

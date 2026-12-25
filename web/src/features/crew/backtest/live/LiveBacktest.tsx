@@ -36,5 +36,5 @@ export function LiveBacktest({ view, id }: { view: "page" | "estimate" | "report
   if (!project) return <Card><Empty title="No project to show" /></Card>;
   if (view === "page") return <LivePage key={project.id} project={project} projects={projects} onPick={setChosen} />;
   if (view === "estimate") return <LiveEstimate key={project.id} project={project} projects={projects} onPick={setChosen} />;
-  return <LiveReport id={id ?? ""} projects={projects} onPick={setChosen} />;
+  return <LiveReport id={id ?? ""} projects={projects} />;
 }
