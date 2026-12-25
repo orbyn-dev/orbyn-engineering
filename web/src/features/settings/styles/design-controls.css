@@ -142,6 +142,40 @@
   padding: 8px 9px;
   color: var(--color-muted);
 }
+/* UX-109: desktop Settings search replaces the nav list in place so no sibling links peek behind a floating menu. */
+.settings-side .settings-search-wrap[data-searching="true"] {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.settings-side .settings-search-wrap[data-searching="true"] .settings-search-menu {
+  position: static;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  margin-top: 6px;
+  padding: 2px 0 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.settings-search-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  color: var(--color-muted);
+}
+.settings-search-empty p {
+  margin: 0;
+  font-size: var(--text-nav);
+  color: var(--color-textSoft);
+}
+.settings-search-empty small {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
 @media (max-width: 640px) {
   .shell[data-layout="phone"] .settings-search-menu {
     max-height: min(440px, calc(100dvh - 104px));

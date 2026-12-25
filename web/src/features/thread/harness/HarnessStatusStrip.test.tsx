@@ -128,7 +128,7 @@ describe("HarnessStatusStrip & resolveHarnessStatus", () => {
     ["configured", "Needs verification", false, "tools unverified", "Verify coding tools"],
     ["reachable", "Needs verification", false, "tools unverified", "Verify coding tools"],
     ["text_verified", "Text-only", false, "Text-only endpoint", "Verify coding tools"],
-    ["tools_verified", "Verified", true, "File edits, verification checks, and tool calls are enabled", "Settings › Orbyn Harness"],
+    ["tools_verified", "Verified", true, "File edits, verification checks, and tool calls are enabled", "Settings › Providers & Models"],
     ["restricted", "Restricted", false, "endpoint is restricted", "Verify in Orbyn Harness"],
   ])("renders %s verification badge, honest capability explanation, and #/settings/harness link", (verification, label, toolsPermitted, expectedSnippet, actionLabel) => {
     const profile = makeProfile({ verification, tools_permitted: toolsPermitted, is_local_loopback: verification !== "restricted" });
