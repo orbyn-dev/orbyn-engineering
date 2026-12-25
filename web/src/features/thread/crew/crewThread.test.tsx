@@ -454,7 +454,7 @@ describe("Chief-of-Staff thread Crew components", () => {
     });
     let cosOutcome: ChannelRouteOutcome = "blocked";
     await act(async () => {
-      cosOutcome = await result.current.routeChannelPost("@Builder @everyone Proceed", true);
+      cosOutcome = await result.current.routeChannelPost("@Builder @everyone Proceed");
     });
     expect(cosOutcome).toBe("admit");
     expect(setError.count()).toBe(dispatchedCases.length);

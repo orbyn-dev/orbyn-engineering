@@ -1,6 +1,5 @@
 /** Shared S4 stats grid (worker detail + selected-thread Session stats): recorded values, else Unknown. */
-import { sessionStatsRows, sessionStatsStateOf } from "./sessionProgress";
-import type { SessionStatsView } from "./sessionProgressTypes";
+import { sessionStatsRows, sessionStatsStateOf, type SessionStatsView } from "./sessionProgress";
 
 export function SessionStatsGrid({ stats, ariaLabel, progressState }: {
   stats: SessionStatsView | null;

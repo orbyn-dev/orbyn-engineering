@@ -5,8 +5,12 @@ import type { SessionTask } from "../../../../generated/SessionTask";
 import type { SessionWorker } from "../../../../generated/SessionWorker";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
 import { hasRecordedEvidence } from "../../../crew";
-import { sessionDurableProgressOf, sessionStatsOf } from "./progress/sessionProgress";
-import type { SessionDurableProgress, SessionStatsView } from "./progress/sessionProgressTypes";
+import {
+  sessionDurableProgressOf,
+  sessionStatsOf,
+  type SessionDurableProgress,
+  type SessionStatsView,
+} from "./progress/sessionProgress";
 import {
   elapsedSince,
   formatElapsedMs,

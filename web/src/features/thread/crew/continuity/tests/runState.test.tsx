@@ -107,7 +107,7 @@ describe("Stop confirmation dialog", () => {
   it("shows the reviewed dialog with Keep working focused, then runs only after Stop task", async () => {
     const run = vi.fn(async () => undefined);
     const onClose = vi.fn();
-    const request: StopRequest = { name: "Builder", run };
+    const request: StopRequest = { run };
     render(<StopTaskDialog request={request} onClose={onClose} />);
     const dialog = screen.getByRole("dialog", { name: "Stop this task?" });
     expect(dialog).toHaveTextContent("Stop ends the active run; recorded changes, checks and receipts are kept.");
@@ -176,7 +176,7 @@ describe("rendered UI jargon & Finite regression", () => {
     const view = render(
       <div>
         <RunStateCard policy={continuous()} workers={[{ bot_id: "build", bot_name: "Builder", group: "running", status_label: "Working", turns_used: 24 }]} goalState="active" onStop={() => {}} />
-        <StopTaskDialog request={{ name: "Builder", run: async () => undefined }} onClose={() => {}} />
+        <StopTaskDialog request={{ run: async () => undefined }} onClose={() => {}} />
         <StoppedRunCard policy={continuous()} stopCode="stopped" />
         <DirectStopNotice threadId="t1" botId="build" statusLabel="Stopped" stopCode="stopped" policy={continuous()} />
         <WorkerRunDetail row={row} sessionPolicy={continuous()} goalActive onContinue={() => {}} />

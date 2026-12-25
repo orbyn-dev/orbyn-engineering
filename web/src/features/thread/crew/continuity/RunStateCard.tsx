@@ -72,7 +72,6 @@ export function RunStateCard({
   policy?: CrewPolicyRead | null;
   workers?: readonly WorkerRunRead[];
   goalState?: string | null;
-  onContinue?: (worker: WorkerRunRead) => void;
   onStop?: (worker: WorkerRunRead) => void;
   canStop?: (worker: WorkerRunRead) => boolean;
   stopPending?: (worker: WorkerRunRead) => boolean;
