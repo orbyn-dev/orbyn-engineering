@@ -160,7 +160,7 @@ export async function seedWorkerInboxThread(
   };
 }
 
-async function seedReadingPosition(page: Page, composer: Locator, transcript: Locator) {
+export async function seedReadingPosition(page: Page, composer: Locator, transcript: Locator) {
   await composer.fill(INBOX_DRAFT);
 
   // Scroll the transcript up via genuine wheel input so it unpins (data-following="false").
@@ -243,9 +243,7 @@ export async function verifyInboxChatRoundTrip(
   await expect(composer).toBeVisible({ timeout: 15_000 });
   const { savedScroll, seededComposer } = await seedReadingPosition(page, composer, transcript);
 
-  // Navigate chat -> Crew Inbox via history back (same back transition as backHome; avoids
-  // useRailFocus in railFocus.ts overriding Composer autofocus when returning to the same thread
-  // after a sidebar-nav click) and verify focus, main#main scroll, and no duplicate requests.
+  // Exercise browser Back here. The cross-thread journeys use sidebar navigation.
   await clearResources(page);
   const chatToInbox = await journey(
     page,
