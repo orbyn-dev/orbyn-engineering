@@ -4,7 +4,7 @@ import type { FileDiff } from "../../../api/types";
 import { ChangeLetter } from "../../workspace";
 import { Button } from "../../../ui/controls";
 import { groupByRepo, plain, RepoGitMenu, type ThreadRepo } from "../../repos";
-import { changeOf, isBinaryPatch, renameOf } from "./diffModel";
+import { changeOf, isBinaryPatch, renameOf } from "../../../product/diff";
 
 /** What a row says before its name, so the name reads as one phrase. */
 const KIND = { modified: "Modified", added: "Added", deleted: "Deleted", renamed: "Renamed", untracked: "Untracked", conflicted: "Conflicted" } as const;

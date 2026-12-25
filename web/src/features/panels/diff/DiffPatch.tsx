@@ -7,11 +7,26 @@ import { formatShortcut } from "../../../product/shell/shortcuts";
 import { charactersOver, chipId, chipLabel, languageForPath, promptWithChips, type ComposerChip, type ReviewChip } from "../../../product/composer/composerContext";
 import { ConfirmDialog } from "../../../ui/Dialog";
 import { Button } from "../../../ui/controls";
-import { diffCommentRange, gutterNumber, markers, numberRows, shownLimit, splitRows, type DiffLine, type Row } from "./diffModel";
+import {
+  buildHunkLookup,
+  buildSplitIndex,
+  changedLines,
+  diffCommentRange,
+  gutterNumber,
+  heldReason,
+  hunksOf,
+  markers,
+  numberRows,
+  shownLimit,
+  splitRows,
+  useOneShotFocus,
+  usePatchWindow,
+  type DiffLine,
+  type Hunk,
+  type Row,
+} from "../../../product/diff";
 import type { HunkStaging } from "../../../generated/HunkStaging";
-import { changedLines, heldReason, hunksOf, type Hunk } from "./hunkModel";
 import { PatchHunkHeader, UNSTAGE_EDIT_TIP, type PatchActions } from "./support/PatchHunkHeader";
-import { buildHunkLookup, buildSplitIndex, useOneShotFocus, usePatchWindow } from "./support/patchWindow";
 
 export type { PatchActions };
 

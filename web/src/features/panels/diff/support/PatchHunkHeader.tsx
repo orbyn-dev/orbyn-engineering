@@ -2,8 +2,7 @@ import { Copy, MoreHorizontal, SquarePen, Undo2 } from "lucide-react";
 import type { HunkStaging } from "../../../../generated/HunkStaging";
 import { IconButton } from "../../../../ui/controls";
 import { MenuButton } from "../ChangesHeader";
-import { hunkLabel, type Row } from "../diffModel";
-import { canRevert, heldReason, hunkPatch, type Hunk } from "../hunkModel";
+import { canRevert, heldReason, hunkLabel, hunkPatch, type Hunk, type Row } from "../../../../product/diff";
 
 export const UNSTAGE_EDIT_TIP = "Unstage to edit";
 
