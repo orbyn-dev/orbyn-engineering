@@ -11,11 +11,9 @@ import { useComposerChips } from "../../../product/state/composerChipStore";
 import { chipId, fileExcerpt, languageForPath } from "../../../product/composer/composerContext";
 import { Button, IconButton } from "../../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
-import { DocumentViewer, officeKind } from "./DocumentViewer";
-import { FileBytes, FileMedia } from "../../../product/filePreview/FileMedia";
+import { DocumentViewer, FileBytes, FileMedia, FilePreview, ZipViewer, isZipPath, officeKind, previewKind } from "../../../product/filePreview";
 import { mediaKind, rawUrl } from "../../../product/media/media";
-import { FilePreview, previewKind } from "./FilePreview";
-import { ZipViewer, isZipPath } from "./ZipViewer";
+import { Markdown, Mermaid } from "../../content";
 import { matchingThreadWorktreeId, openInEditor, resolveSecondaryWorktreePath } from "./openInEditor";
 import { TrustOffer } from "../../repos";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -175,7 +173,15 @@ function FileBody({
         )}
       </div>
       {modified && <span role="status" className="file-draft-note">Unsaved changes{mode === "source" ? " · Showing saved source" : ""}</span>}
-      {mode === "preview" && kind ? <FilePreview kind={kind} text={modified ? text : file.content} {...(repoId === undefined ? {} : { repoId })} /> : null}
+      {mode === "preview" && kind ? (
+        <FilePreview
+          kind={kind}
+          text={modified ? text : file.content}
+          {...(repoId === undefined ? {} : { repoId })}
+          renderMarkdown={(md, rId) => <Markdown text={md} {...(rId === undefined ? {} : { repoId: rId })} />}
+          renderMermaid={(code) => <Mermaid code={code} />}
+        />
+      ) : null}
       {mode === "source" ? <FileComments key={`${threadId}:${cwd}:${path}:${file.revision}:${repoId ?? ""}`} threadId={threadId} cwd={cwd}
         path={path} revision={file.revision} repoId={repoId} repoName={repoName} text={file.content} revealedLine={line} /> : null}
       {mode === "edit" && !readOnly ? (
@@ -424,7 +430,14 @@ export function Viewer({ threadId, tabId, path, line, repoId, repoName, repoFold
       ) : file.status === "loading" ? (
         plain ? <EditorLoading path={path} /> : <Loading label="Loading file" rows={6} />
       ) : !file.data ? null : zip ? (
-        <ZipViewer threadId={threadId} path={path} size={file.data.size} repoId={repoId} />
+        <ZipViewer
+          threadId={threadId}
+          path={path}
+          size={file.data.size}
+          repoId={repoId}
+          renderMarkdown={(md, rId) => <Markdown text={md} {...(rId === undefined ? {} : { repoId: rId })} />}
+          renderMermaid={(code) => <Mermaid code={code} />}
+        />
       ) : office ? (
         <DocumentViewer threadId={threadId} path={path} kind={office} size={file.data.size} repoId={repoId} />
       ) : file.data.binary && plain ? (
