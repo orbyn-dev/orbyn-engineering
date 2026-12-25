@@ -8,7 +8,7 @@ use crate::migrations::MIGRATIONS;
 use crate::testing::TempDir;
 use crate::{MemoryFilter, Store};
 
-fn legacy(path: &Path, size: usize) -> rusqlite::Connection {
+fn legacy(path: &Path, size: i64) -> rusqlite::Connection {
     let mut db = connect(path).unwrap();
     let tx = db.transaction().unwrap();
     tx.execute_batch(
@@ -54,7 +54,7 @@ fn wait_for_index(store: &Store) {
     let start = Instant::now();
     while pending(&store.reader()).unwrap() {
         assert!(start.elapsed() < Duration::from_secs(120));
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::yield_now();
     }
 }
 
@@ -80,7 +80,7 @@ fn resumes_after_interruption_and_tracks_edits_on_either_side_of_cursor() {
     }
     assert_eq!(hits(&store, "updated"), 2);
     assert_eq!(hits(&store, "auth ab"), 0);
-    let count: usize = store
+    let count: i64 = store
         .reader()
         .query_row("SELECT count(*) FROM message_fts", [], |r| r.get(0))
         .unwrap();
@@ -96,7 +96,7 @@ fn resumes_after_interruption_and_tracks_edits_on_either_side_of_cursor() {
             .query_row(
                 "SELECT count(*) FROM message_fts WHERE message_fts MATCH 'auth'",
                 [],
-                |r| r.get::<_, usize>(0)
+                |r| r.get::<_, i64>(0)
             )
             .unwrap(),
         0
@@ -148,7 +148,7 @@ fn memories_rebuild_and_follow_insert_update_delete() {
     ] {
         assert_eq!(
             snapshot
-                .query_row(query, [], |r| r.get::<_, usize>(0))
+                .query_row(query, [], |r| r.get::<_, i64>(0))
                 .unwrap(),
             1
         );
@@ -165,7 +165,7 @@ fn memories_rebuild_and_follow_insert_update_delete() {
 }
 
 #[test]
-#[ignore = "manual timing on 20k and 100k messages"]
+#[ignore = "manual timing on 20k and 100k messages (#4800)"]
 fn measure_search_and_upgrade() {
     for size in [20_000, 100_000] {
         let dir = TempDir::new();

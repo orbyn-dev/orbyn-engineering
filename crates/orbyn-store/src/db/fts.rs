@@ -9,7 +9,7 @@ use rusqlite::{
 
 use crate::error::Result;
 
-const CHUNK: usize = 256;
+const CHUNK: i64 = 256;
 
 pub(super) fn register(conn: &Connection) -> Result<()> {
     // Use the same Unicode lowercasing as the final Rust substring check.
