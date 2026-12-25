@@ -2,17 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import { useDictationStore } from "../state/dictationStore";
 import { useVoiceStore } from "../state/voiceStore";
-
-type FakeRec = {
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((e: { results: Array<{ 0: { transcript: string } }> }) => void) | null;
-  onerror: ((e: { error?: string; message?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: ReturnType<typeof vi.fn>;
-  stop: ReturnType<typeof vi.fn>;
-  abort: ReturnType<typeof vi.fn>;
-};
+import { installFakeSpeechRec } from "./test-support";
 
 describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browser fallback", () => {
   beforeEach(() => { useDictationStore.getState().reset(); useVoiceStore.getState().reset(); vi.restoreAllMocks(); });
@@ -79,15 +69,8 @@ describe("useDictationStore manual-stop, pause/resume, dead-mic sync, and browse
 
   it("backs off browser SpeechRecognition restarts, caps non-progress/aborted loops, and surfaces start() errors", () => {
     vi.useFakeTimers();
-    const recs: FakeRec[] = [];
     let throwOnStart: Error | null = null;
-    class MockRec {
-      continuous = false; interimResults = false; onresult = null; onerror = null; onend = null;
-      start = vi.fn(() => { if (throwOnStart) throw throwOnStart; });
-      stop = vi.fn(); abort = vi.fn();
-      constructor() { recs.push(this as unknown as FakeRec); }
-    }
-    (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = MockRec;
+    const recs = installFakeSpeechRec({ throwOnStart: () => throwOnStart });
 
     useDictationStore.getState().startDictation("t-b", "toggle");
     recs[0]!.onresult?.({ results: [{ 0: { transcript: "Part one" } }] });
