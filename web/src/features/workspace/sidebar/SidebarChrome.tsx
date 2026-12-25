@@ -1,8 +1,7 @@
-import { SyncFooter, useSignedInAccount } from "../../account";
 import { isMacClient } from "../../../lib/platform";
 import { useLayoutWidth } from "../../../lib/useLayout";
-import { Activity, Archive, LayoutGrid, Plus, Search, Settings, SlidersHorizontal } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Activity, Archive, Inbox, LayoutGrid, Plus, Search, Settings, SlidersHorizontal } from "lucide-react";
+import { Suspense, lazy, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { routeHref, type Route } from "../../../product/state/route";
 import { SidebarRail } from "../../../product/shell/SidebarRail";
@@ -15,11 +14,42 @@ import { Menu, type MenuItem } from "../../../ui/Menu";
 import { Presence } from "../../../ui/Presence";
 import { DisclosureRow, NativeButton } from "../../../ui/native";
 import { UpdatePill } from "../app-chrome/Updates";
-import { BotFace, CrewNavRow, resolveConfiguredBotAvatar, useBotStateReaction, useCrewProfiles, type BotFaceShape, type BotFaceStyle, type BotState } from "../../crew";
+import type { BotFaceShape, BotFaceStyle, BotState } from "../../crew";
 import { SIDEBAR_TOOL_ROUTE_NAMES, SidebarCrewLink, SidebarWorkLinks } from "./contributions/sidebarWorkContributions";
 import { undoLabel, undoLatest, useUndoNotice } from "./threadUndo";
+import { getAccountSync, resolveConfiguredBotAvatarSafe, useCrewProfilesSafe, useCrewShell, type AccountSyncShell, type CrewShell } from "../crewShell";
 import { deriveChiefState, isCrewSubagentThread, isNestedSubagentThread, useThreadBots } from "./threadBots";
 import "./sidebarRedesign.css";
+
+const LazyCrewNavRow = lazy(() => import("../../crew").then((module) => ({ default: module.CrewNavRow })));
+const LazySidebarFootAccount = lazy(() =>
+  import("../../account").then((module) => ({
+    default: ({ current }: { current: boolean }) => (
+      <SyncFootBody sync={{ SyncFooter: module.SyncFooter, useSignedInAccount: module.useSignedInAccount }} current={current} />
+    ),
+  })),
+);
+
+function SyncFootBody({ sync, current }: { sync: AccountSyncShell; current: boolean }) {
+  const account = sync.useSignedInAccount();
+  const layout = useLayoutWidth();
+  const synced = account !== null && layout !== "small" && layout !== "phone";
+  return synced ? (
+    <sync.SyncFooter view={account.view} reload={account.reload} settingsCurrent={current} />
+  ) : (
+    <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={current} />
+  );
+}
+
+function CrewInboxFallback({ route }: { route: Route }) {
+  return (
+    <a className="nav-row" href={routeHref({ name: "crew", tab: "inbox" })} aria-label="Inbox"
+      aria-current={route.name === "crew" && route.tab === "inbox" ? "page" : undefined}>
+      <Inbox size={16} aria-hidden />
+      <span className="nav-row-label">Inbox</span>
+    </a>
+  );
+}
 
 export { SidebarRail };
 
@@ -85,6 +115,7 @@ function NavRow({
 }
 
 export function SidebarNav({ route }: { route: Route; ledger?: boolean }) {
+  const crew = useConnection((state) => state.crewPreview);
   const inTools = (SIDEBAR_TOOL_ROUTE_NAMES as readonly string[]).includes(route.name);
   const [open, setOpen] = useState(inTools);
   useEffect(() => {
@@ -92,7 +123,11 @@ export function SidebarNav({ route }: { route: Route; ledger?: boolean }) {
   }, [inTools, route.name]);
   return (
     <div className="sidebar-nav" data-sidebar-mode="decluttered">
-      <CrewNavRow route={route} />
+      {crew ? (
+        <Suspense fallback={<CrewInboxFallback route={route} />}>
+          <LazyCrewNavRow route={route} />
+        </Suspense>
+      ) : null}
       <SidebarCrewLink route={route} />
       <DisclosureRow
         title={<><LayoutGrid size={16} aria-hidden />Tools &amp; Apps</>}
@@ -125,7 +160,43 @@ function SlimChiefFace({
   lastRunState?: string | null;
   activeRunId?: string | null;
 }) {
-  const reaction = useBotStateReaction(threadId, state, { lastRunState, activeRunId });
+  const crew = useCrewShell();
+  if (!crew) return null;
+  return (
+    <SlimChiefFaceBody
+      crew={crew}
+      threadId={threadId}
+      faceStyle={faceStyle}
+      shape={shape}
+      color={color}
+      state={state}
+      lastRunState={lastRunState}
+      activeRunId={activeRunId}
+    />
+  );
+}
+
+function SlimChiefFaceBody({
+  crew,
+  threadId,
+  faceStyle,
+  shape,
+  color,
+  state,
+  lastRunState,
+  activeRunId,
+}: {
+  crew: CrewShell;
+  threadId: string;
+  faceStyle: BotFaceStyle;
+  shape?: BotFaceShape;
+  color?: string;
+  state: BotState;
+  lastRunState?: string | null;
+  activeRunId?: string | null;
+}) {
+  const reaction = crew.useBotStateReaction(threadId, state, { lastRunState, activeRunId });
+  const BotFace = crew.BotFace;
   return (
     <BotFace
       role="chief_of_staff"
@@ -148,8 +219,8 @@ export function SlimSidebar({ route }: { route: Route }) {
   const threads = useWorkspace((state) => state.threads);
   const visibleProjects = useVisibleProjects();
   const crewPreview = useConnection((state) => state.crewPreview);
-  const globalProfile = useCrewProfiles((state) => state.global);
-  const projectProfiles = useCrewProfiles((state) => state.projects);
+  const globalProfile = useCrewProfilesSafe((state) => state.global);
+  const projectProfiles = useCrewProfilesSafe((state) => state.projects);
   const scoped = useMemo(() => {
     const visible = new Set((visibleProjects ?? []).map((project) => project.id));
     const byProject = Object.values(threads).filter((thread) => visible.has(thread.project_id) && (!projectFilter.length || projectFilter.includes(thread.project_id)));
@@ -166,7 +237,7 @@ export function SlimSidebar({ route }: { route: Route }) {
       <div className="sidebar-rail-bots">
         {recent.map((thread) => {
           const bots = byThread.get(thread.id) ?? [];
-          const chiefAvatar = resolveConfiguredBotAvatar(globalProfile, projectProfiles[thread.project_id], "chief_of_staff");
+          const chiefAvatar = resolveConfiguredBotAvatarSafe(globalProfile, projectProfiles[thread.project_id], "chief_of_staff");
           const state = deriveChiefState(thread, bots);
           return (
             <a key={thread.id} className="sidebar-rail-face" href={routeHref({ name: "thread", id: thread.id })}
@@ -317,21 +388,19 @@ export function SidebarProjectsHeader({
 }
 
 export function SidebarFoot({ route }: { route: Route }) {
-  const account = useSignedInAccount();
-  const layout = useLayoutWidth();
-  // Signed in, the footer shows the avatar, the sync status and the gear. In a narrow window the status
-  // is one icon in the title bar and the footer keeps its plain Settings row.
-  const synced = account !== null && layout !== "small" && layout !== "phone";
   const current = route.name === "settings" && route.section !== "account";
+  const sync = getAccountSync();
   return (
     <div className="sidebar-foot">
       <UndoNotice />
       <NavRow label="Archived chats" icon={<Archive size={16} aria-hidden />} route={{ name: "archive" }} current={route.name === "archive"} />
       <UpdatePill />
-      {synced ? (
-        <SyncFooter view={account.view} reload={account.reload} settingsCurrent={current} />
+      {sync ? (
+        <SyncFootBody sync={sync} current={current} />
       ) : (
-        <NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={current} />
+        <Suspense fallback={<NavRow label="Settings" icon={<Settings size={16} aria-hidden />} route={{ name: "settings", section: null }} current={current} />}>
+          <LazySidebarFootAccount current={current} />
+        </Suspense>
       )}
     </div>
   );

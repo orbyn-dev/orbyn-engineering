@@ -1,10 +1,15 @@
 import { BarChart3, BookOpen, Brain, Clock, GitPullRequest, Puzzle, ShieldAlert, Users } from "lucide-react";
-import { useMemo, type ReactNode } from "react";
+import { Suspense, lazy, useMemo, type ReactNode } from "react";
+import { create } from "zustand";
 import { ContributionHost, orderContributions, validateContributionEntries, type ContributionEntry } from "../../../../product/contributions/registry";
+import { useConnection } from "../../../../product/state/connection";
 import { routeHref, type Route } from "../../../../product/state/route";
-import { useCrewFlag, useSharedNeeds } from "../../../crew";
-import { IssuesNav } from "../../../issues";
-import { PullsCount } from "../../../pulls";
+
+const LazyPullsCount = lazy(() => import("../../../pulls").then((module) => ({ default: module.PullsCount })));
+const LazyIssuesNav = lazy(() => import("../../../issues").then((module) => ({ default: module.IssuesNav })));
+
+const useSharedCrewProject = create<string | null>(() => null);
+export const setSharedCrewProject = (project: string | null) => useSharedCrewProject.setState(project, true);
 
 export interface SidebarWorkContributionProps {
   route: Route;
@@ -41,8 +46,28 @@ export const SIDEBAR_WORK_CONTRIBUTIONS: readonly ContributionEntry<SidebarWorkC
         </>
       ),
     },
-    { id: "work.reviews", order: 20, render: ({ route }) => <WorkNavRow label="Reviews" icon={<GitPullRequest size={16} aria-hidden />} route={{ name: "pulls" }} current={route.name === "pulls"} badge={<PullsCount />} /> },
-    { id: "work.issues", order: 30, render: ({ route }) => <IssuesNav current={route.name === "issues"} /> },
+    {
+      id: "work.reviews",
+      order: 20,
+      render: ({ route }) => (
+        <WorkNavRow
+          label="Reviews"
+          icon={<GitPullRequest size={16} aria-hidden />}
+          route={{ name: "pulls" }}
+          current={route.name === "pulls"}
+          badge={<Suspense fallback={null}><LazyPullsCount /></Suspense>}
+        />
+      ),
+    },
+    {
+      id: "work.issues",
+      order: 30,
+      render: ({ route }) => (
+        <Suspense fallback={null}>
+          <LazyIssuesNav current={route.name === "issues"} />
+        </Suspense>
+      ),
+    },
     { id: "work.scheduled", order: 40, render: ({ route }) => <WorkNavRow label="Scheduled" icon={<Clock size={16} aria-hidden />} route={{ name: "tasks" }} current={route.name === "tasks"} /> },
     { id: "work.plugins", order: 50, render: ({ route }) => <WorkNavRow label="Plugins" icon={<Puzzle size={16} aria-hidden />} route={{ name: "plugins" }} current={route.name === "plugins"} /> },
     { id: "work.usage", order: 60, render: ({ route }) => <WorkNavRow label="Usage" icon={<BarChart3 size={16} aria-hidden />} route={{ name: "usage" }} current={route.name === "usage"} /> },
@@ -64,9 +89,9 @@ export const SIDEBAR_TOOL_ROUTE_NAMES = [
 ] as const;
 
 export function SidebarCrewLink({ route }: { route: Route }) {
-  const crew = useCrewFlag();
-  const shared = useSharedNeeds();
-  const repo = (route.name === "crew" ? route.repo : null) ?? shared?.project;
+  const crew = useConnection((state) => state.crewPreview);
+  const sharedProject = useSharedCrewProject();
+  const repo = (route.name === "crew" ? route.repo : null) ?? sharedProject;
   const scope = useMemo(() => (repo ? { repo } : {}), [repo]);
   const inCrew = (route.name === "crew" && route.tab !== "inbox") || route.name === "gate";
   if (!crew) return null;
@@ -100,9 +125,9 @@ export function SidebarWorkLinks({
   entries?: readonly ContributionEntry<SidebarWorkContributionProps>[];
   toolsOnly?: boolean;
 }) {
-  const crew = useCrewFlag();
-  const shared = useSharedNeeds();
-  const repo = (route.name === "crew" ? route.repo : null) ?? shared?.project;
+  const crew = useConnection((state) => state.crewPreview);
+  const sharedProject = useSharedCrewProject();
+  const repo = (route.name === "crew" ? route.repo : null) ?? sharedProject;
   const scope = useMemo(() => (repo ? { repo } : {}), [repo]);
   const inCrew = (route.name === "crew" && route.tab !== "inbox") || route.name === "gate";
   const props = useMemo<SidebarWorkContributionProps>(() => ({ route, crew, scope, inCrew }), [route, crew, scope, inCrew]);

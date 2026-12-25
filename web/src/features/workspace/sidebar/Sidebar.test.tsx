@@ -8,9 +8,13 @@ import { DEFAULT_SIDEBAR_WIDTH, useUi } from "../../../product/state/ui";
 import { useConnection } from "../../../product/state/connection";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
+import * as crewShell from "../../crew/shell";
+import { installCrewShell } from "../crewShell";
 import { Sidebar } from "./Sidebar";
 import { SidebarRail } from "./SidebarChrome";
 import { setThreadBotsAdapter } from "./threadBots";
+
+installCrewShell(crewShell);
 
 const flushMicrotasks = () =>
   act(async () => {
