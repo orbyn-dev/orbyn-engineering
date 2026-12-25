@@ -90,7 +90,6 @@ export const prefsOf = (state: Prefs & { desktopPanelOpen?: boolean | null }): P
   sidebarWidth: state.sidebarWidth,
   sidebarWidthCustom: state.sidebarWidthCustom,
   groups: state.groups,
-  leftBarView: state.leftBarView,
   explorerOpen: state.explorerOpen,
   projectFilter: state.projectFilter,
   projectFolders: state.projectFolders,
@@ -391,7 +390,6 @@ export function savedPrefs(): Partial<Prefs> {
       ([, mode]) => mode === "repository" || mode === "repository_path" || mode === "separate",
     ),
   );
-  const leftBarView = saved.leftBarView === "files" ? "files" : "threads";
   const explorerOpen = Object.fromEntries(
     Object.entries(isPlainObject(saved.explorerOpen) ? saved.explorerOpen : {}).filter(([, open]) => typeof open === "boolean"),
   );
@@ -410,7 +408,6 @@ export function savedPrefs(): Partial<Prefs> {
     projectGrouping,
     projectGroupingOverrides,
     workspaceLayout,
-    leftBarView,
     explorerOpen,
     sidebarWidth: saved.sidebarWidth === 260 && !saved.sidebarWidthCustom ? DEFAULT_SIDEBAR_WIDTH : saved.sidebarWidth ?? defaults.sidebarWidth,
     sidebarWidthCustom: saved.sidebarWidthCustom === true,

@@ -46,7 +46,7 @@ beforeEach(() => {
     threads: Object.fromEntries(threads.map((entry) => [entry.id, entry])),
     approvals: { data: [], error: null, loading: false },
   });
-  useUi.setState({ workspaceLayout: "console", leftBarView: "threads", groups: {}, projectFilter: [], projectFolders: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, sidebarWidthCustom: false });
+  useUi.setState({ workspaceLayout: "console", groups: {}, projectFilter: [], projectFolders: true, sidebarWidth: DEFAULT_SIDEBAR_WIDTH, sidebarWidthCustom: false });
 });
 afterEach(() => {
   setThreadBotsAdapter(null);

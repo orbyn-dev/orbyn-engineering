@@ -22,7 +22,7 @@ export function NoProjects() {
     <div className="no-projects project-start" data-launchpad="warm">
       <Logo size={48} />
       <h1 tabIndex={-1} data-page-title>Open a project</h1>
-      <p>What are we working on today? Open a local folder or pick up a recent project.</p>
+      <p>Choose a folder to get started.</p>
       <div className="no-projects-actions">
         <NativeButton variant="primary" icon={<Folder size={16} aria-hidden />} onClick={() => setPalette("add-project")}>
           Open folder

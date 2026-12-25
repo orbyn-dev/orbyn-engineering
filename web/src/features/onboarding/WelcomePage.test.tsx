@@ -95,6 +95,7 @@ describe("Welcome page", () => {
     expect(rows[0]).toHaveTextContent("orbyn-engineering");
     expect(rows[0]).toHaveTextContent("2 threads");
     expect(rows[1]).toHaveTextContent("1 thread");
+    expect(rows[1]).toHaveAttribute("href", "#/new/b");
     await user.click(rows[1]!);
     expect(window.location.hash).toBe("#/new/b");
   });
@@ -103,6 +104,7 @@ describe("Welcome page", () => {
     load([engine({})], [project("c", "fresh", { trusted: false })]);
     const user = userEvent.setup();
     render(<WelcomePage />);
+    expect(screen.getByRole("link")).toHaveAttribute("href", "#/trust/c");
     await user.click(screen.getByRole("link"));
     expect(window.location.hash).toBe("#/trust/c");
   });
