@@ -4,29 +4,12 @@
 
 #![cfg(unix)]
 
+use super::issue_tracker_binding::{repo, stand_in_gh};
+use super::stand_in::{Reply, StandIn, gitlab_issue_json};
 use crate::support;
 
-use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
-
 use serde_json::{Value, json};
-use support::{Options, Service, TempDir, run_git};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-
-fn repo(path: &Path) {
-    std::fs::create_dir_all(path).unwrap();
-    run_git(path, &["init", "-q", "-b", "main"]);
-    run_git(path, &["config", "user.email", "t@example.com"]);
-    run_git(path, &["config", "user.name", "T"]);
-    std::fs::write(path.join("a.txt"), "one\n").unwrap();
-    run_git(path, &["add", "."]);
-    run_git(path, &["commit", "-q", "-m", "first"]);
-    run_git(
-        path,
-        &["remote", "add", "origin", "https://github.com/acme/app.git"],
-    );
-}
+use support::{Options, Service, TempDir};
 
 fn options(dir: &TempDir, issues: bool) -> Options {
     Options {
@@ -43,15 +26,6 @@ fn options(dir: &TempDir, issues: bool) -> Options {
             ("ORBYN_ISSUES".into(), if issues { "1" } else { "0" }.into()),
         ],
     }
-}
-
-#[cfg(unix)]
-fn stand_in_gh(dir: &TempDir) {
-    use std::os::unix::fs::PermissionsExt;
-    let bin = dir.path().join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("gh"), "#!/bin/sh\nexit 1\n").unwrap();
-    std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// A service with one trusted Git project whose origin names `acme/app`, and GitHub counted as connected.
@@ -150,7 +124,7 @@ async fn the_scopes_read_lists_what_a_binding_takes_filtered_and_capped() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_tracker_that_is_not_connected_and_the_flag_off_answer_like_the_other_issue_reads() {
-    let (_dir, service, project) = fixture(true).await;
+    let (_dir, service, _project) = fixture(true).await;
     let response = service
         .client
         .get(format!("{}/api/issues/trackers/gitlab/scopes", service.url))
@@ -179,148 +153,6 @@ async fn a_tracker_that_is_not_connected_and_the_flag_off_answer_like_the_other_
         assert_eq!(response.status(), 404, "{path}");
     }
     off.stop().await;
-    let _ = project;
-}
-
-#[derive(Clone)]
-struct Seen {
-    method: String,
-    target: String,
-    body: String,
-}
-
-impl Seen {
-    fn path(&self) -> &str {
-        self.target.split('?').next().unwrap_or_default()
-    }
-
-    fn query(&self) -> Option<&str> {
-        self.target.split_once('?').map(|(_, q)| q)
-    }
-
-    fn json(&self) -> Option<Value> {
-        serde_json::from_str(&self.body).ok()
-    }
-}
-
-struct Reply {
-    status: u16,
-    body: Vec<u8>,
-}
-
-impl Reply {
-    fn json(value: &Value) -> Self {
-        Self {
-            status: 200,
-            body: value.to_string().into_bytes(),
-        }
-    }
-}
-
-struct StandIn {
-    origin: String,
-    seen: Arc<Mutex<Vec<Seen>>>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl StandIn {
-    async fn start(handler: impl Fn(&Seen) -> Reply + Send + Sync + 'static) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let origin = format!("http://{}", listener.local_addr().unwrap());
-        let seen: Arc<Mutex<Vec<Seen>>> = Arc::new(Mutex::new(Vec::new()));
-        let handler: Arc<dyn Fn(&Seen) -> Reply + Send + Sync> = Arc::new(handler);
-        let log = seen.clone();
-        let task = tokio::spawn(async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let log = log.clone();
-                let handler = handler.clone();
-                tokio::spawn(async move {
-                    let mut raw = Vec::new();
-                    let mut chunk = [0u8; 2048];
-                    let header_end = loop {
-                        if let Some(at) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
-                            break at + 4;
-                        }
-                        let count = stream.read(&mut chunk).await.unwrap_or(0);
-                        if count == 0 {
-                            return;
-                        }
-                        raw.extend_from_slice(&chunk[..count]);
-                    };
-                    let head = String::from_utf8_lossy(&raw[..header_end]).into_owned();
-                    let mut lines = head.split("\r\n");
-                    let request_line = lines.next().unwrap_or_default();
-                    let mut parts = request_line.split(' ');
-                    let method = parts.next().unwrap_or_default().to_owned();
-                    let target = parts.next().unwrap_or_default().to_owned();
-                    let length = lines
-                        .take_while(|line| !line.is_empty())
-                        .filter_map(|line| line.split_once(':'))
-                        .find(|(k, _)| k.trim().eq_ignore_ascii_case("content-length"))
-                        .and_then(|(_, v)| v.trim().parse::<usize>().ok())
-                        .unwrap_or(0);
-                    while raw.len() < header_end + length {
-                        let count = stream.read(&mut chunk).await.unwrap_or(0);
-                        if count == 0 {
-                            break;
-                        }
-                        raw.extend_from_slice(&chunk[..count]);
-                    }
-                    let end = (header_end + length).min(raw.len());
-                    let body = String::from_utf8_lossy(&raw[header_end..end]).into_owned();
-                    let request = Seen {
-                        method,
-                        target,
-                        body,
-                    };
-                    log.lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(request.clone());
-                    let reply = handler(&request);
-                    let response_head = format!(
-                        "HTTP/1.1 {} OK\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
-                        reply.status,
-                        reply.body.len(),
-                    );
-                    let _ = stream.write_all(response_head.as_bytes()).await;
-                    let _ = stream.write_all(&reply.body).await;
-                    let _ = stream.shutdown().await;
-                });
-            }
-        });
-        Self { origin, seen, task }
-    }
-
-    fn seen(&self) -> Vec<Seen> {
-        self.seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-}
-
-impl Drop for StandIn {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-fn gitlab_issue_json(iid: u64, created_at: &str, updated_at: &str) -> Value {
-    json!({
-        "iid": iid,
-        "id": 9000 + iid,
-        "title": format!("Issue {iid}"),
-        "state": "opened",
-        "web_url": format!("https://gitlab.example.test/grp/proj/-/issues/{iid}"),
-        "author": { "username": "ann" },
-        "created_at": created_at,
-        "updated_at": updated_at,
-        "closed_at": null,
-        "assignees": [],
-        "labels": [],
-        "user_notes_count": 0,
-        "description": "Body",
-    })
 }
 
 fn linear_issue_json(identifier: &str, created_at: &str, updated_at: &str) -> Value {
