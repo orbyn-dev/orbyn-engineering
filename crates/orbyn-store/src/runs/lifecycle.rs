@@ -77,6 +77,22 @@ impl Store {
             .ok_or_else(|| CoreError::NotFound("run".into()))
     }
 
+    /// Returns the run promoted from `queued_message_id`, if any (indexed by
+    /// `runs_by_queued_message`).
+    pub fn run_for_queued_message(&self, queued_message_id: &str) -> Result<Option<Run>> {
+        self.reader()
+            .query_row(
+                &format!(
+                    "SELECT {RUN_COLUMNS} FROM runs WHERE queued_message_id = ?1 \
+                     ORDER BY rowid DESC LIMIT 1"
+                ),
+                [queued_message_id],
+                run_row,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
     /// Whether the run was admitted from a message Crew queued for a lead: a task's result, a
     /// review, or a start it refused. Such a run is judged by what the lead leaves behind, not by
     /// what it says; the person did not send the prompt.
@@ -419,4 +435,36 @@ pub fn admit_in_for_engine(
     }
     crate::setup::capture_input(tx, &run, prompt, &[])?;
     Ok(run)
+}
+
+#[cfg(test)]
+mod queued_link_tests {
+    use orbyn_contracts::ModelSelection;
+
+    use crate::tests::fixture;
+
+    #[test]
+    fn run_for_queued_message_returns_exact_promoted_run() {
+        let f = fixture();
+        let q1 = f
+            .store
+            .enqueue(&f.thread, "first queued", &[], &ModelSelection::default())
+            .unwrap();
+        let q2 = f
+            .store
+            .enqueue(&f.thread, "second queued", &[], &ModelSelection::default())
+            .unwrap();
+        assert!(f.store.run_for_queued_message(&q1.id).unwrap().is_none());
+        assert!(f.store.run_for_queued_message(&q2.id).unwrap().is_none());
+
+        let (run1, _) = f.store.admit_next(&f.thread, "user").unwrap().unwrap();
+        assert_eq!(
+            f.store
+                .run_for_queued_message(&q1.id)
+                .unwrap()
+                .map(|r| r.id),
+            Some(run1.id)
+        );
+        assert!(f.store.run_for_queued_message(&q2.id).unwrap().is_none());
+    }
 }

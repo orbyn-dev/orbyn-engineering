@@ -65,18 +65,22 @@ fn merge_prompts(prior: &str, next: &str) -> String {
     }
 }
 
+fn parse_run_id_from_msg(message_id: &str) -> Option<String> {
+    message_id
+        .split(':')
+        .next()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn steered_run_id(message_id: &str, fallback: &str) -> String {
+    parse_run_id_from_msg(message_id).unwrap_or_else(|| fallback.to_owned())
+}
+
 impl Core {
-    /// Routes a finalized voice transcript without failing on an active thread run.
-    ///
-    /// - Idle thread -> admits a new run (`Admitted`).
-    /// - Active run in `Admitted | Starting` matching `prior` within 6 s and with zero assistant or
-    ///   tool-call events -> cancels the starting run, waits up to 1500 ms for it to clear, and
-    ///   admits one merged prompt (`Coalesced`), falling back cleanly to `Queued` on timeout/race.
-    /// - Active run in `Admitted | Starting` outside the merge window or not from `prior` ->
-    ///   enqueues cleanly (`Queued`).
-    /// - Active run in `Running` (or any other active state) -> tries `runs.steer`, returning
-    ///   `Steered` when delivered or `Queued` when queued; on an `Invalid`/`RunClosed` state-race
-    ///   error, re-checks `active_run` and admits if idle or enqueues if still busy.
+    /// Routes a finalized voice transcript without failing on an active thread run:
+    /// idle -> `Admitted`, eligible starting turn -> `Coalesced`, steerable running -> `Steered`,
+    /// otherwise -> `Queued`.
     pub async fn route_voice_turn(
         &self,
         thread_id: &str,
@@ -138,13 +142,22 @@ impl Core {
             return self.enqueue_voice_turn(thread_id, prompt, Some(active.id));
         }
 
+        self.steer_or_fallback(thread_id, prompt, &active.id)
+    }
+
+    fn steer_or_fallback(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        active_id: &str,
+    ) -> Result<VoiceTurnOutcome> {
         match self.runs.steer(thread_id, None, prompt) {
             Ok(SteerResult {
                 state: SteerState::Delivered,
                 message_id,
                 ..
             }) => Ok(VoiceTurnOutcome::Steered {
-                run_id: active.id,
+                run_id: steered_run_id(&message_id, active_id),
                 message_id,
             }),
             Ok(SteerResult {
@@ -152,8 +165,8 @@ impl Core {
                 queued_message_id,
                 message_id,
             }) => Ok(VoiceTurnOutcome::Queued {
+                active_run_id: Some(steered_run_id(&message_id, active_id)),
                 queued_message_id: queued_message_id.unwrap_or(message_id),
-                active_run_id: Some(active.id),
             }),
             Err(CoreError::Invalid(_) | CoreError::RunClosed) => {
                 match self.store.thread(thread_id)?.active_run {
@@ -178,10 +191,13 @@ impl Core {
         match self.runs.cancel(active_run_id) {
             Ok(()) => {}
             Err(CoreError::RunClosed) => {
-                return match self.store.thread(thread_id)?.active_run {
-                    None => self.admit_or_enqueue(thread_id, prompt),
-                    Some(current) => self.enqueue_voice_turn(thread_id, prompt, Some(current.id)),
-                };
+                return self.route_after_prior_terminal(
+                    thread_id,
+                    prompt,
+                    active_run_id,
+                    prior_prompt,
+                    false,
+                );
             }
             Err(_) => {
                 let current = self.store.thread(thread_id)?.active_run.map(|r| r.id);
@@ -189,17 +205,42 @@ impl Core {
             }
         }
 
-        if !self.wait_for_active_run_clear(thread_id, &mut wake).await? {
+        if !self.wait_for_run_terminal(active_run_id, &mut wake).await? {
+            // Active run is still stopping past the coalesce wait budget. Enqueue as urgent so
+            // `close_run(Cancelled)` never freezes this turn into `held = 1`, then drain in case
+            // the run closed right between enqueue and `mark_urgent`.
+            let queued = self.runs.enqueue(thread_id, prompt, &[])?;
+            let _ = self.store.mark_urgent(&queued.id);
+            self.runs.drain(thread_id);
             let current = self.store.thread(thread_id)?.active_run.map(|r| r.id);
-            return self.enqueue_voice_turn(thread_id, prompt, current);
+            return Ok(VoiceTurnOutcome::Queued {
+                queued_message_id: queued.id,
+                active_run_id: current,
+            });
         }
 
-        // If the starting run raced to completion before cancel took effect, avoid re-running
-        // its prompt; admit only the new utterance instead.
-        if self.store.run(active_run_id)?.state == RunState::Completed {
-            return self.admit_or_enqueue(thread_id, prompt);
-        }
+        self.route_after_prior_terminal(thread_id, prompt, active_run_id, prior_prompt, true)
+    }
 
+    fn route_after_prior_terminal(
+        &self,
+        thread_id: &str,
+        prompt: &str,
+        active_run_id: &str,
+        prior_prompt: &str,
+        cancelled_by_us: bool,
+    ) -> Result<VoiceTurnOutcome> {
+        let prior_acted = self.store.run(active_run_id)?.state == RunState::Completed
+            || self.run_has_assistant_or_tool_output(thread_id, active_run_id)?;
+        if !cancelled_by_us || prior_acted {
+            return match self.store.thread(thread_id)?.active_run {
+                None => self.admit_or_enqueue(thread_id, prompt),
+                Some(r) if matches!(r.state, RunState::Admitted | RunState::Starting) => {
+                    self.enqueue_voice_turn(thread_id, prompt, Some(r.id))
+                }
+                Some(r) => self.steer_or_fallback(thread_id, prompt, &r.id),
+            };
+        }
         let merged_prompt = merge_prompts(prior_prompt, prompt);
         match self.runs.admit(thread_id, &merged_prompt, "user") {
             Ok(run) => Ok(VoiceTurnOutcome::Coalesced {
@@ -209,20 +250,20 @@ impl Core {
             }),
             Err(CoreError::ThreadBusy) => {
                 let current = self.store.thread(thread_id)?.active_run.map(|r| r.id);
-                self.enqueue_voice_turn(thread_id, prompt, current)
+                self.enqueue_voice_turn(thread_id, &merged_prompt, current)
             }
             Err(err) => Err(err),
         }
     }
 
-    async fn wait_for_active_run_clear(
+    async fn wait_for_run_terminal(
         &self,
-        thread_id: &str,
+        active_run_id: &str,
         wake: &mut tokio::sync::watch::Receiver<i64>,
     ) -> Result<bool> {
         let deadline = tokio::time::Instant::now() + CANCEL_WAIT_TIMEOUT;
         loop {
-            if self.store.thread(thread_id)?.active_run.is_none() {
+            if self.store.run(active_run_id)?.state.is_terminal() {
                 return Ok(true);
             }
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -232,7 +273,7 @@ impl Core {
             match tokio::time::timeout(remaining, wake.changed()).await {
                 Ok(Ok(())) => continue,
                 Ok(Err(_)) | Err(_) => {
-                    return Ok(self.store.thread(thread_id)?.active_run.is_none());
+                    return Ok(self.store.run(active_run_id)?.state.is_terminal());
                 }
             }
         }
@@ -262,7 +303,11 @@ impl Core {
         })
     }
 
-    fn run_has_assistant_or_tool_output(&self, thread_id: &str, run_id: &str) -> Result<bool> {
+    pub(super) fn run_has_assistant_or_tool_output(
+        &self,
+        thread_id: &str,
+        run_id: &str,
+    ) -> Result<bool> {
         let mut cursor = 0_i64;
         let mut non_assistant_ids = HashSet::new();
         loop {
@@ -301,40 +346,75 @@ impl Core {
     }
 }
 
+fn err_json(msg: impl Into<String>) -> Value {
+    json!({ "ok": false, "error": msg.into() })
+}
+
+fn trimmed_prompt_arg(arguments: &Value) -> &str {
+    arguments
+        .get("prompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+}
+
+fn steered_json(
+    tid: &str,
+    run_id: Option<String>,
+    msg_id: String,
+    admitted: Option<bool>,
+) -> Value {
+    let mut obj = json!({
+        "ok": true, "outcome": "steered", "thread_id": tid,
+        "run_id": run_id, "message_id": msg_id,
+        "spoken_summary": "Added that update to the active task.",
+    });
+    if let Some(a) = admitted {
+        obj["admitted"] = json!(a);
+    }
+    obj
+}
+
+fn queued_json(
+    tid: &str,
+    qid: String,
+    active: Option<String>,
+    summary: &str,
+    admitted: Option<bool>,
+) -> Value {
+    let mut obj = json!({
+        "ok": true, "outcome": "queued", "thread_id": tid,
+        "queued_message_id": qid, "active_run_id": active, "spoken_summary": summary,
+    });
+    if let Some(a) = admitted {
+        obj["admitted"] = json!(a);
+    }
+    obj
+}
+
 pub(super) async fn execute_delegate_task(
     core: &Arc<Core>,
     target_thread: Option<&str>,
     arguments: &Value,
 ) -> Value {
-    let prompt = arguments
-        .get("prompt")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or_default();
+    let prompt = trimmed_prompt_arg(arguments);
     if prompt.is_empty() {
-        return json!({ "ok": false, "error": "delegate_task requires a non-empty prompt." });
+        return err_json("delegate_task requires a non-empty prompt.");
     }
-    let Some(thread_id) = target_thread else {
-        return json!({ "ok": false, "error": "No target thread_id is active for delegation." });
+    let Some(tid) = target_thread else {
+        return err_json("No target thread_id is active for delegation.");
     };
-    let transcript = FinalTranscript {
+    let tx = FinalTranscript {
         session_id: format!("live-{}", new_id()),
         text: prompt.to_owned(),
         duration_ms: 0,
         engine: PipelineEngineKind::OsNative,
         locale: "en-US".to_owned(),
     };
-    match core
-        .route_voice_turn(thread_id, &transcript, None, None)
-        .await
-    {
+    match core.route_voice_turn(tid, &tx, None, None).await {
         Ok(VoiceTurnOutcome::Admitted(run)) => json!({
-            "ok": true,
-            "admitted": true,
-            "outcome": "admitted",
-            "thread_id": run.thread_id,
-            "run_id": run.id,
-            "state": run.state,
+            "ok": true, "admitted": true, "outcome": "admitted",
+            "thread_id": run.thread_id, "run_id": run.id, "state": run.state,
             "spoken_summary": "Started working on that in the background.",
         }),
         Ok(VoiceTurnOutcome::Coalesced {
@@ -342,41 +422,26 @@ pub(super) async fn execute_delegate_task(
             merged_prompt,
             run,
         }) => json!({
-            "ok": true,
-            "admitted": true,
-            "outcome": "coalesced",
-            "thread_id": run.thread_id,
-            "run_id": run.id,
-            "cancelled_run_id": cancelled_run_id,
-            "merged_prompt": merged_prompt,
-            "state": run.state,
-            "spoken_summary": "Merged that with your previous request.",
+            "ok": true, "admitted": true, "outcome": "coalesced",
+            "thread_id": run.thread_id, "run_id": run.id,
+            "cancelled_run_id": cancelled_run_id, "merged_prompt": merged_prompt,
+            "state": run.state, "spoken_summary": "Merged that with your previous request.",
         }),
-        Ok(VoiceTurnOutcome::Steered { run_id, message_id }) => json!({
-            "ok": true,
-            "admitted": false,
-            "outcome": "steered",
-            "thread_id": thread_id,
-            "run_id": run_id,
-            "message_id": message_id,
-            "spoken_summary": "Added that update to the active task.",
-        }),
+        Ok(VoiceTurnOutcome::Steered { run_id, message_id }) => {
+            steered_json(tid, Some(run_id), message_id, Some(false))
+        }
         Ok(VoiceTurnOutcome::Queued {
             queued_message_id,
             active_run_id,
-        }) => json!({
-            "ok": true,
-            "admitted": false,
-            "outcome": "queued",
-            "thread_id": thread_id,
-            "queued_message_id": queued_message_id,
-            "active_run_id": active_run_id,
-            "spoken_summary": "Queued that for Chief of Staff right after the current task.",
-        }),
-        Ok(VoiceTurnOutcome::Empty) => {
-            json!({ "ok": false, "error": "Transcript was empty after routing." })
-        }
-        Err(err) => json!({ "ok": false, "error": err.to_string() }),
+        }) => queued_json(
+            tid,
+            queued_message_id,
+            active_run_id,
+            "Queued that for Chief of Staff right after the current task.",
+            Some(false),
+        ),
+        Ok(VoiceTurnOutcome::Empty) => err_json("Transcript was empty after routing."),
+        Err(err) => err_json(err.to_string()),
     }
 }
 
@@ -385,70 +450,59 @@ pub(super) fn execute_steer_task(
     target_thread: Option<&str>,
     arguments: &Value,
 ) -> Value {
-    let prompt = arguments
-        .get("prompt")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or_default();
+    let prompt = trimmed_prompt_arg(arguments);
     if prompt.is_empty() {
-        return json!({ "ok": false, "error": "steer_task requires a non-empty prompt." });
+        return err_json("steer_task requires a non-empty prompt.");
     }
-    let Some(thread_id) = target_thread else {
-        return json!({ "ok": false, "error": "No target thread_id is active to steer." });
+    let Some(tid) = target_thread else {
+        return err_json("No target thread_id is active to steer.");
     };
     if !core.voice_config().is_ok_and(|cfg| cfg.enabled) {
-        return json!({ "ok": false, "error": "Streaming Voice is disabled in settings." });
+        return err_json("Streaming Voice is disabled in settings.");
     }
-    let active_run_id = core
-        .store
-        .thread(thread_id)
-        .ok()
-        .and_then(|t| t.active_run.map(|r| r.id));
-    match core.runs.steer(thread_id, None, prompt) {
+    let active_run = || {
+        core.store
+            .thread(tid)
+            .ok()
+            .and_then(|t| t.active_run.map(|r| r.id))
+    };
+    let active_before = active_run();
+    match core.runs.steer(tid, None, prompt) {
         Ok(SteerResult {
             state: SteerState::Delivered,
             message_id,
             ..
-        }) => json!({
-            "ok": true,
-            "outcome": "steered",
-            "thread_id": thread_id,
-            "run_id": active_run_id,
-            "message_id": message_id,
-            "spoken_summary": "Added that update to the active task.",
-        }),
+        }) => {
+            let rid = parse_run_id_from_msg(&message_id).or(active_before);
+            steered_json(tid, rid, message_id, None)
+        }
         Ok(SteerResult {
             state: SteerState::Queued,
             queued_message_id,
             message_id,
-        }) => json!({
-            "ok": true,
-            "outcome": "queued",
-            "thread_id": thread_id,
-            "queued_message_id": queued_message_id.unwrap_or(message_id),
-            "active_run_id": active_run_id,
-            "spoken_summary": "Queued that for Chief of Staff right after the current task.",
-        }),
+        }) => {
+            let rid = parse_run_id_from_msg(&message_id).or(active_before);
+            let qid = queued_message_id.unwrap_or(message_id);
+            queued_json(
+                tid,
+                qid,
+                rid,
+                "Queued that for Chief of Staff right after the current task.",
+                None,
+            )
+        }
         Err(CoreError::Invalid(_) | CoreError::RunClosed) => {
-            match core.runs.enqueue(thread_id, prompt, &[]) {
-                Ok(queued) => {
-                    let current_active = core
-                        .store
-                        .thread(thread_id)
-                        .ok()
-                        .and_then(|t| t.active_run.map(|r| r.id));
-                    json!({
-                        "ok": true,
-                        "outcome": "queued",
-                        "thread_id": thread_id,
-                        "queued_message_id": queued.id,
-                        "active_run_id": current_active,
-                        "spoken_summary": "Queued that for Chief of Staff.",
-                    })
-                }
-                Err(err) => json!({ "ok": false, "error": err.to_string() }),
+            match core.runs.enqueue(tid, prompt, &[]) {
+                Ok(q) => queued_json(
+                    tid,
+                    q.id,
+                    active_run(),
+                    "Queued that for Chief of Staff.",
+                    None,
+                ),
+                Err(err) => err_json(err.to_string()),
             }
         }
-        Err(err) => json!({ "ok": false, "error": err.to_string() }),
+        Err(err) => err_json(err.to_string()),
     }
 }

@@ -95,6 +95,10 @@ impl LocalHybridCancel {
         }
     }
 
+    pub(super) fn clear_last_voice_turn(&self) {
+        self.lock().last_voice_turn = None;
+    }
+
     pub(super) fn clear_last_voice_turn_if(&self, run_id: &str) {
         let mut st = self.lock();
         if st
@@ -143,7 +147,7 @@ impl LocalHybridCancel {
     }
 }
 
-/// RAII guard clearing `routing_thread` even if `run_turn` is aborted mid-`route_voice_transcript`.
+/// RAII guard clearing `routing_thread` even if `run_turn` is aborted mid-`route_voice_turn`.
 pub(super) struct RoutingThreadGuard {
     cancel: Arc<LocalHybridCancel>,
     gen_id: u64,
@@ -346,6 +350,7 @@ impl LocalHybridRouter {
         core: &Core,
         tid: &str,
         run_id: &str,
+        is_steered: bool,
         st: &mut TurnStreamState,
         tts_tx: &mpsc::Sender<String>,
         gen_id: u64,
@@ -354,7 +359,10 @@ impl LocalHybridRouter {
         if self.cancel.is_stale(gen_id, tok) {
             return;
         }
-        if st.full.trim().is_empty()
+        // Skip the full-run stored reply fallback on `Steered` turns so a run finishing with zero
+        // post-steer deltas never replays and re-speaks the already-spoken pre-steer reply.
+        if !is_steered
+            && st.full.trim().is_empty()
             && let Ok(Some(reply)) = core.store.run_assistant_reply(tid, run_id)
             && !reply.trim().is_empty()
         {
@@ -424,7 +432,7 @@ impl LocalHybridRouter {
         let mut wake = core.subscribe_thread_events(&tid);
         let routing_guard = self.cancel.begin_routing(gen_id, &tid);
         let locale = opts.locale.clone().unwrap_or_else(|| "en-US".into());
-        let Some(run_id) = self
+        let Some(resolved) = self
             .resolve_turn_run(
                 &core,
                 &tid,
@@ -441,6 +449,8 @@ impl LocalHybridRouter {
         else {
             return;
         };
+        let run_id = resolved.run_id;
+        let is_steered = resolved.is_steered;
         if self.cancel.is_stale(gen_id, &tok) {
             return;
         }
@@ -472,8 +482,10 @@ impl LocalHybridRouter {
                 BatchOutcome::Finished { cancelled } => {
                     self.cancel.clear_last_voice_turn_if(&run_id);
                     if !cancelled {
-                        self.flush_turn(&core, &tid, &run_id, &mut st, &tts_tx, gen_id, &tok)
-                            .await;
+                        self.flush_turn(
+                            &core, &tid, &run_id, is_steered, &mut st, &tts_tx, gen_id, &tok,
+                        )
+                        .await;
                     }
                     return;
                 }
@@ -508,7 +520,8 @@ impl LocalHybridRouter {
                             self.cancel.clear_last_voice_turn_if(&run_id);
                             if !cancelled {
                                 self.flush_turn(
-                                    &core, &tid, &run_id, &mut st, &tts_tx, gen_id, &tok,
+                                    &core, &tid, &run_id, is_steered, &mut st, &tts_tx, gen_id,
+                                    &tok,
                                 )
                                 .await;
                             }
@@ -520,8 +533,10 @@ impl LocalHybridRouter {
                 self.cancel.clear_last_voice_turn_if(&run_id);
                 match latest.state {
                     RunState::Completed => {
-                        self.flush_turn(&core, &tid, &run_id, &mut st, &tts_tx, gen_id, &tok)
-                            .await;
+                        self.flush_turn(
+                            &core, &tid, &run_id, is_steered, &mut st, &tts_tx, gen_id, &tok,
+                        )
+                        .await;
                     }
                     RunState::Failed => {
                         let msg = latest.error.unwrap_or_else(|| "Run failed.".into());
