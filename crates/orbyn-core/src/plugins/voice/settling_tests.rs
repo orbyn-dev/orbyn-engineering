@@ -257,7 +257,7 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
     let (events_tx, _) = tokio::sync::broadcast::channel(16);
     let (backend, _handle) = FakeLiveTalkerBackend::new(VoiceLiveProvider::GeminiLive);
     let live = Arc::new(super::LiveTalkerController::new());
-    live.start_with_backend(
+    live.start_with_io(
         Box::new(backend),
         orbyn_voice::live::LiveTalkerConfig::default(),
         None,
@@ -265,6 +265,8 @@ async fn live_talker_announcements_and_local_hybrid_tts_honor_runtime_mute() {
         events_tx,
         Arc::clone(&service.inner.tts),
         true,
+        None,
+        Arc::new(orbyn_voice::NoopAudioOutputSink),
     )
     .await
     .unwrap();

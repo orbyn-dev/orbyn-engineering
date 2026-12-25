@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, Weak};
 use orbyn_contracts::{LiveTalkerProvider as ContractLiveProvider, VoiceConfig};
 use orbyn_voice::audio::AudioSource;
 use orbyn_voice::live::{LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent};
-use orbyn_voice::playback::{AudioOutputSink, NoopAudioOutputSink};
+use orbyn_voice::playback::AudioOutputSink;
 use orbyn_voice::tts::{TtsEngine, clamp_tts_rate, normalize_locale_hint};
 use orbyn_voice::vad::{TURN_END_SILENCE_DEFAULT_MS, clamp_turn_end_silence_ms};
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
@@ -211,33 +211,6 @@ impl LiveTalkerController {
             last_announcement: guard.last_announcement.clone(),
             error: guard.last_error.clone(),
         }
-    }
-
-    /// Connects `backend`, stores active session state, and spawns the async event/tool driver
-    /// using a no-op audio sink and no live microphone capture (ideal for protocol/tool tests).
-    #[allow(clippy::too_many_arguments)]
-    pub async fn start_with_backend(
-        self: &Arc<Self>,
-        backend: Box<dyn LiveTalkerBackend>,
-        config: LiveTalkerConfig,
-        thread_id: Option<String>,
-        core: Option<Weak<Core>>,
-        voice_events_tx: broadcast::Sender<VoiceStreamEvent>,
-        tts: Arc<dyn TtsEngine>,
-        key_configured: bool,
-    ) -> Result<LiveTalkerStatus> {
-        self.start_with_io(
-            backend,
-            config,
-            thread_id,
-            core,
-            voice_events_tx,
-            tts,
-            key_configured,
-            None,
-            Arc::new(NoopAudioOutputSink),
-        )
-        .await
     }
 
     /// Connects `backend` with explicit live microphone capture and 24 kHz PCM playback sink.
