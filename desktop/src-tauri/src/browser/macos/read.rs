@@ -7,10 +7,10 @@ use objc2_foundation::{NSError, NSString};
 use tauri::WebviewWindow;
 
 use super::super::page_js::{MEASURE, READ_CONSOLE, parse_console, parse_measures, parse_probe};
-use super::super::policy::lock_unpoisoned;
+use super::super::policy::{CONSOLE_FAILED, MEASURES_FAILED, PROBE_FAILED, lock_unpoisoned};
 use super::super::{PageMeasures, Request, TIMEOUT, time_left};
 use super::delegate::view;
-use super::{Event, Job, MAX_PROBE_RESULT, NO_CONSOLE, NO_MEASURES, NO_PROBE, Progress};
+use super::{Event, Job, MAX_PROBE_RESULT, Progress};
 
 /// Evaluates one fixed script in the page on the window's own thread. The native call returns at
 /// once; its completion handler answers through `answer` on the main thread whenever WebKit calls
@@ -126,19 +126,25 @@ pub(super) fn read_page(
     }
     let mut reads = PageReads::default();
     if request.console_ms.is_some() {
-        let json = run_script(client, READ_CONSOLE.to_owned(), generation, NO_CONSOLE, job)?;
+        let json = run_script(
+            client,
+            READ_CONSOLE.to_owned(),
+            generation,
+            CONSOLE_FAILED,
+            job,
+        )?;
         reads.console = Some(parse_console(&json));
     }
     if request.metrics {
-        let json = run_script(client, MEASURE.to_owned(), generation, NO_MEASURES, job)?;
+        let json = run_script(client, MEASURE.to_owned(), generation, MEASURES_FAILED, job)?;
         reads.metrics = Some(parse_measures(&json));
     }
     if let Some(text) = probe {
-        let json = run_script(client, text.to_owned(), generation, NO_PROBE, job)?;
-        let value = parse_probe(&json, MAX_PROBE_RESULT).ok_or_else(|| NO_PROBE.to_owned())?;
+        let json = run_script(client, text.to_owned(), generation, PROBE_FAILED, job)?;
+        let value = parse_probe(&json, MAX_PROBE_RESULT).ok_or_else(|| PROBE_FAILED.to_owned())?;
         // The wrapper's own marker: the probe threw, so no result was read.
         if value.get("__probe_error").is_some() {
-            return Err(NO_PROBE.to_owned());
+            return Err(PROBE_FAILED.to_owned());
         }
         reads.probe = Some(value);
     }

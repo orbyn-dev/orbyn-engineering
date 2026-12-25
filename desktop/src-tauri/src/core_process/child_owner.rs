@@ -111,16 +111,8 @@ fn reap_sync_with(child: &Mutex<Child>, grace: Duration, poll: Duration) {
 }
 
 fn kill_and_reap(child: &mut Child) {
-    match child.kill() {
-        Ok(()) => {}
-        Err(err) if err.kind() == ErrorKind::InvalidInput => {}
-        Err(_) => {}
-    }
-    match child.wait() {
-        Ok(_) => {}
-        Err(err) if err.kind() == ErrorKind::InvalidInput => {}
-        Err(_) => {}
-    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn reap_after_grace_with(
