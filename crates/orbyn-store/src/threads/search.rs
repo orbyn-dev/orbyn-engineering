@@ -443,6 +443,10 @@ impl Store {
 }
 
 #[cfg(test)]
+#[path = "fts/tests.rs"]
+mod fts_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
