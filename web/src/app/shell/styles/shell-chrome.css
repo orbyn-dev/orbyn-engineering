@@ -3,9 +3,13 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
-  max-width: 880px;
-  margin: 0 auto;
-  padding: 24px 32px 48px;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 16px 32px 32px;
+}
+.shell:not([data-ide-integrated="true"]):has(> .titlebar[data-bar="float"]) .page:not(.page-centered):not(.page-narrow):not(.gate-hist-page) {
+  padding-top: calc(var(--titlebar-h) + 12px);
 }
 .shell:has(> .titlebar[data-bar="float"]) .screen-boundary {
   padding-top: calc(var(--titlebar-h) + 12px);
@@ -25,6 +29,7 @@
 }
 .page-narrow {
   max-width: 640px;
+  margin: 0 auto;
 }
 .page-actions {
   display: flex;
