@@ -1,8 +1,9 @@
-import { PanelRight } from "lucide-react";
+import { PanelRight, Sparkles, X } from "lucide-react";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
 import { maskSensitiveDisplayText, useScreenSharePrivacy } from "../../../lib/privacy/screenSharePrivacy";
 import { useLayoutWidth } from "../../../lib/useLayout";
+import { useDockedThreadHeader } from "../../../product/shell/dockedThreadHeader";
 import { navigate } from "../../../product/state/route";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
@@ -55,50 +56,67 @@ export function TopBar({
   const liveBranch = useThreadBranch(thread);
   const branch = liveBranch ?? thread.worktree?.branch ?? projectBranch;
   const narrow = layout === "phone";
+  const dockedHeader = useDockedThreadHeader();
+  const isDockedIde = Boolean(dockedHeader?.active);
+  const dockedNarrow = Boolean(dockedHeader?.narrow);
   const { enabled: privacyMode } = useScreenSharePrivacy();
   const { connection, follow } = useSessionHeader(thread, project);
   const chip = useThreadChip(thread);
 
   return (
-    <header className="topbar" data-topbar-budget={focused ? "2" : "3"}>
+    <header
+      className="topbar"
+      data-topbar-budget={focused ? "2" : isDockedIde ? "2" : "3"}
+      data-docked-ide={isDockedIde ? "true" : undefined}
+    >
       <div className="crumbs" data-topbar-slot="title">
-        {project && !narrow && !focused ? (
+        {project && !narrow && !focused && !isDockedIde ? (
           <>
             <span className="topbar-project" title={maskSensitiveDisplayText(project.path, privacyMode)}>{project.name}</span>
             <span className="crumb-slash" aria-hidden>/</span>
           </>
         ) : null}
-        <SessionFollowTitle thread={thread} bots={bots} summary={follow} narrow={narrow} />
+        <SessionFollowTitle thread={thread} bots={bots} summary={follow} narrow={narrow || isDockedIde} />
         <span className="page-sub">
-          {!focused ? <RedactionOffChip projectId={thread.project_id} /> : null}
-          {!focused ? <ThreadEngineMarks thread={thread} /> : null}
-          {connection ? <ConnectionStatus /> : focused ? null : chip}
+          {!focused && !isDockedIde ? <RedactionOffChip projectId={thread.project_id} /> : null}
+          {!focused && !isDockedIde ? <ThreadEngineMarks thread={thread} /> : null}
+          {connection ? <ConnectionStatus /> : focused || isDockedIde ? null : chip}
           {privacyMode ? (
             <span className="topbar-privacy-badge" data-privacy-active="true">
               Privacy on
             </span>
           ) : null}
         </span>
-        {!focused ? <ReposChip thread={thread} /> : null}
-        {!focused ? <IssueChip thread={thread} /> : null}
-        {!narrow && !focused ? <PullChip thread={thread} /> : null}
+        {!focused && !isDockedIde ? <ReposChip thread={thread} /> : null}
+        {!focused && !isDockedIde ? <IssueChip thread={thread} /> : null}
+        {!narrow && !focused && !isDockedIde ? <PullChip thread={thread} /> : null}
       </div>
-      {!narrow && !focused ? (
+      {!narrow && !focused && !isDockedIde ? (
         <div className="topbar-branch-group" data-topbar-slot="branch-diff">
           <GitActions thread={thread} branch={branch} />
         </div>
       ) : null}
-      {branch ? <BranchShortcut thread={thread} /> : null}
+      {branch && !isDockedIde ? <BranchShortcut thread={thread} /> : null}
       <div className="layout-toggles" role="group" aria-label="Layout" data-topbar-slot="inspector">
+        {isDockedIde && (!dockedNarrow || dockedHeader?.hasActiveFile) ? (
+          <IconButton
+            label="Fix with Orbyn"
+            title={dockedHeader?.fixTitle}
+            disabled={!dockedHeader?.canFix}
+            onClick={() => dockedHeader?.onFix()}
+          >
+            <Sparkles size={14} aria-hidden />
+          </IconButton>
+        ) : null}
         {/* A plain button on the phone: the sheet replaces the whole thread, header included, so it is never shown pressed. */}
-        {inIde ? null : (
+        {inIde || isDockedIde ? null : (
           <IconButton label="Show side panel" data-panel-toggle pressed={narrow ? undefined : panelShown} onClick={onTogglePanel}>
             <PanelRight size={16} aria-hidden />
           </IconButton>
         )}
         <ThreadHeaderMenu
           sessionHint={layout === "phone" || layout === "small" ? follow : null}
-          phoneActions={narrow ? { branch } : undefined}
+          phoneActions={narrow && !isDockedIde ? { branch } : undefined}
           bots={bots}
           thread={thread}
           chiefComms={chiefComms}
@@ -106,6 +124,15 @@ export function TopBar({
           onToggleTerminal={onToggleTerminal ?? (() => togglePanel("terminal"))}
           onOpenMemory={() => navigate({ name: "memory" })}
         />
+        {isDockedIde && !dockedNarrow ? (
+          <IconButton
+            label="Hide Thread pane"
+            title="Hide Thread pane"
+            onClick={() => dockedHeader?.onClose()}
+          >
+            <X size={14} aria-hidden />
+          </IconButton>
+        ) : null}
       </div>
     </header>
   );
