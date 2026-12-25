@@ -1,9 +1,8 @@
 //! The always-denied list, enforced in code (SPEC.md section 7.1, N1 to N10).
 
 mod connect;
-#[allow(unused_imports)]
 pub(in crate::crew::autopilot) use orbyn_crew::autopilot::hard::{
-    Ctx, context, n2, n3, n7, resolve_real_path, rules_git, short_has, tools, writes, written,
+    Ctx, context, resolve_real_path, tools, writes, written,
 };
 pub use orbyn_crew::autopilot::hard::{RULES, Refusal, Scene};
 

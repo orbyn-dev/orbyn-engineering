@@ -214,9 +214,6 @@ pub(super) fn channel_write_in_worktree(
     } else {
         ask.paths.iter().map(String::as_str).collect()
     };
-    if targets.is_empty() {
-        return false;
-    }
     let root = crate::util::canonicalize(worktree).unwrap_or_else(|_| worktree.to_path_buf());
     for raw in targets {
         let candidate = if Path::new(raw).is_absolute() {
@@ -247,9 +244,6 @@ pub(super) fn channel_write_in_lease(
     } else {
         ask.paths.iter().map(String::as_str).collect()
     };
-    if targets.is_empty() {
-        return false;
-    }
     let root = crate::util::canonicalize(worktree).unwrap_or_else(|_| worktree.to_path_buf());
     for raw in targets {
         let candidate = if Path::new(raw).is_absolute() {
