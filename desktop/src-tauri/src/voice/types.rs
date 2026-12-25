@@ -102,3 +102,18 @@ pub struct DesktopLiveCaptureStartResult {
     pub session_id: String,
     pub hardware_aec: bool,
 }
+
+pub(super) fn emit_transcript(app: &tauri::AppHandle, event: DesktopVoiceTranscriptEvent) {
+    use tauri::{Emitter, Manager};
+    let pill = crate::live_pill::LIVE_PILL_WINDOW;
+    if app.get_webview_window(pill).is_some() {
+        let _ = app.emit_to(pill, super::EVENT_VOICE_TRANSCRIPT, event.clone());
+    }
+    let _ = app.emit_to("main", super::EVENT_VOICE_TRANSCRIPT, event);
+}
+
+pub(super) fn should_emit_vad(last_active: &mut Option<bool>, vad_active: bool) -> bool {
+    let emit = vad_active || *last_active != Some(false);
+    *last_active = Some(vad_active);
+    emit
+}

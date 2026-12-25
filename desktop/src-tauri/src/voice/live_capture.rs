@@ -477,7 +477,7 @@ pub(super) fn start_live_capture_blocking(
                     turn_end_silence_ms,
                     source,
                     asr,
-                    transport: Arc::new(HttpDaemonTransport(endpoint)),
+                    transport: Arc::new(HttpDaemonTransport::new(endpoint)),
                     stop: Arc::clone(&stop),
                     muted: Arc::clone(&muted),
                     assistant_speaking: Arc::clone(&assistant_speaking),

@@ -132,3 +132,17 @@ fn desktop_voice_state_acquires_and_releases_audio_arbiter_leases() {
     state.cancel_session(Some(&arb)).unwrap();
     assert_eq!(arb.current(), AudioOwner::Idle);
 }
+
+#[test]
+fn silent_vad_is_suppressed_while_speech_and_transitions_emit() {
+    let mut last = None;
+    let inputs = [false, false, false, true, true, true, false, false, false];
+    let emitted: Vec<bool> = inputs
+        .into_iter()
+        .map(|active| types::should_emit_vad(&mut last, active))
+        .collect();
+    assert_eq!(
+        emitted,
+        vec![true, false, false, true, true, true, true, false, false]
+    );
+}
