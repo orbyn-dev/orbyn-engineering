@@ -103,19 +103,12 @@ impl MuseMapper {
         };
         let message_id = text_id(item_id);
         if method == "item/completed" {
-            if self.text.as_deref() == Some(message_id.as_str()) {
-                self.close_text(events);
-            }
-            if self.streamed_text.insert(item_id.to_owned())
-                && let Some(text) = field(item, "text").filter(|text| !text.is_empty())
-            {
-                events.push(
-                    AgUiEvent::TextMessageStart {
-                        message_id: message_id.clone(),
-                        role: "assistant".into(),
-                    }
-                    .into(),
-                );
+            let already_open = self.text.as_deref() == Some(message_id.as_str());
+            let first_text = self.streamed_text.insert(item_id.to_owned());
+            if first_text && let Some(text) = field(item, "text").filter(|text| !text.is_empty()) {
+                if !already_open {
+                    self.open_text(message_id.clone(), events);
+                }
                 events.push(
                     AgUiEvent::TextMessageContent {
                         message_id: message_id.clone(),
@@ -123,7 +116,9 @@ impl MuseMapper {
                     }
                     .into(),
                 );
-                events.push(AgUiEvent::TextMessageEnd { message_id }.into());
+                self.close_text(events);
+            } else if already_open {
+                self.close_text(events);
             }
             return;
         }
