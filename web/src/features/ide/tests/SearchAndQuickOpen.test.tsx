@@ -296,4 +296,32 @@ describe("Quick Open (FilePicker): immediate workspace files, fuzzy scoring, and
     await waitFor(() => expect(editorBox).toHaveFocus());
     expect(screen.getByRole("button", { name: "Ln 2, Col 7" })).toBeVisible();
   });
+
+  it("renders Quick Open with basename/dir split, keycap footer, and backdrop click dismissal", async () => {
+    const session = sessionFor({ projectId: `qp-palette-${++seq}`, worktreeId: "wt-main", revision: "rev" });
+    mocks.tree.mockImplementation(async (folder: string) => ({
+      entries: folder === ""
+        ? [{ path: "src", name: "src", kind: "directory", change: null }]
+        : [{ path: "src/Workbench.tsx", name: "Workbench.tsx", kind: "file", change: null }],
+    }));
+    const close = vi.fn();
+    const { container } = render(
+      <FilePicker session={session} close={close} reveal={vi.fn()} />,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Quick open" });
+    expect(dialog).toHaveClass("code-picker");
+    expect(within(dialog).getByText("Navigate")).toBeVisible();
+    expect(within(dialog).getByText("Open")).toBeVisible();
+    expect(within(dialog).getByText("Close")).toBeVisible();
+
+    const opt = await screen.findByRole("option", { name: "src/Workbench.tsx" });
+    expect(opt.querySelector(".code-picker-name")?.textContent).toBe("Workbench.tsx");
+    expect(opt.querySelector(".code-picker-dir")?.textContent).toBe("src");
+    expect(container.querySelector(".code-picker-list")).not.toBeNull();
+
+    // Clicking the backdrop (target === dialog element) dismisses Quick Open even though it contains a search input.
+    fireEvent.click(dialog);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
 });

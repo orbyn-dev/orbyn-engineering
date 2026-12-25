@@ -1,4 +1,4 @@
-import type { ClipboardEvent, KeyboardEvent, RefObject } from "react";
+import { useLayoutEffect, useState, type ClipboardEvent, type KeyboardEvent, type RefObject } from "react";
 import type { EngineStatus, Thread } from "../../../api/types";
 import type { composerMarkup } from "./input/composerMarkup";
 
@@ -44,6 +44,23 @@ export function ComposerField({
   onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void;
   onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void;
 }) {
+  const [docked, setDocked] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el?.closest(".ide-thread-pane")) {
+      setDocked(false);
+      return;
+    }
+    const stage = el.closest(".ide-stage");
+    const sync = () => setDocked(stage ? stage.getAttribute("data-ide-active") === "true" : true);
+    sync();
+    if (!stage) return;
+    const observer = new MutationObserver(sync);
+    observer.observe(stage, { attributes: true, attributeFilter: ["data-ide-active"] });
+    return () => observer.disconnect();
+  }, [field]);
+
   return (
     <div className="composer-field">
     {styled ? (
@@ -89,7 +106,7 @@ export function ComposerField({
           ? engine?.capabilities.decline_feedback
             ? "Type a reply to decline with feedback"
             : "Reply to decline and redirect"
-          : layout === "phone"
+          : layout === "phone" || docked
           ? "Ask anything…"
           : "Ask anything. @ files, $ skills, / commands"
       }
