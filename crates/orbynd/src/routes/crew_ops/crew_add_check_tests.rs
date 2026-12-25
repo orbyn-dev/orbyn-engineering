@@ -4,31 +4,10 @@
 
 use orbyn_core::crew::fixtures::{self, ThreadSeed, git};
 use orbyn_core::crew::rerun::fixtures::{task_for_lead, task_in};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::crew_tasks_tests::{serve, serve_with};
 use crate::http::access::Access;
-
-async fn post_check(
-    port: u16,
-    task: &str,
-    token: Option<&str>,
-    person: Option<&str>,
-    body: &Value,
-) -> (u16, Value) {
-    let url = format!("http://127.0.0.1:{port}/api/crew/tasks/{task}/checks");
-    let mut req = reqwest::Client::new().post(url).json(body);
-    if let Some(t) = token {
-        req = req.bearer_auth(t);
-    }
-    if let Some(p) = person {
-        req = req.header("x-orbyn-person", p);
-    }
-    let res = req.send().await.unwrap();
-    let status = res.status().as_u16();
-    let text = res.text().await.unwrap();
-    (status, serde_json::from_str(&text).unwrap_or(Value::Null))
-}
 
 #[tokio::test]
 async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evidence() {
@@ -38,16 +17,20 @@ async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evi
         "does_not_prove": "Third-party SSO",
         "params": { "run": "cargo test redirect" }
     });
+    let check_path = |task: &str| format!("/api/crew/tasks/{task}/checks");
 
     // Preview off -> 404.
     let off = serve("addchk-off", false, false).await;
-    let (status, _) = post_check(off.port, "sha256:abc", Some("token"), None, &sample_body).await;
+    let (status, _) = off
+        .post_json(&check_path("sha256:abc"), sample_body.clone())
+        .await;
     assert_eq!(status, 404);
 
     // Remote viewer -> 403 local_only.
     let remote = serve("addchk-remote", true, true).await;
-    let (status, body) =
-        post_check(remote.port, "sha256:abc", Some("token"), None, &sample_body).await;
+    let (status, body) = remote
+        .post_json(&check_path("sha256:abc"), sample_body.clone())
+        .await;
     assert_eq!((status, body["code"].as_str()), (403, Some("local_only")));
 
     // Enforced Person key: missing key -> 403 person_required; missing token -> 401.
@@ -68,24 +51,31 @@ async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evi
 
     let task = task_in(&app.core, &repo, &["echo ok"], "running").await;
 
-    let (status, _) = post_check(app.port, &task, None, None, &sample_body).await;
+    let (status, _) = app
+        .call_as(
+            "POST",
+            &check_path(&task),
+            Some(sample_body.clone()),
+            None,
+            None,
+        )
+        .await;
     assert_eq!(status, 401);
 
-    let (status, body) = post_check(app.port, &task, Some("token"), None, &sample_body).await;
+    let (status, body) = app.post_json(&check_path(&task), sample_body.clone()).await;
     assert_eq!(
         (status, body["code"].as_str()),
         (403, Some("person_required"))
     );
 
     // Active task (running) -> 409 task_busy.
-    let (status, body) = post_check(
-        app.port,
-        &task,
-        Some("token"),
-        Some("person-secret"),
-        &sample_body,
-    )
-    .await;
+    let (status, body) = app
+        .post_json_person(
+            &check_path(&task),
+            sample_body.clone(),
+            Some("person-secret"),
+        )
+        .await;
     assert_eq!((status, body["code"].as_str()), (409, Some("task_busy")));
 
     // Move task to cancelled (final), then save check -> 200 and visible on Run page.
@@ -93,14 +83,13 @@ async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evi
         .store
         .move_crew_task(&task, "cancelled", None)
         .unwrap();
-    let (status, added) = post_check(
-        app.port,
-        &task,
-        Some("token"),
-        Some("person-secret"),
-        &sample_body,
-    )
-    .await;
+    let (status, added) = app
+        .post_json_person(
+            &check_path(&task),
+            sample_body.clone(),
+            Some("person-secret"),
+        )
+        .await;
     assert_eq!(status, 200, "{added}");
     assert_eq!(added["kind"], "test");
     assert_eq!(added["label"], "cargo test redirect");
@@ -145,14 +134,13 @@ async fn add_check_route_enforces_gates_auth_person_key_and_persists_without_evi
         "passed",
     )
     .await;
-    let (status, body) = post_check(
-        app.port,
-        &untrusted_task,
-        Some("token"),
-        Some("person-secret"),
-        &sample_body,
-    )
-    .await;
+    let (status, body) = app
+        .post_json_person(
+            &check_path(&untrusted_task),
+            sample_body,
+            Some("person-secret"),
+        )
+        .await;
     assert_eq!(
         (status, body["code"].as_str()),
         (403, Some("folder_untrusted"))
