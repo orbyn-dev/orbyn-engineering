@@ -404,7 +404,7 @@ export const PERSON_ROUTES: readonly (readonly [method: string, pattern: string]
   ["DELETE", "/api/profiles/{id}"],
   ["PUT", "/api/threads/{id}/profile"],
   ["POST", "/api/crew/profile/apply"],
-  // Multi-repository projects (docs/multi-repo.md): the project repository writes. The thread ones are still pending below.
+  // Multi-repository projects (docs/multi-repo.md): the project and thread repository writes.
   ["POST", "/api/projects/{id}/repos/add-folder"],
   ["POST", "/api/projects/{id}/repos/create"],
   ["POST", "/api/projects/{id}/repos/clone"],
@@ -540,6 +540,7 @@ export async function readPersonKey(): Promise<string | null> {
   if (cached) return cached;
   if (!canSendPersonKey()) return null;
   const invoke = bridge()?.invoke;
+  // Keep the compile-time __ORBYN_PREVIEWS__ guard here so production builds strip MOCK_KEY (assert-no-mock.mjs).
   if (typeof invoke !== "function") return __ORBYN_PREVIEWS__ ? MOCK_KEY : null;
   let answer: unknown;
   try {

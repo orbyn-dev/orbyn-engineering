@@ -525,7 +525,7 @@ describe("which pages may send the key", () => {
   it("stays true in a dev preview, which sends the mock's fixed key, so the designed frames stay reachable there", () => {
     // No bridge: a browser tab. The preview build compiles `__ORBYN_PREVIEWS__` true (vite.config.ts), which is what the
     // prompt and the mock both rely on; a production build has it false and this answers false.
-    expect(window as unknown as { __TAURI_INTERNALS__?: unknown }).not.toHaveProperty("__TAURI_INTERNALS__");
+    expect(window).not.toHaveProperty("__TAURI_INTERNALS__");
     expect(canSendPersonKey()).toBe(__ORBYN_PREVIEWS__);
   });
 

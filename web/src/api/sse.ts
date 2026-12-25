@@ -203,12 +203,12 @@ function followThreadOnItsOwn(threadId: string, handlers: StreamHandlers): () =>
         const events: WireThreadEvent[] = [];
         for (const data of parser.push(value)) {
           try {
-            const parsed = JSON.parse(data) as Record<string, unknown>;
+            const parsed: unknown = JSON.parse(data);
             if (typeof parsed === "object" && parsed !== null && "reason" in parsed && !("event" in parsed)) {
               handlers.onResync?.();
               continue;
             }
-            events.push(parsed as unknown as WireThreadEvent);
+            events.push(parsed as WireThreadEvent);
           } catch {
             // A frame that is not JSON (a comment-like keep-alive) carries nothing.
           }

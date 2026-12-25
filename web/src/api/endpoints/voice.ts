@@ -3,7 +3,7 @@ import type { VoiceEngineKind } from "../../generated/VoiceEngineKind";
 import type { VoiceStatus } from "../../generated/VoiceStatus";
 import type { VoiceTranscriptEvent as VoiceTranscriptEventWire } from "../../generated/VoiceTranscriptEvent";
 import { serviceUrl } from "../origin.ts";
-import { authHeaders, failureFrom, request } from "./transport.ts";
+import { authHeaders, failureFrom, isRecord, request } from "./transport.ts";
 
 /** Streaming Voice transcript frame with optional runtime error and server turn-routing fields. */
 export type VoiceTranscriptEvent = VoiceTranscriptEventWire & {
@@ -205,10 +205,6 @@ class VoiceSseParser {
     }
     return out;
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parseTranscriptFrame(raw: unknown): VoiceTranscriptEvent | null {
