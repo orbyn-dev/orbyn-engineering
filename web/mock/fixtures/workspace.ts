@@ -229,7 +229,7 @@ export function noChannelUpdates({ legacy = false }: { legacy?: boolean } = {}):
     checked_at: new Date(T0 - 60_000).toISOString(),
     error: "This build has no update channel.",
     engines: base.engines.map((engine) => ({
-      ...engine, current: null as unknown as string, latest: null, support: "unknown" as const, can_apply: false, blocked_reason: "This engine is up to date.",
+      ...engine, current: null, latest: null, support: "unknown" as const, can_apply: false, blocked_reason: "This engine is up to date.",
     })),
     library: {
       current: rev("3a806e8"), latest: null, behind: 0, ahead: 0, dirty: false, incoming: [], can_apply: false,

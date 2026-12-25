@@ -255,7 +255,7 @@
     "web/e2e/real/tracker-standin.ts": 692,
     "web/e2e/real/tracker-token-settings.spec.ts": 690,
     "web/e2e/workspace.spec.ts": 662,
-    "web/mock/crew.ts": 744,
+    "web/mock/crew.ts": 743,
     "web/mock/flow.ts": 801,
     "web/mock/needsyou.ts": 642,
     "web/src/app/App.test.tsx": 1127,

@@ -82,7 +82,6 @@ export function createAgentDeviceApiMock(init: {
   let reads = 0;
   const writes: AgentWrite[] = [];
   const wait = () => new Promise<void>((resolve) => setTimeout(resolve, init.delayMs ?? 0));
-  const take = (held: string | null): string | null => held;
   const snapshot = (): AgentAccessState => {
     const on = setting && installed;
     const waiting = on ? clone(requests) : [];
@@ -98,7 +97,7 @@ export function createAgentDeviceApiMock(init: {
     await wait();
     const held = gate;
     if (held) await held;
-    const code = take(writeFail);
+    const code = writeFail;
     writeFail = null;
     if (code !== null) refuse(code);
   };
@@ -128,7 +127,7 @@ export function createAgentDeviceApiMock(init: {
     async read() {
       reads += 1;
       await wait();
-      const code = take(readFail);
+      const code = readFail;
       readFail = null;
       if (code !== null) refuse(code);
       return snapshot();
@@ -181,8 +180,7 @@ export function createAgentDeviceApiMock(init: {
       const matches = grant !== null
         && (filter.thread === undefined || grant.thread === filter.thread)
         && (filter.device === undefined || grant.device === filter.device);
-      const every = filter.project === undefined && filter.thread === undefined && filter.device === undefined;
-      if (grant !== null && (every || matches)) grant = null;
+      if (matches) grant = null;
       return snapshot();
     },
   };

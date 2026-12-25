@@ -157,13 +157,6 @@ const WRITE = /^\/api\/crew\/tasks\/([^/]+)\/(cancel|checks|rerun-checks|prove-h
 const KNOWN = /^(b-|task-)/;
 const fail = (status: number, code: string, message: string): MockResponse => ({ status, body: { code, message } });
 
-/**
- * The person's two writes, for the Taskboard and the Flow zoom: `POST /api/crew/tasks/{id}/cancel` and `/rerun-checks`. They answer in
- * the Crew scenarios only, and the answers are counts and states, never a command. Scenarios: `crew-write-already` (a cancel of a task
- * already cancelled), `crew-write-ended` (409 task_ended), `crew-write-engine` (502, the task is not cancelled),
- * `crew-write-engine-cancelled` (502, the task is cancelled but its worker may still run), `crew-write-busy` (a re-run answers 409
- * task_busy); any other Crew scenario succeeds. A slow answer is made in a test, by holding the request.
- */
 function addedCheckBody(raw: unknown): Record<string, unknown> {
   const input = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const kind = typeof input.kind === "string" ? input.kind : "command";
@@ -192,6 +185,13 @@ function addedCheckBody(raw: unknown): Record<string, unknown> {
   };
 }
 
+/**
+ * The person's task writes, for the Taskboard and the Flow zoom: `POST /api/crew/tasks/{id}/{cancel,checks,rerun-checks,prove-head,retry-elsewhere,reassign}`.
+ * They answer in the Crew scenarios only, and the answers are counts and states, never a command. Scenarios: `crew-write-already` (a cancel of a task
+ * already cancelled), `crew-write-ended` (409 task_ended), `crew-write-engine` (502, the task is not cancelled),
+ * `crew-write-engine-cancelled` (502, the task is cancelled but its worker may still run), `crew-write-busy` (a re-run answers 409
+ * task_busy); any other Crew scenario succeeds. A slow answer is made in a test, by holding the request.
+ */
 function writeMock(scenario: string, path: string, body?: unknown): MockResponse | null {
   const found = WRITE.exec(path);
   if (!found) return null;

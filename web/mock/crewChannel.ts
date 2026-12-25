@@ -403,11 +403,12 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
         }
       }
 
-      const globalSelectionMatch = /^\/api\/crew\/settings\/default-roster\/bots\/([^/]+)\/selection$/.exec(path);
-      if (globalSelectionMatch) {
-        const botId = decodeURIComponent(globalSelectionMatch[1] ?? "");
-        const key = `global|${botId}`;
-        const bot = settings.default_roster.find((candidate) => candidate.id === botId);
+      const handleSelectionRoute = (
+        key: string,
+        botId: string,
+        bot: CrewBotConfig | undefined,
+        saveMirrored: (mirrored: CrewBotConfig) => void,
+      ): MockResponse | null => {
         if (!bot) return { status: 404, body: { code: "not_found", message: `No Crew bot '${botId}'.` } };
         if (method === "GET") return { status: 200, body: structuredClone(resolveMockSelection(bot, selectionRecords.get(key))) };
         if (method === "DELETE") {
@@ -420,40 +421,39 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
           if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
           selectionRecords.set(key, structuredClone(selection));
           const mirrored = mirroredLegacyFields(bot, selection);
+          saveMirrored(mirrored);
+          return { status: 200, body: structuredClone(resolveMockSelection(mirrored, selectionRecords.get(key))) };
+        }
+        return null;
+      };
+
+      const globalSelectionMatch = /^\/api\/crew\/settings\/default-roster\/bots\/([^/]+)\/selection$/.exec(path);
+      if (globalSelectionMatch) {
+        const botId = decodeURIComponent(globalSelectionMatch[1] ?? "");
+        const bot = settings.default_roster.find((candidate) => candidate.id === botId);
+        const answered = handleSelectionRoute(`global|${botId}`, botId, bot, (mirrored) => {
           settings = {
             ...settings,
             default_roster: settings.default_roster.map((candidate) => (candidate.id === botId ? mirrored : candidate)),
           };
-          return { status: 200, body: structuredClone(resolveMockSelection(mirrored, selectionRecords.get(key))) };
-        }
+        });
+        if (answered) return answered;
       }
 
       const projectSelectionMatch = /^\/api\/crew\/projects\/([^/]+)\/bots\/([^/]+)\/selection$/.exec(path);
       if (projectSelectionMatch) {
         const projectId = decodeURIComponent(projectSelectionMatch[1] ?? "");
         const botId = decodeURIComponent(projectSelectionMatch[2] ?? "");
-        const key = `project|${projectId}|${botId}`;
         const profile = getProfile(projectId);
         const bot = profile.roster.find((candidate) => candidate.id === botId);
-        if (!bot) return { status: 404, body: { code: "not_found", message: `No Crew bot '${botId}'.` } };
-        if (method === "GET") return { status: 200, body: structuredClone(resolveMockSelection(bot, selectionRecords.get(key))) };
-        if (method === "DELETE") {
-          selectionRecords.delete(key);
-          return { status: 200, body: structuredClone(resolveMockSelection(bot, undefined)) };
-        }
-        if (method === "PUT" && body && typeof body === "object") {
-          const selection = (body as { selection?: SelectionRecord }).selection;
-          const refusal = mockSelectionError(selection, bot);
-          if (refusal || !selection) return refusal ?? { status: 400, body: { code: "invalid_input" } };
-          selectionRecords.set(key, structuredClone(selection));
-          const mirrored = mirroredLegacyFields(bot, selection);
+        const answered = handleSelectionRoute(`project|${projectId}|${botId}`, botId, bot, (mirrored) => {
           profiles.set(projectId, {
             ...profile,
             roster: profile.roster.map((candidate) => (candidate.id === botId ? mirrored : candidate)),
             updated_at: new Date().toISOString(),
           });
-          return { status: 200, body: structuredClone(resolveMockSelection(mirrored, selectionRecords.get(key))) };
-        }
+        });
+        if (answered) return answered;
       }
 
       const botsMatch = /^\/api\/crew\/threads\/([^/]+)\/bots$/.exec(path);
