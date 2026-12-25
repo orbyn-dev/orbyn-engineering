@@ -37,8 +37,7 @@ export interface ActivityRunRow {
   pill: string;
 }
 
-function workerBotRole(worker: SessionWorker | null): BotRole {
-  if (!worker) return "custom";
+function workerBotRole(worker: SessionWorker): BotRole {
   if (worker.role) return mapWireBotRole(worker.role, worker.bot_id);
   return inferCanonicalBotRole(worker.bot_name || worker.bot_id, "custom");
 }
