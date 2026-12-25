@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import type { Thread } from "../../../api/types";
 import { toFailure } from "../../../lib/useAsync";
+import { navigate } from "../../../product/state/route";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, StatusPill } from "../../../ui/native";
 import { Empty, Loading } from "../../../product/ui/states";
@@ -81,12 +82,14 @@ export function ArchiveSection() {
         </p>
       ) : null}
       {error && threads === null ? null : !threads || !projects ? (
-        <Loading label="Loading archived threads" rows={3} />
+        <Loading label="Loading archived chats" rows={3} />
       ) : groups.length === 0 ? (
         <div className="archive-empty">
           <Archive size={20} strokeWidth={1.5} aria-hidden />
           <Empty title="No archived chats">
-            <p>Chats you archive from the sidebar appear here.</p>
+            <NativeButton variant="primary" size="sm" onClick={() => navigate({ name: "home" })}>
+              Back to chats
+            </NativeButton>
           </Empty>
         </div>
       ) : (
@@ -95,7 +98,7 @@ export function ArchiveSection() {
               <section key={group.key} aria-label={group.name}>
                 <ArchiveGroupHead name={group.name} removed={group.removed} />
                 <div className="set-tbl-scroll">
-                  <div className="set-tbl set-archive-tbl" role="table" aria-label={`Archived threads in ${group.name}`}>
+                  <div className="set-tbl set-archive-tbl" role="table" aria-label={`Archived chats in ${group.name}`}>
                     {group.owned.map((thread) => (
                       <div key={thread.id} role="row" className="set-tr">
                       <span role="cell">{thread.title}</span>

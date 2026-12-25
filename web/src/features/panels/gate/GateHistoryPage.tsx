@@ -77,8 +77,10 @@ export function GateHistoryPage({ embeddedInReviews = false }: { embeddedInRevie
       ) : error ? (
         <ErrorState title="Couldn’t load review gate history" failure={error} onRetry={reload} />
       ) : isEmpty ? (
-        <Empty title="No review gate runs yet">
-          <p>Review gate runs and overrides from your threads appear here.</p>
+        <Empty title="No review gate runs">
+          <Button small tone="primary" onClick={() => navigate({ name: "pulls" })}>
+            Open Reviews
+          </Button>
         </Empty>
       ) : (
         <>
@@ -180,8 +182,10 @@ export function GateHistoryPage({ embeddedInReviews = false }: { embeddedInRevie
               })}
             </div>
           ) : (
-            <Empty title="No review gate runs yet">
-              <p>Review gate runs and overrides from your threads appear here.</p>
+            <Empty title="No review gate runs">
+              <Button small tone="primary" onClick={() => navigate({ name: "pulls" })}>
+                Open Reviews
+              </Button>
             </Empty>
           )}
         </>

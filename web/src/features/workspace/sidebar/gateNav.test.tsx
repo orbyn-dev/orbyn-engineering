@@ -67,7 +67,8 @@ describe("Workspace in the left rail", () => {
     render(<RouteView route={parseRoute("#/gate") as PageRoute} needsProject={false} onScreen={() => undefined} />);
 
     expect(await screen.findByRole("heading", { name: "Review gate" })).toBeVisible();
-    expect(await screen.findByText("No review gate runs yet")).toBeVisible();
+    expect(await screen.findByText("No review gate runs")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open Reviews" })).toBeVisible();
     await waitFor(() => expect(window.location.hash).toBe("#/pulls?tab=gate"));
     expect(screen.getByRole("tab", { name: "Pull requests" })).toBeVisible();
     expect(screen.getByRole("tab", { name: "Review gate" })).toHaveAttribute("aria-selected", "true");
