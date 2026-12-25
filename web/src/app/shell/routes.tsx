@@ -9,8 +9,7 @@ import { useWorkspace } from "../../product/state/workspace";
 import { useExplorer } from "../../features/workspace/explorer/store";
 import { DraftPreviewScope, previewFiles, type PreviewScope } from "../../product/state/navigation/filePreview";
 import { isFileTab, parseFileTab, useUi } from "../../product/state/ui";
-import { Empty, Loading, NarrowBack } from "../../product/ui/states";
-import { LinkButton } from "../../ui/controls";
+import { Loading, MissingPage, NarrowBack } from "../../product/ui/states";
 import { redirect, routeHref, useRoute, type Route } from "../../product/state/route";
 import { ScreenBoundary } from "./ScreenBoundary";
 
@@ -321,15 +320,6 @@ function PageScreen({ route, needsProject }: { route: Exclude<PageRoute, { name:
     case "trust":
       return <TrustFolder projectId={route.projectId} threadId={route.threadId} />;
     case "not-found":
-      // An address that names no screen says so, in the same empty state every page already uses for a
-      // subject that is not there (Engineer Designs, "Loading, empty and error": a plain empty state with
-      // one action). No not-found frame exists in the designs, so nothing new is drawn here.
-      return (
-        <div className="page page-centered">
-          <Empty title="Page not found">
-            <LinkButton href={routeHref({ name: "home" })}>Back to workspace</LinkButton>
-          </Empty>
-        </div>
-      );
+      return <MissingPage />;
   }
 }

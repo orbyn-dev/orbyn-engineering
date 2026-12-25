@@ -3,6 +3,7 @@ import { bridge } from "../api/bridge";
 import { ApiFailure, api, setUnauthorizedHandler } from "../api/client";
 import { followEnvironmentTheme } from "../api/environmentEvents";
 import { followShell, readShellStatus } from "../api/shell";
+import { BootWindowBar } from "./WindowControls";
 import { adoptEnvironmentTheme } from "./environmentTheme";
 import { toFailure } from "../lib/useAsync";
 import { useUi, applyTheme } from "../product/state/ui";
@@ -54,6 +55,10 @@ function launcherWindowRoute(hash: string): "menubar" | "quick-launcher" | null 
   if (hash === "#/menubar") return "menubar";
   if (hash === "#/quick-launcher") return "quick-launcher";
   return null;
+}
+
+function isMainWindow(hash: string): boolean {
+  return !matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) && !isComputerOverlayRoute(hash);
 }
 
 function isLivePillRoute(hash: string): boolean {
@@ -163,7 +168,7 @@ export function App() {
     return <LivePillHost />;
   }
   return <>
-    {bridge()?.invoke && !matchPreviewWindowRoute(hash) && !launcherWindowRoute(hash) && !isComputerOverlayRoute(hash) ? (
+    {bridge()?.invoke && isMainWindow(hash) ? (
       <DeferredHost load={loadCodeQuitGuard} />
     ) : null}
     <BootedApp />
@@ -247,26 +252,31 @@ function BootedApp() {
     }, auxiliary);
   }, [ready]);
 
+  const bootBar = isMainWindow(window.location.hash) ? <BootWindowBar /> : null;
   switch (boot.state) {
     case "loading":
-      return (
-        <Splash label="Connecting to Orbyn" />
-      );
+      return <>{bootBar}<Splash label="Connecting to Orbyn" /></>;
     case "sign-in":
       // Sign-in is its own chunk, so the boot screen keeps the splash until its code arrives, and a chunk
       // that does not arrive is answered by the boundary rather than by a blank window.
       return (
-        <ScreenBoundary>
-          <Suspense fallback={<Splash label="Connecting to Orbyn" />}>
-            <SignIn onSignedIn={start} />
-          </Suspense>
-        </ScreenBoundary>
+        <>
+          {bootBar}
+          <ScreenBoundary>
+            <Suspense fallback={<Splash label="Connecting to Orbyn" />}>
+              <SignIn onSignedIn={start} />
+            </Suspense>
+          </ScreenBoundary>
+        </>
       );
     case "failed":
       return (
-        <main className="boot">
-          <ErrorState title="Can't reach Orbyn" failure={boot.failure} onRetry={start} />
-        </main>
+        <>
+          {bootBar}
+          <main className="boot">
+            <ErrorState page title="Can't reach Orbyn" failure={boot.failure} onRetry={start} />
+          </main>
+        </>
       );
     case "ready": {
       if (isComputerOverlayRoute(window.location.hash)) {

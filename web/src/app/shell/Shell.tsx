@@ -420,7 +420,7 @@ export function Shell() {
       }}>
         Skip to content
       </a>
-      <TitleBar layout={layout} navShown={settingsVisible ? settingsSidebarShown : showNav} drawerNav={navDrawer} code={integratedIde && !settingsVisible} settings={settingsVisible} />
+      <TitleBar layout={layout} navShown={settingsVisible ? settingsSidebarShown : showNav} drawerNav={navDrawer} code={integratedIde && !settingsVisible} settings={settingsVisible} hideModeSwitch={needsProject && (route.name === "home" || route.name === "welcome")} />
       {navDrawer && overlaid ? <div className="drawer-scrim" aria-hidden onClick={dismissDrawer} /> : null}
       {navMounted ? (
         navDrawer ? (

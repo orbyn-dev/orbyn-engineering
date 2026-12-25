@@ -5,7 +5,7 @@ import { NETWORK_ERROR } from "../../api/client";
 import { routeHref, type Route } from "../state/route";
 import { useLayoutWidth } from "../../lib/useLayout";
 import { useWaited } from "../../lib/motion";
-import { Button } from "../../ui/controls";
+import { Button, LinkButton } from "../../ui/controls";
 import { Logo } from "./Logo";
 
 /** A static skeleton, drawn only if the wait outlasts 400 ms. The label is read at once. */
@@ -35,16 +35,40 @@ export function Splash({ label }: { label: string }) {
   );
 }
 
+/** Full-page recovery surfaces own the screen heading. Inline errors and empty lists do not. */
+function RecoveryPage({ title, children, alert }: { title: string; children: ReactNode; alert?: boolean }) {
+  return (
+    <div className="recovery-page" role={alert ? "alert" : undefined}>
+      <Logo size={48} />
+      <h1 tabIndex={-1} data-page-title>{title}</h1>
+      {children}
+    </div>
+  );
+}
+
+export function MissingPage({ project = false }: { project?: boolean }) {
+  return (
+    <RecoveryPage title={project ? "Project not found" : "Page not found"}>
+      <p>{project ? "It may have been removed." : "The project may have moved, or you may no longer have access."}</p>
+      <LinkButton tone="primary" href={routeHref({ name: "home" })}>
+        {project ? "Go to threads" : "Back to workspace"}
+      </LinkButton>
+    </RecoveryPage>
+  );
+}
+
 export function ErrorState({
   title,
   failure,
   onRetry,
   compact,
+  page,
 }: {
   title: string;
   failure: ApiFailure;
   onRetry?: () => void;
   compact?: boolean;
+  page?: boolean;
 }) {
   const code = (failure.code ?? "").trim();
   const showDetails =
@@ -52,20 +76,29 @@ export function ErrorState({
     code !== NETWORK_ERROR &&
     code !== "unknown" &&
     code !== "http_error";
+  const message = failure.code === NETWORK_ERROR ? "Check that the Orbyn service is running." : failure.message;
+  const details = showDetails ? (
+    <details>
+      <summary>Details</summary>
+      <code>{code}</code>
+    </details>
+  ) : null;
+  if (page) {
+    return (
+      <RecoveryPage title={title} alert>
+        <p>{message}</p>
+        {details}
+        {onRetry ? <Button tone="primary" onClick={onRetry}>Retry</Button> : null}
+      </RecoveryPage>
+    );
+  }
   return (
     <div className={compact ? "error-state error-compact" : "error-state"} role="alert">
       <AlertTriangle size={16} aria-hidden />
       <div className="error-text">
         <strong>{title}</strong>
-        <span>
-          {failure.code === NETWORK_ERROR ? "Check that the Orbyn service is running." : failure.message}
-        </span>
-        {showDetails ? (
-          <details>
-            <summary>Details</summary>
-            <code>{code}</code>
-          </details>
-        ) : null}
+        <span>{message}</span>
+        {details}
       </div>
       {onRetry ? (
         <Button small onClick={onRetry}>

@@ -19,7 +19,6 @@ import { commandShortcut, formatShortcut, useCommand } from "../product/shell/sh
 import { toggleSidebarDrawer } from "../product/shell/sidebarDrawer";
 import { useMediaQuery, type LayoutWidth } from "../lib/useLayout";
 import { useUi } from "../product/state/ui";
-import { Logo } from "../product/ui/Logo";
 import { useWaitingThreadIds } from "../product/state/waitingThreads";
 import { useWorkspace } from "../product/state/workspace";
 import { useFocusView } from "../product/shell/focusView";
@@ -121,8 +120,8 @@ function useWaitingCount(): number {
   );
 }
 
-/** The window's top line: the brand, the page it is on and page-level status. */
-export function TitleBar({ layout, navShown, drawerNav, code = false, settings = false }: { layout: LayoutWidth; navShown: boolean; drawerNav?: boolean; code?: boolean; settings?: boolean }) {
+/** The window’s navigation, workspace switch and page-level status. */
+export function TitleBar({ layout, navShown, drawerNav, code = false, settings = false, hideModeSwitch = false }: { layout: LayoutWidth; navShown: boolean; drawerNav?: boolean; code?: boolean; settings?: boolean; hideModeSwitch?: boolean }) {
   const phone = layout === "phone";
   const small = layout === "small";
   const useDrawer = drawerNav ?? (small || phone);
@@ -265,14 +264,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
         <ChevronRight size={16} aria-hidden />
       </button>
       </> : null}
-      {code ? (
-        <CodeTopBar layout={layout} narrow={narrowIde} />
-      ) : controls ? (
-        <span className="titlebar-brand">
-          <Logo size={20} />
-          Orbyn Engineering
-        </span>
-      ) : null}
+      {code ? <CodeTopBar layout={layout} narrow={narrowIde} /> : null}
       <span ref={end} className="titlebar-end">
         {account && (small || phone) ? <SyncTitleButton view={account.view} reload={account.reload} /> : null}
         <EnvironmentIdentity />
@@ -282,7 +274,7 @@ export function TitleBar({ layout, navShown, drawerNav, code = false, settings =
             {waiting} waiting on you
           </span>
         ) : null}
-        {!settings ? <IdeModeSwitch /> : null}
+        {!settings && (!hideModeSwitch || code) ? <IdeModeSwitch /> : null}
         {controls ? <WindowMenu code={code} /> : null}
         {controls ? <WindowControls /> : null}
       </span>

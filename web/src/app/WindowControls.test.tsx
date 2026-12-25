@@ -5,7 +5,7 @@ import type { MockApi } from "../../mock/api";
 import { runHandlers } from "../product/shell/shortcuts";
 import { installMockFetch } from "../test-support";
 import { TitleBar } from "./TitleBar";
-import { WindowControls } from "./WindowControls";
+import { BootWindowBar, WindowControls } from "./WindowControls";
 
 const shell = vi.hoisted(() => ({ attached: true }));
 
@@ -40,13 +40,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("keeps desktop dragging and caption controls available without a service", async () => {
+  const platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  const invoke = vi.fn();
+  const { container, rerender } = render(<BootWindowBar />);
+  expect(container).toBeEmptyDOMElement();
+  withBridge(invoke);
+  rerender(<BootWindowBar />);
+  const drag = container.querySelector(".titlebar-drag")!;
+  fireEvent.mouseDown(drag, { button: 0 });
+  expect(invoke).toHaveBeenCalledWith("plugin:window|start_dragging");
+  await userEvent.setup().click(screen.getByRole("button", { name: "Minimize" }));
+  expect(invoke).toHaveBeenCalledWith("plugin:window|minimize");
+  platform.mockReturnValue("MacIntel");
+  rerender(<BootWindowBar />);
+  expect(container.querySelector(".titlebar-lights")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Minimize" })).toBeNull();
+  platform.mockReturnValue("Linux x86_64");
+  rerender(<BootWindowBar />);
+  expect(container).toBeEmptyDOMElement();
+});
+
 it("shows window controls only for the Windows desktop frame", async () => {
   mock.patchInfo({ platform: "windows" });
   const windows = render(<TitleBar layout="wide" navShown />);
   expect(await screen.findByRole("button", { name: "Minimize" })).toBeInTheDocument();
   expect(windows.container.querySelector(".titlebar")).toHaveAttribute("data-frame", "windows");
   expect(windows.container.querySelector(".titlebar")).not.toHaveAttribute("data-lights");
-  expect(windows.container.querySelector(".titlebar-brand")).toHaveTextContent("Orbyn Engineering");
+  expect(windows.container.querySelector(".titlebar-brand, .titlebar .logo")).toBeNull();
+  expect(windows.container.querySelector(".titlebar")).not.toHaveTextContent("Orbyn Engineering");
   windows.unmount();
 
   shell.attached = false;

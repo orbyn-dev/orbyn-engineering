@@ -90,9 +90,32 @@
   white-space: normal;
 }
 .boot {
-  max-width: 480px;
-  margin: 15dvh auto 0;
-  padding: 0 16px;
+  height: 100dvh;
+  overflow: auto;
+}
+.recovery-page {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  align-items: center;
+  gap: 18px;
+  width: min(100% - 40px, 475px);
+  min-height: 100%;
+  margin: auto;
+  padding: 24px 3px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.recovery-page h1 {
+  margin: 0;
+  font-size: var(--text-page);
+}
+.recovery-page p {
+  margin: 0;
+  color: var(--color-muted);
+}
+.recovery-page > .btn {
+  border-radius: var(--radius-pill);
 }
 .standalone {
   display: flex;

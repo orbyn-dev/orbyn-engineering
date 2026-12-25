@@ -1,7 +1,7 @@
 import { useEffect } from "react";
-import { redirect, routeHref } from "../../product/state/route";
+import { redirect } from "../../product/state/route";
 import { useWorkspace, useVisibleProjects } from "../../product/state/workspace";
-import { ErrorState, Loading } from "../../product/ui/states";
+import { ErrorState, Loading, MissingPage } from "../../product/ui/states";
 import "./onboarding.css";
 
 /** Legacy project links resolve into a draft or a trust request, without creating a thread. */
@@ -26,19 +26,7 @@ export function EmptyProject({ projectId }: { projectId: string }) {
       <Loading label="Loading project" rows={3} />
     );
   }
-  if (!project) {
-    return (
-      <div className="empty-project">
-        <h1 tabIndex={-1} data-page-title>
-          Project not found
-        </h1>
-        <p>It may have been removed.</p>
-        <a className="back-link" href={routeHref({ name: "home" })}>
-          Go to threads
-        </a>
-      </div>
-    );
-  }
+  if (!project) return <MissingPage project />;
   if (!project.trusted) return null;
   if (list?.data == null) {
     return list?.error ? (

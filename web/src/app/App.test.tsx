@@ -19,9 +19,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-const go = (hash: string) => {
-  window.location.hash = hash;
-};
+const go = (hash: string) => { window.location.hash = hash; };
 
 const renderSettings = (page: string) => { go(`#/settings/${page}`); return render(<App />); };
 describe("App against the mock API", () => {
@@ -427,6 +425,7 @@ describe("App against the mock API", () => {
     const user = userEvent.setup();
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Open a project" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Workspace mode" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Open folder" }));
     const palette = await screen.findByRole("dialog", { name: "Command palette" });
     const field = await within(palette).findByLabelText("Folder path");
@@ -631,7 +630,8 @@ describe("App against the mock API", () => {
     mock.reset("offline");
     const user = userEvent.setup();
     render(<App />);
-    expect(await screen.findByText("Can't reach Orbyn")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Can't reach Orbyn" })).toBeVisible();
+    expect(screen.queryByLabelText("Window bar")).toBeNull();
     mock.reset("default");
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("navigation", { name: "Workspace" })).toBeInTheDocument();
@@ -1074,7 +1074,7 @@ describe("App against the mock API", () => {
   it("says an address names no screen instead of drawing another page", async () => {
     go("#/nonsense/deeper");
     render(<App />);
-    expect(await screen.findByText("Page not found")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
     // The address is kept, so the page can say what was asked for.
     expect(window.location.hash).toBe("#/nonsense/deeper");
     // The negative: the generic fallback (the draft home) is not drawn in its place.

@@ -63,33 +63,17 @@
 html.window-translucent[data-window-frame="windows"] .shell[data-nav][data-ide-integrated="true"]:not([data-settings="true"]):is([data-layout="wide"], [data-layout="xwide"]) > .titlebar[data-code="true"] {
   background: var(--surface-vibrancy-titlebar);
 }
-/* The name sits in the middle of the bar's own row only: in the shared row it would cover the page's title. */
-:root[data-window-frame="windows"] .shell:not([data-layout="wide"], [data-layout="xwide"]) > .titlebar > .titlebar-brand {
-  display: none;
-}
 /* The reading layout's drawer starts below the page header. */
 :root[data-window-frame="windows"][data-workspace="reading"] .shell:is([data-layout="wide"], [data-layout="xwide"]) .context:not([data-maximized]) {
   top: calc(var(--topbar-h) + 8px);
 }
-.titlebar > .titlebar-brand {
-  position: absolute;
-  left: 50%;
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  color: var(--color-text);
-  font-size: 14.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  translate: -50% 0;
-  /* Dragging the name drags the window. */
-  pointer-events: none;
+/* A service failure must not cover the frameless window's caption buttons. */
+.titlebar.boot-bar {
+  --titlebar-h: 44px;
+  position: relative;
 }
-/* Too narrow for the name to sit between the bar's two ends. */
-@media (max-width: 760px) {
-  .titlebar > .titlebar-brand {
-    display: none;
-  }
+.boot-bar + :is(.boot, .standalone) {
+  height: calc(100dvh - 44px);
 }
 /* The focus ring is drawn inside the buttons, so the window's edge never cuts it. */
 .titlebar[data-frame="windows"] .tbi:focus-visible,

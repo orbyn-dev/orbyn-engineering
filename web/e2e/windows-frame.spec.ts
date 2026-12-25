@@ -29,7 +29,7 @@ const boxOf = async (page: Page, selector: string) => {
 };
 
 for (const hash of ["#/issues", "#/pulls", "#/usage", "#/tasks", "#/skills", "#/threads/t-done"]) {
-  test(`the page starts below the bar and the name is centered (${hash})`, async ({ page }) => {
+  test(`the page starts below the bar with no decorative wordmark (${hash})`, async ({ page }) => {
     await openOnWindows(page, hash);
     expect((await boxOf(page, ".titlebar")).height).toBe(44);
     for (const part of [".main", ".sidebar"]) expect((await boxOf(page, part)).y, part).toBe(44);
@@ -40,9 +40,8 @@ for (const hash of ["#/issues", "#/pulls", "#/usage", "#/tasks", "#/skills", "#/
     }
     const content = hash === "#/issues" ? ".main .iss-toolbar" : ".main h1";
     expect((await boxOf(page, content)).y).toBeGreaterThanOrEqual(44);
-    const brand = await boxOf(page, ".titlebar-brand");
-    expect(brand.x + brand.width / 2).toBeCloseTo(640, 0);
-    await expect(page.locator(".titlebar-brand")).toHaveText("Orbyn Engineering");
+    await expect(page.locator(".titlebar-brand, .titlebar .logo")).toHaveCount(0);
+    await expect(page.locator(".titlebar")).not.toContainText("Orbyn Engineering");
     // The bar takes the sidebar's color over the sidebar and the page's color over the page.
     const color = (selector: string) => page.locator(selector).evaluate((node) => getComputedStyle(node).backgroundColor);
     const image = await page.locator(".titlebar").evaluate((node) => getComputedStyle(node).backgroundImage);
@@ -110,3 +109,24 @@ test("in a browser the bar still floats and nothing is larger", async ({ page })
   await expect(page.locator(".titlebar-brand")).toHaveCount(0);
   expect(await page.locator(".nav-row").first().evaluate((node) => getComputedStyle(node).fontSize)).toBe("13px");
 });
+
+for (const scenario of ["offline", "remote"] as const) {
+  test(`desktop boot keeps a draggable caption row without a service response (${scenario})`, async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "platform", { get: () => "Win32" });
+      Object.defineProperty(window, "__TAURI_INTERNALS__", {
+        value: { invoke: async (command: string) => {
+          if (command === "plugin:window|start_dragging") document.documentElement.dataset.dragged = "true";
+          return false;
+        } },
+      });
+    });
+    await page.goto(`/__mock/scenario/${scenario}?to=/%23/`);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    for (const selector of [".titlebar-drag", ".window-controls"]) expect((await boxOf(page, selector)).height).toBe(44);
+    await page.mouse.click(120, 20);
+    await expect(page.locator("html")).toHaveAttribute("data-dragged", "true");
+    await expect(page.getByRole("button", { name: "Minimize" })).toBeVisible();
+    await expect(page.locator(".titlebar .logo, .ide-mode-switch")).toHaveCount(0);
+  });
+}
