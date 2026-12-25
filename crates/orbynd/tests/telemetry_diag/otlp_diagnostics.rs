@@ -2,6 +2,7 @@
 //! restart, and see the request spans arrive at the collector, the send attempts in the history and the same requests in
 //! the local trace summary. The collector is a small in-test HTTP server, not a real backend.
 
+use super::diagnostics_reads::start_collector;
 use crate::support;
 
 use std::sync::{Arc, Mutex};
@@ -9,67 +10,19 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use support::{Options, Service, TempDir};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 
 type Seen = Arc<Mutex<Vec<(String, String)>>>;
 
 /// Answers 200 to everything except `/refuse`, which answers 503, and keeps each request's path and body.
 async fn collector() -> (String, Seen) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let seen: Seen = Arc::new(Mutex::new(Vec::new()));
-    let log = seen.clone();
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-            let log = log.clone();
-            tokio::spawn(async move {
-                let mut raw = Vec::new();
-                let mut chunk = [0u8; 8192];
-                let mut path = String::new();
-                loop {
-                    let read = stream.read(&mut chunk).await.unwrap_or(0);
-                    raw.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&raw).into_owned();
-                    if let Some((head, rest)) = text.split_once("\r\n\r\n") {
-                        let length = head
-                            .lines()
-                            .find_map(|line| {
-                                line.to_ascii_lowercase()
-                                    .strip_prefix("content-length:")
-                                    .and_then(|n| n.trim().parse::<usize>().ok())
-                            })
-                            .unwrap_or(0);
-                        if rest.len() >= length {
-                            path = head.split_whitespace().nth(1).unwrap_or("").to_owned();
-                            log.lock().unwrap().push((path.clone(), rest.to_owned()));
-                            break;
-                        }
-                    }
-                    if read == 0 {
-                        break;
-                    }
-                }
-                let status = if path == "/refuse" {
-                    "503 Service Unavailable"
-                } else {
-                    "200 OK"
-                };
-                let _ = stream
-                    .write_all(
-                        format!(
-                            "HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
-                        )
-                        .as_bytes(),
-                    )
-                    .await;
-            });
-        }
-    });
-    (base, seen)
+    start_collector(
+        |_, path, body| (path.to_owned(), body.to_owned()),
+        |path| if path == "/refuse" { 503 } else { 200 },
+    )
+    .await
 }
 
-fn fast() -> Options {
+pub(super) fn fast() -> Options {
     Options {
         env: vec![("ORBYN_TELEMETRY_INTERVAL_MS".to_owned(), "100".to_owned())],
         ..Options::default()
