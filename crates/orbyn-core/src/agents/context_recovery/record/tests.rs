@@ -272,12 +272,89 @@ fn observe_start_propagates_store_error_and_recovery_checks_fail_closed() {
         "retry_used must fail closed on DB read failure"
     );
 
-    // Dropping `threads` makes store.engine_session fail: observe_start must propagate Err.
+    // Dropping `threads` makes store.thread / store.engine_session fail: observe_start and
+    // current_generation must propagate Err.
     conn.execute_batch("DROP TABLE threads").unwrap();
     let err = observe_start(&store, &thread, "run-1", &route())
         .expect_err("observe_start must propagate engine_session store failure");
     assert!(
         matches!(err, crate::error::CoreError::Store(_)),
         "expected store error, got {err:?}"
+    );
+
+    let err = current_generation(&store, &thread.id, Some("run-1"))
+        .expect_err("current_generation must propagate store failure instead of returning unknown");
+    assert!(
+        matches!(err, crate::error::CoreError::Store(_)),
+        "expected store error, got {err:?}"
+    );
+}
+
+#[test]
+fn observe_terminal_propagates_store_error_instead_of_recording_stale() {
+    use crate::store::{NewProject, NewThread, Store};
+    use crate::testing::TempDir;
+
+    let dir = TempDir::new();
+    let db_path = dir.path().join("s.sqlite3");
+    let store = Store::open(&db_path, "test").unwrap();
+    let project = store
+        .add_project(NewProject {
+            path: dir.path().to_str().unwrap(),
+            name: "p",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let thread = store
+        .create_thread(NewThread {
+            project_id: project.id,
+            title: "t".into(),
+            engine: "claude".into(),
+            model: None,
+            cwd: dir.path().to_string_lossy().into_owned(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+
+    // Dropping `pull_watches` breaks `store.thread()` (hydrated_select) while leaving `threads`
+    // and `thread_events` intact. Pre-fix, `current_generation` swallowed the store error into
+    // `fresh:unknown:run-1` and `observe_terminal` wrote a false `StaleGeneration` row and
+    // returned `Ok(TerminalOutcome::Stale)`.
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    conn.execute_batch("DROP TABLE pull_watches").unwrap();
+
+    let err = current_generation(&store, &thread.id, Some("run-1"))
+        .expect_err("current_generation must propagate store.thread failure");
+    assert!(
+        matches!(err, crate::error::CoreError::Store(_)),
+        "expected store error, got {err:?}"
+    );
+
+    let mut tracker = RecoveryTracker::default();
+    let err = observe_terminal(
+        &store,
+        &thread,
+        "run-1",
+        "fresh:claude:run-1",
+        &route(),
+        &mut tracker,
+        RecoveryCode::NativeCompacted,
+        1,
+        &json!({"trigger": "auto"}),
+    )
+    .expect_err("observe_terminal must propagate store failure instead of recording Stale");
+    assert!(
+        matches!(err, crate::error::CoreError::Store(_)),
+        "expected store error, got {err:?}"
+    );
+    assert!(
+        latest_record(&store, &thread.id).is_none(),
+        "observe_terminal must not append a false stale_generation event on DB error"
     );
 }

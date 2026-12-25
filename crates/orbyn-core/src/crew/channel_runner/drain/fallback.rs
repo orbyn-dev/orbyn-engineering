@@ -107,20 +107,30 @@ impl Core {
             let target_route = self.recovery_route_for(&target.provider);
             if drops_compaction_capability(&source_route, &target_route) {
                 if let Ok(thread) = self.store.thread(&item.thread_id) {
-                    let generation = current_generation(&self.store, &thread.id, None);
-                    if let Err(error) = write_recovery(
-                        &self.store,
-                        &thread,
-                        None,
-                        &target_route,
-                        &generation,
-                        RecoveryCode::UnsupportedRoute,
-                        &RecoveryExtras {
-                            skip_owner_selected: true,
-                            ..Default::default()
-                        },
-                    ) {
-                        tracing::warn!(%error, "could not record a refused fallback route");
+                    match current_generation(&self.store, &thread.id, None) {
+                        Ok(generation) => {
+                            if let Err(error) = write_recovery(
+                                &self.store,
+                                &thread,
+                                None,
+                                &target_route,
+                                &generation,
+                                RecoveryCode::UnsupportedRoute,
+                                &RecoveryExtras {
+                                    skip_owner_selected: true,
+                                    ..Default::default()
+                                },
+                            ) {
+                                tracing::warn!(%error, "could not record a refused fallback route");
+                            }
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                %error,
+                                thread = %thread.id,
+                                "could not compute recovery generation for refused fallback route"
+                            );
+                        }
                     }
                 }
                 continue;

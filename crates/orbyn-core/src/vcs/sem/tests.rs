@@ -39,13 +39,8 @@ async fn missing_env_override_reports_unavailable_without_fallback() {
     let dir = TempDir::new();
     let missing = dir.path().join("missing-sem");
     let _guard = EnvVarGuard::set("ORBYN_SEM_BIN", missing.as_os_str());
-    let core = Core::open(CoreConfig::new(
-        dir.path().join("data"),
-        "http://127.0.0.1:1".into(),
-    ))
-    .unwrap();
 
-    let status = core.sem_status().await;
+    let status = sem_status().await;
     assert!(!status.available && status.local_only);
     assert_eq!(status.source, SemBinarySource::Unavailable);
     assert!(
@@ -156,13 +151,8 @@ async fn executes_fake_sem_binary_with_local_only_env() {
     let _bin = EnvVarGuard::set("ORBYN_SEM_BIN", script.as_os_str());
     let _tok = EnvVarGuard::set("SEM_CLOUD_TOKEN", std::ffi::OsStr::new("secret"));
     let _cloud = EnvVarGuard::set("SEM_CLOUD", std::ffi::OsStr::new("1"));
-    let core = Core::open(CoreConfig::new(
-        dir.path().join("data"),
-        "http://127.0.0.1:1".into(),
-    ))
-    .unwrap();
 
-    let status = core.sem_status().await;
+    let status = sem_status().await;
     assert!(status.available && status.version.as_deref() == Some("0.30.1"));
     let diff = sem_diff_in(&work, None, false).await.unwrap();
     assert!(diff.available && diff.changes.len() == 1);

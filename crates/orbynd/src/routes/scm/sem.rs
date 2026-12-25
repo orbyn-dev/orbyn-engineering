@@ -45,8 +45,8 @@ struct SemCertifyQuery {
     range: Option<String>,
 }
 
-async fn sem_status(State(state): State<AppState>) -> impl IntoResponse {
-    Json(state.core.sem_status().await)
+async fn sem_status() -> impl IntoResponse {
+    Json(orbyn_core::vcs::sem::sem_status().await)
 }
 
 async fn sem_diff(

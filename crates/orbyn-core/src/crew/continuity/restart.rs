@@ -60,8 +60,17 @@ impl Core {
             .filter(|run| run.state == RunState::Interrupted)
             .map(|run| run.id)
             .or_else(|| thread.active_run.as_ref().map(|run| run.id.clone()));
-        let generation =
-            crate::agents::context_recovery::current_generation(&self.store, id, run_id.as_deref());
+        let generation = match crate::agents::context_recovery::current_generation(
+            &self.store,
+            id,
+            run_id.as_deref(),
+        ) {
+            Ok(generation) => generation,
+            Err(error) => {
+                tracing::warn!(%error, thread = %id, "could not compute recovery generation for channel restart");
+                return true;
+            }
+        };
         let episode = latest_episode(&self.store, id);
         // Closed trust / revoked authority blocks recovery; never replay under old authority.
         // No checkpoint or PausedForOwner row is written under closed trust (the checkpoint API
@@ -201,7 +210,17 @@ impl Core {
             return;
         };
         let route = self.recovery_route_for(&thread.engine);
-        let generation = crate::agents::context_recovery::current_generation(&self.store, id, None);
+        let generation = match crate::agents::context_recovery::current_generation(
+            &self.store,
+            id,
+            None,
+        ) {
+            Ok(generation) => generation,
+            Err(error) => {
+                tracing::warn!(%error, thread = %id, "could not compute recovery generation for solo restart");
+                return;
+            }
+        };
         let episode = latest_episode(&self.store, id);
         let extras = || RecoveryExtras {
             episode: episode.as_deref(),
