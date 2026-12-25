@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { terminalTheme } from "../TerminalPanel";
+import { terminalTheme } from "../../../../product/terminal";
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 

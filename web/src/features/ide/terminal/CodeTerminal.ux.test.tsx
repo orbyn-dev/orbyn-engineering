@@ -250,7 +250,7 @@ afterEach(() => {
   Reflect.deleteProperty(document, "fonts");
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.removeAttribute("data-preset");
-  document.documentElement.style.removeProperty("--color-raised");
+  document.documentElement.style.removeProperty("--color-background");
   document.documentElement.style.removeProperty("--color-text");
   document.documentElement.style.removeProperty("--ansi-green");
   useUi.setState({ typography: originalTypography });
@@ -262,7 +262,7 @@ describe("CodeTerminal theme, sizing, fonts, and full PTY UX", () => {
     const fontsReady = new Promise<void>((resolve) => { resolveFonts = resolve; });
     Object.defineProperty(document, "fonts", { configurable: true, value: { ready: fontsReady } });
 
-    document.documentElement.style.setProperty("--color-raised", "#ffffff");
+    document.documentElement.style.setProperty("--color-background", "#ffffff");
     document.documentElement.style.setProperty("--color-text", "#141414");
     document.documentElement.style.setProperty("--ansi-green", "#166534");
 
@@ -293,7 +293,7 @@ describe("CodeTerminal theme, sizing, fonts, and full PTY UX", () => {
     expect(fit.fits).toBe(1);
     expect(FakeSocket.instances[0]!.sent).toContain(JSON.stringify({ cols: 80, rows: 24 }));
 
-    document.documentElement.style.setProperty("--color-raised", "#161616");
+    document.documentElement.style.setProperty("--color-background", "#161616");
     document.documentElement.setAttribute("data-theme", "dark");
     document.documentElement.setAttribute("data-preset", "dim");
     await waitFor(() => expect(term.options.theme).toMatchObject({ background: "#161616" }));
