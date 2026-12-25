@@ -57,7 +57,7 @@ async fn provider_discovery_panic_returns_internal_error() {
 async fn provider_list_uses_cached_statuses() {
     let dir = TempDir::new();
     let engines = manager(&dir);
-    *engines.statuses.lock().await = Some(Vec::new());
+    engines.statuses.seed(Vec::new());
     let actual = engines.provider_list().await.unwrap();
     let expected = crate::agents::provider_list::list(
         &[],
@@ -553,3 +553,5 @@ async fn saving_pi_instances_refuses_invalid_launch_arguments_and_accepts_valid_
         Err(CoreError::Invalid(_))
     ));
 }
+
+mod concurrent;

@@ -424,38 +424,13 @@ fn rows(
         .collect()
 }
 
-impl Core {
-    pub async fn scoped_preferences(
-        &self,
-        query: &ScopedPreferencesQuery,
-    ) -> Result<ScopedPreferencesResult> {
-        let requested = keys(&query.keys)?;
-        let catalog = self.project_scope_catalog(&query.scope).await?;
-        crate::project::project_scopes::selected_members(&catalog)?;
-        let snapshot = self.store.settings_snapshot()?;
-        crate::project::project_scopes::fence_members(
-            &snapshot.projects,
-            &catalog,
-            &self.workspace.root()?,
-        )?;
-        let ids = crate::project::project_scopes::selected_members(&catalog)?;
-        let files = observe_files(&snapshot, ids.iter().map(String::as_str))?;
-        let result = ScopedPreferencesResult {
-            rows: rows(&snapshot, &files, &catalog, &requested)?,
-            catalog,
-        };
-        if serde_json::to_vec(&result)?.len() > MAX_RESPONSE_BYTES {
-            return Err(CoreError::Invalid(
-                "This settings scope is too large.".into(),
-            ));
-        }
-        Ok(result)
-    }
+mod read;
 
-    pub async fn change_scoped_preferences(
+impl Core {
+    pub async fn change_scoped_preferences_encoded(
         &self,
         change: &ScopedPreferencesChange,
-    ) -> Result<ScopedPreferencesResult> {
+    ) -> Result<(ScopedPreferencesResult, Vec<u8>)> {
         if change.edits.is_empty() {
             return Err(CoreError::Invalid("Choose settings to change.".into()));
         }
@@ -472,8 +447,7 @@ impl Core {
         if catalog.version != change.membership_version {
             return Err(CoreError::SettingsConflict);
         }
-        let before = self.store.settings_snapshot()?;
-        let files = observe_files(&before, ids.iter().map(String::as_str))?;
+        let (before, files) = self.preference_snapshot(&ids).await?;
         let root = self.workspace.root()?;
         let targets: Vec<Option<&str>> = if ids.is_empty() {
             vec![None]
@@ -636,7 +610,7 @@ impl Core {
         if change.edits.contains_key("prefer_saved_login") {
             self.apply_login_preference()?;
         }
-        self.scoped_preferences(&ScopedPreferencesQuery {
+        self.scoped_preferences_encoded(&ScopedPreferencesQuery {
             scope: change.scope.clone(),
             keys: requested,
         })

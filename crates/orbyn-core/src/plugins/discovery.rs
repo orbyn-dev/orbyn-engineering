@@ -45,7 +45,33 @@ pub(super) fn discover_installed_plugins(core: &Core) -> Vec<PluginDescriptor> {
     let profile_dir = resolve_instance_dirs(&core.config.data_dir, DEFAULT_INSTANCE_ID).profile;
     let user_home = production_user_home();
     let trackers = collect_connector_trackers(core);
-    discover_from_roots(Some(&profile_dir), user_home.as_deref(), &trackers)
+    let mut paths = vec![
+        profile_dir.join("config/plugins"),
+        profile_dir.join("config/config.json"),
+    ];
+    if let Some(home) = &user_home {
+        paths.extend(
+            [
+                ".gemini/config/plugins",
+                ".gemini/config/config.json",
+                ".claude/plugins/installed_plugins.json",
+                ".claude/settings.json",
+                ".claude.json",
+                ".codex/config.toml",
+            ]
+            .map(|p| home.join(p)),
+        );
+    }
+    let key = crate::app::discovery::stamps(paths);
+    let installed = core.discovery.plugins.read(key, || {
+        discover_from_roots(Some(&profile_dir), user_home.as_deref(), &[])
+    });
+    let mut found = installed
+        .into_iter()
+        .map(|item| (item.id.clone(), item))
+        .collect();
+    discover_connectors(&trackers, &mut found);
+    found.into_values().collect()
 }
 
 #[cfg(not(test))]
@@ -60,9 +86,8 @@ fn production_user_home() -> Option<PathBuf> {
 fn collect_connector_trackers(core: &Core) -> Vec<TrackerConnection> {
     let mut trackers = core.store.tracker_connections().unwrap_or_default();
     let mut seen: HashSet<_> = trackers.iter().map(|conn| conn.tracker).collect();
-    for project in core.store.list_projects().unwrap_or_default() {
-        if let Ok(Some(binding)) = core.store.project_issue_tracker(&project.id)
-            && let Some(kind) = tracker_of(&binding.tracker)
+    for binding in core.store.project_issue_trackers().unwrap_or_default() {
+        if let Some(kind) = tracker_of(&binding.tracker)
             && seen.insert(kind)
         {
             trackers.push(TrackerConnection {

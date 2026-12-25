@@ -99,7 +99,25 @@ impl Core {
         checkout: &Path,
         trusted: bool,
     ) -> Vec<(String, String)> {
-        match family {
+        let key = (
+            family.to_owned(),
+            checkout.to_path_buf(),
+            trusted,
+            crate::app::discovery::stamps(
+                [
+                    ".gemini/skills",
+                    ".claude/skills",
+                    ".fx/skills",
+                    "skills",
+                    ".pi/skills",
+                    ".agents/skills",
+                ]
+                .into_iter()
+                .filter(|_| trusted)
+                .map(|dir| checkout.join(dir)),
+            ),
+        );
+        self.discovery.skills.read(key, || match family {
             "antigravity" => self
                 .antigravity_skills(checkout, trusted)
                 .into_iter()
@@ -121,7 +139,7 @@ impl Core {
                 .map(|skill| (skill.name, skill.description))
                 .collect(),
             _ => Vec::new(),
-        }
+        })
     }
 
     /// The Claude CLI's own skills for this thread: its config directory, the start

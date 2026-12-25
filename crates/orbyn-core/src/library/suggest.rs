@@ -128,10 +128,10 @@ enum Read {
 }
 
 /// `.orbyn/<name>` as the HEAD commit holds it. A symlink, a non-file or one over the cap is a problem and is not read.
-async fn committed(root: &Path, name: &str) -> Read {
+async fn committed(root: &Path, name: &str, revision: &str) -> Read {
     let path = format!(".orbyn/{name}");
     let Ok(listing) =
-        git_hardened_capped(root, &["ls-tree", "-l", "HEAD", "--", &path], 4096).await
+        git_hardened_capped(root, &["ls-tree", "-l", revision, "--", &path], 4096).await
     else {
         return Read::Absent;
     };
@@ -178,7 +178,7 @@ impl Core {
 
     /// `GET /api/projects/{id}/library/suggestions`.
     pub async fn library_suggestions(&self, project_id: &str) -> Result<Suggestions> {
-        let mut answer = Suggestions {
+        let answer = Suggestions {
             workflows: Vec::new(),
             prompts: Vec::new(),
             env_sets: Vec::new(),
@@ -187,6 +187,28 @@ impl Core {
         let Some(root) = self.suggestion_root(project_id)? else {
             return Ok(answer);
         };
+        let Ok(head) = git_hardened_capped(&root, &["rev-parse", "--verify", "HEAD"], 128).await
+        else {
+            return Ok(answer);
+        };
+        let head = String::from_utf8_lossy(&head).trim().to_owned();
+        if !matches!(head.len(), 40 | 64) || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(answer);
+        }
+        let key = crate::util::swr::key(&[project_id, &head]);
+        self.discovery
+            .suggestions
+            .get(&key, "library-suggestions", false, move || async move {
+                Self::read_suggestions(&root, &head, answer).await
+            })
+            .await
+    }
+
+    async fn read_suggestions(
+        root: &Path,
+        head: &str,
+        mut answer: Suggestions,
+    ) -> Result<Suggestions> {
         let problem = |file: &str, index: usize, code: &str| SuggestionProblem {
             file: file.to_owned(),
             index: u32::try_from(index).unwrap_or(u32::MAX),
@@ -199,7 +221,7 @@ impl Core {
             (PROMPTS, "prompts", MAX_PROMPTS),
             (ENV_SETS, "env_sets", MAX_ENV_SETS),
         ] {
-            let text = match committed(&root, file).await {
+            let text = match committed(root, file, head).await {
                 Read::Absent => continue,
                 Read::Problem(code) => {
                     answer.problems.push(problem(file, 0, code));
@@ -284,7 +306,7 @@ impl Core {
                 ));
             }
         };
-        let Read::Text(text) = committed(&root, file).await else {
+        let Read::Text(text) = committed(&root, file, "HEAD").await else {
             return Err(CoreError::NotFound("suggestion".into()));
         };
         let entries = file_entries(&text, key)

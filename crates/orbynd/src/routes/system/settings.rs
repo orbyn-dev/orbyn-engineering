@@ -117,21 +117,31 @@ async fn scoped_preferences(
     State(state): State<AppState>,
     ApiJson(query): ApiJson<orbyn_contracts::ScopedPreferencesQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.scoped_preferences(&query).await?))
+    let (_, body) = state.core.scoped_preferences_encoded(&query).await?;
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        body,
+    ))
 }
 
 async fn change_scoped_preferences(
     State(state): State<AppState>,
     ApiJson(change): ApiJson<orbyn_contracts::ScopedPreferencesChange>,
 ) -> ApiResult<impl IntoResponse> {
-    let result = state.core.change_scoped_preferences(&change).await?;
+    let (_, body) = state
+        .core
+        .change_scoped_preferences_encoded(&change)
+        .await?;
     if change
         .edits
         .contains_key(orbyn_core::agents::engines::instances::PREFERENCE)
     {
         state.core.engines.instances_changed().await;
     }
-    Ok(Json(result))
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        body,
+    ))
 }
 
 async fn preferences(

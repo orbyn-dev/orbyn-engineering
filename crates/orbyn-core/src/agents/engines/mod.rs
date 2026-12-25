@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use orbyn_contracts::{AuthState, CustomEngine, EngineTier, InstallerKind};
-use orbyn_contracts::{EngineModels, EngineStatus, EngineUpdateProgress};
+use orbyn_contracts::{EngineModels, EngineUpdateProgress};
 
 pub(in crate::agents::engines) use self::escapes::strip_escapes;
 #[cfg(test)]
@@ -144,7 +144,7 @@ pub struct EngineManager {
     /// cannot replace the command until the operation has settled.
     native_operations: Arc<Mutex<HashSet<String>>>,
     installer_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    statuses: tokio::sync::Mutex<Option<Vec<EngineStatus>>>,
+    statuses: manager::status::StatusCache,
     models: tokio::sync::Mutex<HashMap<String, CachedModels>>,
     /// What `models` answers from while a fresher list is read in the background, so a
     /// screen or a turn never waits on an engine's process.
@@ -337,7 +337,7 @@ impl EngineManager {
             warm: Mutex::new(HashMap::new()),
             warming: Arc::new(Mutex::new(0)),
             progress: tokio::sync::broadcast::channel(256).0,
-            statuses: tokio::sync::Mutex::new(None),
+            statuses: Default::default(),
             models: tokio::sync::Mutex::new(HashMap::new()),
             model_reads: crate::util::swr::Swr::<EngineModels>::new(
                 MODELS_FRESH,

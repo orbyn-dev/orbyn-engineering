@@ -258,6 +258,19 @@ folders. A failed or partial catalog leaves an unobserved checkout in its own fo
 instead of hiding it or widening a group, and grouping changes no registration,
 trust or project file.
 
+Settings reads may share a scope catalog for 250 ms and refresh it in the
+background for another 250 ms. Store writes change the cache key. Direct catalog
+reads and edit fences request a fresh observation. File reads run on blocking
+workers and the HTTP response reuses the bytes checked against the size limit.
+
+Engine list probes run concurrently. The cache serves its last list during
+refresh and discards probes invalidated by credential or login PATH changes.
+Automatic version lookups use the last known version while network reads finish.
+An explicit refresh waits for the result. Plugin and skill listings reuse local
+metadata for up to 500 ms, with separate skill keys per checkout, family and
+trust decision. Repository suggestions check project trust and HEAD before reuse.
+Copying a suggestion reads the current committed file again.
+
 A run that fails on a usage or rate limit leaves a limit on its thread: the engine's
 words, when it stopped and the reset if the engine gave one. Any new run, settle or
 archive clears it. With a reset in the future, `auto_resume_limited_threads` schedules a

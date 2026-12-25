@@ -2,6 +2,7 @@
 
 mod config;
 mod crew_runtime;
+pub(crate) mod discovery;
 mod facade;
 pub(crate) mod kernel;
 mod owner_lock;
@@ -84,8 +85,8 @@ pub struct Core {
     /// The last lists of tools and connectors each engine reported.
     /// What each engine's tools check last said, served at once while it is asked again.
     pub(crate) health_reads: crate::util::swr::Swr<orbyn_contracts::DependencyHealth>,
-    /// The project scope catalog's observations, shared by the settings reads that
-    /// ask together. No answer is kept between calls (`project_scopes`).
+    pub(crate) discovery: discovery::Discovery,
+    /// Briefly shared by settings reads. Mutation paths force observation.
     pub(crate) project_scope_reads: crate::util::swr::Swr<orbyn_contracts::ProjectScopeCatalog>,
     /// The explorer's worktree lists and Git statuses, served from the last known value.
     pub explorer: Arc<crate::project::explorer::ExplorerReads>,
@@ -397,15 +398,12 @@ impl Core {
                 2,
             )
             .same_as(crate::operations::health::same_health),
-            // Concurrent identical scope reads share one observation; a completed one is
-            // never served, so every settings read still observes the workspace now.
-            project_scope_reads:
-                crate::util::swr::Swr::<orbyn_contracts::ProjectScopeCatalog>::new(
-                    Duration::ZERO,
-                    Duration::ZERO,
-                    8,
-                )
-                .keeping(|_| false),
+            discovery: Default::default(),
+            project_scope_reads: crate::util::swr::Swr::new(
+                Duration::from_millis(250),
+                Duration::from_millis(500),
+                8,
+            ),
             tool_reads: crate::util::swr::Swr::<Option<orbyn_contracts::EngineTools>>::new(
                 crate::agents::engine_tools::TOOLS_FRESH,
                 crate::agents::engine_tools::TOOLS_MAX_AGE,
