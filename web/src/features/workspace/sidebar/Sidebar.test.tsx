@@ -501,12 +501,11 @@ it("centers narrow trailing indicators, aligns 2-line row-rest, and tightens nes
   expect(body).toMatch(/\.sidebar \.teammate-row \.row-trailing\s*\{\s*align-self:\s*center;\s*padding-top:\s*0;\s*\}/);
 });
 
-it("exposes project grouping, project order, thread order, working section, and wrap long titles in the sidebar display menu", async () => {
+it("exposes project grouping, project order, thread order, and wrap long titles in the sidebar display menu without a dead working section toggle", async () => {
   useUi.setState({
     projectGrouping: "separate",
     projectSort: "updated_at",
     threadSort: "updated_at",
-    workingSection: false,
     multilineRows: false,
   });
   render(<Sidebar route={{ name: "home" }} />);
@@ -518,13 +517,11 @@ it("exposes project grouping, project order, thread order, working section, and 
   expect(trigger).toHaveAttribute("aria-expanded", "true");
 
   const menu = screen.getByRole("menu", { name: "Sidebar display options" });
-  const workingItem = within(menu).getByRole("menuitemcheckbox", { name: "Working section" });
+  expect(within(menu).queryByRole("menuitemcheckbox", { name: "Working section" })).toBeNull();
+  expect(within(menu).queryByText("Working section")).toBeNull();
   const wrapItem = within(menu).getByRole("menuitemcheckbox", { name: "Wrap long chat titles" });
-  expect(workingItem).toHaveAttribute("aria-checked", "false");
   expect(wrapItem).toHaveAttribute("aria-checked", "false");
-  fireEvent.click(workingItem);
   fireEvent.click(wrapItem);
-  expect(useUi.getState().workingSection).toBe(true);
   expect(useUi.getState().multilineRows).toBe(true);
 
   const groupingTrigger = within(menu).getByRole("menuitem", { name: "Project grouping" });
