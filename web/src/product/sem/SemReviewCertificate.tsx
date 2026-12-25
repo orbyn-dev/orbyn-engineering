@@ -73,7 +73,7 @@ export function SemReviewCertificate({
           <div className="sem-cert-who">
             {headerIcon}
             <b>Review Certificate</b>
-            <span className="sem-cert-local-pill">Local sem</span>
+            <span className="sem-cert-local-pill">Local check</span>
           </div>
         </div>
         <div className="sem-cert-loading">Computing local review certificate…</div>
@@ -92,7 +92,7 @@ export function SemReviewCertificate({
           <div className="sem-cert-who">
             {headerIcon}
             <b>Review Certificate</b>
-            <span className="sem-cert-local-pill">Local sem</span>
+            <span className="sem-cert-local-pill">Local check</span>
           </div>
         </div>
         <div className="sem-cert-fallback">
@@ -101,9 +101,7 @@ export function SemReviewCertificate({
         <div className="sem-cert-foot">
           <span className="sem-cert-foot-l">
             <Lock size={12} aria-hidden="true" />
-            <span>
-              Local <code>sem certify</code> — zero uploads
-            </span>
+            <span>Verified locally — nothing uploaded</span>
           </span>
         </div>
       </article>
@@ -122,7 +120,7 @@ export function SemReviewCertificate({
         <div className="sem-cert-who">
           {headerIcon}
           <b>Review Certificate</b>
-          <span className="sem-cert-local-pill">Local sem</span>
+          <span className="sem-cert-local-pill">Local check</span>
         </div>
         <div className="sem-cert-hd-r">
           <span className="sem-cert-sum">
@@ -214,9 +212,7 @@ export function SemReviewCertificate({
       <div className="sem-cert-foot">
         <span className="sem-cert-foot-l">
           <Lock size={12} aria-hidden="true" />
-          <span>
-            Local <code>sem certify</code> — zero uploads
-          </span>
+          <span>Verified locally — nothing uploaded</span>
         </span>
         <span className="sem-cert-digest" title="Local certificate digest">
           digest {digest}

@@ -30,7 +30,8 @@ describe("CrewSurface", () => {
     const heading = screen.getByRole("heading", { level: 1, name: "Crew is turned off" });
     expect(heading).toHaveAttribute("data-page-title");
     expect(heading).toHaveAttribute("tabindex", "-1");
-    expect(screen.getByRole("link", { name: "Open Settings › Crew & Bots" })).toHaveAttribute("href", "#/settings/crew");
+    expect(screen.getByRole("link", { name: "Enable in Settings" })).toHaveAttribute("href", "#/settings/crew");
+    expect(screen.queryByText(/Turn on Crew in Settings/)).toBeNull();
     expect(screen.queryByRole("tablist")).toBeNull();
   });
 
@@ -117,7 +118,10 @@ describe("CrewSurface", () => {
     ], loading: false, error: null } });
     window.location.hash = "#/crew/activity?filter=reviewer&view=merge-queue";
     render(<CrewSurface tab="activity" />);
-    expect(await screen.findByText("task-keys")).toBeVisible();
+    expect(await screen.findByText("Keys")).toBeVisible();
+    expect(screen.queryByText("task-keys")).toBeNull();
+    expect(screen.queryByText("How the queue works")).toBeNull();
+    expect(screen.queryByText("Merging is code")).toBeNull();
     expect(screen.getByRole("region", { name: "Merge queue" })).toBeVisible();
 
     const user = userEvent.setup();

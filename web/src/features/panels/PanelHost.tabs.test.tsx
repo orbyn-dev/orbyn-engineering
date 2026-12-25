@@ -334,7 +334,7 @@ describe("surface tabs", () => {
     const region = await screen.findByRole("region", { name: "Crew" });
     expect(within(region).getByRole("tab", { name: "Merge queue" })).toHaveAttribute("aria-selected", "true");
     const queue = await within(region).findByRole("region", { name: "Merge queue" });
-    expect(within(queue).getByText("task-keys")).toBeVisible();
+    expect(within(queue).getByText("Keys")).toBeVisible(); expect(within(queue).queryByText("task-keys")).toBeNull();
     expect(within(queue).getByText("Re-checking combined")).toBeVisible();
     expect(useCrewPanelFocus.getState().view).toBeNull();
   });

@@ -146,7 +146,7 @@ describe("Return Briefing run rows", () => {
     const runState = screen.getByRole("group", { name: "Run state" });
     expect(within(runState).getByText("Builder stopped")).toBeVisible();
     expect(within(runState).getByRole("link", { name: "Inspect" })).toHaveAttribute("href", "#/threads/t-1");
-    expect(screen.getByRole("heading", { name: "Return Briefing" })).toBeVisible();
+    expect(screen.getByText("Verified record")).toBeVisible();
     expect(auditA11y(container)).toEqual([]);
   });
 });

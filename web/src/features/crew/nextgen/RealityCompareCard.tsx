@@ -85,11 +85,11 @@ export function RealityCompareCard({
           <h3 className="cng-title">{outcomeTitle(run)}</h3>
           <div className="cng-tags">
             <span className="cng-tag cng-tag-muted">Base rev {run.baseRevision}</span>
-            <span className="cng-tag cng-tag-muted">Fixture {run.fixtureDigest}</span>
+            <span className="cng-tag cng-tag-muted">Same test suite</span>
           </div>
         </div>
         <p className="cng-body">
-          Compare the reported results for this base revision and fixture. {run.requirement}
+          Compare the reported results for this base revision. {run.requirement}
         </p>
       </div>
 

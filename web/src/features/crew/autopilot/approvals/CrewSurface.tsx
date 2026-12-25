@@ -76,9 +76,6 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
           <h1 className="empty-title" data-page-title tabIndex={-1}>
             Crew is turned off
           </h1>
-          <p className="lede">
-            Turn on Crew in Settings › Crew &amp; Bots to coordinate specialist teammates here.
-          </p>
           <LinkButton
             tone="primary"
             href={routeHref({ name: "settings", section: "crew" })}
@@ -89,7 +86,7 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
               }
             }}
           >
-            Open Settings › Crew &amp; Bots
+            Enable in Settings
           </LinkButton>
         </div>
       </div>
