@@ -1,5 +1,5 @@
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
@@ -11,53 +11,42 @@ use crate::crew::flow::scrub::Scrub;
 use crate::crew::wire_name;
 use crate::error::Result;
 use crate::plugins::kernel::CallCancel;
-use crate::store::NeedsYouTask;
+use crate::redaction::Redactor;
+use crate::store::{ManualCheckState, NeedsYouTask};
 use crate::util::format_unix;
 
 impl NeedsYouReader<'_> {
     pub(super) fn collect_task_needs_you(
         &self,
         (scope, cancel): (Scope<'_>, Option<CallCancel<'_>>),
-        titles: &mut Vec<(usize, String)>,
+        _person: &Arc<Redactor>,
         scrubs: &mut BTreeMap<String, Scrub>,
         seen: &mut BTreeSet<String>,
         items: &mut Vec<wire::NeedsYouItem>,
         stopped: &mut Vec<NeedsYouTask>,
     ) -> Result<()> {
         check_cancelled(cancel)?;
-        let refusals = self
+        let could_not_stop: Vec<_> = self
             .store
-            .crew_could_not_stop(scope.crew(), scope.project())?;
-        let batch = self.store.batch(
-            refusals
-                .iter()
-                .filter(|w| scope.keeps(w.project_id.as_deref(), &w.task.crew_id))
-                .map(|w| w.task.id.as_str()),
-            crate::store::CrewRead::Refusals,
-        )?;
-        for waiting in refusals {
-            if !scope.keeps(waiting.project_id.as_deref(), &waiting.task.crew_id) {
-                continue;
-            }
-            if !seen.insert(waiting.task.id.clone()) {
-                continue;
-            }
+            .crew_could_not_stop(scope.crew(), scope.project())?
+            .into_iter()
+            .filter(|w| {
+                scope.keeps(w.project_id.as_deref(), &w.task.crew_id)
+                    && seen.insert(w.task.id.clone())
+            })
+            .collect();
+        let cns_ids: Vec<String> = could_not_stop.iter().map(|w| w.task.id.clone()).collect();
+        let cns_briefs = self.store.crew_briefs_by_tasks(&cns_ids)?;
+        let mut cns_routes = self.store.crew_route_decisions_by_tasks(&cns_ids)?;
+        for waiting in could_not_stop {
             let kind = wire::NeedsYouKind::CouldNotStop;
-            let data = batch.get(&waiting.task.id)?;
-            let brief = &data.brief;
-            let route = data.routes.last();
-            let scrub = match scrubs.entry(waiting.task.crew_id.clone()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(self.scrub(&waiting.task.crew_id)?),
-            };
-            let name = brief
-                .as_ref()
-                .and_then(|brief| line(scrub.text(&brief.outcome, REASON_MAX)));
-            let engine = route.as_ref().map(|route| route.engine.as_str().to_owned());
-            let model = route
-                .as_ref()
-                .map(|route| scrub.text(route.model.as_str(), 80));
-            let task_kind = brief.as_ref().map(|brief| wire_name(&brief.kind));
+            let brief = cns_briefs.get(&waiting.task.id);
+            let route = cns_routes.get_mut(&waiting.task.id).and_then(Vec::pop);
+            let scrub = self.scrub_for(scrubs, &waiting.task.crew_id)?;
+            let name = brief.and_then(|b| line(scrub.text(&b.outcome, REASON_MAX)));
+            let engine = route.as_ref().map(|r| r.engine.as_str().to_owned());
+            let model = route.as_ref().map(|r| scrub.text(r.model.as_str(), 80));
+            let task_kind = brief.map(|b| wire_name(&b.kind));
             items.push(wire::NeedsYouItem {
                 id: waiting.task.id.clone(),
                 kind,
@@ -90,29 +79,32 @@ impl NeedsYouReader<'_> {
         // it comes before the task's other rules so one question is one item. The person answers it where every engine question
         // is answered, in the worker's thread.
         check_cancelled(cancel)?;
-        for wait in self
+        let worker_waits: Vec<_> = self
             .store
             .crew_worker_questions(scope.crew(), scope.project())?
-        {
-            if !scope.keeps(wait.project_id.as_deref(), &wait.task.crew_id)
-                || !seen.insert(wait.task.id.clone())
-            {
-                continue;
-            }
+            .into_iter()
+            .filter(|w| {
+                scope.keeps(w.project_id.as_deref(), &w.task.crew_id)
+                    && seen.insert(w.task.id.clone())
+            })
+            .collect();
+        let wq_ids: Vec<String> = worker_waits.iter().map(|w| w.task.id.clone()).collect();
+        let wq_briefs = self.store.crew_briefs_by_tasks(&wq_ids)?;
+        for wait in worker_waits {
             let kind = wire::NeedsYouKind::TaskNeedsPerson;
             let asked = worker_question_text(&wait.questions);
-            let scrub = match scrubs.entry(wait.task.crew_id.clone()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(self.scrub(&wait.task.crew_id)?),
+            let (reason, question, hidden) = {
+                let scrub = self.scrub_for(scrubs, &wait.task.crew_id)?;
+                // The scan decides for the whole text: when it hides a secret neither the question nor the reason is given.
+                let (question, hidden) = scrub.marked(&asked, QUESTION_MAX);
+                if hidden {
+                    (None, None, true)
+                } else {
+                    (line(scrub.text(&asked, REASON_MAX)), line(question), false)
+                }
             };
-            // The scan decides for the whole text: when it hides a secret neither the question nor the reason is given.
-            let (question, hidden) = scrub.marked(&asked, QUESTION_MAX);
-            let (reason, question) = if hidden {
-                (None, None)
-            } else {
-                (line(scrub.text(&asked, REASON_MAX)), line(question))
-            };
-            titles.push((items.len(), wait.task.id.clone()));
+            let name =
+                self.title_from_brief(scrubs, wq_briefs.get(&wait.task.id), &wait.task.crew_id)?;
             items.push(wire::NeedsYouItem {
                 id: wait.task.id.clone(),
                 kind,
@@ -121,7 +113,7 @@ impl NeedsYouReader<'_> {
                 since: wait.since,
                 dismissible: dismissible(kind),
                 reason,
-                name: None,
+                name,
                 engine: None,
                 model: None,
                 task_kind: None,
@@ -139,40 +131,43 @@ impl NeedsYouReader<'_> {
         }
 
         check_cancelled(cancel)?;
-        let places = self.store.crew_tasks_in_states(
+        let mut np_tasks = Vec::new();
+        for place in self.store.crew_tasks_in_states(
             &["needs_person", "stopped"],
             scope.crew(),
             scope.project(),
-        )?;
-        let batch = self.store.batch(
-            places
-                .iter()
-                .filter(|p| {
-                    p.task.state == "needs_person"
-                        && scope.keeps(p.project_id.as_deref(), &p.task.crew_id)
-                })
-                .map(|p| p.task.id.as_str()),
-            crate::store::CrewRead::NeedsYou,
-        )?;
-        for place in places {
+        )? {
             if !scope.keeps(place.project_id.as_deref(), &place.task.crew_id) {
                 continue;
             }
             if place.task.state == "stopped" {
                 stopped.push(place);
-                continue;
+            } else {
+                np_tasks.push(place);
             }
-            let data = batch.get(&place.task.id)?;
-            let kind = if data
-                .run
-                .as_ref()
-                .is_some_and(|r| r.last_report_run.is_none() && r.attempts == 0)
-                && data.fixes.is_empty()
-                && data.evidence.is_empty()
-                && data.gates.is_empty()
-            {
+        }
+        let np_ids: Vec<String> = np_tasks.iter().map(|p| p.task.id.clone()).collect();
+        let np_runs = self.store.crew_runs_by_tasks(&np_ids)?;
+        let np_fixes = self.store.crew_fixes_by_tasks(&np_ids)?;
+        let np_ev = self.store.crew_evidence_by_tasks(&np_ids)?;
+        let np_gates = self.store.crew_gates_by_tasks(&np_ids)?;
+        let np_checks = self.store.crew_manual_checks_by_tasks(&np_ids)?;
+        let np_results = self.store.crew_results_by_tasks(&np_ids)?;
+        let np_briefs = self.store.crew_briefs_by_tasks(&np_ids)?;
+        for place in np_tasks {
+            let tid = &place.task.id;
+            let awaiting_manual = np_checks
+                .get(tid)
+                .is_some_and(|cs| cs.iter().any(|c| c.state == ManualCheckState::Awaiting));
+            let kind = if Self::task_could_not_start_from_batch(
+                &place.task,
+                np_runs.get(tid),
+                np_fixes.get(tid).map_or(&[], Vec::as_slice),
+                np_ev.get(tid).map_or(&[], Vec::as_slice),
+                np_gates.get(tid).map_or(&[], Vec::as_slice),
+            ) {
                 wire::NeedsYouKind::CouldNotStart
-            } else if data.manual_waiting {
+            } else if awaiting_manual {
                 wire::NeedsYouKind::ManualCheck
             } else {
                 wire::NeedsYouKind::TaskNeedsPerson
@@ -180,21 +175,12 @@ impl NeedsYouReader<'_> {
             // The task's own scrubbed result first: for a task that could not start, that result is the refusal the person
             // acts on, and taking a kind's fixed words instead was hiding it from the Board card and the Inbox row.
             let (reason, question, question_hidden, undecided) = {
-                let scrub = match scrubs.entry(place.task.crew_id.clone()) {
-                    Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => entry.insert(self.scrub(&place.task.crew_id)?),
-                };
-                let (reason, question, hidden, undecided) = super::needs_you_reason(
-                    data.results
-                        .iter()
-                        .rfind(|r| r.state == wire::ResultState::NeedsPerson)
-                        .map(|r| r.summary.as_str()),
+                let scrub = self.scrub_for(scrubs, &place.task.crew_id)?;
+                let (reason, question, hidden, undecided) = Self::reason_from_results(
+                    np_results.get(tid).map_or(&[], Vec::as_slice),
                     scrub,
                 );
-                let reason = match reason {
-                    Some(reason) => Some(reason),
-                    None => fixed_reason(kind).map(str::to_owned),
-                };
+                let reason = reason.or_else(|| fixed_reason(kind).map(str::to_owned));
                 let asked = (kind == wire::NeedsYouKind::TaskNeedsPerson).then_some(question);
                 (
                     reason,
@@ -204,10 +190,8 @@ impl NeedsYouReader<'_> {
                 )
             };
             if seen.insert(place.task.id.clone()) {
-                let name = data
-                    .brief
-                    .as_ref()
-                    .and_then(|b| line(scrubs[&place.task.crew_id].text(&b.outcome, REASON_MAX)));
+                let name =
+                    self.title_from_brief(scrubs, np_briefs.get(tid), &place.task.crew_id)?;
                 items.push(wire::NeedsYouItem {
                     id: place.task.id.clone(),
                     kind,
@@ -242,16 +226,19 @@ impl NeedsYouReader<'_> {
             .crew_waiting_merges(scope.crew(), scope.project())?;
         let task_ids: Vec<String> = merges.iter().map(|merge| merge.task_id.clone()).collect();
         let projects = self.store.crew_projects_of_tasks(&task_ids)?;
-        for merge in merges {
-            if !scope.keeps(
-                projects.get(&merge.task_id).map(String::as_str),
-                &merge.crew_id,
-            ) || !seen.insert(merge.task_id.clone())
-            {
-                continue;
-            }
+        let kept_merges: Vec<_> = merges
+            .into_iter()
+            .filter(|m| {
+                scope.keeps(projects.get(&m.task_id).map(String::as_str), &m.crew_id)
+                    && seen.insert(m.task_id.clone())
+            })
+            .collect();
+        let merge_ids: Vec<String> = kept_merges.iter().map(|m| m.task_id.clone()).collect();
+        let merge_briefs = self.store.crew_briefs_by_tasks(&merge_ids)?;
+        for merge in kept_merges {
             // The merge record keeps no pull request title (the forge intent holds only its number), so the task's title names it.
-            titles.push((items.len(), merge.task_id.clone()));
+            let name =
+                self.title_from_brief(scrubs, merge_briefs.get(&merge.task_id), &merge.crew_id)?;
             items.push(wire::NeedsYouItem {
                 id: merge.task_id.clone(),
                 kind: wire::NeedsYouKind::MergeWaiting,
@@ -260,7 +247,7 @@ impl NeedsYouReader<'_> {
                 since: format_unix(merge.merged_unix),
                 dismissible: false,
                 reason: fixed_reason(wire::NeedsYouKind::MergeWaiting).map(str::to_owned),
-                name: None,
+                name,
                 engine: None,
                 model: None,
                 task_kind: None,
@@ -285,13 +272,19 @@ impl NeedsYouReader<'_> {
         if !holds.is_empty() {
             let task_ids: Vec<String> = holds.iter().map(|hold| hold.task_id.clone()).collect();
             let projects = self.store.crew_projects_of_tasks(&task_ids)?;
-            for hold in holds {
+            let kept_holds: Vec<_> = holds
+                .into_iter()
+                .filter(|h| {
+                    scope.keeps(projects.get(&h.task_id).map(String::as_str), &h.crew_id)
+                        && seen.insert(h.id.clone())
+                })
+                .collect();
+            let hold_ids: Vec<String> = kept_holds.iter().map(|h| h.task_id.clone()).collect();
+            let hold_briefs = self.store.crew_briefs_by_tasks(&hold_ids)?;
+            for hold in kept_holds {
                 let project = projects.get(&hold.task_id).cloned();
-                if !scope.keeps(project.as_deref(), &hold.crew_id) || !seen.insert(hold.id.clone())
-                {
-                    continue;
-                }
-                titles.push((items.len(), hold.task_id.clone()));
+                let name =
+                    self.title_from_brief(scrubs, hold_briefs.get(&hold.task_id), &hold.crew_id)?;
                 items.push(wire::NeedsYouItem {
                     kind: wire::NeedsYouKind::CommandApproval,
                     id: hold.id,
@@ -300,7 +293,7 @@ impl NeedsYouReader<'_> {
                     since: format_unix(hold.held_at),
                     dismissible: dismissible(wire::NeedsYouKind::CommandApproval),
                     reason: fixed_reason(wire::NeedsYouKind::CommandApproval).map(str::to_owned),
-                    name: None,
+                    name,
                     engine: None,
                     model: None,
                     task_kind: None,

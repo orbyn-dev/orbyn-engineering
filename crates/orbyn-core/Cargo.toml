@@ -99,7 +99,6 @@ windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32
 orbyn-computer-helper = { path = "../orbyn-computer-helper" }
 
 [dev-dependencies]
-rusqlite = { workspace = true, features = ["trace"] }
 orbyn-core = { path = ".", features = ["engine-client"] }
 orbyn-devices = { path = "../orbyn-devices", features = ["test-support"] }
 orbyn-host = { path = "../orbyn-host", features = ["test-support"] }

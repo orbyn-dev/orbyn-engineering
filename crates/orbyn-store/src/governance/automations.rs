@@ -1,8 +1,11 @@
 //! Scheduled tasks and the webhook delivery log.
 
-use orbyn_contracts::{Run, ScheduledTask, TaskRun, Thread, WebhookDelivery};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use std::collections::{BTreeMap, BTreeSet};
 
+use orbyn_contracts::{Run, ScheduledTask, TaskRun, Thread, WebhookDelivery};
+use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
+
+use crate::crew::SQL_IN_CHUNK;
 use crate::error::{CoreError, Result};
 use crate::{AuditRecord, Store, insert_audit, run_row};
 
@@ -468,48 +471,97 @@ impl Store {
     pub fn task_runs(&self, task_id: &str) -> Result<Vec<TaskRun>> {
         let conn = self.reader();
         let mut statement = conn.prepare(
-            "SELECT t.id, t.source, t.started_at, t.thread_id, t.status, t.error, t.queued_id,
-                    t.next_run_at, r.state, r.ended_at, r.queued_destination, q.id IS NOT NULL
-             FROM task_runs t
-             LEFT JOIN runs r ON r.rowid = (SELECT MAX(rowid) FROM runs WHERE queued_message_id = t.queued_id)
-             LEFT JOIN queued_messages q ON q.id = t.queued_id
-             WHERE t.task_id = ?1 ORDER BY t.started_unix DESC, t.rowid DESC",
+            "SELECT id, source, started_at, thread_id, status, error, queued_id, next_run_at
+             FROM task_runs WHERE task_id = ?1 ORDER BY started_unix DESC, rowid DESC",
         )?;
-        let mut rows = statement.query([task_id])?;
-        let mut tasks = Vec::new();
-        while let Some(row) = rows.next()? {
-            let status: String = row.get(4)?;
-            let queued: Option<String> = row.get(6)?;
-            let (outcome, ended_at, destination) = if status == "started" && queued.is_some() {
-                if let Some(state) = row.get::<_, Option<String>>(8)? {
-                    let saved: Option<String> = row.get(10)?;
-                    (
-                        run_outcome(&state),
-                        row.get(9)?,
-                        saved.as_deref().map(serde_json::from_str).transpose()?,
-                    )
-                } else {
-                    let waiting: bool = row.get(11)?;
-                    let word = if waiting { "queued" } else { "cancelled" };
-                    (word.to_owned(), None, None)
-                }
-            } else {
-                (status, None, None)
-            };
-            tasks.push(TaskRun {
-                id: row.get(0)?,
-                task_id: task_id.to_owned(),
-                source: row.get(1)?,
-                started_at: row.get(2)?,
-                ended_at,
-                destination,
-                outcome,
-                thread_id: row.get(3)?,
-                error: row.get(5)?,
-                next_run_at: row.get(7)?,
-            });
+        let rows = statement
+            .query_map([task_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, Option<String>>(7)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let qids: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.4 == "started")
+            .filter_map(|r| r.6.as_deref())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut runs_by_q: BTreeMap<String, (String, Option<String>, Option<String>)> =
+            BTreeMap::new();
+        for chunk in qids.chunks(SQL_IN_CHUNK) {
+            let m = vec!["?"; chunk.len()].join(",");
+            self.count_batch_query();
+            let mut st = conn.prepare(&format!(
+                "SELECT queued_message_id, state, ended_at, queued_destination FROM runs WHERE queued_message_id IN ({m}) ORDER BY rowid DESC"
+            ))?;
+            let mut rs = st.query(params_from_iter(chunk.iter().copied()))?;
+            while let Some(r) = rs.next()? {
+                runs_by_q
+                    .entry(r.get(0)?)
+                    .or_insert((r.get(1)?, r.get(2)?, r.get(3)?));
+            }
         }
-        Ok(tasks)
+        let missing: Vec<&str> = qids
+            .into_iter()
+            .filter(|q| !runs_by_q.contains_key(*q))
+            .collect();
+        let mut waiting: BTreeSet<String> = BTreeSet::new();
+        for chunk in missing.chunks(SQL_IN_CHUNK) {
+            let m = vec!["?"; chunk.len()].join(",");
+            self.count_batch_query();
+            let mut st =
+                conn.prepare(&format!("SELECT id FROM queued_messages WHERE id IN ({m})"))?;
+            let mut rs = st.query(params_from_iter(chunk.iter().copied()))?;
+            while let Some(r) = rs.next()? {
+                waiting.insert(r.get(0)?);
+            }
+        }
+        rows.into_iter()
+            .map(
+                |(id, source, started_at, thread_id, status, error, queued_id, next_run_at)| {
+                    let (outcome, ended_at, destination) =
+                        match (status.as_str(), queued_id.as_deref()) {
+                            ("started", Some(q)) => match runs_by_q.get(q) {
+                                Some((state, ended, saved)) => (
+                                    run_outcome(state),
+                                    ended.clone(),
+                                    saved.as_deref().map(serde_json::from_str).transpose()?,
+                                ),
+                                None => {
+                                    let word = if waiting.contains(q) {
+                                        "queued"
+                                    } else {
+                                        "cancelled"
+                                    };
+                                    (word.to_owned(), None, None)
+                                }
+                            },
+                            (other, _) => (other.to_owned(), None, None),
+                        };
+                    Ok(TaskRun {
+                        id,
+                        task_id: task_id.to_owned(),
+                        source,
+                        started_at,
+                        ended_at,
+                        destination,
+                        outcome,
+                        thread_id,
+                        error,
+                        next_run_at,
+                    })
+                },
+            )
+            .collect()
     }
 
     /// Delegated threads of `parent`.

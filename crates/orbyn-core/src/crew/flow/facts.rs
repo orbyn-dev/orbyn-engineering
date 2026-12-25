@@ -1,20 +1,18 @@
 //! Everything the Flow screens know about one work task, read once. Reads only: the store's read connection, never a
 //! write, a process or a file. The answer key is not read into it; only its text, to withhold it from what is shown.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use orbyn_contracts::{Brief, Evidence, Gate, RouteDecision};
 use serde_json::Value;
 
 use crate::app::Core;
 use crate::error::{CoreError, Result};
-use crate::store::{
-    CrewFix, CrewFlowBatch, CrewRead, CrewRun, CrewTask, MergeEntry, MergeRecord, Store,
-};
+use crate::store::{CrewFix, CrewRun, CrewTask, MergeEntry, MergeRecord, Store};
 
 pub(in crate::crew) struct Facts {
     pub task: CrewTask,
     pub run: Option<CrewRun>,
-    pub background: bool,
-    pub refusal: Option<String>,
     pub brief: Option<Brief>,
     /// The build's routing: the latest decision of the task.
     pub route: Option<RouteDecision>,
@@ -49,86 +47,156 @@ impl Facts {
             && self.gates.is_empty()
             && self.fixes.is_empty()
     }
-    pub(super) fn from_store(store: &Store, task: CrewTask, review: Value) -> Result<Self> {
-        let batch = store.crew_flow_batch([task.id.as_str()], CrewRead::Board)?;
-        Self::from_batch(&batch, task, review)
+    /// Bulk-hydrates `Facts` for `tasks` in `O(1)` chunked store queries.
+    pub(super) fn from_store_batch(
+        store: &Store,
+        tasks: Vec<CrewTask>,
+        reviews: &mut BTreeMap<String, Value>,
+    ) -> Result<Vec<Self>> {
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let task_ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+        let mut fixes_map = store.crew_fixes_by_tasks(&task_ids)?;
+        let fix_task_ids: Vec<String> = fixes_map
+            .values()
+            .flatten()
+            .map(|f| f.fix_task_id.clone())
+            .collect();
+        let fix_tasks = store.crew_tasks_by_ids(&fix_task_ids)?;
+
+        let mut all_ids_set: BTreeSet<String> = task_ids.iter().cloned().collect();
+        for tid in &task_ids {
+            if let Some(fix) = fixes_map.get(tid).and_then(|v| v.last()) {
+                all_ids_set.insert(fix.fix_task_id.clone());
+            }
+        }
+        let all_ids: Vec<String> = all_ids_set.into_iter().collect();
+
+        let ev_map = store.crew_evidence_by_tasks(&all_ids)?;
+        let briefs_map = store.crew_briefs_by_tasks(&all_ids)?;
+        let gates_map = store.crew_gates_by_tasks(&all_ids)?;
+        let mut runs_map = store.crew_runs_by_tasks(&task_ids)?;
+        let mut routes_map = store.crew_route_decisions_by_tasks(&task_ids)?;
+        let mut entries_map = store.crew_merge_entries_by_tasks(&task_ids)?;
+        let mut merges_map = store.crew_merges_by_tasks(&task_ids)?;
+
+        let mut out = Vec::with_capacity(tasks.len());
+        for task in tasks {
+            let id = task.id.clone();
+            let fixes: Vec<(CrewFix, String)> = fixes_map
+                .remove(&id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|fix| {
+                    let st = fix_tasks
+                        .get(&fix.fix_task_id)
+                        .map_or_else(String::new, |t| t.state.clone());
+                    (fix, st)
+                })
+                .collect();
+            let mut evidence = ev_map.get(&id).cloned().unwrap_or_default();
+            if let Some((fix, _)) = fixes.last()
+                && let Some(latest) = ev_map.get(&fix.fix_task_id)
+                && !latest.is_empty()
+            {
+                evidence = latest.clone();
+            }
+            let building = fixes
+                .last()
+                .map_or_else(|| id.clone(), |(fix, _)| fix.fix_task_id.clone());
+            let build_evidence = ev_map.get(&building).cloned().unwrap_or_default();
+            let build_brief = briefs_map.get(&building).map(|b| b.id.clone());
+            let build_gates = gates_map
+                .get(&building)
+                .map(Vec::as_slice)
+                .unwrap_or(&[])
+                .iter()
+                .filter(|g| {
+                    g.stage == orbyn_contracts::GateStage::Checks
+                        && build_brief.as_ref().is_some_and(|b| *b == g.subject)
+                })
+                .cloned()
+                .collect();
+            out.push(Facts {
+                run: runs_map.remove(&id),
+                brief: briefs_map.get(&id).cloned(),
+                route: routes_map.get_mut(&id).and_then(Vec::pop),
+                fixes,
+                evidence,
+                build_evidence,
+                build_gates,
+                gates: gates_map.get(&id).cloned().unwrap_or_default(),
+                review: reviews.remove(&id).unwrap_or(Value::Null),
+                entry: entries_map.remove(&id),
+                record: merges_map.remove(&id),
+                task,
+            });
+        }
+        Ok(out)
     }
 
-    pub(super) fn from_batch(batch: &CrewFlowBatch, task: CrewTask, review: Value) -> Result<Self> {
-        let data = batch.get(&task.id)?;
-        let fixes = data
-            .fixes
-            .iter()
-            .map(|(f, s)| (f.clone(), s.clone().unwrap_or_default()))
-            .collect();
-        let build = match data.fixes.last() {
-            Some((fix, _)) => batch.get(&fix.fix_task_id)?,
-            None => data,
-        };
-        let build_evidence = build.evidence.clone();
-        let evidence = if build_evidence.is_empty() {
-            data.evidence.clone()
-        } else {
-            build_evidence.clone()
-        };
-        let build_brief = build.brief.as_ref().map(|b| b.id.clone());
-        let build_gates = build
-            .gates
-            .iter()
+    pub(super) fn from_store(store: &Store, task: CrewTask, review: Value) -> Result<Self> {
+        let id = task.id.clone();
+        let mut fixes = Vec::new();
+        for fix in store.crew_fixes_of(&id)? {
+            let state = store
+                .crew_task(&fix.fix_task_id)?
+                .map_or_else(String::new, |t| t.state);
+            fixes.push((fix, state));
+        }
+        let mut evidence = store.crew_evidence(&id)?;
+        if let Some((fix, _)) = fixes.last() {
+            let latest = store.crew_evidence(&fix.fix_task_id)?;
+            if !latest.is_empty() {
+                evidence = latest;
+            }
+        }
+        let building = fixes
+            .last()
+            .map_or_else(|| id.clone(), |(fix, _)| fix.fix_task_id.clone());
+        let build_evidence = store.crew_evidence(&building)?;
+        let build_brief = store.crew_brief(&building)?.map(|b| b.id);
+        let build_gates = store
+            .crew_gates(&building)?
+            .into_iter()
             .filter(|g| {
                 g.stage == orbyn_contracts::GateStage::Checks
                     && build_brief
                         .as_ref()
                         .is_some_and(|brief| *brief == g.subject)
             })
-            .cloned()
             .collect();
         Ok(Facts {
-            background: data.background,
-            refusal: data
-                .results
-                .iter()
-                .rfind(|r| r.state == orbyn_contracts::ResultState::NeedsPerson)
-                .map(|r| r.summary.clone()),
-            run: data.run.clone(),
-            brief: data.brief.clone(),
-            route: data.routes.last().cloned(),
+            run: store.crew_run(&id)?,
+            brief: store.crew_brief(&id)?,
+            route: store.crew_route_decisions(&id)?.pop(),
             fixes,
             evidence,
             build_evidence,
             build_gates,
-            gates: data.gates.clone(),
+            gates: store.crew_gates(&id)?,
             review,
-            entry: data.entry.clone(),
-            record: data.record.clone(),
+            entry: store.merge_entry(&id)?,
+            record: store.crew_merge(&id)?,
             task,
         })
     }
 }
 
 impl Core {
-    pub(super) fn flow_facts_batch(
-        &self,
-        tasks: Vec<CrewTask>,
-    ) -> Result<impl Iterator<Item = Result<Facts>>> {
-        let batch = self
-            .store
-            .crew_flow_batch(tasks.iter().map(|t| t.id.as_str()), CrewRead::List)?;
-        Ok(tasks
-            .into_iter()
-            .map(move |task| Self::reviewed_facts(&batch, task)))
+    pub(in crate::crew) fn flow_facts_batch(&self, tasks: Vec<CrewTask>) -> Result<Vec<Facts>> {
+        let task_ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+        let mut reviews = self
+            .review_statuses_by_subjects(&task_ids)
+            .map_err(|_| CoreError::Internal("the review could not be read".into()))?;
+        Facts::from_store_batch(&self.store, tasks, &mut reviews)
     }
 
     pub(in crate::crew) fn flow_facts(&self, task: CrewTask) -> Result<Facts> {
-        let batch = self
-            .store
-            .crew_flow_batch([task.id.as_str()], CrewRead::List)?;
-        Self::reviewed_facts(&batch, task)
-    }
-
-    fn reviewed_facts(batch: &CrewFlowBatch, task: CrewTask) -> Result<Facts> {
-        let review = Self::review_from_batch(batch, &task.id)
+        let review = self
+            .review_status(&task.id)
             .map_err(|_| CoreError::Internal("the review could not be read".into()))?;
-        Facts::from_batch(batch, task, review)
+        Facts::from_store(&self.store, task, review)
     }
 }

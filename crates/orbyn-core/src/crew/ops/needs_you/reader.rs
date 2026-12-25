@@ -1,11 +1,13 @@
 //! Read-only store facade and check helpers for the Crew "needs you" inbox read.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
-use crate::crew::{autopilot::HeldWaiting, flow::scrub::Scrub};
+use super::{QUESTION_MAX, REASON_MAX, line};
+use crate::crew::{autopilot::HeldWaiting, flow::scrub::Scrub, settle::UNDECIDED_CHECKS};
 use crate::error::{CoreError, Result};
 use crate::plugins::kernel::CallCancel;
 use crate::{redaction::Redactor, store as st};
@@ -23,6 +25,15 @@ pub(super) struct NeedsYouStore<'a>(&'a st::Store);
 impl NeedsYouStore<'_> {
     fwd_read! {
         fn crew_could_not_stop(c: Opt<'_>, p: Opt<'_>) -> Vec<st::CouldNotStopTask>;
+        fn crew_briefs_by_tasks(ids: &[String]) -> BTreeMap<String, wire::Brief>;
+        fn crew_route_decisions_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<wire::RouteDecision>>;
+        fn crew_runs_by_tasks(ids: &[String]) -> BTreeMap<String, st::CrewRun>;
+        fn crew_fixes_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<st::CrewFix>>;
+        fn crew_evidence_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<wire::Evidence>>;
+        fn crew_gates_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<wire::Gate>>;
+        fn crew_manual_checks_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<st::ManualCheck>>;
+        fn crew_results_by_tasks(ids: &[String]) -> BTreeMap<String, Vec<wire::CrewResult>>;
+        fn crew_tasks_by_ids(ids: &[String]) -> BTreeMap<String, st::CrewTask>;
         fn crew_worker_questions(c: Opt<'_>, p: Opt<'_>) -> Vec<st::WorkerQuestionWait>;
         fn crew_tasks_in_states(s: &[&str], c: Opt<'_>, p: Opt<'_>) -> Vec<st::NeedsYouTask>;
         fn crew_waiting_merges(c: Opt<'_>, p: Opt<'_>) -> Vec<st::MergeRecord>;
@@ -40,30 +51,6 @@ impl NeedsYouStore<'_> {
         &self,
     ) -> Result<Vec<wire::CounterexampleFinding>> {
         self.0.counterexample_escalated_findings()
-    }
-
-    pub(super) fn batch<'a>(
-        &self,
-        ids: impl IntoIterator<Item = &'a str>,
-        view: st::CrewRead,
-    ) -> Result<st::CrewFlowBatch> {
-        self.0.crew_flow_batch(ids, view)
-    }
-
-    pub(super) fn titles(&self, ids: &[String]) -> Result<BTreeMap<String, wire::Brief>> {
-        let mut briefs = BTreeMap::new();
-        for chunk in ids.chunks(500) {
-            briefs.extend(self.0.crew_briefs_of_tasks(chunk)?);
-        }
-        Ok(briefs)
-    }
-
-    pub(super) fn task_ids(&self, ids: &[String]) -> Result<BTreeSet<String>> {
-        let mut tasks = BTreeSet::new();
-        for chunk in ids.chunks(500) {
-            tasks.extend(self.0.crew_task_created_at(chunk)?.into_keys());
-        }
-        Ok(tasks)
     }
 }
 
@@ -107,12 +94,66 @@ impl<'a> NeedsYouReader<'a> {
     pub(super) fn now(&self) -> i64 {
         self.now
     }
+    pub(super) fn scrub_for<'b>(
+        &self,
+        scrubs: &'b mut BTreeMap<String, Scrub>,
+        crew_id: &str,
+    ) -> Result<&'b Scrub> {
+        match scrubs.entry(crew_id.to_owned()) {
+            Entry::Occupied(entry) => Ok(entry.into_mut()),
+            Entry::Vacant(entry) => Ok(entry.insert(self.scrub(crew_id)?)),
+        }
+    }
+    pub(super) fn title_from_brief(
+        &self,
+        scrubs: &mut BTreeMap<String, Scrub>,
+        brief: Option<&wire::Brief>,
+        crew_id: &str,
+    ) -> Result<Option<String>> {
+        let Some(brief) = brief else {
+            return Ok(None);
+        };
+        let scrub = self.scrub_for(scrubs, crew_id)?;
+        Ok(line(scrub.text(&brief.outcome, REASON_MAX)))
+    }
+    pub(super) fn task_could_not_start_from_batch(
+        t: &st::CrewTask,
+        run: Option<&st::CrewRun>,
+        fixes: &[st::CrewFix],
+        ev: &[wire::Evidence],
+        gates: &[wire::Gate],
+    ) -> bool {
+        let idle = |r: &st::CrewRun| r.last_report_run.is_none() && r.attempts == 0;
+        t.state == "needs_person"
+            && run.is_some_and(idle)
+            && fixes.is_empty()
+            && ev.is_empty()
+            && gates.is_empty()
+    }
     pub(super) fn projects(&self) -> Result<Vec<wire::Project>> {
         let mut projects = self.store.0.list_projects()?;
         if let Some(root) = self.library_root.as_deref() {
             projects.iter_mut().for_each(|p| p.library = p.path == root);
         }
         Ok(projects)
+    }
+    pub(super) fn reason_from_results(
+        rows: &[wire::CrewResult],
+        sc: &Scrub,
+    ) -> (Option<String>, Option<String>, bool, bool) {
+        let Some(r) = rows
+            .iter()
+            .rev()
+            .find(|r| r.state == wire::ResultState::NeedsPerson)
+        else {
+            return (None, None, false, false);
+        };
+        let (q, hidden) = sc.marked(&r.summary, QUESTION_MAX);
+        if hidden {
+            return (None, None, true, false);
+        }
+        let reason = line(sc.text(&r.summary, REASON_MAX));
+        (reason, line(q), false, r.summary == UNDECIDED_CHECKS)
     }
 }
 

@@ -200,7 +200,7 @@ pub fn crew_key_needles(
     let ids = store
         .crew_scrub_task_ids(crew_id)
         .map_err(crew_store_error)?;
-    for chunk in ids.chunks(500) {
+    for chunk in ids.chunks(orbyn_store::SQL_IN_CHUNK) {
         let keys = store
             .crew_answer_keys_of_tasks(chunk)
             .map_err(crew_store_error)?;

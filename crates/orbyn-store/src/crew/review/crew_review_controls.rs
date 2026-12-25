@@ -33,7 +33,7 @@ pub struct ReviewConsent<'a> {
     pub model: &'a str,
 }
 
-pub(super) fn row(r: &Row<'_>) -> rusqlite::Result<ReviewControl> {
+fn row(r: &Row<'_>) -> rusqlite::Result<ReviewControl> {
     Ok(ReviewControl {
         id: r.get("id")?,
         subject_id: r.get("subject_id")?,

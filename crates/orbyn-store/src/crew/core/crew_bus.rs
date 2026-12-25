@@ -162,31 +162,38 @@ impl Store {
 
     /// Every task of a crew with its run, oldest first. Its members are the runs' members.
     pub fn crew_tasks_in_crew(&self, crew_id: &str) -> Result<Vec<(CrewTask, CrewRun)>> {
-        let conn = self.reader();
-        let mut statement = conn.prepare(
-            "SELECT t.*, r.* FROM crew_tasks t JOIN crew_runs r ON r.task_id=t.id
-             WHERE t.crew_id = ?1 ORDER BY t.created_at, t.rowid",
-        )?;
-        Ok(statement
-            .query_map([crew_id], |row| {
-                Ok((task_row(row)?, super::crew_runs::run_row(row)?))
-            })?
-            .collect::<rusqlite::Result<_>>()?)
+        let tasks: Vec<CrewTask> = {
+            let conn = self.reader();
+            let mut statement = conn.prepare(
+                "SELECT * FROM crew_tasks WHERE crew_id = ?1 ORDER BY created_at, rowid",
+            )?;
+            statement
+                .query_map([crew_id], task_row)?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let task_ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+        let mut runs = self.crew_runs_by_tasks(&task_ids)?;
+        Ok(tasks
+            .into_iter()
+            .filter_map(|t| runs.remove(&t.id).map(|r| (t, r)))
+            .collect())
     }
 
     /// Whether every id names Evidence stored in one of the crew's tasks.
     pub fn crew_has_evidence(&self, crew_id: &str, ids: &[String]) -> Result<bool> {
         let conn = self.reader();
-        Ok(conn.query_row(
-            "SELECT NOT EXISTS (
-                SELECT 1 FROM json_each(?2) requested WHERE NOT EXISTS (
-                    SELECT 1 FROM crew_evidence e JOIN crew_tasks t ON t.id=e.task_id
-                    WHERE e.id=requested.value AND t.crew_id=?1
-                )
-            )",
-            params![crew_id, serde_json::to_string(ids)?],
-            |row| row.get(0),
-        )?)
+        for id in ids {
+            let found: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM crew_evidence e JOIN crew_tasks t ON t.id = e.task_id
+                 WHERE t.crew_id = ?1 AND e.id = ?2",
+                params![crew_id, id],
+                |row| row.get(0),
+            )?;
+            if found == 0 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Records how `message_id` reached `recipient`, or that it is held for the recipient's

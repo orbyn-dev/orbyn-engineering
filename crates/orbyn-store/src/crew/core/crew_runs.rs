@@ -41,7 +41,7 @@ pub struct CrewRun {
     pub channel: bool,
 }
 
-pub(super) fn run_row(row: &Row<'_>) -> rusqlite::Result<CrewRun> {
+fn run_row(row: &Row<'_>) -> rusqlite::Result<CrewRun> {
     let task_id: String = row.get("task_id")?;
     let channel = !task_id.starts_with("sha256:");
     Ok(CrewRun {

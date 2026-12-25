@@ -40,7 +40,7 @@ const GIT_READ_MAX: Duration = Duration::from_secs(10);
 const PATH_MAX: usize = 400;
 const NAME_MAX: usize = 120;
 const MEMBER_MAX: usize = 60;
-pub(super) const BRANCH_MAX: usize = 200;
+const BRANCH_MAX: usize = 200;
 const CHECK_TEXT_MAX: usize = 200;
 /// Caps on the pinned unified diff read: raw git output, per-file patch, and total patch characters.
 const PATCH_RAW_CAP: usize = 2 * 1024 * 1024;

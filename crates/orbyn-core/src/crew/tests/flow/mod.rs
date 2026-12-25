@@ -1,7 +1,6 @@
 mod artifact_retention;
 pub(in crate::crew::tests) mod artifacts;
 mod board;
-mod board_batch;
 pub(in crate::crew::tests) mod dashboard;
 mod dashboard_live;
 mod gates_and_lanes;

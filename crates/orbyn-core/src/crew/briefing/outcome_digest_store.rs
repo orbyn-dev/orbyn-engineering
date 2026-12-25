@@ -51,7 +51,7 @@ const DIGEST_EVENT_KINDS: [&str; 10] = [
 const WAIT_INTERVENTION_KINDS: [&str; 4] = ["person", "main_broken", "merge_waiting", "tripwire"];
 
 /// Maximum `IN (...)` batch size per SQLite query.
-const SQL_IN_CHUNK: usize = 500;
+const SQL_IN_CHUNK: usize = 400;
 
 pub(crate) fn parse_rfc3339_ms(text: &str) -> Option<i64> {
     let dt =
@@ -318,14 +318,11 @@ impl Core {
             answered_tasks.extend(self.store.crew_answered_question_tasks(chunk)?);
         }
 
-        let batch = self.store.crew_flow_batch(
-            task_ids.iter().map(String::as_str),
-            crate::store::CrewRead::Results,
-        )?;
+        let mut results_by_task = self.store.crew_results_by_tasks(&task_ids)?;
         let mut candidates = Vec::with_capacity(window_tasks.len());
         for (task, parsed_created, completed_at_ms, timestamp_invalid) in window_tasks {
             let merge = merges_by_task.get(&task.id);
-            let results = &batch.get(&task.id)?.results;
+            let results = results_by_task.remove(&task.id).unwrap_or_default();
             let final_result = results
                 .iter()
                 .rev()

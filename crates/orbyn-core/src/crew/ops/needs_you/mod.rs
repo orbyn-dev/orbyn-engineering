@@ -25,11 +25,12 @@
 //! open, so those reads pass a crew or repository scope the store narrows in SQL and never load every crew's records; the
 //! Inbox, the Review queue and the digest read the whole device.
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbyn_contracts as wire;
+use orbyn_contracts::ResultState;
 
+use crate::crew::flow::facts::Facts;
 use crate::crew::flow::scrub::Scrub;
 use crate::crew::settle::UNDECIDED_CHECKS;
 use crate::crew::{valid_id, wire_name};
@@ -211,28 +212,37 @@ pub(super) fn needs_you_version(item: &wire::NeedsYouItem) -> String {
     }
 }
 
-/// A task's own scrubbed reason: its latest `needs_person` result. A task that could not start has the refusal there, a
-/// manual check has its own words, and a question has the briefer's sentence; the kind's fixed words stand in when this is
-/// empty, so the CouldNotStart item carries the task's refusal rather than "The worker never ran." alone. The second part
-/// is the question for the item, and whether the scan hid it: when it did, the reason is not given either, because the
-/// text around a hidden secret is still part of it.
-pub(in crate::crew) fn needs_you_reason(
-    summary: Option<&str>,
-    scrub: &Scrub,
-) -> (Option<String>, Option<String>, bool, bool) {
-    let Some(summary) = summary else {
-        return (None, None, false, false);
-    };
-    let (question, hidden) = scrub.marked(summary, QUESTION_MAX);
-    if hidden {
-        return (None, None, true, false);
+impl Core {
+    /// A task's own scrubbed reason: its latest `needs_person` result. A task that could not start has the refusal there, a
+    /// manual check has its own words, and a question has the briefer's sentence; the kind's fixed words stand in when this is
+    /// empty, so the CouldNotStart item carries the task's refusal rather than "The worker never ran." alone. The second part
+    /// is the question for the item, and whether the scan hid it: when it did, the reason is not given either, because the
+    /// text around a hidden secret is still part of it.
+    pub(in crate::crew) fn needs_you_reason(
+        store: &crate::store::Store,
+        facts: &Facts,
+        scrub: &Scrub,
+    ) -> Result<(Option<String>, Option<String>, bool, bool)> {
+        let Some(result) = store
+            .crew_results(&facts.task.id)?
+            .into_iter()
+            .rev()
+            .find(|result| result.state == ResultState::NeedsPerson)
+        else {
+            return Ok((None, None, false, false));
+        };
+        let undecided = result.summary == UNDECIDED_CHECKS;
+        let (question, hidden) = scrub.marked(&result.summary, QUESTION_MAX);
+        if hidden {
+            return Ok((None, None, true, false));
+        }
+        Ok((
+            line(scrub.text(&result.summary, REASON_MAX)),
+            line(question),
+            false,
+            undecided,
+        ))
     }
-    (
-        line(scrub.text(summary, REASON_MAX)),
-        line(question),
-        false,
-        summary == UNDECIDED_CHECKS,
-    )
 }
 
 impl reader::NeedsYouReader<'_> {
@@ -248,10 +258,9 @@ impl reader::NeedsYouReader<'_> {
         let mut seen = BTreeSet::new();
         let mut items = Vec::new();
         let mut stopped = Vec::new();
-        let mut titles = Vec::new();
         self.collect_task_needs_you(
             (scope, cancel),
-            &mut titles,
+            &self.person,
             &mut scrubs,
             &mut seen,
             &mut items,
@@ -259,29 +268,12 @@ impl reader::NeedsYouReader<'_> {
         )?;
         self.collect_other_needs_you(
             (scope, cancel),
-            &mut titles,
+            &self.person,
             &mut scrubs,
             &mut seen,
             &mut items,
             &stopped,
         )?;
-        // Resolve names only for emitted items, after scope and precedence checks.
-        // Holds use the hold id as the row id, so keep the source task separately.
-        let ids = titles
-            .iter()
-            .map(|(_, id)| id.clone())
-            .collect::<BTreeSet<_>>();
-        let briefs = self.store.titles(&ids.into_iter().collect::<Vec<_>>())?;
-        for (at, id) in titles {
-            let item = &mut items[at];
-            if let (Some(brief), Some(crew)) = (briefs.get(&id), &item.crew_id) {
-                let scrub = match scrubs.entry(crew.clone()) {
-                    Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => entry.insert(self.scrub(crew)?),
-                };
-                item.name = line(scrub.text(&brief.outcome, REASON_MAX));
-            }
-        }
         for item in &mut items {
             if item.version.is_none() {
                 item.version = Some(needs_you_version(item));

@@ -1,5 +1,5 @@
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use orbyn_contracts as wire;
 
@@ -12,6 +12,7 @@ use crate::crew::flow::scrub::Scrub;
 use crate::crew::{valid_id, wire_name};
 use crate::error::Result;
 use crate::plugins::kernel::CallCancel;
+use crate::redaction::Redactor;
 use crate::store::NeedsYouTask;
 use crate::util::format_unix;
 
@@ -19,7 +20,7 @@ impl NeedsYouReader<'_> {
     pub(super) fn collect_other_needs_you(
         &self,
         (scope, cancel): (Scope<'_>, Option<CallCancel<'_>>),
-        titles: &mut Vec<(usize, String)>,
+        person: &Arc<Redactor>,
         scrubs: &mut BTreeMap<String, Scrub>,
         seen: &mut BTreeSet<String>,
         items: &mut Vec<wire::NeedsYouItem>,
@@ -34,14 +35,19 @@ impl NeedsYouReader<'_> {
         if !gate.is_empty() {
             let task_ids: Vec<String> = gate.iter().map(|entry| entry.task_id.clone()).collect();
             let projects = self.store.crew_projects_of_tasks(&task_ids)?;
-            for entry in gate {
+            let kept_gate: Vec<_> = gate
+                .into_iter()
+                .filter(|e| {
+                    scope.keeps(projects.get(&e.task_id).map(String::as_str), &e.crew_id)
+                        && seen.insert(e.task_id.clone())
+                })
+                .collect();
+            let gate_ids: Vec<String> = kept_gate.iter().map(|e| e.task_id.clone()).collect();
+            let gate_briefs = self.store.crew_briefs_by_tasks(&gate_ids)?;
+            for entry in kept_gate {
                 let project = projects.get(&entry.task_id).cloned();
-                if !scope.keeps(project.as_deref(), &entry.crew_id)
-                    || !seen.insert(entry.task_id.clone())
-                {
-                    continue;
-                }
-                titles.push((items.len(), entry.task_id.clone()));
+                let name =
+                    self.title_from_brief(scrubs, gate_briefs.get(&entry.task_id), &entry.crew_id)?;
                 items.push(wire::NeedsYouItem {
                     kind: wire::NeedsYouKind::MergeGateWaiting,
                     id: entry.task_id,
@@ -50,7 +56,7 @@ impl NeedsYouReader<'_> {
                     since: format_unix(entry.queued_unix),
                     dismissible: dismissible(wire::NeedsYouKind::MergeGateWaiting),
                     reason: fixed_reason(wire::NeedsYouKind::MergeGateWaiting).map(str::to_owned),
-                    name: None,
+                    name,
                     engine: None,
                     model: None,
                     task_kind: None,
@@ -76,24 +82,25 @@ impl NeedsYouReader<'_> {
         check_cancelled(cancel)?;
         let mut bus_question_tasks = BTreeSet::new();
         let mut seen_questions = BTreeSet::new();
-        for wait in self
+        let bus_waits: Vec<_> = self
             .store
             .crew_bus_questions(scope.crew(), scope.project())?
-        {
-            if !scope.keeps(wait.project_id.as_deref(), &wait.task.crew_id)
-                || seen.contains(&wait.task.id)
-                || !seen_questions.insert(wait.message.id.as_str().to_owned())
-            {
-                continue;
-            }
+            .into_iter()
+            .filter(|w| {
+                scope.keeps(w.project_id.as_deref(), &w.task.crew_id)
+                    && !seen.contains(&w.task.id)
+                    && seen_questions.insert(w.message.id.as_str().to_owned())
+            })
+            .collect();
+        let bus_ids: Vec<String> = bus_waits.iter().map(|w| w.task.id.clone()).collect();
+        let bus_briefs = self.store.crew_briefs_by_tasks(&bus_ids)?;
+        for wait in bus_waits {
             bus_question_tasks.insert(wait.task.id.clone());
             let kind = wire::NeedsYouKind::TaskNeedsPerson;
             let asked = wait.message.body.as_str();
-            titles.push((items.len(), wait.task.id.clone()));
-            let scrub = match scrubs.entry(wait.task.crew_id.clone()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(self.scrub(&wait.task.crew_id)?),
-            };
+            let name =
+                self.title_from_brief(scrubs, bus_briefs.get(&wait.task.id), &wait.task.crew_id)?;
+            let scrub = self.scrub_for(scrubs, &wait.task.crew_id)?;
             // The scan decides for the whole text: when it hides a secret neither the question nor the reason is given.
             let (question, hidden) = scrub.marked(asked, QUESTION_MAX);
             let (reason, question) = if hidden {
@@ -135,7 +142,7 @@ impl NeedsYouReader<'_> {
                 since: wait.message.created_at.as_str().to_owned(),
                 dismissible: dismissible(kind),
                 reason,
-                name: None,
+                name,
                 engine: None,
                 model: None,
                 task_kind: None,
@@ -263,13 +270,31 @@ impl NeedsYouReader<'_> {
             scope.project(),
         )?;
         let now = self.now();
-        for place in stopped {
-            if !(tripwire.contains(&place.task.id) || self_stop(&place.task, now))
-                || !seen.insert(place.task.id.clone())
-            {
-                continue;
-            }
-            titles.push((items.len(), place.task.id.clone()));
+        let stop_tripwire: Vec<_> = stopped
+            .iter()
+            .filter(|p| {
+                (tripwire.contains(&p.task.id) || self_stop(&p.task, now))
+                    && seen.insert(p.task.id.clone())
+            })
+            .collect();
+        let stop_twice: Vec<_> = stopped
+            .iter()
+            .filter(|p| {
+                // A second death keeps `stop_reason = 'engine_error'` for every old reader; the typed detail names it.
+                p.task.stop_reason.as_deref() == Some("engine_error")
+                    && p.task.stop_detail.as_deref() == Some(WORKER_STOPPED_TWICE)
+                    && seen.insert(p.task.id.clone())
+            })
+            .collect();
+        let mut stop_ids: Vec<String> = stop_tripwire.iter().map(|p| p.task.id.clone()).collect();
+        stop_ids.extend(stop_twice.iter().map(|p| p.task.id.clone()));
+        let stop_briefs = self.store.crew_briefs_by_tasks(&stop_ids)?;
+        for place in stop_tripwire {
+            let name = self.title_from_brief(
+                scrubs,
+                stop_briefs.get(&place.task.id),
+                &place.task.crew_id,
+            )?;
             items.push(wire::NeedsYouItem {
                 id: place.task.id.clone(),
                 kind: wire::NeedsYouKind::TripwireStop,
@@ -278,7 +303,7 @@ impl NeedsYouReader<'_> {
                 since: place.task.updated_at.clone(),
                 dismissible: true,
                 reason: stop_words(place.task.stop_reason.as_deref()).map(str::to_owned),
-                name: None,
+                name,
                 engine: None,
                 model: None,
                 task_kind: None,
@@ -294,14 +319,12 @@ impl NeedsYouReader<'_> {
                 version: None,
             });
         }
-        for place in stopped {
-            // A second death keeps `stop_reason = 'engine_error'` for every old reader; the typed detail names it.
-            let stopped_twice = place.task.stop_reason.as_deref() == Some("engine_error")
-                && place.task.stop_detail.as_deref() == Some(WORKER_STOPPED_TWICE);
-            if !stopped_twice || !seen.insert(place.task.id.clone()) {
-                continue;
-            }
-            titles.push((items.len(), place.task.id.clone()));
+        for place in stop_twice {
+            let name = self.title_from_brief(
+                scrubs,
+                stop_briefs.get(&place.task.id),
+                &place.task.crew_id,
+            )?;
             items.push(wire::NeedsYouItem {
                 id: place.task.id.clone(),
                 kind: wire::NeedsYouKind::WorkerStoppedTwice,
@@ -310,7 +333,7 @@ impl NeedsYouReader<'_> {
                 since: place.task.updated_at.clone(),
                 dismissible: true,
                 reason: fixed_reason(wire::NeedsYouKind::WorkerStoppedTwice).map(str::to_owned),
-                name: None,
+                name,
                 engine: None,
                 model: None,
                 task_kind: None,
@@ -333,33 +356,27 @@ impl NeedsYouReader<'_> {
         // the finding clears the item; a linked Crew task row is already shown by its own rule.
         check_cancelled(cancel)?;
         if scope.crew().is_none() {
-            let findings = self.store.counterexample_escalated_findings()?;
-            let ids = findings
-                .iter()
-                .filter(|f| scope.keeps(Some(&f.project_id), ""))
-                .filter_map(|f| f.assignment.as_ref()?.task_id.clone())
-                .collect::<Vec<_>>();
-            let existing = self.store.task_ids(&ids)?;
-            for finding in findings {
-                if !scope.keeps(Some(&finding.project_id), "") {
-                    continue;
-                }
-                let Some(task_id) = finding
-                    .assignment
-                    .as_ref()
-                    .and_then(|assignment| assignment.task_id.clone())
-                else {
-                    continue;
-                };
-                if existing.contains(&task_id) {
-                    continue;
-                }
-                if !seen.insert(task_id.clone()) {
+            let escalated: Vec<_> = self
+                .store
+                .counterexample_escalated_findings()?
+                .into_iter()
+                .filter_map(|finding| {
+                    if !scope.keeps(Some(&finding.project_id), "") {
+                        return None;
+                    }
+                    let task_id = finding.assignment.as_ref()?.task_id.clone()?;
+                    Some((finding, task_id))
+                })
+                .collect();
+            let esc_ids: Vec<String> = escalated.iter().map(|(_, id)| id.clone()).collect();
+            let existing = self.store.crew_tasks_by_ids(&esc_ids)?;
+            for (finding, task_id) in escalated {
+                if existing.contains_key(&task_id) || !seen.insert(task_id.clone()) {
                     continue;
                 }
                 let safe_title = crate::crew::guard::redact(&finding.title);
                 let name = line(crate::redaction::cut_safely(
-                    &self.person.dotted(&safe_title),
+                    &person.dotted(&safe_title),
                     REASON_MAX,
                 ));
                 let sentence = format!(
@@ -367,7 +384,7 @@ impl NeedsYouReader<'_> {
                     safe_title, finding.attempts
                 );
                 let reason = line(crate::redaction::cut_safely(
-                    &self.person.dotted(&sentence),
+                    &person.dotted(&sentence),
                     REASON_MAX,
                 ));
                 items.push(wire::NeedsYouItem {
@@ -420,7 +437,7 @@ impl NeedsYouReader<'_> {
                         };
                         let safe = crate::crew::guard::redact(&project.name);
                         let name = line(crate::redaction::cut_safely(
-                            &self.person.labelled(safe.trim()),
+                            &person.labelled(safe.trim()),
                             REASON_MAX,
                         ));
                         items.push(wire::NeedsYouItem {
@@ -468,7 +485,7 @@ impl NeedsYouReader<'_> {
                     since: proposal.created_at,
                     dismissible: false,
                     reason: fixed_reason(wire::NeedsYouKind::RepairProposal).map(str::to_owned),
-                    name: line(self.person.labelled(proposal.title.trim())),
+                    name: line(person.labelled(proposal.title.trim())),
                     engine: None,
                     model: None,
                     task_kind: None,

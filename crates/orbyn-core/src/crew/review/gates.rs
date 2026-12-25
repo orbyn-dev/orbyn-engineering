@@ -24,16 +24,13 @@ impl Core {
     ) -> Result<Option<Gate>, CrewError> {
         orbyn_contracts::CrewCommit::new(expected_commit).map_err(invalid)?;
         CrewToken::new(lane).map_err(invalid)?;
-        let batch = self
+        let status = self.review_status(subject)?;
+        let added = self.store.crew_added_lanes(subject).map_err(internal)?;
+        let latest = self
             .store
-            .crew_flow_batch([subject], crate::store::CrewRead::Review)
-            .map_err(internal)?;
-        let status = Self::review_from_batch(&batch, subject)?;
-        let data = batch.get(subject).map_err(internal)?;
-        let added = &data.added_lanes;
-        let latest = data
-            .reviews
-            .iter()
+            .crew_reviews_of(subject)
+            .map_err(internal)?
+            .into_iter()
             .filter(|r| {
                 r.role == "review"
                     && r.lane == lane
@@ -44,24 +41,23 @@ impl Core {
             })
             .max_by_key(|r| r.round);
         match latest {
-            Some(review) => Self::lane_gate(&batch, review, expected_commit, &status["findings"]),
+            Some(review) => self.lane_gate(&review, expected_commit, &status["findings"]),
             None => Ok(None),
         }
     }
 
     pub(super) fn lane_gate(
-        batch: &crate::store::CrewFlowBatch,
+        &self,
         review: &CrewReview,
         expected_commit: &str,
         findings: &Value,
     ) -> Result<Option<Gate>, CrewError> {
-        let lane = batch.get(&review.task_id).map_err(internal)?;
-        let Some(task) = &lane.task else {
+        let Some(task) = self.store.crew_task(&review.task_id).map_err(internal)? else {
             return Ok(None);
         };
         // Passed-candidate Result citations are the verification boundary. Later
         // review/merge records cannot redefine what this reviewer checked.
-        let results = &lane.results;
+        let results = self.store.crew_results(&task.id).map_err(internal)?;
         let Some(passed) = results
             .iter()
             .rfind(|r| r.state == orbyn_contracts::ResultState::Passed)
@@ -75,7 +71,7 @@ impl Core {
         else {
             return Ok(None);
         };
-        let evidence = &lane.evidence;
+        let evidence = self.store.crew_evidence(&task.id).map_err(internal)?;
         let Some(read_only) = evidence
             .iter()
             .find(|e| e.id == cited_read_only.evidence && e.check == cited_read_only.check)
@@ -109,24 +105,27 @@ impl Core {
         } else {
             "The latest read-only run completed at this commit and no unresolved finding holds the lane. This is not proof of code correctness."
         };
-        let data = batch.get(&review.subject_id).map_err(internal)?;
-        let subject = data
-            .task
-            .as_ref()
+        let subject = self
+            .store
+            .crew_task(&review.subject_id)
+            .map_err(internal)?
             .ok_or_else(|| invalid("the reviewed task is missing"))?;
         // Include finding-check Evidence so changed adjudication produces a new
         // content-addressed snapshot even though the reviewer run did not change.
         let mut cited = vec![read_only.id.clone()];
         let mut created_at = read_only.created_at.clone();
-        for gate in data
-            .gates
+        for gate in self
+            .store
+            .crew_gates(&subject.id)
+            .map_err(internal)?
             .iter()
             .filter(|g| g.stage == GateStage::FindingCheck || g.stage == GateStage::Checks)
         {
-            let same_lane = data
-                .findings
-                .iter()
-                .any(|f| f.finding.id == gate.subject && f.lane == review.lane);
+            let same_lane = self
+                .store
+                .crew_finding(gate.subject.as_str())
+                .map_err(internal)?
+                .is_some_and(|f| f.lane == review.lane);
             if same_lane {
                 for id in &gate.evidence {
                     if !cited.contains(id) && cited.len() < 64 {
@@ -138,7 +137,13 @@ impl Core {
                 }
             }
         }
-        for dismissal in data.dismissals.iter().filter(|d| d.lane == review.lane) {
+        for dismissal in self
+            .store
+            .crew_finding_dismissals(&subject.id)
+            .map_err(internal)?
+            .into_iter()
+            .filter(|d| d.lane == review.lane)
+        {
             let at = crate::crew::leases::timestamp(dismissal.created_unix)?;
             if at.as_str() > created_at.as_str() {
                 created_at = at;
@@ -147,10 +152,10 @@ impl Core {
         let mut gate = Gate {
             v: 0,
             id: CrewHash::new(format!("sha256:{}", "0".repeat(64))).map_err(invalid)?,
-            crew_id: CrewId::new(subject.crew_id.clone()).map_err(invalid)?,
+            crew_id: CrewId::new(subject.crew_id).map_err(invalid)?,
             author: core_author(),
             created_at,
-            run_id: CrewId::new(subject.run_id.clone()).map_err(invalid)?,
+            run_id: CrewId::new(subject.run_id).map_err(invalid)?,
             stage: GateStage::Review,
             subject: CrewHash::new(review.task_id.clone()).map_err(invalid)?,
             decision: if valid_run && !held && review.commit == expected_commit {
