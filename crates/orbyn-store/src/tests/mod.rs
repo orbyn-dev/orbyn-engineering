@@ -17,6 +17,7 @@ mod corrupt_json;
 mod crew_batch_budgets;
 mod migration_checksums;
 mod perf_budgets;
+mod permissions;
 mod read_pool;
 mod runs_and_admission;
 mod store_cascades;
