@@ -577,11 +577,8 @@ fn preferred_provider_fixture() -> Fixture {
     f
 }
 
-async fn routed_engine(f: &Fixture, extra: Value) -> String {
-    let mut args = json!({ "brief": draft(json!({})) });
-    for (key, value) in extra.as_object().cloned().unwrap_or_default() {
-        args[key] = value;
-    }
+async fn routed_engine(f: &Fixture) -> String {
+    let args = json!({ "brief": draft(json!({})) });
     let (answer, error) = f.route(args).await;
     assert!(!error, "{answer}");
     assert_eq!(f.starts.load(Ordering::SeqCst), 0);
@@ -609,7 +606,7 @@ fn put_raw(f: &Fixture, project: &str, text: &str) {
 #[tokio::test]
 async fn the_default_keeps_a_worker_on_the_leads_provider_despite_another_machine_preference() {
     let f = preferred_provider_fixture();
-    assert_eq!(routed_engine(&f, json!({})).await, "alpha");
+    assert_eq!(routed_engine(&f).await, "alpha");
     let view = f.core.crew_worker_provider_view(&f.project).unwrap();
     assert_eq!(
         view.worker_provider,
@@ -622,7 +619,7 @@ async fn a_stored_any_lets_the_preferred_provider_win_and_saving_the_default_cle
     use orbyn_contracts::CrewWorkerProvider::{Any, SameAsLead};
     let f = preferred_provider_fixture();
     set(&f, &f.project, Any);
-    assert_eq!(routed_engine(&f, json!({})).await, "bravo");
+    assert_eq!(routed_engine(&f).await, "bravo");
     assert_eq!(
         f.core
             .crew_worker_provider_view(&f.project)
@@ -631,7 +628,7 @@ async fn a_stored_any_lets_the_preferred_provider_win_and_saving_the_default_cle
         Any
     );
     set(&f, &f.project, SameAsLead);
-    assert_eq!(routed_engine(&f, json!({})).await, "alpha");
+    assert_eq!(routed_engine(&f).await, "alpha");
     let rows: i64 = f
         .core
         .store
@@ -650,7 +647,7 @@ async fn an_unknown_or_damaged_stored_value_reads_as_same_as_lead() {
     let f = preferred_provider_fixture();
     for text in ["everyone", "", "ANY", "\"any\"", "{\"any\":true}", "null"] {
         put_raw(&f, &f.project, text);
-        assert_eq!(routed_engine(&f, json!({})).await, "alpha", "{text:?}");
+        assert_eq!(routed_engine(&f).await, "alpha", "{text:?}");
         assert_eq!(
             f.core
                 .crew_worker_provider_view(&f.project)
@@ -679,7 +676,7 @@ async fn the_setting_is_per_project() {
         .unwrap();
     // Another project's `any` does not widen this project's lead.
     set(&f, &other.id, Any);
-    assert_eq!(routed_engine(&f, json!({})).await, "alpha");
+    assert_eq!(routed_engine(&f).await, "alpha");
     assert_eq!(
         f.core
             .crew_worker_provider_view(&other.id)
@@ -689,7 +686,7 @@ async fn the_setting_is_per_project() {
     );
     // And this project's `any` is its own.
     set(&f, &f.project, Any);
-    assert_eq!(routed_engine(&f, json!({})).await, "bravo");
+    assert_eq!(routed_engine(&f).await, "bravo");
 }
 
 #[tokio::test]
