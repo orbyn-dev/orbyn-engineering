@@ -1,63 +1,29 @@
 //! Integration tests for F3 write overlap, F4 redistribution and F5 lost-plan notices on
 //! synthetic Lighthouse state.
 
-use orbyn_contracts::{
-    AgUiEvent, BotEffort, BotFaceShape, CrewBotConfig, CrewBotRole, CrewThreadMode, CrewWorkMode,
-    ProjectCrewProfile, ProjectCrewProfileState,
-};
+use orbyn_contracts::{AgUiEvent, CrewBotRole, ProjectCrewProfileState};
 use serde_json::json;
 
+use super::super::direct;
 use super::super::replay::{HEAD, arc, board, lighthouse};
+use super::monitoring::bot;
 use crate::crew::goal::CrewGoalStore;
 use crate::crew::tests::fake::stamper;
 use crate::crew::tests::support::harness::{Turn, World, brief, key};
 
-fn bot(id: &str, name: &str, role: CrewBotRole, provider: &str) -> CrewBotConfig {
-    CrewBotConfig {
-        skill_profile: None,
-        face_style: Default::default(),
-        id: id.to_owned(),
-        name: name.to_owned(),
-        role,
-        face_shape: BotFaceShape::Squircle,
-        face_color: "#4F8EF7".to_owned(),
-        provider: provider.to_owned(),
-        model: "default".to_owned(),
-        effort: BotEffort::Default,
-        worktree_isolated: false,
-        enabled: true,
-    }
-}
-
 fn save_profile(w: &World, project_id: &str) {
+    let profile = direct::profile(
+        project_id,
+        ProjectCrewProfileState::Ready,
+        vec![
+            bot("builder", "Builder", CrewBotRole::Builder, "alpha", true),
+            bot("reviewer", "Reviewer", CrewBotRole::Reviewer, "codex", true),
+            bot("tester", "Tester", CrewBotRole::Tester, "codex", true),
+        ],
+    );
     w.core
         .store
-        .save_project_crew_profile(
-            &ProjectCrewProfile {
-                project_id: project_id.to_owned(),
-                state: ProjectCrewProfileState::Ready,
-                stale_reasons: Vec::new(),
-                default_thread_mode: Some(CrewThreadMode::Team),
-                chief_comms_mode: None,
-                work_mode: CrewWorkMode::Isolated,
-                max_parallel_bots: 4,
-                turn_budget: 20,
-                chief_wake_ceiling: None,
-                execution_policy: None,
-                cleanup_worktrees: true,
-                max_depth: 1,
-                checks: Vec::new(),
-                detected_stack: Vec::new(),
-                roster: vec![
-                    bot("builder", "Builder", CrewBotRole::Builder, "alpha"),
-                    bot("reviewer", "Reviewer", CrewBotRole::Reviewer, "codex"),
-                    bot("tester", "Tester", CrewBotRole::Tester, "codex"),
-                ],
-                updated_at: None,
-                bot_sunglasses: Default::default(),
-            },
-            "test",
-        )
+        .save_project_crew_profile(&profile, "test")
         .unwrap();
 }
 
@@ -144,7 +110,7 @@ async fn overlapping_live_writers_and_a_lost_worker_plan_raise_notices() {
     let (docs, worker_docs) = attempt_task(&w, "u3", Some("src/controls/**"));
     claim_as(&w, &goal.id, "T-docs", &docs, "U3");
     start(&w, &docs);
-    let (fixtures, worker_fixtures) = attempt_task(&w, "u4", None);
+    let (fixtures, _worker_fixtures) = attempt_task(&w, "u4", None);
     claim_as(&w, &goal.id, "T-fixtures", &fixtures, "U4");
     start(&w, &fixtures);
 
@@ -307,7 +273,6 @@ async fn overlapping_live_writers_and_a_lost_worker_plan_raise_notices() {
     let again = w.core.crew_thread_session(&w.lead).await.unwrap();
     assert_eq!(again.notices.len(), view.notices.len());
     assert_eq!(again.workers.len(), 3);
-    let _ = (worker_fixtures, controls);
 }
 
 #[tokio::test]

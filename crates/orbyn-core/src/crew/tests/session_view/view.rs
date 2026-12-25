@@ -6,32 +6,12 @@ use serde_json::json;
 use super::super::replay::{
     HEAD, arc, board, claim_step, lighthouse, start_attempt, succeed_attempt,
 };
+use super::job_log::worker_thread as plain_worker;
 use crate::crew::goal::CrewGoalStore;
 use crate::crew::tests::support::harness::{Turn, World, brief, key};
 
 fn append(w: &World, thread: &str, event: &AgUiEvent) {
     w.core.store.append_thread_event(thread, event).unwrap();
-}
-
-/// A worker thread that is not titled `Crew @<bot>`, so it is not a channel bot summary.
-fn plain_worker(w: &World, title: &str) -> String {
-    let parent = w.core.store.thread(&w.lead).unwrap();
-    w.core
-        .store
-        .create_thread(crate::store::NewThread {
-            project_id: parent.project_id,
-            title: title.to_owned(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: parent.cwd,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: Some(w.lead.clone()),
-            relation: Some("subagent".into()),
-            scratch: false,
-        })
-        .unwrap()
-        .id
 }
 
 #[tokio::test]
