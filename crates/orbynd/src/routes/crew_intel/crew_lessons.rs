@@ -14,18 +14,17 @@
 
 use axum::Json;
 use axum::Router;
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, patch, post, put};
 use orbyn_contracts as wire;
-use orbyn_core::CoreError;
 use orbyn_core::crew::lessons::LessonScope as CoreScope;
 use orbyn_core::crew::lessons_view::{LessonDetailView, LessonFilter, LessonListView, LessonView};
 use serde::Deserialize;
 
-use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
+use super::crew_skill_proposals::{QueryArg, invalid, map_core, read_query};
+use crate::http::{ApiJson, ApiResult, AppState};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -67,28 +66,6 @@ struct RevQuery {
     rev: Option<u32>,
 }
 
-/// A query the extractor refused: an unknown filter, a bad percent escape or a repeated key is one `400 invalid`.
-type QueryArg<T> = Result<Query<T>, QueryRejection>;
-
-fn read_query<T>(query: QueryArg<T>) -> ApiResult<T> {
-    query
-        .map(|Query(value)| value)
-        .map_err(|_| invalid("the query is not valid"))
-}
-
-fn invalid(message: &str) -> ApiFailure {
-    ApiFailure::new(StatusCode::BAD_REQUEST, "invalid", message)
-}
-
-/// The contract's `invalid` code for a core refusal whose own code is `invalid_input`; every other error keeps its status
-/// and code (`stale`, `secret_refused`, `not_found`).
-fn lesson<T>(result: orbyn_core::Result<T>) -> ApiResult<T> {
-    result.map_err(|error| match error {
-        CoreError::Invalid(message) => invalid(&message),
-        other => other.into(),
-    })
-}
-
 async fn list(
     State(state): State<AppState>,
     query: QueryArg<ListQuery>,
@@ -99,7 +76,7 @@ async fn list(
         .as_deref()
         .ok_or_else(|| invalid("repo is required"))?;
     let filter = query.filter.map_or(LessonFilter::Active, core_filter);
-    let view = lesson(state.core.crew_lessons_list(repo, filter))?;
+    let view = map_core(state.core.crew_lessons_list(repo, filter))?;
     Ok(Json(list_view(view)))
 }
 
@@ -109,7 +86,7 @@ async fn detail(
     query: QueryArg<DetailQuery>,
 ) -> ApiResult<impl IntoResponse> {
     let query = read_query(query)?;
-    let view = lesson(state.core.crew_lesson_detail(&id, query.repo.as_deref()))?;
+    let view = map_core(state.core.crew_lesson_detail(&id, query.repo.as_deref()))?;
     Ok(Json(detail_view(view)))
 }
 
@@ -118,7 +95,7 @@ async fn add(
     ApiJson(body): ApiJson<wire::LessonAdd>,
 ) -> ApiResult<impl IntoResponse> {
     let scope = core_scope(body.scope, body.repo)?;
-    let written = lesson(state.core.crew_lesson_add(scope, &body.text))?;
+    let written = map_core(state.core.crew_lesson_add(scope, &body.text))?;
     Ok((
         StatusCode::CREATED,
         Json(answer_lesson(&state, &written.id)?),
@@ -130,7 +107,7 @@ async fn edit(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<wire::LessonEdit>,
 ) -> ApiResult<impl IntoResponse> {
-    let written = lesson(state.core.crew_lesson_edit(&id, &body.text, body.rev))?;
+    let written = map_core(state.core.crew_lesson_edit(&id, &body.text, body.rev))?;
     Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
@@ -139,7 +116,7 @@ async fn disable(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<wire::LessonRev>,
 ) -> ApiResult<impl IntoResponse> {
-    let written = lesson(state.core.crew_lesson_set_enabled(&id, false, body.rev))?;
+    let written = map_core(state.core.crew_lesson_set_enabled(&id, false, body.rev))?;
     Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
@@ -148,7 +125,7 @@ async fn enable(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<wire::LessonRev>,
 ) -> ApiResult<impl IntoResponse> {
-    let written = lesson(state.core.crew_lesson_set_enabled(&id, true, body.rev))?;
+    let written = map_core(state.core.crew_lesson_set_enabled(&id, true, body.rev))?;
     Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
@@ -157,7 +134,7 @@ async fn promote(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<wire::LessonRev>,
 ) -> ApiResult<impl IntoResponse> {
-    let written = lesson(state.core.crew_lesson_promote(&id, body.rev))?;
+    let written = map_core(state.core.crew_lesson_promote(&id, body.rev))?;
     Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
@@ -166,7 +143,7 @@ async fn demote(
     Path(id): Path<String>,
     ApiJson(body): ApiJson<wire::LessonDemote>,
 ) -> ApiResult<impl IntoResponse> {
-    let written = lesson(state.core.crew_lesson_demote(&id, &body.repo, body.rev))?;
+    let written = map_core(state.core.crew_lesson_demote(&id, &body.repo, body.rev))?;
     Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
@@ -178,7 +155,7 @@ async fn remove(
 ) -> ApiResult<impl IntoResponse> {
     let query = read_query(query)?;
     let rev = query.rev.ok_or_else(|| invalid("rev is required"))?;
-    let (id, undo_until) = lesson(state.core.crew_lesson_delete(&id, rev))?;
+    let (id, undo_until) = map_core(state.core.crew_lesson_delete(&id, rev))?;
     Ok(Json(wire::LessonDeleted { id, undo_until }))
 }
 
@@ -186,7 +163,7 @@ async fn undo(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    let written = lesson(state.core.crew_lesson_undo(&id))?;
+    let written = map_core(state.core.crew_lesson_undo(&id))?;
     Ok(Json(answer_lesson(&state, &written.id)?))
 }
 
@@ -198,7 +175,7 @@ async fn settings(
         repo: body.repo.clone(),
         use_lessons: body.use_lessons,
     };
-    lesson(
+    map_core(
         state
             .core
             .crew_lessons_set_use(&body.repo, body.use_lessons),
@@ -228,7 +205,7 @@ fn core_filter(filter: wire::LessonFilter) -> LessonFilter {
 /// One written lesson as the contract shows it. A repository lesson's `in_next_brief` is the brief's own choice for its
 /// repository; a global one's needs a repository the write did not name, so it answers false, as a detail without `repo`.
 fn answer_lesson(state: &AppState, id: &str) -> ApiResult<wire::Lesson> {
-    let view = lesson(state.core.crew_lesson_detail(id, None))?;
+    let view = map_core(state.core.crew_lesson_detail(id, None))?;
     Ok(lesson_of(view.lesson))
 }
 

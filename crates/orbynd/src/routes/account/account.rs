@@ -29,6 +29,7 @@ use orbyn_contracts as wire;
 use orbyn_core::CoreError;
 use orbyn_core::account::{ApprovalDigits, ConfirmFor, FirstSync, Password};
 
+use super::engine_credentials::local_only;
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
 
 /// State-changing account routes that do not need the password again, each with why.
@@ -181,20 +182,6 @@ fn confirmed_routes(state: AppState) -> Router<AppState> {
         )
 }
 
-async fn local_only(
-    State(state): State<AppState>,
-    request: Request,
-    next: Next,
-) -> Result<Response, ApiFailure> {
-    if state.remote {
-        return Err(ApiFailure::forbidden(
-            "local_only",
-            "Do this from the computer the app runs on.",
-        ));
-    }
-    Ok(next.run(request).await)
-}
-
 /// The header a confirmed action sends back: what "Confirm it's you" answered with. Only the window
 /// that typed the password has it, so a caller holding only the service token cannot send it.
 const CONFIRM_HEADER: &str = "x-orbyn-confirm";
@@ -205,10 +192,10 @@ fn nonce_of(headers: &HeaderMap) -> Option<&str> {
         .and_then(|value| value.to_str().ok())
 }
 
-/// Looks for a confirmation for this device without using it up; the handler uses it.
-async fn confirmed_device(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
+/// Looks for a confirmation for `action` without using it up; the handler uses it.
+async fn require_confirmed(
+    state: &AppState,
+    action: &ConfirmFor,
     request: Request,
     next: Next,
 ) -> Result<Response, ApiFailure> {
@@ -218,11 +205,20 @@ async fn confirmed_device(
     if !state
         .core
         .account
-        .confirmed_for(&ConfirmFor::RemoveDevice(id), nonce_of(request.headers()))
+        .confirmed_for(action, nonce_of(request.headers()))
     {
         return Err(CoreError::ReauthRequired.into());
     }
     Ok(next.run(request).await)
+}
+
+async fn confirmed_device(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiFailure> {
+    require_confirmed(&state, &ConfirmFor::RemoveDevice(id), request, next).await
 }
 
 async fn confirmed_approval(
@@ -231,17 +227,7 @@ async fn confirmed_approval(
     request: Request,
     next: Next,
 ) -> Result<Response, ApiFailure> {
-    if !state.core.account.available() {
-        return Err(CoreError::AccountDisabled.into());
-    }
-    if !state
-        .core
-        .account
-        .confirmed_for(&ConfirmFor::ApproveDevice(id), nonce_of(request.headers()))
-    {
-        return Err(CoreError::ReauthRequired.into());
-    }
-    Ok(next.run(request).await)
+    require_confirmed(&state, &ConfirmFor::ApproveDevice(id), request, next).await
 }
 
 async fn confirmed_connect(
@@ -249,16 +235,7 @@ async fn confirmed_connect(
     request: Request,
     next: Next,
 ) -> Result<Response, ApiFailure> {
-    if !state.core.account.available() {
-        return Err(CoreError::AccountDisabled.into());
-    }
-    if !state.core.account.confirmed_for(
-        &ConfirmFor::ConnectSettings(first),
-        nonce_of(request.headers()),
-    ) {
-        return Err(CoreError::ReauthRequired.into());
-    }
-    Ok(next.run(request).await)
+    require_confirmed(&state, &ConfirmFor::ConnectSettings(first), request, next).await
 }
 
 async fn confirmed_sign_out(
@@ -266,17 +243,7 @@ async fn confirmed_sign_out(
     request: Request,
     next: Next,
 ) -> Result<Response, ApiFailure> {
-    if !state.core.account.available() {
-        return Err(CoreError::AccountDisabled.into());
-    }
-    if !state
-        .core
-        .account
-        .confirmed_for(&ConfirmFor::SignOutEverywhere, nonce_of(request.headers()))
-    {
-        return Err(CoreError::ReauthRequired.into());
-    }
-    Ok(next.run(request).await)
+    require_confirmed(&state, &ConfirmFor::SignOutEverywhere, request, next).await
 }
 
 async fn view(State(state): State<AppState>) -> Json<wire::AccountView> {
