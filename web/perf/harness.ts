@@ -15,9 +15,9 @@ export const pct = (xs: number[], p: number) => { const s = sorted(xs); return s
 export const stats = (xs: number[]): Stats => ({ n: xs.length, p50: round(median(xs)), p95: round(pct(xs, 0.95)), mean: round(xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length)), min: round(Math.min(...xs)), max: round(Math.max(...xs)) });
 
 export type Target = {
-  /** Every selector must match an element. */
+  /** Every selector must match a visible, active element. */
   selectors?: string[];
-  /** At least one of these texts must appear in the visible body. */
+  /** Match text within the first selector, or the body if there is no selector. */
   anyText?: string[];
   /** The selector must be absent instead of present. */
   hiddenSelector?: string;
@@ -49,8 +49,16 @@ export async function journey(page: Page, action: () => Promise<void>, target: T
       if (target.hashEquals !== undefined && window.location.hash !== target.hashEquals) return false;
       if (target.urlIncludes && !window.location.hash.includes(target.urlIncludes)) return false;
       const selectors = target.selectors ?? [];
-      if (selectors.length > 0 && !selectors.every((sel) => document.querySelector(sel) !== null)) return false;
-      if (target.anyText && target.anyText.length > 0 && !target.anyText.some((text) => document.body.innerText.includes(text))) return false;
+      const roots = selectors.map((selector) =>
+        Array.from(document.querySelectorAll<HTMLElement>(selector)).find(
+          (element) => !element.closest("[inert]") && element.checkVisibility({ visibilityProperty: true }),
+        ),
+      );
+      if (roots.some((root) => !root)) return false;
+      if (target.anyText?.length) {
+        const content = (roots[0] ?? document.body).innerText;
+        if (!target.anyText.some((text) => content.includes(text))) return false;
+      }
       return selectors.length > 0 || Boolean(target.anyText?.length) || target.urlIncludes !== undefined || target.hashEquals !== undefined;
     };
     const started = performance.now();
