@@ -225,7 +225,7 @@ impl AntigravityManager {
     }
 }
 
-fn effective_instance_id(instance_id: &str) -> &str {
+pub(super) fn effective_instance_id(instance_id: &str) -> &str {
     let trimmed = instance_id.trim();
     if trimmed.is_empty() {
         profile::DEFAULT_INSTANCE_ID
