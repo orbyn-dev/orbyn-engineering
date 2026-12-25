@@ -18,10 +18,10 @@ import {
 } from "./crewProfileCodec";
 import {
   CREW_PROFILES_STORAGE_KEY,
+  CREW_PROVIDERS,
   DEFAULT_CREW_GLOBAL,
   DEFAULT_CREW_MODEL,
   DEFAULT_CREW_ROLES,
-  PROVIDER_MODELS,
   buildProposedProfile,
   defaultEffortForModel,
   defaultModelForProvider,
@@ -442,7 +442,6 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
 
   it("uses 'default' for built-in roles, removes fake display labels, and normalizes sentinel defaults on wire", () => {
     expect(DEFAULT_CREW_ROLES.every((r) => r.model === DEFAULT_CREW_MODEL)).toBe(true);
-    expect(Object.values(PROVIDER_MODELS).every((list) => list.length === 0)).toBe(true);
 
     expect(isDefaultCrewModel(undefined)).toBe(true);
     expect(isDefaultCrewModel(null)).toBe(true);
@@ -486,20 +485,20 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
     expect(defaultModelForProvider(liveModels)).toBe("claude-sonnet-4-6");
     expect(defaultModelForProvider([{ ...liveModels[1]!, is_default: false }])).toBe("claude-opus-4-6");
 
-    expect(modelOptionsForProvider("Claude SDK")).toEqual([
+    expect(modelOptionsForProvider()).toEqual([
       { value: "default", label: "Provider default" },
     ]);
-    expect(modelOptionsForProvider("Claude SDK", "legacy-model")).toEqual([
+    expect(modelOptionsForProvider("legacy-model")).toEqual([
       { value: "legacy-model", label: "legacy-model", unrecognized: false },
       { value: "default", label: "Provider default" },
     ]);
-    expect(modelOptionsForProvider("Claude SDK", "legacy-model", liveModels)).toEqual([
+    expect(modelOptionsForProvider("legacy-model", liveModels)).toEqual([
       { value: "legacy-model", label: "legacy-model (unrecognized)", unrecognized: true },
       { value: "default", label: "Provider default" },
       { value: "claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
       { value: "claude-opus-4-6", label: "Claude Opus 4.6" },
     ]);
-    expect(modelsForProvider("Claude SDK", "claude-opus-4-6", liveModels)).toEqual([
+    expect(modelsForProvider("claude-opus-4-6", liveModels)).toEqual([
       "default",
       "claude-sonnet-4-6",
       "claude-opus-4-6",
@@ -923,12 +922,12 @@ describe("crewProfileStore live API hydration, persistence, and offline fallback
   });
 
   it("normalizes DeepSeek provider names, maps wire aliases, and resolves ACP config:reasoning_effort options", () => {
-    expect(PROVIDER_MODELS).toHaveProperty("Antigravity");
-    expect(PROVIDER_MODELS).not.toHaveProperty("Gemini CLI");
+    expect(CREW_PROVIDERS).toContain("Antigravity");
+    expect(CREW_PROVIDERS).not.toContain("Gemini CLI");
     expect(normalizeProviderName("antigravity")).toBe("Antigravity");
     expect(normalizeProviderName("agy")).toBe("Antigravity");
     expect(normalizeProviderName("gemini")).toBe("Gemini CLI");
-    expect(PROVIDER_MODELS).toHaveProperty("DeepSeek");
+    expect(CREW_PROVIDERS).toContain("DeepSeek");
     expect(normalizeProviderName("deepseek")).toBe("DeepSeek");
     expect(normalizeProviderName("DeepSeek Harness")).toBe("DeepSeek");
     expect(normalizeProviderName("dsh")).toBe("DeepSeek");

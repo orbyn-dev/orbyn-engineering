@@ -19,14 +19,11 @@ import type { BackgroundRead } from "../autopilot/approvals/backgroundModel";
 import { BotFace, BotStatusPill, useBotSessionFocus } from "../bot-faces";
 import { flowApi } from "../flow/live/api";
 import { useFlowCrews } from "../flow/live/useFlow";
-import { CrewActivityTab, buildActivityItems } from "./CrewActivityTab";
+import { buildActivityItems } from "./crewActivityModel";
+import { CrewActivityTab } from "./CrewActivityTab";
 import { CrewHome } from "./CrewHome";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
-import {
-  CREW_PROFILES_STORAGE_KEY,
-  DEFAULT_CREW_ROLES,
-  useCrewProfiles,
-} from "./crewProfileStore";
+import { CREW_PROFILES_STORAGE_KEY, DEFAULT_CREW_ROLES, useCrewProfiles } from "./crewProfileStore";
 import { toCanonicalBotRole } from "./botRole";
 
 const project = (id: string, name: string, is_git = true): Project => ({

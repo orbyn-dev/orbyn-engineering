@@ -83,9 +83,9 @@ export {
   AVAILABLE,
   PROPOSED_GROUP_NOTE,
   lessonsWord,
-  moment,
   skillText,
 } from "./lessons/proposals/model";
+export { moment } from "./lessons/model";
 export { EvidenceIds } from "./lessons/LessonParts";
 export { useAllProposals, type AllProposalsRead } from "./lessons/proposals/useAllProposals";
 export { addedProposals, openProposals } from "./lessons/proposals/useProposals";

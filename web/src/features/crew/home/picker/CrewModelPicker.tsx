@@ -189,7 +189,7 @@ function CrewModelPopover({
         liveModelsFor(p) ??
         (isAuthoritativeEngineModels(engineEntry) ? engineEntry.models : undefined);
       const liveById = new Map((live ?? []).map((entry) => [entry.id, entry]));
-      const options = modelOptionsForProvider(p, p === provider ? model : undefined, live);
+      const options = modelOptionsForProvider(p === provider ? model : undefined, live);
       const rows: PickerRow[] = [];
       for (const option of options) {
         if (words.length > 0) {
@@ -502,8 +502,8 @@ export function CrewModelPicker({
   const selectedModel = isDefaultCrewModel(model) ? DEFAULT_CREW_MODEL : model.trim();
   const liveModels = liveModelsFor(provider);
   const currentOptions = useMemo(
-    () => modelOptionsForProvider(provider, model, liveModels),
-    [provider, model, liveModels],
+    () => modelOptionsForProvider(model, liveModels),
+    [model, liveModels],
   );
   const selectedOption = currentOptions.find((opt) => opt.value === selectedModel);
   const selectedLive = liveModels?.find((entry) => entry.id === selectedModel);

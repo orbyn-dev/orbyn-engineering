@@ -24,12 +24,9 @@ import { RunDiagramAction } from "./RunDiagram";
 import { CrewTaskDetailDrawer } from "./CrewTaskDetailDrawer";
 import {
   OUTCOME_FOR_STATUS,
-  buildActivityItems,
   type ActivityBot,
   type ActivityFilter,
   type ActivityItem,
-  type ActivityOutcome,
-  type BuildActivityOptions,
 } from "./crewActivityModel";
 import { PLAIN_STATUS, botStateForPlainStatus } from "./crewFormat";
 import { resolveConfiguredBotAvatar } from "./crewProfileModel";
@@ -42,14 +39,6 @@ import { liveBotIdsFromItems, type ActivityRunRow } from "./continuity/activityR
 import { useActivityRunRows } from "./continuity/useActivityRunRows";
 import { liveHumanStopOf, useLiveHumanStopsRevision } from "../shared/liveStop";
 import { useProjectProofRows } from "./proof/useProjectProofRows";
-
-export {
-  buildActivityItems,
-  type ActivityFilter,
-  type ActivityItem,
-  type ActivityOutcome,
-  type BuildActivityOptions,
-};
 
 export function BackgroundActivityReader({
   projectId,

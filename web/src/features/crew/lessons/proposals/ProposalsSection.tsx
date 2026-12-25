@@ -5,7 +5,7 @@ import { useUi } from "../../../../product/state/ui";
 import { ConfirmDialog } from "../../../../ui/Dialog";
 import { Ic } from "../../shared/parts";
 import { EvidenceIds, ReadError } from "../LessonParts";
-import { sourceWord } from "../model";
+import { moment, sourceWord } from "../model";
 import type { Lesson } from "../types";
 import { useLessons } from "../useLessons";
 import { skillProposalsApi } from "./api";
@@ -26,7 +26,6 @@ import {
   firstLines,
   lessonsOnly,
   lessonsWord,
-  moment,
   proposalName,
   skillText,
   sourceLessons,

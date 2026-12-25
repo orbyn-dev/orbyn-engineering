@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { useUi } from "../../../../product/state/ui";
 import { setViewportWidth } from "../../../../test-support";
 import { forgetSkillAdded, markSkillAdded, takeSkillAdded } from "./marks";
-import { moment } from "./model";
+import { moment } from "../model";
 import { ProposalsSection } from "./ProposalsSection";
 import {
   SKILL_TEXT,
