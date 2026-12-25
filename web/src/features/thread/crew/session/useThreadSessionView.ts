@@ -1,13 +1,9 @@
 import { useEffect, useRef } from "react";
-import { NETWORK_ERROR } from "../../../../api/client";
 import type { ThreadSessionView } from "../../../../generated/ThreadSessionView";
-import { connectionKind, useConnection, useConnectionKind } from "../../../../product/state/connection";
-import { AWAKE, registerRefresh, topics } from "../../../../lib/dataRefresh";
-import { createThreadRead } from "../../session/reads/threadRead";
+import { useSharedThreadSession, type SessionViewStatus } from "../../session-plan/threadSessionStore";
 import { useSessionTaskFocus } from "./sessionNotices";
-import { getThreadSession } from "./sessionViewApi";
 
-export type SessionViewStatus = "loading" | "ready" | "offline" | "disconnected" | "unavailable";
+export type { SessionViewStatus };
 
 export interface ThreadSessionViewState {
   /** The last readable view for this thread; null until one arrives. */
@@ -21,39 +17,9 @@ export interface ThreadSessionViewState {
   refresh: () => void;
 }
 
-const useSessionRead = createThreadRead<ThreadSessionView>(
-  async (id, signal) => {
-    const view = await getThreadSession(id, signal);
-    if (view.thread_id !== id) throw new Error("Session belongs to a different thread");
-    return view;
-  },
-  (id, invalidate, refresh) => {
-    const stopEvents = registerRefresh(topics(AWAKE, `session:${id}`, `crew:session:${id}`, "crew:needs-you"), invalidate);
-    const stopConnection = useConnection.subscribe((next, before) => {
-      if (connectionKind(before) && !connectionKind(next)) invalidate();
-    });
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") refresh();
-    }, 15_000);
-    return () => {
-      window.clearInterval(timer);
-      stopConnection();
-      stopEvents();
-    };
-  },
-);
-
-/** Keep the last readable view during a background refresh or an outage. */
+/** Reads and refreshes the thread-scoped session view via the shared single-flight store. */
 export function useThreadSessionView(threadId: string, refreshToken?: string | number): ThreadSessionViewState {
-  const { data: view, error, lastUpdatedAt, refreshing, refresh } = useSessionRead(threadId, "", refreshToken);
-  const connection = useConnectionKind();
-  let status: SessionViewStatus = view ? "ready" : "loading";
-  if (error) {
-    if (connection === "offline") status = "offline";
-    else if (view || connection || error.code === NETWORK_ERROR) status = "disconnected";
-    else status = "unavailable";
-  }
-  return { view, status, error: error?.message ?? null, lastUpdatedAt, refreshing, refresh };
+  return useSharedThreadSession(threadId, refreshToken);
 }
 
 /** Refreshes on an incoming held-task focus request and opens the task once the view contains it. */

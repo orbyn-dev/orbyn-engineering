@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import type { SessionPlan } from "../../../../generated/SessionPlan";
-import { useSessionPlan } from "../../session/reads/useSessionPlan";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useWorkspace } from "../../../../product/state/workspace";
+import { useSharedSessionPlan } from "../../session-plan/threadSessionStore";
 import { WorkflowPlanActions } from "../../../crew";
 import { ToDoDock, type TodoStep } from "./ToDoDock";
 import { latestLivePlan } from "./livePlan";
@@ -30,8 +30,7 @@ export function planTodoSteps(plan: SessionPlan | null | undefined): TodoStep[] 
  * Live and attached plans stay separate records and are never merged.
  */
 export function ChiefPlanDock({ threadId }: { threadId: string }) {
-  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
-  const read = useSessionPlan(threadId, projectId);
+  const read = useSharedSessionPlan(threadId);
   const logItems = useThreadLogs((state) => state.logs[threadId]?.items);
   const liveSteps = useMemo(
     () => latestLivePlan(logItems).map((step) => ({ text: step.text, status: step.status ?? null })),
@@ -40,6 +39,7 @@ export function ChiefPlanDock({ threadId }: { threadId: string }) {
   const attachedSteps = useMemo(() => planTodoSteps(read.data?.plan), [read.data]);
   const steps = liveSteps.length > 0 ? liveSteps : attachedSteps;
   const plan = read.data?.plan ?? null;
+  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
   if (steps.length === 0) return null;
   const actions =
     plan && plan.steps.length > 0 && projectId ? (
@@ -47,8 +47,7 @@ export function ChiefPlanDock({ threadId }: { threadId: string }) {
     ) : null;
   return (
     <div className="crew-chief-plan">
-      {actions ? <div className="crew-chief-plan-actions">{actions}</div> : null}
-      <ToDoDock steps={steps} title="To-dos" />
+      <ToDoDock steps={steps} title="To-dos" footer={actions} />
     </div>
   );
 }

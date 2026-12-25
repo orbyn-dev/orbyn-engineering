@@ -44,7 +44,7 @@ async function expectColumn(page: Page) {
     const right = mainBox.right - inset;
     const available = right - left;
     const maxWidth = document.documentElement.dataset.workspace === "reading" ? 680
-      : main.dataset.chatWidth === "full" ? available : main.dataset.chatWidth === "wide" ? 1040 : 760;
+      : main.dataset.chatWidth === "full" ? available : main.dataset.chatWidth === "wide" ? 1040 : 800;
     const width = Math.min(available, maxWidth);
     const expectedLeft = left + (available - width) / 2;
     return {

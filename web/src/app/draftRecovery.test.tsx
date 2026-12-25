@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { DRAFT_KEY, SCRATCH, draftProjectSelection, useDraftStore } from "../product/state/draftStore";
 import { redirect } from "../product/state/route";
-import { useWorkspace } from "../product/state/workspace";
+import { clearBootPrefetch, useWorkspace } from "../product/state/workspace";
 import { useUi } from "../product/state/ui";
 import { installMockFetch } from "../test-support";
 import { wireWrites } from "../wire.test-support";
@@ -186,4 +186,96 @@ it("adds a completed background clone without taking over a newer draft project 
   } finally {
     for (const request of held) request.release();
   }
+});
+
+describe("Boot waterfall parallelization", () => {
+  beforeEach(() => { installMockFetch(); clearBootPrefetch(); sessionStorage.clear(); window.location.hash = ""; useUi.setState({ projectFolders: true, toasts: [] }); useUi.getState().setPrefs({ welcomeDone: true }); });
+  afterEach(() => { clearBootPrefetch(); sessionStorage.clear(); window.location.hash = ""; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  it("kicks off projects, threads, shell, engines, and ide status concurrently with /api/info", async () => {
+    sessionStorage.setItem("orbyn.token", "tok");
+    let resolveInfo!: (r: Response) => void;
+    const baseFetch = globalThis.fetch;
+    const counts = new Map<string, number>();
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0] ?? String(input);
+      counts.set(path, (counts.get(path) ?? 0) + 1);
+      return path === "/api/info" && counts.get("/api/info") === 1 ? new Promise<Response>((r) => { resolveInfo = r; }) : baseFetch(input, init);
+    }));
+    render(<App />);
+    await waitFor(() => { for (const p of ["/api/info", "/api/projects", "/api/threads", "/api/shell", "/api/engines", "/api/ide/status"]) expect(counts.get(p), p).toBe(1); });
+    await act(async () => { resolveInfo(await baseFetch("/api/info")); });
+    await screen.findByRole("navigation", { name: "Workspace" });
+    expect([counts.get("/api/projects"), counts.get("/api/threads"), counts.get("/api/engines")]).toEqual([1, 1, 1]);
+  });
+
+  it("gates remote unauthenticated boot on /api/info and aborts preflight on 401 with zero toasts", async () => {
+    vi.stubGlobal("location", { ...window.location, hostname: "remote.orbyn.example", hash: "", search: "", href: "https://remote.orbyn.example/" });
+    const baseFetch = globalThis.fetch;
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0] ?? String(input);
+      calls.push(path);
+      return path === "/api/info" ? Promise.resolve(new Response(JSON.stringify({ code: "unauthorized", message: "Sign in." }), { status: 401 })) : baseFetch(input, init);
+    }));
+    const first = render(<App />);
+    expect(await screen.findByLabelText("Access key")).toBeInTheDocument();
+    expect(calls.filter((p) => p !== "/api/shell")).toEqual(["/api/info"]);
+    expect(useUi.getState().toasts).toHaveLength(0);
+    first.unmount();
+
+    vi.stubGlobal("location", { ...window.location, hostname: "localhost", href: "http://localhost/" });
+    sessionStorage.setItem("orbyn.token", "expired");
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => Promise.resolve(
+      String(input).startsWith("/api/") ? new Response(JSON.stringify({ code: "unauthorized", message: "Sign in." }), { status: 401 }) : new Response("", { status: 404 }),
+    )));
+    render(<App />);
+    expect(await screen.findByLabelText("Access key")).toBeInTheDocument();
+    expect(useUi.getState().toasts).toHaveLength(0);
+    expect([useWorkspace.getState().projects.error, useWorkspace.getState().engines.error]).toEqual([null, null]);
+    expect([useWorkspace.getState().projects.loading, useWorkspace.getState().engines.loading]).toEqual([false, false]);
+  });
+
+  it("keeps the signed-in workspace when an older request finally returns 401", async () => {
+    const mock = installMockFetch();
+    mock.reset("remote");
+    const user = userEvent.setup();
+    const held = holdEach("GET", "/api/skills");
+    render(<App />);
+    await screen.findByLabelText("Access key");
+    const pending = api.skills();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await user.type(screen.getByLabelText("Access key"), "orbyn-demo-key");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByRole("navigation", { name: "Workspace" });
+    await act(async () => {
+      held[0]!.release();
+      await expect(pending).rejects.toMatchObject({ status: 401 });
+    });
+    expect(screen.getByRole("navigation", { name: "Workspace" })).toBeVisible();
+    expect(screen.queryByLabelText("Access key")).toBeNull();
+  });
+
+  it("aborts preflight on non-401 /api/info error and skips preflight on auxiliary routes", async () => {
+    window.location.hash = "#/menubar";
+    const paths: string[] = [];
+    const signals: AbortSignal[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split("?")[0] ?? String(input);
+      paths.push(path);
+      if (init?.signal) signals.push(init.signal);
+      return path === "/api/info" ? Promise.resolve(new Response(JSON.stringify({ code: "down", message: "Down" }), { status: 503 })) : baseFetch(input, init);
+    }));
+    const aux = render(<App />);
+    expect(await screen.findByText("Can't reach Orbyn")).toBeInTheDocument();
+    expect(paths.filter((p) => p !== "/api/shell")).toEqual(["/api/info"]);
+    aux.unmount();
+
+    window.location.hash = "";
+    signals.length = 0;
+    render(<App />);
+    expect(await screen.findByText("Can't reach Orbyn")).toBeInTheDocument();
+    await waitFor(() => expect(signals.some((s) => s.aborted)).toBe(true));
+  });
 });

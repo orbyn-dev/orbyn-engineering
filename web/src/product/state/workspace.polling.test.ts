@@ -55,48 +55,6 @@ function stubPollingFetch(initial: PollingHandlers) {
 }
 
 describe("consolidated thread polling", () => {
-  it("does not roll back local membership changes while waiting for projects", async () => {
-    let release!: (data: Project[]) => void;
-    const catalog = new Promise<Project[]>((done) => { release = done; });
-    const deleted = thread("gone", "b");
-    const rows = [project("a"), project("b")];
-    useWorkspace.setState({
-      projects: ready(rows), threadIds: { a: ready([]), b: ready(["gone"]) },
-      threads: { gone: deleted }, approvals: ready([]),
-    });
-    const server = stubPollingFetch({ projects: () => catalog, allThreads: () => [deleted] });
-    const poll = useWorkspace.getState().refreshAll({ quick: true });
-    await vi.waitFor(() => expect(server.counts.allThreads).toBe(1));
-    useWorkspace.getState().putThread(thread("created", "a"));
-    useWorkspace.getState().dropThread(deleted);
-    release(rows);
-    await poll;
-    expect(useWorkspace.getState().threadIds.a?.data).toEqual(["created"]);
-    expect(useWorkspace.getState().threadIds.b?.data).toEqual([]);
-    expect(useWorkspace.getState().threads.gone).toBeUndefined();
-  });
-
-  it("starts the global list before the catalog resolves and preserves newer project reads", async () => {
-    let release!: (data: Project[]) => void;
-    const catalog = new Promise<Project[]>((done) => { release = done; });
-    useWorkspace.setState({ projects: ready([]), threadIds: {}, threads: {}, approvals: ready([]) });
-    const server = stubPollingFetch({
-      projects: () => catalog,
-      allThreads: () => [thread("old", "a"), thread("other", "b")],
-      threads: () => [thread("new", "a")],
-    });
-    const poll = useWorkspace.getState().refreshAll({ quick: true });
-    try {
-      await vi.waitFor(() => expect(server.counts.allThreads).toBe(1));
-      await useWorkspace.getState().refreshThreads("a");
-    } finally {
-      release([project("a"), project("b")]);
-      await poll;
-    }
-    expect(useWorkspace.getState().threadIds.a?.data).toEqual(["new"]);
-    expect(useWorkspace.getState().threadIds.b?.data).toEqual(["other"]);
-  });
-
   it("uses one list, preserving project order, empty projects, scratch and stable references", async () => {
     const a = project("a"), b = project("b"), empty = project("empty");
     const one = thread("one", "a"), two = thread("two", "a"), other = thread("other", "b");

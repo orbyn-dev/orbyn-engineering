@@ -2,7 +2,9 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { MockApi } from "../../mock/api";
+import type { Project } from "../api/types";
 import { runHandlers } from "../product/shell/shortcuts";
+import { useWorkspace } from "../product/state/workspace";
 import { installMockFetch } from "../test-support";
 import { TitleBar } from "./TitleBar";
 import { WindowControls } from "./WindowControls";
@@ -46,7 +48,8 @@ it("shows window controls only for the Windows desktop frame", async () => {
   expect(await screen.findByRole("button", { name: "Minimize" })).toBeInTheDocument();
   expect(windows.container.querySelector(".titlebar")).toHaveAttribute("data-frame", "windows");
   expect(windows.container.querySelector(".titlebar")).not.toHaveAttribute("data-lights");
-  expect(windows.container.querySelector(".titlebar-brand")).toHaveTextContent("Orbyn Engineering");
+  expect(windows.container.querySelector(".titlebar-brand")).toBeNull();
+  expect(windows.container.textContent).not.toContain("Orbyn Engineering");
   windows.unmount();
 
   shell.attached = false;
@@ -245,4 +248,20 @@ it("gives the Maximize button the class that carries the shell's own pointer sta
   // :active there: windowFrame.css draws those two states from this class.
   expect(screen.getByRole("button", { name: "Maximize" })).toHaveClass("window-control-maximize");
   expect(screen.getByRole("button", { name: "Close" })).not.toHaveClass("window-control-maximize");
+});
+
+it("hides Chat | Code mode switcher when 0 projects exist and shows it once a project is present", () => {
+  useWorkspace.setState({ projects: { data: [], error: null, loading: false } });
+  const view = render(<TitleBar layout="wide" navShown />);
+  expect(screen.queryByRole("group", { name: "Workspace mode" })).toBeNull();
+
+  useWorkspace.setState({
+    projects: {
+      data: [{ id: "p1", name: "app", path: "/work/app", trusted: true, is_git: true, managed: false, scratch: false, created_at: "2026-01-01T00:00:00Z" } as Project],
+      error: null,
+      loading: false,
+    },
+  });
+  view.rerender(<TitleBar layout="wide" navShown />);
+  expect(screen.getByRole("group", { name: "Workspace mode" })).toBeVisible();
 });

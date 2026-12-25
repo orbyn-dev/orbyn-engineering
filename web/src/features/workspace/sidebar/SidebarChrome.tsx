@@ -401,14 +401,20 @@ export function SidebarProjectsHeader({
     <div className="side-label sidebar-proj-hd">
       {filterSlot}
       <span className="side-label-tools sidebar-proj-ctrls">
-        <button type="button" className="sidebar-hd-ic" aria-label="Active chats only"
-          aria-pressed={activeOnly} title={activeOnly ? "Show all chats" : "Show active chats only"}
-          onClick={() => onActiveOnlyChange(!activeOnly)}>
-          <Activity size={14} aria-hidden />
-        </button>
-        <button
-          type="button"
-          className="sidebar-hd-ic"
+        <NativeButton
+          variant="ghost"
+          size="sm"
+          className="icon-btn"
+          aria-label="Active chats only"
+          aria-pressed={activeOnly}
+          title={activeOnly ? "Show all chats" : "Show active chats only"}
+          onClick={() => onActiveOnlyChange(!activeOnly)}
+          icon={<Activity size={14} aria-hidden />}
+        />
+        <NativeButton
+          variant="ghost"
+          size="sm"
+          className="icon-btn"
           aria-label="Sidebar display options"
           aria-haspopup="menu"
           aria-expanded={displayAnchor !== null}
@@ -421,9 +427,8 @@ export function SidebarProjectsHeader({
             const rect = event.currentTarget.getBoundingClientRect();
             setDisplayAnchor({ x: rect.left, y: rect.bottom + 4, trigger: event.currentTarget });
           }}
-        >
-          <SlidersHorizontal size={14} aria-hidden />
-        </button>
+          icon={<SlidersHorizontal size={14} aria-hidden />}
+        />
         <NativeButton variant="ghost" size="sm" className="icon-btn" aria-label="Add project"
           title="Add project" onClick={onAddProject} icon={<Plus size={14} aria-hidden />} />
       </span>

@@ -86,6 +86,7 @@
 }
 .approval[data-pending] .approval-line {
   justify-content: flex-end;
+  align-items: flex-start;
   gap: 6px;
   margin-top: 6px;
   padding-left: 0;
@@ -93,8 +94,13 @@
 .approval-top {
   margin-bottom: 4px;
 }
-.approval[data-pending] .approval-line .approval-always {
+.approval[data-pending] .approval-line .approval-always-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
   margin-right: auto;
+  min-width: 0;
 }
 .approval[data-pending] .approval-line button {
   height: var(--button-h-sm);
@@ -336,6 +342,25 @@
   padding: 4px 0;
   color: var(--color-muted);
   font-size: var(--text-small);
+}
+.notice-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-10);
+  background: var(--color-surface);
+  color: var(--color-textSoft);
+  font-size: var(--text-small);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.notice-info > svg {
+  flex: none;
+  color: var(--color-muted);
 }
 .compaction-mark {
   display: flex;

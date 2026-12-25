@@ -1,8 +1,11 @@
 //! Scheduled tasks and the webhook delivery log.
 
-use orbyn_contracts::{Run, ScheduledTask, TaskRun, Thread, WebhookDelivery};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use std::collections::{BTreeMap, BTreeSet};
 
+use orbyn_contracts::{Run, ScheduledTask, TaskRun, Thread, WebhookDelivery};
+use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
+
+use crate::crew::SQL_IN_CHUNK;
 use crate::error::{CoreError, Result};
 use crate::{AuditRecord, Store, insert_audit, run_row};
 
@@ -485,38 +488,63 @@ impl Store {
                 ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
+        let qids: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.4 == "started")
+            .filter_map(|r| r.6.as_deref())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let mut runs_by_q: BTreeMap<String, (String, Option<String>, Option<String>)> =
+            BTreeMap::new();
+        for chunk in qids.chunks(SQL_IN_CHUNK) {
+            let m = vec!["?"; chunk.len()].join(",");
+            self.count_batch_query();
+            let mut st = conn.prepare(&format!(
+                "SELECT queued_message_id, state, ended_at, queued_destination FROM runs WHERE queued_message_id IN ({m}) ORDER BY rowid DESC"
+            ))?;
+            let mut rs = st.query(params_from_iter(chunk.iter().copied()))?;
+            while let Some(r) = rs.next()? {
+                runs_by_q
+                    .entry(r.get(0)?)
+                    .or_insert((r.get(1)?, r.get(2)?, r.get(3)?));
+            }
+        }
+        let missing: Vec<&str> = qids
+            .into_iter()
+            .filter(|q| !runs_by_q.contains_key(*q))
+            .collect();
+        let mut waiting: BTreeSet<String> = BTreeSet::new();
+        for chunk in missing.chunks(SQL_IN_CHUNK) {
+            let m = vec!["?"; chunk.len()].join(",");
+            self.count_batch_query();
+            let mut st =
+                conn.prepare(&format!("SELECT id FROM queued_messages WHERE id IN ({m})"))?;
+            let mut rs = st.query(params_from_iter(chunk.iter().copied()))?;
+            while let Some(r) = rs.next()? {
+                waiting.insert(r.get(0)?);
+            }
+        }
         rows.into_iter()
             .map(
                 |(id, source, started_at, thread_id, status, error, queued_id, next_run_at)| {
                     let (outcome, ended_at, destination) =
                         match (status.as_str(), queued_id.as_deref()) {
-                            ("started", Some(queued)) => {
-                                let run: Option<(String, Option<String>, Option<String>)> = conn
-                                    .query_row(
-                                        "SELECT state, ended_at, queued_destination FROM runs
-                                         WHERE queued_message_id = ?1 ORDER BY rowid DESC LIMIT 1",
-                                        [queued],
-                                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                                    )
-                                    .optional()?;
-                                match run {
-                                    Some((state, ended, saved)) => (
-                                        run_outcome(&state),
-                                        ended,
-                                        saved.as_deref().map(serde_json::from_str).transpose()?,
-                                    ),
-                                    None => {
-                                        // Still waiting, or taken out of the queue by hand.
-                                        let waiting: bool = conn.query_row(
-                                            "SELECT EXISTS (SELECT 1 FROM queued_messages WHERE id = ?1)",
-                                            [queued],
-                                            |row| row.get(0),
-                                        )?;
-                                        let word = if waiting { "queued" } else { "cancelled" };
-                                        (word.to_owned(), None, None)
-                                    }
+                            ("started", Some(q)) => match runs_by_q.get(q) {
+                                Some((state, ended, saved)) => (
+                                    run_outcome(state),
+                                    ended.clone(),
+                                    saved.as_deref().map(serde_json::from_str).transpose()?,
+                                ),
+                                None => {
+                                    let word = if waiting.contains(q) {
+                                        "queued"
+                                    } else {
+                                        "cancelled"
+                                    };
+                                    (word.to_owned(), None, None)
                                 }
-                            }
+                            },
                             (other, _) => (other.to_owned(), None, None),
                         };
                     Ok(TaskRun {

@@ -8,7 +8,7 @@ import { mutableInternalWork, mutableRuns, patch, put, type Fold } from "./proje
 const COMMS_MODES = new Set<string>(["standard", "tool_only"]);
 const MESSAGE_KINDS = new Set<string>(["update", "question", "final", "fallback"]);
 const DOWNGRADE_REASONS = new Set<string>(["engine_without_mcp", "mcp_bridge_unavailable", "not_team_chief_thread"]);
-const DEFAULT_EMPTY_NOTICE = "Chief finished without posting an update. Open Activity to inspect.";
+const DEFAULT_EMPTY_NOTICE = "Chief finished without posting an update.";
 
 const record = (value: JsonValue | undefined): { [key in string]?: JsonValue } | null =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;

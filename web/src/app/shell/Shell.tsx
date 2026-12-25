@@ -171,7 +171,7 @@ export function SettingsLoading({ onClose }: { onClose(): void }) {
   return <Loading label="Opening Settings" />;
 }
 
-export function Shell({ preloaded = false }: { preloaded?: boolean } = {}) {
+export function Shell() {
   const route = useRoute();
   const layout = useLayoutWidth();
   const projects = useVisibleProjects();
@@ -272,10 +272,8 @@ export function Shell({ preloaded = false }: { preloaded?: boolean } = {}) {
   useToastClearance("shell");
 
   useEffect(() => {
-    if (!preloaded) {
-      void loadAll();
-      void loadEngines();
-    }
+    void loadAll();
+    void loadEngines();
     const stopRefresh = startAppDataRefresh();
     const stopPolling = startShellPolling();
     // Coming back to the window: what changed while it was away, Git state included.
@@ -286,7 +284,7 @@ export function Shell({ preloaded = false }: { preloaded?: boolean } = {}) {
       stopPolling();
       window.removeEventListener("focus", onFocus);
     };
-  }, [preloaded]);
+  }, []);
 
   const needsProject = projects !== null && projects.length === 0;
   const overlay = route.name === "settings";
@@ -581,7 +579,7 @@ export function Shell({ preloaded = false }: { preloaded?: boolean } = {}) {
       {crewPreview ? (
         <NeedsRuntimeBoundary>
           <Suspense fallback={null}>
-            <LazyNeedsYouRuntime onChange={setSharedNeeds} details={route.name === "crew" || !!overviewProject} />
+            <LazyNeedsYouRuntime onChange={setSharedNeeds} />
           </Suspense>
         </NeedsRuntimeBoundary>
       ) : null}

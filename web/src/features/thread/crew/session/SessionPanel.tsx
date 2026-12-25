@@ -10,7 +10,7 @@ import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { IconButton } from "../../../../ui/controls";
 import { api } from "../../../../api/client";
 import { useAsync } from "../../../../lib/useAsync";
-import { useSessionPlan } from "../../session/reads/useSessionPlan";
+import { useSharedSessionPlan } from "../../session-plan/threadSessionStore";
 import { SessionPlanDialog } from "../../session-plan/SessionPlanDialog";
 import { QuestionList } from "../questions/QuestionList";
 import { questionCountSummary, questionOutlineOf } from "../questions/questionOutline";
@@ -247,13 +247,13 @@ export function SessionPanel({
     ),
   );
   const solo = view !== null && !team;
-  const planRead = useSessionPlan(solo ? thread.id : "", thread.project_id);
+  const planRead = useSharedSessionPlan(thread.id, { enabled: solo });
   const diffRead = useAsync(
     "session-panel-diff:" + thread.id,
     (signal) => api.diff(thread.id, signal),
     { enabled: solo },
   );
-  const plan = planRead.error ? null : planRead.data?.plan;
+  const plan = planRead.status === "ready" ? (planRead.data?.plan ?? null) : null;
   const planSteps = plan?.steps ?? [];
   const changedFiles = useMemo(
     () => (diffRead.status === "ready" ? changedFileRowsOf(diffRead.data) : []),

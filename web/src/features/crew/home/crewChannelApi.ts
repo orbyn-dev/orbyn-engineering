@@ -99,19 +99,6 @@ export function probeProjectCrewProfile(
   );
 }
 
-/** Read channel snapshots for the sidebar in a single bounded request. */
-export async function getThreadBotSummary(ids: readonly string[], signal?: AbortSignal): Promise<Record<string, ThreadBotsResponse>> {
-  await Promise.resolve();
-  const { threads } = await request<{ threads: Record<string, ThreadBotsResponse> }>(
-    "GET",
-    `/api/crew/threads/bots-summary?ids=${q(ids.join(","))}`,
-    undefined,
-    signal,
-    { share: true },
-  );
-  return threads;
-}
-
 /** Reads delegated bot summaries for a thread (`GET /api/crew/threads/{id}/bots`). */
 export async function getThreadBots(
   threadId: string,

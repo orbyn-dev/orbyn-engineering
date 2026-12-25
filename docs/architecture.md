@@ -4515,11 +4515,6 @@ and drivers whose native `FullAccess` skips the gate (`codex`, `fx`) receive `Au
 for allowed coordinator actions. Solo-mode threads, non-Ready profiles, rosters with
 no enabled writer bot, Crew worker threads, and Orbyn/Crew MCP tools are unaffected.
 
-**Sidebar Crew bots.** The sidebar asks for up to twelve active or recent threads in
-one `GET /api/crew/threads/bots-summary` request. The `ids` parameter lists comma-separated
-thread IDs. The service returns a `threads` object keyed by ID and skips missing threads.
-The sidebar uses local and Flow rows when a summary is missing.
-
 **Chief communication mode (`#4668`).** Team Chief threads resolve a per-run
 `ChiefCommsMode` (`standard` default or opt-in `tool_only`) with precedence
 `thread override (settings key crew_chief_comms_mode:<thread_id>) -> ProjectCrewProfile.chief_comms_mode -> CrewGlobalSettings.chief_comms_mode -> standard`.

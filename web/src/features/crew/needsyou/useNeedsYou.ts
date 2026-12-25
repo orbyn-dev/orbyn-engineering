@@ -13,11 +13,11 @@ import { crewApi } from "../autopilot/approvals/api";
 import { useHeldCommands, type HoldControl } from "../autopilot/approvals/held";
 import type { AutopilotAreaRow } from "../../../generated/AutopilotAreaRow";
 import type { AutopilotAreas } from "../../../generated/AutopilotAreas";
-import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStopItems, heldItems, lowDiskNeedsItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, projectInbox, rank, repairProposalItems, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
+import { autonomyItems, backgroundItems, couldNotStartItems, couldNotStartNeedsSummaryItems, couldNotStopItems, heldItems, lowDiskNeedsItems, mainItems, manualCheckItems, mergeGateItems, mergeWaitItems, questionItems, projectInbox, rank, repairProposalItems, secondEngineItems, terminalAttentionItems, tripwireItems, watchItems, workerStoppedTwiceItems } from "./assemble";
 import { useSecondEngineNotices } from "./secondEngines";
 import { needsApi } from "./api";
 import type { NeedsItem } from "./model";
-import { fetchNeedsYouList, invalidateHeldCache, invalidateNeedsYouSnapshot, registerNeedsYouSubscriber, startVisibilityPoll } from "./poll/coordinator";
+import { invalidateHeldCache, invalidateNeedsYouSnapshot, registerNeedsYouSubscriber, startVisibilityPoll } from "./poll/coordinator";
 
 /** How often the inbox reads its routes again while the window is shown. Held commands refresh on their own timer. */
 export const NEEDS_REFRESH_MS = 30_000;
@@ -85,37 +85,111 @@ function writeDismissed(key: string, ids: ReadonlySet<string>): void {
 }
 
 export type NeedsState =
-  | { status: "loading"; globalCount?: number }
+  | { status: "loading" }
   | { status: "error"; failure: ApiFailure; checkedAt?: number; retry(): void }
   | { status: "ready"; globalCount?: number; checkedAt?: number; checking?: boolean; items: NeedsItem[]; hold(id: string): HoldControl | null; partial: string[]; noticeFailure: ApiFailure | null; dismissFailure: ApiFailure | null; answering: Record<string, { busy: boolean; error: string | null }>; answer(questionId: string, reply: string): Promise<boolean>; retry(): void; reloadAreas(): void; dismiss(id: string): void; areas: AutopilotAreaRow[] };
 
-/** Reuse the notification feed. No review, held-command or per-crew detail reads at shell boot. */
-export function useNeedsYouCount(): NeedsState {
-  const { data, error, reload, refreshQuietly } = useAsync("needs-count", (signal) => fetchNeedsYouList(signal), { equal: sameJson });
+const NO_HOLD = () => null;
+const NO_ANSWER = async () => false;
+const NO_OP = () => undefined;
+
+const watchedStepItems = (remote: boolean, watches: Awaited<ReturnType<typeof stepWatchApi.needs>> | null | undefined): NeedsItem[] =>
+  !remote && watches
+    ? watches.filter((watch) => watch.needs_you).map((watch): NeedsItem => ({
+        id: `step-watch:${watch.id}`, kind: "background", title: `Watched checks for PR #${watch.number}`,
+        from: watch.device, ref: watch.id, thread: watch.thread_id, project: watch.project_id, stepWatch: watch,
+        since: Date.parse(watch.failed_at ?? watch.updated_at) || null, risk: null, undo: null, cost: null, actions: [],
+      }))
+    : [];
+
+/** Lightweight badge read for Shell root: fetches `/api/crew/needs-you`, step-watches, and second-engine notices while skipping heavy Inbox reads. */
+export function useNeedsYouSummary(): NeedsState {
+  const [dismissed] = useState(() => readDismissed(DISMISSED_KEY));
+  const shared = useAsync("needs-shared-summary", (signal) => needsApi.sharedWaiting(signal, { watchNames: false }), { equal: sameJson });
+  const remote = useConnection((state) => state.remote);
+  const watched = useAsync(`needs-step-watches:${remote}`, (signal) => (remote ? Promise.resolve([]) : stepWatchApi.needs(signal)), { equal: sameJson });
+  const notices = useSecondEngineNotices();
+  const terminalWaits = useTerminalWaits((state) => state.waits);
   const threads = useWorkspace((state) => state.threads);
-  const approvals = useWorkspace((state) => state.approvals.data);
-  const waits = useTerminalWaits((state) => state.waits.length);
+  const approvals = useWorkspace((state) => state.approvals);
+  const [checkedAt, setCheckedAt] = useState<number>();
+  const clock = useNow(terminalWaits.length > 0, NEEDS_REFRESH_MS);
+  const { refreshQuietly: quietShared, reload: reloadShared, status: sharedStatus, refreshing: sharedRefreshing, error: sharedError, data: sharedData } = shared;
+  const { refreshQuietly: quietWatched, reload: reloadWatched } = watched;
+  const { refreshQuietly: quietNotices, reload: reloadNotices } = notices;
+
   useEffect(() => {
+    const refreshNow = () => Promise.allSettled([quietWatched(), quietShared(), quietNotices()]);
     const unregister = registerNeedsYouSubscriber();
-    const stopPoll = startVisibilityPoll(NEEDS_REFRESH_MS, refreshQuietly);
-    refreshListeners.add(refreshQuietly);
-    return () => {
-      stopPoll();
-      unregister();
-      refreshListeners.delete(refreshQuietly);
-    };
-  }, [refreshQuietly]);
-  useRefreshOn((what) => what === AWAKE || what === "crew" || what.startsWith("crew:") || what === "approvals", refreshQuietly);
-  const covered = useMemo(() => new Set(data?.items.flatMap((item) =>
-    item.kind === "task_needs_person" && item.thread_id ? [item.thread_id] : [],
-  )), [data]);
-  const decisions = useMemo(() => threadDecisions(threads, approvals ?? [], covered).length, [threads, approvals, covered]);
-  const globalCount = (data?.count ?? 0) + waits + decisions;
-  return useMemo<NeedsState>(() => {
-    if (error && !globalCount) return { status: "error", failure: error, retry: reload };
-    // Keep the detail state loading until its real rows are available on navigation.
-    return { status: "loading", globalCount };
-  }, [globalCount, error, reload]);
+    const stopPoll = startVisibilityPoll(NEEDS_REFRESH_MS, refreshNow);
+    const onManual = () => { void refreshNow(); };
+    refreshListeners.add(onManual);
+    return () => { stopPoll(); unregister(); refreshListeners.delete(onManual); };
+  }, [quietWatched, quietShared, quietNotices]);
+
+  const retry = useCallback(() => {
+    invalidateNeedsYouSnapshot();
+    if (useWorkspace.getState().approvals.error) void useWorkspace.getState().refreshApprovals();
+    if (watched.status !== "loading" && !watched.refreshing) void reloadWatched();
+    if (sharedStatus !== "loading" && !sharedRefreshing) void reloadShared();
+    if (notices.status !== "loading" && !notices.refreshing) void reloadNotices();
+  }, [notices.refreshing, notices.status, reloadNotices, reloadShared, reloadWatched, sharedRefreshing, sharedStatus, watched.refreshing, watched.status]);
+  const rehydrate = useCallback(() => { invalidateNeedsYouSnapshot(); void quietWatched(); void quietShared(); void quietNotices(); }, [quietNotices, quietShared, quietWatched]);
+  useRefreshOn((what) => what === AWAKE || what === "crew" || what.startsWith("crew:") || what === "approvals", rehydrate);
+
+  const items = useMemo(() => {
+    const ranked = rank([
+      ...watchedStepItems(remote, watched.data),
+      ...(sharedData ? tripwireItems(sharedData.stops, undefined, { inARow: 0, inARun: 0 }) : []),
+      ...(sharedData ? workerStoppedTwiceItems(sharedData.twice).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
+      ...(sharedData ? couldNotStartNeedsSummaryItems(sharedData.couldNotStart).filter((one) => !dismissed.has(dismissKey(one.id))) : []),
+      ...(sharedData ? lowDiskNeedsItems(sharedData.couldNotStart).filter((one) => !one.dismissible || !dismissed.has(dismissKey(one.id))) : []),
+      ...(sharedData ? couldNotStopItems(sharedData.stopped) : []),
+      ...(sharedData ? mergeGateItems(sharedData.gate) : []),
+      ...(sharedData ? mergeWaitItems(sharedData.review, []) : []),
+      ...(sharedData ? questionItems(sharedData.questions) : []),
+      ...(sharedData ? manualCheckItems(sharedData.manual) : []),
+      ...(sharedData ? repairProposalItems(sharedData.repairs) : []),
+      ...(sharedData ? watchItems(sharedData.watch) : []),
+      ...(sharedData?.commandApproval?.items.map((item): NeedsItem => ({
+        id: `held:${item.id}`, kind: "approval", title: "Held command", risk: null, undo: null, from: "A task", cost: null,
+        since: item.since ? (Date.parse(item.since) || null) : null, actions: [{ key: "approve", label: "Approve", primary: true }, { key: "deny", label: "Deny" }],
+        ref: item.id, ...(item.project_id ? { project: item.project_id } : {}),
+      })) ?? []),
+      ...(sharedData?.backgroundReview?.items.map((item): NeedsItem => ({
+        id: `background:${item.id}`, kind: "background", title: "Needs approval", risk: null, undo: null, from: "Background crew", cost: null,
+        since: item.since ? (Date.parse(item.since) || null) : null, actions: [{ key: "open", label: "Open", primary: true }],
+        ref: item.crew_id ?? item.id, ...(item.project_id ? { project: item.project_id } : {}),
+      })) ?? []),
+      ...(notices.data ? secondEngineItems(notices.data) : []),
+      ...terminalAttentionItems(terminalWaits, (id) => threads[id]?.title ?? "", clock),
+    ]);
+    const covered = new Set(ranked.filter((item) => item.kind === "questions").map((item) => item.thread));
+    const additions = threadDecisions(threads, approvals.data ?? [], covered);
+    const owner = (id: string) => threads[id]?.project_id;
+    return projectInbox(additions.length ? rank([...ranked, ...additions]) : ranked, null, owner);
+  }, [approvals.data, clock, dismissed, notices.data, remote, sharedData, terminalWaits, threads, watched.data]);
+
+  const { failed, partial, readCount } = useMemo(() => {
+    const reads = [
+      ...(!remote ? [{ name: "watched checks", failed: watched.status === "error", error: watched.error }] : []),
+      ...(approvals.error ? [{ name: "Chat approvals", failed: true, error: approvals.error }] : []),
+      { name: "watches and tasks that could not be stopped", failed: sharedStatus === "error", error: sharedError },
+      { name: "second-engine notices", failed: notices.status === "error", error: notices.error },
+    ];
+    const broken = reads.filter((one) => one.failed);
+    return { failed: broken, partial: broken.map((one) => one.name), readCount: reads.length };
+  }, [approvals.error, notices.error, notices.status, remote, sharedError, sharedStatus, watched.error, watched.status]);
+
+  const checking = [watched, shared, notices].some((read) => read.status === "loading" || read.refreshing);
+  useEffect(() => { if (!checking) setCheckedAt(Date.now()); }, [checking]);
+  let next: NeedsState;
+  if (checking && !items.length && !failed.length) next = { status: "loading" };
+  else if (failed.length === readCount && !items.length) next = { status: "error", failure: failed[0]!.error as ApiFailure, checkedAt, retry };
+  else next = { status: "ready", checkedAt, checking, items, globalCount: items.length, hold: NO_HOLD, partial, noticeFailure: notices.failure, dismissFailure: null, answering: {}, answer: NO_ANSWER, retry, reloadAreas: NO_OP, dismiss: NO_OP, areas: NO_AREA_ROWS };
+  const latest = useRef<NeedsState>(next);
+  if (!sameFields(latest.current, next)) latest.current = next;
+  return latest.current;
 }
 
 /**
@@ -249,11 +323,7 @@ export function useNeedsYou(project: string | null): NeedsState {
     const refusedShared = new Map(shared.data?.couldNotStart.items.map((item) => [item.id, item]));
     const ranked = rank([
       ...heldItems(heldRows, now),
-      ...(!remote && watched.data ? watched.data.filter((watch) => watch.needs_you).map((watch): NeedsItem => ({
-        id: `step-watch:${watch.id}`, kind: "background", title: `Watched checks for PR #${watch.number}`,
-        from: watch.device, ref: watch.id, thread: watch.thread_id, project: watch.project_id, stepWatch: watch,
-        since: Date.parse(watch.failed_at ?? watch.updated_at) || null, risk: null, undo: null, cost: null, actions: [],
-      })) : []),
+      ...watchedStepItems(remote, watched.data),
       // A trip wire stop is a row of the field; the stops ledger only words it, and is not needed for the row to be there.
       ...(shared.data ? tripwireItems(shared.data.stops, stops.data?.recent, { inARow: stops.data?.in_a_row_limit ?? 0, inARun: stops.data?.in_a_run_limit ?? 0 }) : []),
       ...(shared.data ? workerStoppedTwiceItems(shared.data.twice).filter((one) => !dismissed.has(dismissKey(one.id))) : []),

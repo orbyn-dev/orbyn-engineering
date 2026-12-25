@@ -1,16 +1,17 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
+import type { Thread } from "../../../api/types";
 import { App } from "../../../app/App";
 import { useConnection } from "../../../product/state/connection";
 import { useAttention } from "../../panels/terminal/attention/store";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { SidebarNav, SlimSidebar } from "./SidebarChrome";
-import { setThreadBotsAdapter } from "./threadBots";
+import { setThreadBotsAdapter, useThreadBots } from "./threadBots";
 
 let mock: MockApi;
 beforeEach(() => {
@@ -247,6 +248,35 @@ describe("the Crew row of the left bar", () => {
       expect(links[3]?.querySelector(".sidebar-rail-status")).toHaveClass("tone-warn");
     } finally {
       useAttention.getState().reset();
+    }
+  });
+
+  it("batches up to 12 candidate threads into 1 bulk bots-summary request", async () => {
+    const bulk: string[] = [];
+    const single: string[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => {
+      if (input.startsWith("/api/crew/threads/bots-summary")) {
+        bulk.push(input);
+        const ids = new URL(input, "http://localhost").searchParams.get("ids")?.split(",") ?? [];
+        const bot = (id: string) => ({ thread_id: id, bot_id: "b1", bot_name: "Builder", role: "builder", face_shape: "pill", face_color: "#2563eb", state: "executing", status_label: "Building", active_task_id: null, queue_depth: 0 });
+        const threads = Object.fromEntries(ids.map((id, i) => [id, { thread_id: id, state: i === 0 ? "dispatched" : "idle", bots: i === 0 ? [bot(id)] : [] }]));
+        return Promise.resolve(new Response(JSON.stringify({ threads }), { status: 200, headers: { "content-type": "application/json" } }));
+      }
+      if (/^\/api\/crew\/threads\/[^/]+\/bots$/.test(input)) single.push(input);
+      if (input.startsWith("/api/crew/flow/crews")) return Promise.resolve(new Response(JSON.stringify({ crews: [], next_offset: null }), { status: 200, headers: { "content-type": "application/json" } }));
+      return baseFetch(input, init);
+    }));
+    useConnection.setState({ crewPreview: true });
+    const now = new Date().toISOString();
+    const items: Thread[] = Array.from({ length: 12 }, (_, i) => ({ id: `t-${i + 1}`, project_id: "p1", title: `T${i + 1}`, engine: "claude", model: "sonnet", created_at: now, updated_at: now, cwd: "/w", active_run: null, unread: false, worktree: null, skill_profile: null, last_run_state: null, scratch: false }));
+    try {
+      const { result } = renderHook(() => useThreadBots(items, true));
+      await waitFor(() => expect(result.current.byThread.get("t-1")?.map((b) => b.name)).toEqual(["Builder"]));
+      expect(bulk).toHaveLength(1);
+      expect(single).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });

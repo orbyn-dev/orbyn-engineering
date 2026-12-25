@@ -1,4 +1,3 @@
-import { botReads } from "./crew/channel/botReads.ts";
 import { createDirectMessages } from "./crew/directMessages.ts";
 import { createCrewSessionMock } from "./crew/sessionView.ts";
 import { capabilityForProvider, type UploadedAttachment } from "./crew/directAttachments.ts";
@@ -457,8 +456,11 @@ export function createCrewChannelMock(options: CrewChannelMockOptions = {}) {
         }
       }
 
-      const bots = botReads(method, path, searchParams, getThread);
-      if (bots) return bots;
+      const botsMatch = /^\/api\/crew\/threads\/([^/]+)\/bots$/.exec(path);
+      if (botsMatch && method === "GET") {
+        const threadId = decodeURIComponent(botsMatch[1] ?? "");
+        return { status: 200, body: structuredClone(getThread(threadId)) };
+      }
 
       const goalMatch = /^\/api\/crew\/threads\/([^/]+)\/goal$/.exec(path);
       if (goalMatch && method === "POST") {

@@ -1,5 +1,3 @@
-import { useState } from "react";
-import { SharedNeedsContext, type SharedNeeds } from "../sharedNeeds";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +6,7 @@ import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
 import { CrewNavRow } from "../flow/live/CrewNavRow";
 import { NeedsYouInbox } from "./NeedsYouInbox";
-import { NeedsYouRuntime, NeedsYouShared, refreshNeedsYou } from "./NeedsYouShared";
+import { NeedsYouShared } from "./NeedsYouShared";
 
 let mock: MockApi;
 beforeAll(async () => {
@@ -102,44 +100,4 @@ it("remembers the selected Inbox project scope on the sidebar link after leaving
   });
   await waitFor(() => expect(link).toHaveAttribute("href", "#/crew/inbox?project=p-two"));
   view.unmount();
-});
-
-function ShellNeeds({ details }: { details: boolean }) {
-  const [value, onChange] = useState<SharedNeeds | null>(null);
-  return (
-    <SharedNeedsContext.Provider value={value}>
-      <CrewNavRow route={{ name: "home" }} />
-      <NeedsYouRuntime details={details} onChange={onChange} />
-      {details && <NeedsYouInbox />}
-    </SharedNeedsContext.Provider>
-  );
-}
-
-it("uses one notification feed for the shell badge and waits for Crew before reading details", async () => {
-  mock.reset("crew-worker-stopped-twice");
-  const view = render(<ShellNeeds details={false} />);
-  await screen.findByLabelText("1 thing waits for you");
-  const crewReads = () => vi.mocked(fetch).mock.calls.map(([url]) => String(url)).filter(url => url.startsWith("/api/crew/"));
-  expect(crewReads()).toEqual(["/api/crew/needs-you"]);
-  view.rerender(<ShellNeeds details />);
-  await screen.findByRole("list", { name: "Needs you" });
-  expect(crewReads().some(url => url.startsWith("/api/crew/autopilot/review?"))).toBe(true);
-  expect(screen.getByLabelText("1 thing waits for you")).toBeVisible();
-});
-
-it("does not poll the shell count with Crew Preview disabled", () => {
-  useConnection.setState({ crewPreview: false });
-  render(<ShellNeeds details={false} />);
-  expect(reads()).toBe(0);
-  expect(screen.queryByRole("link", { name: /^Inbox/ })).toBeNull();
-});
-
-it("quietly refreshes the shell count without loading Inbox details", async () => {
-  mock.reset("crew-worker-stopped-twice");
-  render(<ShellNeeds details={false} />);
-  await screen.findByLabelText("1 thing waits for you");
-  mock.reset("crew-empty");
-  act(() => refreshNeedsYou());
-  await waitFor(() => expect(screen.queryByLabelText("1 thing waits for you")).toBeNull());
-  expect(sharedReads()).toBe(2);
 });

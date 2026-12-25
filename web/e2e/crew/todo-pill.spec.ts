@@ -40,17 +40,18 @@ test("Solo live provider plan renders as one clean To-do pill above the composer
   await expect(list.getByRole("listitem").nth(2)).toHaveAttribute("data-status", "idle");
 });
 
-test("Chief attached SessionPlan uses the same pill with workflow actions outside it", async ({ page }) => {
+test("Chief attached SessionPlan keeps workflow actions tucked inside the expanded To-do dock", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/__mock/scenario/crew?to=/%23/threads/t-done");
   const { pill, head } = await expectCleanPill(page, "3 done · 1 active · 6 pending");
-  const actions = page.locator(".crew-chief-plan-actions");
-  await expect(actions.getByRole("button", { name: "Workflows" })).toBeVisible();
-  await expect(actions.getByRole("button", { name: "Save as workflow" })).toBeVisible();
-  await expect(pill.getByRole("button", { name: "Workflows" })).toHaveCount(0);
+  await expect(page.locator(".crew-chief-plan-actions")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Workflows" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save as workflow" })).toHaveCount(0);
   await expectSymmetricAboveComposer(page);
 
   await head.click();
+  await expect(pill.getByRole("button", { name: "Workflows" })).toBeVisible();
+  await expect(pill.getByRole("button", { name: "Save as workflow" })).toBeVisible();
   const list = pill.getByRole("list", { name: "To-dos in source order" });
   await expect(list.getByRole("listitem")).toHaveCount(10);
   await expect(list.locator(".crew-todo-dot.done")).toHaveCount(3);

@@ -106,7 +106,6 @@ beforeEach(() => {
     projectFilter: [],
     projectFolders: false,
     workspaceLayout: "console",
-    leftBarView: "threads",
     groups: {},
     confirmDelete: true,
     workingSection: true,
@@ -625,15 +624,15 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     });
   });
 
-  it("renders live GET /api/crew/threads/bots-summary responses with status_label, custom shape/color, and setup_gate", async () => {
+  it("renders live GET /api/crew/threads/{id}/bots responses with status_label, custom shape/color, and setup_gate", async () => {
     const baseFetch = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/t1/bots") {
           return Promise.resolve(
             new Response(
-              JSON.stringify({ threads: { t1: {
+              JSON.stringify({
                 thread_id: "t1",
                 state: "setup_gate",
                 bots: [
@@ -674,7 +673,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
                     queue_depth: 0,
                   },
                 ],
-              } } }),
+              }),
               { status: 200, headers: { "content-type": "application/json" } },
             ),
           );
@@ -709,10 +708,10 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/parent/bots") {
           return Promise.resolve(
             new Response(
-              JSON.stringify({ threads: { parent: {
+              JSON.stringify({
                 thread_id: "parent",
                 state: "dispatched",
                 bots: [
@@ -729,7 +728,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
                     queue_depth: 0,
                   },
                 ],
-              } } }),
+              }),
               { status: 200, headers: { "content-type": "application/json" } },
             ),
           );
@@ -766,10 +765,10 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/parent/bots") {
           return Promise.resolve(
             new Response(
-              JSON.stringify({ threads: { parent: {
+              JSON.stringify({
                 thread_id: "parent",
                 state: "dispatched",
                 bots: [
@@ -787,7 +786,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
                     worker_thread_id: "t-child",
                   },
                 ],
-              } } }),
+              }),
               { status: 200, headers: { "content-type": "application/json" } },
             ),
           );
@@ -823,10 +822,10 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/parent/bots") {
           return Promise.resolve(
             new Response(
-              JSON.stringify({ threads: { parent: {
+              JSON.stringify({
                 thread_id: "parent",
                 state: "dispatched",
                 bots: [
@@ -844,7 +843,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
                     worker_thread_id: null,
                   },
                 ],
-              } } }),
+              }),
               { status: 200, headers: { "content-type": "application/json" } },
             ),
           );
@@ -876,10 +875,10 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/parent/bots") {
           return Promise.resolve(
             new Response(
-              JSON.stringify({ threads: { parent: {
+              JSON.stringify({
                 thread_id: "parent",
                 state: "dispatched",
                 bots: [
@@ -896,7 +895,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
                     queue_depth: 0,
                   },
                 ],
-              } } }),
+              }),
               { status: 200, headers: { "content-type": "application/json" } },
             ),
           );
@@ -929,10 +928,10 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/parent/bots") {
           botsCalled += 1;
           return Promise.resolve(
-            new Response(JSON.stringify({ threads: { parent: { thread_id: "parent", state: "idle", bots: [] } } }), {
+            new Response(JSON.stringify({ thread_id: "parent", state: "idle", bots: [] }), {
               status: 200,
               headers: { "content-type": "application/json" },
             }),
@@ -968,10 +967,18 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/p1/bots") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ thread_id: "p1", state: "idle", bots: [] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
+        }
+        if (input === "/api/crew/threads/p2/bots") {
           return Promise.resolve(
             new Response(
-              JSON.stringify({ threads: { p1: { thread_id: "p1", state: "idle", bots: [] }, p2: {
+              JSON.stringify({
                 thread_id: "p2",
                 state: "dispatched",
                 bots: [
@@ -988,7 +995,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
                     queue_depth: 0,
                   },
                 ],
-              } } }),
+              }),
               { status: 200, headers: { "content-type": "application/json" } },
             ),
           );
@@ -1022,17 +1029,21 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     expect(result.current.byThread.get("p1")?.map(bot => bot.name)).toEqual(expect.arrayContaining(["Research auth", "Researcher", "Builder"]));
   });
 
-  it("falls back cleanly for threads missing from the bot summary", async () => {
+  it("does not abort remaining /api/crew/threads/*/bots reads on a per-thread 404 and falls back cleanly", async () => {
     const botCalls: string[] = [];
     const baseFetch = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/t1/bots") {
+          botCalls.push(input);
+          return Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "Not found" }), { status: 404 }));
+        }
+        if (input === "/api/crew/threads/t2/bots") {
           botCalls.push(input);
           return Promise.resolve(
             new Response(
-              JSON.stringify({ threads: { t2: {
+              JSON.stringify({
                 thread_id: "t2",
                 state: "idle",
                 bots: [
@@ -1050,10 +1061,14 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
                     worker_thread_id: "w-t2-rev",
                   },
                 ],
-              } } }),
+              }),
               { status: 200, headers: { "content-type": "application/json" } },
             ),
           );
+        }
+        if (input === "/api/crew/threads/t3/bots") {
+          botCalls.push(input);
+          return Promise.resolve(new Response(JSON.stringify({ code: "not_found", message: "Not found" }), { status: 404 }));
         }
         if (input.startsWith("/api/crew/flow/crews")) {
           return Promise.resolve(
@@ -1085,7 +1100,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
       expect(result.current.byThread.get("t2")?.map((b) => b.name)).toEqual(["Reviewer"]);
     });
     expect(result.current.byThread.get("t3")?.map((b) => b.name)).toEqual(["Sub Builder"]);
-    expect(botCalls).toHaveLength(1);
+    expect(botCalls).toHaveLength(3);
   });
 
   it("caps live bot requests at 12 and prioritizes active_run threads", async () => {
@@ -1094,9 +1109,16 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
-          botCalls.push(input);
-          return Promise.resolve(Response.json({ threads: {} }));
+        const match = /^\/api\/crew\/threads\/([^/]+)\/bots$/.exec(input);
+        if (match) {
+          const id = decodeURIComponent(match[1]!);
+          botCalls.push(id);
+          return Promise.resolve(
+            new Response(JSON.stringify({ thread_id: id, state: "idle", bots: [] }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          );
         }
         if (input.startsWith("/api/crew/flow/crews")) {
           return Promise.resolve(
@@ -1131,23 +1153,26 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
 
     renderHook(() => useThreadBots(items, true));
 
-    await waitFor(() => expect(botCalls).toHaveLength(1));
-    const params = new URL(botCalls[0]!, "http://localhost").searchParams;
-    expect(params.get("ids")?.split(",")).toEqual([
-      "t13", "t14", "t15", "t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9",
-    ]);
-    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/bots"))).toBe(false);
+    await waitFor(() => {
+      expect(botCalls).toHaveLength(12);
+    });
+    expect(botCalls).toContain("t13");
+    expect(botCalls).toContain("t14");
+    expect(botCalls).toContain("t15");
+    expect(botCalls).not.toContain("t10");
+    expect(botCalls).not.toContain("t11");
+    expect(botCalls).not.toContain("t12");
   });
 
-  it("skips numeric-task Flow fallback rows when live /api/crew/threads/bots-summary entries exist", async () => {
+  it("skips numeric-task Flow fallback rows when live /api/crew/threads/{id}/bots entries exist", async () => {
     const baseFetch = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/t1/bots") {
           return Promise.resolve(
             new Response(
-              JSON.stringify({ threads: { t1: {
+              JSON.stringify({
                 thread_id: "t1",
                 state: "dispatched",
                 bots: [
@@ -1164,7 +1189,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
                     queue_depth: 0,
                   },
                 ],
-              } } }),
+              }),
               { status: 200, headers: { "content-type": "application/json" } },
             ),
           );
@@ -1199,10 +1224,10 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/t1/bots" || input === "/api/crew/threads/t2/bots") {
           botCalls += 1;
           return Promise.resolve(
-            new Response(JSON.stringify({ threads: { t1: { thread_id: "t1", state: "idle", bots: [] } } }), {
+            new Response(JSON.stringify({ thread_id: "t1", state: "idle", bots: [] }), {
               status: 200,
               headers: { "content-type": "application/json" },
             }),
@@ -1239,7 +1264,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     );
 
     await waitFor(() => {
-      expect(botCalls).toBe(1);
+      expect(botCalls).toBe(2);
       expect(crewCalls).toBe(1);
     });
 
@@ -1248,13 +1273,13 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(botCalls).toBe(1);
+    expect(botCalls).toBe(2);
     expect(crewCalls).toBe(1);
 
     // Structural change (title or run state) still refreshes immediately.
     rerender({ items: [{ ...t1, updated_at: iso(0), title: "Renamed active top thread" }, t2] });
     await waitFor(() => {
-      expect(botCalls).toBe(2);
+      expect(botCalls).toBe(4);
       expect(crewCalls).toBe(2);
     });
   });
@@ -1335,16 +1360,16 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     });
     view.unmount();
 
-    // 2. Wire bots from /api/crew/threads/bots-summary
+    // 2. Wire bots from /api/crew/threads/{id}/bots
     setThreadBotsAdapter(null);
     const baseFetch = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/parent/bots") {
           return Promise.resolve(
             new Response(
-              JSON.stringify({ threads: { parent: {
+              JSON.stringify({
                 thread_id: "parent",
                 state: "dispatched",
                 bots: [
@@ -1373,7 +1398,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
                     queue_depth: 0,
                   },
                 ],
-              } } }),
+              }),
               { status: 200, headers: { "content-type": "application/json" } },
             ),
           );
@@ -1403,12 +1428,12 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn((input: string, init?: RequestInit) => {
-        if (input.startsWith("/api/crew/threads/bots-summary?")) {
+        if (input === "/api/crew/threads/parent/bots") {
           botCalls += 1;
           if (botCalls === 1) {
             return Promise.resolve(
               new Response(
-                JSON.stringify({ threads: { parent: {
+                JSON.stringify({
                   thread_id: "parent",
                   state: "dispatched",
                   bots: [
@@ -1426,7 +1451,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
                       worker_thread_id: "w-rev",
                     },
                   ],
-                } } }),
+                }),
                 { status: 200, headers: { "content-type": "application/json" } },
               ),
             );
@@ -1476,7 +1501,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
     await waitFor(() => expect(botCalls).toBe(2));
     resolveSecond(
       new Response(
-        JSON.stringify({ threads: { parent: {
+        JSON.stringify({
           thread_id: "parent",
           state: "idle",
           bots: [
@@ -1494,7 +1519,7 @@ describe("sidebar nested bots and Chief of Staff rows", () => {
               worker_thread_id: "w-rev",
             },
           ],
-        } } }),
+        }),
         { status: 200, headers: { "content-type": "application/json" } },
       ),
     );

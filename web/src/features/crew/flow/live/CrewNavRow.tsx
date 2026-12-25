@@ -1,6 +1,6 @@
 import { Inbox } from "lucide-react";
 import { routeHref, type Route } from "../../../../product/state/route";
-import type { NeedsState } from "../../needsyou/useNeedsYou";
+import { useNeedsYou, type NeedsState } from "../../needsyou/useNeedsYou";
 import { useSharedNeeds } from "../../needsyou/NeedsYouShared";
 import "./flow-live.css";
 import { useCrewFlag } from "./useCrewFlag";
@@ -10,9 +10,15 @@ export function CrewNavRow({ route, compact = false }: { route: Route; compact?:
   const on = useCrewFlag();
   const shared = useSharedNeeds();
   if (!on) return null;
-  // The shell runtime may still be loading. Avoid starting a second read here.
+  return shared
+    ? <InboxRow route={route} state={shared.state} project={shared.inboxProject} compact={compact} />
+    : <Alone route={route} compact={compact} />;
+}
+
+function Alone({ route, compact }: { route: Route; compact: boolean }) {
   const project = route.name === "crew" && route.tab === "inbox" ? route.repo ?? null : null;
-  return <InboxRow route={route} state={shared?.state ?? { status: "loading" }} project={shared?.inboxProject ?? project} compact={compact} />;
+  const state = useNeedsYou(project);
+  return <InboxRow route={route} state={state} project={project} compact={compact} />;
 }
 
 function countSummary(state: NeedsState): { count: number; hasError: boolean } {
@@ -21,7 +27,7 @@ function countSummary(state: NeedsState): { count: number; hasError: boolean } {
   const count =
     state.status === "ready"
       ? state.globalCount ?? state.items.filter((item) => item.kind !== "autonomy").length
-      : state.status === "loading" ? state.globalCount ?? 0 : 0;
+      : 0;
   return { count, hasError };
 }
 

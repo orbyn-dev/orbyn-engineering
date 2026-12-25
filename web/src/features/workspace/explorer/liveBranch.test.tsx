@@ -29,7 +29,7 @@ beforeEach(() => {
   vcs.length = 0;
   useExplorer.getState().reset();
   installMockFetch();
-  useUi.setState({ projectFolders: true, panelOpen: false, panelTab: null, panelTabOrder: ["diff", "browser", "activity", "tools"], panelTabsClosed: ["diff", "browser", "activity", "tools"], layouts: {}, leftBarView: "files", explorerOpen: {}, sidebarWidth: 224 });
+  useUi.setState({ projectFolders: true, panelOpen: false, panelTab: null, panelTabOrder: ["diff", "browser", "activity", "tools"], panelTabsClosed: ["diff", "browser", "activity", "tools"], layouts: {}, explorerOpen: {}, sidebarWidth: 224 });
   useUi.getState().setPrefs({ welcomeDone: true });
   window.location.hash = "#/threads/t-done";
 });

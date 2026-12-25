@@ -1,7 +1,9 @@
 /* Quiet Chief (#4668 / #4675): Tool-Call-Only user comms & calm live status. Pure Orbyn tokens only. */
 .msg-assistant.chief-msg { display: flex; flex-direction: column; gap: 6px; }
 .msg-assistant.chief-msg-update { padding: 2px 0 2px 12px; border-left: 2px solid var(--color-borderStrong); }
-.msg-assistant.chief-msg-question {
+.msg-assistant.chief-msg-question { gap: 0; }
+.chief-question-card {
+  display: flex; flex-direction: column; gap: 6px;
   padding: 10px 12px 10px 14px;
   border-radius: var(--radius-10);
   border: 1px solid var(--color-warnBorder);

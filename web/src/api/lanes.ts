@@ -30,8 +30,6 @@ export type Lane = "slow" | "interactive";
  * behind these would hold back every thread and project refresh.
  */
 const SLOW_READS: readonly RegExp[] = [
-  /^\/api\/(crew|tasks)(\/|$)/,
-  /^\/api\/threads\/[^/]+\/session([/-]|$)/,
   /^\/api\/pulls(\/|$)/,
   /^\/api\/limits(\/|$)/,
   /^\/api\/usage(\/|$)/,
@@ -39,6 +37,9 @@ const SLOW_READS: readonly RegExp[] = [
   /^\/api\/engines\/[^/]+\/(models|tools)$/,
   /^\/api\/projects\/[^/]+\/pulls(\/|$)/,
   /^\/api\/threads\/[^/]+\/(tools|commands|limits)$/,
+  /^\/api\/threads\/[^/]+\/session(?:$|[/-])/,
+  /^\/api\/tasks(\/|$)/,
+  /^\/api\/crew(?!\/threads\/[^/]+\/channel\/stream$)(\/|$)/,
 ];
 
 /** Writes never wait behind reads; only a read can be slow enough to queue. */
