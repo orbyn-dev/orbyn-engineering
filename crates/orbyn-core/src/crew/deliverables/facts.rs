@@ -144,7 +144,7 @@ pub(crate) fn observed_paths(core: &Core, task_id: &str) -> Result<Vec<String>> 
             runs.push(reported);
         }
         if let Some(worker) = run.worker_thread_id {
-            // A task can outlive its worker thread. Keep the report and task
+            // A task can outlive its worker thread. Keep the report
             // evidence in that case, but never hide a failed database read.
             match core.store.thread(&worker) {
                 Ok(thread) => {
@@ -507,10 +507,8 @@ mod tests {
         config.engines.lookup_latest = false;
         let core = Core::open(config).unwrap();
         drop_tables(&core, &["crew_tasks", "crew_leases", "crew_evidence"]);
-        assert!(matches!(
-            observed_paths(&core, "task"),
-            Err(CoreError::Store(_))
-        ));
+        // With no crew run, observed paths must not query the task table.
+        assert!(observed_paths(&core, "task").unwrap().is_empty());
         assert!(matches!(
             write_scope_patterns(&core, "task"),
             Err(CoreError::Store(_))
