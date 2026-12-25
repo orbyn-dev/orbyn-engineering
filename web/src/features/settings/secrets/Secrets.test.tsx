@@ -311,4 +311,15 @@ describe("Settings › Secrets › patterns", () => {
     await waitFor(() => expect(screen.queryByRole("table", { name: "Your patterns" })).toBeNull());
     expect(view().patterns).toEqual([]);
   });
+
+  it("reports pattern test errors instead of staying stuck on Trying the pattern", async () => {
+    const user = userEvent.setup();
+    mock.fail("/api/settings/secrets/patterns/test", 1, 503, "unavailable", "Pattern tester is temporarily unavailable.");
+    const dialog = await openDialog(user);
+    await fill(user, dialog, "Acme key", "acme-[0-9]+", "acme-123");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Pattern tester is temporarily unavailable.");
+    expect(within(dialog).getAllByText(/Pattern tester is temporarily unavailable\./)).toHaveLength(1);
+    expect(within(dialog).getByText("Couldn’t test the pattern")).toBeVisible();
+    expect(within(dialog).queryByText("Trying the pattern…")).toBeNull();
+  });
 });

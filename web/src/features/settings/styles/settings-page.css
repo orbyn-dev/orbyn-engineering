@@ -505,12 +505,7 @@ p.settings-scope {
   }
   .settings-page .settings-search {
     gap: 10px;
-    /* 9px and the 1px border line the icon up with the rows. */
-    padding: 0 9px;
-    border-color: var(--color-border);
-    border-radius: var(--radius-md);
   }
-  .settings-page .settings-search input { font-size: var(--text-nav); }
   .settings-group {
     padding: 12px 10px 4px;
     font-size: var(--text-meta);
@@ -518,14 +513,6 @@ p.settings-scope {
     line-height: 17px;
   }
   .settings-group-list:first-child > .settings-group { padding-top: 4px; }
-  .settings-nav a {
-    height: 32px;
-    min-height: 32px;
-    padding: 0 10px;
-    border-radius: var(--radius-7);
-    font-size: var(--text-nav);
-  }
-  .settings-nav a[aria-current="page"] { font-weight: 550; }
   /* The list clips what it scrolls, so the focus ring is drawn inside the row. */
   .settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
 }
