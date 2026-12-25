@@ -14,14 +14,15 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::stream::{self, StreamExt};
 use orbyn_contracts::{ShellEvent, VcsBranch, VcsStatus, VcsStatusUpdate};
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::mpsc;
 
 use super::branch_files::{Dirty, GitFiles};
-use super::{Core, CoreError, Result, Target, dirty_summary, topic};
+use super::{Core, CoreError, Result, Target, topic};
 use crate::host::shell::ShellWatch;
-use crate::source_control::scm::checkout_position;
+use crate::source_control::scm::{checkout_position, checkout_status};
 
 /// After a cue, wait this long for the rest of a burst before reading Git.
 const SETTLE: Duration = Duration::from_millis(500);
@@ -121,8 +122,7 @@ impl Core {
     /// The branch and working-tree status of one worktree now, read from Git. A project that is not a Git repository is refused.
     pub async fn vcs_status(&self, project_id: &str, worktree_id: &str) -> Result<VcsStatusUpdate> {
         let target = self.vcs_target(project_id, worktree_id).await?;
-        let position = checkout_position(&target.path).await?;
-        let dirty = dirty_summary(&target.path).await?;
+        let (position, dirty) = checkout_status(&target.path).await?;
         Ok(VcsStatusUpdate {
             project_id: project_id.to_owned(),
             worktree_id: target.id,
@@ -173,26 +173,18 @@ impl Core {
         let (dirty, wakes) = Dirty::new(64);
         let mut files = Vec::new();
         for (index, (project, worktree)) in pairs.iter().enumerate() {
+            let target = self.vcs_target(project, worktree).await?;
+            let mut watcher =
+                GitFiles::new(&target.path, index, dirty.clone(), T::WATCH_INDEX).await;
             let mut now = T::read(self, project, worktree).await?;
-            // The Git files are watched after the first read, which also validates the pair; a second read closes the gap.
-            let watcher = match self.explorer_target(project, worktree).await {
-                Ok(target) => {
-                    GitFiles::new(&target.path, index, dirty.clone(), T::WATCH_INDEX).await
-                }
-                Err(_) => None,
-            };
-            let watcher = match watcher {
-                Some(mut watcher) => {
-                    watcher.retarget(now.branch());
-                    if let Ok(again) = T::read(self, project, worktree).await {
-                        // The switch may have landed between the first read and the watch: follow the branch read last.
-                        watcher.retarget(again.branch());
-                        now = again;
-                    }
-                    Some(watcher)
-                }
-                None => None,
-            };
+            if let Some(files) = watcher.as_mut()
+                && files.retarget(now.branch())
+                && let Ok(again) = T::read(self, project, worktree).await
+            {
+                // The switch may have landed before the newly discovered branch ref file was watched.
+                files.retarget(again.branch());
+                now = again;
+            }
             files.push(watcher);
             queue.push_back(now.clone());
             last.insert((project.clone(), worktree.clone()), now);
@@ -249,14 +241,22 @@ impl<T: FollowState> Follow<T> {
                     Err(_) => break,
                 }
             }
-            for (index, pair) in self.pairs.clone().into_iter().enumerate() {
-                if !cued.contains(&pair.0) && !touched.contains(&index) {
-                    continue;
-                }
-                // A read that fails (the worktree is going away) keeps what was last sent; the lease's end closes the topic.
-                let Ok(mut now) = T::read(&self.core, &pair.0, &pair.1).await else {
-                    continue;
-                };
+            let core = &self.core;
+            let due = self
+                .pairs
+                .iter()
+                .enumerate()
+                .filter(|(i, p)| cued.contains(&p.0) || touched.contains(i));
+            let reads: Vec<_> = stream::iter(due)
+                .map(|(i, pair)| async move {
+                    let now = T::read(core, &pair.0, &pair.1).await.ok()?;
+                    Some((i, pair.clone(), now))
+                })
+                .buffer_unordered(4)
+                .filter_map(std::future::ready)
+                .collect()
+                .await;
+            for (index, pair, mut now) in reads {
                 // A switch moves the branch's ref file: watch the new one, and read again if the watch moved.
                 if let Some(Some(files)) = self.files.get_mut(index)
                     && files.retarget(now.branch())
