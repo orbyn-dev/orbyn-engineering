@@ -25,7 +25,7 @@ import { PanelTabBar } from "./strip/PanelTabBar";
 import { buildPanelLauncherItems } from "./strip/launcher";
 import { moveIndex, useTabDrag } from "./strip/tabDrag";
 import { repoLabel, useThreadRepos } from "../repos";
-import { FLUSH_TABS, NEEDS_NETWORK, PHONE_CTRL_WIDTH, PHONE_TAB_MIN_WIDTH, WAITING_LINE, fileTabFolders, tabOf, tabSlots, visibleTabs, type TabSlotPitches } from "./strip/tabs";
+import { FLUSH_TABS, NEEDS_NETWORK, PHONE_CTRL_WIDTH, PHONE_TAB_MIN_WIDTH, WAITING_LINE, fileTabFolders, tabOf, tabSlots, type TabSlotPitches } from "./strip/tabs";
 import { PANEL_DEFAULT } from "./strip/panelWidth";
 import { useConnectionKind } from "../../product/state/connection";
 import { useLayoutWidth } from "../../lib/useLayout";
@@ -35,9 +35,8 @@ import { useAgentWaiting, useDevicesEntry } from "../devices";
 import { useCrewFlag } from "../crew";
 
 export { PanelResizer };
-/** The strip's side padding (8 px each side), and the width of the "..." menu. */
+/** The strip's side padding (8 px each side). */
 const STRIP_PAD = 16;
-const MORE_MENU_WIDTH = 190;
 
 /**
  * How the panel sits in the window: "docked" beside the thread, "overlay" over its right side under
@@ -129,12 +128,11 @@ export function PanelHost({
   const strip = useRef<HTMLElement>(null);
   const kind = useConnectionKind();
   const keymap = useAsync("keybindings", (signal) => api.keybindings(signal));
-  // Every tab keeps its width until the strip is full; overflow tabs fold into "..." and the open tab always shows.
-  const [slots, setSlots] = useState(Number.POSITIVE_INFINITY);
-  const [promoted, setPromoted] = useState<RightTab | null>(null);
+  // Every tab keeps its width inside the scrollable strip; track how many fit without scrolling for offscreen attention.
+  const [visibleSlots, setVisibleSlots] = useState(Number.POSITIVE_INFINITY);
+  const [scrollTick, setScrollTick] = useState(0);
   const [said, setSaid] = useState("");
   const [plusMenu, setPlusMenu] = useState<{ x: number; y: number } | null>(null);
-  const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number } | null>(null);
   const count = rowIds.length;
   // A file of another repository names its repository on its tab and under its title; the thread's repositories are asked only while one is open.
@@ -168,7 +166,7 @@ export function PanelHost({
     if (!head) return;
     // A strip with no width yet (not laid out, or hidden) folds nothing.
     if (head.clientWidth === 0) {
-      setSlots((prev) => (prev === Number.POSITIVE_INFINITY ? prev : Number.POSITIVE_INFINITY));
+      setVisibleSlots((prev) => (prev === Number.POSITIVE_INFINITY ? prev : Number.POSITIVE_INFINITY));
       return;
     }
     const end = head.querySelector<HTMLElement>(".ctx-end");
@@ -180,15 +178,15 @@ export function PanelHost({
     const coarseOrNarrow = typeof window !== "undefined" && window.matchMedia("(max-width: 640px), (pointer: coarse)").matches;
     const addBtn = head.querySelector<HTMLElement>(".ctx-add");
     const tabEl = head.querySelector<HTMLElement>(".ctx-tab");
-    const pitches: TabSlotPitches | undefined = coarseOrNarrow
+    const pitches: TabSlotPitches = coarseOrNarrow
       ? {
           tabMinWidth: tabEl ? Math.max(PHONE_TAB_MIN_WIDTH, parseFloat(getComputedStyle(tabEl).minWidth) || 0) : PHONE_TAB_MIN_WIDTH,
           addWidth: addBtn && addBtn.offsetWidth > 0 ? addBtn.offsetWidth : PHONE_CTRL_WIDTH,
-          moreWidth: PHONE_CTRL_WIDTH,
+          moreWidth: 0,
         }
-      : undefined;
+      : { moreWidth: 0 };
     const next = tabSlots(room, latest.current.count, gap, pitches);
-    setSlots((prev) => (prev === next ? prev : next));
+    setVisibleSlots((prev) => (prev === next ? prev : next));
     if (lastRoom.current !== room) {
       lastRoom.current = room;
       if (latest.current.tab) {
@@ -206,10 +204,14 @@ export function PanelHost({
       raf = requestAnimationFrame(() => {
         raf = 0;
         refit();
+        setScrollTick((tick) => tick + 1);
       });
     };
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleRefit);
     observer?.observe(head);
+    const tabsEl = list.current;
+    const onTabsScroll = () => setScrollTick((tick) => tick + 1);
+    tabsEl?.addEventListener("scroll", onTabsScroll, { passive: true });
     const barEnd = document.querySelector(".titlebar-end");
     if (barEnd) observer?.observe(barEnd);
     const titlebar = head.closest(".shell")?.querySelector(":scope > .titlebar");
@@ -222,26 +224,21 @@ export function PanelHost({
     return () => {
       if (raf !== 0) cancelAnimationFrame(raf);
       observer?.disconnect();
+      tabsEl?.removeEventListener("scroll", onTabsScroll);
       mutations?.disconnect();
       coarseMedia?.removeEventListener?.("change", scheduleRefit);
     };
   }, [refit]);
   useLayoutEffect(refit, [count, mode, maximized, reading, refit]);
-  // A hidden tab that became the open one by any route keeps the slot it took.
-  const { shown, hidden, holder } = useMemo(() => visibleTabs(rowIds, tab, promoted, slots), [rowIds, tab, promoted, slots]);
-  useLayoutEffect(() => {
-    if (holder !== promoted) setPromoted(holder);
-  }, [holder, promoted]);
-  const folded = hidden.length > 0;
   useLayoutEffect(() => {
     if (!tab) return;
     list.current?.querySelector<HTMLElement>(tabItemSelector(tab))?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [tab]);
   const { drag, start: startDrag, wasDrag } = useTabDrag({
     list,
-    shown,
+    shown: rowIds,
     onMove: (id, to) => {
-      moveTab(id, moveIndex(order, shown, id, to));
+      moveTab(id, moveIndex(order, rowIds, id, to));
       setSaid("Tab moved");
     },
   });
@@ -265,7 +262,7 @@ export function PanelHost({
   }, [dirtyKey]);
   // Read-only previews say so once in their banner and offer Open in Code; drop the duplicate header filename and pill.
   const lockedTab = useEditorSessions((state) => (tab !== null && isFileTab(tab) ? isLocked(state.locked, thread.id, tab) : false));
-  // Closed file tabs leave the order, so this includes every file folded into More tabs too.
+  // Closed file tabs leave the order, so this includes every file in the + picker too.
   const folders = useMemo(() => fileTabFolders(order, repoName), [order, repoName]);
   const tabMeta = useCallback((id: RightTab) => {
     const botId = parseBotTab(id);
@@ -291,6 +288,7 @@ export function PanelHost({
     [rowIds, tab, waiting, dirtySet],
   );
   const plusAttention = useMemo(() => {
+    void scrollTick;
     if (attentionIds.length === 0) return false;
     const listEl = list.current;
     if (listEl && listEl.clientWidth > 0) {
@@ -301,26 +299,8 @@ export function PanelHost({
         return el.offsetLeft < listEl.scrollLeft || el.offsetLeft + el.offsetWidth > listEl.scrollLeft + listEl.clientWidth;
       });
     }
-    return attentionIds.some((id) => rowIds.indexOf(id) >= slots);
-  }, [attentionIds, rowIds, slots]);
-  const hiddenAttention = hidden.some((id) => (id === "devices" && waiting > 0) || dirtySet.has(id));
-  const hiddenTabs = useMemo<MenuItem[]>(() => hidden.map((id) => {
-    const { label, title, ariaLabel, dirty, waiting: requests, icon: Icon, iconNode } = tabMeta(id);
-    return {
-      label: ariaLabel,
-      title,
-      icon: iconNode ?? <Icon size={14} aria-hidden />,
-      content: <span className="panel-menu-row">
-        <span>{label}</span>
-        {dirty || requests ? <span className="panel-menu-status" data-attention>{dirty ? "Unsaved" : "Waiting"}</span> : null}
-      </span>,
-      onSelect: () => {
-        setPromoted(id);
-        toggle(id);
-        focusTab(id);
-      },
-    };
-  }), [hidden, tabMeta, toggle, focusTab]);
+    return attentionIds.some((id) => rowIds.indexOf(id) >= visibleSlots);
+  }, [attentionIds, rowIds, visibleSlots, scrollTick]);
   const launcher = useMemo<MenuItem[]>(
     () =>
       buildPanelLauncherItems({
@@ -368,24 +348,21 @@ export function PanelHost({
   const closeNow = useCallback((id: RightTab) => {
     const at = rowIds.indexOf(id);
     const neighbour = rowIds[at + 1] ?? rowIds[at - 1];
-    // A neighbour folded into "..." has no slot to hold focus: the tab that opens takes the last slot.
-    const hiddenNext = neighbour !== undefined && !shown.includes(neighbour);
     const target =
       (neighbour ? list.current?.querySelector<HTMLElement>(tabSelector(neighbour)) : null) ?? plusButton.current ?? list.current;
     const back = captureFocusReturn(target);
     flushSync(() => closeTab(id));
     back.restore();
-    if (hiddenNext) requestAnimationFrame(() => list.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus());
     setSaid("Tab closed");
-  }, [rowIds, shown, plusButton, closeTab]);
+  }, [rowIds, plusButton, closeTab]);
   const closeWithFocus = useCallback((id: RightTab) => guardClose([id], () => closeNow(id)), [guardClose, closeNow]);
   // One Tab stop: the chosen tab. Arrows move between tabs, Delete closes one, Alt+Shift+Arrow moves it.
   const onTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    const at = tab ? shown.indexOf(tab) : -1;
+    const at = tab ? rowIds.indexOf(tab) : -1;
     const current = (event.target as HTMLElement).closest<HTMLElement>("[data-tab]")?.dataset.tab as RightTab | undefined;
     if (!current) return;
     if (event.altKey && event.shiftKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
-      const neighbour = shown[shown.indexOf(current) + (event.key === "ArrowLeft" ? -1 : 1)];
+      const neighbour = rowIds[rowIds.indexOf(current) + (event.key === "ArrowLeft" ? -1 : 1)];
       if (!neighbour) return;
       event.preventDefault();
       moveTab(current, order.indexOf(neighbour));
@@ -399,12 +376,12 @@ export function PanelHost({
       return;
     }
     const next =
-      event.key === "ArrowRight" ? (at + 1) % shown.length
-      : event.key === "ArrowLeft" ? (at - 1 + shown.length) % shown.length
+      event.key === "ArrowRight" ? (at + 1) % rowIds.length
+      : event.key === "ArrowLeft" ? (at - 1 + rowIds.length) % rowIds.length
       : event.key === "Home" ? 0
-      : event.key === "End" ? shown.length - 1
+      : event.key === "End" ? rowIds.length - 1
       : -1;
-    const target = shown[next];
+    const target = rowIds[next];
     if (!target) return;
     event.preventDefault();
     // The tab already open stays open: toggle would close the panel.
@@ -478,11 +455,9 @@ export function PanelHost({
       <PanelTabBar
         stripRef={strip}
         listRef={list}
-        shown={shown}
+        shown={rowIds}
         active={tab}
         tabMeta={tabMeta}
-        hiddenCount={hidden.length}
-        hiddenAttention={hiddenAttention}
         domId={domId}
         panelPrefix="context-"
         drag={drag}
@@ -497,9 +472,6 @@ export function PanelHost({
           if (tab !== id) toggle(id);
           setTabMenu({ x, y });
         }}
-        folded={folded}
-        moreOpen={moreMenu !== null}
-        onToggleMore={(rect) => setMoreMenu(moreMenu ? null : { x: rect.right - MORE_MENU_WIDTH, y: rect.bottom + 4 })}
         plusRef={plusButton}
         plusOpen={plusMenu !== null}
         plusAttention={plusAttention}
@@ -530,7 +502,6 @@ export function PanelHost({
         </div>
       ) : null}
       <Presence>{plusMenu ? <Menu x={plusMenu.x} y={plusMenu.y} label="Open a tab" heading="Open a tab" items={launcher} onClose={() => setPlusMenu(null)} /> : null}</Presence>
-      <Presence>{moreMenu ? <Menu x={moreMenu.x} y={moreMenu.y} label="More tabs" items={hiddenTabs} onClose={() => setMoreMenu(null)} /> : null}</Presence>
       <Presence>{tabMenu ? <Menu x={tabMenu.x} y={tabMenu.y} label="Tab menu" items={menuItems} onClose={() => setTabMenu(null)} /> : null}</Presence>
       <div className="context-body" data-connection={kind ?? undefined}>
         {kind === "offline" && tab !== null && tab !== "browser" && NEEDS_NETWORK.includes(tab) ? (

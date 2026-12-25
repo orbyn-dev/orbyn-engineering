@@ -1,4 +1,4 @@
-import { ChevronDown, Plus, X, type LucideIcon } from "lucide-react";
+import { Plus, X, type LucideIcon } from "lucide-react";
 import { memo, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import type { RightTab } from "../../../product/state/ui";
 import { panelMenuRect } from "../usePanelShortcuts";
@@ -28,10 +28,6 @@ interface SharedTabBarProps {
   drag?: TabDrag | null;
   onStartDrag?: (id: RightTab) => (event: ReactPointerEvent<HTMLElement>) => void;
   wasDrag?: () => boolean;
-  folded?: boolean;
-  hiddenCount?: number;
-  hiddenAttention?: boolean;
-  moreOpen?: boolean;
   plusRef?: RefObject<HTMLButtonElement | null>;
   plusOpen?: boolean;
   plusAttention?: boolean;
@@ -48,7 +44,6 @@ export interface ShownTabBarProps extends SharedTabBarProps {
   onCloseTab(id: RightTab): void;
   onTabKey?: (event: KeyboardEvent<HTMLDivElement>) => void;
   onTabContextMenu?(id: RightTab, x: number, y: number): void;
-  onToggleMore?(rect: DOMRect): void;
   onTogglePlus?(rect: DOMRect): void;
   endControls?: ReactNode;
 }
@@ -62,7 +57,6 @@ export interface ItemsTabBarProps extends SharedTabBarProps {
   onClose(id: RightTab): void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   onContextMenu?(id: RightTab, event: ReactMouseEvent<HTMLElement>): void;
-  onToggleMore?(event: ReactMouseEvent<HTMLButtonElement>): void;
   onTogglePlus?(event: ReactMouseEvent<HTMLButtonElement>): void;
   end?: ReactNode;
 }
@@ -71,7 +65,7 @@ export type PanelTabBarProps = ShownTabBarProps | ItemsTabBarProps;
 
 function normalizeProps(props: PanelTabBarProps) {
   if (props.tabs !== undefined) {
-    const { onContextMenu, onToggleMore, onTogglePlus } = props;
+    const { onContextMenu, onTogglePlus } = props;
     return {
       items: props.tabs.map((item) => ({ ...item, keyId: item.domId ?? item.id })),
       active: props.activeTab,
@@ -81,12 +75,11 @@ function normalizeProps(props: PanelTabBarProps) {
       onClose: props.onClose,
       onKeyDown: props.onKeyDown,
       onContextMenu: onContextMenu ? (id: RightTab, event: ReactMouseEvent<HTMLElement>) => onContextMenu(id, event) : undefined,
-      onToggleMore: onToggleMore ? (event: ReactMouseEvent<HTMLButtonElement>) => onToggleMore(event) : undefined,
       onTogglePlus: onTogglePlus ? (event: ReactMouseEvent<HTMLButtonElement>) => onTogglePlus(event) : undefined,
       endControls: props.end,
     };
   }
-  const { onTabContextMenu, onToggleMore, onTogglePlus, panelPrefix } = props;
+  const { onTabContextMenu, onTogglePlus, panelPrefix } = props;
   const prefix = panelPrefix ? (panelPrefix.endsWith("-") ? panelPrefix : `${panelPrefix}-`) : undefined;
   return {
     items: props.shown.map((id) => ({ id, ...props.tabMeta(id), keyId: props.domId(id) })),
@@ -97,7 +90,6 @@ function normalizeProps(props: PanelTabBarProps) {
     onClose: props.onCloseTab,
     onKeyDown: props.onTabKey,
     onContextMenu: onTabContextMenu ? (id: RightTab, event: ReactMouseEvent<HTMLElement>) => { event.preventDefault(); onTabContextMenu(id, event.clientX, event.clientY); } : undefined,
-    onToggleMore: onToggleMore ? (event: ReactMouseEvent<HTMLButtonElement>) => onToggleMore(panelMenuRect(event.currentTarget)) : undefined,
     onTogglePlus: onTogglePlus ? (event: ReactMouseEvent<HTMLButtonElement>) => onTogglePlus(panelMenuRect(event.currentTarget)) : undefined,
     endControls: props.endControls,
   };
@@ -105,8 +97,8 @@ function normalizeProps(props: PanelTabBarProps) {
 
 /** Browser-style 44px tab strip shared by the thread panel and file panel. */
 export const PanelTabBar = memo(function PanelTabBar(props: PanelTabBarProps) {
-  const { stripRef, listRef, drag = null, onStartDrag, wasDrag, folded = false, moreOpen = false, plusRef, plusOpen = false, plusAttention = false } = props;
-  const { items, active, idPrefix, controlsPrefix, onSelect, onClose, onKeyDown, onContextMenu, onToggleMore, onTogglePlus, endControls } = normalizeProps(props);
+  const { stripRef, listRef, drag = null, onStartDrag, wasDrag, plusRef, plusOpen = false, plusAttention = false } = props;
+  const { items, active, idPrefix, controlsPrefix, onSelect, onClose, onKeyDown, onContextMenu, onTogglePlus, endControls } = normalizeProps(props);
 
   return (
     <header ref={stripRef} className="ctx-strip">
@@ -163,15 +155,6 @@ export const PanelTabBar = memo(function PanelTabBar(props: PanelTabBarProps) {
         })}
         {drag ? <span className="ctx-ins" aria-hidden style={{ left: drag.insertLeft - 1 }} /> : null}
       </div>
-      {folded && onToggleMore ? (
-        <button type="button" className="ctx-more"
-          aria-description={props.hiddenCount ? `${props.hiddenCount} hidden${props.hiddenAttention ? ", attention needed" : ""}` : undefined}
-          data-attention={props.hiddenAttention || undefined} title="More tabs" aria-label="More tabs" aria-haspopup="menu" aria-expanded={moreOpen} data-open={moreOpen || undefined} onClick={onToggleMore}>
-          <ChevronDown size={14} aria-hidden />
-          {props.hiddenCount ? <span aria-hidden>{props.hiddenCount}</span> : null}
-          {props.hiddenAttention ? <span className="ctx-more-attn" aria-hidden="true" /> : null}
-        </button>
-      ) : null}
       {onTogglePlus ? (
         <button
           ref={plusRef}
