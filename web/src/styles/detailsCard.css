@@ -270,9 +270,6 @@
   gap: 2px;
   margin-left: auto;
 }
-.popup-menu .menu-check {
-  margin-left: auto;
-}
 .drow .dv small .dlink,
 .drow .dv small.mono {
   font-family: var(--font-mono);
