@@ -72,7 +72,7 @@
 .ide-scm-branch-group { display: flex; flex-direction: column; gap: 1px; }
 .ide-scm-branch-group-label {
   padding: 2px 6px;
-  font-size: var(--text-micro);
+  font-size: var(--text-label);
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -111,7 +111,9 @@
   background: var(--color-background);
   color: var(--color-text);
   font: var(--text-small)/1.4 var(--font-sans);
-  resize: vertical;
+  resize: none;
+  field-sizing: content;
+  max-height: 140px;
   box-shadow: inset 0 1px 2px color-mix(in srgb, var(--color-shadow) 14%, transparent);
 }
 .ide-scm-commit-input:focus { border-color: var(--color-focus); }
@@ -190,20 +192,49 @@
   background: var(--color-chip);
   color: var(--color-chipText);
   font-family: var(--font-mono);
-  font-size: var(--text-micro);
+  font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
   line-height: 16px;
 }
 .ide-scm-section-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .ide-scm-file-list { display: flex; flex-direction: column; }
-.ide-scm-file-item { gap: 2px; padding-right: 4px; }
+.ide-scm-file-item { position: relative; gap: 2px; padding-right: 4px; }
 .ide-scm-file-item[data-current="true"] { background: var(--color-selected); }
 .ide-scm-file-row { flex: 1 1 0; gap: 6px; padding: 3px 6px 3px 12px; }
 .ide-scm-file-icon { flex: none; }
 .ide-scm-file-label { display: flex; align-items: baseline; gap: 6px; flex: 1 1 0; min-width: 0; overflow: hidden; }
-.ide-scm-file-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); }
-.ide-scm-file-dir { flex: 0 2 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-caption); color: var(--color-muted); }
-.ide-scm-row-actions { display: inline-flex; align-items: center; gap: 1px; flex: none; }
+.ide-scm-file-name { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); }
+.ide-scm-file-dir { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-caption); color: var(--color-muted); }
+.ide-scm-row-actions {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding-left: 6px;
+  border-radius: var(--radius-xs);
+  background: var(--color-rowHover);
+  opacity: 0;
+  pointer-events: none;
+}
+.ide-scm-file-item[data-current="true"] .ide-scm-row-actions { background: var(--color-selected); }
+.ide-scm-file-item:hover .ide-scm-row-actions,
+.ide-scm-file-item:focus-within .ide-scm-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (pointer: coarse) {
+  .ide-scm-row-actions {
+    position: static;
+    transform: none;
+    padding-left: 0;
+    background: transparent;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 
 /* Semantic VCS status badges */
 .ide-scm-badge {
@@ -216,7 +247,7 @@
   padding: 0 4px;
   border-radius: var(--radius-xs);
   font-family: var(--font-mono);
-  font-size: var(--text-micro);
+  font-size: var(--text-label);
   font-weight: 600;
   line-height: 1;
   border: 1px solid transparent;

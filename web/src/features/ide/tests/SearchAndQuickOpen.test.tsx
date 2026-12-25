@@ -178,9 +178,10 @@ describe("Search craft: focus/select, toggles, globs, grouping, exact jump, and 
 
     render(<SearchTool session={session} locked={false} reveal={vi.fn()} />);
     fireEvent.change(screen.getByLabelText("Find in files"), { target: { value: "needle" } });
-    fireEvent.change(screen.getByLabelText("Replace with"), { target: { value: "FOUND" } });
-
     await screen.findByTitle("wide.ts");
+    expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Replace with"), { target: { value: "FOUND" } });
+    expect(screen.getAllByRole("button", { name: "Preview" }).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Replace all" }));
     const dialog = await screen.findByRole("dialog", { name: "Replace all matches?" });
     expect(dialog).toBeVisible();
