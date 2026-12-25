@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { PullThread } from "../../../api/types";
 import { Button } from "../../../ui/controls";
@@ -61,7 +62,10 @@ export function ForgeComments({ threadId, cwd, file, read, onRetry }: {
     {groups.resolved.length > 0 ? <section aria-label="Resolved">
       <div className="review-group-head">
         <h4><button type="button" className="review-disclosure" aria-expanded={resolvedShown}
-          onClick={() => setResolvedShown((shown) => !shown)}>Resolved · {groups.resolved.length}</button></h4>
+          onClick={() => setResolvedShown((shown) => !shown)}>
+          {resolvedShown ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
+          Resolved · {groups.resolved.length}
+        </button></h4>
       </div>
       {resolvedShown ? <ul className="review-list">{matching(groups.resolved).map((thread) => <ThreadItem key={thread.id} {...{ thread, threadId, cwd }} />)}</ul> : null}
     </section> : null}

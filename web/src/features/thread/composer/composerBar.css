@@ -217,3 +217,9 @@
     width: min(296px, calc(100% - 8px));
   }
 }
+@media (max-width: 640px), (pointer: coarse) {
+  .composer-plus-chief .crew-tseg-btn {
+    min-height: 44px;
+    padding-inline: 12px;
+  }
+}
