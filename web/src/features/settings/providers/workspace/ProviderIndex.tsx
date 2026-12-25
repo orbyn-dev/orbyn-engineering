@@ -22,8 +22,6 @@ import type { InstanceStore } from "../ProviderInstances";
 import { LocalCommandRow } from "../instances/LocalCommandRow";
 import type { ProviderInstanceRecord } from "../providerInstanceData";
 
-type Openable = { onOpen(id: string, options?: ProviderOpenOptions): void };
-
 function runtimeCell(engine: EngineStatus | null, record: ReturnType<typeof useReadiness>["record"]): string {
   if (!engine || !engine.installed) return "—";
   return engine.version ?? record?.runtime.version ?? "—";
@@ -84,7 +82,7 @@ function defaultModelCell({ engine, models, limited, status, canModels }: {
   return { main: "—", small: canModels ? "Models not read yet" : "Not read" };
 }
 
-function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, inUse, limited, onOpen, openable, fallbackNote, offline, epoch }: {
+function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, inUse, limited, onOpen, openable, offline, epoch }: {
   title: string;
   kind: string;
   openId: string;
@@ -95,10 +93,10 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
   inUse: ReturnType<typeof useProvidersInUse>;
   limited: boolean;
   openable: boolean;
-  fallbackNote?: string;
   offline: boolean;
   epoch: number;
-} & Openable) {
+  onOpen(id: string, options?: ProviderOpenOptions): void;
+}) {
   const { record, checking, error } = useReadiness(engine, epoch);
   const setup = setupFailure(record, engine, limited);
   const refreshEngines = useWorkspace((state) => state.refreshEngines);
@@ -145,13 +143,13 @@ function IndexRow({ title, kind, openId, engine, entry, allEngines, instances, i
       <Mark engine={engine ?? { id: title, name: title }} />
       <span className="pw-row-name">
         <b>{title}</b>
-        <small>{engine ? kind : fallbackNote ?? entry?.note ?? "Not set up"}</small>
+        <small>{engine ? kind : entry?.note ?? "Not set up"}</small>
       </span>
     </button>
   ) : (
     <span className="pw-row-static">
       <Mark engine={{ id: entry?.id ?? title, name: title }} />
-      <span className="pw-row-name"><b>{title}</b><small>{fallbackNote ?? entry?.note ?? "External"}</small></span>
+      <span className="pw-row-name"><b>{title}</b><small>{entry?.note ?? "External"}</small></span>
     </span>
   );
   return (
@@ -195,7 +193,7 @@ export function ProviderIndex({ engines, catalog, store, onEditInstance, offline
   onRecheckAll(): Promise<void>;
   note?: ReactNode;
   footer?: ReactNode;
-} & Openable) {
+}) {
   const scope = useSettingsScope();
   const query = scope?.active ? scope.query : {};
   const defaultsBlocked = Boolean(scope?.loading || scope?.error);

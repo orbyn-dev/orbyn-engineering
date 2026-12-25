@@ -32,7 +32,6 @@ export function ExecutableNotice({ engine, view, loading, error, onLocate }: {
   }
   if (loading && !view) return null;
   if (!view) return null;
-  const path = view.override_path ?? view.runtime.path ?? null;
   if (view.override_path && view.validation !== "ok") {
     return (
       <Callout
@@ -64,7 +63,7 @@ export function ExecutableNotice({ engine, view, loading, error, onLocate }: {
       </Callout>
     );
   }
-  return path ? null : null;
+  return null;
 }
 
 export function LocateDialog({ engine, view, loading, onClose, onChanged, onRecheck }: {
