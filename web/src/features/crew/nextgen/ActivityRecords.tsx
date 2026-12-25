@@ -177,7 +177,7 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
           const openObservations = state.observations.filter((observation) => observation.status === "open");
           const first = openObservations[0];
           const leases = state.runnerLeases.length;
-          const leaseCount = `${leases} ${leases === 1 ? "runner lease" : "runner leases"}`;
+          const leaseCount = `${leases} ${leases === 1 ? "active runner" : "active runners"}`;
           const summary = view.busy && first
             ? `${OBSERVATION_KIND_LABELS[first.kind]} open · ${leaseCount}`
             : `${openObservations.length} open ${openObservations.length === 1 ? "observation" : "observations"} · ${leaseCount}`;
@@ -196,7 +196,7 @@ export function ActivityRecords({ projectId, onOpenDestination, onOpenerReady }:
             : run.status === "proposed" || run.status === "running" ? { tone: "blue" as const, mark: "↻", state: "running", summary: `Comparison running · ${run.candidates.length} ${run.candidates.length === 1 ? "candidate" : "candidates"}` }
             : { tone: "blue" as const, mark: "↻", state: "ready", summary: "Comparison complete · Owner decision required" };
           const running = run?.status === "proposed" || run?.status === "running";
-          const meta = run ? `${running ? "" : `${run.candidates.length} ${run.candidates.length === 1 ? "candidate" : "candidates"} · `}Base ${run.baseRevision} · Fixture ${run.fixtureDigest}` : undefined;
+          const meta = run ? `${running ? "" : `${run.candidates.length} ${run.candidates.length === 1 ? "candidate" : "candidates"} · `}Base ${run.baseRevision}` : undefined;
           return <Receipt id="compare" label="Compare evidence" {...outcome} summary={outcome.summary} meta={meta} writeError={view.writeError} onRetry={view.retry}
             actions={<button type="button" className="cng-rec-act" aria-label="Open compare evidence detail" {...opener("compare")}>Open</button>} />;
         }} />

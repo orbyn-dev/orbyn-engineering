@@ -172,10 +172,14 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     const user = userEvent.setup();
     const onApprove = vi.fn();
     const onStop = vi.fn();
-    render(<ReturnBriefingCard briefing={sampleBriefing} onApproveRoutine={onApprove} onStopRoutine={onStop} />);
+    const { container } = render(<ReturnBriefingCard briefing={sampleBriefing} onApproveRoutine={onApprove} onStopRoutine={onStop} />);
 
-    expect(screen.getByText("Return Briefing")).toBeVisible();
-    expect(screen.getByText("LLM-free · Ledger only")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Return Briefing" })).toBeNull();
+    expect(screen.getByText("Verified record")).toBeVisible();
+    expect(screen.queryByText("LLM-free · Ledger only")).toBeNull();
+    expect(screen.queryByText(/Deterministic summary compiled/)).toBeNull();
+    expect(container.textContent).not.toMatch(/2026-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/);
+    expect(container.textContent).not.toMatch(/compare_design_drift|hop 0/);
     expect(screen.getByText("Ledger outcomes")).toBeVisible();
     expect(screen.getByText("Unresolved blockers")).toBeVisible();
     expect(screen.getByText("Challenged decisions")).toBeVisible();
@@ -269,7 +273,8 @@ describe("Pass 614 Next-Gen Crew cards", () => {
 
     expect(screen.getByText("No winner · Inconclusive")).toBeVisible();
     expect(screen.getByText("Base rev a64ec80c")).toBeVisible();
-    expect(screen.getByText("Fixture sha256:9d4f2c1b")).toBeVisible();
+    expect(screen.getByText("Same test suite")).toBeVisible();
+    expect(screen.queryByText(/Fixture sha256/)).toBeNull();
 
     const table = screen.getByRole("table", { name: "Candidate comparison matrix" });
     expect(within(table).getByText("Pass · 8/8")).toBeVisible();
@@ -520,13 +525,13 @@ it("loads Always-On inline and dismisses the observation from the receipt", asyn
     throw new Error(`unexpected ${method} ${path}`);
   });
   render(<ActivityRecords projectId="p1" />);
-  await screen.findByText(/1 open observation · 1 runner lease/);
+  await screen.findByText(/1 open observation · 1 active runner/);
   await user.click(screen.getByRole("button", { name: "Dismiss" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith(
     "POST",
     "/api/crew/projects/p1/always-on/observations/obs-1/dismiss",
   ));
-  await screen.findByText(/0 open observations · 1 runner lease/);
+  await screen.findByText(/0 open observations · 1 active runner/);
 });
 
 it("clears a failed write after the project record reload succeeds", async () => {
