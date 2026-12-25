@@ -1,10 +1,9 @@
 import { vi } from "vitest";
-import type { Project } from "../../../../api/types";
+import { bodyOf, json, project, writes, type Answer, type Call, type Write } from "../support";
 import type { Lesson, LessonList } from "../types";
 import type { SkillProposal } from "./types";
 
-/** The project every proposals read names, as the mock's first project. */
-export const project = { id: "p-app", name: "orbyn-engineering", trusted: true, is_git: true, path: "/fixture/app" } as Project;
+export { bodyOf, project, writes, type Answer, type Call, type Write };
 
 /** The design's sample SKILL.md: 14 lines, the three numbered checks and the template's last line. */
 export const SKILL_TEXT = [
@@ -101,18 +100,6 @@ export const proposal = (over: Partial<SkillProposal> = {}): SkillProposal => {
     : one;
 };
 
-/** "never" waits forever; "network" fails the way a lost connection does, so the page cannot tell whether the write was made. */
-export type Answer = { status: number; body?: unknown } | "never" | "network";
-export type Call = { url: string; init?: RequestInit };
-/** What a proposal write answered: the method, the path with its query, and the parsed body when it has one. */
-export type Write = { method: string; url: string; body: Record<string, unknown> | undefined };
-
-const json = (answer: Answer): Response => {
-  if (answer === "network") throw new TypeError("Failed to fetch");
-  if (answer === "never") return new Promise<Response>(() => undefined) as unknown as Response;
-  return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), { status: answer.status });
-};
-
 /**
  * One fetch stub for the KC9 screens: the two reads they make (one repository's proposals, its lessons), the project list and
  * the Crew preview flag, and each write a person sends. Every other route answers 404, as a service without the routes does.
@@ -134,18 +121,15 @@ export function stubFetch(
       const method = (init?.method ?? "GET").toUpperCase();
       calls.push({ url, init });
       const body = init?.body === undefined ? undefined : (JSON.parse(String(init.body)) as Record<string, unknown>);
-      if (url.startsWith("/api/projects")) return json(answers.projects ?? { status: 200, body: [project] });
-      if (url.includes("/api/crew/preview")) return json(answers.preview ?? { status: 200, body: { enabled: true } });
+      const reply = (answer: Answer) => json(answer, init?.signal);
+      if (url.startsWith("/api/projects")) return reply(answers.projects ?? { status: 200, body: [project] });
+      if (url.includes("/api/crew/preview")) return reply(answers.preview ?? { status: 200, body: { enabled: true } });
       if (method !== "GET") {
-        return json(answers.write ? await answers.write({ method, url, body }) : { status: 404, body: { code: "not_found", message: "No such route." } });
+        return reply(answers.write ? await answers.write({ method, url, body }) : { status: 404, body: { code: "not_found", message: "No such route." } });
       }
-      if (url.includes("/api/crew/lessons?")) return json(answers.lessons ?? { status: 200, body: lessons() });
-      if (url.includes("/api/crew/skill-proposals?")) return json(answers.proposals ?? { status: 200, body: { proposals: [] } });
-      return json({ status: 404, body: { code: "not_found", message: "No such route." } });
+      if (url.includes("/api/crew/lessons?")) return reply(answers.lessons ?? { status: 200, body: lessons() });
+      if (url.includes("/api/crew/skill-proposals?")) return reply(answers.proposals ?? { status: 200, body: { proposals: [] } });
+      return reply({ status: 404, body: { code: "not_found", message: "No such route." } });
     }),
   );
 }
-
-/** The writes the screens sent, by method. */
-export const writes = (calls: readonly Call[], method: string) => calls.filter(({ init }) => (init?.method ?? "GET") === method);
-export const bodyOf = (init?: RequestInit) => JSON.parse(String(init?.body)) as Record<string, unknown>;

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect } from "react";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { useVisibleProjects, useWorkspace } from "../../../product/state/workspace";
 import { useCrewFlag } from "../flow/live/useCrewFlag";
@@ -6,11 +6,6 @@ import { Frame } from "../shared/Frame";
 import { validLessonId } from "./api";
 import { LessonCard } from "./LessonCard";
 import { BackToLessons } from "./LessonParts";
-
-/** The page card these screens draw in, so a state before a project is known is not flush to the corner. */
-function Card({ children }: { children: ReactNode }) {
-  return <Frame sheet live>{children}</Frame>;
-}
 
 /**
  * One lesson's card on the real route, opened from a row of the list (Settings › Crew › Lessons). Nothing is drawn, and no
@@ -35,18 +30,18 @@ export function LessonCardPage({ id, repo }: { id?: string; repo?: string }) {
   if (!validLessonId(id)) return null;
   if (projects === null)
     return (
-      <Card>
+      <Frame sheet live>
         {failure ? (
           <>
             <BackToLessons repo={repo ?? ""} />
             <ErrorState title="Can’t read the projects" failure={failure} onRetry={() => void refresh()} />
           </>
         ) : <Loading label="Reading projects" rows={2} />}
-      </Card>
+      </Frame>
     );
   // A named repository must be one the person sees; only an address that names none falls back to the first project.
   const named = repo !== undefined && repo !== "";
   const project = named ? projects.find((entry) => entry.id === repo) : projects[0];
-  if (!project) return named ? null : <Card><Empty title="No project to show" /></Card>;
+  if (!project) return named ? null : <Frame sheet live><Empty title="No project to show" /></Frame>;
   return <LessonCard key={`${project.id}:${id}`} id={id} repo={project.id} name={project.name} />;
 }
