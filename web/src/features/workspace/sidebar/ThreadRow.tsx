@@ -560,7 +560,7 @@ export const ThreadRow = memo(function ThreadRow({
         </span>
         <span className="thread-row-body">
           {title}
-          {hint ? <span className="thread-row-hint">{hint}</span> : null}
+          {hint ? <>{" "}<span className="thread-row-hint">{hint}</span></> : null}
         </span>
         {wokeMark}
         {pinMark}

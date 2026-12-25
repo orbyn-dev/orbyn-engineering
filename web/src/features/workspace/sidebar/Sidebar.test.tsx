@@ -360,6 +360,7 @@ it("distinguishes equal titles and timestamps in the visible and accessible labe
     expect(link.querySelector(".thread-row-hint")).toHaveTextContent(/\d\d:\d\d #\d/);
   }
   view.rerender(<Sidebar route={{ name: "home" }} inert />);
+  await flushMicrotasks();
   const rail = screen.getByRole("navigation", { name: "Chat shortcuts" });
   expect(within(rail).getAllByRole("link", { name: /Same title .*#/ })).toHaveLength(2);
   expect(new Set(Array.from(rail.querySelectorAll(".rail-monogram"), (mark) => mark.textContent)).size).toBe(2);
