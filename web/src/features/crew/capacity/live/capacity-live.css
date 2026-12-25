@@ -156,3 +156,21 @@
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
+
+.native-toggle-row.cx-cap-toggle {
+  gap: 8px;
+}
+
+.cx-cap-toggle .native-toggle-label {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-textSoft);
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .cx-cap-toggle .native-toggle-track::before {
+    content: "";
+    position: absolute;
+    inset: -10px -5px;
+  }
+}

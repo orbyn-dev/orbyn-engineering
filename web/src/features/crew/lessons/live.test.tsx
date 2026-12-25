@@ -64,6 +64,8 @@ describe("the lessons list on the real route", () => {
     expect(screen.getByText("Not used yet")).toBeInTheDocument();
     expect(screen.getByText("This repository", { selector: ".cx-apchip" })).toBeInTheDocument();
     expect(screen.getByText("All repositories", { selector: ".cx-apchip" })).toBeInTheDocument();
+    expect(screen.queryByText("Preview")).toBeNull();
+    expect(screen.getByRole("switch", { name: "Use lessons in orbyn-engineering" })).toHaveClass("native-toggle-track");
   });
 
   it("names a confirmed escape in the list as its card does", async () => {
