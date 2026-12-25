@@ -24,10 +24,7 @@ fn board(n: usize) -> (TempDir, Store, Vec<String>) {
     (dir, store, ids)
 }
 
-#[test]
-fn crew_projection_reads_scale_by_chunks() {
-    let (_dir, store, ids) = board(501);
-    store.park_manual_check(&ids[0], "chk-manual", 100).unwrap();
+fn trace(store: &Store) -> Arc<AtomicUsize> {
     let calls = Arc::new(AtomicUsize::new(0));
     store.read.exclusive(|readers| {
         for reader in readers {
@@ -37,7 +34,7 @@ fn crew_projection_reads_scale_by_chunks() {
                     TraceEventCodes::SQLITE_TRACE_STMT,
                     Some(move |event: TraceEvent<'_>| {
                         if let TraceEvent::Stmt(_, sql) = event
-                            && sql.starts_with("SELECT")
+                            && (sql.starts_with("SELECT") || sql.starts_with("WITH"))
                         {
                             count.fetch_add(1, Ordering::Relaxed);
                         }
@@ -46,6 +43,14 @@ fn crew_projection_reads_scale_by_chunks() {
                 .unwrap();
         }
     });
+    calls
+}
+
+#[test]
+fn crew_projection_reads_scale_by_chunks() {
+    let (_dir, store, ids) = board(501);
+    store.park_manual_check(&ids[0], "chk-manual", 100).unwrap();
+    let calls = trace(&store);
     for n in [50, 500, 501] {
         for (view, budget) in [
             (CrewRead::Board, 5),
@@ -143,4 +148,57 @@ fn compare_board_reads_on_500_tasks() {
         "500 task board reads, median of 9: {before:?} -> {after:?} ({:.1}x)",
         before.as_secs_f64() / after.as_secs_f64()
     );
+}
+
+#[test]
+fn deliveries_history_and_plan_search_stay_bounded() {
+    let dir = TempDir::new();
+    let path = dir.path().join("store.sqlite");
+    seed_perf_db(&path, 80, 1, 0, 0, 0);
+    let store = Store::open(&path, "epoch").unwrap();
+    store
+        .writer()
+        .execute_batch(
+            "INSERT INTO scheduled_tasks (id, task) VALUES ('schedule','{}');
+         INSERT INTO task_runs (id,task_id,source,started_at,started_unix,status,queued_id)
+           SELECT id,'schedule','manual',created_at,rowid,'started',id FROM threads ORDER BY id LIMIT 50;
+         INSERT INTO runs (id, thread_id, engine, state, owner_epoch, started_at, ended_at, queued_message_id)
+           VALUES ('run-linked','t-000001','fake','completed','epoch','t','t','t-000001');
+         INSERT INTO crew_messages (id,task_id,sender,recipient,kind,body)
+           SELECT 'sha256:'||id,'sha256:task-000000',id,'lead','question','{}' FROM threads;
+         INSERT INTO crew_deliveries (message_id,recipient,thread_id,mode,at)
+           SELECT id,'lead','lead-thread','live','t' FROM crew_messages;",
+        )
+        .unwrap();
+    let calls = trace(&store);
+    let edges = store.crew_message_edges("crew-perf", 80, 100).unwrap().0;
+    assert_eq!(calls.swap(0, Ordering::Relaxed), 2);
+    assert_eq!(edges.len(), 80);
+    assert!(
+        edges
+            .iter()
+            .all(|e| e.mode.as_deref() == Some("live") && e.recipients == 1)
+    );
+    let (labels, total) = store
+        .crew_message_labels("crew-perf", None, 10, 30)
+        .unwrap();
+    assert_eq!(calls.swap(0, Ordering::Relaxed), 2);
+    assert_eq!((labels.len(), total), (10, 80));
+    assert_eq!(labels[0].sender, edges[30].sender);
+    let runs = store.task_runs("schedule").unwrap();
+    assert_eq!(calls.swap(0, Ordering::Relaxed), 1);
+    assert_eq!(runs.len(), 50);
+    assert_eq!(runs.iter().filter(|r| r.outcome == "completed").count(), 1);
+    assert_eq!(runs.iter().filter(|r| r.outcome == "cancelled").count(), 49);
+    let found = store
+        .search_plan_steps(
+            "p-perf",
+            &orbyn_contracts::SessionPlanStepSearch {
+                query: "needle".into(),
+                selection: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(calls.swap(0, Ordering::Relaxed), 3);
+    assert!(found.partial && found.matches.is_empty());
 }
