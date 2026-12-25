@@ -35,6 +35,8 @@ fn seed(w: &World, start: usize, end: usize) {
 async fn flow_sources_keep_fixed_read_counts_and_stable_order() {
     let w = crew(arc(|_, _| Turn::Silent)).await;
     let project = w.core.store.thread(&w.lead).unwrap().project_id;
+    // Isolate task scaling from the one-time engine registry discovery on the first map.
+    w.core.engines.statuses(false).await.unwrap();
     let count = Arc::new(AtomicUsize::new(0));
     // Keep the eager readers checked out together so both are traced.
     for mut reader in [w.core.store.reader(), w.core.store.reader()] {

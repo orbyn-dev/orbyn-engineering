@@ -70,9 +70,11 @@ struct FileStamp {
 fn stamp(path: &Path) -> Option<FileStamp> {
     let metadata = std::fs::metadata(path).ok()?;
     let is_dir = metadata.is_dir();
-    // Child stamps capture edits. Directory metadata tracks entry changes
-    // without enumerating every directory on each cache hit.
-    let len = metadata.len();
+    let len = if is_dir {
+        std::fs::read_dir(path).ok()?.filter_map(Result::ok).count() as u64
+    } else {
+        metadata.len()
+    };
     Some(FileStamp {
         is_dir,
         len,

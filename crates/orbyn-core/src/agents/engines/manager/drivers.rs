@@ -510,18 +510,16 @@ impl EngineManager {
             }
             drivers.push(driver);
         }
+        // Read the shared preference once, keeping discovery best-effort.
+        let overrides = self.executable_overrides().unwrap_or_default();
         for engine in KNOWN_ENGINES {
-            let overridden = self
-                .executable_override_for(engine.id, engine.id)
-                .ok()
-                .flatten();
             if self
                 .config
                 .known_engine_ids
                 .as_ref()
                 .is_none_or(|ids| ids.iter().any(|id| id == engine.id))
                 && self.known_engine_for(engine.id).is_some()
-                && (is_installed(engine) || overridden.is_some())
+                && (is_installed(engine) || overrides.contains_key(engine.id))
                 && !drivers
                     .iter()
                     .any(|existing| existing.descriptor().id == engine.id)
