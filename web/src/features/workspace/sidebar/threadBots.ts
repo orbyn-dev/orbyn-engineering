@@ -578,3 +578,17 @@ export function useThreadBots(threads: readonly Thread[], crewPreview: boolean):
     return mergeSnapshots(syncSnapshot, overlay, validParents);
   }, [adapter, crewPreview, overlayState, scopeKey, syncSnapshot, validParents]);
 }
+
+const BOT_PRIORITY: readonly string[] = ["waiting", "failed", "working", "compacting", "thinking", "idle"];
+
+/** Compact delegation summary shown in hover card and accessible details for active Crew bots or specialist roles. */
+export function delegatedSubtitle(bots: readonly DelegatedBotSummary[], skillProfile: string | null): string | null {
+  const active = bots.filter((bot) => bot.state !== "idle" || bot.statusLabel === "Queued");
+  if (active.length > 0) {
+    const primary = [...active].sort((a, b) => BOT_PRIORITY.indexOf(a.state) - BOT_PRIORITY.indexOf(b.state))[0]!;
+    const suffix = active.length > 1 ? ` +${active.length - 1}` : "";
+    return primary.statusLabel ? `${primary.name} · ${primary.statusLabel}${suffix}` : `${primary.name}${suffix}`;
+  }
+  const specialist = skillProfile?.trim() ?? "";
+  return specialist && !/^(?:default|chief|chief[_\s-]of[_\s-]staff)$/i.test(specialist) ? specialist : null;
+}

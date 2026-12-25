@@ -362,17 +362,16 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   white-space: nowrap;
 }
 
-/* Thread-title-first rows (Redesign #1): [Avatar] Thread title + Timestamp, with a subtle Line 2 only for active delegation or specialist roles. */
+/* Single-line 28px/6px thread rows unless Wrap long chat titles is enabled; Crew delegation info lives in hover card and accessible details. */
 .sidebar .teammate-row {
   gap: 8px;
-  min-height: 34px;
-  padding: 6px 8px;
-  border-radius: 8px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
   color: var(--color-text);
 }
-.sidebar .teammate-row[data-has-subtitle] {
-  min-height: 46px;
-  padding: 7px 8px;
+.sidebar .teammate-row[data-multiline] {
+  padding-block: 6px;
 }
 .sidebar .teammate-row .sb-bot-face { width: 20px; height: 20px; }
 .sidebar .teammate-row .sb-bot-face .bf-root,
@@ -381,13 +380,15 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: baseline;
+  gap: 5px;
+}
+.sidebar .teammate-row[data-multiline] .thread-row-body {
+  flex-wrap: wrap;
 }
 .sidebar .teammate-row .thread-row-title {
-  order: 1;
-  flex: none;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 6ch;
   overflow: hidden;
   color: var(--color-text);
   font-size: 13px;
@@ -396,27 +397,29 @@ li[data-thread-item] { position: relative; container: teammate-row / inline-size
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sidebar .teammate-row .thread-row-name {
-  order: 2;
+.sidebar .teammate-row[data-multiline] .thread-row-title {
+  white-space: normal;
+}
+.sidebar .teammate-row .thread-row-disambig {
+  flex: 0 1 auto;
+  max-width: 45%;
   overflow: hidden;
   color: var(--color-muted);
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.25;
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .sidebar .teammate-row[aria-current="page"] .thread-row-title { font-weight: 600; }
 .sidebar .teammate-row .row-trailing { align-self: center; padding-top: 0; }
-.sidebar .teammate-row[data-has-subtitle] .row-trailing { align-self: flex-start; padding-top: 1px; }
 .sidebar .teammate-row .row-rest { min-height: 16px; display: inline-flex; align-items: center; }
 .sidebar .teammate-row:has(.row-woke, .row-pin) .thread-row-body { flex-basis: calc(100% - 28px); }
 .sidebar .teammate-row:has(.row-woke, .row-pin) .thread-row-title { flex-basis: auto; padding-block: 0; }
-/* A very narrow sidebar keeps one-line rows for the title. */
+/* Narrow container keeps one-line 28px rows with tightened gap. */
 @container teammate-row (max-width: 200px) {
-  .sidebar .teammate-row { min-height: 28px; padding-block: 4px; }
-  .sidebar .teammate-row .thread-row-name { display: none; }
-  .sidebar .teammate-row { gap: 7px; }
+  .sidebar .teammate-row { gap: 7px; min-height: 28px; padding-block: 4px; }
   .sidebar .teammate-row .sb-bot-face { width: 20px; height: 20px; }
   .sidebar .teammate-row .row-trailing { align-self: center; padding-top: 0; }
 }

@@ -94,12 +94,12 @@ it("shell-project-controls: Projects get filter and add buttons, a chosen-icon o
   const emptyItem = plannerHead.nextElementSibling as HTMLElement;
   expect(emptyItem).toHaveClass("folder-empty");
   expect(emptyItem).toHaveTextContent("No threads");
-  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "260");
+  expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuenow", "224");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemin", "180");
   expect(screen.getByRole("separator", { name: "Resize sidebar" })).toHaveAttribute("aria-valuemax", "420");
 });
 
-it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 260 px", () => {
+it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–420 px, commits on pointer release, double-clicks back to 224 px", () => {
   const { container } = render(
     <div className="shell" style={{ "--sidebar-w": `${DEFAULT_SIDEBAR_WIDTH}px` } as CSSProperties}>
       <SidebarRail />
@@ -110,7 +110,7 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   rail.setPointerCapture = vi.fn();
 
   expect(rail).not.toHaveAttribute("data-dragging");
-  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 260 });
+  fireEvent.pointerDown(rail, { pointerId: 1, clientX: 224 });
   expect(rail.setPointerCapture).toHaveBeenCalledExactlyOnceWith(1);
   expect(rail).toHaveAttribute("data-dragging", "true");
 
@@ -129,18 +129,18 @@ it("shell-sidebar-dragging: drags the rail with live preview clamped to 180–42
   expect(rail).toHaveAttribute("aria-valuenow", "272");
 
   fireEvent.dblClick(rail);
-  expect(useUi.getState().sidebarWidth).toBe(260);
-  expect(rail).toHaveAttribute("aria-valuenow", "260");
+  expect(useUi.getState().sidebarWidth).toBe(224);
+  expect(rail).toHaveAttribute("aria-valuenow", "224");
 });
 
-it("keeps an explicit 260px sidebar width on Windows and resets to the Windows default on double-click", () => {
+it("keeps an explicit 224px sidebar width on Windows and resets to the Windows default on double-click", () => {
   document.documentElement.dataset.windowFrame = "windows";
   render(<SidebarRail />);
   const rail = screen.getByRole("separator", { name: "Resize sidebar" });
   expect(rail).toHaveAttribute("aria-valuenow", String(DEFAULT_SIDEBAR_WIDTH));
 
-  act(() => useUi.getState().setSidebarWidth(276));
-  expect(rail).toHaveAttribute("aria-valuenow", "276");
+  act(() => useUi.getState().setSidebarWidth(240));
+  expect(rail).toHaveAttribute("aria-valuenow", "240");
   fireEvent.keyDown(rail, { key: "ArrowLeft" });
   expect(useUi.getState().sidebarWidth).toBe(DEFAULT_SIDEBAR_WIDTH);
   expect(useUi.getState().sidebarWidthCustom).toBe(true);
@@ -458,7 +458,8 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   const link = screen.getByRole("link", { name: /Keep explicit notification choices/ });
   expect(link).toHaveClass("teammate-row");
   expect(link.querySelector(".thread-row-title")).toHaveTextContent("Keep explicit notification choices");
-  expect(link.querySelector(".thread-row-name")).toHaveTextContent("Builder · Building");
+  expect(link.querySelector(".thread-row-name")).toBeNull();
+  expect(link).toHaveAttribute("title", expect.stringContaining("Builder · Building"));
   expect(link.querySelector(".row-rest time")).not.toBeNull();
   const face = link.querySelector(".sb-bot-face .bf-root");
   expect(face).toHaveAttribute("data-role", "chief_of_staff");
@@ -475,11 +476,11 @@ it("uses thread-title-first sidebar rows, narrow drawer values, zero horizontal 
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
   const layoutCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-layout.css"), "utf8");
   const groupsCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-groups.css"), "utf8");
-  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*8px;[^}]*min-height:\s*34px;[^}]*padding:\s*6px 8px;[^}]*border-radius:\s*8px;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*flex-direction:\s*column;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*order:\s*1;[^}]*color:\s*var\(--color-text\);[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;/s);
-  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-name\s*\{[^}]*order:\s*2;[^}]*color:\s*var\(--color-muted\);[^}]*font-size:\s*11\.5px;/s);
-  expect(css).toMatch(/@container teammate-row \(max-width: 200px\)\s*\{\s*\.sidebar \.teammate-row\s*\{\s*min-height:\s*28px;\s*padding-block:\s*4px;\s*\}\s*\.sidebar \.teammate-row \.thread-row-name\s*\{\s*display:\s*none;\s*\}/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row\s*\{[^}]*gap:\s*8px;[^}]*min-height:\s*28px;[^}]*padding:\s*4px 8px;[^}]*border-radius:\s*var\(--radius-sm\);/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*align-items:\s*baseline;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*color:\s*var\(--color-text\);[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;/s);
+  expect(css).toMatch(/\.sidebar \.teammate-row\[data-multiline\] \.thread-row-title\s*\{\s*white-space:\s*normal;\s*\}/s);
+  expect(css).toMatch(/\.thread-row-disambig\s*\{[^}]*max-width:\s*45%;[^}]*text-overflow:\s*ellipsis;/s);
   expect(css).not.toMatch(/\.sidebar\s+\.thread-row\s*\{/);
   expect(css).not.toMatch(/\.sidebar \.thread-row-title\s*\{/);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-new-chat\s*\{\s*order:\s*1;\s*\}/s);
@@ -496,7 +497,7 @@ it("centers narrow trailing indicators, aligns 2-line row-rest, and tightens nes
   const narrowBlock = css.match(/@container teammate-row \(max-width: 200px\)\s*\{([\s\S]*?)\n\}/);
   expect(narrowBlock).not.toBeNull();
   const body = narrowBlock![1];
-  expect(body).toMatch(/\.sidebar \.teammate-row\s*\{\s*gap:\s*7px;\s*\}/);
+  expect(body).toMatch(/\.sidebar \.teammate-row\s*\{\s*gap:\s*7px;\s*min-height:\s*28px;\s*padding-block:\s*4px;\s*\}/);
   expect(body).toMatch(/\.sidebar \.teammate-row \.sb-bot-face\s*\{\s*width:\s*20px;\s*height:\s*20px;\s*\}/);
   expect(body).toMatch(/\.sidebar \.teammate-row \.row-trailing\s*\{\s*align-self:\s*center;\s*padding-top:\s*0;\s*\}/);
 });
@@ -547,4 +548,22 @@ it("exposes project grouping, project order, thread order, and wrap long titles 
   const threadOrderMenu = screen.getByRole("menu", { name: "Thread order" });
   fireEvent.click(within(threadOrderMenu).getByRole("menuitemradio", { name: "Created" }));
   expect(useUi.getState().threadSort).toBe("created_at");
+});
+
+it("disambiguates colliding thread titles within the same folder without suppressing sr-only status or repeating idle age", async () => {
+  const first = { ...thread("dup-a", "Fix login redirect", "frame-sb-p1"), updated_at: "2026-11-02T10:12:00Z" };
+  const second = { ...thread("dup-b", "Fix login redirect", "frame-sb-p1"), updated_at: "2026-11-02T10:05:00Z", last_run_state: "failed" as const };
+  useWorkspace.setState({
+    threadIds: { "frame-sb-p1": { data: [first.id, second.id], error: null, loading: false }, "frame-sb-p2": { data: [], error: null, loading: false } },
+    threads: { [first.id]: first, [second.id]: second },
+  });
+  render(<Sidebar route={{ name: "home" }} />);
+  await flushMicrotasks();
+  const dupLinks = screen.getAllByRole("link", { name: /^Fix login redirect/ });
+  expect(dupLinks).toHaveLength(2);
+  expect(dupLinks[0]).not.toHaveAttribute("aria-label");
+  expect(dupLinks[0]?.querySelector(".row-age")).toBeNull();
+  expect(dupLinks[1]?.querySelector(".status-dot.tone-danger")).not.toBeNull();
+  expect(dupLinks[1]?.querySelector(".sr-only")).toHaveTextContent("Failed");
+  expect(dupLinks[0]?.querySelector(".thread-row-disambig")?.textContent).not.toBe(dupLinks[1]?.querySelector(".thread-row-disambig")?.textContent);
 });
