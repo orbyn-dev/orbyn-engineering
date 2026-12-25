@@ -478,3 +478,33 @@ fn mcp_preview_apply_restore_returns_prior_bytes_and_names_only_changes() {
     assert_no_secret(&restored);
     assert_eq!(restored.config.mcp.as_ref().unwrap().server_count, 2);
 }
+
+#[test]
+fn claude_profile_rejects_mcp_edits_in_preview_and_write() {
+    let dir = TempDir::new();
+    let path = dir.path().join("settings.json");
+    std::fs::write(&path, "{\"model\": \"sonnet\"}\n").unwrap();
+    let claude = ProfilePlan {
+        engine: "claude".into(),
+        kind: AdapterKind::ClaudeJson,
+        path,
+        ..codex_plan(&dir)
+    };
+    let generation = codex_view(&claude).generation.unwrap();
+    let add_docs = add(
+        "docs",
+        ConfigMcpTransport::Stdio,
+        Some("mcp-docs"),
+        None,
+        None,
+    );
+    let preview_err = preview(&claude, vec![add_docs.clone()]).unwrap_err();
+    assert_eq!(preview_err.code(), "invalid_input");
+    assert!(preview_err.to_string().contains("MCP servers"));
+
+    let write_err = claude
+        .write_with_mcp(&[], &[remove("missing")], false, &generation)
+        .unwrap_err();
+    assert_eq!(write_err.code(), "invalid_input");
+    assert!(write_err.to_string().contains("MCP servers"));
+}
