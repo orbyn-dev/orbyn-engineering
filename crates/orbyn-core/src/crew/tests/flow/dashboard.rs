@@ -506,7 +506,7 @@ async fn an_answered_question_past_the_five_hundred_row_limit_still_counts() {
     let brief_at = now - 10 * DAY;
     r.brief_at(&task, brief_at);
     {
-        let conn = r.w.core.store.reader();
+        let conn = r.w.core.store.writer_for_test();
         question_run(&conn, "run-bulk", &r.w.lead, brief_at);
         let mut statement = conn
             .prepare(
