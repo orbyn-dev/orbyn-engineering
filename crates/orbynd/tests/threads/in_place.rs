@@ -5,7 +5,6 @@ use crate::support;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde_json::{Value, json};
 use support::{FAKE, Options, Service, TempDir, run_git};
@@ -83,11 +82,8 @@ async fn start(dir: &TempDir, options: Options) -> Service {
 }
 
 fn launches(path: &Path, mode: &str) -> Vec<Value> {
-    std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|entry| entry["mode"] == mode)
+    super::native_sessions::launches(path, mode)
+        .into_iter()
         // A model list check can land first, from a folder of its own.
         .filter(|entry| {
             !entry["cwd"]
@@ -569,6 +565,5 @@ async fn a_scratch_folder_becomes_a_project_in_place_with_its_threads() {
         .send(&format!("/api/threads/{thread}/adopt"), json!({}))
         .await;
     assert_eq!(code, 400);
-    tokio::time::sleep(Duration::from_millis(1)).await;
     service.stop().await;
 }
