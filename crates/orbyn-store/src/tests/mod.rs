@@ -13,6 +13,7 @@ use crate::{Admission, NewApproval, NewThread, Store};
 mod approvals_and_migrations;
 mod chief_comms;
 mod chief_comms_reply;
+mod hydration;
 mod migration_checksums;
 mod perf_budgets;
 mod read_pool;

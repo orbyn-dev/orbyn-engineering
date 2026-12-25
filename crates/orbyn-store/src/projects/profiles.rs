@@ -190,27 +190,26 @@ pub(crate) fn forget_applications(tx: &Transaction<'_>, scope_ids: &[String]) ->
     Ok(())
 }
 
+pub(crate) fn application_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProfileApplication> {
+    Ok(ProfileApplication {
+        profile_id: row.get("profile_id")?,
+        name: row.get("name_at_apply")?,
+        revision: u32::try_from(row.get::<_, i64>("revision_at_apply")?).unwrap_or(u32::MAX),
+        customized: row.get("customized")?,
+        applied_at: row.get("applied_at")?,
+    })
+}
+
 /// Reads the last applied profile for one thread or crew, if any.
 pub(crate) fn read_application(
     conn: &Connection,
     kind: &str,
     scope_id: &str,
 ) -> Result<Option<ProfileApplication>> {
+    let sql = "SELECT profile_id, name_at_apply, revision_at_apply, customized, applied_at
+               FROM profile_applications WHERE scope_kind = ?1 AND scope_id = ?2";
     Ok(conn
-        .query_row(
-            "SELECT profile_id, name_at_apply, revision_at_apply, customized, applied_at
-             FROM profile_applications WHERE scope_kind = ?1 AND scope_id = ?2",
-            params![kind, scope_id],
-            |row| {
-                Ok(ProfileApplication {
-                    profile_id: row.get(0)?,
-                    name: row.get(1)?,
-                    revision: u32::try_from(row.get::<_, i64>(2)?).unwrap_or(u32::MAX),
-                    customized: row.get(3)?,
-                    applied_at: row.get(4)?,
-                })
-            },
-        )
+        .query_row(sql, [kind, scope_id], application_row)
         .optional()?)
 }
 

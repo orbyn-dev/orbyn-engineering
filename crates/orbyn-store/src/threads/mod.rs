@@ -7,6 +7,7 @@ pub(crate) mod create;
 pub(crate) mod events;
 pub(crate) mod import;
 pub(crate) mod lifecycle;
+mod lists;
 pub(crate) mod native_sessions;
 pub(crate) mod open_calls;
 pub mod repos;

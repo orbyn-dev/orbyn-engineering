@@ -437,7 +437,7 @@ impl Core {
         refresh: bool,
     ) -> Result<ExplorerWorktrees> {
         let project = self.explorer_project(project_id)?;
-        let all_threads = self.store.list_threads(None, false)?;
+        let all_threads = self.explorer_session_candidates(&project.id)?;
         let threads: Vec<_> = all_threads
             .iter()
             .filter(|thread| thread.project_id == project.id)

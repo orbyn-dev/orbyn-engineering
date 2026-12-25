@@ -24,5 +24,6 @@ ulid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+rusqlite = { workspace = true, features = ["trace"] }
 orbyn-util = { path = "../orbyn-util", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }

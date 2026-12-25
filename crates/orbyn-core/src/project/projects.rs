@@ -204,9 +204,7 @@ impl Core {
         let Some(project) = projects.iter().find(|p| p.path == path) else {
             return Ok(());
         };
-        let live = self.store.list_threads(Some(&project.id), false)?;
-        let archived = self.store.list_threads(Some(&project.id), true)?;
-        if live.is_empty() && archived.is_empty() {
+        if !self.store.project_has_threads(&project.id)? {
             self.store.delete_project(&project.id)?;
         }
         Ok(())

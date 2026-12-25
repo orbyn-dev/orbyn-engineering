@@ -1,8 +1,6 @@
 //! Thread creation, lookup, family traversal, deletion, and event reads.
 
-use orbyn_contracts::{
-    AgUiEvent, Project, Run, Thread, ThreadEvent, ThreadFamily, ThreadLifecycle, Worktree,
-};
+use orbyn_contracts::{AgUiEvent, Project, Run, Thread, ThreadEvent, ThreadLifecycle, Worktree};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use super::lifecycle::thread_family_ids;
@@ -95,123 +93,6 @@ impl Store {
             .optional()?
             .ok_or_else(|| CoreError::NotFound("thread".into()))?;
         with_run_state(&conn, thread)
-    }
-
-    /// The thread's whole family: the topmost thread and everything below it. The
-    /// stored edge is `parent_thread_id` (a fork, a side chat and a subagent each set
-    /// it, and `relation` names which), so any member asks for the same tree.
-    /// Archived, settled and snoozed members stay, because the family is the tree the
-    /// store holds and not a view of it.
-    pub fn thread_family(&self, id: &str) -> Result<ThreadFamily> {
-        let conn = self.reader();
-        let mut root = id.to_owned();
-        let mut walked = std::collections::BTreeSet::new();
-        // Walk to the top. A thread that changed parent in a way that made a loop
-        // would otherwise never end here.
-        loop {
-            if !walked.insert(root.clone()) {
-                return Err(CoreError::Invalid(
-                    "A thread cannot be its own ancestor.".into(),
-                ));
-            }
-            let parent: Option<Option<String>> = conn
-                .query_row(
-                    "SELECT parent_thread_id FROM threads WHERE id = ?1",
-                    [&root],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            match parent {
-                None => return Err(CoreError::NotFound("thread".into())),
-                Some(Some(parent)) => root = parent,
-                Some(None) => break,
-            }
-        }
-        let mut threads = Vec::new();
-        for member in thread_family_ids(&conn, &root)? {
-            let thread =
-                conn.query_row("SELECT * FROM threads WHERE id = ?1", [&member], thread_row)?;
-            threads.push(with_run_state(&conn, thread)?);
-        }
-        Ok(ThreadFamily {
-            thread_id: id.to_owned(),
-            root_thread_id: root,
-            threads,
-        })
-    }
-
-    /// Live threads, or archived ones, pinned first and then by saved position.
-    pub fn list_threads(&self, project_id: Option<&str>, archived: bool) -> Result<Vec<Thread>> {
-        let conn = self.reader();
-        let threads = match (project_id, archived) {
-            (Some(project_id), false) => conn
-                .prepare(
-                    "SELECT * FROM threads
-                     WHERE project_id = ?1 AND archived_at IS NULL
-                     ORDER BY (pinned_at IS NULL), position, created_at DESC",
-                )?
-                .query_map([project_id], thread_row)?
-                .collect::<Result<Vec<_>, _>>()?,
-            (None, false) => conn
-                .prepare(
-                    "SELECT * FROM threads
-                     WHERE archived_at IS NULL
-                     ORDER BY (pinned_at IS NULL), position, created_at DESC",
-                )?
-                .query_map([], thread_row)?
-                .collect::<Result<Vec<_>, _>>()?,
-            (Some(project_id), true) => conn
-                .prepare(
-                    "SELECT * FROM threads
-                     WHERE project_id = ?1 AND archived_at IS NOT NULL
-                     ORDER BY (pinned_at IS NULL), position, created_at DESC",
-                )?
-                .query_map([project_id], thread_row)?
-                .collect::<Result<Vec<_>, _>>()?,
-            (None, true) => conn
-                .prepare(
-                    "SELECT * FROM threads
-                     WHERE archived_at IS NOT NULL
-                     ORDER BY (pinned_at IS NULL), position, created_at DESC",
-                )?
-                .query_map([], thread_row)?
-                .collect::<Result<Vec<_>, _>>()?,
-        };
-        threads
-            .into_iter()
-            .map(|thread| with_run_state(&conn, thread))
-            .collect()
-    }
-
-    /// Threads of one project that linked a pull request number, most recently changed
-    /// first. A link names its repository, and the project's own repository is the
-    /// project, so another repository's number never matches.
-    pub fn threads_linked_to_pull(&self, project_id: &str, number: u64) -> Result<Vec<Thread>> {
-        self.threads_linked_to_repo_pull(project_id, project_id, number)
-    }
-
-    /// The same for one repository of the project: `repo_id` is the project's own id for its primary repository.
-    pub fn threads_linked_to_repo_pull(
-        &self,
-        project_id: &str,
-        repo_id: &str,
-        number: u64,
-    ) -> Result<Vec<Thread>> {
-        let conn = self.reader();
-        let mut statement = conn.prepare(
-            "SELECT threads.* FROM threads
-             JOIN thread_pull_requests ON thread_pull_requests.thread_id = threads.id
-             WHERE threads.project_id = ?1 AND thread_pull_requests.repo_id = ?2
-               AND thread_pull_requests.number = ?3
-             ORDER BY threads.updated_at DESC, threads.created_at DESC",
-        )?;
-        let threads = statement
-            .query_map(params![project_id, repo_id, number as i64], thread_row)?
-            .collect::<Result<Vec<_>, _>>()?;
-        threads
-            .into_iter()
-            .map(|thread| with_run_state(&conn, thread))
-            .collect()
     }
 
     /// The live thread in a trusted project that changed last, where a web link from
@@ -472,11 +353,7 @@ pub(crate) fn with_run_state(conn: &Connection, mut thread: Thread) -> Result<Th
         )
         .optional()?;
     if let Some(run) = latest {
-        thread.last_run_state = Some(run.state);
-        thread.last_run_silent_handoff = run.chief_silent_handoff.then_some(true);
-        if !run.state.is_terminal() {
-            thread.active_run = Some(run);
-        }
+        apply_run(&mut thread, run);
     }
     if let Some(lifecycle) = thread.lifecycle.as_mut() {
         lifecycle.watching = conn.query_row(
@@ -490,7 +367,19 @@ pub(crate) fn with_run_state(conn: &Connection, mut thread: Thread) -> Result<Th
     Ok(thread)
 }
 
+pub(super) fn apply_run(thread: &mut Thread, run: Run) {
+    thread.last_run_state = Some(run.state);
+    thread.last_run_silent_handoff = run.chief_silent_handoff.then_some(true);
+    if !run.state.is_terminal() {
+        thread.active_run = Some(run);
+    }
+}
+
 pub(crate) fn thread_row(row: &Row<'_>) -> rusqlite::Result<Thread> {
+    thread_with_id(row, row.get("id")?)
+}
+
+pub(super) fn thread_with_id(row: &Row<'_>, id: String) -> rusqlite::Result<Thread> {
     let path: Option<String> = row.get("worktree_path")?;
     let branch: Option<String> = row.get("worktree_branch")?;
     let base: Option<String> = row.get("worktree_base")?;
@@ -499,7 +388,7 @@ pub(crate) fn thread_row(row: &Row<'_>) -> rusqlite::Result<Thread> {
         _ => None,
     };
     Ok(Thread {
-        id: row.get("id")?,
+        id,
         project_id: row.get("project_id")?,
         title: row.get("title")?,
         engine: row.get("engine")?,

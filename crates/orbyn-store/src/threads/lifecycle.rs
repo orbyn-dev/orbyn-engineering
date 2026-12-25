@@ -590,15 +590,14 @@ impl Store {
         project_rules: &BTreeMap<String, (Option<i64>, bool)>,
     ) -> Result<TickReport> {
         self.commit(|tx, appended| {
+            Self::purge_expired_lessons(tx, rules.now)?;
             let mut report = TickReport::default();
-            let mut statement = tx
-                .prepare("SELECT id, snoozed_until FROM threads WHERE snoozed_until IS NOT NULL")?;
-            let snoozed = statement
-                .query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            drop(statement);
+            let snoozed = tx
+                .prepare_cached(
+                    "SELECT id, snoozed_until FROM threads WHERE snoozed_until IS NOT NULL",
+                )?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<Vec<(String, String)>, _>>()?;
             for (id, until) in snoozed {
                 if parse_time(&until).is_none_or(|at| at <= rules.now) {
                     tx.execute(

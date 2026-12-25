@@ -12,7 +12,7 @@
 //! after its source lessons are purged. Every write is one immediate transaction with its audit row first (architecture
 //! rule 6); `rev` refuses a write made from a screen that changed.
 
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde_json::json;
 
 use super::{AuditRecord, Store, insert_audit};
@@ -96,8 +96,8 @@ fn proposal_row(row: &Row<'_>) -> rusqlite::Result<CrewSkillProposal> {
     })
 }
 
-fn read_proposal(tx: &Transaction<'_>, id: &str) -> Result<Option<CrewSkillProposal>> {
-    Ok(tx
+fn read_proposal(conn: &Connection, id: &str) -> Result<Option<CrewSkillProposal>> {
+    Ok(conn
         .query_row(
             "SELECT * FROM crew_skill_proposals WHERE id = ?1",
             [id],
@@ -189,75 +189,73 @@ fn audit_person(
 impl Store {
     /// Every proposal of one repository, newest first, whatever its state.
     pub fn skill_proposals(&self, project_id: &str) -> Result<Vec<CrewSkillProposal>> {
-        self.commit(|tx, _| {
-            let mut statement = tx.prepare(
-                "SELECT * FROM crew_skill_proposals
-                 WHERE project_id = ?1
-                 ORDER BY created_at DESC, id DESC",
-            )?;
-            let rows = statement
-                .query_map([project_id], proposal_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
+        let conn = self.reader();
+        let mut statement = conn.prepare_cached(
+            "SELECT * FROM crew_skill_proposals
+             WHERE project_id = ?1
+             ORDER BY created_at DESC, id DESC",
+        )?;
+        let rows = statement
+            .query_map([project_id], proposal_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// One proposal by id, whatever its state.
     pub fn skill_proposal(&self, id: &str) -> Result<Option<CrewSkillProposal>> {
-        self.commit(|tx, _| read_proposal(tx, id))
+        read_proposal(&self.reader(), id)
     }
 
     /// The groups of three or more active lessons of one repository that have no proposal yet, one query, newest lesson
     /// first. A disabled, hidden, soft-deleted or person lesson never counts.
     pub fn crew_group_ready(&self, project_id: &str) -> Result<Vec<ReadyLessonGroup>> {
-        self.commit(|tx, _| {
-            let mut statement = tx.prepare(
-                "SELECT l.* FROM crew_lessons AS l
-                 WHERE l.scope = 'repo' AND l.project_id = ?1
-                   AND l.state = 'active' AND l.hidden_by_cap = 0 AND l.deleted_at IS NULL
-                   AND l.source != 'person'
-                   AND (l.check_kind IS NOT NULL OR l.path_class IS NOT NULL)
-                   AND (
-                       SELECT COUNT(*) FROM crew_lessons AS g
-                       WHERE g.scope = 'repo' AND g.project_id = l.project_id
-                         AND g.source = l.source
-                         AND g.check_kind IS l.check_kind
-                         AND g.path_class IS l.path_class
-                         AND g.state = 'active' AND g.hidden_by_cap = 0 AND g.deleted_at IS NULL
-                   ) >= 3
-                   AND NOT EXISTS (
-                       SELECT 1 FROM crew_skill_proposals AS p
-                       WHERE p.project_id = l.project_id
-                         AND p.group_key = l.source || char(31)
-                             || COALESCE(l.check_kind, '') || char(31)
-                             || COALESCE(l.path_class, '')
-                   )
-                 ORDER BY l.created_at DESC, l.id DESC",
-            )?;
-            let lessons = statement
-                .query_map([project_id], super::crew_lessons::lesson_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let mut groups: Vec<ReadyLessonGroup> = Vec::new();
-            for lesson in lessons {
-                let group_key = proposal_group_key(
-                    &lesson.source,
-                    lesson.check_kind.as_deref(),
-                    lesson.path_class.as_deref(),
-                );
-                if let Some(group) = groups.iter_mut().find(|group| group.group_key == group_key) {
-                    group.lessons.push(lesson);
-                    continue;
-                }
-                groups.push(ReadyLessonGroup {
-                    group_key,
-                    source: lesson.source.clone(),
-                    check_kind: lesson.check_kind.clone(),
-                    path_class: lesson.path_class.clone(),
-                    lessons: vec![lesson],
-                });
+        let conn = self.reader();
+        let mut statement = conn.prepare_cached(
+            "SELECT l.* FROM crew_lessons AS l
+             WHERE l.scope = 'repo' AND l.project_id = ?1
+               AND l.state = 'active' AND l.hidden_by_cap = 0 AND l.deleted_at IS NULL
+               AND l.source != 'person'
+               AND (l.check_kind IS NOT NULL OR l.path_class IS NOT NULL)
+               AND (
+                   SELECT COUNT(*) FROM crew_lessons AS g
+                   WHERE g.scope = 'repo' AND g.project_id = l.project_id
+                     AND g.source = l.source
+                     AND g.check_kind IS l.check_kind
+                     AND g.path_class IS l.path_class
+                     AND g.state = 'active' AND g.hidden_by_cap = 0 AND g.deleted_at IS NULL
+               ) >= 3
+               AND NOT EXISTS (
+                   SELECT 1 FROM crew_skill_proposals AS p
+                   WHERE p.project_id = l.project_id
+                     AND p.group_key = l.source || char(31)
+                         || COALESCE(l.check_kind, '') || char(31)
+                         || COALESCE(l.path_class, '')
+               )
+             ORDER BY l.created_at DESC, l.id DESC",
+        )?;
+        let lessons = statement
+            .query_map([project_id], super::crew_lessons::lesson_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut groups: Vec<ReadyLessonGroup> = Vec::new();
+        for lesson in lessons {
+            let group_key = proposal_group_key(
+                &lesson.source,
+                lesson.check_kind.as_deref(),
+                lesson.path_class.as_deref(),
+            );
+            if let Some(group) = groups.iter_mut().find(|group| group.group_key == group_key) {
+                group.lessons.push(lesson);
+                continue;
             }
-            Ok(groups)
-        })
+            groups.push(ReadyLessonGroup {
+                group_key,
+                source: lesson.source.clone(),
+                check_kind: lesson.check_kind.clone(),
+                path_class: lesson.path_class.clone(),
+                lessons: vec![lesson],
+            });
+        }
+        Ok(groups)
     }
 
     /// Writes one proposal in its own immediate transaction, with its audit row first. The unique (project, group key)
