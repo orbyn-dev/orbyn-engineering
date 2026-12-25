@@ -12,30 +12,24 @@ fn is_bc(s: &str) -> bool {
 }
 
 fn norm(text: &str) -> String {
-    let f = |c: char| {
-        if c.is_alphanumeric() {
-            c.to_ascii_lowercase()
-        } else {
-            ' '
-        }
-    };
-    text.trim()
+    let s: String = text
         .chars()
-        .map(f)
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+        .map(|c| {
+            if c.is_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Returns `true` for passive nodding acknowledgments (`"uh-huh"`, `"mm-hmm"`, `"yeah"`,
-/// `"okay"`, `"got it"`, `"hmm"`, etc.), case and punctuation insensitive.
 pub fn is_passive_backchannel(text: &str) -> bool {
     let n = norm(text);
     !n.is_empty() && (is_bc(&n) || n.split_once(' ').is_some_and(|(a, b)| a == b && is_bc(a)))
 }
 
-/// Counts non-backchannel words in `text` (`0` when empty or itself a passive backchannel).
 pub fn substantive_word_count(text: &str) -> usize {
     let t = text.trim();
     if t.is_empty() || is_passive_backchannel(t) {
@@ -47,14 +41,11 @@ pub fn substantive_word_count(text: &str) -> usize {
         .count()
 }
 
-/// Returns `true` when an interim partial transcript should immediately interrupt playback.
 pub fn should_interrupt_on_partial(text: &str, min_words: usize) -> bool {
     let t = text.trim();
-    if t.is_empty() {
-        return false;
-    }
-    is_stop_phrase(t)
-        || (!is_passive_backchannel(t) && substantive_word_count(t) >= min_words.max(1))
+    !t.is_empty()
+        && (is_stop_phrase(t)
+            || (!is_passive_backchannel(t) && substantive_word_count(t) >= min_words.max(1)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,29 +133,29 @@ impl AdaptiveBargeInGate {
         frame_ms: u64,
         text: &str,
     ) -> BargeInAction {
-        if self.state == GateState::Confirmed {
-            return BargeInAction::None;
-        }
         let lex = self.on_partial_transcript(text);
-        if lex != BargeInAction::None {
+        if self.state == GateState::Confirmed || lex != BargeInAction::None {
             return lex;
         }
         let dur = frame_ms.max(1);
         match self.state {
             GateState::Confirmed => BargeInAction::None,
             GateState::Idle if !speech => BargeInAction::None,
-            GateState::Idle => self.advance_speech(ts, dur, BargeInAction::PauseTtsTentative),
+            GateState::Idle => self.advance(ts, dur, BargeInAction::PauseTtsTentative),
             GateState::Tentative(onset, mut run, ended) if speech => {
                 if ended.is_some_and(|e| ts.saturating_sub(e) > MAX_PLOSIVE_GAP_MS) {
                     run = 0;
                 }
-                self.advance_speech(onset, run.saturating_add(dur), BargeInAction::None)
+                self.advance(onset, run.saturating_add(dur), BargeInAction::None)
             }
             GateState::Tentative(onset, run, ended) => {
-                let (end, e) = (ts.saturating_add(dur), ended.unwrap_or(ts));
-                let min_q = MIN_RESUME_QUIET_MS.min(self.config.false_interrupt_window_ms);
-                if end.saturating_sub(onset) >= self.config.false_interrupt_window_ms
-                    && end.saturating_sub(e) >= min_q
+                let (end, e, w) = (
+                    ts.saturating_add(dur),
+                    ended.unwrap_or(ts),
+                    self.config.false_interrupt_window_ms,
+                );
+                if end.saturating_sub(onset) >= w
+                    && end.saturating_sub(e) >= MIN_RESUME_QUIET_MS.min(w)
                 {
                     let res = text.trim().is_empty() || is_passive_backchannel(text);
                     self.state = if res {
@@ -184,7 +175,7 @@ impl AdaptiveBargeInGate {
         }
     }
 
-    fn advance_speech(&mut self, onset: u64, run: u64, pending: BargeInAction) -> BargeInAction {
+    fn advance(&mut self, onset: u64, run: u64, pending: BargeInAction) -> BargeInAction {
         if run >= self.config.min_speech_ms {
             self.state = GateState::Confirmed;
             BargeInAction::ConfirmInterrupt

@@ -351,7 +351,6 @@ mod tests {
         assert!(!core.resume_live_talker_tts().unwrap().resumed);
         tts.speak("Running checks now.", Some("en-US")).unwrap();
         assert!(core.pause_live_talker_tts().unwrap().paused && tts.is_paused());
-        assert!(core.resume_live_talker_tts().unwrap().resumed && !tts.is_paused());
 
         let stops_before = tts.stop_count();
         for benign in ["uh", "yeah", "uh-huh", "got it", "hello"] {
@@ -359,8 +358,16 @@ mod tests {
                 .ingest_live_transcript(tr_req(benign, false))
                 .await
                 .unwrap();
-            assert!(res.accepted && tts.is_speaking() && tts.stop_count() == stops_before);
+            tokio::task::yield_now().await;
+            tokio::task::yield_now().await;
+            assert!(
+                res.accepted
+                    && tts.is_speaking()
+                    && tts.is_paused()
+                    && tts.stop_count() == stops_before
+            );
         }
+        assert!(core.resume_live_talker_tts().unwrap().resumed && !tts.is_paused());
         core.ingest_live_transcript(tr_req("Wait!", false))
             .await
             .unwrap();

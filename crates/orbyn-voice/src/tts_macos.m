@@ -196,10 +196,14 @@ bool orbyn_macos_tts_pause(void *handle) {
         AVSpeechSynthesizer *synth = (!h.detached && h.speakingActive && !h.pausedActive) ? h.synthesizer : nil;
         [h.cond unlock];
         if (synth == nil || ![synth pauseSpeakingAtBoundary:AVSpeechBoundaryImmediate]) return false;
+        BOOL paused = NO;
         [h.cond lock];
-        if (h.speakingActive && !h.detached) h.pausedActive = YES;
+        if (h.speakingActive && !h.detached) {
+            h.pausedActive = YES;
+            paused = YES;
+        }
         [h.cond unlock];
-        return true;
+        return paused ? true : false;
     }
 }
 
@@ -224,9 +228,10 @@ bool orbyn_macos_tts_is_paused(void *handle) {
     @autoreleasepool {
         OrbynMacosTtsSynthesizer *h = (__bridge OrbynMacosTtsSynthesizer *)handle;
         [h.cond lock];
-        BOOL paused = h.pausedActive || (h.synthesizer != nil && h.synthesizer.isPaused);
+        BOOL paused = h.pausedActive;
+        AVSpeechSynthesizer *synth = h.synthesizer;
         [h.cond unlock];
-        return paused ? true : false;
+        return (paused || (synth != nil && synth.isPaused)) ? true : false;
     }
 }
 

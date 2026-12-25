@@ -376,7 +376,8 @@ impl TtsEngine for OsNativeTts {
                 .handle
                 .lock()
                 .map_err(|_| VoiceError::Tts("TTS lock poisoned".into()))?;
-            if g.as_ref().is_some_and(macos_ffi::MacosTtsHandle::pause) {
+            let ok = g.as_ref().is_some_and(macos_ffi::MacosTtsHandle::pause);
+            if ok && self.speaking.load(Ordering::Acquire) {
                 self.paused.store(true, Ordering::Release);
                 return Ok(true);
             }

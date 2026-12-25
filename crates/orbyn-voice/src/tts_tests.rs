@@ -39,8 +39,13 @@ fn os_native_and_fake_tts_pause_resume_stop_and_options() {
     assert!((clamp_tts_rate(0.2) - TTS_RATE_MIN).abs() < f32::EPSILON);
     assert!((clamp_tts_rate(3.5) - TTS_RATE_MAX).abs() < f32::EPSILON);
     assert!((clamp_tts_rate(f32::NAN) - TTS_RATE_DEFAULT).abs() < f32::EPSILON);
-    assert_eq!(normalize_locale_hint(Some("auto")), None);
-    assert_eq!(normalize_locale_hint(Some(" en-GB ")), Some("en-GB"));
+    assert_eq!(
+        (
+            normalize_locale_hint(Some("auto")),
+            normalize_locale_hint(Some(" en-GB "))
+        ),
+        (None, Some("en-GB"))
+    );
     let rx = tts.subscribe_completion().expect("completion watch");
     let before = *rx.borrow();
     tts.speak_with_options("Done", Some("auto"), Some(2.5), Some("Puck"))

@@ -52,17 +52,15 @@ fn heuristic_semantic_eot_25_plus_utterance_matrix() {
         assert!(matches!(d, TurnDecision::Unfinished { wait_ms } if ok_w(wait_ms)), "{t}: {d:?}");
         assert_eq!(ev(t, u64::from(d.wait_ms()), Auto, 0.0), TurnDecision::Finished);
     }
-    assert_eq!(ev("Run tests", 500, High, 0.0), TurnDecision::Finished);
-    assert_eq!(
-        ev("Run tests", 500, Auto, 0.0),
-        TurnDecision::HoldOpen { wait_ms: 640 }
-    );
-    assert_eq!(
-        ev("Run tests", 640, Low, 0.0),
-        TurnDecision::HoldOpen { wait_ms: 950 }
-    );
-    assert_eq!(ev("Run tests", 950, Low, 0.0), TurnDecision::Finished);
-    assert_eq!(ev("Run tests", 580, Auto, -0.40), TurnDecision::Finished);
+    for (ms, e, sl, want) in [
+        (500, High, 0.0, TurnDecision::Finished),
+        (500, Auto, 0.0, TurnDecision::HoldOpen { wait_ms: 640 }),
+        (640, Low, 0.0, TurnDecision::HoldOpen { wait_ms: 950 }),
+        (950, Low, 0.0, TurnDecision::Finished),
+        (580, Auto, -0.40, TurnDecision::Finished),
+    ] {
+        assert_eq!(ev("Run tests", ms, e, sl), want);
+    }
     assert!(
         matches!(ev("Run tests", 640, Auto, 0.40), TurnDecision::HoldOpen { wait_ms } if wait_ms > 640)
     );

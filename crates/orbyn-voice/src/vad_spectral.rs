@@ -26,6 +26,9 @@ pub(crate) struct SpeechEnergyTracker {
 
 impl SpeechEnergyTracker {
     pub(crate) fn push(&mut self, rms: f32) {
+        if !rms.is_finite() {
+            return;
+        }
         self.window[self.cursor] = rms.max(0.0);
         self.cursor = (self.cursor + 1) % ENERGY_WINDOW_LEN;
         self.len = (self.len + 1).min(ENERGY_WINDOW_LEN);
@@ -52,7 +55,7 @@ impl SpeechEnergyTracker {
         }
         let (fa, sb) = (a / split as f32, b / (self.len - split) as f32);
         let denom = fa.max(sb);
-        if denom <= 1e-6 {
+        if !denom.is_finite() || denom <= 1e-6 {
             0.0
         } else {
             ((sb - fa) / denom).clamp(-1.0, 1.0)
@@ -172,6 +175,9 @@ mod tests {
         tr.reset();
         [0.20; 6].into_iter().for_each(|v| tr.push(v));
         assert!(tr.slope().abs() < 1e-5);
+        tr.push(f32::INFINITY);
+        tr.push(f32::NAN);
+        assert!(tr.slope().is_finite() && tr.slope().abs() < 1e-5);
         let cfg = VoiceConfig {
             silence_hangover_ms: 200,
             ..VoiceConfig::default()

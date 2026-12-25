@@ -21,7 +21,6 @@ fn in_list(list: &str, needle: &str) -> bool {
     list.split('|').any(|entry| entry == needle)
 }
 
-/// Zero-dependency Tier 1 semantic end-of-turn detector.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HeuristicTurnDetector;
 
@@ -29,7 +28,6 @@ impl HeuristicTurnDetector {
     pub const fn new() -> Self {
         Self
     }
-
     pub fn base_target_ms(base_silence_ms: u32, eagerness: LiveTurnEagerness) -> u32 {
         let base = if base_silence_ms == 0 {
             TURN_END_SILENCE_DEFAULT_MS
@@ -43,15 +41,13 @@ impl HeuristicTurnDetector {
         };
         scaled.clamp(TURN_END_SILENCE_MIN_MS, TURN_END_SILENCE_MAX_MS)
     }
-
     fn semantic_wait_ms(target_ms: u32, eagerness: LiveTurnEagerness, unfinished: bool) -> u32 {
-        let base = match (eagerness, unfinished) {
-            (LiveTurnEagerness::High, false) => 1_850,
-            (LiveTurnEagerness::High, true) => 1_950,
-            (LiveTurnEagerness::Auto | LiveTurnEagerness::Medium, false) => 2_050,
-            (LiveTurnEagerness::Auto | LiveTurnEagerness::Medium, true) => 2_200,
-            (LiveTurnEagerness::Low, false) => 2_350,
-            (LiveTurnEagerness::Low, true) => 2_450,
+        let base = match eagerness {
+            LiveTurnEagerness::High => 1_850 + u32::from(unfinished) * 100,
+            LiveTurnEagerness::Auto | LiveTurnEagerness::Medium => {
+                2_050 + u32::from(unfinished) * 150
+            }
+            LiveTurnEagerness::Low => 2_350 + u32::from(unfinished) * 100,
         };
         base.max(target_ms).min(TURN_END_SILENCE_MAX_MS)
     }

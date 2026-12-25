@@ -31,7 +31,10 @@ use crate::desktop_coord::{AudioArbiter, AudioOwner};
 
 /// Live microphone capture frame size: 512 samples at 16 kHz = 32 ms.
 pub(super) const LIVE_MIC_FRAME_SAMPLES: usize = 512;
-/// Post-VAD commit grace window: keeps `AsrStream` open if the user resumes speaking mid-thought.
+/// Default live post-EOT grace window: `0` because `HeuristicTurnDetector` owns dynamic `[400..2500 ms]` hold-open.
+pub(super) const DEFAULT_LIVE_GRACE_MS: u64 = 0;
+/// Explicit grace window preserved for callers/tests opting into extra post-VAD resume grace.
+#[cfg(test)]
 pub(super) const TURN_RESUME_GRACE_MS: u64 = 350;
 /// OpenAI Realtime WebSocket PCM16 ingress rate.
 pub(super) const OPENAI_REALTIME_SAMPLE_RATE_HZ: u32 = 24_000;
@@ -147,9 +150,7 @@ fn commit_turn_and_reopen(
             w
         }
     };
-    *stream = reopen_asr(eng, p, policy, cd);
-    *fatal = stream.is_none() && !p.stop.stopped();
-    stream.is_some()
+    reopen_stream(stream, eng, p, policy, cd, fatal)
 }
 
 fn finish_turn(
@@ -232,11 +233,18 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         if p.muted.load(Ordering::Acquire) {
             if !was_muted {
                 was_muted = true;
+                let resume_on_mute = gate.is_tentatively_paused();
                 gate.reset();
                 p.assistant_speaking.store(false, Ordering::Release);
                 tb.clear(&mut vad, false);
                 if let Some(mut s) = stream.take() {
                     s.cancel();
+                }
+                if resume_on_mute
+                    && p.transport.post_json("/api/voice/live/tts-resume", "{}")
+                        == PostOutcome::SessionEnded
+                {
+                    break;
                 }
             }
             continue;
@@ -386,7 +394,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
             }
         }
 
-        if !aec_speech && tb.0 && tb.1.is_none() {
+        if !aec_speech && tb.0 && tb.1.is_none() && !gate.is_tentatively_paused() {
             let ctx = TurnContext {
                 transcript: &tb.2,
                 silence_ms: dec.silence_ms,
@@ -422,6 +430,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         && !p.stop.stopped()
         && !p.muted.load(Ordering::Acquire)
         && tb.0
+        && !gate.is_tentatively_paused()
     {
         if let Err(err) = finish_turn(&mut stream, p.transport.as_ref()) {
             tracing::warn!(
@@ -444,33 +453,26 @@ fn reopen_stream(
     wait: Duration,
     fatal: &mut bool,
 ) -> bool {
-    *stream = reopen_asr(engine, p, policy, wait);
-    *fatal = stream.is_none() && !p.stop.stopped();
-    stream.is_some()
-}
-
-fn reopen_asr(
-    engine: Option<&dyn VoiceEngine>,
-    p: &LiveCaptureLoopParams,
-    policy: &mut TaskRestartPolicy,
-    initial_wait: Duration,
-) -> Option<Box<dyn AsrStream>> {
-    let eng = engine?;
-    if p.stop.wait_backoff(initial_wait, p.fast_for_test) {
-        return None;
-    }
-    while !p.stop.stopped() {
-        match eng.start_stream(&p.session_id, &p.locale) {
-            Ok(s) => return Some(s),
-            Err(err) => {
-                let cd = policy.on_transient_failure(&err.to_string()).ok()?;
-                if p.stop.wait_backoff(cd, p.fast_for_test) {
-                    return None;
+    *stream = (|| {
+        let eng = engine?;
+        if p.stop.wait_backoff(wait, p.fast_for_test) {
+            return None;
+        }
+        while !p.stop.stopped() {
+            match eng.start_stream(&p.session_id, &p.locale) {
+                Ok(s) => return Some(s),
+                Err(err) => {
+                    let cd = policy.on_transient_failure(&err.to_string()).ok()?;
+                    if p.stop.wait_backoff(cd, p.fast_for_test) {
+                        return None;
+                    }
                 }
             }
         }
-    }
-    None
+        None
+    })();
+    *fatal = stream.is_none() && !p.stop.stopped();
+    stream.is_some()
 }
 
 pub(super) fn start_live_capture_blocking(
@@ -560,7 +562,7 @@ pub(super) fn start_live_capture_blocking(
                     locale,
                     turn_end_silence_ms,
                     turn_eagerness,
-                    grace_ms: TURN_RESUME_GRACE_MS,
+                    grace_ms: DEFAULT_LIVE_GRACE_MS,
                     source,
                     asr,
                     transport: Arc::new(HttpDaemonTransport::new(endpoint)),

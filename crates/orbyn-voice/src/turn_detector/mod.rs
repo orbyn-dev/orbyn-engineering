@@ -13,7 +13,6 @@ pub use heuristic::HeuristicTurnDetector;
 
 use crate::live::LiveTurnEagerness;
 
-/// Semantic end-of-turn classification for a live user utterance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TurnDecision {
     Finished,
@@ -25,7 +24,6 @@ impl TurnDecision {
     pub const fn is_finished(self) -> bool {
         matches!(self, Self::Finished)
     }
-
     pub const fn wait_ms(self) -> u32 {
         match self {
             Self::Finished => 0,
@@ -34,7 +32,6 @@ impl TurnDecision {
     }
 }
 
-/// Snapshot evaluated by a [`TurnDetector`] on trailing silence after speech onset.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TurnContext<'a> {
     pub transcript: &'a str,
@@ -44,7 +41,6 @@ pub struct TurnContext<'a> {
     pub energy_slope: f32,
 }
 
-/// Pluggable semantic end-of-turn detector (Tier 1 heuristic, Tier 2 local ONNX, etc.).
 pub trait TurnDetector: Send + Sync {
     fn evaluate(&self, ctx: &TurnContext<'_>) -> TurnDecision;
     fn name(&self) -> &'static str;
