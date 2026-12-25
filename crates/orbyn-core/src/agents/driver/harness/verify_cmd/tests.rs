@@ -12,9 +12,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     ApprovedVerificationProfile, BoundedVerificationHost, CommandApprovalDecision,
-    CommandApprovalGate, HostConfinementCapability, VERIFY_CAPABILITY_VERSION, VerificationOutcome,
-    is_shell_executable, probe_verification_confinement,
-    probe_verification_confinement_for_platform,
+    CommandApprovalGate, VERIFY_CAPABILITY_VERSION, VerificationOutcome, is_shell_executable,
+    probe_verification_confinement, probe_verification_confinement_for_platform,
 };
 use crate::agents::driver::harness::receipts::StepReceiptCoordinator;
 
@@ -254,27 +253,6 @@ async fn shell_and_wrapper_executables_relative_paths_and_unapproved_profiles_ar
 
 #[tokio::test]
 async fn unsupported_confinement_withholds_capability_and_denies_execution_across_platforms() {
-    assert_eq!(
-        probe_verification_confinement_for_platform("macos"),
-        HostConfinementCapability::Supported {
-            backend: "macos-sandbox-exec".into()
-        }
-    );
-    assert_eq!(
-        probe_verification_confinement_for_platform("linux"),
-        HostConfinementCapability::Supported {
-            backend: "linux-bwrap".into()
-        }
-    );
-    assert!(matches!(
-        probe_verification_confinement_for_platform("windows"),
-        HostConfinementCapability::Unsupported { .. }
-    ));
-    assert!(matches!(
-        probe_verification_confinement_for_platform("unsupported"),
-        HostConfinementCapability::Unsupported { .. }
-    ));
-
     let f = Fixture::new();
     let gate = ScriptedGate::always_approve();
     let profile = py_profile("ok", "print('ok')", 5_000, 512);

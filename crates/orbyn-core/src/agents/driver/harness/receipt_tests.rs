@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use orbyn_harness::{
     MAX_REDACTED_RESULT_BYTES, ReconciliationAction, StepReceiptKey, StepReceiptState,
@@ -103,7 +102,6 @@ fn canonical_digest_is_order_independent_and_intent_fails_closed_on_changed_args
 fn crash_point_1_before_send_marks_not_dispatched_and_never_replays() {
     let (_dir, db_path, store, _thread_id, run_id) = setup_store();
     let coord = StepReceiptCoordinator::new(Arc::clone(&store));
-    let effect_count = AtomicUsize::new(0);
     let key = step_key(&run_id, 0, "call-before-send");
 
     coord
@@ -127,7 +125,6 @@ fn crash_point_1_before_send_marks_not_dispatched_and_never_replays() {
         [ReconciliationAction::MarkNotDispatched(rec)]
             if rec.key == key && rec.state == StepReceiptState::Intent
     ));
-    assert_eq!(effect_count.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -214,7 +211,6 @@ fn crash_point_3_after_effect_before_receipt_still_holds_unknown_even_with_check
 fn crash_point_4_after_receipt_replays_verified_once_without_rerunning() {
     let (_dir, db_path, store, _thread_id, run_id) = setup_store();
     let coord = StepReceiptCoordinator::new(Arc::clone(&store));
-    let effect_executions = AtomicUsize::new(0);
     let key = step_key(&run_id, 0, "call-completed");
 
     let rec = coord
@@ -227,7 +223,6 @@ fn crash_point_4_after_receipt_replays_verified_once_without_rerunning() {
         )
         .unwrap();
     coord.mark_dispatched(&key, &rec.request_digest).unwrap();
-    effect_executions.fetch_add(1, Ordering::SeqCst);
     coord
         .record_outcome(
             &key,
@@ -255,7 +250,6 @@ fn crash_point_4_after_receipt_replays_verified_once_without_rerunning() {
                 && v.redacted_result.as_deref() == Some("wrote 12 bytes")
                 && v.observed_revision.as_deref() == Some("rev-2")
     ));
-    assert_eq!(effect_executions.load(Ordering::SeqCst), 1);
 }
 
 #[test]
