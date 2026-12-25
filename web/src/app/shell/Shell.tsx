@@ -479,7 +479,7 @@ export function Shell() {
           // failure answer Escape, because the page that owns the key is not up in either.
           <ScreenBoundary screenKey={routeKey} onScreen={setSettingsOnPage} onClose={() => closeSettings(underneath)}>
             <Suspense fallback={<SettingsLoading onClose={() => closeSettings(underneath)} />}>
-              <SettingsPage section={route.section} sub={route.sub} unknown={route.unknown} row={route.row} onClose={() => closeSettings(underneath)} />
+              <SettingsPage section={route.section} unknown={route.unknown} row={route.row} onClose={() => closeSettings(underneath)} />
               <ScreenPainted screenKey={routeKey} onScreen={setSettingsOnPage} />
             </Suspense>
           </ScreenBoundary>

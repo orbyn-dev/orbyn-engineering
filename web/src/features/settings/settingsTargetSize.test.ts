@@ -42,7 +42,6 @@ const SMALL_CONTROLS = [
   ".set-row-open",
   ".tg-toggle",
   ".tg-open-skills",
-  ".settings-crumbs a",
   ".setting-inheritance-actions .icon-btn",
 ];
 
