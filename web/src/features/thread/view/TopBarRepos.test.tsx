@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createReposMock } from "../../../../mock/repos";
 import type { Thread } from "../../../api/types";
 import { setReposApi } from "../../repos";
-import { TopBar } from "../ThreadView";
+import { TopBar } from "./ThreadTopBar";
 
 vi.mock("../RelatedThreads", () => ({ RelatedThreads: () => null }));
 vi.mock("../header/GitControl", () => ({ GitActions: () => null, BranchShortcut: () => null }));
@@ -13,7 +13,7 @@ vi.mock("../../issues", () => ({ IssueChip: () => <span>IssueChip</span> }));
 
 afterEach(() => setReposApi(null));
 const thread = { id: "thread-1", project_id: "p1", title: "Fix login redirect", worktree: null, active_run: null, last_run_state: null } as unknown as Thread;
-const draw = () => render(<TopBar thread={thread} project={null} detailsShown={false} panelShown={false} onToggleDetails={() => {}} onTogglePanel={() => {}} />);
+const draw = () => render(<TopBar thread={thread} project={null} panelShown={false} onToggleDetails={() => {}} onTogglePanel={() => {}} />);
 
 it("has no Repos chip in the header while the service reports no repositories for the thread", async () => {
   draw();

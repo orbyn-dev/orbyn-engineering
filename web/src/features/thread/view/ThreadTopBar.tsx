@@ -23,7 +23,6 @@ import { SessionFollowTitle, useSessionHeader } from "../session/SessionFollow";
 export function TopBar({
   thread,
   project,
-  detailsShown: _detailsShown,
   panelShown,
   focused = false,
   ideIntegrated,
@@ -35,7 +34,6 @@ export function TopBar({
 }: {
   thread: Thread;
   project: Project | null;
-  detailsShown: boolean;
   panelShown: boolean;
   focused?: boolean;
   ideIntegrated?: boolean;

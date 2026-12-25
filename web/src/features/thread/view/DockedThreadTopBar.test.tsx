@@ -88,7 +88,6 @@ describe("Docked ThreadTopBar and useDockedThreadHeaderValue (#4843)", () => {
         <TopBar
           thread={makeThread()}
           project={project}
-          detailsShown={false}
           panelShown={false}
           onToggleDetails={vi.fn()}
           onTogglePanel={vi.fn()}
@@ -129,7 +128,6 @@ describe("Docked ThreadTopBar and useDockedThreadHeaderValue (#4843)", () => {
         <TopBar
           thread={makeThread()}
           project={project}
-          detailsShown={false}
           panelShown={false}
           onToggleDetails={vi.fn()}
           onTogglePanel={vi.fn()}

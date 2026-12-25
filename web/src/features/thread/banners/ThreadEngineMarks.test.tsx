@@ -3,7 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EngineStatus, Thread } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
-import { TopBar } from "../ThreadView";
+import { TopBar } from "../view/ThreadTopBar";
 
 vi.mock("../RelatedThreads", () => ({ RelatedThreads: () => null }));
 vi.mock("../header/GitControl", () => ({ GitActions: () => null, BranchShortcut: () => null }));
@@ -17,7 +17,7 @@ const engine = (id: string, name: string, tier: "acp" | "managed", managed: bool
 const thread = (over: Record<string, unknown> = {}, lifecycle: Record<string, unknown> = {}): Thread =>
   ({ id: "t1", project_id: "p1", title: "Fix login redirect", engine: "kiro", worktree: { branch: "fix/login" }, active_run: null, last_run_state: null, lifecycle: { archived_at: null, settled_at: null, ...lifecycle }, ...over }) as unknown as Thread;
 
-const draw = (entry: Thread) => render(<TopBar thread={entry} project={null} detailsShown={false} panelShown={false} onToggleDetails={() => {}} onTogglePanel={() => {}} />);
+const draw = (entry: Thread) => render(<TopBar thread={entry} project={null} panelShown={false} onToggleDetails={() => {}} onTogglePanel={() => {}} />);
 const load = (engines: EngineStatus[] | null) => useWorkspace.setState({ engines: { data: engines, loading: false, error: null } } as never);
 
 beforeEach(() => {
