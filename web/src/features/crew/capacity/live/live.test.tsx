@@ -183,7 +183,7 @@ describe("Review capacity on the real routes", () => {
     expect(container.querySelectorAll("input, select, textarea")).toHaveLength(0);
     // The one control on the page opens the editor; it writes nothing by itself.
     expect([...container.querySelectorAll("button")].map((one) => one.textContent)).toEqual(["Change the limit"]);
-    expect(screen.queryByText("Planned")).toBeNull();
+    expect(screen.queryByText(/^(Planned|Preview)$/)).toBeNull();
   });
 
   it("opens the editor from Change the limit with the stored limit, sampling and pause switch, and sends nothing", async () => {
@@ -191,12 +191,12 @@ describe("Review capacity on the real routes", () => {
     render(<LiveCapacity view="settings" />);
     await user.click(await screen.findByRole("button", { name: "Change the limit" }));
     expect(screen.getByRole("spinbutton", { name: "How many changes you can review" })).toHaveAttribute("aria-valuenow", "8");
-    expect(screen.getByRole("switch", { name: "Pause new Low-priority starts" })).not.toBeChecked();
+    const pause = screen.getByRole("switch", { name: "Pause new Low-priority starts" });
+    expect(pause).toHaveClass("native-toggle-track"); expect(pause).not.toBeChecked();
     expect(screen.getByRole("radio", { name: "Review every batch" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Review a sample" })).not.toBeChecked();
     expect(screen.getByText("Nothing is sent until you press Save.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+    for (const label of ["Cancel", "Save"]) expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     expect(sent().filter((call) => !call.startsWith("GET "))).toEqual([]);
   });
 
