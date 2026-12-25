@@ -68,3 +68,39 @@ async fn install_failure_removes_staging_off_the_tokio_worker() {
         "the failed install left its staging folder behind"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn cancelling_install_keeps_staging_until_blocking_work_finishes() {
+    use super::profile::ScopedDir;
+    use super::runtime_install::{StagingCleanup, spawn_staged};
+    use tokio::sync::oneshot;
+
+    let root = TempDir::new();
+    let dir = ScopedDir::create_in(root.path(), ".install-").unwrap();
+    let path = dir.0.clone();
+    let worker_path = path.clone();
+    let (started, ready) = oneshot::channel();
+    let (release, resume) = oneshot::channel();
+    let (send_worker, worker) = oneshot::channel();
+    let install = tokio::spawn(async move {
+        let staging = StagingCleanup::new(dir);
+        let job = spawn_staged(Some(&staging), move || {
+            let mut file = std::fs::File::create(worker_path.join("download")).unwrap();
+            started.send(()).unwrap();
+            resume.blocking_recv().unwrap();
+            std::io::Write::write_all(&mut file, b"last chunk").unwrap();
+            std::fs::create_dir(worker_path.join("runtime")).unwrap();
+        });
+        send_worker.send(job).unwrap();
+        std::future::pending::<()>().await;
+        drop(staging);
+    });
+    let worker = worker.await.unwrap();
+    ready.await.unwrap();
+    install.abort();
+    assert!(install.await.unwrap_err().is_cancelled());
+    assert!(path.join("download").exists());
+    release.send(()).unwrap();
+    worker.await.unwrap();
+    assert!(!path.exists(), "the last blocking owner must clean up");
+}
