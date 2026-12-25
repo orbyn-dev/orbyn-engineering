@@ -2,20 +2,8 @@
 
 use serde_json::{Value, json};
 
+use super::settings::put as put_value;
 use crate::support::{Options, Service, TempDir};
-
-async fn put_value(service: &Service, path: &str, body: Value) -> (u16, Value) {
-    let response = service
-        .client
-        .put(format!("{}{path}", service.url))
-        .bearer_auth(&service.token)
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    let status = response.status().as_u16();
-    (status, response.json().await.unwrap_or(Value::Null))
-}
 
 #[tokio::test]
 async fn the_settings_write_returns_and_keeps_the_document_and_a_refusal_changes_nothing() {

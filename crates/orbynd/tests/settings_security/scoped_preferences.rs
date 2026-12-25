@@ -1,21 +1,10 @@
 //! Scoped settings against the real service and its disposable SQLite database.
+use super::settings::put;
 use crate::support;
 use serde_json::{Value, json};
 use std::path::Path;
 use support::{Options, Service, TempDir, run_git};
 
-async fn put(service: &Service, path: &str, body: Value) -> (u16, Value) {
-    let response = service
-        .client
-        .put(format!("{}{path}", service.url))
-        .bearer_auth(&service.token)
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    let status = response.status().as_u16();
-    (status, response.json().await.unwrap())
-}
 async fn query(service: &Service, scope: Value, keys: &[&str]) -> Value {
     let (status, body) = service
         .send(
