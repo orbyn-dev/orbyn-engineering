@@ -27,7 +27,7 @@ pub use live::{
     FakeLiveTalkerBackend, FakeLiveTalkerHandle, GeminiLiveBackend, LIVE_MODEL_MAX_LEN,
     LiveTalkerBackend, LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, LiveToolSpec,
     LiveTurnDetectionMode, LiveTurnEagerness, LocalHybridBackend, OpenAiRealtimeBackend,
-    SecretApiKey, is_stop_phrase, redact_secret, validate_live_model_id,
+    SecretApiKey, VoiceTurnNoticeKind, is_stop_phrase, redact_secret, validate_live_model_id,
 };
 pub use models::{ModelDirResolver, VoiceModelManifest};
 #[cfg(feature = "live-audio")]
