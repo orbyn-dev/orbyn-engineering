@@ -1,8 +1,8 @@
-//! OpenAI Realtime API protocol framing and WebSocket backend.
+//! OpenAI Realtime GA API protocol framing and WebSocket backend.
 //!
 //! API keys are held inside [`SecretApiKey`], supplied exclusively via the
-//! `Authorization: Bearer <key>` WebSocket upgrade header alongside `OpenAI-Beta: realtime=v1`
-//! (never logged or echoed in `Debug`), and scrubbed from any transport error before surfacing.
+//! `Authorization: Bearer <key>` WebSocket upgrade header (never logged or echoed in `Debug`),
+//! and scrubbed from any transport error before surfacing.
 
 use std::fmt;
 use std::sync::Arc;
@@ -20,61 +20,72 @@ use crate::error::{VoiceError, VoiceResult};
 use super::{
     LIVE_EVENT_CHANNEL_CAPACITY, LiveFrameSession, LiveFrameTransport, LiveTalkerBackend,
     LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, LiveTurnDetectionMode, SecretApiKey,
-    TungsteniteWsTransport, is_stop_phrase, redact_secret, validate_live_ws_url,
+    TungsteniteWsTransport, is_stop_phrase, redact_secret, validate_live_model_id,
+    validate_live_ws_url,
 };
 
 /// Default OpenAI Realtime WebSocket endpoint base URL.
 pub const OPENAI_REALTIME_WS_URL: &str = "wss://api.openai.com/v1/realtime";
 
-/// Default OpenAI Realtime model query parameter.
+/// Default OpenAI Realtime GA model query parameter.
 pub const OPENAI_REALTIME_DEFAULT_MODEL: &str = "gpt-realtime";
 
+fn has_model_query_param(url_without_fragment: &str) -> bool {
+    let Some((_, query)) = url_without_fragment.split_once('?') else {
+        return false;
+    };
+    query
+        .split('&')
+        .any(|pair| pair.split('=').next().is_some_and(|key| key == "model"))
+}
+
 fn format_endpoint_url(base: &str, model: &str) -> String {
-    if base.contains("model=") {
-        base.to_owned()
-    } else if base.contains('?') {
-        format!("{base}&model={model}")
+    let (without_frag, frag) = match base.split_once('#') {
+        Some((before, after)) => (before, Some(after)),
+        None => (base, None),
+    };
+    let with_model = if has_model_query_param(without_frag) {
+        without_frag.to_owned()
+    } else if without_frag.contains('?') {
+        if without_frag.ends_with('?') || without_frag.ends_with('&') {
+            format!("{without_frag}model={model}")
+        } else {
+            format!("{without_frag}&model={model}")
+        }
     } else {
-        format!("{base}?model={model}")
+        format!("{without_frag}?model={model}")
+    };
+    match frag {
+        Some(fragment) => format!("{with_model}#{fragment}"),
+        None => with_model,
     }
 }
 
 /// Builds and validates the OpenAI Realtime WebSocket URL (`?model=<model>`, rejects
-/// non-loopback `ws://`, `?key=` query strings, and invalid model tokens).
+/// non-loopback `ws://`, `?key=` query strings, and invalid model identifiers).
 pub fn build_endpoint_url(base_url: Option<&str>, model: Option<&str>) -> VoiceResult<String> {
     let base = base_url
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or(OPENAI_REALTIME_WS_URL);
-    let model = model
+    let raw_model = model
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or(OPENAI_REALTIME_DEFAULT_MODEL);
-    if model
-        .chars()
-        .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '&' | '#'))
-    {
-        return Err(VoiceError::RuntimeUnavailable {
-            engine: "openai_realtime".to_owned(),
-            detail: "OpenAI Realtime model name contains invalid URL characters.".to_owned(),
-        });
-    }
-    let candidate = format_endpoint_url(base, model);
+    let safe_model = validate_live_model_id(raw_model, false)?;
+    let candidate = format_endpoint_url(base, &safe_model);
     validate_live_ws_url(&candidate)
 }
 
-/// Builds OpenAI Realtime WebSocket upgrade headers (`Authorization` + `OpenAI-Beta`).
+/// Builds OpenAI Realtime GA WebSocket upgrade auth headers (`Authorization: Bearer <key>`).
 pub fn build_auth_headers(api_key: &SecretApiKey) -> Vec<(String, String)> {
-    vec![
-        (
-            "Authorization".to_owned(),
-            format!("Bearer {}", api_key.expose()),
-        ),
-        ("OpenAI-Beta".to_owned(), "realtime=v1".to_owned()),
-    ]
+    vec![(
+        "Authorization".to_owned(),
+        format!("Bearer {}", api_key.expose()),
+    )]
 }
 
-/// Encodes the `session.update` client event configuring modalities, instructions, voice, and tools.
+/// Encodes the OpenAI Realtime GA `session.update` client event.
 pub fn encode_session_update(config: &LiveTalkerConfig) -> Value {
     let voice = config
         .voice_name
@@ -96,7 +107,7 @@ pub fn encode_session_update(config: &LiveTalkerConfig) -> Value {
         })
         .collect();
 
-    let mut transcription = json!({ "model": "whisper-1" });
+    let mut transcription = json!({ "model": "gpt-4o-mini-transcribe" });
     if let Some(locale) = crate::tts::normalize_locale_hint(Some(&config.locale))
         && let Some(primary_lang) = locale
             .split(['-', '_'])
@@ -127,19 +138,28 @@ pub fn encode_session_update(config: &LiveTalkerConfig) -> Value {
         }
     };
 
-    let mut session = json!({
-        "modalities": ["audio", "text"],
-        "instructions": config.system_prompt,
+    let mut audio_output = json!({
+        "format": { "type": "audio/pcm", "rate": 24_000 },
         "voice": voice,
-        "input_audio_format": "pcm16",
-        "output_audio_format": "pcm16",
-        "input_audio_transcription": transcription,
-        "turn_detection": turn_detection,
-        "tools": tools,
     });
     if let Some(rate) = config.tts_rate {
-        session["speed"] = json!(crate::tts::clamp_tts_rate(rate));
+        audio_output["speed"] = json!(crate::tts::clamp_tts_rate(rate));
     }
+
+    let session = json!({
+        "type": "realtime",
+        "output_modalities": ["audio"],
+        "instructions": config.system_prompt,
+        "tools": tools,
+        "audio": {
+            "input": {
+                "format": { "type": "audio/pcm", "rate": 24_000 },
+                "transcription": transcription,
+                "turn_detection": turn_detection,
+            },
+            "output": audio_output,
+        },
+    });
 
     json!({
         "type": "session.update",
@@ -378,10 +398,8 @@ impl OpenAiRealtimeBackend {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_owned);
-        let default_model = model_override
-            .as_deref()
-            .unwrap_or(OPENAI_REALTIME_DEFAULT_MODEL);
-        let endpoint_url = format_endpoint_url(&base_url, default_model);
+        let endpoint_url = build_endpoint_url(Some(&base_url), model_override.as_deref())
+            .unwrap_or_else(|_| base_url.clone());
         Self {
             api_key,
             base_url,

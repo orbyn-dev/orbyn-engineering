@@ -33,6 +33,43 @@ pub use transport::{
 
 pub(crate) const LIVE_EVENT_CHANNEL_CAPACITY: usize = 128;
 
+/// Maximum permitted byte length for a Live Talker model identifier.
+pub const LIVE_MODEL_MAX_LEN: usize = 128;
+
+/// Validates a Live Talker model identifier against a strict ASCII allowlist.
+///
+/// When `allow_models_prefix` is `true`, an optional single leading `"models/"` prefix is
+/// permitted (for Gemini Live / provider-agnostic config validation). Rejects empty strings,
+/// strings exceeding [`LIVE_MODEL_MAX_LEN`], `".."`, whitespace, control characters, and
+/// URL/query delimiters (`?`, `&`, `#`, `=`, `%`, `\`, `;`, extra `/`).
+pub fn validate_live_model_id(raw: &str, allow_models_prefix: bool) -> VoiceResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > LIVE_MODEL_MAX_LEN || trimmed.contains("..") {
+        return Err(VoiceError::RuntimeUnavailable {
+            engine: "live_talker".to_owned(),
+            detail: format!(
+                "Live model identifier must be 1..={LIVE_MODEL_MAX_LEN} safe ASCII characters."
+            ),
+        });
+    }
+    let token = if allow_models_prefix {
+        trimmed.strip_prefix("models/").unwrap_or(trimmed)
+    } else {
+        trimmed
+    };
+    if token.is_empty()
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
+    {
+        return Err(VoiceError::RuntimeUnavailable {
+            engine: "live_talker".to_owned(),
+            detail: "Live model identifier contains invalid characters.".to_owned(),
+        });
+    }
+    Ok(trimmed.to_owned())
+}
+
 /// Selectable Live Talker provider backend.
 ///
 /// Defaults to [`Self::LocalHybrid`] so full-duplex talker works out of the box with zero

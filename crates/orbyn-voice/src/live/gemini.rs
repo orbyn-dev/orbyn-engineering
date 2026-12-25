@@ -20,14 +20,14 @@ use crate::error::{VoiceError, VoiceResult};
 use super::{
     LIVE_EVENT_CHANNEL_CAPACITY, LiveFrameSession, LiveFrameTransport, LiveTalkerBackend,
     LiveTalkerConfig, LiveTalkerEvent, LiveTalkerProvider, SecretApiKey, TungsteniteWsTransport,
-    is_stop_phrase, redact_secret, validate_live_ws_url,
+    is_stop_phrase, redact_secret, validate_live_model_id, validate_live_ws_url,
 };
 
 /// Default Gemini Live bidirectional WebSocket endpoint (key is sent via header, never in URL).
 pub const GEMINI_LIVE_WS_URL: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
-/// Default Gemini Live model identifier.
-pub const GEMINI_LIVE_DEFAULT_MODEL: &str = "models/gemini-2.5-flash-native-audio-preview";
+/// Default Gemini Live native-audio model identifier.
+pub const GEMINI_LIVE_DEFAULT_MODEL: &str = "models/gemini-2.5-flash-native-audio-preview-12-2025";
 
 /// Builds and validates the Gemini Live WebSocket URL (rejects non-loopback `ws://` and `?key=`).
 pub fn build_endpoint_url(base_url: Option<&str>) -> VoiceResult<String> {
@@ -58,7 +58,7 @@ pub fn encode_setup_message(model: &str, config: &LiveTalkerConfig) -> Value {
     };
 
     let mut generation_config = json!({
-        "responseModalities": ["AUDIO", "TEXT"],
+        "responseModalities": ["AUDIO"],
     });
     let voice_name = config
         .voice_name
@@ -173,6 +173,17 @@ pub fn encode_tool_response(call_id: &str, name: &str, result: Value) -> Value {
 
 /// Parses one raw JSON text frame from Gemini Live into zero or more [`LiveTalkerEvent`]s.
 pub fn parse_server_message(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
+    let mut seen_output_transcription = false;
+    parse_server_message_with_state(raw, &mut seen_output_transcription)
+}
+
+/// Parses a Gemini Live server frame while tracking whether `outputTranscription` has already
+/// supplied captions for the active turn (suppressing duplicate `modelTurn.parts[].text` until
+/// `turnComplete` or `interrupted`).
+pub(crate) fn parse_server_message_with_state(
+    raw: &str,
+    seen_output_transcription: &mut bool,
+) -> VoiceResult<Vec<LiveTalkerEvent>> {
     let value: Value = serde_json::from_str(raw)
         .map_err(|err| VoiceError::Asr(format!("invalid Gemini Live JSON frame: {err}")))?;
     let mut events = Vec::new();
@@ -196,6 +207,7 @@ pub fn parse_server_message(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
             .and_then(Value::as_bool)
             .unwrap_or(false)
         {
+            *seen_output_transcription = false;
             events.push(LiveTalkerEvent::BargedIn);
         }
 
@@ -231,6 +243,7 @@ pub fn parse_server_message(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
                 .and_then(Value::as_str)
                 .filter(|t| !t.trim().is_empty())
         {
+            *seen_output_transcription = true;
             let is_final = output_transcription
                 .get("finished")
                 .and_then(Value::as_bool)
@@ -241,16 +254,21 @@ pub fn parse_server_message(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
             });
         }
 
+        let suppress_model_text = *seen_output_transcription;
         if let Some(parts) = server_content
             .get("modelTurn")
             .and_then(|turn| turn.get("parts"))
             .and_then(Value::as_array)
         {
             for part in parts {
-                if let Some(text) = part
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .filter(|t| !t.is_empty())
+                if part.get("thought").and_then(Value::as_bool) == Some(true) {
+                    continue;
+                }
+                if !suppress_model_text
+                    && let Some(text) = part
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .filter(|t| !t.is_empty())
                 {
                     events.push(LiveTalkerEvent::AssistantText {
                         text: text.to_owned(),
@@ -270,6 +288,10 @@ pub fn parse_server_message(raw: &str) -> VoiceResult<Vec<LiveTalkerEvent>> {
                     }
                 }
             }
+        }
+
+        if turn_complete {
+            *seen_output_transcription = false;
         }
     }
 
@@ -406,6 +428,16 @@ impl LiveTalkerBackend for GeminiLiveBackend {
     ) -> VoiceResult<broadcast::Receiver<LiveTalkerEvent>> {
         let validated_url =
             build_endpoint_url(Some(&self.endpoint_url)).map_err(|err| self.scrub_error(err))?;
+        let raw_model = config
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&self.model);
+        let validated_model =
+            validate_live_model_id(raw_model, true).map_err(|err| self.scrub_error(err))?;
+        let setup_json = serde_json::to_string(&encode_setup_message(&validated_model, &config))
+            .map_err(|err| VoiceError::Audio(format!("failed to encode setup frame: {err}")))?;
         let headers = build_auth_headers(&self.api_key);
         let (session, mut inbound_rx) = self
             .transport
@@ -413,14 +445,6 @@ impl LiveTalkerBackend for GeminiLiveBackend {
             .await
             .map_err(|err| self.scrub_error(err))?;
 
-        let effective_model = config
-            .model
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or(&self.model);
-        let setup_json = serde_json::to_string(&encode_setup_message(effective_model, &config))
-            .map_err(|err| VoiceError::Audio(format!("failed to encode setup frame: {err}")))?;
         session
             .send_text_frame(setup_json)
             .await
@@ -432,8 +456,9 @@ impl LiveTalkerBackend for GeminiLiveBackend {
         let closed_emitted = Arc::new(AtomicBool::new(false));
         let reader_closed = Arc::clone(&closed_emitted);
         let reader_task = tokio::spawn(async move {
+            let mut seen_output_transcription = false;
             while let Some(raw) = inbound_rx.recv().await {
-                match parse_server_message(&raw) {
+                match parse_server_message_with_state(&raw, &mut seen_output_transcription) {
                     Ok(parsed) => {
                         for event in parsed {
                             let safe_event = match event {

@@ -167,7 +167,7 @@ pub fn build_live_config(
         .or(voice_cfg.tts_rate)
         .map(orbyn_contracts::clamp_voice_tts_rate);
     let turn_end_silence_ms = Some(voice_cfg.effective_turn_end_silence_ms());
-    let model = voice_cfg.effective_live_model().map(str::to_owned);
+    let model = resolve_compatible_live_model(contract_provider, voice_cfg.effective_live_model());
     let turn_detection = to_voice_turn_detection(voice_cfg.effective_live_turn_detection());
     let turn_eagerness = to_voice_turn_eagerness(voice_cfg.effective_live_turn_eagerness());
     LiveTalkerConfig {
@@ -398,6 +398,35 @@ pub(super) fn to_voice_turn_detection(
     }
 }
 
+fn resolve_compatible_live_model(
+    provider: ContractLiveProvider,
+    raw: Option<&str>,
+) -> Option<String> {
+    let trimmed = raw.map(str::trim).filter(|v| !v.is_empty())?;
+    let lower = trimmed.to_ascii_lowercase();
+    match provider {
+        ContractLiveProvider::GeminiLive => {
+            if lower.starts_with("gpt-")
+                || lower.starts_with("o1-")
+                || lower.starts_with("o3-")
+                || lower.starts_with("o4-")
+            {
+                return None;
+            }
+            orbyn_voice::live::validate_live_model_id(trimmed, true).ok()
+        }
+        ContractLiveProvider::OpenAiRealtime => {
+            if lower.starts_with("gemini-") || lower.starts_with("models/gemini-") {
+                return None;
+            }
+            orbyn_voice::live::validate_live_model_id(trimmed, false).ok()
+        }
+        ContractLiveProvider::LocalHybrid => {
+            orbyn_voice::live::validate_live_model_id(trimmed, true).ok()
+        }
+    }
+}
+
 pub(super) fn to_voice_turn_eagerness(
     eagerness: ContractLiveTurnEagerness,
 ) -> VoiceLiveTurnEagerness {
@@ -528,5 +557,42 @@ mod tests {
             ..VoiceConfig::default()
         };
         assert_eq!(build_live_config(&blank_model_cfg, &req, false).model, None);
+
+        // Cross-provider mismatch guard: OpenAI models are ignored on GeminiLive and vice versa.
+        for openai_model in [
+            "gpt-realtime",
+            "GPT-4o-realtime",
+            "o1-mini",
+            "o3-pro",
+            "o4-mini",
+        ] {
+            let cfg = VoiceConfig {
+                live_provider: ContractLiveProvider::GeminiLive,
+                live_model: Some(openai_model.into()),
+                ..VoiceConfig::default()
+            };
+            assert_eq!(build_live_config(&cfg, &req, false).model, None);
+        }
+        for gemini_model in [
+            "gemini-2.5-flash-native-audio-preview-12-2025",
+            "models/gemini-2.5-flash-native-audio-preview-12-2025",
+            "models/custom-voice",
+        ] {
+            let cfg = VoiceConfig {
+                live_provider: ContractLiveProvider::OpenAiRealtime,
+                live_model: Some(gemini_model.into()),
+                ..VoiceConfig::default()
+            };
+            assert_eq!(build_live_config(&cfg, &req, false).model, None);
+        }
+        let gemini_ok = VoiceConfig {
+            live_provider: ContractLiveProvider::GeminiLive,
+            live_model: Some("models/gemini-2.5-flash-native-audio-preview-12-2025".into()),
+            ..VoiceConfig::default()
+        };
+        assert_eq!(
+            build_live_config(&gemini_ok, &req, false).model.as_deref(),
+            Some("models/gemini-2.5-flash-native-audio-preview-12-2025")
+        );
     }
 }

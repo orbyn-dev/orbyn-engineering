@@ -468,3 +468,27 @@ impl Store {
         })
     }
 }
+
+#[cfg(test)]
+mod voice_row_tests {
+    use super::*;
+
+    #[test]
+    fn voice_from_row_falls_back_on_invalid_enums_and_whitespace_live_model() {
+        let row = StoredPluginState {
+            plugin_id: STREAMING_VOICE_PLUGIN_ID.to_owned(),
+            enabled: true,
+            config_json: serde_json::json!({
+                "engine": "builtin_sherpa",
+                "live_turn_detection": "invalid_vad",
+                "live_turn_eagerness": "extreme",
+                "live_model": "   ",
+            }),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        };
+        let decoded = voice_from_row(row);
+        assert_eq!(decoded.live_turn_detection, None);
+        assert_eq!(decoded.live_turn_eagerness, None);
+        assert_eq!(decoded.live_model, None);
+    }
+}

@@ -434,8 +434,15 @@ async fn openai_realtime_framing_headers_events_and_zero_leak_redaction() {
     let mut rx = backend.connect(cfg).await.expect("connect");
 
     let headers = transport.captured_headers.lock().expect("headers").clone();
-    assert!(headers.contains(&("Authorization".to_owned(), format!("Bearer {raw_key}"))));
-    assert!(headers.contains(&("OpenAI-Beta".to_owned(), "realtime=v1".to_owned())));
+    assert_eq!(
+        headers,
+        vec![("Authorization".to_owned(), format!("Bearer {raw_key}"))]
+    );
+    assert!(
+        !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("OpenAI-Beta"))
+    );
 
     // Screen frames strictly rejected when disabled.
     assert!(backend.send_screen_frame_jpeg(b"jpeg").await.is_err());
@@ -452,7 +459,12 @@ async fn openai_realtime_framing_headers_events_and_zero_leak_redaction() {
 
     let outbound = transport.outbound_json();
     assert_eq!(outbound[0]["type"], "session.update");
-    assert_eq!(outbound[0]["session"]["voice"], "verse");
+    assert_eq!(outbound[0]["session"]["type"], "realtime");
+    assert_eq!(
+        outbound[0]["session"]["output_modalities"],
+        json!(["audio"])
+    );
+    assert_eq!(outbound[0]["session"]["audio"]["output"]["voice"], "verse");
     assert_eq!(outbound[0]["session"]["tools"][0]["name"], "delegate_task");
     assert_eq!(outbound[1]["type"], "input_audio_buffer.append");
     assert_eq!(outbound[2]["type"], "response.cancel");
