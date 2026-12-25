@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { useComposerChips } from "../../../product/state/composerChipStore";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { useEditorSessions } from "../editor/editorSessions";
 import { useExplorer } from "../../workspace";
 import { SidebarNav } from "../../workspace/sidebar/SidebarChrome";
 import { api } from "../../../api/client";
@@ -27,7 +26,6 @@ const REPO = "planner";
 
 beforeEach(() => {
   window.location.hash = "#/threads/t";
-  useEditorSessions.setState({ sessions: {}, locked: {} });
   useExplorer.setState({ worktrees: {}, levels: {} } as never);
   useUi.setState({ fileReveal: null });
   useWorkspace.setState({ threads: { t: { id: "t", project_id: "p", cwd: "/task" } as never } });
@@ -73,7 +71,7 @@ it("opens the repository's tab for a task-folder reference that names another re
   // Its read names the repository, so the bytes are that worktree's file and never the primary's.
   const asked = serve(REPO);
   render(<FileTab id={repoTab} threadId="t" />);
-  expect(await screen.findByRole("textbox", { name: "Edit notes.ts" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Read notes.ts" })).toBeInTheDocument();
   expect(readPath(asked).get("repo_id")).toBe(REPO);
   expect(readPath(asked).get("path")).toBe("notes.ts");
 });
@@ -84,7 +82,7 @@ it("keeps the thread's own tab when the reference resolves in its own checkout",
   const asked = serve("p");
   render(<FileTab id={taskFolderTab} threadId="t" />);
 
-  expect(await screen.findByRole("textbox", { name: "Edit notes.ts" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Read notes.ts" })).toBeInTheDocument();
   expect(useUi.getState().panelTabOrder).not.toContain(fileTabId({ kind: "thread", path: "notes.ts", repoId: "p" }));
   expect(readPath(asked).has("repo_id")).toBe(false);
 });
@@ -125,11 +123,11 @@ it("dedupes a read-only preview and exposes Open in Code inside an active thread
   openLocation.mockClear();
   const tab = fileTabId({ kind: "explorer", projectId: "p", worktreeId: "w-other", path: "src/a.ts" });
   render(<FileTab id={tab} threadId="t" />);
-  const open = await screen.findByRole("button", { name: "Open in Code" });
+  const open = await screen.findByRole("button", { name: "Edit in Code" });
   expect(screen.getAllByText(/Read-only/)).toHaveLength(1);
   expect(screen.queryByText("Read-only", { selector: ".ed-end" })).toBeNull();
   expect(screen.queryByText("a.ts")).toBeNull();
-  expect(await screen.findByRole("textbox", { name: "Read src/a.ts" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Read src/a.ts" })).toBeInTheDocument();
   await userEvent.click(open);
   expect(openLocation).toHaveBeenCalledWith(expect.objectContaining({
     project_id: "p", worktreeId: "w-other", path: "src/a.ts", switch_to_ide: true,
@@ -159,15 +157,16 @@ it("gives the docked file aside its requested width token and movement marker", 
   expect(aside.style.getPropertyValue("--panel-request")).toBe("520px");
 });
 
-it("shows a Read-only banner for a permission read-only file", async () => {
+it("shows a read-only viewer for a permission read-only file with zero textarea", async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => {
     const url = String(input);
     if (url.includes("/files/content")) return new Response(JSON.stringify({ path: "notes.ts", revision: "r1", content: "one\n", size: 4, binary: false, truncated: false, read_only: true }));
     return new Response("{}");
   }));
-  render(<Viewer threadId="t" tabId="tab" path="notes.ts" line={null} />);
-  expect(await screen.findByRole("textbox", { name: "Read notes.ts" })).toBeInTheDocument();
-  expect(screen.getByText("Read-only. This file cannot be written here.")).toBeVisible();
+  const { container } = render(<Viewer threadId="t" tabId="tab" path="notes.ts" line={null} />);
+  expect(await screen.findByRole("region", { name: "Read notes.ts" })).toHaveTextContent("one");
+  expect(container.querySelector("textarea")).toBeNull();
+  expect(screen.getByText("Read-only")).toBeVisible();
 });
 
 it("opens a foreign repository's read-only preview in Code", async () => {
@@ -178,15 +177,14 @@ it("opens a foreign repository's read-only preview in Code", async () => {
   }));
   openLocation.mockClear();
   render(<Viewer threadId="t" tabId="planner" path="notes.ts" repoId={REPO} repoName="orbyn-planner" line={null} />);
-  expect(await screen.findByRole("textbox", { name: "Read notes.ts" })).toBeInTheDocument();
-  expect(screen.getByText("Read-only. This file cannot be written here.")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Open in Code" }));
+  expect(await screen.findByRole("region", { name: "Read notes.ts" })).toHaveTextContent("one");
+  await userEvent.click(screen.getByRole("button", { name: "Edit in Code" }));
   expect(openLocation).toHaveBeenCalledWith(expect.objectContaining({
     project_id: "p", path: "notes.ts", repoId: REPO, worktreePath: "/task/orbyn-planner", switch_to_ide: true,
   }));
 });
 
-it("hides the duplicate file title and Read-only pill while a preview tab is locked", async () => {
+it("omits editor save and lock toolbar extras from the panel file tab header", async () => {
   installMockFetch();
   vi.spyOn(api, "diff").mockResolvedValue([]);
   vi.spyOn(api, "keybindings").mockResolvedValue({ rules: [], issues: [] } as never);
@@ -209,13 +207,10 @@ it("hides the duplicate file title and Read-only pill while a preview tab is loc
   } as never);
   const FILE = fileTabId({ kind: "explorer", projectId: "p", worktreeId: "w", path: "notes.md" });
   useUi.setState({ panelOpen: true, panelTab: "diff", panelTabOrder: ["diff", FILE], panelTabsClosed: [] });
-  useEditorSessions.setState({ sessions: {}, locked: {} });
-  useEditorSessions.getState().lock("thread-1", FILE, true);
   render(<PanelHost thread={thread as never} mode="docked" closing={false} moves={false} maximized={false} onToggleMaximize={() => undefined} onReturn={() => undefined} />);
   await userEvent.click(screen.getByRole("tab", { name: "notes.md" }));
-  expect(document.querySelector(".ctx-title b")).toBeNull();
-  expect(screen.queryByText("Read-only")).toBeNull();
-  useEditorSessions.getState().lock("thread-1", FILE, false);
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(document.querySelector(".ed-pill")).toBeNull();
 });
 
 it("does not render a Back to Chat or Back to project link in SidebarNav", () => {
