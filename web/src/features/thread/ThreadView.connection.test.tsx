@@ -2,7 +2,6 @@ import { act, render, renderHook, screen } from "@testing-library/react";
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import type { EngineStatus, Project, Thread } from "../../api/types";
 import { useConnection } from "../../product/state/connection";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useWorkspace } from "../../product/state/workspace";
@@ -20,68 +19,10 @@ vi.mock("../../product/state/threadLogs", async (importOriginal) => {
   };
 });
 
-const project: Project = {
-  id: "p-conn",
-  name: "Conn",
-  path: "/repo/conn",
-  trusted: true,
-  is_git: true,
-  created_at: "2026-12-08T00:00:00Z",
-  managed: false,
-  scratch: false,
-};
+import { makeClaudeEngine, makeTestProject, makeTestThread as makeThread } from "./tests/threadFixtures";
 
-const claudeEngine = {
-  id: "claude",
-  name: "Claude Code",
-  tier: "managed",
-  installed: true,
-  auth: "logged_in",
-  capabilities: {
-    managed: true,
-    approvals: true,
-    permission_modes: ["supervised"],
-    skill_delivery: [],
-    streaming: true,
-    resume: true,
-    mcp: true,
-    sandbox: true,
-    goal_control: false,
-    decline_feedback: true,
-  },
-} as unknown as EngineStatus;
-
-function makeThread(patch: Partial<Thread> = {}, visitedAt: string | null = null): Thread {
-  return {
-    id: "t-conn",
-    project_id: "p-conn",
-    title: "Connection test thread",
-    engine: "claude",
-    model: null,
-    cwd: "/repo/conn",
-    worktree: null,
-    skill_profile: null,
-    active_run: null,
-    last_run_state: null,
-    scratch: false,
-    created_at: "2026-12-08T08:00:00Z",
-    updated_at: "2026-12-08T08:59:35.408251Z",
-    lifecycle: {
-      pinned_at: null,
-      archived_at: null,
-      settled_at: null,
-      snoozed_until: null,
-      unread: false,
-      auto_settle: null,
-      position: 0,
-      parent_thread_id: null,
-      relation: null,
-      permission_mode: "supervised",
-      ...(visitedAt !== null ? { visited_at: visitedAt } : {}),
-    },
-    ...patch,
-  };
-}
+const project = makeTestProject({ id: "p-conn", name: "Conn", path: "/repo/conn" });
+const claudeEngine = makeClaudeEngine();
 
 describe("ThreadView connection grace period and visit deduplication", () => {
   beforeEach(() => {
