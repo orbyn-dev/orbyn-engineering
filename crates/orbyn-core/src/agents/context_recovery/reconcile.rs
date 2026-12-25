@@ -115,24 +115,15 @@ pub fn latest_episode(store: &Store, thread_id: &str) -> Option<String> {
         .map(|row| format!("compaction:{}", row.seq))
 }
 
-/// All parseable recovery records on a thread in event order, read filtered and paged
-/// (`Store::custom_events_after`), so a record beyond the first 5,000 thread events still counts.
-/// Unlike `read_records`, this does not cap the list: generation counters and episode lookup need
-/// every recovery record of the thread, and recovery records are sparse custom events.
-pub fn store_records(store: &Store, thread_id: &str) -> Vec<RecoveryRecord> {
+/// All parseable recovery records on a thread in event order, propagating store read errors.
+pub(super) fn try_store_records(store: &Store, thread_id: &str) -> Result<Vec<RecoveryRecord>> {
     const PAGE: u32 = 1_000;
     let mut records = Vec::new();
     let mut after = 0;
     loop {
-        let page = match store.custom_events_after(thread_id, super::record::EVENT, after, PAGE) {
-            Ok(page) => page,
-            Err(error) => {
-                tracing::debug!(%error, thread = %thread_id, "could not read recovery records");
-                return records;
-            }
-        };
+        let page = store.custom_events_after(thread_id, super::record::EVENT, after, PAGE)?;
         let Some(last) = page.last().map(|row| row.seq) else {
-            return records;
+            return Ok(records);
         };
         for row in &page {
             if let AgUiEvent::Custom { name, value } = &row.event
@@ -144,7 +135,21 @@ pub fn store_records(store: &Store, thread_id: &str) -> Vec<RecoveryRecord> {
         }
         after = last;
         if (page.len() as u32) < PAGE {
-            return records;
+            return Ok(records);
+        }
+    }
+}
+
+/// All parseable recovery records on a thread in event order, read filtered and paged
+/// (`Store::custom_events_after`), so a record beyond the first 5,000 thread events still counts.
+/// Unlike `read_records`, this does not cap the list: generation counters and episode lookup need
+/// every recovery record of the thread, and recovery records are sparse custom events.
+pub fn store_records(store: &Store, thread_id: &str) -> Vec<RecoveryRecord> {
+    match try_store_records(store, thread_id) {
+        Ok(records) => records,
+        Err(error) => {
+            tracing::warn!(%error, thread = %thread_id, "could not read recovery records");
+            Vec::new()
         }
     }
 }

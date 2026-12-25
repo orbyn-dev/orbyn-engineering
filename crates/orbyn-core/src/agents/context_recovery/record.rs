@@ -401,13 +401,11 @@ pub fn observe_start(
     run_id: &str,
     route: &CompactionRoute,
 ) -> Result<()> {
-    if store
-        .engine_session(&thread.id)
-        .ok()
-        .flatten()
-        .is_some_and(|session| !session.is_empty())
+    if let Some(session) = store
+        .engine_session(&thread.id)?
+        .filter(|session| !session.is_empty())
     {
-        let generation = current_generation(store, &thread.id, Some(run_id));
+        let generation = generation_for(&thread.engine, &thread.id, Some(&session), Some(run_id));
         ensure_owner_selected(store, thread, Some(run_id), &generation, route)?;
     }
     Ok(())

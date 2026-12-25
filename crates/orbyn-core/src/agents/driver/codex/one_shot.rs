@@ -7,7 +7,45 @@ use crate::agents::driver::ProbeDir;
 use crate::agents::driver::pipes::one_shot_at;
 use crate::error::Result;
 use orbyn_contracts::{AuthState, ProviderInstance};
+use std::ffi::OsString;
 use std::path::Path;
+
+pub(super) struct PreparedLaunch {
+    pub(super) command: crate::host::process::ResolvedCommand,
+    pub(super) home_args: Vec<OsString>,
+    pub(super) endpoint_args: Vec<String>,
+    pub(super) env: Vec<(String, String)>,
+}
+
+impl CodexDriver {
+    /// Resolves the Codex binary, materializes any shadow home, and assembles launch
+    /// arguments and unconfined spawn env shared by app-server runs, short sessions, and
+    /// one-shot calls.
+    pub(super) fn prepare_launch(&self, include_unconfined_env: bool) -> Result<PreparedLaunch> {
+        let command = resolve_codex_executable(&self.program, self.data_dir.as_deref())?;
+        let mut home_args = Vec::new();
+        let mut env_home = None;
+        if let Some(sh) = self.shadow_home.as_deref() {
+            materialize_shadow_home(&resolve_shared_codex_home(), sh)?;
+            home_args.extend(codex_home_launch_args(sh));
+            env_home = Some(sh.to_string_lossy().into_owned());
+        }
+        let endpoint_args = codex_endpoint_args(self.base_url.as_deref());
+        let mut env = Vec::new();
+        if include_unconfined_env {
+            if let Some(h) = env_home {
+                env.push(("CODEX_HOME".into(), h));
+            }
+            env.extend(self.instance_spawn_env(false));
+        }
+        Ok(PreparedLaunch {
+            command,
+            home_args,
+            endpoint_args,
+            env,
+        })
+    }
+}
 
 pub(super) fn parse_login(status: i32, stdout: &str) -> AuthState {
     if status == 0 && stdout.to_ascii_lowercase().contains("logged in") {
@@ -54,33 +92,17 @@ async fn run(
     model: Option<&str>,
     disable_mcp: bool,
 ) -> Result<String> {
-    let prog = resolve_codex_executable(&driver.program, driver.data_dir.as_deref())?
-        .path
-        .to_string_lossy()
-        .into_owned();
-    let sh_args: Vec<String> = match driver.shadow_home.as_deref() {
-        Some(sh) => {
-            materialize_shadow_home(&resolve_shared_codex_home(), sh)?;
-            codex_home_launch_args(sh)
-                .into_iter()
-                .filter_map(|s| s.into_string().ok())
-                .collect()
-        }
-        None => Vec::new(),
-    };
-    let endpoint_args = codex_endpoint_args(driver.base_url.as_deref());
-    let args = exec_args(&sh_args, &endpoint_args, model, disable_mcp);
+    let launch = driver.prepare_launch(true)?;
+    let prog = launch.command.path.to_string_lossy().into_owned();
+    let sh_args: Vec<String> = launch
+        .home_args
+        .into_iter()
+        .filter_map(|s| s.into_string().ok())
+        .collect();
+    let args = exec_args(&sh_args, &launch.endpoint_args, model, disable_mcp);
     let dir = ProbeDir::new()?;
-    let env_home = driver
-        .shadow_home
-        .as_deref()
-        .map(|s| s.to_string_lossy().into_owned());
-    let mut owned: Vec<(String, String)> = Vec::new();
-    if let Some(h) = &env_home {
-        owned.push(("CODEX_HOME".into(), h.clone()));
-    }
-    owned.extend(driver.instance_spawn_env(false));
-    let env: Vec<(&str, &str)> = owned
+    let env: Vec<(&str, &str)> = launch
+        .env
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();

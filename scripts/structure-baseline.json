@@ -26,7 +26,7 @@
     "crates/orbyn-core/src/agents/driver/host/tests/acp.rs": 990,
     "crates/orbyn-core/src/agents/driver/host/tests/cursor.rs": 910,
     "crates/orbyn-core/src/agents/driver/host/tests/pi.rs": 938,
-    "crates/orbyn-core/src/agents/driver/host/tests/standin.mjs": 795,
+    "crates/orbyn-core/src/agents/driver/host/tests/standin.mjs": 792,
     "crates/orbyn-core/src/agents/driver/host/transport/connection.rs": 1059,
     "crates/orbyn-core/src/agents/driver/host/transport/pool.rs": 654,
     "crates/orbyn-core/src/agents/driver/mod.rs": 886,
