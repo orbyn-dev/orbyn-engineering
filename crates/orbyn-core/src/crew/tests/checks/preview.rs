@@ -9,14 +9,11 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use orbyn_contracts::{CheckOutcome, CrewCheck};
 use serde_json::json;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
 
+use super::budget::serve_once;
 use crate::crew::browser::{BrowserHost, HostFailure, PageHost, PageReport, PageRequest};
 use crate::crew::checks::{Ran, Site, run_check_with};
 use crate::testing::TempDir;
-
-const OK: &str = "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
 
 struct Fake(Result<PageReport, HostFailure>);
 
@@ -31,21 +28,6 @@ impl BrowserHost for Fake {
         assert_eq!(request.viewport, (1280, 800));
         self.0.clone()
     }
-}
-
-/// A loopback server that answers the one readiness request.
-async fn serve_once() -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    tokio::spawn(async move {
-        if let Ok((mut stream, _)) = listener.accept().await {
-            let mut chunk = [0_u8; 512];
-            let _ = stream.read(&mut chunk).await;
-            let _ = stream.write_all(OK.as_bytes()).await;
-            let _ = stream.flush().await;
-        }
-    });
-    url
 }
 
 fn check(serve: &str, url: &str) -> CrewCheck {
