@@ -41,7 +41,7 @@ use crate::app::CoreConfig;
 use crate::governance::approvals::Verdict;
 use crate::testing::{TempDir, poll_until};
 
-type Script = Arc<
+pub(in crate::conversation::runs) type Script = Arc<
     dyn Fn(RunSpec, mpsc::Sender<EngineEvent>, CancellationToken) -> JoinHandle<()> + Send + Sync,
 >;
 
@@ -167,13 +167,13 @@ impl EngineDriver for ScriptDriver {
     }
 }
 
-struct Fixture {
-    core: Core,
-    thread: String,
+pub(in crate::conversation::runs) struct Fixture {
+    pub(in crate::conversation::runs) core: Core,
+    pub(in crate::conversation::runs) thread: String,
     _dir: TempDir,
 }
 
-async fn fixture(script: Script) -> Fixture {
+pub(in crate::conversation::runs) async fn fixture(script: Script) -> Fixture {
     fixture_with(script, "echo updated", Duration::from_secs(30)).await
 }
 
@@ -422,7 +422,7 @@ async fn until_state(core: &Core, run: &str, wanted: RunState) {
     });
 }
 
-async fn until_terminal(core: &Core, run: &str) -> RunState {
+pub(in crate::conversation::runs) async fn until_terminal(core: &Core, run: &str) -> RunState {
     poll_until(HANG_GUARD, || {
         let state = core.store.run(run).unwrap().state;
         state.is_terminal().then_some(state)
@@ -439,7 +439,11 @@ async fn until_pending(core: &Core, thread: &str) -> orbyn_contracts::Approval {
     .expect("no approval appeared")
 }
 
-async fn until_event(core: &Core, thread: &str, matches_event: impl Fn(&AgUiEvent) -> bool) {
+pub(in crate::conversation::runs) async fn until_event(
+    core: &Core,
+    thread: &str,
+    matches_event: impl Fn(&AgUiEvent) -> bool,
+) {
     poll_until(HANG_GUARD, || {
         core.store
             .events_after(thread, 0, 200)
