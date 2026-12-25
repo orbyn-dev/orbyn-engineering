@@ -7,12 +7,13 @@ import { api } from "./api";
 import { onShellChange } from "./api";
 import { useAsync } from "../../lib/useAsync";
 import { LEGACY_SETTINGS_HASH_RE, canonicalSettingsSection, navigate, redirect, routeHref, useRoute, type AnySettingsSection, type SettingsSection, type SettingsSubPage } from "../../product/state/route";
-import { ArrowLeft, ArrowUpRight, ChevronRight, Search, X } from "lucide-react";
+import { isMacClient } from "../../lib/platform";
+import { ArrowLeft, ChevronRight, Search, X } from "lucide-react";
 import { Component, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNarrowPage } from "./useNarrowPage";
 import { SettingsCrumbs } from "./SettingsCrumbs";
 import { SettingsPanelList } from "./nav/SettingsPanelList";
-import { destinations, groups } from "./nav/settingsGroups";
+import { groups } from "./nav/settingsGroups";
 import { SettingsSubPageContext, SUBPAGES } from "./subPage";
 import { SidebarRail } from "../../product/shell/SidebarRail";
 import { useUi } from "../../product/state/ui";
@@ -182,8 +183,6 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
 
   const term = query.normalize("NFKC").trim().toLocaleLowerCase();
   const visible = (_entry: SettingsSection) => true;
-  const destinationResults = destinations.filter(item =>
-    [item.label, item.keywords].some(label => label.toLocaleLowerCase().includes(term)));
   const sectionResults = groups.flatMap((group) => group.sections).filter((entry) =>
     visible(entry) && (groupOf.get(entry)?.toLocaleLowerCase() === term || aliases[entry]?.includes(term) || (!/^prs?$/.test(term) && labels[entry].toLocaleLowerCase().includes(term))));
   // A shell-changed event reads past any read in flight: that answer may hold the older facts.
@@ -253,7 +252,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
 
   // The section list scrolls on a short window, so the open section is kept in view.
   const searching = Boolean(query.trim());
-  const totalSearchItems = results.length + sectionResults.length + destinationResults.length;
+  const totalSearchItems = results.length + sectionResults.length;
   const safeActiveSearchIndex = searching && totalSearchItems > 0 ? Math.min(activeSearchIndex, totalSearchItems - 1) : -1;
   const activeOptionId = safeActiveSearchIndex >= 0 ? `${searchMenuId}-opt-${safeActiveSearchIndex}` : undefined;
   const updateStripScroll = useCallback(() => {
@@ -300,7 +299,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const optionProps = (index: number) => ({ id: `${searchMenuId}-opt-${index}`, role: "option" as const, "aria-selected": safeActiveSearchIndex === index, "data-active": safeActiveSearchIndex === index ? "true" : undefined, onPointerEnter: () => setActiveSearchIndex(index) });
 
   const renderSearchBox = () => (
-    <div className="settings-search-wrap">
+    <div className="settings-search-wrap" data-searching={searching ? "true" : undefined}>
       <div className="settings-search">
         <Search size={16} strokeWidth={1.5} aria-hidden />
         <input
@@ -346,15 +345,12 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
                 <span>{labels[section]}</span><small>{groupOf.get(section)}</small><ChevronRight size={14} aria-hidden />
               </a>
             ))}
-            {destinationResults.length ? <p className="mh" role="presentation">Open</p> : null}
-            {destinationResults.map((item, index) => (
-              <a {...optionProps(results.length + sectionResults.length + index)} key={item.name}
-                href={routeHref({ name: item.name })} aria-label={item.label}
-                onClick={() => { setQuery(""); setActiveSearchIndex(0); if (narrow) setNarrowSearchOpen(false); }}>
-                <span>{item.label}</span><small>{item.group}</small><ArrowUpRight size={14} aria-hidden />
-              </a>
-            ))}
-          </> : <p role="status">No settings found</p>}
+          </> : (
+            <div className="settings-search-empty" role="status">
+              <p>No settings found</p>
+              <small>Press {isMacClient() ? "⌘K" : "Ctrl+K"} to jump to Skills, Memory, Usage, Archive, or Plugins.</small>
+            </div>
+          )}
         </div>
       ) : null}
     </div>
@@ -373,22 +369,24 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
         <NativeButton className="preferences-back" size="sm" variant="ghost" onClick={onClose}
           icon={<ArrowLeft size={15} strokeWidth={1.5} aria-hidden />}>Return to workspace</NativeButton>
         {!narrow ? renderSearchBox() : null}
-        <nav
-          id={navId}
-          className="settings-nav"
-          aria-label="Settings sections"
-          onFocus={(event) => {
-            if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest" });
-          }}
-        >
-          <SettingsPanelList current={current} visible={visible} labelOf={(entry) => labels[entry]}
-            hrefOf={(entry) => routeHref(sectionRoute(entry))}
-            onOpen={(entry) => {
-              setQuery("");
-              setTarget(null);
-              window.dispatchEvent(new CustomEvent("orbyn:settings-section-reset", { detail: entry }));
-            }} />
-        </nav>
+        {!searching ? (
+          <nav
+            id={navId}
+            className="settings-nav"
+            aria-label="Settings sections"
+            onFocus={(event) => {
+              if (event.target instanceof HTMLElement) event.target.scrollIntoView?.({ block: "nearest" });
+            }}
+          >
+            <SettingsPanelList current={current} visible={visible} labelOf={(entry) => labels[entry]}
+              hrefOf={(entry) => routeHref(sectionRoute(entry))}
+              onOpen={(entry) => {
+                setQuery("");
+                setTarget(null);
+                window.dispatchEvent(new CustomEvent("orbyn:settings-section-reset", { detail: entry }));
+              }} />
+          </nav>
+        ) : null}
       </aside>
       {!collapsed && !narrow ? <SidebarRail /> : null}
       <div className="settings-main">
