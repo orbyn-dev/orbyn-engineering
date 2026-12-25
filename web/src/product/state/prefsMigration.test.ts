@@ -15,6 +15,13 @@ beforeEach(() => localStorage.clear());
 afterEach(() => vi.restoreAllMocks());
 
 describe("saved-preference migration", () => {
+  it("ignores the retired Files preference without losing explorer state", async () => {
+    put({ leftBarView: "files", explorerOpen: { project: true } });
+    const state = (await load()).getState();
+    expect(state).not.toHaveProperty("leftBarView");
+    expect(state.explorerOpen).toEqual({ project: true });
+  });
+
   it("moves the old default width and turns folders on, once", async () => {
     put({ sidebarWidth: 208, projectFolders: false });
     const first = await load();

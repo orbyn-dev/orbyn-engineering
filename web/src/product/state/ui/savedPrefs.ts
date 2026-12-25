@@ -364,6 +364,7 @@ export function savedPrefs(): Partial<Prefs> {
   // The favourites list was removed; an old save still carries it.
   delete (saved as Record<string, unknown>).modelFavorites;
   delete (saved as Record<string, unknown>).detailsOpen;
+  delete (saved as Record<string, unknown>).leftBarView;
   // The card's collapsed state had a key of its own; the popover has no such state.
   try {
     sessionStorage.removeItem("orbyn.details.collapsed");

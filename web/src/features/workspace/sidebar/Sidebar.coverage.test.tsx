@@ -1,4 +1,3 @@
-import { savedPrefs } from "../../../product/state/ui/savedPrefs";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -629,12 +628,7 @@ describe("dragging rows", () => {
 });
 
 describe("the file view", () => {
-  it("shows chats even with a saved legacy Files preference", () => {
-    localStorage.setItem("orbyn.prefs.v1", JSON.stringify({ leftBarView: "files" }));
-    const prefs = savedPrefs();
-    localStorage.removeItem("orbyn.prefs.v1");
-    expect(prefs).not.toHaveProperty("leftBarView");
-    useUi.setState(prefs);
+  it("shows chats and keeps the explorer out of the sidebar", () => {
     load([thread("t1", "Fix login")]);
     render(<Sidebar route={home} />);
     expect(screen.getByRole("link", { name: /Fix login/ })).toBeVisible();

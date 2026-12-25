@@ -1,4 +1,4 @@
-import type { Thread } from "../../../api/types";
+import type { Thread } from "../../../../api/types";
 
 /** Add context only where the visible list would otherwise repeat a title. */
 export function duplicateHints(rows: readonly Thread[]): Map<string, string> {

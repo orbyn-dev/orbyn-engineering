@@ -1,3 +1,4 @@
+import { Eye, EyeOff } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { api } from "./api";
 import { toFailure } from "../../lib/useAsync";
@@ -11,6 +12,7 @@ const isLoopback = (host: string) =>
 
 export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
   const [key, setKey] = useState("");
+  const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const local = isLoopback(window.location.hostname);
@@ -18,6 +20,7 @@ export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || !key.trim()) return;
+    setVisible(false);
     setBusy(true);
     setError(null);
     try {
@@ -43,20 +46,33 @@ export function SignIn({ onSignedIn }: { onSignedIn(): void }) {
         </h1>
         <p className="standalone-lede">
           {local
-            ? "This session needs its launch link, or an access key if the service runs in remote mode."
+            ? "Use your launch link or enter the remote service’s access key."
             : "Enter the access key set for this service."}
         </p>
         <Field label="Access key" error={error}>
           {(props) => (
-            <input
-              {...props}
-              type="password"
-              autoComplete="current-password"
-              value={key}
-              autoFocus
-              disabled={busy}
-              onChange={(event) => { setKey(event.target.value); setError(null); }}
-            />
+            <div className="access-key-field">
+              <input
+                {...props}
+                type={visible ? "text" : "password"}
+                autoComplete="current-password"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={key}
+                autoFocus
+                disabled={busy}
+                onChange={(event) => { setKey(event.target.value); setError(null); }}
+              />
+              <NativeButton
+                variant="ghost"
+                size="sm"
+                aria-label={visible ? "Hide access key" : "Show access key"}
+                aria-controls={props.id}
+                disabled={busy}
+                onClick={() => setVisible((shown) => !shown)}
+                icon={visible ? <EyeOff size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
+              />
+            </div>
           )}
         </Field>
         <NativeButton type="submit" variant="primary" busy={busy} disabled={busy || !key.trim()}>
