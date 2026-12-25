@@ -121,8 +121,6 @@ function catalogFor(ctx: MockContext, target: string, family: string): EngineMod
 
 const modelInfo = (id: string, isDefault: boolean): ModelInfo => ({ id, label: id, description: null, is_default: isDefault, custom: false, options: [] });
 
-const readbackFor = (matrix: ReturnType<typeof providerMatrix>["entries"][number]): ReadbackSupport => matrix.readback;
-
 function sentValue(last: ModelSelection | undefined, optionId: string, reasoning: boolean): BehaviorOption["sent"] {
   if (!last) return undefined;
   if (optionId === "model") return last.model ? { option_id: "model", value: last.model } : "default";
@@ -178,7 +176,7 @@ function behaviorView(ctx: MockContext, engineRequested: string, account: string
   const family = familyOf(ctx, target);
   const provider = ctx.engines.find((entry) => entry.id === target)?.instance_of ?? engineRequested;
   const { matrix, catalog, accountDefault, roleDefault, last } = services(ctx, target, family, projectId, role);
-  const readback = readbackFor(matrix);
+  const readback = matrix.readback;
   const harnessModel = defaultModel(catalog);
   const harnessEffort = optionOf(catalog, harnessModel, EFFORT)?.values.find((value) => value.default)?.id;
   const harness: SelectionRecord = { version: 2, provider, model: harnessModel, ...(harnessEffort ? { effort: { id: harnessEffort } } : {}), options: {} };
