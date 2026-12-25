@@ -157,23 +157,14 @@ describe("Settings sidebar styles", () => {
     expect(pages).toMatch(/\.settings-nav::-webkit-scrollbar\s*\{\s*display:\s*none;\s*\}/);
   });
 
-  it("draws the <= 640 px Settings drawer with the synced width, shadow, scrim and Open Settings navigation bar", () => {
-    const drawer = rule(extras, ".settings-page > .settings-side");
-    expect(drawer).toMatch(/position:\s*absolute;/);
-    expect(drawer).toMatch(/inset:\s*0 auto 0 0;/);
-    expect(drawer).toMatch(/z-index:\s*3;/);
-    expect(drawer).toMatch(/width:\s*var\(--sidebar-w, 260px\);/);
-    expect(drawer).toMatch(/max-width:\s*82%;/);
-    expect(drawer).toMatch(/box-shadow:\s*16px 0 44px var\(--color-shadow\);/);
-    expect(drawer).toMatch(/visibility:\s*hidden;/);
-    expect(rule(extras, '.settings-page[data-nav-open="true"] > .settings-side')).toMatch(/visibility:\s*visible;/);
-    expect(rule(pages, ".settings-scrim")).toMatch(/background:\s*var\(--color-backdrop\);/);
-    expect(rule(pages, ".settings-scrim")).toMatch(/z-index:\s*2;/);
-    expect(rule(pages, ".settings-narrow-bar")).toMatch(/padding:\s*8px 16px;/);
-    expect(rule(pages, ".settings-narrow-bar")).toMatch(/border-bottom:\s*1px solid var\(--color-border\);/);
-    expect(rule(pages, ".settings-nav a")).toMatch(/height:\s*32px;/);
-    expect(rule(pages, ".settings-nav a:focus-visible")).toMatch(/outline-offset:\s*-2px;/);
-    expect(extras).not.toMatch(/\.settings-nav\s*\{[^}]*flex-direction:\s*row/);
+  it("replaces the <= 767 px drawer with a horizontal category strip and hides the sidebar", () => {
+    expect(extras).toMatch(/@media \(max-width: 767px\)\s*\{/);
+    expect(extras).toMatch(/\.settings-page > \.settings-side,\s*\.settings-page > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);
+    expect(rule(extras, ".settings-nav-strip")).toMatch(/overflow-x:\s*auto;/);
+    expect(rule(extras, ".settings-nav-strip")).toMatch(/scrollbar-width:\s*none;/);
+    expect(rule(extras, ".settings-nav-strip .settings-group-list")).toMatch(/flex-direction:\s*row;/);
+    expect(rule(extras, ".settings-nav-strip a")).toMatch(/min-height:\s*44px;/);
+    expect(rule(extras, ".settings-nav-strip a:focus-visible")).toMatch(/outline-offset:\s*-2px;/);
     expect(extras).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 
@@ -181,7 +172,7 @@ describe("Settings sidebar styles", () => {
     expect(rule(pages, ".settings-body")).toMatch(/padding:\s*6px 32px 76px;/);
     expect(extras).toMatch(/\.settings-body\s*\{\s*padding:\s*6px 16px 76px;/);
     expect(rule(toasts, ".toasts")).toContain("var(--toast-lift, 0px)");
-    expect(extras).toMatch(/\.settings-page > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);
+    expect(extras).toMatch(/\.settings-page > \.settings-side,\s*\.settings-page > \.sidebar-rail-wrap\s*\{\s*display:\s*none;/);
   });
 
   it("splits the Windows wide title bar and scales the Settings sidebar rows like Chat", () => {

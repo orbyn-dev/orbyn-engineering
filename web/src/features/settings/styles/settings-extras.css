@@ -40,7 +40,7 @@
   }
 }
 
-/* Settings · <= 767px narrow: additive horizontal category strip prep alongside legacy drawer rules. */
+/* Settings · <= 767px narrow: replaces the sidebar with a single-tap horizontal scrollable category strip. */
 .settings-narrow-header {
   display: flex;
   flex-direction: column;
@@ -121,63 +121,17 @@
 .settings-narrow-search-panel { padding: 0 16px 8px; }
 .settings-narrow-search-panel .settings-search-wrap { margin: 0; }
 
-/* Settings · 767px narrow (settings-sidebar-narrow, Pass 643): the synced sidebar becomes the 260px drawer over a scrim,
-   opened from the work area's Open Settings navigation bar. */
 @media (max-width: 767px) {
   .settings-page {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
   }
-  .settings-narrow-bar {
-    padding-top: calc(var(--titlebar-h) + 8px);
-  }
-  .shell[data-layout="phone"] .settings-narrow-bar {
-    padding-top: 8px;
-  }
-  .settings-page > .settings-side {
-    position: absolute;
-    inset: 0 auto 0 0;
-    z-index: 3;
-    width: var(--sidebar-w, 260px);
-    max-width: 82%;
-    box-shadow: 16px 0 44px var(--color-shadow);
-    visibility: hidden;
-    pointer-events: none;
-  }
-  .shell[data-layout="phone"] .settings-page > .settings-side {
-    padding-top: 8px;
-  }
-  .settings-page[data-nav-open="true"] > .settings-side {
-    visibility: visible;
-    pointer-events: auto;
-  }
-  .settings-page .settings-side .preferences-back {
-    width: 100%;
-    height: 32px;
-    margin: 0;
-    justify-content: flex-start;
-    gap: 6px;
-    padding: 0 6px;
-    border: 0;
-    border-radius: var(--radius-7);
-    font-size: var(--text-meta);
-    font-weight: 400;
-  }
-  .settings-page .settings-side .preferences-back .native-btn-label {
-    flex: 1 1 auto;
-    text-align: left;
-  }
-  .settings-page .settings-side .settings-search { gap: 10px; }
-  .settings-page .settings-side .settings-group {
-    padding: 12px 10px 4px;
-    font-size: var(--text-meta);
-    font-weight: 500;
-    line-height: 17px;
-  }
-  .settings-page .settings-side .settings-group-list:first-child > .settings-group { padding-top: 4px; }
-  .settings-page .settings-side .settings-nav a:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+  .settings-page > .settings-side,
   .settings-page > .sidebar-rail-wrap {
     display: none;
+  }
+  .shell:has(> .titlebar[data-bar="float"]) .settings-main {
+    padding-top: var(--titlebar-h);
   }
   .settings-head {
     padding: 12px 16px 4px;
