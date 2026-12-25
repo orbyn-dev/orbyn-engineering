@@ -614,7 +614,7 @@ async fn a_dismissed_item_is_hidden_until_its_since_is_later_and_nothing_else_ch
     // A later wait of the same task shows again.
     let later = crate::util::format_unix(crate::util::parse_time(&before.updated_at).unwrap() + 60);
     {
-        let conn = w.core.store.reader();
+        let conn = w.core.store.writer_for_test();
         conn.execute(
             "UPDATE crew_tasks SET updated_at = ?1 WHERE id = ?2",
             rusqlite::params![later, id],

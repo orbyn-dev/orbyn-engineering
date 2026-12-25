@@ -318,15 +318,20 @@ impl EngineDriver for BreakHandoff {
         _session: &str,
         _turn: &str,
     ) -> Result<Option<String>> {
-        self.store
-            .reader()
+        // Handoff reads only the history before the rewound run. An appended
+        // event would fall outside that range and fail later, after restore.
+        let changed = self
+            .store
+            .writer_for_test()
             .execute(
-                "INSERT INTO thread_events (thread_id, seq, run_id, ts, event)
-                 SELECT id, next_seq, NULL, '2026-01-01T00:00:00Z', 'not json'
-                 FROM threads WHERE id = ?1",
+                "UPDATE thread_events SET event = 'not json'
+                 WHERE thread_id = ?1 AND seq = (
+                    SELECT MIN(seq) FROM thread_events WHERE thread_id = ?1
+                 )",
                 [&self.thread],
             )
             .unwrap();
+        assert_eq!(changed, 1);
         Err(CoreError::Unsupported("the engine refused".into()))
     }
 }

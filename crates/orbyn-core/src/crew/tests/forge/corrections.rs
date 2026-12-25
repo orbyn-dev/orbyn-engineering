@@ -360,7 +360,7 @@ async fn a_core_correction_earns_its_review_gate_and_reconciles_one_published_pr
         assert_eq!(reverted.reverted_commit, state.lock().unwrap().merged);
         // Crash after the corrective merge record, before projecting the original parent.
         {
-            let conn = s.w.core.store.reader();
+            let conn = s.w.core.store.writer_for_test();
             conn.execute(
                 "UPDATE crew_forge_corrections SET completed_commit=NULL WHERE task_id=?1",
                 [&correction.task_id],
@@ -407,7 +407,7 @@ async fn a_core_correction_earns_its_review_gate_and_reconciles_one_published_pr
 
         // Crash after parent projection, with area projection unavailable. Completion must remain pending.
         {
-            let conn = s.w.core.store.reader();
+            let conn = s.w.core.store.writer_for_test();
             conn.execute(
                 "UPDATE crew_forge_corrections SET completed_commit=NULL WHERE task_id=?1",
                 [&correction.task_id],
@@ -429,7 +429,7 @@ async fn a_core_correction_earns_its_review_gate_and_reconciles_one_published_pr
         assert_eq!(s.w.core.store.crew_pending_corrections().unwrap().len(), 1);
         s.w.core
             .store
-            .reader()
+            .writer_for_test()
             .execute_batch("ALTER TABLE correction_held_area_modes RENAME TO crew_area_modes")
             .unwrap();
         s.w.core
@@ -562,7 +562,7 @@ async fn a_core_correction_resumes_the_same_binding_after_interrupted_task_admis
         // Model the interruption after immutable binding and checkout but before task admission.
         s.w.core
             .store
-            .reader()
+            .writer_for_test()
             .execute("DELETE FROM crew_tasks WHERE id=?1", [&correction.task_id])
             .unwrap();
         s.w.core
@@ -592,7 +592,7 @@ async fn a_core_correction_resumes_the_same_binding_after_interrupted_task_admis
         );
         s.w.core
             .store
-            .reader()
+            .writer_for_test()
             .execute(
                 "DELETE FROM crew_merge_queue WHERE task_id=?1",
                 [&correction.task_id],
@@ -1203,7 +1203,7 @@ async fn cleanup_waits_for_an_unfinished_review_of_the_checkout() {
         // The correction is complete, and a review run is still working in its checkout.
         let reviewer = passed(&s.w, &["src/**"], "A review still reading the checkout.").await;
         {
-            let conn = s.w.core.store.reader();
+            let conn = s.w.core.store.writer_for_test();
             conn.execute(
                 "UPDATE crew_forge_corrections SET completed_commit=?2 WHERE task_id=?1",
                 rusqlite::params![correction.task_id, correction.candidate],
@@ -1226,7 +1226,7 @@ async fn cleanup_waits_for_an_unfinished_review_of_the_checkout() {
         assert!(kept().await);
         s.w.core
             .store
-            .reader()
+            .writer_for_test()
             .execute(
                 "UPDATE crew_tasks SET state='passed' WHERE id=?1",
                 [&reviewer],
