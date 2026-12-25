@@ -315,17 +315,17 @@ pub fn generation_for(
 
 /// The current generation for a thread: its saved session (with engine), else the run's provisional
 /// key, else a thread-level key for an admission refusal.
-pub fn current_generation(store: &Store, thread_id: &str, run_id: Option<&str>) -> String {
-    let engine = store
-        .thread(thread_id)
-        .map(|thread| thread.engine)
-        .unwrap_or_default();
+pub fn current_generation(store: &Store, thread_id: &str, run_id: Option<&str>) -> Result<String> {
+    let thread = store.thread(thread_id)?;
     let session = store
-        .engine_session(thread_id)
-        .ok()
-        .flatten()
+        .engine_session(thread_id)?
         .filter(|session| !session.is_empty());
-    generation_for(&engine, thread_id, session.as_deref(), run_id)
+    Ok(generation_for(
+        &thread.engine,
+        thread_id,
+        session.as_deref(),
+        run_id,
+    ))
 }
 
 pub(crate) fn latest_record(store: &Store, thread_id: &str) -> Option<RecoveryRecord> {
@@ -418,7 +418,7 @@ pub fn observe_session(
     run_id: &str,
     route: &CompactionRoute,
 ) -> Result<()> {
-    let generation = current_generation(store, &thread.id, Some(run_id));
+    let generation = current_generation(store, &thread.id, Some(run_id))?;
     ensure_owner_selected(store, thread, Some(run_id), &generation, route)?;
     Ok(())
 }
@@ -430,7 +430,7 @@ pub fn record_manual(
     run_id: &str,
     route: &CompactionRoute,
 ) -> Result<()> {
-    let generation = current_generation(store, &thread.id, Some(run_id));
+    let generation = current_generation(store, &thread.id, Some(run_id))?;
     ensure_owner_selected(store, thread, Some(run_id), &generation, route)?;
     let (code, owner) = if route.refuses_compact() {
         (RecoveryCode::UnsupportedRoute, OwnerLabel::Unsupported)
@@ -452,7 +452,7 @@ pub fn record_manual(
 
 /// Record a refusal before dispatch. No run is active, so the record is thread-level.
 pub fn record_unsupported(store: &Store, thread: &Thread, route: &CompactionRoute) -> Result<()> {
-    let generation = current_generation(store, &thread.id, None);
+    let generation = current_generation(store, &thread.id, None)?;
     ensure_owner_selected(store, thread, None, &generation, route)?;
     let value = payload(&Observation {
         thread: &thread.id,
@@ -481,7 +481,7 @@ pub fn observe_terminal(
     event_seq: i64,
     payload_value: &Value,
 ) -> Result<TerminalOutcome> {
-    let current = current_generation(store, &thread.id, Some(run_id));
+    let current = current_generation(store, &thread.id, Some(run_id))?;
     if current != observed_generation {
         let value = payload(&Observation {
             thread: &thread.id,

@@ -6,12 +6,10 @@ pub(crate) mod tests;
 
 use std::path::PathBuf;
 
-use orbyn_contracts::{
-    SemCertifyResponse, SemDiffResponse, SemFindResponse, SemImpactResponse, SemStatus,
-};
+use orbyn_contracts::{SemCertifyResponse, SemDiffResponse, SemFindResponse, SemImpactResponse};
 pub use orbyn_scm::sem::{
     SEM_PINNED_COMMIT, SEM_PINNED_VERSION, SemFindMode, exec, parse, sem_certify_in, sem_diff_in,
-    sem_find_in, sem_impact_in, sem_status as probe_sem_status, validate,
+    sem_find_in, sem_impact_in, sem_status, validate,
 };
 
 use crate::app::Core;
@@ -35,11 +33,6 @@ impl Core {
             PathBuf::from(&project.path)
         };
         validate::canonicalize_checkout(&raw)
-    }
-
-    /// Probes local `sem` availability and version without network or cloud access.
-    pub async fn sem_status(&self) -> SemStatus {
-        probe_sem_status().await
     }
 
     /// Runs `sem diff --json` for a project or thread checkout.

@@ -162,11 +162,21 @@ impl PumpState {
         match &event {
             AgUiEvent::Custom { name, .. } if name == "context.compacting" => {
                 self.recovery.on_compacting();
-                self.recovery_generation = context_recovery::current_generation(
+                match context_recovery::current_generation(
                     &runs.store,
                     &thread.id,
                     Some(&scope.run_id),
-                );
+                ) {
+                    Ok(generation) => self.recovery_generation = generation,
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            thread = %thread.id,
+                            run = %scope.run_id,
+                            "could not refresh recovery generation on compacting"
+                        );
+                    }
+                }
                 if self.emitted_compacting {
                     return None;
                 }

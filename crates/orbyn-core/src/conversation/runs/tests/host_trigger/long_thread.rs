@@ -224,7 +224,7 @@ async fn occupancy_and_episode_are_read_beyond_old_prefix() {
         latest_injection_task(&f.core.store, &f.thread).as_deref(),
         Some("task-beyond-prefix")
     );
-    let generation = current_generation(&f.core.store, &f.thread, Some(&run.id));
+    let generation = current_generation(&f.core.store, &f.thread, Some(&run.id)).unwrap();
     assert_eq!(
         generation_owner(&f.core.store, &f.thread, &generation),
         Some(OwnerLabel::Host)

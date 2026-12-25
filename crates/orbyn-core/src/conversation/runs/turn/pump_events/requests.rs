@@ -272,7 +272,7 @@ impl RequestUsage {
             overlap,
         };
         PreparedUsage::Insert(
-            Box::new(ledger_request_from_parsed(&identity, provider, &parsed)),
+            Box::new(ledger_request_from_parsed(&identity, &parsed)),
             parsed.tokens,
             session,
             fingerprint,

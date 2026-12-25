@@ -166,7 +166,7 @@ pub fn record_handoff_saved(
     let generation = match run {
         // A reset run carries a handoff and no engine session: its next session is fresh.
         Some(run) => generation_for(&thread.engine, &thread.id, None, Some(run)),
-        None => current_generation(store, &thread.id, None),
+        None => current_generation(store, &thread.id, None)?,
     };
     let digest = sha256_hex(handoff.as_bytes());
     let episode = latest_episode(store, &thread.id);
@@ -194,7 +194,7 @@ pub fn record_worker_checkpoint_saved(
     route: &CompactionRoute,
     checkpoint_id: &str,
 ) -> Result<()> {
-    let generation = current_generation(store, &child.id, run);
+    let generation = current_generation(store, &child.id, run)?;
     let episode = latest_episode(store, &child.id);
     // A failed/interrupted run is already closed when the checkpoint is written, so the
     // observation is thread-level (a run-event append would require an active run).
@@ -227,7 +227,7 @@ pub fn record_native_reconciliation(
     let Some(episode) = latest_episode(store, &thread.id) else {
         return Ok(());
     };
-    let generation = current_generation(store, &thread.id, Some(run_id));
+    let generation = current_generation(store, &thread.id, Some(run_id))?;
     let required = required_restored(injection);
     write_recovery(
         store,

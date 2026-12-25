@@ -189,7 +189,6 @@ pub(super) fn price_row(
 /// Builds the store row for one parsed usage reading.
 pub fn ledger_request_from_parsed(
     identity: &RequestIdentity,
-    _provider: Provider,
     parsed: &ParsedUsage,
 ) -> NewUsageRequest {
     let tokens = parsed.tokens;
@@ -277,7 +276,7 @@ pub fn ledger_request(
     raw_usage: &Value,
 ) -> Option<NewUsageRequest> {
     let parsed = parse_usage(provider, raw_usage)?;
-    Some(ledger_request_from_parsed(identity, provider, &parsed))
+    Some(ledger_request_from_parsed(identity, &parsed))
 }
 
 /// Turns one stored request into the API's request row, pricing it and marking whether it
