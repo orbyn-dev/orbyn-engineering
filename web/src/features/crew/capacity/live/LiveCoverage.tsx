@@ -1,4 +1,4 @@
-import { navigate, routeHref } from "../../../../product/state/route";
+import { navigate, routeHref, useRoute } from "../../../../product/state/route";
 import { useEffect, useState } from "react";
 import type { Project } from "../../../../api/types";
 import type { ReviewCoverage } from "../../../../generated/ReviewCoverage";
@@ -68,6 +68,8 @@ export function LiveCoverage({
     setSelectedArea(target);
     navigate({ name: "settings", section: "crew", crewPage: "coverage", repo: project, area: target, ...(from ? { from } : {}) });
   };
+  const route = useRoute();
+  const inSettings = route.name === "settings";
   const closeArea = () => {
     setSelectedArea(undefined);
     navigate({ name: "settings", section: "crew", crewPage: "coverage", repo: project, ...(from ? { from } : {}) });
@@ -82,7 +84,7 @@ export function LiveCoverage({
             <>
               <Back project={project} from={from} />
               <div className="cx-t10hd">
-                <b>Review coverage</b>
+                {inSettings ? null : <b>Review coverage</b>}
                 <span className="cx-rtag cx-lo">This device only</span>
                 <span className="cx-t10sp">
                   <ProjectChip name={name} projects={projects} current={project} onPick={onPick} />

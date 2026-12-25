@@ -64,12 +64,12 @@ export function LessonsList({
             <p className="cx-lsintro">
               Learned on this device from repeated failures, confirmed escapes or reverts, and your corrections. Read, edit, toggle, promote, or delete any lesson.
             </p>
-            <div className="cx-cwbn cx-lsbanner">
-              <b>Lessons are data, not rules.</b>
+            <p className="cx-lsbanner">
+              <b>Lessons are data, not rules.</b>{" "}
               <span>
                 Workers receive up to {cap.lessons} lessons as brief text after routing. Lessons matching a task’s checks are excluded; routers, scores, verifiers, keys, leases, budgets, and checks never read them.
               </span>
-            </div>
+            </p>
             {read.status === "loading" ? <Loading label="Reading lessons" rows={3} /> : null}
             {read.status === "error" ? <ReadError failure={read.failure} onRetry={() => void read.reload()} /> : null}
             {read.status === "ready" ? (
@@ -106,9 +106,7 @@ function SwitchRow({ read, project, name }: { read: LessonsReady; project: strin
       <div>
         <b>Use lessons in {name}</b>
         <small>
-          When it is on, a brief for this repository gets its active lessons first, then the ones for all repositories,
-          newest first, at most {list.brief_cap.lessons} and {list.brief_cap.chars.toLocaleString("en-US")} characters.
-          Turning it off stops both from reaching its briefs; Crew keeps learning and writing lessons here.
+          Include up to {list.brief_cap.lessons} active lessons ({list.brief_cap.chars.toLocaleString("en-US")} chars max) in worker briefs.
         </small>
         {failure ? (
           <small role="alert" style={{ color: "var(--color-danger)" }}>

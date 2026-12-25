@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Project } from "../../../../api/types";
 import type { EscapeReport } from "../../../../generated/EscapeReport";
+import { useRoute } from "../../../../product/state/route";
 import { useNarrow } from "../../board/useWidth";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
@@ -200,6 +201,8 @@ function ReportBody({ read, project, days, narrow, onPick }: { read: ReturnType<
  * unmarked and asks for a choice, since the service refuses it. A press of the switch reads again and the last press wins.
  */
 export function LiveEscapeDashboard({ project, name, projects, onPick }: { project: string; name: string; projects: readonly Project[]; onPick(id: string): void }) {
+  const route = useRoute();
+  const inSettings = route.name === "settings";
   const [measure, narrow] = useNarrow();
   const thresholds = useEscapeThresholds();
   const [chosen, setChosen] = useState<number | null>(null);
@@ -209,11 +212,13 @@ export function LiveEscapeDashboard({ project, name, projects, onPick }: { proje
   return (
     <Frame live>
       <div className="cx-cwpg" ref={measure}>
-        <div className="cx-flcr">
-          <span>Dashboard</span>
-          <Ic n="right" sm />
-          <b>Escape log</b>
-        </div>
+        {!inSettings ? (
+          <div className="cx-flcr">
+            <span>Dashboard</span>
+            <Ic n="right" sm />
+            <b>Escape log</b>
+          </div>
+        ) : null}
         <div className="cx-t14pg">
           <div className="cx-t10hd">
             <b>Escape report</b>
