@@ -46,12 +46,12 @@ it("eng2-project-overview: reads one scoped summary and opens only the selected 
   expect(screen.getByText("Reading t-done")).toBeVisible();
 });
 
-it("retries unavailable plans without removing the new session action", async () => {
+it("retries unavailable plans without removing the new chat action", async () => {
   const user = userEvent.setup();
   api.fail(path, 1, 503, "unavailable", "Summary unavailable", "GET");
   open();
-  const failed = await screen.findByText("Couldn’t read session plans");
-  expect(screen.getByRole("button", { name: "New session" })).toBeEnabled();
+  const failed = await screen.findByText("Couldn’t read chat plans");
+  expect(screen.getByRole("button", { name: "New chat" })).toBeEnabled();
   await user.click(within(failed).getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("button", { name: /Invoice exports/ })).toBeVisible();
 });
@@ -63,7 +63,7 @@ it("collapses multiple load failures into one summary alert with a single Retry 
   open();
   const alert = await screen.findByRole("alert");
   expect(screen.getAllByRole("alert")).toHaveLength(1);
-  expect(alert).toHaveTextContent("Couldn’t read session plans, scheduled jobs");
+  expect(alert).toHaveTextContent("Couldn’t read chat plans, scheduled jobs");
   const retryButtons = within(alert).getAllByRole("button", { name: "Retry" });
   expect(retryButtons).toHaveLength(1);
   await user.click(retryButtons[0]!);

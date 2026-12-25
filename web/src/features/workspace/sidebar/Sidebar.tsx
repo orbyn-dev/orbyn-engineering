@@ -292,7 +292,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         setMenu({
           x: event.clientX,
           y: event.clientY,
-          label: `Actions for ${picked.length} threads`,
+          label: `Actions for ${picked.length} chats`,
           items: bulkMenuItems(picked, presets, setSnoozing, setDeleting),
         });
         return;
@@ -329,7 +329,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
       setMenu({
         x: event.clientX,
         y: event.clientY,
-        label: "Snooze thread",
+        label: "Snooze chat",
         items: snoozeChildren([thread], presets, () => setSnoozing([thread])),
       });
     },
@@ -504,9 +504,9 @@ function ChatSidebar({ route, inert }: SidebarProps) {
           {projectsError && !projectsData ? (
             <ErrorState compact title="Couldn't load projects" failure={projectsError} onRetry={() => void refreshAll()} />
           ) : threadError && !threadsLoaded ? (
-            <ErrorState compact title="Couldn't load threads" failure={threadError} onRetry={() => void refreshAll()} />
+            <ErrorState compact title="Couldn't load chats" failure={threadError} onRetry={() => void refreshAll()} />
           ) : !projectsData || (list.length > 0 && !threadsLoaded) ? (
-            <Loading label="Loading threads" rows={5} />
+            <Loading label="Loading chats" rows={5} />
           ) : (
             <>
               <ul className="thread-list">
@@ -515,7 +515,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                 {shown.pinned.length ? <li className="side-label">Pinned</li> : null}
                 {shown.pinned.map((thread) => row(thread, "pinned", false))}
                 {dragging ? <DragBoundary label="Active" section="active" active={dragTarget === "active"} /> : null}
-                {!foldersView && !ledger && shown.active.length ? <li className="side-label">Teammates</li> : null}
+                {!foldersView && !ledger && shown.active.length ? <li className="side-label">Active chats</li> : null}
                 {ledger
                   ? ledgerGroups.map((group) =>
                       group.rows.length === 0
@@ -535,7 +535,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
                     ])
                   : shown.active.map((thread) => row(thread, "active", false))}
                 {strays.map((thread) => row(thread, "active", false, false, false, true))}
-                {activeEmpty ? <li className="sidebar-empty">No active threads</li> : null}
+                {activeEmpty ? <li className="sidebar-empty">No active chats</li> : null}
                 {foldersView ? null : emptyProjects.map((project) => <EmptyProjectRow key={project.id} project={project} />)}
                 {dragging && noActiveRows ? (
                   <DropPlaceholder label="Active" section="active" active={dragTarget === "active"} />
