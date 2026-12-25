@@ -1,4 +1,4 @@
-import { expect, type Locator } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 export type Box = { x: number; y: number; width: number; height: number };
 
@@ -6,6 +6,14 @@ export async function boxOf(locator: Locator): Promise<Box> {
   const box = await locator.boundingBox();
   expect(box, "the element has a box").not.toBeNull();
   return box!;
+}
+
+export async function noHorizontalOverflow(page: Page, selector: string) {
+  const widths = await page.locator(selector).first().evaluate((element) => ({
+    scroll: element.scrollWidth,
+    client: element.clientWidth,
+  }));
+  expect(widths.scroll, `${selector} scrolls sideways`).toBeLessThanOrEqual(widths.client);
 }
 
 export async function expectDialogFits(dialog: Locator, selector: string) {
