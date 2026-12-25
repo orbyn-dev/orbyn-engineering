@@ -321,3 +321,77 @@ fn tool_summary_stripping_and_antigravity_subagent_activity() {
         EngineEvent::Agui(AgUiEvent::Custom { name, .. }) if name == "subagent.activity"
     )));
 }
+
+#[test]
+fn disambiguate_labels_terminates_and_stays_within_limit_for_max_length_and_tiny_limits() {
+    use std::collections::HashSet;
+
+    use super::extract_user_input_question;
+    use super::interactions::disambiguate_labels;
+
+    let long = "a".repeat(512);
+    let labels = disambiguate_labels(&[long.clone(), long.clone()], Some(512));
+    assert_eq!(labels.len(), 2);
+    assert_ne!(labels[0], labels[1]);
+    for label in &labels {
+        assert!(label.chars().count() <= 512, "label exceeded 512: {label}");
+    }
+    assert!(labels[0].ends_with(" (1)"), "{}", labels[0]);
+    assert!(labels[1].ends_with(" (2)"), "{}", labels[1]);
+
+    // End-to-end through `extract_user_input_question` with >512-char duplicate names.
+    let over = "x".repeat(600);
+    let params = json!({
+        "toolCall": { "toolCallId": "interaction_long", "title": "Choose" },
+        "options": [
+            { "optionId": "o1", "name": over },
+            { "optionId": "o2", "name": over }
+        ]
+    });
+    let iq = extract_user_input_question(&params).expect("question extracted");
+    assert_eq!(iq.question.options.len(), 2);
+    assert_ne!(iq.question.options[0].label, iq.question.options[1].label);
+    assert!(iq.question.options[0].label.chars().count() <= 512);
+    assert!(iq.question.options[1].label.chars().count() <= 512);
+
+    // Small limit edge cases (`limit = Some(8)` and `limit = Some(4)`).
+    let tiny8_input: Vec<String> = (0..12).map(|_| "VeryLongOptionName".into()).collect();
+    let tiny8 = disambiguate_labels(&tiny8_input, Some(8));
+    assert_eq!(tiny8.len(), 12);
+    assert_eq!(tiny8.iter().collect::<HashSet<_>>().len(), 12);
+    for label in &tiny8 {
+        assert!(label.chars().count() <= 8, "label exceeded 8: {label}");
+    }
+
+    let tiny4_input: Vec<String> = (0..12).map(|_| "abcdef".into()).collect();
+    let tiny4 = disambiguate_labels(&tiny4_input, Some(4));
+    assert_eq!(tiny4.len(), 12);
+    assert_eq!(tiny4.iter().collect::<HashSet<_>>().len(), 12);
+    for label in &tiny4 {
+        assert!(label.chars().count() <= 4, "label exceeded 4: {label}");
+    }
+
+    // Multi-byte Unicode (CJK + emoji) at and above the 512-char limit stays valid UTF-8 and distinct.
+    for sample in ["界".repeat(512), "🎉".repeat(512)] {
+        let unicode = disambiguate_labels(&[sample.clone(), sample], Some(512));
+        assert_eq!(unicode.len(), 2);
+        assert_ne!(unicode[0], unicode[1]);
+        for label in &unicode {
+            assert!(label.chars().count() <= 512, "unicode label exceeded 512");
+        }
+        assert!(unicode[0].ends_with(" (1)"));
+        assert!(unicode[1].ends_with(" (2)"));
+    }
+
+    // Degenerate tiny limits `max = 0..=3` must always terminate and produce distinct labels.
+    for max in 0..=3 {
+        let input: Vec<String> = (0..5).map(|_| "dup".into()).collect();
+        let out = disambiguate_labels(&input, Some(max));
+        assert_eq!(out.len(), 5, "max={max}");
+        assert_eq!(
+            out.iter().collect::<HashSet<_>>().len(),
+            5,
+            "non-distinct labels for max={max}: {out:?}"
+        );
+    }
+}
