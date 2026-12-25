@@ -140,7 +140,9 @@ describe("Crew settings read protection", () => {
     expect(screen.queryByRole("button", { name: "Reset to global defaults" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "Enable Builder" })).toBeNull();
     await choose("orbyn-web");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save team setup" })).toBeEnabled());
     await user.click(screen.getByRole("switch", { name: "Enable Builder" }));
+    await user.click(screen.getByRole("button", { name: "Save team setup" }));
     await waitFor(() => expect(write).toHaveBeenCalledOnce());
     expect(write.mock.calls[0]?.[0]).toBe("p-web");
     await choose("orbyn-app");

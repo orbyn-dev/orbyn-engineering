@@ -229,10 +229,8 @@ button.cg-row {
 .cg-att-group, .cg-ver-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border);
-  background: var(--color-sunken);
-  overflow: hidden;
+  border-top: 1px solid var(--color-border);
+  background: transparent;
   min-width: 0;
 }
 .cg-att-row, .cg-att-sub, .cg-ver-row {
@@ -365,10 +363,9 @@ button.cg-row {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 9px 11px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border);
-  background: var(--color-sunken);
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--color-border);
+  background: transparent;
   min-width: 0;
 }
 .cg-overlap-row, .cg-state-strip, .cg-att-pills, .cg-detail-head, .cg-attempt-head, .cg-dep-head {
@@ -444,10 +441,9 @@ button.cg-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
-  padding: 9px 11px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--color-border);
-  background: var(--color-sunken);
+  padding: 10px 0 0;
+  border-top: 1px solid var(--color-border);
+  background: transparent;
   min-width: 0;
 }
 .cg-dep-chain {

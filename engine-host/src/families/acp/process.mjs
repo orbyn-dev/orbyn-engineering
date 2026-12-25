@@ -92,7 +92,6 @@ export function spawnAcpAgent({ command, args, cwd, env }) {
   };
 }
 
-const ACP_STDERR_MAX_CHARS = STDERR_TAIL_MAX_CHARS;
 const PAIRING_URL_PATTERN = /https?:\/\/[^\s]*\/pair#[^\s]*/gi;
 const SIGN_IN_URL_PATTERN = /https?:\/\/accounts\.google\.com[^\s]*/gi;
 const BEARER_TOKEN_PATTERN = /\bBearer\s+[A-Za-z0-9._\-+=/]+/gi;
@@ -102,7 +101,7 @@ const SECRET_TOKEN_PATTERN = /\b(?:sk-[A-Za-z0-9][A-Za-z0-9_-]{7,}|ghp_[A-Za-z0-
 
 export const appendStderrTail = (current, chunk) => {
   const next = `${current}${chunk}`;
-  return next.length <= ACP_STDERR_MAX_CHARS ? next : next.slice(-ACP_STDERR_MAX_CHARS);
+  return next.length <= STDERR_TAIL_MAX_CHARS ? next : next.slice(-STDERR_TAIL_MAX_CHARS);
 };
 
 /** T3 provider-acp/stderr.ts: what an error may say about what the agent printed on stderr. */

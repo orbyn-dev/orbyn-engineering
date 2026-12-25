@@ -164,6 +164,15 @@ describe("filters that need details", () => {
     expect(numbers(noFilters, { by: "comments", dir: "newest" })).toEqual([2, 1, 3]);
     expect(numbers(noFilters, { by: "comments", dir: "oldest" })).toEqual([1, 2, 3]);
   });
+  it("sorts by updated with missing updated_at last in both newest and oldest order", () => {
+    const rows = [
+      entry(1, { updated_at: "2026-10-01T00:00:00Z" }),
+      entry(2, { updated_at: null }),
+      entry(3, { updated_at: "2026-10-05T00:00:00Z" }),
+    ];
+    expect(visiblePulls(rows, noFilters, [], { by: "updated", dir: "newest" }, []).map((e) => e.pull.number)).toEqual([3, 1, 2]);
+    expect(visiblePulls(rows, noFilters, [], { by: "updated", dir: "oldest" }, []).map((e) => e.pull.number)).toEqual([1, 3, 2]);
+  });
   it("sorts by the creation time the details bring, the number breaking a tie, and rows without one last", () => {
     const created = new Map([
       ["p:1", { project_id: "p", number: 1, created_at: "2026-10-01T00:00:00Z" }],

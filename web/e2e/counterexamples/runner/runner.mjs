@@ -226,12 +226,14 @@ function failure(error) {
     durationMs: 0,
   };
 }
-function answer(response) {
-  process.stdout.write(JSON.stringify(response));
+async function answer(response) {
+  await new Promise((resolve) => {
+    process.stdout.write(JSON.stringify(response), () => resolve());
+  });
   process.exit(0);
 }
 if (!request || !FIXTURES.some((one) => one.fixture === request.fixture)) {
-  answer(failure("The runner cannot observe this fixture."));
+  await answer(failure("The runner cannot observe this fixture."));
 }
 
 function inspectVariant(slot, variant) {
@@ -298,9 +300,9 @@ let variant = null;
 let variantTarget = null;
 if (request.variant) {
   const slot = request.variant.slot;
-  if (!SLOTS.includes(slot)) answer(failure("The runner cannot observe this variant slot."));
+  if (!SLOTS.includes(slot)) await answer(failure("The runner cannot observe this variant slot."));
   const inspected = inspectVariant(slot, request.variant);
-  if (inspected.error) answer(failure(inspected.error));
+  if (inspected.error) await answer(failure(inspected.error));
   variant = inspected.tree;
   variantTarget = {
     slot,
@@ -486,4 +488,4 @@ try {
   browserTree = null;
   await cleanupTemp();
 }
-answer(response);
+await answer(response);

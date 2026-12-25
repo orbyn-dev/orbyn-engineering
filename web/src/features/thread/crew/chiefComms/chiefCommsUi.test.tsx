@@ -1,6 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiFailure } from "../../../../api/client";
 import type { AgUiEvent, Thread, WireThreadEvent } from "../../../../api/types";
 import type { DelegatedBotSummary } from "../../../../generated/DelegatedBotSummary";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
@@ -16,6 +17,7 @@ import { ThreadItemView } from "../../timeline/items";
 import { TimelineThread } from "../../timeline/timelineThread";
 import { transcriptFor } from "../../timeline/transcriptRegistry";
 import { announcementFor } from "../../timeline/useAnnounce";
+import { api } from "../../api";
 import { RunStatusLine } from "../../view/ThreadStatusLines";
 import { BotResultRow } from "../BotResultRow";
 import { delegatedWorkOf, replyFooterTargetOf } from "../completion/delegatedWork";
@@ -314,5 +316,26 @@ describe("Quiet Chief accessibility, G11ReplyFooter guard, and calm live status"
     const warn = container.querySelector('[data-notice-kind="engine_warning"]')!;
     expect(warn).toHaveClass("notice-info");
     expect(warn).toHaveTextContent("Ran on fallback-model — retired-model unavailable");
+  });
+
+  it("reports a toast error instead of leaking an unhandled rejection when Unsettle fails", async () => {
+    const user = userEvent.setup();
+    useUi.setState({ toasts: [] });
+    const settled = makeThread({
+      id: "t-settled",
+      last_run_state: "completed",
+      lifecycle: {
+        pinned_at: null, archived_at: null, settled_at: "2026-12-24T11:00:00Z", snoozed_until: null,
+        unread: false, auto_settle: null, position: 0, parent_thread_id: null, relation: null, permission_mode: "supervised",
+      },
+    });
+    vi.spyOn(api, "patchThread").mockRejectedValueOnce(new ApiFailure("unavailable", "Service offline.", 503));
+    render(<RunStatusLine thread={settled} />);
+    await user.click(screen.getByRole("button", { name: "Unsettle" }));
+    await waitFor(() =>
+      expect(useUi.getState().toasts.map((toast) => toast.text)).toContain(
+        "Couldn't unsettle the thread. Service offline.",
+      ),
+    );
   });
 });

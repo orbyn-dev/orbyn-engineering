@@ -141,3 +141,14 @@ it("draws an empty notebook as an empty notebook, not as an unreadable one", () 
   expect(container.querySelector(".file-notebook")).toBeEmptyDOMElement();
   expect(screen.queryByText("This notebook can't be read.")).toBeNull();
 });
+
+it.each([
+  JSON.stringify({ cells: {} }),
+  JSON.stringify({ cells: "bad" }),
+  JSON.stringify({ cells: 1 }),
+  JSON.stringify({ cells: [null] }),
+  "null",
+])("shows an unreadable notebook message instead of crashing for malformed notebook JSON: %s", (text) => {
+  render(<FilePreview kind="notebook" text={text} />);
+  expect(screen.getByText("This notebook can't be read.")).toBeVisible();
+});

@@ -80,4 +80,31 @@ describe("pull requests linked to a thread", () => {
     expect(linked).not.toHaveBeenCalled();
     release();
   });
+
+  it("does not let a pre-forget in-flight read clear busy for a replacement load", async () => {
+    let finishFirst!: (list: PullRequest[]) => void;
+    let finishSecond!: (list: PullRequest[]) => void;
+    let calls = 0;
+    vi.spyOn(pullsApi, "linked").mockImplementation(() => {
+      calls += 1;
+      return new Promise<PullRequest[]>((resolve) => {
+        if (calls === 1) finishFirst = resolve;
+        else finishSecond = resolve;
+      });
+    });
+    const first = useThreadPulls.getState().load(thread);
+    useThreadPulls.getState().forget(thread.id);
+    const second = useThreadPulls.getState().load(thread);
+    expect(useThreadPulls.getState().byThread.t1?.busy).toBe(true);
+
+    finishFirst([pull(1)]);
+    await first;
+    // Second load is still pending, so busy must remain true.
+    expect(useThreadPulls.getState().byThread.t1?.busy).toBe(true);
+
+    finishSecond([pull(2)]);
+    await second;
+    expect(useThreadPulls.getState().byThread.t1?.busy).toBe(false);
+    expect(useThreadPulls.getState().byThread.t1?.pulls?.[0]?.number).toBe(2);
+  });
 });

@@ -62,7 +62,7 @@ function indentUnit(text: string): string {
   return "  ";
 }
 
-function applyTabIndent(
+export function applyTabIndent(
   value: string,
   start: number,
   end: number,
@@ -77,7 +77,7 @@ function applyTabIndent(
         end: start + unit.length,
       };
     }
-    const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+    const lineStart = start === 0 ? 0 : value.lastIndexOf("\n", start - 1) + 1;
     const blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
     const segment = value.slice(lineStart, blockEnd);
     const lines = segment.split("\n");
@@ -89,7 +89,7 @@ function applyTabIndent(
     };
   }
   // Outdent selected line(s) only if leading indentation actually exists; otherwise allow Shift+Tab focus traversal.
-  const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+  const lineStart = start === 0 ? 0 : value.lastIndexOf("\n", start - 1) + 1;
   const blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
   const lineEndIndex = value.indexOf("\n", blockEnd);
   const sliceEnd = lineEndIndex < 0 ? value.length : lineEndIndex;

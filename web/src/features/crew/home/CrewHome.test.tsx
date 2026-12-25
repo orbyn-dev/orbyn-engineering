@@ -364,15 +364,15 @@ describe("CrewHome", () => {
     expect(useCrewProfiles.getState().global.roles).toHaveLength(initialCount);
   });
 
-  it("shows the actual pending question and its source without playing history", async () => {
+  it("condenses pending questions into a single compact Inbox summary without playing history", async () => {
     mock.reset("crew-inbox-question");
     render(<CrewHome />);
-    const question = await screen.findByText("Which target wins when both next and returnTo are set?");
-    const row = question.closest(".ch-summary-row") as HTMLElement;
-    expect(row).toHaveTextContent("Pick the redirect target");
-    expect(within(row).getByRole("button", { name: "Open thread" })).toBeVisible();
+    const summary = await screen.findByText(/Which target wins when both next and returnTo are set\?/);
+    const row = summary.closest(".ch-summary-row") as HTMLElement;
+    expect(within(row).getByRole("button", { name: "Open Inbox" })).toBeVisible();
     expect(row.querySelector("[data-reaction]")).toBeNull();
-    expect(await screen.findByText("Is <b>x</b> shown as text?")).toBeVisible();
+    expect(row).toHaveTextContent("Is <b>x</b> shown as text?");
+    expect(within(screen.getByRole("region", { name: "Needs you" })).getAllByRole("button")).toHaveLength(1);
   });
 
   it("takes a specific pending decision to its original inbox row without acting on it", async () => {
@@ -380,9 +380,9 @@ describe("CrewHome", () => {
     mock.reset("crew-manual-check");
     render(<CrewHome />);
     const title = "Check the redirect on a real phone";
-    const request = (await screen.findByText(title)).closest(".ch-summary-row") as HTMLElement;
-    const review = within(request).getByRole("button", { name: "Review request" });
-    await user.click(review);
+    const request = (await screen.findByText(new RegExp(title))).closest(".ch-summary-row") as HTMLElement;
+    const openInbox = within(request).getByRole("button", { name: "Open Inbox" });
+    await user.click(openInbox);
     expect(window.location.hash).toBe("#/crew/inbox");
     await waitFor(() => expect(document.activeElement).toHaveAttribute("data-request-id"));
     expect(document.activeElement).toHaveTextContent(title);

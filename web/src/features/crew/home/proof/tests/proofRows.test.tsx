@@ -19,7 +19,8 @@ import { CrewActivityTab } from "../../CrewActivityTab";
 import { buildActivityItems, type ActivityItem } from "../../crewActivityModel";
 import { ActivityProofRows } from "../ProofRows";
 import { buildProofRows, runProofHref, type ProofCandidate, type ProofRow } from "../proofRowsModel";
-import { MAX_PROOF_CANDIDATES, useProjectProofRows } from "../useProjectProofRows";
+import { ApiFailure } from "../../../../../api/client";
+import { MAX_PROOF_CANDIDATES, resetProofRows404Cache, useProjectProofRows } from "../useProjectProofRows";
 
 const HEAD = "a41c9e2c0ffee0123456789abcdef0123456789a";
 const STALE = "e7d03bb1e7d03bb1e7d03bb1e7d03bb1e7d03bb1";
@@ -217,6 +218,21 @@ describe("S4 bounded proof reads", () => {
     expect(rows[1]).toHaveAttribute("data-role", "designer");
     expect(rows[2]).toHaveAttribute("data-role", "reviewer");
     expect(rows[2]?.textContent).toContain("Current head unavailable");
+  });
+
+  it("memoizes 404 task run endpoints per session so remounting does not repeat 404 requests", async () => {
+    resetProofRows404Cache();
+    const run = vi.spyOn(flowApi, "run").mockRejectedValue(new ApiFailure("not_found", "Not found", 404));
+    const items = [activityItem("t-missing-404", "finished")];
+    const first = render(<HookHarness items={items} />);
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    const second = render(<HookHarness items={items} />);
+    await waitFor(() => expect(second.container.querySelectorAll("li")).toHaveLength(0));
+    expect(run).toHaveBeenCalledTimes(1);
+    second.unmount();
+    resetProofRows404Cache();
   });
 
   it("does not read when disabled", async () => {

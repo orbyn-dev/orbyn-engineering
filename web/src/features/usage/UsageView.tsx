@@ -48,8 +48,8 @@ export function UsageView({
   onSelectProvider?(engine: string | null): void;
 }) {
   const totals = useMemo(
-    () => usageTotals(report.engines.filter((engine) => !only || engine.engine === only), days, new Date()),
-    [report, days, only],
+    () => usageTotals(report.engines.filter((engine) => !only || engine.engine === only), days, now === undefined ? new Date() : new Date(now)),
+    [report, days, only, now],
   );
   const [breakdown, setBreakdown] = useState<"model" | "time">("model");
   const [pricing, setPricing] = useState<string | null>(null);

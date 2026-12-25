@@ -397,4 +397,44 @@ describe("the reviewer backtest on the real 4n + pass 505 routes", () => {
     await screen.findByText("correctness · claude · sonnet-5-5");
     expect(posts(calls)).toHaveLength(0);
   });
+
+  it("renders a static project badge on LiveReport even when multiple projects exist", async () => {
+    const other = { ...project, id: "p-other", name: "other-repo" };
+    answers.projects = { status: 200, body: [project, other] };
+    useWorkspace.setState({ projects: { data: [project, other], loading: false, error: null } });
+    openReport();
+    expect(await screen.findByText("orbyn-engineering")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /orbyn-engineering/ })).toBeNull();
+  });
+
+  it("labels check lanes as runs in the LiveEstimate confirmation dialog", async () => {
+    answers.startView = {
+      status: 200,
+      body: startView({
+        settings: backtestSettings({
+          lanes: [
+            { lane: "correctness", engine: "claude", model: "sonnet-5-5", kind: "review" },
+            { lane: "checks", engine: "local", model: "ci", kind: "check" },
+          ],
+          budgets: [
+            { engine: "claude", tokens: 2_000_000 },
+            { engine: "local", tokens: 0 },
+          ],
+        }),
+      }),
+    };
+    answers.estimate = {
+      status: 200,
+      body: estimate({
+        lanes: [
+          { lane: "correctness", engine: "claude", model: "sonnet-5-5", replays: 64, estimated_tokens: 1_280_000 },
+          { lane: "checks", engine: "local", model: "ci", replays: 64, estimated_tokens: 0 },
+        ],
+      }),
+    };
+    render(<LiveBacktest view="estimate" />);
+    const dialog = await screen.findByRole("dialog", { name: "Run a reviewer backtest" });
+    expect(within(dialog).getByText("64 reviews")).toBeInTheDocument();
+    expect(within(dialog).getByText("64 runs")).toBeInTheDocument();
+  });
 });

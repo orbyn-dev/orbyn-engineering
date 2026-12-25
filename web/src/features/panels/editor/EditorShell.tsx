@@ -37,7 +37,7 @@ export function EditorLoading({ path }: { path: string }) {
   const slow = useWaited(true);
   return (
     <div className="ed" aria-busy="true">
-      <EditorCrumb path={path} />
+      <EditorCrumb path={path} disabled />
       <div className="ed-skel" role="status">
         <span className="sr-only">Loading file</span>
         {slow ? WIDTHS.map((width, at) => <i key={at} aria-hidden style={{ width: `${width}%`, opacity: width === 0 ? 0 : 1 }} />) : null}

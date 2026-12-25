@@ -560,3 +560,27 @@ it("loads the While you were away destination on mount", async () => {
   expect(await screen.findByRole("region", { name: "Return Briefing" })).toBeVisible();
   expect(read).toHaveBeenCalledExactlyOnceWith("GET", "/api/crew/projects/p1/briefing", undefined, expect.any(AbortSignal));
 });
+
+it("skips local takeover storage, heartbeats, and unmount release when an external takeover controller is provided", () => {
+  vi.useFakeTimers();
+  try {
+    sessionStorage.setItem("orbyn.crew.takeover.p1", JSON.stringify({ "ws-1": "lease-ext" }));
+    const request = vi.spyOn(client, "request").mockResolvedValue({} as never);
+    const external = { take: vi.fn(), release: vi.fn(), teardown: vi.fn() };
+    const view = render(
+      <WorkspacesRecord
+        projectId="p1"
+        state={sampleWorkspaces}
+        busy={false}
+        write={async () => true}
+        takeover={external}
+      />,
+    );
+    act(() => { vi.advanceTimersByTime(40_000); });
+    view.unmount();
+    expect(request).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("orbyn.crew.takeover.p1")).toBe(JSON.stringify({ "ws-1": "lease-ext" }));
+  } finally {
+    vi.useRealTimers();
+  }
+});

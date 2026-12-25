@@ -52,9 +52,11 @@ function TokenDialog({ tracker, replacing, address: saved, scope: savedScope, bu
     if (!input || input.value === "" || busy) return;
     const typed = where ? (addressField.current?.value ?? "").trim() : undefined;
     if (where && !typed) return;
+    const rawKey = tracker === "linear" ? (teamField.current?.value ?? "").trim() : "";
+    if (tracker === "linear" && rawKey !== "" && !TEAM_KEY.test(rawKey)) return;
     const host = typed === undefined ? undefined : hostFor(typed);
     const token = input.value;
-    const key = tracker === "linear" ? (teamField.current?.value ?? "").trim().toUpperCase() : "";
+    const key = rawKey.toUpperCase();
     // Emptied before the call: the page keeps no copy to resend, so a refused save asks for the token again.
     input.value = "";
     setFilled(false);

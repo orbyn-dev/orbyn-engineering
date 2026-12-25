@@ -306,7 +306,7 @@ export const RESTORE_NOTE = "Selected recorded context is restored once into the
 export const RESTORE_EPISODE = "compaction:42";
 export const RESTORE_SELECTION_IDS = ["message:m-restore-assistant-1", "decision:decision:d-restore-1", "approval:approval:appr-restore-1", "verification:evidence:ev-restore-1"] as const;
 const RESTORE_AT = (hour: number, minute: number): string => new Date(2026, 11, 16, hour, minute, 0).toISOString();
-const restoreDigest = (prefix: string): string => (prefix + prefix).slice(0, 64);
+const restoreDigest = (prefix: string): string => prefix.repeat(Math.ceil(64 / prefix.length)).slice(0, 64);
 
 export const RESTORE_CANDIDATES = [
   { id: "message:m-restore-user", kind: "user_text", source: "thread_message", ref: "message:m-restore-user", label: "Invoice export review", preview: "Check the export totals against the recorded dates and flag any row that lacks a receipt.", bytes: 512, source_digest: restoreDigest("a1"), at: RESTORE_AT(10, 2), role: "user", selectable: true, reason: null },

@@ -7,8 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use orbyn_contracts::{AgUiEvent, Run, RunState, ThreadEvent};
 use rusqlite::{Connection, Row, Transaction, TransactionBehavior, params};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::error::{CoreError, Result};
@@ -17,6 +16,7 @@ use crate::util::now;
 use crate::{Store, crew_escape_retention, migrations, plan_preview_upgrade};
 
 pub(crate) mod events_batch;
+pub(crate) mod events_raw;
 pub(crate) mod fts;
 pub(crate) mod integrity;
 pub(crate) mod migration_checksum;

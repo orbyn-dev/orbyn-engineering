@@ -162,10 +162,18 @@ export function useApiVersion(): number {
 }
 
 /** The project's repositories; `view` is `null` while loading and when the service reports none at all. */
-export function useRepos(projectId: string): { view: ReposView | null; settled: boolean; reload(): void } {
+export function useRepos(projectId: string): { view: ReposView | null; settled: boolean; reload(): void; scopeKey: string } {
   const seen = useApiVersion();
-  const read = useAsync(`repos:${projectId}:${seen}`, (signal) => reposApi().list(projectId, signal));
-  return { view: read.status === "ready" ? read.data : null, settled: read.status !== "loading", reload: read.reload };
+  const scopeKey = `repos:${projectId}:${seen}`;
+  const read = useAsync(scopeKey, async (signal) => {
+    try {
+      return { scopeKey, view: await reposApi().list(projectId, signal) };
+    } catch {
+      return { scopeKey, view: null };
+    }
+  });
+  const mine = read.status === "ready" && read.data.scopeKey === scopeKey;
+  return { view: mine ? read.data.view : null, settled: mine, reload: read.reload, scopeKey };
 }
 
 /**

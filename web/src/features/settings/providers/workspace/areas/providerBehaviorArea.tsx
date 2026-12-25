@@ -310,7 +310,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
             {family === "pi" ? (
               <Facts items={[
                 ["Provider", modelLabel.includes("/") ? modelLabel.slice(0, modelLabel.indexOf("/")) : "Not reported"],
-                ["Endpoint", instance?.server_url ?? engine.endpoint_origin ?? (instance?.base_url ?? "Not reported by the service")],
+                ["Endpoint", instance?.server_url ?? instance?.base_url ?? account.endpoint_origin ?? "Not reported by the service"],
                 ["Model", modelLabel.includes("/") ? modelLabel.slice(modelLabel.indexOf("/") + 1) : modelLabel],
                 ["Pair", "Provider and model are selected together; changing one re-reads the other."],
                 ["Auth reference", keys.loading ? "Checking keychain…" : keys.keys.length > 0 ? `Secret store · ${keys.keys.join(", ")}` : "Provider’s own login; no secret in Orbyn"],
@@ -445,7 +445,7 @@ export function BehaviorArea({ engine, engines, instances, matrix, record, onOpe
                       const option = effortOption(model);
                       const offered = option?.values ?? [];
                       const offeredIds = new Set(offered.map((value) => value.id));
-                      const declared = matrix?.reasoning.values ?? [];
+                      const declared = effectiveMatrix?.reasoning.values ?? [];
                       const excluded = declared.filter((value) => !offeredIds.has(value.id)).map((value) => value.label);
                       return (
                         <tr key={model.id}>

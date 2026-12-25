@@ -316,4 +316,14 @@ describe("the escape Dashboard on the report", () => {
     await waitFor(() => expect(container.textContent).toBe(""));
     expect(reports).toHaveLength(0);
   });
+
+  it("swallows async clipboard rejection when clicking Copy the error", async () => {
+    const user = userEvent.setup();
+    const rejected = vi.fn().mockRejectedValue(new Error("permission denied"));
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: rejected } });
+    reply = () => ({ status: 500, body: { code: "unreadable", message: "Broken log." } });
+    render(<LiveEscapes view="dashboard" />);
+    await user.click(await screen.findByRole("button", { name: "Copy the error" }));
+    expect(rejected).toHaveBeenCalledWith("unreadable: Broken log.");
+  });
 });

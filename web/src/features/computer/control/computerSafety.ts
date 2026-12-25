@@ -159,18 +159,19 @@ export function listenComputerEvent(
 
   const detach = (eventId: number) => {
     unregister();
-    void Promise.resolve(
-      invoke.call(internals, "plugin:event|unlisten", { event: eventName, eventId }),
-    ).catch(() => undefined);
+    void Promise.resolve()
+      .then(() => invoke.call(internals, "plugin:event|unlisten", { event: eventName, eventId }))
+      .catch(() => undefined);
   };
 
-  void Promise.resolve(
-    invoke.call(internals, "plugin:event|listen", {
-      event: eventName,
-      target: { kind: "Any" },
-      handler: callbackId,
-    }),
-  )
+  void Promise.resolve()
+    .then(() =>
+      invoke.call(internals, "plugin:event|listen", {
+        event: eventName,
+        target: { kind: "Any" },
+        handler: callbackId,
+      }),
+    )
     .then((result) => {
       const eventId = typeof result === "number" ? result : callbackId;
       if (disposed) {

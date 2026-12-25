@@ -13,7 +13,6 @@ import { installMockFetch, setViewportWidth } from "../../test-support";
 import { useCrewPanelFocus } from "../crew";
 import { WithFilePanel } from "./FilePanel";
 import { PanelHost, type PanelMode } from "./PanelHost";
-import { useEditorSessions, type EditorSession } from "./editor/editorSessions";
 
 /** The engine is part of every real thread: the Tools tab names the engine it lists tools for. */
 const thread = { id: "thread-1", engine: "claude" } as Thread;
@@ -120,7 +119,7 @@ describe("surface tabs", () => {
     expect(screen.getByRole("button", { name: "Close side panel" }).closest(".ctx-end")).not.toBeNull();
   });
 
-  it("shows the compact title bar only for file tabs, and puts native tooltips on tabs and controls", async () => {
+  it("omits the duplicate file title bar when a file tab has no subtitle, and puts native tooltips on tabs and controls", async () => {
     const user = userEvent.setup();
     panel();
     await user.click(screen.getByRole("tab", { name: "Browser" }));
@@ -128,7 +127,7 @@ describe("surface tabs", () => {
     expect(screen.getByRole("tab", { name: "notes.md" })).toHaveAttribute("title", "notes.md");
     expect(screen.getByRole("button", { name: "Open a tab" })).toHaveAttribute("title", "Open a tab");
     await user.click(screen.getByRole("tab", { name: "notes.md" }));
-    expect(document.querySelector(".ctx-title b")).toHaveTextContent("notes.md");
+    expect(document.querySelector(".ctx-title")).toBeNull();
   });
 
   it("slots the Tools tab in once it is open, with its label and tooltip", () => {
@@ -830,31 +829,20 @@ describe("single + picker and scrollable tabs", () => {
   let restore = () => {};
   afterEach(() => restore());
 
-  it("panel-workflow-more: carries an unsaved edit through the single + picker and keeps the close guard", async () => {
+  it("panel-workflow-more: opens a file tab through the single + picker and closes it directly without a save dialog", async () => {
     const user = userEvent.setup();
     restore = narrow(320);
-    const session: EditorSession = {
-      key: "k-thread-1", threadId: "thread-1", cwd: "", path: "notes.md", tabs: [FILE], text: "edited", saved: "was", line: null, eol: "LF", mixed: false, revision: "r", saving: false, trouble: null,
-    };
-    useEditorSessions.setState({ sessions: { [session.key]: session } });
-    try {
-      panel();
-      expect(screen.queryByRole("button", { name: "More tabs" })).not.toBeInTheDocument();
-      const plus = screen.getByRole("button", { name: "Open a tab" });
-      expect(plus).toHaveAccessibleDescription("Attention needed in open tabs");
-      await user.click(plus);
-      const file = screen.getByRole("menuitem", { name: "notes.md, unsaved changes" });
-      expect(file).toHaveTextContent("Unsaved");
-      await user.click(file);
-      const tab = screen.getByRole("tab", { name: "notes.md, unsaved changes" });
-      await waitFor(() => expect(tab).toHaveFocus());
-      await user.keyboard("{Delete}");
-      expect(screen.getByRole("dialog", { name: "Save changes to notes.md?" })).toBeVisible();
-      await user.click(screen.getByRole("button", { name: "Cancel" }));
-      expect(tab).toHaveAttribute("aria-selected", "true");
-    } finally {
-      useEditorSessions.setState({ sessions: {} });
-    }
+    panel();
+    expect(screen.queryByRole("button", { name: "More tabs" })).not.toBeInTheDocument();
+    const plus = screen.getByRole("button", { name: "Open a tab" });
+    await user.click(plus);
+    const file = screen.getByRole("menuitem", { name: "notes.md" });
+    await user.click(file);
+    const tab = screen.getByRole("tab", { name: "notes.md" });
+    await waitFor(() => expect(tab).toHaveFocus());
+    await user.keyboard("{Delete}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("tab", { name: "notes.md" })).toBeNull();
   });
 
   it("distinguishes two open files with the same basename by folder", () => {
@@ -982,30 +970,22 @@ describe("single + picker and scrollable tabs", () => {
       }
       return base;
     });
-    const session: EditorSession = {
-      key: "k-thread-1", threadId: "thread-1", cwd: "", path: "notes.md", tabs: [FILE], text: "edited", saved: "was", line: null, eol: "LF", mixed: false, revision: "r", saving: false, trouble: null,
-    };
-    useEditorSessions.setState({ sessions: { [session.key]: session } });
     try {
       useUi.setState({ panelTabOrder: ["diff", "browser", FILE], panelTabsClosed: [], panelTab: "diff" });
       panel();
       expect(observedTargets).toContain(end);
       const plus = screen.getByRole("button", { name: "Open a tab" });
-      // At 378px (room 304px) with 2px gap: 3 * 92 + 28 = 304px -> all 3 tabs fit without overflow attention.
       expect(plus).not.toHaveAttribute("data-attention");
-      expect(plus).not.toHaveAccessibleDescription("Attention needed in open tabs");
 
-      // Widening gap to 8px and firing ResizeObserver on .titlebar-end schedules rAF refit -> 3rd unsaved tab overflows -> + shows attention.
+      // Widening gap to 8px and firing ResizeObserver on .titlebar-end schedules rAF refit without error.
       currentGap = "8px";
       fireResize();
-      await waitFor(() => expect(plus).toHaveAccessibleDescription("Attention needed in open tabs"));
+      await waitFor(() => expect(styleSpy).toHaveBeenCalled());
 
-      // Restoring gap to 2px and firing ResizeObserver refits back to 3 visible tabs -> clears overflow attention.
       currentGap = "2px";
       fireResize();
       await waitFor(() => expect(plus).not.toHaveAttribute("data-attention"));
     } finally {
-      useEditorSessions.setState({ sessions: {} });
       styleSpy.mockRestore();
       globalThis.ResizeObserver = OriginalResizeObserver;
       end.remove();
@@ -1037,101 +1017,23 @@ describe("data-flush panel parity", () => {
   });
 });
 
-describe("unsaved files and the tab menu", () => {
-  const unsaved = (threadId: string): EditorSession => ({
-    key: `k-${threadId}`, threadId, cwd: "", path: "notes.md", tabs: [FILE], text: "edited", saved: "was", line: null, eol: "LF", mixed: false, revision: "r", saving: false, trouble: null,
-  });
-  beforeEach(() => useEditorSessions.setState({ sessions: {}, locked: {} }));
-
-  it("x-files-edit: marks the tab of this thread's unsaved file and asks before Close all tabs, file by file", async () => {
+describe("read-only file tabs and the tab menu", () => {
+  it("closes file tabs via Close all tabs and Close other tabs directly without a save dialog", async () => {
     const user = userEvent.setup();
-    useEditorSessions.setState({ sessions: { [`k-thread-1`]: unsaved("thread-1") } });
-    panel();
-    expect(screen.getByRole("tab", { name: "notes.md, unsaved changes" })).toBeInTheDocument();
+    const view = panel();
+    expect(screen.getByRole("tab", { name: "notes.md" })).toBeInTheDocument();
     await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
-    expect(screen.getByRole("dialog", { name: "Save changes to notes.md?" })).toBeInTheDocument();
-    // Cancel keeps everything open.
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(names()).toContain("notes.md, unsaved changes");
-    await openTabMenu();
-    await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
-    await user.click(screen.getByRole("button", { name: "Don’t save" }));
-    expect(screen.queryByRole("tab")).toBeNull();
-    expect(useEditorSessions.getState().sessions).toEqual({});
-  });
-
-  it("keeps every unsaved edit when Cancel comes partway through Close all tabs", async () => {
-    const user = userEvent.setup();
-    const SECOND = fileTabId({ kind: "thread", path: "other.md" });
-    useUi.setState({ panelTabOrder: [...RIGHT_TAB_IDS, FILE, SECOND] });
-    useEditorSessions.setState({
-      sessions: {
-        "k-thread-1": unsaved("thread-1"),
-        "k-two": { ...unsaved("thread-1"), key: "k-two", path: "other.md", tabs: [SECOND] },
-      },
-    });
-    panel();
-    await openTabMenu();
-    await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
-    // The first file: give it up. The second: Cancel.
-    await user.click(screen.getByRole("button", { name: "Don’t save" }));
-    expect(screen.getByRole("dialog", { name: "Save changes to other.md?" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(Object.keys(useEditorSessions.getState().sessions).sort()).toEqual(["k-thread-1", "k-two"]);
-    expect(names()).toContain("notes.md, unsaved changes");
-  });
-
-  it("rechecks a discard decision if the buffer changes while another tab is awaiting confirmation", async () => {
-    const user = userEvent.setup();
-    const second = fileTabId({ kind: "thread", path: "other.md" });
-    useUi.setState({ panelTabOrder: [...RIGHT_TAB_IDS, FILE, second] });
-    useEditorSessions.setState({ sessions: {
-      "k-thread-1": unsaved("thread-1"),
-      "k-two": { ...unsaved("thread-1"), key: "k-two", path: "other.md", tabs: [second] },
-    } });
-    panel();
-    await openTabMenu();
-    await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
-    await user.click(screen.getByRole("button", { name: "Don’t save" }));
-    expect(screen.getByRole("dialog", { name: "Save changes to other.md?" })).toBeVisible();
-    act(() => useEditorSessions.getState().patch("k-thread-1", { text: "newer" }));
-    expect(screen.getByRole("dialog", { name: "Save changes to notes.md?" })).toBeVisible();
-    await user.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(useEditorSessions.getState().sessions["k-thread-1"]?.text).toBe("newer");
-    expect(names()).toContain("notes.md, unsaved changes");
-  });
-
-  it("keeps a saving tab open without scheduling a later discard", async () => {
-    const user = userEvent.setup();
-    useEditorSessions.setState({ sessions: { "k-thread-1": { ...unsaved("thread-1"), saving: true } } });
-    panel();
-    await openTabMenu();
-    await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
-    expect(screen.getByText(/A file is saving/)).toBeInTheDocument();
-    expect(names()).toContain("notes.md, unsaved changes");
-    act(() => useEditorSessions.getState().patch("k-thread-1", { saving: false }));
     expect(screen.queryByRole("dialog")).toBeNull();
-  });
+    expect(screen.queryByRole("tab")).toBeNull();
+    view.unmount();
 
-  it("asks before Close other tabs too", async () => {
-    const user = userEvent.setup();
-    useEditorSessions.setState({ sessions: { [`k-thread-1`]: unsaved("thread-1") } });
+    useUi.setState({ panelTabOrder: [...RIGHT_TAB_IDS, FILE], panelTabsClosed: DEFAULT_CLOSED, panelTab: "browser" });
     panel();
-    await user.click(screen.getByRole("tab", { name: "Browser" }));
     await openTabMenu();
     await user.click(screen.getByRole("menuitem", { name: "Close other tabs" }));
-    expect(screen.getByRole("dialog", { name: "Save changes to notes.md?" })).toBeInTheDocument();
-  });
-
-  it("ignores another thread's unsaved file of the same name", async () => {
-    const user = userEvent.setup();
-    useEditorSessions.setState({ sessions: { [`k-thread-2`]: unsaved("thread-2") } });
-    panel();
-    expect(screen.queryByRole("tab", { name: "notes.md, unsaved changes" })).toBeNull();
-    await openTabMenu();
-    await user.click(screen.getByRole("menuitem", { name: "Close all tabs" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(names()).toEqual(["Browser"]);
   });
 
   it("keeps the tab's own menu after a file's items", async () => {

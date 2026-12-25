@@ -4,7 +4,6 @@ import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
 import type { BacktestRun } from "../../../../generated/BacktestRun";
 import { toFailure } from "../../../../lib/useAsync";
 import { Loading } from "../../../../product/ui/states";
-import { ProjectChip } from "../../escape/live/parts";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
@@ -62,7 +61,7 @@ function Stopped({ run }: { run: BacktestRun }) {
  * Reviewer backtest report (`backtest-report`, `backtest-stopped`, and `running` with Stop control).
  * Renders partial results cleanly when stopped or over-budget, and muted notes for low/empty history.
  */
-export function LiveReport({ id, projects, onPick }: { id: string; projects: readonly Project[]; onPick(id: string): void }) {
+export function LiveReport({ id, projects }: { id: string; projects: readonly Project[] }) {
   const href = useCrewHref();
   const read = useBacktestReport(id);
   const [stoppedRun, setStoppedRun] = useState<BacktestRun | null>(null);
@@ -110,7 +109,7 @@ export function LiveReport({ id, projects, onPick }: { id: string; projects: rea
             {run ? <span className="cx-apchip">{runStateText[run.state]}</span> : null}
             {run ? <span className="cx-t10f" style={{ margin: "0", fontSize: "11.5px" }}>{runDate(run)}</span> : null}
             <span className="cx-t10sp">
-              {run && projectName ? <ProjectChip name={projectName} projects={projects} current={run.project} onPick={onPick} /> : null}
+              {run && projectName ? <span className="cx-t10sel"><Ic n="folder" sm />{projectName}</span> : null}
               <a className="cx-ghost" href={href({ page: "backtest" })}>Settings</a>
               {run?.state === "running" ? (
                 <button type="button" className="cx-ghost" disabled={stopping} onClick={handleStop}>

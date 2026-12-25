@@ -23,7 +23,7 @@ export function BotStatusPill({
 }: BotStatusPillProps) {
   const botAnimations = useUi((ui) => ui.botAnimations);
   const botAnimMode = useUi((ui) => ui.botAnimMode);
-  const isAnimated = animated ?? (botAnimations && botAnimMode !== "off");
+  const isAnimated = animMode !== "off" && (animated ?? (botAnimations && botAnimMode !== "off"));
   const resolvedAnimMode: BotAnimMode = !isAnimated
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");

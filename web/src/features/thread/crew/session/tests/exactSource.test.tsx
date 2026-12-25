@@ -4,15 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageSessionPage } from "../../../../../api/types";
 import type { Thread } from "../../../../../api/types";
 import type { ThreadSessionView } from "../../../../../generated/ThreadSessionView";
-import { api as clientApi } from "../../../api";
+import { api as clientApi, readPlanHistory, readSessionPlan } from "../../../api";
 import { createMockApi } from "../../../../../../mock/api";
 import { emptyLog } from "../../../../../product/timeline/projection";
 import { useConnection } from "../../../../../product/state/connection";
 import { useThreadLogs } from "../../../../../product/state/threadLogs";
 import { useUi } from "../../../../../product/state/ui";
 import { ContextMeter } from "../../../composer/view/ComposerExtras";
-import { ChiefPlanDock } from "../../todos/ChiefPlanDock";
+import { ChiefPlanDock, planTodoSteps } from "../../todos/ChiefPlanDock";
 import { WorkerStats } from "../../direct/WorkerStats";
+import { foldPanelSections, jobCountSummary, sessionCounts, taskCountSummary } from "../sessionFold";
+import { buildJobRows, buildTaskRows, buildWorkerRows } from "../sessionRows";
+import { getThreadSession } from "../sessionViewApi";
 import { SessionPanel } from "../SessionPanel";
 
 /**
@@ -33,9 +36,6 @@ const thread: Thread = {
 
 function view(): ThreadSessionView {
   return mock.handle("GET", "/api/crew/threads/t-done/session").body as ThreadSessionView;
-}
-function plan() {
-  return mock.handle("GET", "/api/threads/t-done/session-plan").body as { plan?: { steps: Array<{ completed: boolean; status: string }> } };
 }
 function usageSessions(): UsageSessionPage {
   return mock.handle("GET", "/api/usage/sessions?days=30").body as UsageSessionPage;
@@ -66,27 +66,37 @@ afterEach(() => {
 });
 
 describe("Synthetic-exact source session fixture (#3574)", () => {
-  it("reproduces the exact source counts: 10 to-dos, 8 shared tasks, 12 jobs and 3 workers", () => {
-    const v = view();
-    expect(v.workers).toHaveLength(3);
-    expect(v.workers.map((worker) => worker.worker_thread_id)).toEqual(["w-trace-replay-1", "w-resume-trace-1", "w-resume-check"]);
-    expect(v.shared_tasks).toHaveLength(8);
-    expect(v.shared_tasks.filter((task) => task.state === "completed")).toHaveLength(2);
-    expect(v.shared_tasks.filter((task) => task.state === "in_progress")).toHaveLength(1);
-    expect(v.shared_tasks.filter((task) => task.state === "pending")).toHaveLength(1);
-    expect(v.shared_tasks.filter((task) => task.state === "blocked")).toHaveLength(4);
-    expect(v.background_jobs).toHaveLength(12);
-    expect(v.background_jobs.filter((job) => job.state === "running")).toHaveLength(3);
-    expect(v.background_jobs.filter((job) => job.state === "finished")).toHaveLength(6);
-    expect(v.background_jobs.filter((job) => job.state === "failed")).toHaveLength(2);
-    expect(v.background_jobs.filter((job) => job.state === "stopped")).toHaveLength(1);
+  it("maps the exact source session and plan through production readers and fold summaries", async () => {
+    const v = await getThreadSession("t-done");
+    expect(sessionCounts(v)).toEqual({ workers: 3, tasks: 8, jobs: 12 });
+    expect(taskCountSummary(v.shared_tasks)).toBe("8 · 2 complete · 1 in progress · 4 blocked · 1 pending");
+    expect(jobCountSummary(v.background_jobs)).toBe("12 · 3 running · 9 settled");
 
-    const current = plan();
-    expect(current.plan?.steps).toHaveLength(10);
-    expect(current.plan?.steps.filter((step) => step.completed)).toHaveLength(3);
-    expect(current.plan?.steps.filter((step) => step.status === "in_progress")).toHaveLength(1);
-    const history = mock.handle("GET", "/api/threads/t-done/session-plan/history").body as Array<{ plan?: { steps: unknown[] } }>;
-    expect(history.map((state) => state.plan?.steps.length)).toEqual([10, 8, 11, 11]);
+    const now = Date.parse("2026-12-17T10:00:00.000Z");
+    const workerRows = buildWorkerRows(v.workers, v.shared_tasks, now);
+    expect(workerRows.map((row) => row.worker.worker_thread_id)).toEqual([
+      "w-trace-replay-1",
+      "w-resume-check",
+      "w-resume-trace-1",
+    ]);
+    const folded = foldPanelSections(
+      workerRows,
+      buildTaskRows(v.shared_tasks),
+      buildJobRows(v.background_jobs, v.workers, v.shared_tasks, now),
+    );
+    expect(folded.jobs.rows).toHaveLength(3);
+    expect(folded.jobs.hiddenCount).toBe(9);
+    expect(folded.jobs.hiddenLabel).toBe("6 complete, 2 failed, 1 stopped");
+
+    const current = await readSessionPlan("t-done");
+    const steps = planTodoSteps(current.plan);
+    expect(steps).toHaveLength(10);
+    expect(steps.filter((step) => step.status === "completed")).toHaveLength(3);
+    expect(steps.filter((step) => step.status === "in_progress")).toHaveLength(1);
+    expect(steps.filter((step) => step.status === "pending")).toHaveLength(6);
+
+    const history = await readPlanHistory("t-done");
+    expect(history.map((state) => planTodoSteps(state.plan).length)).toEqual([10, 8, 11, 11]);
   });
 
   it("pins the exact source usage rows and the two-pane readings (Chief 6/141; U2 1/97 in usage)", async () => {

@@ -21,7 +21,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-DEFAULT_BASELINE = Path(__file__).resolve().parent / "test-hygiene-baseline.json"
 
 AGENTS_MAX_LINES = 150
 AGENTS_MAX_BYTES = 8192

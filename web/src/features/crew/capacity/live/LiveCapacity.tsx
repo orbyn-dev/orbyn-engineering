@@ -34,7 +34,15 @@ export function LiveCapacity({
   const projects = useVisibleProjects();
   const failure = useWorkspace((state) => state.projects.error);
   const refresh = useWorkspace((state) => state.refreshProjects);
-  const [chosen, setChosen] = useState<string | null>(initial ?? null);
+  const [pick, setPick] = useState<{ initial: string | undefined; id: string | null }>({
+    initial,
+    id: initial ?? null,
+  });
+  useEffect(() => {
+    setPick({ initial, id: initial ?? null });
+  }, [initial]);
+  const chosen = pick.initial === initial ? pick.id : (initial ?? null);
+  const setChosen = (id: string) => setPick({ initial, id });
   useEffect(() => {
     if (on) void refresh();
   }, [on, refresh]);

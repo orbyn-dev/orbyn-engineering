@@ -9,7 +9,6 @@ import { entryText } from "../view/threadSearch";
 import { callFindText } from "../tools/toolCalls";
 import { forgetOpenState, OpenStateScope } from "../../../ui/openState";
 import { arrangeTimeline, groupWork } from "../../../product/timeline/timeline";
-import { useUi } from "../../../product/state/ui";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { emptyLog } from "../../../product/timeline/projection";
 
@@ -101,7 +100,7 @@ describe("the trail of tool calls", () => {
   });
 
   it("calls a resultless call outcome unknown when its run was interrupted", () => {
-    interrupt();
+    cancelRun();
     render(<Trail items={[make("Bash", { command: "npm run build" }, { result: null, done: false, endedAt: undefined })]} />);
     const row = rows()[0]!;
     expect(row.querySelector(".tic .lucide-minus")).not.toBeNull();
@@ -116,7 +115,7 @@ describe("the trail of tool calls", () => {
   });
 
   it("keeps the bare outcome word for an answered older-log call in a cancelled run", () => {
-    interrupt();
+    cancelRun();
     render(<Trail items={[make("Bash", { command: "npm run build" }, { exitCode: null, result: "built" })]} />);
     expect(rows()[0]).toHaveAccessibleName("npm run build Outcome unknown");
     expect(rows()[0]!.querySelector(".du")).toHaveTextContent(/^Outcome unknown$/);
@@ -133,7 +132,6 @@ describe("the trail of tool calls", () => {
   const ok = (command: string) => make("Bash", { command }, { exitCode: 0 });
   const failed = (command: string) => make("Bash", { command }, { exitCode: 1, result: "1 failed" });
   const noResult = (name: string, args: unknown) => make(name, args, { result: null, done: false, endedAt: undefined });
-  const interrupt = cancelRun;
 
   it("tc-failed-collapsed: counts a collapsed group's failed calls apart and keeps its count, without naming the call or its exit code", () => {
     render(<Trail items={[ok("ls"), failed("npm test")]} />);
@@ -182,7 +180,7 @@ describe("the trail of tool calls", () => {
   });
 
   it("calls a resultless command outcome unknown when its run was interrupted, not no result reported", () => {
-    interrupt();
+    cancelRun();
     render(<Trail items={[ok("ls"), noResult("Bash", { command: "npm run build" })]} />);
     expect(rows()[0]!.querySelector(".tla")).toHaveTextContent("Ran 2 commands · 1 outcome unknown");
     expect(rows()[0]).not.toHaveTextContent("no result reported");
@@ -439,10 +437,6 @@ describe("the trail of tool calls", () => {
   });
 
   it("opens a fetched page in the Browser only for an http or https address", async () => {
-    const showInBrowser = vi.fn();
-    const state = useUi.getState();
-    vi.spyOn(useUi, "getState").mockReturnValue({ ...state, showInBrowser });
-    vi.spyOn(useUi, "getState");
     for (const [url, shown] of [["https://example.com/a", true], ["file:///etc/passwd", false], ["javascript:alert(1)", false], ["chrome://settings", false]] as const) {
       forgetOpenState();
       const view = render(<Trail items={[make("WebFetch", { url }, { result: "text" })]} />);

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
 import { useConnection } from "../../../product/state/connection";
 import { installMockFetch } from "../../../test-support";
-import { bodyOf, REASON_MAX, validTaskId } from "./api";
+import { addReviewLane, bodyOf, REASON_MAX, validTaskId, writesApi } from "./api";
 import { CHECK_THE_TASK, failureText, runWrite, useWrites } from "./store";
 import { ConfirmWrite, WriteStatus } from "./TaskWrite";
 
@@ -172,5 +172,16 @@ describe("a task id that would change the route", () => {
 
   it("accepts the ids the service accepts", () => {
     for (const id of ["b-running", "task_1", "a:b", "x.y", "A1", "x".repeat(96)]) expect(validTaskId(id)).toBe(true);
+  });
+
+  it("rejects Promises asynchronously instead of throwing synchronously on invalid writesApi and addReviewLane inputs", async () => {
+    await expect(writesApi.cancel("../bad", "")).rejects.toMatchObject({ code: "invalid" });
+    await expect(writesApi.retry("../bad")).rejects.toMatchObject({ code: "invalid" });
+    await expect(writesApi.reassign("../bad", "claude")).rejects.toMatchObject({ code: "invalid" });
+    await expect(writesApi.rerun("../bad", "")).rejects.toMatchObject({ code: "invalid" });
+    await expect(writesApi.prove("../bad")).rejects.toMatchObject({ code: "invalid" });
+    await expect(addReviewLane("../bad", { lane: "security" })).rejects.toMatchObject({ code: "invalid" });
+    await expect(addReviewLane("b-running", { lane: "BAD!" })).rejects.toMatchObject({ code: "invalid" });
+    expect(fetched()).toHaveLength(0);
   });
 });

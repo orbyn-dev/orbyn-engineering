@@ -143,7 +143,7 @@ function Figures({ report, narrow, project }: { report: EscapeReport; narrow: bo
 
 const copy = (text: string) => {
   try {
-    void navigator.clipboard.writeText(text);
+    void navigator.clipboard?.writeText(text)?.catch(() => undefined);
   } catch {
     // A page with no clipboard leaves the error on screen to be read.
   }

@@ -14,7 +14,7 @@ import "../../styles/terminalAttention.css";
 import "../../styles/panelStrip.css";
 import "../../styles/review.css";
 import "../../styles/explorer.css";
-import "../../styles/editor.css";
+import "./files/viewer/readOnlyCodeView.css";
 import "../../styles/pages.css";
 import { useRef, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { panelOverlays, useLayoutWidth } from "../../lib/useLayout";

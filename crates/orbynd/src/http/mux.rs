@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use orbyn_core::CoreError;
+use orbyn_core::{CoreError, RawThreadEvent};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
@@ -27,6 +27,9 @@ pub struct Out {
 pub enum Body {
     /// The payload the topic's separate route sends.
     Event(Value),
+    /// A stored thread event streamed via `serde_json::value::RawValue` without
+    /// deserializing into `AgUiEvent` or building a `serde_json::Value` tree.
+    RawThreadEvent(RawThreadEvent),
     /// `resync` (re-read, then subscribe from 0) or `closed` with its reason.
     Control(&'static str, Option<&'static str>),
 }

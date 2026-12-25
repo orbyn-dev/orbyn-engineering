@@ -5,7 +5,6 @@ import {
   ACP_AGENTS,
   acpAgentHooks,
   KIRO_ACP_ARGS,
-  KIRO_COMPACT_METHOD,
   KIRO_CONFIG_IDS,
   normalizeKiroToolCall,
 } from "../../src/families/acpAgents.mjs";
@@ -13,13 +12,9 @@ import { boot } from "./replayAcp.mjs";
 import { kiroAgent, openKiro } from "./replayKiro.mjs";
 import { handshake, settle } from "../support/harness.mjs";
 
-const WORKSPACE = "/work";
-
 // ---------------------------------------------------------------------------------------------
 // Kiro: launch knowledge, config ids and the autopilot never-on rule.
 // ---------------------------------------------------------------------------------------------
-
-const KIRO_AGENT = { command: "kiro-cli", args: [], env: {}, id: "kiro" };
 
 test("kiro: empty args become the V3 launch, and explicit args win", () => {
   assert.deepEqual(KIRO_ACP_ARGS, ["acp", "--agent-engine=v3", "--auth-method=cli"]);
