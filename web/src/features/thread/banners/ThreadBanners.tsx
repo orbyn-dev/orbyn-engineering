@@ -378,7 +378,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
       void startDirect().finally(() => { pending.current = false; setRetrying(false); });
       return;
     }
-    void crew.routeChannelPost(text.trim(), false).then((outcome) => (outcome === "blocked" ? undefined : startDirect()))
+    void crew.routeChannelPost(text.trim()).then((outcome) => (outcome === "blocked" ? undefined : startDirect()))
       .finally(() => { pending.current = false; setRetrying(false); });
   };
   const harnessEngine = engines?.find((entry) => entry.id === "orbyn-harness");
@@ -476,7 +476,7 @@ export function ResendButton({ threadId, seq, label = "Resend" }: { threadId: st
       return;
     }
     void crew
-      .routeChannelPost(text.trim(), false)
+      .routeChannelPost(text.trim())
       .then((outcome) => {
         if (outcome === "blocked") return;
         return startDirect();

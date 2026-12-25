@@ -67,7 +67,7 @@ export function useCrewStopQueue({
       const target = targetOf(bots, botId);
       if (!target) return;
       const request: Confirmation = {
-        threadId, botId, target, name: "delegated bot",
+        threadId, botId, target,
         run: () => current.current === request ? run() : undefined,
       };
       setPendingStop(request);
@@ -87,7 +87,7 @@ export function useCrewStopQueue({
       };
       if (!confirmRequired) return run();
       const request: Confirmation = {
-        threadId, name: "delegated bots",
+        threadId,
         run: () => current.current === request ? run() : undefined,
       };
       setPendingStop(request);

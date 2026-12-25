@@ -465,9 +465,9 @@
   color: var(--color-muted);
   user-select: none;
 }
-.session-tech-details > summary:hover { color: var(--color-textSoft); }
-.session-tech-details > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.session-tech-details > summary:hover,
 .crew-sp-details > summary:hover { color: var(--color-textSoft); }
+.session-tech-details > summary:focus-visible,
 .crew-sp-details > summary:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 .crew-session-panel .crew-sp-details > summary {
   font-size: 12.5px;

@@ -1,5 +1,5 @@
 import { ShieldAlert } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { Project } from "../../api/types";
 import { useLingering, useSettledAfter } from "../../lib/lingering";
@@ -43,9 +43,6 @@ import { clearLiveHumanStop, liveHumanStopOf, useLiveHumanStopsRevision } from "
 import { useCrewStopQueue } from "./crew/continuity/useCrewStopQueue";
 import { cancelledRunStopView } from "../crew";
 import { StoppedRunCard } from "./crew/continuity/StoppedRunCard";
-import type { WorkerRunRead } from "./crew/continuity/RunStateCard";
-import { postDirectBotMessage } from "./crew/session/sessionViewApi";
-import { newClientMessageId } from "./crew/direct/directModel";
 import { EarlierMessages } from "./earlier/EarlierMessages";
 import { FavoriteEditorShortcut } from "./header/OpenInEditor";
 import { ProjectActionShortcuts } from "./header/ProjectActionShortcuts";
@@ -122,7 +119,7 @@ export function ThreadView({ id }: { id: string }) {
   }, [stream]);
   const connection = useConnectionKind();
   const crewChannel = useThreadCrewChannel(id);
-  const { stopBot: stopCrewBot, stopAll: stopCrewAll, bots: crewBots, refresh: refreshCrewChannel } = crewChannel;
+  const { stopBot: stopCrewBot, stopAll: stopCrewAll, bots: crewBots } = crewChannel;
   // A running Continuous policy asks before a human stop; absent/unknown policies keep
   // the existing direct stop. The hook records the in-session human observation when a stop runs.
   const { pendingStop, requestStopBot, requestStopAll, clearPendingStop } = useCrewStopQueue({
@@ -138,32 +135,6 @@ export function ThreadView({ id }: { id: string }) {
     for (const bot of crewBots) if (isDelegatedBotLive(bot)) clearLiveHumanStop(id, bot.bot_id);
   }, [id, crewBots]);
   const goalActive = (crewChannel.goalStatus?.state ?? crewChannel.goal?.state ?? thread?.goal?.status) === "active";
-  // Continue is an explicit direct-bot action (same endpoint/copy as the bot pane's Continue); the
-  // run-state card never silently re-runs and only offers it for a worker with an eligible session.
-  const continueWorker = useCallback(
-    async (worker: WorkerRunRead) => {
-      const botId = worker.bot_id;
-      const projectId = thread?.project_id;
-      if (!botId || !worker.worker_thread_id || !projectId) return;
-      clearLiveHumanStop(id, botId);
-      try {
-        const res = await postDirectBotMessage(id, botId, {
-          project_id: projectId,
-          client_message_id: newClientMessageId(),
-          text: "",
-          action: "continue",
-        });
-        if (res.message.status === "declined") {
-          useUi.getState().pushToast(res.message.reason ?? "Continue was declined.");
-        }
-        refreshCrewChannel();
-      } catch (failure) {
-        useUi.getState().pushToast("Couldn’t continue " + (worker.bot_name ?? "this worker") + ". Try again.");
-        void failure;
-      }
-    },
-    [id, thread?.project_id, refreshCrewChannel],
-  );
   const focusedBot = useBotSessionFocus((state) => state.focused);
   const botPanelTabs = useThreadBotPanelTabs({
     threadId: id,
@@ -428,7 +399,6 @@ export function ThreadView({ id }: { id: string }) {
                     }}
                     onStopAll={requestStopAll}
                     onStopBot={requestStopBot}
-                    onContinueBot={(worker) => void continueWorker(worker)}
                     policy={crewChannel.policy}
                     goalState={crewChannel.goalStatus?.state ?? crewChannel.goal?.state ?? thread?.goal?.status ?? "none"}
                   />
