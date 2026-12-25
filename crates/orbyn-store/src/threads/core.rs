@@ -143,14 +143,40 @@ impl Store {
     /// Live threads, or archived ones, pinned first and then by saved position.
     pub fn list_threads(&self, project_id: Option<&str>, archived: bool) -> Result<Vec<Thread>> {
         let conn = self.reader();
-        let mut statement = conn.prepare(
-            "SELECT * FROM threads
-             WHERE (?1 IS NULL OR project_id = ?1) AND (archived_at IS NOT NULL) = ?2
-             ORDER BY pinned_at IS NULL, position, created_at DESC",
-        )?;
-        let threads = statement
-            .query_map(params![project_id, archived], thread_row)?
-            .collect::<Result<Vec<_>, _>>()?;
+        let threads = match (project_id, archived) {
+            (Some(project_id), false) => conn
+                .prepare(
+                    "SELECT * FROM threads
+                     WHERE project_id = ?1 AND archived_at IS NULL
+                     ORDER BY (pinned_at IS NULL), position, created_at DESC",
+                )?
+                .query_map([project_id], thread_row)?
+                .collect::<Result<Vec<_>, _>>()?,
+            (None, false) => conn
+                .prepare(
+                    "SELECT * FROM threads
+                     WHERE archived_at IS NULL
+                     ORDER BY (pinned_at IS NULL), position, created_at DESC",
+                )?
+                .query_map([], thread_row)?
+                .collect::<Result<Vec<_>, _>>()?,
+            (Some(project_id), true) => conn
+                .prepare(
+                    "SELECT * FROM threads
+                     WHERE project_id = ?1 AND archived_at IS NOT NULL
+                     ORDER BY (pinned_at IS NULL), position, created_at DESC",
+                )?
+                .query_map([project_id], thread_row)?
+                .collect::<Result<Vec<_>, _>>()?,
+            (None, true) => conn
+                .prepare(
+                    "SELECT * FROM threads
+                     WHERE archived_at IS NOT NULL
+                     ORDER BY (pinned_at IS NULL), position, created_at DESC",
+                )?
+                .query_map([], thread_row)?
+                .collect::<Result<Vec<_>, _>>()?,
+        };
         threads
             .into_iter()
             .map(|thread| with_run_state(&conn, thread))
