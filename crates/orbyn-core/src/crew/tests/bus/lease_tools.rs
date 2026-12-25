@@ -242,8 +242,8 @@ async fn a_request_refuses_what_the_core_may_not_grant() {
 #[tokio::test]
 async fn a_request_refuses_a_path_another_member_holds() {
     let d = crate::crew::tests::bus::support::duo().await;
-    let (answer, refused) = d
-        .call(
+    let (answer, refused) =
+        d.w.call(
             &d.ta,
             crate::crew::LEASE_REQUEST_TOOL,
             json!({ "paths": [DOCS], "mode": "read", "expires_at": future() }),

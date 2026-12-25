@@ -48,11 +48,13 @@ async fn two_engines_exchange_a_board_fact_mid_turn() {
 
     // A decides the shape, puts it on the board, and tells B. `beta` takes no input in a turn,
     // so the message waits for B's next one: the record says so and does not say `live`.
-    let (wrote, error) = d.call(&d.ta, "crew_board_write", shape("/parse", 0)).await;
+    let (wrote, error) =
+        d.w.call(&d.ta, "crew_board_write", shape("/parse", 0))
+            .await;
     assert!(!error, "{wrote}");
     assert_eq!(wrote["rev"], 1);
-    let (sent, error) = d
-        .call(
+    let (sent, error) =
+        d.w.call(
             &d.ta,
             "crew_post",
             Duo::fact(&d.mb, "api.shape is on the board"),
@@ -65,22 +67,22 @@ async fn two_engines_exchange_a_board_fact_mid_turn() {
     assert!(d.queued(&wb).is_empty() && d.steered_to(&wb).is_empty());
 
     // B reads what A wrote, with its author and revision, and builds on it.
-    let (read, error) = d
-        .call(&d.tb, "crew_board_read", json!({ "key": "api.shape" }))
-        .await;
+    let (read, error) =
+        d.w.call(&d.tb, "crew_board_read", json!({ "key": "api.shape" }))
+            .await;
     assert!(!error, "{read}");
     assert_eq!(read["fact"]["value"]["route"], "/parse");
     assert_eq!(read["fact"]["rev"], 1);
     assert_eq!(read["fact"]["author"]["member"], json!(d.ma));
-    let (built, error) = d
-        .call(&d.tb, "crew_board_write", shape("/parse/duration", 1))
-        .await;
+    let (built, error) =
+        d.w.call(&d.tb, "crew_board_write", shape("/parse/duration", 1))
+            .await;
     assert!(!error, "{built}");
     assert_eq!(built["rev"], 2);
 
     // B tells A. `alpha` takes input mid-turn, so this one is handed to the running turn.
-    let (sent, error) = d
-        .call(
+    let (sent, error) =
+        d.w.call(
             &d.tb,
             "crew_post",
             Duo::fact(&d.ma, "I moved it to /parse/duration"),
@@ -106,9 +108,9 @@ async fn two_engines_exchange_a_board_fact_mid_turn() {
             .await,
         "board_conflict"
     );
-    let (now, _) = d
-        .call(&d.ta, "crew_board_read", json!({ "key": "api.shape" }))
-        .await;
+    let (now, _) =
+        d.w.call(&d.ta, "crew_board_read", json!({ "key": "api.shape" }))
+            .await;
     assert_eq!(now["fact"]["value"]["route"], "/parse/duration");
     assert!(d.lead_notices().iter().any(|n| n.contains("BoardConflict")));
     assert!(
@@ -152,7 +154,7 @@ async fn the_hop_limit_trips_and_the_lead_resets_the_pair() {
         .enumerate()
     {
         let (token, args) = say(from, to, n as u32);
-        let (answer, error) = d.call(&token, "crew_post", args).await;
+        let (answer, error) = d.w.call(&token, "crew_post", args).await;
         assert!(!error, "{answer}");
     }
     // The fourth message of the pair is refused, whichever way it goes.
@@ -175,8 +177,8 @@ async fn the_hop_limit_trips_and_the_lead_resets_the_pair() {
     // To the lead and to everyone do not count against the pair.
     for n in 0..4 {
         for to in ["lead", "all"] {
-            let (answer, error) = d
-                .call(
+            let (answer, error) =
+                d.w.call(
                     &d.ta,
                     "crew_post",
                     Duo::fact(to, &format!("update {n} {to}")),
@@ -186,9 +188,9 @@ async fn the_hop_limit_trips_and_the_lead_resets_the_pair() {
         }
     }
     // A lead message to everyone resets nothing.
-    let (all, error) = d
-        .call(&d.w.lead_token, "crew_post", Duo::fact("all", "carry on"))
-        .await;
+    let (all, error) =
+        d.w.call(&d.w.lead_token, "crew_post", Duo::fact("all", "carry on"))
+            .await;
     assert!(!error, "{all}");
     let (token, args) = say(&d.tb, &d.ma, 5);
     assert_eq!(
@@ -197,8 +199,8 @@ async fn the_hop_limit_trips_and_the_lead_resets_the_pair() {
     );
 
     // The lead steps in with A: the pair counts again from zero, and trips again at three.
-    let (lead, error) = d
-        .call(
+    let (lead, error) =
+        d.w.call(
             &d.w.lead_token,
             "crew_post",
             Duo::fact(&d.ma, "I read the thread"),
@@ -207,7 +209,7 @@ async fn the_hop_limit_trips_and_the_lead_resets_the_pair() {
     assert!(!error, "{lead}");
     for n in 6..9 {
         let (token, args) = say(&d.tb, &d.ma, n);
-        let (answer, error) = d.call(&token, "crew_post", args).await;
+        let (answer, error) = d.w.call(&token, "crew_post", args).await;
         assert!(!error, "{answer}");
     }
     let (token, args) = say(&d.ta, &d.mb, 9);
@@ -253,9 +255,9 @@ async fn a_message_after_the_run_ends_is_refused() {
     assert_eq!(d.w.core.store.count_crew_posts(&d.a, &d.ma).unwrap(), 0);
 
     // The other run is live, and a lead message to everyone still reaches it.
-    let (answer, error) = d
-        .call(&d.w.lead_token, "crew_post", Duo::fact("all", "B only"))
-        .await;
+    let (answer, error) =
+        d.w.call(&d.w.lead_token, "crew_post", Duo::fact("all", "B only"))
+            .await;
     assert!(!error, "{answer}");
     assert_eq!(answer["delivered"].as_array().unwrap().len(), 1);
 
@@ -300,8 +302,8 @@ async fn an_ask_goes_pending_or_returns_the_answer() {
     let d = duo().await;
     let wa = d.w.worker(&d.a);
 
-    let (pending, error) = d
-        .call(
+    let (pending, error) =
+        d.w.call(
             &d.ta,
             "crew_ask",
             json!({ "to": d.mb, "body": "Which route?", "wait_seconds": 0 }),
@@ -318,8 +320,8 @@ async fn an_ask_goes_pending_or_returns_the_answer() {
     );
 
     // The late answer is an ordinary message to A: handed to its running turn.
-    let (late, error) = d
-        .call(
+    let (late, error) =
+        d.w.call(
             &d.tb,
             "crew_post",
             json!({ "to": d.ma, "kind": "answer", "body": "/parse", "in_reply_to": question }),
@@ -331,16 +333,16 @@ async fn an_ask_goes_pending_or_returns_the_answer() {
         .await;
 
     // A waiting ask gets its answer back itself, and the answer is not also sent to the turn.
-    let (lead, error) = d
-        .call(&d.w.lead_token, "crew_post", Duo::fact(&d.ma, "carry on"))
-        .await;
+    let (lead, error) =
+        d.w.call(&d.w.lead_token, "crew_post", Duo::fact(&d.ma, "carry on"))
+            .await;
     assert!(!error, "{lead}");
     d.w.until("A is handed the lead's message", |_| {
         d.steered_to(&wa).len() == 2
     })
     .await;
     let crew = d.w.task(&d.a).crew_id;
-    let ask = d.call(
+    let ask = d.w.call(
         &d.ta,
         "crew_ask",
         json!({ "to": d.mb, "body": "Second try?", "wait_seconds": 10 }),
@@ -359,7 +361,7 @@ async fn an_ask_goes_pending_or_returns_the_answer() {
         })
         .await
         .expect("the ask's question reached its crew");
-        d.call(
+        d.w.call(
             &d.tb,
             "crew_post",
             json!({ "to": d.ma, "kind": "answer", "body": "yes", "in_reply_to": id }),
@@ -411,9 +413,9 @@ async fn an_expired_lease_blocks_no_other_member() {
         d.w.start(brief(json!({ "outcome": "Same files, later." })), key())
             .await;
     assert!(!error, "{third}");
-    let (sent, error) = d
-        .call(&d.ta, "crew_post", Duo::fact("lead", "still on it"))
-        .await;
+    let (sent, error) =
+        d.w.call(&d.ta, "crew_post", Duo::fact("lead", "still on it"))
+            .await;
     assert!(!error, "{sent}");
 }
 
@@ -442,21 +444,21 @@ async fn a_lead_message_to_one_member_is_recorded_with_every_pair_it_re_armed() 
         (&d.tb, &d.ma, "two"),
         (&d.ta, &mc, "three"),
     ] {
-        let (answer, error) = d.call(token, "crew_post", Duo::fact(to, text)).await;
+        let (answer, error) = d.w.call(token, "crew_post", Duo::fact(to, text)).await;
         assert!(!error, "{answer}");
     }
     let crew = d.w.task(&d.a).crew_id;
     assert!(d.w.core.store.crew_bus_events(&crew).unwrap().is_empty());
 
     let secret_text = "private words for the lead to A";
-    let (lead, error) = d
-        .call(&d.w.lead_token, "crew_post", Duo::fact(&d.ma, secret_text))
-        .await;
+    let (lead, error) =
+        d.w.call(&d.w.lead_token, "crew_post", Duo::fact(&d.ma, secret_text))
+            .await;
     assert!(!error, "{lead}");
     // A message to everyone resets nothing and is not recorded.
-    let (all, error) = d
-        .call(&d.w.lead_token, "crew_post", Duo::fact("all", "carry on"))
-        .await;
+    let (all, error) =
+        d.w.call(&d.w.lead_token, "crew_post", Duo::fact("all", "carry on"))
+            .await;
     assert!(!error, "{all}");
 
     let events = d.w.core.store.crew_bus_events(&crew).unwrap();

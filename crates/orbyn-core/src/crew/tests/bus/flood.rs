@@ -38,8 +38,8 @@ async fn a_flood_of_held_messages_costs_no_prompt() {
     // A holds 14 messages for the lead (idle); the lead holds 14 for B (its engine takes no input).
     // (The lead's own calls would collect what is held for it, so its messages go first.)
     for n in 0..14 {
-        let (sent, error) = d
-            .call(
+        let (sent, error) =
+            d.w.call(
                 &d.w.lead_token,
                 "crew_post",
                 Duo::fact(&d.mb, &big(100 + n)),
@@ -49,7 +49,9 @@ async fn a_flood_of_held_messages_costs_no_prompt() {
         assert_eq!(delivered_to(&sent, &d.mb)["mode"], "held", "{sent}");
     }
     for n in 0..14 {
-        let (sent, error) = d.call(&d.ta, "crew_post", Duo::fact("lead", &big(n))).await;
+        let (sent, error) =
+            d.w.call(&d.ta, "crew_post", Duo::fact("lead", &big(n)))
+                .await;
         assert!(!error, "{sent}");
     }
     let crew = d.w.task(&d.a).crew_id;
@@ -106,9 +108,9 @@ async fn a_flood_of_held_messages_costs_no_prompt() {
     );
 
     // The tool-result inbox is capped the same way.
-    let (read, _) = d
-        .call(&d.tb, "crew_board_read", json!({ "key": "none" }))
-        .await;
+    let (read, _) =
+        d.w.call(&d.tb, "crew_board_read", json!({ "key": "none" }))
+            .await;
     assert!(read["inbox"].as_array().unwrap().len() <= 11);
     let before_launch = held(&d.mb);
     assert!((1..14).contains(&before_launch));

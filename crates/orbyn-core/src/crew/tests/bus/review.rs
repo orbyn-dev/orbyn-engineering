@@ -51,11 +51,13 @@ async fn a_crew_message_starts_no_turn_and_is_never_the_persons_input() {
     let before = roles(&d, &wa).len();
 
     // To the lead (idle) and to the worker whose engine takes no input: held, nothing runs.
-    let (to_lead, _) = d
-        .call(&d.ta, "crew_post", Duo::fact("lead", "for the lead"))
-        .await;
+    let (to_lead, _) =
+        d.w.call(&d.ta, "crew_post", Duo::fact("lead", "for the lead"))
+            .await;
     assert_eq!(delivered_to(&to_lead, "lead")["mode"], "held");
-    let (to_b, _) = d.call(&d.ta, "crew_post", Duo::fact(&d.mb, "for B")).await;
+    let (to_b, _) =
+        d.w.call(&d.ta, "crew_post", Duo::fact(&d.mb, "for B"))
+            .await;
     assert_eq!(delivered_to(&to_b, &d.mb)["mode"], "held");
     // A refusal told to the lead takes the same road.
     assert_eq!(
@@ -79,7 +81,9 @@ async fn a_crew_message_starts_no_turn_and_is_never_the_persons_input() {
     }
 
     // A running turn that takes input is steered, under the crew's role.
-    let (to_a, _) = d.call(&d.tb, "crew_post", Duo::fact(&d.ma, "for A")).await;
+    let (to_a, _) =
+        d.w.call(&d.tb, "crew_post", Duo::fact(&d.ma, "for A"))
+            .await;
     assert_eq!(delivered_to(&to_a, &d.ma)["mode"], "live");
     let seen = roles(&d, &wa);
     assert_eq!(seen.len(), before + 1);
@@ -101,8 +105,8 @@ async fn a_crew_message_starts_no_turn_and_is_never_the_persons_input() {
         .move_crew_task(&d.a, "verifying", None)
         .unwrap();
     let steered = d.steered_to(&wa).len();
-    let (late, _) = d
-        .call(
+    let (late, _) =
+        d.w.call(
             &d.tb,
             "crew_post",
             Duo::fact(&d.ma, "too late for the turn"),
@@ -113,18 +117,18 @@ async fn a_crew_message_starts_no_turn_and_is_never_the_persons_input() {
     assert!(d.queued(&wa).is_empty());
 
     // The recipient reads what is held in the result of its next bus tool call, and only once.
-    let (read, _) = d
-        .call(&d.ta, "crew_board_read", json!({ "key": "none" }))
-        .await;
+    let (read, _) =
+        d.w.call(&d.ta, "crew_board_read", json!({ "key": "none" }))
+            .await;
     let inbox = read["inbox"].as_array().unwrap();
     let held = one(inbox, "held message in the inbox");
     assert!(
         held.as_str().unwrap().contains("too late for the turn"),
         "{read}"
     );
-    let (again, _) = d
-        .call(&d.ta, "crew_board_read", json!({ "key": "none" }))
-        .await;
+    let (again, _) =
+        d.w.call(&d.ta, "crew_board_read", json!({ "key": "none" }))
+            .await;
     assert!(again.get("inbox").is_none());
     let modes: Vec<String> =
         d.w.core
@@ -137,9 +141,9 @@ async fn a_crew_message_starts_no_turn_and_is_never_the_persons_input() {
     assert_eq!(modes, ["live", "held", "tool_result"]);
 
     // The lead reads its notices the same way.
-    let (lead, _) = d
-        .call(&d.w.lead_token, "crew_board_read", json!({ "key": "none" }))
-        .await;
+    let (lead, _) =
+        d.w.call(&d.w.lead_token, "crew_board_read", json!({ "key": "none" }))
+            .await;
     assert_eq!(lead["inbox"].as_array().unwrap().len(), 2, "{lead}");
 }
 
@@ -152,7 +156,7 @@ async fn board_writes_count_as_posts_and_a_key_has_a_revision_cap() {
     let write =
         |rev: u64| json!({ "key": "k", "class": "observation", "value": rev, "base_rev": rev });
     for rev in 0..3 {
-        let (done, error) = d.call(&d.ta, "crew_board_write", write(rev)).await;
+        let (done, error) = d.w.call(&d.ta, "crew_board_write", write(rev)).await;
         assert!(!error, "{done}");
     }
     assert_eq!(
@@ -184,7 +188,7 @@ async fn board_writes_count_as_posts_and_a_key_has_a_revision_cap() {
     let d = duo().await;
     for rev in 0..16u64 {
         let token = if rev % 2 == 0 { &d.ta } else { &d.tb };
-        let (done, error) = d.call(token, "crew_board_write", write(rev)).await;
+        let (done, error) = d.w.call(token, "crew_board_write", write(rev)).await;
         assert!(!error, "{rev}: {done}");
     }
     assert_eq!(
@@ -201,7 +205,7 @@ async fn text_stored_before_a_key_is_checked_again_when_it_leaves() {
     let d = duo().await;
     let (wa, crew) = (d.w.worker(&d.a), d.w.task(&d.a).crew_id);
     let body = format!("I ran echo {NEEDLE} and it passed");
-    let (live, error) = d.call(&d.tb, "crew_post", Duo::fact(&d.ma, &body)).await;
+    let (live, error) = d.w.call(&d.tb, "crew_post", Duo::fact(&d.ma, &body)).await;
     assert!(!error, "{live}");
     assert_eq!(delivered_to(&live, &d.ma)["mode"], "live", "{live}");
     // A's task is verifying from here on, so what B sends A is held.
@@ -209,24 +213,24 @@ async fn text_stored_before_a_key_is_checked_again_when_it_leaves() {
         .store
         .move_crew_task(&d.a, "verifying", None)
         .unwrap();
-    let (for_a, _) = d
-        .call(
+    let (for_a, _) =
+        d.w.call(
             &d.tb,
             "crew_post",
             Duo::fact(&d.ma, &format!("{body} for A")),
         )
         .await;
     assert_eq!(delivered_to(&for_a, &d.ma)["mode"], "held");
-    let _ = d.call(&d.ta, "crew_post", Duo::fact(&d.mb, &body)).await;
-    let _ = d
-        .call(
+    let _ = d.w.call(&d.ta, "crew_post", Duo::fact(&d.mb, &body)).await;
+    let _ =
+        d.w.call(
             &d.ta,
             "crew_post",
             Duo::fact(&d.mb, &format!("{body} again")),
         )
         .await;
-    let (fact, error) = d
-        .call(
+    let (fact, error) =
+        d.w.call(
             &d.ta,
             "crew_board_write",
             json!({ "key": "ran", "class": "observation", "value": body, "base_rev": 0 }),
@@ -234,15 +238,15 @@ async fn text_stored_before_a_key_is_checked_again_when_it_leaves() {
         .await;
     assert!(!error, "{fact}");
     // Not a worker, but a question and its answer, stored while the text was allowed.
-    let (asked, _) = d
-        .call(
+    let (asked, _) =
+        d.w.call(
             &d.ta,
             "crew_ask",
             json!({ "to": "lead", "body": "ok?", "wait_seconds": 0 }),
         )
         .await;
-    let (answered, error) = d
-        .call(
+    let (answered, error) =
+        d.w.call(
             &d.w.lead_token,
             "crew_post",
             json!({ "to": d.ma, "kind": "answer", "body": body, "in_reply_to": asked["question"] }),
@@ -294,9 +298,9 @@ async fn text_stored_before_a_key_is_checked_again_when_it_leaves() {
         prompt.contains("withheld") && !alive(&prompt),
         "the prompt leaked"
     );
-    let (read, _) = d
-        .call(&d.ta, "crew_board_read", json!({ "key": "none" }))
-        .await;
+    let (read, _) =
+        d.w.call(&d.ta, "crew_board_read", json!({ "key": "none" }))
+            .await;
     let inbox = read["inbox"].to_string();
     assert!(
         inbox.contains("withheld") && !alive(&inbox),
@@ -309,9 +313,9 @@ async fn text_stored_before_a_key_is_checked_again_when_it_leaves() {
             .await,
         "answer_key_forbidden"
     );
-    let (lead, error) = d
-        .call(&d.w.lead_token, "crew_board_read", json!({ "key": "ran" }))
-        .await;
+    let (lead, error) =
+        d.w.call(&d.w.lead_token, "crew_board_read", json!({ "key": "ran" }))
+            .await;
     assert!(!error && lead["fact"]["rev"] == 1);
 
     // An ask returns an answer that the keys now cover as a notice.
@@ -334,15 +338,15 @@ async fn answered_view_fails_closed_when_crew_key_needles_store_errors() {
     let d = duo().await;
     let crew = d.w.task(&d.a).crew_id;
     let secret_body = "guarded-answer-body-must-not-leak";
-    let (asked, _) = d
-        .call(
+    let (asked, _) =
+        d.w.call(
             &d.ta,
             "crew_ask",
             json!({ "to": "lead", "body": "status?", "wait_seconds": 0 }),
         )
         .await;
-    let (answered, error) = d
-        .call(
+    let (answered, error) =
+        d.w.call(
             &d.w.lead_token,
             "crew_post",
             json!({
@@ -407,8 +411,8 @@ async fn crew_ask_to_lead_does_not_leak_waiting_when_key_needles_fail() {
         .execute_batch("DROP TABLE crew_answer_keys")
         .unwrap();
 
-    let (_, error) = d
-        .call(
+    let (_, error) =
+        d.w.call(
             &d.ta,
             "crew_ask",
             json!({ "to": "lead", "body": "status?", "wait_seconds": 0 }),
