@@ -177,4 +177,18 @@ describe("workflow-readonly", () => {
     expect(updateSpy).not.toHaveBeenCalled();
     expect(deleteSpy).not.toHaveBeenCalled();
   });
+
+  it("renders a UseDialog render failure once as an alert instead of duplicating it in field-hint", async () => {
+    const fixtures = libraryFixtures();
+    fixtures.workflows[0]!.params = [];
+    const mock = createLibraryMock({ fixtures });
+    vi.spyOn(mock, "renderWorkflow").mockRejectedValue(new Error("Render preview failed."));
+    const { user } = await mount(mock);
+
+    await openPersonalItem(user, "Test one package");
+    await user.click(screen.getByRole("button", { name: "Run…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn’t build the text.");
+    expect(within(dialog).getAllByText("Couldn’t build the text.")).toHaveLength(1);
+  });
 });

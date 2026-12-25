@@ -112,6 +112,9 @@ export function LivePillView({
       setState((prev) => ({
         ...prev,
         mode: nativeState.mode,
+        ...(nativeState.mode === "voice" && prev.voicePhase === "idle"
+          ? { voicePhase: "listening" }
+          : {}),
       }));
     });
 

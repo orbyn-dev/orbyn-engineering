@@ -302,4 +302,20 @@ describe("LivePillView", () => {
     });
     expect(stopTtsSpy).not.toHaveBeenCalled();
   });
+
+  it("sets voicePhase to listening when initial invokeLivePillState returns mode voice", async () => {
+    installMockTauriBridge({
+      onInvoke: (command) => {
+        if (command === "live_pill_state") return Promise.resolve({ visible: true, mode: "voice" });
+        return undefined;
+      },
+    });
+    render(<LivePillView />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("live-pill")).toHaveAttribute("data-mode", "voice");
+    expect(screen.getByTestId("live-pill-orb")).toHaveAttribute("data-active", "true");
+  });
 });

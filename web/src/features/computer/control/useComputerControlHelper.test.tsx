@@ -6,6 +6,7 @@ import { ComputerControlBar } from "./ComputerControlBar";
 import {
   DOUBLE_ESC_WINDOW_MS,
   isComputerSafetyHelperOwned,
+  listenComputerEvent,
   setComputerSafetyHelperOwned,
 } from "./computerSafety";
 import { resetComputerControlStore, useComputerControlStore } from "./useComputerControl";
@@ -177,5 +178,18 @@ describe("useComputerControl cold-launch helper safety bootstrap", () => {
       for (let i = 0; i < 6; i += 1) await Promise.resolve();
     });
     expect(updateConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("listenComputerEvent catches synchronous invoke throws and unregisters callbackId", async () => {
+    const unregisterCallback = vi.fn();
+    (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {
+      transformCallback: () => 42,
+      unregisterCallback,
+      invoke: () => { throw new Error("bridge unavailable"); },
+    };
+    const cleanup = listenComputerEvent("computer:paused_by_human", () => undefined);
+    expect(typeof cleanup).toBe("function");
+    await vi.waitFor(() => expect(unregisterCallback).toHaveBeenCalledWith(42));
+    cleanup();
   });
 });
