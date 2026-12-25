@@ -146,3 +146,57 @@ fn migration_160_replay_and_restart_preserve_handoffs_across_rollback_and_failed
             .unwrap()
     );
 }
+
+fn seed_sessions(store: &Store, thread: &str) -> ProviderThreadSessionWatermark {
+    let run = crate::tests::running(store, thread);
+    store.set_engine_session(&run, "old").unwrap();
+    store.finish_run(&run, RunState::Completed, None).unwrap();
+    let active = ProviderThreadSessionWatermark {
+        thread_id: thread.into(),
+        engine: store.thread(thread).unwrap().engine,
+        engine_session: Some("old".into()),
+        last_seen_run_ordinal: 1,
+        last_seen_seq: store.latest_seq(thread).unwrap(),
+        last_used_tokens: None,
+        last_max_tokens: None,
+        auto_compact_threshold: None,
+        updated_at: "2026-12-21T00:00:02Z".into(),
+    };
+    store.upsert_provider_session_watermark(&active).unwrap();
+    let other = ProviderThreadSessionWatermark {
+        engine: "claude".into(),
+        engine_session: Some("keep".into()),
+        ..active
+    };
+    store.upsert_provider_session_watermark(&other).unwrap();
+    other
+}
+
+#[test]
+fn manual_restart_keeps_the_handoff_and_only_other_providers_sessions() {
+    let f = fixture();
+    let other = seed_sessions(&f.store, &f.thread);
+    f.store.set_handoff(&f.thread, "carry forward").unwrap();
+    assert_eq!(f.store.engine_session(&f.thread).unwrap(), None);
+    assert_eq!(
+        f.store.pending_handoff(&f.thread).unwrap().as_deref(),
+        Some("carry forward")
+    );
+    assert_eq!(
+        f.store.list_provider_session_watermarks(&f.thread).unwrap(),
+        vec![other]
+    );
+}
+
+#[test]
+fn clean_retry_forgets_only_the_active_providers_session() {
+    let f = fixture();
+    let other = seed_sessions(&f.store, &f.thread);
+    f.store.clear_engine_session(&f.thread).unwrap();
+    assert_eq!(f.store.engine_session(&f.thread).unwrap(), None);
+    assert_eq!(f.store.pending_handoff(&f.thread).unwrap(), None);
+    assert_eq!(
+        f.store.list_provider_session_watermarks(&f.thread).unwrap(),
+        vec![other]
+    );
+}

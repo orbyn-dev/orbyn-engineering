@@ -401,7 +401,7 @@ impl Store {
                 "UPDATE threads SET handoff = ?2, engine_session = NULL WHERE id = ?1",
                 params![thread_id, handoff],
             )?;
-            Ok(())
+            Self::forget_active_session_watermark(tx, thread_id)
         })
     }
 
