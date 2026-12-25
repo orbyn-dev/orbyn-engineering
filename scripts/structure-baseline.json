@@ -296,7 +296,7 @@
     "web/src/styles/composer.css": 634,
     "web/src/styles/thread-panels.css": 602,
     "web/src/styles/toolcalls.css": 655,
-    "web/tools/pr-preview/catalog.mjs": 1653
+    "web/tools/pr-preview/catalog.mjs": 1543
   },
   "folders": {
     "crates/orbyn-contracts/src/crew/channel": 17,
