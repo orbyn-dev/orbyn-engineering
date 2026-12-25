@@ -20,13 +20,6 @@ function previewHref(place: CrewPlace): string {
       return "#/preview/crew/escape-dashboard";
     case "escape":
       return `#/preview/crew/escape-detail${q(place.id)}`;
-    case "backtest":
-      // The live backtest page is retired; the Preview Settings link returns to the sample settings frame.
-      return "#/preview/crew/backtest-settings";
-    case "estimate":
-      return "#/preview/crew/backtest-estimate";
-    case "report":
-      return `#/preview/crew/backtest-report${q(place.id)}`;
   }
 }
 

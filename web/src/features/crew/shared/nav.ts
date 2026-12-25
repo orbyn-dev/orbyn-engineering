@@ -11,10 +11,7 @@ export type CrewPlace =
   | { page: "escapes"; project?: string }
   | { page: "possible"; project?: string }
   | { page: "escape-dashboard"; project?: string }
-  | { page: "escape"; id: string }
-  | { page: "backtest" }
-  | { page: "estimate" }
-  | { page: "report"; id: string };
+  | { page: "escape"; id: string };
 
 /** Where a place lives in the app: a Settings › Crew page, so the browser's Back returns to the page the person came from. */
 export function appHref(place: CrewPlace): string {
@@ -22,7 +19,7 @@ export function appHref(place: CrewPlace): string {
   const route: Route = { name: "settings", section: "crew", crewPage: place.page };
   if (place.page === "coverage") return routeHref({ ...route, ...(place.project !== undefined ? { repo: place.project } : {}), ...(place.from ? { from: place.from } : {}), ...(place.area ? { area: place.area } : {}) });
   if ((place.page === "capacity" || place.page === "escapes" || place.page === "possible" || place.page === "escape-dashboard") && place.project !== undefined) return routeHref({ ...route, repo: place.project });
-  if (place.page === "escape" || place.page === "report") return routeHref({ ...route, id: place.id });
+  if (place.page === "escape") return routeHref({ ...route, id: place.id });
   return routeHref(route);
 }
 
