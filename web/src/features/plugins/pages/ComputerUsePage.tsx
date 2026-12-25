@@ -54,7 +54,7 @@ function AppIcon({
   const fallback = monogram ?? (name.trim().slice(0, 1) || "?").toUpperCase();
   return (
     <span className="plugins-grant-icon" aria-hidden>
-      {safeSrc ? <img src={safeSrc} alt="" /> : fallback}
+      {safeSrc ? <img src={safeSrc} alt="" width={36} height={36} /> : fallback}
     </span>
   );
 }

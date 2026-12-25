@@ -29,7 +29,7 @@
       /* The window's title bar is merged into the page on macOS, so the top strip drags it. */
       .drag { position: fixed; top: 0; left: 0; right: 0; height: 44px; }
       @keyframes orbyn-arrive { from { opacity: 0; } to { opacity: 1; } }
-      .starting .mark { animation: orbyn-arrive 140ms ease-out 400ms both; }
+      .starting .mark { animation: orbyn-arrive 140ms ease-out both; }
       .starting .stage { position: absolute; inset-block-start: calc(50% + 42px); animation: orbyn-arrive 140ms ease-out 2s both; }
       @media (prefers-reduced-motion: reduce) {
         .starting .mark, .starting .stage { animation-duration: 0s; }

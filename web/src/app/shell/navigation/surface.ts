@@ -1,4 +1,5 @@
-import { useIdeMode } from "../../../features/ide";
+// eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling the full ide barrel into initial boot
+import { useIdeMode } from "../../../features/ide/ideModeStore";
 import type { Route } from "../../../product/state/route";
 
 export function inCode() {

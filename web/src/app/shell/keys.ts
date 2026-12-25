@@ -3,14 +3,18 @@ import { useEffect, useRef } from "react";
 import { api, setSlowRequestHandler } from "../../api/client";
 import { canSendPersonKey } from "../../api/personKey";
 import { inDesktopApp, zoomKeyAction } from "../../api/shell";
-import { releaseUndoShortcut, undoHasShortcut, undoLatest, useUndoNotice } from "../../features/workspace";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the full workspace barrel into initial boot
+import { releaseUndoShortcut, undoHasShortcut, undoLatest, useUndoNotice } from "../../features/workspace/sidebar/threadUndo";
 import { isMacClient } from "../../lib/platform";
 import { useAsync } from "../../lib/useAsync";
 import { actionIdFromCommand } from "../../product/composer/actionCommand";
 import { navigate, parseRoute, type Route } from "../../product/state/route";
 import { useRecentThreads } from "../../product/state/navigation/recentThreads";
 import { useUi } from "../../product/state/ui";
-import { DEFAULT_VOICE_HOTKEY, isNativeVoiceHotkeyRegistered, matchesVoiceHotkey, useVoiceStore } from "../../features/voice";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling voice overlay/crew barrels into initial boot
+import { DEFAULT_VOICE_HOTKEY, matchesVoiceHotkey } from "../../features/voice/api/voiceBridge";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling voice overlay/crew barrels into initial boot
+import { isNativeVoiceHotkeyRegistered, useVoiceStore } from "../../features/voice/state/voiceStore";
 import { FALLBACK_RULES, actionShortcutAllowed, isReservedCloseEvent, matchesKey, ruleMatches, runHandlers, setActiveKeybindingRules, setTerminalRules, useCommand, whenHolds, type WhenContext } from "../../product/shell/shortcuts";
 import { SCREEN_SHARE_PRIVACY_SHORTCUT } from "../../lib/privacy/screenSharePrivacy";
 import { PANEL_KEYS, editing, openThread, runShellCommand } from "./commands";

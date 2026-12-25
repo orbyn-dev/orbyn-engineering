@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Thread } from "../../../api/types";
 import type { DelegatedBotSummary as WireDelegatedBotSummary } from "../../../generated/DelegatedBotSummary";
@@ -8,13 +8,12 @@ import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { readCrewThreadBotsSafe, useBotSessionFocus } from "../../crew";
+import * as crewShell from "../../crew/shell";
+import { installCrewShell } from "../crewShell";
 import { Sidebar } from "./Sidebar";
-import { renderHook } from "@testing-library/react";
 import {
-  deriveChiefState,
-  excludeNestedSubagents,
-  inferBotRole,
-  isChiefOfStaffBot,
+  deriveChiefState, excludeNestedSubagents,
+  inferBotRole, isChiefOfStaffBot,
   isNestedSubagentThread,
   mapThreadToBotState,
   mapWireBotRole,
@@ -25,6 +24,7 @@ import {
   useThreadBots,
   visibleParentIdsOf,
 } from "./threadBots";
+installCrewShell(crewShell);
 
 const lifecycle = (patch: Partial<ThreadLifecycle> = {}): ThreadLifecycle => ({
   pinned_at: null,

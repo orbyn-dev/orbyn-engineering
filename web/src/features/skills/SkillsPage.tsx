@@ -1,4 +1,5 @@
 import { Book, Search, X } from "lucide-react";
+import "../../styles/pages.css";
 import { useEffect, useRef, useState } from "react";
 import type { SkillSummary } from "../../generated/SkillSummary";
 import { useWaited } from "../../lib/motion";

@@ -127,7 +127,7 @@ test("the file picker works before saved keybindings arrive", async ({ page }) =
     const palette = page.getByRole("dialog", { name: "Command palette" });
     await expect(palette).toBeVisible();
     await palette.getByRole("combobox", { name: "Search" }).fill("notes.md");
-    await palette.getByRole("button", { name: /notes.md/ }).click();
+    await palette.getByRole("option", { name: /notes.md/ }).click();
     await expect(page.locator(".file-preview strong")).toHaveText("bold");
   } finally {
     releaseKeybindings();
@@ -142,7 +142,7 @@ test("files preview by kind, keep the source, and save safely", async ({ page })
     await page.keyboard.press("ControlOrMeta+p");
     const box = page.getByRole("dialog", { name: "Command palette" }).getByRole("combobox", { name: "Search" });
     await box.fill(name);
-    await page.getByRole("dialog", { name: "Command palette" }).getByRole("button", { name: new RegExp(name) }).click();
+    await page.getByRole("dialog", { name: "Command palette" }).getByRole("option", { name: new RegExp(name) }).click();
   };
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
 

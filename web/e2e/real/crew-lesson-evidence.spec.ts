@@ -117,7 +117,7 @@ test("a seeded escape lesson's card links its escape evidence to Escapes and sho
   const row = page.locator(".cx-lsrow").filter({ hasText: text });
   await expect(row).toBeVisible({ timeout: PAGE_READY });
   const detailRead = read(page, lessonPath(id));
-  await row.getByRole("button", { name: "Open", exact: true }).click();
+  await row.getByRole("button", { name: /^Open lesson:/ }).click();
   const detailResponse = await answered(detailRead, `GET ${lessonPath(id)}`);
   expect(((await detailResponse.json()) as LessonDetail).lesson.id).toBe(id);
   await expect(page.getByRole("heading", { name: /^Crew › Lesson/ })).toBeVisible({ timeout: PAGE_READY });

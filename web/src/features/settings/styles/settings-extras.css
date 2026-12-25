@@ -32,8 +32,8 @@
   .settings-head {
     padding: 8px 20px 6px;
   }
-  .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
-    padding-right: 20px;
+  .shell:has(> .titlebar[data-nav="shown"][data-bar="float"]) .settings-page .settings-head {
+    padding-right: max(20px, calc(var(--bar-end-w, 0px) + 14px + 12px));
   }
   .settings-body {
     padding: 6px 20px 76px;

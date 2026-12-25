@@ -6,7 +6,7 @@ import { fake } from "./families/fake.mjs";
 import { museFamily } from "./families/muse.mjs";
 import { opencodeFamily } from "./families/opencode.mjs";
 import { piFamily } from "./families/pi.mjs";
-import { importSdk } from "./sdkLocation.mjs";
+import { importSdk, sdkPresent } from "./sdkLocation.mjs";
 
 const families = {
   fake,
@@ -28,6 +28,7 @@ const familyEnabled = (key) => !["0", "false"].includes(process.env[key]);
 // Cursor is enabled by default; set ORBYN_ENGINE_HOST_CURSOR=0 or =false to opt out. The key, if any, is only CURSOR_API_KEY in the environment the core passes at spawn.
 if (familyEnabled("ORBYN_ENGINE_HOST_CURSOR")) {
   families.cursor = cursorFamily({
+    probeSdk: () => sdkPresent(process.env.ORBYN_CURSOR_SDK_MODULE, "@cursor/sdk"),
     loadSdk: () =>
       sdkImport(process.env.ORBYN_CURSOR_SDK_MODULE, "@cursor/sdk").catch((cause) => {
         throw Object.assign(new Error("The Cursor SDK is not available in this build.", { cause }), { kind: "unsupported" });

@@ -75,15 +75,15 @@ it("welcome-reopen: the command palette has a Welcome steps command, and the Wel
   const onClose = vi.fn();
   render(<CommandPalette start="root" onClose={onClose} />);
   await user.type(await screen.findByRole("combobox"), "welcome");
-  expect(await screen.findByRole("button", { name: /^Welcome$/ })).toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /^Welcome steps/ }));
+  expect(await screen.findByRole("option", { name: /^Welcome$/ })).toBeInTheDocument();
+  await user.click(screen.getByRole("option", { name: /^Welcome steps/ }));
   expect(useUi.getState().welcomeStep).toBe(4);
   expect(onClose).toHaveBeenCalled();
   expect(window.location.hash).toBe("#/");
   window.location.hash = "#/settings/general";
   render(<CommandPalette start="root" onClose={onClose} />);
   await user.type((await screen.findAllByRole("combobox")).at(-1)!, "welcome");
-  await user.click((await screen.findAllByRole("button", { name: /^Welcome$/ })).at(-1)!);
+  await user.click((await screen.findAllByRole("option", { name: /^Welcome$/ })).at(-1)!);
   expect(window.location.hash).toBe("#/welcome");
 });
 

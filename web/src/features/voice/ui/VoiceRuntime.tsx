@@ -9,7 +9,11 @@ import {
 } from "../api/voiceBridge";
 import { useLiveVoiceCallStore } from "../state/liveVoiceCallStore";
 import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
-import { useVoiceStore } from "../state/voiceStore";
+import {
+  isNativeVoiceHotkeyRegistered,
+  setNativeVoiceHotkeyRegistered,
+  useVoiceStore,
+} from "../state/voiceStore";
 
 export interface VoiceRuntimeProps {
   threadId?: string;
@@ -31,8 +35,7 @@ function popOutVoicePillIfUnfocused(): void {
   }
 }
 
-let nativeHotkeyRegistered = false;
-export const isNativeVoiceHotkeyRegistered = (): boolean => nativeHotkeyRegistered;
+export { isNativeVoiceHotkeyRegistered };
 
 /** Headless voice runtime mounted alongside `FloatingVoicePill` in the app shell. */
 export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
@@ -78,12 +81,15 @@ export function VoiceRuntime({ threadId }: VoiceRuntimeProps = {}) {
     const nextHotkey = voiceEnabled ? hotkey || DEFAULT_VOICE_HOTKEY : "";
     const pushToTalk = voiceMode === "push_to_talk";
     void configureNativeVoiceHotkey(nextHotkey, pushToTalk).then((registered) => {
-      if (active) nativeHotkeyRegistered = nativeHotkeyRegisteredRef.current = registered;
+      if (active) {
+        nativeHotkeyRegisteredRef.current = registered;
+        setNativeVoiceHotkeyRegistered(registered);
+      }
     });
     return () => {
       active = false;
       nativeHotkeyRegisteredRef.current = false;
-      nativeHotkeyRegistered = false;
+      setNativeVoiceHotkeyRegistered(false);
       void configureNativeVoiceHotkey("", false);
     };
   }, [voiceEnabled, hotkey, voiceMode]);

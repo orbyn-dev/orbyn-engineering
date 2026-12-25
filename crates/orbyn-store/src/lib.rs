@@ -162,6 +162,7 @@ pub struct Store {
         Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
     /// In-memory-only cache of active decrypted Vault secret needles for automatic redaction.
     pub(crate) vault_needles: governance::vault::VaultRedactionCache,
+    pub(crate) revisions: db::revisions::WriteRevisions,
 }
 
 pub struct NewThread {

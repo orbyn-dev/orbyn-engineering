@@ -192,6 +192,7 @@ impl Core {
         self.stop_live_talker().await;
         self.computer.shutdown().await;
         crate::operations::telemetry_export::finish().await;
+        self.store.optimize();
     }
 
     fn cursor_host_pool(&self) -> Result<std::sync::Arc<crate::agents::driver::host::Pool>> {

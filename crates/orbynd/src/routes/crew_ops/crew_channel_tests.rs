@@ -567,5 +567,8 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
     assert!(!parent_run_after_all.state.is_terminal());
 }
 
+#[path = "channel/bots_summary_tests.rs"]
+mod bots_summary;
+
 #[path = "crew_futures_tests.rs"]
 mod futures;

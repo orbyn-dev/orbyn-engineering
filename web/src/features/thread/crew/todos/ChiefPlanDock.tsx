@@ -59,8 +59,7 @@ export function ChiefPlanDock({ threadId }: { threadId: string }) {
     ) : null;
   return (
     <div className="crew-chief-plan">
-      {actions ? <div className="crew-chief-plan-actions">{actions}</div> : null}
-      <ToDoDock steps={steps} title="To-dos" />
+      <ToDoDock steps={steps} title="To-dos" footer={actions} />
     </div>
   );
 }

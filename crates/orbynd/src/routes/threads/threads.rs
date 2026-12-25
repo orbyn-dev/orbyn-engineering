@@ -11,9 +11,9 @@ use std::time::Duration;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
-use axum::response::IntoResponse;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::{Stream, stream};
 use orbyn_contracts::{
@@ -25,7 +25,7 @@ use orbyn_core::Core;
 use orbyn_core::conversation::search::{SearchCursor, SearchScope};
 use serde::Deserialize;
 
-use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER};
+use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER, etag};
 /// How many messages one page of a streamed search reads.
 const SEARCH_PAGE: usize = 200;
 const SEARCH_KEEP_ALIVE: Duration = Duration::from_secs(15);
@@ -153,12 +153,10 @@ struct ThreadsQuery {
 
 async fn list_threads(
     State(state): State<AppState>,
-    Query(query): Query<ThreadsQuery>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(state.core.list_threads(
-        query.project_id.as_deref(),
-        query.archived.unwrap_or(false),
-    )?))
+    headers: HeaderMap,
+    Query(q): Query<ThreadsQuery>,
+) -> ApiResult<Response> {
+    etag::list_threads(&state.core, &headers, q.project_id.as_deref(), q.archived)
 }
 
 async fn create_thread(

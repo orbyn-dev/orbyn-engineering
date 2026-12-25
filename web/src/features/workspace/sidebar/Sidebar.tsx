@@ -1,4 +1,6 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import "./styles/sidebar-layout.css";
+import "./styles/sidebar-groups.css";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Thread } from "../../../api/types";
 import type { ProjectGroupingMode } from "../../../generated/ProjectGroupingMode";
 import { useDraftStore } from "../../../product/state/draftStore";
@@ -14,6 +16,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { ProjectImageActivity } from "../../../product/ui/badges";
 import {
   arrangeThreads,
+  collectDuplicateDisambiguators,
   dropVerb,
   emptyProjectsOf,
   filterActiveSections,
@@ -44,11 +47,15 @@ import { useDrawnOrder } from "./drawnOrder";
 import { DragBoundary, DraftRow, DropPlaceholder, EmptyProjectRow, FolderHeader, Group } from "./listRows";
 import { SidebarFoot, SidebarNav, SidebarProjectsHeader, SidebarRail, SidebarTopBar, SlimSidebar } from "./SidebarChrome";
 import { dropTargetAt, finishDrop, mentionInComposer, sameTarget, sweepVerbs, threadIdAt, type DragState } from "./dragDrop";
-import { DeleteThreadsDialog } from "./DeleteThreadsDialog";
 import { folderMenuItems } from "./folderMenu";
 import { handleTreeKey } from "./treeKeys";
 import { useJumpHeld, useSelectionDismiss, useSidebarCatalog, useStableActions } from "./sidebarHooks";
+import { ensureTranscriptHost } from "../crewShell";
 import { excludeNestedSubagents, useSyncFocusedBot, useThreadBots } from "./threadBots";
+
+const DeleteThreadsDialog = lazy(() =>
+  import("./DeleteThreadsDialog").then((module) => ({ default: module.DeleteThreadsDialog })),
+);
 
 const SETTLED_PAGE = 10;
 
@@ -111,6 +118,9 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const renamingThread = renaming ? threads[renaming] : undefined;
   const [menu, setMenu] = useState<MenuState | null>(null);
+  useEffect(() => {
+    if (menu) void ensureTranscriptHost();
+  }, [menu]);
   const [snoozing, setSnoozing] = useState<Thread[] | null>(null);
   const [deleting, setDeletingState] = useState<Thread[] | null>(null);
   const setDeleting = (threads: Thread[]) => {
@@ -331,8 +341,11 @@ function ChatSidebar({ route, inert }: SidebarProps) {
   const onTreeKey = (event: React.KeyboardEvent) => handleTreeKey(event, { tree, threads, setRenaming, actions });
 
   const foldersView = projectFolders && !ledger;
-  const settledRows = shown.settled.slice(0, Math.max(settledVisible, 1));
-  const ledgerGroups = ledger ? ledgerGroupsOf(shown.active, waitingTerminals) : [];
+  const settledRows = useMemo(() => shown.settled.slice(0, Math.max(settledVisible, 1)), [shown.settled, settledVisible]);
+  const ledgerGroups = useMemo(
+    () => (ledger ? ledgerGroupsOf(shown.active, waitingTerminals) : []),
+    [ledger, shown.active, waitingTerminals],
+  );
   const { folders, strays } = useMemo(() => {
     if (!foldersView) return { folders: [], strays: [] };
     const all = foldersOf(
@@ -364,6 +377,18 @@ function ChatSidebar({ route, inert }: SidebarProps) {
       .map((thread, at) => [thread.id, at + 1]),
   );
   const drawnIdSet = new Set(orderedRef.current.map((thread) => thread.id));
+  const disambiguators = useMemo(() => {
+    const groups: (readonly Thread[])[] = [shown.pinned, settledRows, shown.snoozed];
+    if (ledger) {
+      for (const group of ledgerGroups) groups.push(group.rows);
+    } else if (foldersView) {
+      for (const folder of folders) groups.push(folder.threads);
+      groups.push(strays);
+    } else {
+      groups.push(shown.active);
+    }
+    return collectDuplicateDisambiguators(groups);
+  }, [shown.pinned, settledRows, shown.snoozed, shown.active, ledger, ledgerGroups, foldersView, folders, strays]);
   const drawnIds = orderedRef.current.map((thread) => thread.id).join("\n");
   useEffect(() => {
     useDrawnOrder.getState().set(drawnIds ? drawnIds.split("\n") : []);
@@ -407,6 +432,7 @@ function ChatSidebar({ route, inert }: SidebarProps) {
         ledger={ledger}
         verb={verb}
         actions={actions}
+        disambiguator={disambiguators.get(thread.id) ?? null}
         bots={bots}
       />
     );
@@ -556,7 +582,9 @@ function ChatSidebar({ route, inert }: SidebarProps) {
       {renamingThread ? <RenameThreadDialog thread={renamingThread} onClose={() => setRenaming(null)} /> : null}
       {snoozing ? <CustomSnoozeDialog threads={snoozing} onClose={() => setSnoozing(null)} /> : null}
       {deleting ? (
-        <DeleteThreadsDialog key={deleting.map((thread) => thread.id).join(",")} threads={deleting} onClose={() => setDeletingState(null)} />
+        <Suspense fallback={null}>
+          <DeleteThreadsDialog key={deleting.map((thread) => thread.id).join(",")} threads={deleting} onClose={() => setDeletingState(null)} />
+        </Suspense>
       ) : null}
     </nav>
   );

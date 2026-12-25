@@ -116,3 +116,86 @@ export function optionEnvDigest(additions, { skipKeys, makeError } = {}) {
   entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   return entries.length === 0 ? undefined : createHash("sha256").update(JSON.stringify(entries)).digest("hex");
 }
+
+function canonicalize(value) {
+  if (Array.isArray(value)) return value.map((item) => (item === undefined ? null : canonicalize(item)));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] !== undefined) out[key] = canonicalize(value[key]);
+    }
+    return out;
+  }
+  return value ?? null;
+}
+
+/** Deterministic SHA-256 digest of a JSON-serializable cache key component so secrets never sit in keys. */
+export const digestValue = (value) => createHash("sha256").update(JSON.stringify(canonicalize(value))).digest("hex");
+
+/** Bounded short-TTL, single-flight cache with lazy expiry and epoch safety against stale writes. */
+export function createTtlCache({ ttlMs = 30_000, maxEntries = 64, now = Date.now } = {}) {
+  const entries = new Map();
+  const inflight = new Map();
+  const keyEpochs = new Map();
+  let epoch = 0;
+  const bumpKey = (key) => {
+    keyEpochs.set(key, (keyEpochs.get(key) ?? 0) + 1);
+    while (keyEpochs.size > maxEntries * 4) keyEpochs.delete(keyEpochs.keys().next().value);
+  };
+  const store = (key, value) => {
+    entries.delete(key);
+    while (entries.size >= maxEntries) entries.delete(entries.keys().next().value);
+    entries.set(key, { value, until: now() + ttlMs });
+  };
+  return {
+    begin(key, { shouldCache = () => true, bypass = false } = {}) {
+      if (bypass) {
+        entries.delete(key);
+        inflight.delete(key);
+        bumpKey(key);
+      } else {
+        const hit = entries.get(key);
+        if (hit !== undefined && hit.until > now()) {
+          entries.delete(key);
+          entries.set(key, hit);
+          return { hit: true, promise: Promise.resolve(hit.value) };
+        }
+        entries.delete(key);
+        const pending = inflight.get(key);
+        if (pending !== undefined) return { hit: true, promise: pending };
+      }
+      const startEpoch = epoch;
+      const startKeyEpoch = keyEpochs.get(key) ?? 0;
+      const { promise, resolve, reject } = Promise.withResolvers();
+      promise.catch(() => {});
+      inflight.set(key, promise);
+      const finish = (value) => {
+        if (inflight.get(key) === promise) inflight.delete(key);
+        if (epoch === startEpoch && (keyEpochs.get(key) ?? 0) === startKeyEpoch && shouldCache(value)) store(key, value);
+        resolve(value);
+        return value;
+      };
+      const fail = (cause) => {
+        if (inflight.get(key) === promise) inflight.delete(key);
+        reject(cause);
+      };
+      return {
+        hit: false,
+        resolve: finish,
+        reject: fail,
+        track: (work) => Promise.resolve(work).then(finish, (cause) => { fail(cause); throw cause; }),
+      };
+    },
+    async get(key, loader, opts) {
+      const slot = this.begin(key, opts);
+      if (slot.hit) return slot.promise;
+      try { return slot.resolve(await loader()); } catch (cause) { slot.reject(cause); throw cause; }
+    },
+    invalidate(key) {
+      if (key === undefined) { epoch += 1; entries.clear(); keyEpochs.clear(); inflight.clear(); }
+      else { entries.delete(key); inflight.delete(key); bumpKey(key); }
+    },
+    clear() { epoch += 1; entries.clear(); keyEpochs.clear(); inflight.clear(); },
+    get size() { return entries.size; },
+  };
+}

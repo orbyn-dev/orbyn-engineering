@@ -34,7 +34,7 @@ test("Copy contents puts the file's complete text on the clipboard and says so",
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill("copy-source.md");
-  await palette.getByRole("button", { name: /copy-source\.md/ }).first().click();
+  await palette.getByRole("option", { name: /copy-source\.md/ }).first().click();
 
   const viewer = page.locator(".files-viewer");
   const copy = viewer.getByRole("button", { name: "Copy contents" });
@@ -55,7 +55,7 @@ test("Copy contents puts the file's complete text on the clipboard and says so",
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+p");
   await palette.getByRole("combobox", { name: "Search" }).fill("copy-source.md");
-  await palette.getByRole("button", { name: /copy-source\.md/ }).first().click();
+  await palette.getByRole("option", { name: /copy-source\.md/ }).first().click();
   await expect(copy).toBeEnabled();
   await copy.click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(clipboardText(changed));
@@ -65,7 +65,7 @@ async function openFile(page: import("@playwright/test").Page, name: string) {
   await page.keyboard.press("ControlOrMeta+p");
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: "Search" }).fill(name);
-  await palette.getByRole("button", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
+  await palette.getByRole("option", { name: new RegExp(name.replace(".", "\\.")) }).first().click();
 }
 
 test("Save file raises the Download started toast, and a file too big to read in full is not opened, so there is nothing to copy", async ({ page, context }) => {

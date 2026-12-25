@@ -23,19 +23,22 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it("draws only open tabs, + and Close in the strip, and opens Maximise panel from the right-click tab menu", async () => {
+it("draws only open tabs, +, Maximise panel, and Close in the strip, and opens Maximise panel from both strip and tab menu", async () => {
   const onMaximise = vi.fn();
   useUi.setState({ panelTabsClosed: RIGHT_TAB_IDS.filter((id) => id !== "diff"), panelTab: "diff" });
   host("docked", () => {}, onMaximise);
   const row = screen.getByRole("tablist", { name: "Panel tabs" }).closest("header")!;
   const controls = [...row.querySelectorAll("button:not([role=tab]):not(.ctx-tab-close)")].map((button) => button.getAttribute("aria-label"));
-  expect(controls).toEqual(["Open a tab", "Close side panel"]);
+  expect(controls).toEqual(["Open a tab", "Maximise panel", "Close side panel"]);
   expect(screen.queryByRole("button", { name: "Tab menu" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Maximise panel" })).not.toBeInTheDocument();
+  const maxBtn = screen.getByRole("button", { name: "Maximise panel" });
+  expect(maxBtn).toHaveAttribute("aria-pressed", "false");
+  await userEvent.setup().click(maxBtn);
+  expect(onMaximise).toHaveBeenCalledTimes(1);
   await openTabMenu();
   expect(screen.getAllByRole("menuitem").map((item) => item.getAttribute("data-label"))).toEqual(["Close tab", "Maximise panel"]);
   await userEvent.setup().click(screen.getByRole("menuitem", { name: "Maximise panel" }));
-  expect(onMaximise).toHaveBeenCalled();
+  expect(onMaximise).toHaveBeenCalledTimes(2);
 });
 
 it("keeps only Close in the phone sheet strip and returns to the next tab when the active tab closes", async () => {

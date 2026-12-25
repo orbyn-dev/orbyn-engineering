@@ -1,4 +1,6 @@
 import { ArrowLeft, BookOpen, Brain, FileSearch, Library, Plug, RefreshCw, Settings, ShieldCheck } from "lucide-react";
+import "../../styles/toolcalls.css";
+import "../../styles/tools.css";
 import { useState } from "react";
 import { api } from "./api";
 import { topics } from "../../lib/dataRefresh";

@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { createTtlCache, digestValue } from "../shared.mjs";
 import {
   ASYNC_SUBAGENT_WAKE_GRACE_MS, CANCEL_GRACE_MS, COMPACT_TIMEOUT_MS, HISTORY_BUDGET_BYTES, ONE_SHOT_TIMEOUT_MS,
   PROBE_TIMEOUT_MS, REQUEST_TIMEOUT_MS, SDK_VERSION, SETTLE_FALLBACK_MS, START_TIMEOUT_MS,
@@ -28,6 +29,7 @@ export function piFamily({
     ],
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
+      const modelsCache = createTtlCache({ ttlMs: 45_000, maxEntries: 32 });
       const {
         sessionOf, runOf, call, failPending, failFrame, finish, lose, finalize, settle,
         startProcess, spawnError, readEntries, branchTurns, applySelection, applyRuntimeMode,
@@ -264,17 +266,20 @@ export function piFamily({
                 session.models = listed?.models;
                 return piModels(listed, state);
               }
-              // Without a session, host-wide like Muse: a throwaway `pi --mode rpc --no-session --offline` lists what Pi reports and is stopped.
+              // Without a session, verify launch options/extension integrity first, then consult the short-TTL models cache.
+              const modelsOptions = {
+                piPath: request.piPath,
+                args: request.args,
+                extensionPath: request.extensionPath,
+                extensionSha256: request.extensionSha256,
+                env: request.options?.env ?? request.env,
+              };
+              await verifyLaunch(modelsOptions);
+              return await modelsCache.get(digestValue({ cwd: request.cwd ?? null, modelsOptions, confinement: request.confinement ?? null }), async () => {
               const session = await throwaway(
                 {
                   cwd: request.cwd,
-                  options: {
-                    piPath: request.piPath,
-                    args: request.args,
-                    extensionPath: request.extensionPath,
-                    extensionSha256: request.extensionSha256,
-                    env: request.options?.env ?? request.env,
-                  },
+                  options: modelsOptions,
                   confinement: request.confinement,
                 },
                 { ephemeral: true },
@@ -288,6 +293,7 @@ export function piFamily({
               } finally {
                 await closeProcess(session);
               }
+              }, { bypass: request.refresh === true });
             }
             case "fork": {
               // A copy of the session in a new file (T3 adapter.ts forkThread and forkSessionIntoCwd): a throwaway `pi --fork <file>` is cut
@@ -367,6 +373,7 @@ export function piFamily({
         async close() {
           for (const session of sessions.values()) await closeProcess(session);
           sessions.clear();
+          modelsCache.clear();
         },
       };
     },

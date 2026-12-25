@@ -5,7 +5,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 #[cfg(unix)]
 use std::path::Path;
@@ -39,25 +39,90 @@ const LOGIN_SHELL_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 #[cfg(all(unix, not(test)))]
 const LOGIN_PATH_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// The person's login-shell `PATH`, read once per process and kept for every spawn.
-#[cfg(all(unix, not(test)))]
-static LOGIN_PATH: OnceLock<Option<Vec<PathBuf>>> = OnceLock::new();
-
-/// Asks the person's login shell for its `PATH` now, in the calling thread. The
-/// answer is cached for every later spawn; the service calls this in the background.
-pub fn warm_login_path() {
-    let _ = login_path();
+/// Non-blocking cache and completion signal for the person's login-shell `PATH`.
+struct LoginPathCache {
+    paths: RwLock<Option<Vec<PathBuf>>>,
+    ready: OnceLock<tokio::sync::watch::Sender<bool>>,
 }
 
-/// The cached login-shell `PATH`. Tests never run a shell.
-fn login_path() -> Option<&'static [PathBuf]> {
+impl LoginPathCache {
+    const fn new() -> Self {
+        Self {
+            paths: RwLock::new(None),
+            ready: OnceLock::new(),
+        }
+    }
+
+    fn ready(&self) -> &tokio::sync::watch::Sender<bool> {
+        self.ready
+            .get_or_init(|| tokio::sync::watch::channel(false).0)
+    }
+
+    #[cfg(any(all(unix, not(test)), test))]
+    fn get(&self) -> Option<Vec<PathBuf>> {
+        self.paths
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn publish(&self, paths: Option<Vec<PathBuf>>) {
+        if let Some(paths) = paths {
+            *self
+                .paths
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(paths);
+        }
+        let _ = self.ready().send_replace(true);
+    }
+
+    fn subscribe(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.ready().subscribe()
+    }
+}
+
+/// The person's login-shell `PATH`, warmed once in the background and read without blocking.
+static LOGIN_PATH: LoginPathCache = LoginPathCache::new();
+
+/// Asks the person's login shell for its `PATH` now, in the calling thread, and publishes
+/// the result for later spawns without blocking callers while warming is in flight.
+pub fn warm_login_path() {
     #[cfg(all(unix, not(test)))]
     {
-        LOGIN_PATH
-            .get_or_init(|| {
-                login_shell().and_then(|shell| login_shell_path(&shell, LOGIN_PATH_TIMEOUT))
-            })
-            .as_deref()
+        static WARM_ONCE: std::sync::Once = std::sync::Once::new();
+        WARM_ONCE.call_once(|| {
+            let paths =
+                login_shell().and_then(|shell| login_shell_path(&shell, LOGIN_PATH_TIMEOUT));
+            LOGIN_PATH.publish(paths);
+        });
+    }
+    #[cfg(not(all(unix, not(test))))]
+    {
+        LOGIN_PATH.publish(None);
+    }
+}
+
+/// Subscribes to the completion signal for [`warm_login_path`]. Starts `false` and flips
+/// to `true` once login-shell warming finishes (or is skipped on Windows / test / `ORBYN_NO_LOGIN_SHELL=1`).
+pub fn subscribe_login_path_ready() -> tokio::sync::watch::Receiver<bool> {
+    LOGIN_PATH.subscribe()
+}
+
+/// Waits until [`warm_login_path`] has finished publishing (or immediately if already done).
+pub async fn wait_login_path_ready() {
+    let _ = subscribe_login_path_ready().wait_for(|&ready| ready).await;
+}
+
+/// Whether login-shell `PATH` warming produced at least one entry.
+pub fn has_login_path() -> bool {
+    login_path().is_some()
+}
+
+/// The cached login-shell `PATH` if already warmed; never blocks waiting for warming.
+fn login_path() -> Option<Vec<PathBuf>> {
+    #[cfg(all(unix, not(test)))]
+    {
+        LOGIN_PATH.get()
     }
     #[cfg(not(all(unix, not(test))))]
     {
@@ -166,7 +231,8 @@ pub fn widened(path: Option<&OsStr>) -> OsString {
     static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
     let dirs = DIRS.get_or_init(|| tool_dirs(&Install::from_process(), cfg!(windows)));
     let existing: Vec<PathBuf> = dirs.iter().filter(|dir| dir.is_dir()).cloned().collect();
-    widened_with(path, login_path(), &existing)
+    let login = login_path();
+    widened_with(path, login.as_deref(), &existing)
 }
 
 /// The ordering rule on its own, so a test can inject the login and install folders.

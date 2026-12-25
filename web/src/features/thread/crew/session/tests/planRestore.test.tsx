@@ -1,13 +1,26 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { EngineStatus, Thread } from "../../../../../api/types";
 import type { ThreadSessionView } from "../../../../../generated/ThreadSessionView";
 import { createMockApi } from "../../../../../../mock/api.ts";
+import { useConnection } from "../../../../../product/state/connection";
+import { SESSION_TAB, useUi } from "../../../../../product/state/ui";
+import { installMockFetch } from "../../../../../test-support";
+import { ComposerBannersStack } from "../../../composer/view/ComposerBannersStack";
+import { SessionPanel } from "../SessionPanel";
 import { RecoverySection } from "../NoticeSection";
 import { WorkerSection } from "../WorkerSection";
 import { buildTaskRows, buildWorkerRows, type WorkerRow } from "../sessionRows";
-import { noticeCopyOf, planRecoveryDetailLines, planRecoveryRowLine, recoveryRowsOf, threadHeldByTask } from "../sessionNotices";
+import { heldTaskOf, noticeCopyOf, planRecoveryDetailLines, planRecoveryRowLine, recoveryRowsOf, threadHeldByTask, useSessionTaskFocus } from "../sessionNotices";
 import { sessionPlanRecoveryOf } from "../sessionTypes";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  useSessionTaskFocus.getState().clear();
+  useConnection.setState({ crewPreview: false });
+});
 
 const session = (api: ReturnType<typeof createMockApi>, thread: string): ThreadSessionView =>
   api.handle("GET", "/api/crew/threads/" + thread + "/session").body as ThreadSessionView;
@@ -124,5 +137,105 @@ describe("W3 crash-loop held state rendering", () => {
     const recovery = screen.getByRole("group", { name: "Recovery" });
     expect(recovery).toHaveTextContent("last durable progress: not recorded · last activity not recorded");
     expect(recovery).not.toHaveTextContent("last activity Unknown");
+  });
+
+  it("wires Inspect held task in ComposerBannersStack to open SESSION_TAB and expand the held task in SessionPanel", async () => {
+    const user = userEvent.setup();
+    const mock = installMockFetch();
+    mock.reset("crew-crash-loop");
+    useConnection.setState({ crewPreview: true });
+    useUi.setState({ panelTab: null, panelOpen: false });
+    const thread = { id: "t-interrupted", project_id: "p-app", title: "Backfill", engine: "claude", model: "claude-opus-5-5", cwd: "/w", scratch: false, active_run: null, last_run_state: "interrupted", created_at: "", updated_at: "" } as unknown as Thread;
+    const queued = [{ id: "q-held-interrupted", thread_id: "t-interrupted", prompt: "Backfill the missing audit rows after the crash.", attachment_ids: [], held: true, created_at: "" }];
+
+    render(
+      <ComposerBannersStack
+        thread={thread}
+        engine={{ id: "claude", name: "Claude", installed: true, capabilities: {} } as unknown as EngineStatus}
+        error={null}
+        busy={false}
+        canSteer={false}
+        runId={null}
+        stoppedRun={null}
+        queued={queued}
+        side={false}
+        stashes={[]}
+        stashOpen={false}
+        limitsOpen={false}
+        hostLine={null}
+        gateCards={null}
+        crewSetupBanner={null}
+        crewReplyBanner={null}
+        onReloadQueue={vi.fn()}
+        onQueueSaved={vi.fn()}
+        onQueueReordered={vi.fn()}
+        onQueueClose={vi.fn()}
+        steeringQueue={false}
+        isSteeringQueue={() => false}
+        acquireSteerQueue={() => null}
+        onEditingQueueChange={vi.fn()}
+        onReorderingQueueChange={vi.fn()}
+        onCloseLimits={vi.fn()}
+        onRestoreStash={vi.fn()}
+        onDeleteStash={vi.fn()}
+        onCloseStash={vi.fn()}
+      />,
+    );
+
+    const inspectBtn = await screen.findByRole("button", { name: "Inspect held task" });
+    expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+    await user.click(inspectBtn);
+
+    expect(useUi.getState().panelTab).toBe(SESSION_TAB);
+    expect(useUi.getState().panelOpen).toBe(true);
+    expect(heldTaskOf(mock.handle("GET", "/api/crew/threads/t-interrupted/session").body as ThreadSessionView)?.id).toBe("inspect-crash");
+    expect(useSessionTaskFocus.getState().target).toMatchObject({ threadId: "t-interrupted", taskId: "inspect-crash" });
+
+    render(<SessionPanel thread={thread} goal={null} />);
+    await waitFor(() => {
+      const taskRow = document.querySelector('[data-task-id="inspect-crash"] button.crew-sp-row');
+      expect(taskRow).toHaveAttribute("aria-expanded", "true");
+    });
+  });
+
+  it("refreshes an already-mounted SessionPanel with a stale view when pendingTaskFocus arrives and expands the newly loaded held task", async () => {
+    const mock = installMockFetch();
+    mock.reset("crew");
+    useConnection.setState({ crewPreview: true });
+    const thread = { id: "t-interrupted", project_id: "p-app", title: "Backfill", engine: "claude", model: "claude-opus-5-5", cwd: "/w", scratch: false, active_run: null, last_run_state: "interrupted", created_at: "", updated_at: "" } as unknown as Thread;
+
+    const staleView = mock.handle("GET", "/api/crew/threads/t-interrupted/session").body as ThreadSessionView;
+    const staleWithoutTarget: ThreadSessionView = {
+      ...staleView,
+      shared_tasks: staleView.shared_tasks.filter((task) => task.id !== "inspect-crash"),
+    };
+    mock.reset("crew-crash-loop");
+    const freshView = mock.handle("GET", "/api/crew/threads/t-interrupted/session").body as ThreadSessionView;
+
+    let sessionCalls = 0;
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/crew/threads/t-interrupted/session")) {
+        sessionCalls += 1;
+        return new Response(JSON.stringify(sessionCalls === 1 ? staleWithoutTarget : freshView), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return baseFetch(input, init);
+    }));
+
+    render(<SessionPanel thread={thread} goal={null} />);
+    await waitFor(() => expect(sessionCalls).toBe(1));
+    expect(document.querySelector('[data-task-id="inspect-crash"]')).toBeNull();
+
+    useSessionTaskFocus.getState().focus(thread.id, "inspect-crash");
+    await waitFor(() => expect(sessionCalls).toBe(2));
+    await waitFor(() => {
+      const taskRow = document.querySelector('[data-task-id="inspect-crash"] button.crew-sp-row');
+      expect(taskRow).toHaveAttribute("aria-expanded", "true");
+    });
+    expect(useSessionTaskFocus.getState().target).toBeNull();
   });
 });

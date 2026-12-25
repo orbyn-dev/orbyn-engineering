@@ -7,11 +7,9 @@ import { installMockFetch } from "../../../test-support";
 import { changeSecretProject, changeSecretSurfaces } from "../../settings/api";
 import { TopBar } from "../ThreadView";
 
-vi.mock("./GitControl", () => ({ GitActions: () => null, BranchShortcut: () => null }));
 vi.mock("./ThreadHeaderMenu", () => ({ ThreadHeaderMenu: () => null }));
 vi.mock("./PullChip", () => ({ PullChip: () => null }));
 vi.mock("../../issues", () => ({ IssueChip: () => null }));
-vi.mock("../../repos", () => ({ ReposChip: () => null }));
 vi.mock("../../family", () => ({ FamilyChip: () => null, FamilyLine: () => null }));
 
 const makeThread = (projectId = "p-app"): Thread =>
@@ -67,6 +65,11 @@ describe("redact-off-indicator", () => {
     expect(chip).toHaveClass("page-sub-item", "redact-off-chip");
     expect(chip.className).not.toMatch(/(^|[-_\s])(danger|err|error|red)($|[-_\s])/i);
 
+    const row = chip.parentElement!;
+    expect(row).toHaveClass("page-sub");
+    expect([...row.children].map((node) => node.textContent?.trim())).toEqual([
+      "Redaction off",
+    ]);
     expect(chip.closest("[data-topbar-slot]")).toHaveAttribute("data-topbar-slot", "title");
     const branch = screen.getByText("fix/login");
     expect(branch).toBeVisible();

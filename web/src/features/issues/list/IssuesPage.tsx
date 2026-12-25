@@ -1,4 +1,9 @@
 import { RefreshCw } from "lucide-react";
+import "../../../styles/thread-panels.css";
+import "../../../styles/panels/panel-surface.css";
+import "../../../styles/toolcalls.css";
+import "../../../styles/detailsCard.css";
+import "../../../styles/pages.css";
 import "../issues.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { relativeTime } from "../../../lib/format";

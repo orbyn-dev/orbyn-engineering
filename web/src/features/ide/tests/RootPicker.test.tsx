@@ -59,6 +59,7 @@ describe("RootPicker & IDE visual polish regressions", () => {
     const ideCss = readFileSync(join(process.cwd(), "src/features/ide/ideWorkspace.css"), "utf8");
     const quitCss = readFileSync(join(process.cwd(), "src/app/shell/quit/codeQuit.css"), "utf8");
     const mainTsx = readFileSync(join(process.cwd(), "src/main.tsx"), "utf8");
+    const baseCss = readFileSync(join(process.cwd(), "src/styles/base.css"), "utf8");
 
     expect(ideCss).not.toContain("scrollbar-width:");
     expect(ideCss).not.toMatch(/\.code-actions\b/);
@@ -74,8 +75,10 @@ describe("RootPicker & IDE visual polish regressions", () => {
     expect(quitCss).toContain("font-variant-ligatures: none;");
     expect(quitCss).toContain("var(--shadow-popover)");
 
-    expect(mainTsx).toContain("@fontsource/jetbrains-mono/400-italic.css");
-    expect(mainTsx).toContain("@fontsource/jetbrains-mono/600.css");
+    expect(mainTsx).toContain("./styles/base.css");
+    expect(baseCss).toContain("jetbrains-mono-latin-400-italic.woff2");
+    expect(baseCss).toContain("jetbrains-mono-latin-600-normal.woff2");
+    expect(baseCss).not.toContain(".woff)");
   });
 
   it("keeps all syntax palette tokens distinct and WCAG AA (>= 4.5:1) in Light, Dark, and Dim", () => {

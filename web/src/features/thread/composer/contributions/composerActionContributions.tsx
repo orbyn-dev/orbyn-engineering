@@ -57,6 +57,7 @@ export const COMPOSER_ACTION_CONTRIBUTIONS: readonly ContributionEntry<ComposerA
     {
       id: "composer.crew-mode",
       order: 5,
+      when: ({ crewModeToggle }) => crewModeToggle !== null && crewModeToggle !== undefined && crewModeToggle !== false,
       render: ({ threadId, projectId, busy, serviceDown, crewModeToggle }) => (
         <ComposerCrewModeAction threadId={threadId} projectId={projectId} busy={busy} serviceDown={serviceDown} crewModeToggle={crewModeToggle} />
       ),

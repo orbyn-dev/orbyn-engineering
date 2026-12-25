@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiFailure, api } from "../../../api/client";
 import type { QueuedMessage } from "../../../api/types";
 import { runHandlers } from "../../../product/shell/shortcuts";
+import { SESSION_TAB, useUi } from "../../../product/state/ui";
 import { QueuedMessages } from "./QueuedMessages";
 
 afterEach(() => vi.restoreAllMocks());
@@ -43,7 +44,7 @@ describe("QueuedMessages", () => {
   });
 
   it("shows one status and one resume action for a held queue while retaining each prompt's controls", () => {
-    render(
+    const { container } = render(
       <QueuedMessages
         threadId="th-crew-1"
         running={false}
@@ -51,7 +52,10 @@ describe("QueuedMessages", () => {
         onChange={vi.fn()}
       />,
     );
+    const head = container.querySelector(".queue-head") as HTMLElement;
+    expect(within(head).getAllByText(/Queued/)).toHaveLength(1);
     expect(screen.getByText("Queued")).toBeVisible();
+    expect(within(head).getByText("2 held")).toBeVisible();
     expect(screen.getByText("Held after the last run stopped.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: /Add to the running turn/ })).not.toBeInTheDocument();
@@ -63,8 +67,38 @@ describe("QueuedMessages", () => {
     }
   });
 
-  it("holds the prompt's Resume and Send now while its task needs a person, with honest guidance", () => {
-    render(
+  it("holds the prompt's Resume and Send now while its task needs a person, offers Inspect held task recovery, and does not duplicate Queued", async () => {
+    const user = userEvent.setup();
+    const onInspectHeldTask = vi.fn();
+    useUi.setState({ panelTab: null, panelOpen: false });
+    const { container, rerender } = render(
+      <QueuedMessages
+        threadId="th-crew-1"
+        running={false}
+        heldByTask
+        onInspectHeldTask={onInspectHeldTask}
+        items={[queued("q1", "Backfill the missing audit rows after the crash.", true)]}
+        onChange={vi.fn()}
+      />,
+    );
+    const head = container.querySelector(".queue-head") as HTMLElement;
+    expect(within(head).getAllByText(/Queued/)).toHaveLength(1);
+    expect(screen.getByText("Queued")).toBeVisible();
+    expect(within(head).getByText("1 held")).toBeVisible();
+    expect(screen.getByText("Held while the task needs a person. Resume the task first; this queued prompt stays held.")).toBeVisible();
+    const inspectBtn = screen.getByRole("button", { name: "Inspect held task" });
+    expect(inspectBtn).toBeEnabled();
+    await user.click(inspectBtn);
+    expect(onInspectHeldTask).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Held after the last run stopped.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+    // No independent send-now either: it would bypass the held task; Edit and Remove remain.
+    expect(screen.queryByRole("button", { name: /Send now:/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit: Backfill the missing audit rows after the crash." })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Remove: Backfill the missing audit rows after the crash." })).toBeEnabled();
+    expect(screen.getByText("Backfill the missing audit rows after the crash.")).toBeVisible();
+
+    rerender(
       <QueuedMessages
         threadId="th-crew-1"
         running={false}
@@ -73,15 +107,9 @@ describe("QueuedMessages", () => {
         onChange={vi.fn()}
       />,
     );
-    expect(screen.getByText("Queued")).toBeVisible();
-    expect(screen.getByText("Held while the task needs a person. Resume the task first; this queued prompt stays held.")).toBeVisible();
-    expect(screen.queryByText("Held after the last run stopped.")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
-    // No independent send-now either: it would bypass the held task; Edit and Remove remain.
-    expect(screen.queryByRole("button", { name: /Send now:/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Edit: Backfill the missing audit rows after the crash." })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Remove: Backfill the missing audit rows after the crash." })).toBeEnabled();
-    expect(screen.getByText("Backfill the missing audit rows after the crash.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Inspect held task" }));
+    expect(useUi.getState().panelTab).toBe(SESSION_TAB);
+    expect(useUi.getState().panelOpen).toBe(true);
   });
 
   it("renders queued crew auto-wake notes calmly without raw XML or user Edit/Steer/Send-now controls", async () => {

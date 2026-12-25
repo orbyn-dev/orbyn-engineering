@@ -370,8 +370,8 @@ test("New chat in opens a draft in the chosen project", async ({ page }) => {
   await expect(page.locator(".hero-project")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: "Search chats" });
-  await palette.getByRole("button", { name: "New chat in..." }).click();
-  await palette.getByRole("button", { name: "marketing-site" }).click();
+  await palette.getByRole("option", { name: "New chat in..." }).click();
+  await palette.getByRole("option", { name: "marketing-site" }).click();
   await expect(page.locator(".hero-project")).toHaveAccessibleName("marketing-site");
 });
 
@@ -436,7 +436,7 @@ test("Focus view restores the chat rail and a narrow drawer returns focus on Esc
   await page.getByRole("button", { name: "Show side panel" }).click();
   await expect(panel).toBeVisible();
   await nav.getByRole("button", { name: "Search chats" }).click();
-  await page.getByRole("button", { name: /^Focus view/ }).click();
+  await page.getByRole("option", { name: /^Focus view/ }).click();
   await expect(nav).toHaveCount(0);
   await expect(panel).toBeHidden();
   await expect(page.getByRole("textbox", { name: /^Message/ })).toBeFocused();

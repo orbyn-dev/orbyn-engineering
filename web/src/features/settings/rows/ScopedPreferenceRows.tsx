@@ -218,7 +218,7 @@ function ValueControl({ row, value, save, control }: { row: PreferenceRow; value
         disabled={control.disabled}
         onChange={save}
         label={row.title}
-        className="setting-toggle-bare"
+        hideLabel
       />
     );
   }

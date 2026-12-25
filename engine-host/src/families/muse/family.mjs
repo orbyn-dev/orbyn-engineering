@@ -1,5 +1,5 @@
 import { realpath } from "node:fs/promises";
-import { parseCompactCommand, withTimeout } from "../shared.mjs";
+import { createTtlCache, digestValue, parseCompactCommand, withTimeout } from "../shared.mjs";
 import {
   CANCEL_GRACE_MS,
   ONE_SHOT_TIMEOUT_MS,
@@ -37,9 +37,12 @@ export function museFamily({
     create(ctx) {
       const sessions = new Map(); // host sessionId -> session
       const pending = new Map(); // requestId -> {session, kind, native}
+      const modelsCache = createTtlCache({ ttlMs: 45_000, maxEntries: 32 });
       let subscription; // latest account-wide `usage/changed`, shared by every session's process
       let sdkPromise;
-      const sdk = () => (sdkPromise ??= loadSdk());
+      const sdk = () => (sdkPromise ??= Promise.resolve().then(loadSdk));
+      const launchKeyFor = (confinement, musePath, env) =>
+        digestValue({ prefix: confinement?.argvPrefix ?? null, env: confinement?.env ?? null, cwd: confinement?.cwd ?? null, musePath: musePath ?? null, added: env ?? null });
 
       const { forget, finish, lose, handleNotification, onNotification } = createMuseEvents({
         ctx,
@@ -98,7 +101,7 @@ export function museFamily({
                   if (session) lose(session, new Error(`Muse exited (${exit?.code ?? exit?.signal}).`));
                 },
               });
-              session = { id: sessionId, cwd, options, host, engineSessionId: undefined, run: null, workflows: new Map(), closing: false, broken: false };
+              session = { id: sessionId, cwd, options, host, launchKey: launchKeyFor(request.confinement, options.musePath, options.env), busy: 0, engineSessionId: undefined, run: null, workflows: new Map(), closing: false, broken: false };
               host.connection.onNotification((n) => onNotification(session, n));
               host.connection.onProtocolError((e) => ctx.log({ type: "protocolError", message: String(e?.message) }));
               host.connection.onServerRequest(async (r) => {
@@ -288,34 +291,51 @@ export function museFamily({
               return null;
             }
             case "models": {
-              // A throwaway read-only `muse serve` with no session: lists the catalog and is closed.
-              const sdkModule = await sdk();
               const env = request.options?.env ?? request.env;
-              const host = await startMuseProcess({
-                sdkModule,
-                request: {
-                  cwd: request.cwd ?? process.cwd(),
-                  options: {
-                    ...(request.musePath !== undefined ? { musePath: request.musePath } : {}),
-                    ...(env !== undefined ? { env } : {}),
-                  },
-                  confinement: request.confinement,
+              const launchKey = launchKeyFor(request.confinement, request.musePath, env);
+              const reqCwd = request.cwd ?? null;
+              return await modelsCache.get(
+                digestValue({ launchKey, cwd: reqCwd }),
+                async () => {
+                  const reusable = [...sessions.values()].find((s) => !s.broken && !s.closing && s.launchKey === launchKey && (s.cwd ?? null) === reqCwd);
+                  if (reusable) {
+                    reusable.busy += 1;
+                    try {
+                      const catalog = await withTimeout(reusable.host.connection.request("model/list", {}), requestTimeoutMs, () => hostError("MuseTimeout", "Muse model/list timed out.", "network"));
+                      return museModels(catalog);
+                    } catch (cause) {
+                      if (!reusable.broken && !reusable.closing) throw museError(cause);
+                    } finally {
+                      reusable.busy -= 1;
+                      if (reusable.closing && reusable.busy === 0) await Promise.resolve(reusable.host.close()).catch(() => {});
+                    }
+                  }
+                  const sdkModule = await sdk();
+                  const host = await startMuseProcess({
+                    sdkModule,
+                    request: {
+                      cwd: request.cwd ?? process.cwd(),
+                      options: { ...(request.musePath !== undefined ? { musePath: request.musePath } : {}), ...(env !== undefined ? { env } : {}) },
+                      confinement: request.confinement,
+                    },
+                    ctx,
+                    readOnly: true,
+                    sessionLogging: false,
+                    startTimeoutMs,
+                    onProcessSpawn,
+                    onProcessExit,
+                  });
+                  try {
+                    const catalog = await withTimeout(host.connection.request("model/list", {}), requestTimeoutMs, () => hostError("MuseTimeout", "Muse model/list timed out; its process was stopped.", "network"));
+                    return museModels(catalog);
+                  } catch (cause) {
+                    throw museError(cause);
+                  } finally {
+                    await Promise.resolve(host.close()).catch(() => {});
+                  }
                 },
-                ctx,
-                readOnly: true,
-                sessionLogging: false,
-                startTimeoutMs,
-                onProcessSpawn,
-                onProcessExit,
-              });
-              try {
-                const catalog = await withTimeout(host.connection.request("model/list", {}), requestTimeoutMs, () => hostError("MuseTimeout", "Muse model/list timed out; its process was stopped.", "network"));
-                return museModels(catalog);
-              } catch (cause) {
-                throw museError(cause);
-              } finally {
-                await Promise.resolve(host.close()).catch(() => {});
-              }
+                { bypass: request.refresh === true },
+              );
             }
             case "oneShot": {
               return runMuseOneShot({
@@ -344,7 +364,7 @@ export function museFamily({
               }
               session.closing = true;
               forget(session);
-              await Promise.resolve(session.host.close()).catch(() => {});
+              if ((session.busy ?? 0) === 0) await Promise.resolve(session.host.close()).catch(() => {});
               return null;
             }
             default:
@@ -358,6 +378,7 @@ export function museFamily({
             await Promise.resolve(session.host.close()).catch(() => {});
           }
           sessions.clear();
+          modelsCache.clear();
         },
       };
     },

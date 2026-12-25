@@ -77,7 +77,7 @@ export function LocalCommandRow({ instance, engine, offline, epoch, store, inUse
             onChange={(checked) => void inUse.set(instance.id, checked)}
             label={`Use ${name}`}
             disabled={store.disabled || inUse.blocked || inUse.row?.mixed}
-            className="setting-toggle-bare"
+            hideLabel
           />
         )}
       </td>

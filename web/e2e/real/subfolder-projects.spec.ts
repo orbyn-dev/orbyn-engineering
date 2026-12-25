@@ -134,7 +134,7 @@ test("a moved thread rejects a file-link lookup captured at its old cwd", async 
     await page.keyboard.press("ControlOrMeta+p");
     const palette = page.getByRole("dialog", { name: "Command palette" });
     await palette.getByRole("combobox", { name: "Search" }).fill("links.md");
-    await palette.getByRole("button", { name: /links\.md/ }).first().click();
+    await palette.getByRole("option", { name: /links\.md/ }).first().click();
     await expect(page.getByRole("button", { name: "move link", exact: true })).toBeVisible();
     // Only the lookup the click starts is held; the open tab's own lookup in the new checkout is not.
     let holding = true;

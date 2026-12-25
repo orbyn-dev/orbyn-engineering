@@ -1,13 +1,5 @@
 import { useClearSelectionOnLeave } from "../../lib/clearSelection";
 import { bridge } from "../../api/bridge";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy crew barrel into initial boot
-import { CloseLeadDialog } from "../../features/crew/lead/CloseLeadDialog";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy crew barrel into initial boot
-import { NeedsYouShared } from "../../features/crew/needsyou/NeedsYouShared";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy crew barrel into initial boot
-import { useCrewDigestNotification } from "../../features/crew/notify/useCrewDigestNotification";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy crew barrel into initial boot
-import { useCrewNotifications } from "../../features/crew/notify/useCrewNotifications";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy workspace barrel into initial boot
 import { CloneJobs } from "../../features/workspace/app-chrome/CloneJobs";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy workspace barrel into initial boot
@@ -16,13 +8,19 @@ import { FoldersNotice } from "../../features/workspace/app-chrome/FoldersNotice
 import { GitHubStarPrompt } from "../../features/workspace/app-chrome/GitHubStarPrompt";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy workspace barrel into initial boot
 import { QuitConfirmation } from "../../features/workspace/app-chrome/QuitConfirmation";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy workspace barrel into initial boot
-import { ProjectOverviewHost } from "../../features/workspace/overview/ProjectOverview";
+// eslint-disable-next-line architecture/boundaries -- shell subpath avoids pulling full ProjectOverview into initial boot
+import { useOverviewProject } from "../../features/workspace/overview/overviewState";
+// eslint-disable-next-line architecture/boundaries -- shell subpath avoids pulling full sidebar/crew barrel
+import { setSharedCrewProject } from "../../features/workspace/sidebar/contributions/sidebarWorkContributions";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling AccountSection into initial boot
+import { SyncFooter, useSignedInAccount } from "../../features/account/SyncLine";
+// eslint-disable-next-line architecture/boundaries -- slim shared context avoids pulling needs-you/autopilot into initial boot
+import { SharedNeedsContext, type SharedNeeds } from "../../features/crew/sharedNeeds";
+// eslint-disable-next-line architecture/boundaries -- shell subpath avoids pulling full crew barrel
+import { getCrewShell, installAccountSync, installCrewShell, registerCrewShellLoader, registerTranscriptHostLoader, useCloseLeadPendingSafe } from "../../features/workspace/crewShell";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy workspace barrel into initial boot
 import { Sidebar } from "../../features/workspace/sidebar/Sidebar";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties } from "react";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy thread barrel into initial boot
-import { TranscriptImportHost } from "../../features/thread/transcriptFile/TranscriptImportHost";
+import { Component, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { Loading } from "../../product/ui/states";
 import { Toasts } from "../../product/ui/Toasts";
 import { usePanelMotionRoot } from "../../product/panels/panelAnimations";
@@ -30,20 +28,16 @@ import { useTaskRunNotifications } from "../taskNotifications";
 import { useLayoutWidth, useMediaQuery } from "../../lib/useLayout";
 import { closeSettings, goToHash, routeHref, useRoute } from "../../product/state/route";
 import { useRecentThreads } from "../../product/state/navigation/recentThreads";
-import { IdeWorkspace, useChatDropOffer, useIdeMode } from "../../features/ide";
+// eslint-disable-next-line architecture/boundaries -- direct store subpath avoids pulling the lazy ide workspace into initial boot
+import { useIdeMode } from "../../features/ide/ideModeStore";
+// eslint-disable-next-line architecture/boundaries -- direct subpath avoids pulling the lazy ide workspace into initial boot
+import { chatDrop, useChatDropOffer } from "../../features/ide/tools/chatDrop";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
 import { clampThreadDockWidth, readStoredThreadDockWidth, THREAD_DOCK_DEFAULT_WIDTH, writeStoredThreadDockWidth, type CodeNarrowTab } from "../../features/ide/chrome/chromeTypes";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
-import { DockedThreadBar } from "../../features/ide/chrome/DockedThreadBar";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
 import { NarrowIdeTabs } from "../../features/ide/chrome/NarrowIdeTabs";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
-import { NativeIdeFallback } from "../../features/ide/chrome/NativeIdeFallback";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy ide workspace into initial boot
-import { chatDrop } from "../../features/ide/tools/chatDrop";
 import { isMacClient } from "../../lib/platform";
 import { PaneSplitter } from "../../ui/native";
-import { ComputerControlBar } from "../../features/computer";
 import {
   FloatingVoicePill,
   LivePillCoordinator,
@@ -51,6 +45,7 @@ import {
   useLiveVoiceUiStore,
 } from "../../features/voice";
 import { DRAFT_LAYOUT, useUi } from "../../product/state/ui";
+import { useConnection } from "../../product/state/connection";
 import { useVisibleProjects, useWorkspace } from "../../product/state/workspace";
 import { TitleBar } from "../TitleBar";
 import { chatAddress } from "./navigation/surface";
@@ -60,8 +55,6 @@ import { tabbables } from "../../ui/focusReturn";
 import { useEscapeClose } from "../../ui/useEscapeClose";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy panels barrel into initial boot
 import { useTerminalAttention } from "../../features/panels/terminal/attention/useAttention";
-// eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy devices barrel into initial boot
-import { DevicesFloat } from "../../features/devices/FloatingDevice";
 import { startAppDataRefresh } from "./dataRefresh";
 import { lastFull, loadAll, loadEngines } from "./loading";
 import { startShellPolling } from "./polling";
@@ -78,8 +71,26 @@ import { ScreenBoundary } from "./ScreenBoundary";
 import { useCloseOnEscape } from "./closeOnEscape";
 import { useScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 
+installAccountSync({ SyncFooter, useSignedInAccount });
+// eslint-disable-next-line architecture/boundaries -- slim shell subpath avoids pulling the full crew barrel
+registerCrewShellLoader(() => import("../../features/crew/shell"));
+// eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling thread transcript import into initial boot
+registerTranscriptHostLoader(() => import("../../features/thread/transcriptFile/TranscriptImportHost"));
+
 /** Settings is a route screen too, drawn by the shell over the page it covers. */
 const SettingsPage = lazy(() => import("../../features/settings").then((module) => ({ default: module.SettingsPage })));
+const IdeWorkspace = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling the full ide barrel
+  import("../../features/ide/IdeWorkspace").then((module) => ({ default: module.IdeWorkspace })),
+);
+const LazyDockedThreadBar = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling ide handoff/repos/workspace into initial boot
+  import("../../features/ide/chrome/DockedThreadBar").then((module) => ({ default: module.DockedThreadBar })),
+);
+const LazyNativeIdeFallback = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling ide chrome into initial boot
+  import("../../features/ide/chrome/NativeIdeFallback").then((module) => ({ default: module.NativeIdeFallback })),
+);
 const CommandPalette = lazy(() =>
   // eslint-disable-next-line architecture/boundaries -- direct lazy subpath prevents static workspace barrel from pulling CommandPalette into initial boot
   import("../../features/workspace/palette/CommandPalette").then((module) => ({ default: module.CommandPalette })),
@@ -92,6 +103,53 @@ const LazySessionPlanDialog = lazy(() =>
   // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling the full thread barrel
   import("../../features/thread/session-plan/SessionPlanDialog").then((module) => ({ default: module.SessionPlanDialog })),
 );
+const LazyProjectOverviewHost = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling overview/issues/crew into initial boot
+  import("../../features/workspace/overview/ProjectOverview").then((module) => ({ default: module.ProjectOverviewHost })),
+);
+const LazyCloseLeadDialog = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling close-lead dialog into initial boot
+  import("../../features/crew/lead/CloseLeadDialog").then((module) => ({ default: module.CloseLeadDialog })),
+);
+const LazyTranscriptImportHost = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling thread transcript import into initial boot
+  import("../../features/thread/transcriptFile/TranscriptImportHost").then((module) => ({ default: module.TranscriptImportHost })),
+);
+const LazyDevicesFloat = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling devices float into initial boot
+  import("../../features/devices/FloatingDevice").then((module) => ({ default: module.DevicesFloat })),
+);
+const LazyComputerControlBar = lazy(() =>
+  import("../../features/computer").then((module) => ({ default: module.ComputerControlBar })),
+);
+const LazyNeedsYouRuntime = lazy(() =>
+  // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling needs-you/autopilot into initial boot
+  import("../../features/crew/needsyou/NeedsYouShared").then((module) => ({ default: module.NeedsYouRuntime })),
+);
+class NeedsRuntimeBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+const LazyCrewNotifyHost = lazy(async () => {
+  const [notify, digest] = await Promise.all([
+    // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling crew notify into initial boot
+    import("../../features/crew/notify/useCrewNotifications"),
+    // eslint-disable-next-line architecture/boundaries -- lazy subpath avoids pulling crew digest into initial boot
+    import("../../features/crew/notify/useCrewDigestNotification"),
+  ]);
+  return {
+    default: function CrewNotifyHost() {
+      notify.useCrewNotifications();
+      digest.useCrewDigestNotification();
+      return null;
+    },
+  };
+});
 
 function SessionPlanDialog(props: ComponentProps<typeof LazySessionPlanDialog>) {
   return (
@@ -182,12 +240,30 @@ export function Shell() {
   const showPreviewFloat = useUi((state) =>
     Boolean(threadId && (state.autoFloatPreview || state.previewFloat?.threadId === threadId)),
   );
+  const showDevicesFloat = useUi((state) => Boolean(threadId && state.devices.float));
+  const crewPreview = useConnection((state) => state.crewPreview);
+  const crewNotifications = useUi((state) => state.crewNotifications);
+  const [sharedNeeds, setSharedNeeds] = useState<SharedNeeds | null>(null);
+  const sharedProject = crewPreview ? (sharedNeeds?.project ?? null) : null;
+  useEffect(() => {
+    setSharedCrewProject(sharedProject);
+    return () => setSharedCrewProject(null);
+  }, [sharedProject]);
+  const overviewProject = useOverviewProject();
+  const hasCloseLeadPending = useCloseLeadPendingSafe();
+  useEffect(() => {
+    if (getCrewShell()) return;
+    let live = true;
+    // eslint-disable-next-line architecture/boundaries -- slim shell subpath avoids pulling crew/bot-faces into initial boot
+    void import("../../features/crew/shell")
+      .then((mod) => { if (live) installCrewShell(mod); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, []);
   useGlobalKeys(route);
   useScreenSharePrivacy();
   useThreadNotifications(threadId);
   useTaskRunNotifications();
-  useCrewNotifications();
-  useCrewDigestNotification();
   useTerminalAttention(threadId);
   // Thread-to-thread switches keep `.sidebar` mounted while `.drawer` and `.context` gate their own
   // entrance via `data-moves`, so flipping `data-panel-motion` on <html> across thread switches is unnecessary.
@@ -316,13 +392,16 @@ export function Shell() {
   };
 
   if (nativeCode) {
-    return <NativeIdeFallback status={ideStatus} narrow={layout === "phone" || layout === "small"} />;
+    return (
+      <Suspense fallback={null}>
+        <LazyNativeIdeFallback status={ideStatus} narrow={layout === "phone" || layout === "small"} />
+      </Suspense>
+    );
   }
   const dockedThreadId = underneath.name === "thread" ? underneath.id : null;
   const threadPaneHidden = integratedIde && (narrowIde ? activeNarrowTab !== "thread" : !threadDockOpen);
   const workspacePaneHidden = integratedIde && narrowIde && activeNarrowTab === "thread";
-  return (
-    <NeedsYouShared>
+  const shellContent = (
     <div
       className="shell"
       data-nav={(settingsVisible ? settingsSidebarShown : showNav && docked) ? "shown" : "hidden"}
@@ -354,29 +433,40 @@ export function Shell() {
         )
       ) : null}
       <BackgroundAnnouncer />
+      {crewPreview && crewNotifications ? (
+        <Suspense fallback={null}><LazyCrewNotifyHost /></Suspense>
+      ) : null}
       <QuitConfirmation />
       {!integratedIde ? (
         <>
-          <CloseLeadDialog />
-          <TranscriptImportHost />
-          <ProjectOverviewHost PlanDialog={SessionPlanDialog} />
+          {hasCloseLeadPending ? (
+            <Suspense fallback={null}><LazyCloseLeadDialog /></Suspense>
+          ) : null}
+          <Suspense fallback={null}><LazyTranscriptImportHost /></Suspense>
+          {overviewProject !== null ? (
+            <Suspense fallback={null}><LazyProjectOverviewHost PlanDialog={SessionPlanDialog} /></Suspense>
+          ) : null}
           {showPreviewFloat ? (
             <Suspense fallback={null}>
               <LazyPreviewFloat threadId={threadId} />
             </Suspense>
           ) : null}
-          <DevicesFloat threadId={threadId} />
+          {showDevicesFloat ? (
+            <Suspense fallback={null}><LazyDevicesFloat threadId={threadId} /></Suspense>
+          ) : null}
         </>
       ) : null}
-      <VoiceRuntime threadId={activeThreadId ?? undefined} />
-      <LivePillCoordinator threadId={activeThreadId ?? undefined} />
-      {!integratedIde &&
-      !isDesktopTauri &&
-      !handedOffToPill &&
-      !["new", "home", "thread", "project", "welcome"].includes(route.name) ? (
-        <FloatingVoicePill />
-      ) : null}
-      <ComputerControlBar />
+      <Suspense fallback={null}>
+        <VoiceRuntime threadId={activeThreadId ?? undefined} />
+        <LivePillCoordinator threadId={activeThreadId ?? undefined} />
+        {!integratedIde &&
+        !isDesktopTauri &&
+        !handedOffToPill &&
+        !["new", "home", "thread", "project", "welcome"].includes(route.name) ? (
+          <FloatingVoicePill />
+        ) : null}
+      </Suspense>
+      <Suspense fallback={null}><LazyComputerControlBar /></Suspense>
       <Toasts
         lead={
           <>
@@ -454,11 +544,13 @@ export function Shell() {
                 onDrop={integratedIde ? chatDrop : undefined}
               >
                 {integratedIde ? (
-                  <DockedThreadBar
-                    threadId={dockedThreadId}
-                    narrow={narrowIde}
-                    onClose={() => useIdeMode.getState().setThreadDock("hidden")}
-                  />
+                  <Suspense fallback={null}>
+                    <LazyDockedThreadBar
+                      threadId={dockedThreadId}
+                      narrow={narrowIde}
+                      onClose={() => useIdeMode.getState().setThreadDock("hidden")}
+                    />
+                  </Suspense>
                 ) : null}
                 <div className="ide-thread-body">
                   <RouteView
@@ -480,6 +572,17 @@ export function Shell() {
         </div>
       </main>
     </div>
-    </NeedsYouShared>
+  );
+  return (
+    <SharedNeedsContext.Provider value={crewPreview ? sharedNeeds : null}>
+      {shellContent}
+      {crewPreview ? (
+        <NeedsRuntimeBoundary>
+          <Suspense fallback={null}>
+            <LazyNeedsYouRuntime onChange={setSharedNeeds} />
+          </Suspense>
+        </NeedsRuntimeBoundary>
+      ) : null}
+    </SharedNeedsContext.Provider>
   );
 }
