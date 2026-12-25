@@ -90,6 +90,13 @@ article.crew-rcard[data-studio-dispatch="true"].is-err {
   background: color-mix(in srgb, var(--color-danger) 5%, var(--color-sunken));
 }
 
+article.crew-rcard.is-err .crew-rerr {
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 article.crew-rcard[data-studio-dispatch="true"].is-stopped {
   --studio-role-accent: var(--color-muted);
 }
@@ -232,12 +239,17 @@ article.crew-rcard[data-studio-dispatch="true"] > .studio-dc-foot {
 article.crew-rcard[data-studio-dispatch="true"] > .studio-dc-foot .btn {
   height: 24px;
   min-height: 24px;
-  padding: 0 7px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
   font-size: var(--text-caption);
-  color: var(--color-muted);
+  color: var(--color-textSoft);
 }
 
 article.crew-rcard[data-studio-dispatch="true"] > .studio-dc-foot .btn:hover:not(:disabled) {
+  background: var(--color-hover);
+  border-color: var(--color-borderStrong);
   color: var(--color-text);
 }
 
