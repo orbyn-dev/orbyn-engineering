@@ -1,62 +1,20 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use orbyn_harness::{
-    AdmittedProviderPlan, AuthMode, EndpointUrlMode, ProviderProfile, ProviderProtocol,
-};
+use orbyn_harness::{AuthMode, EndpointUrlMode, ProviderProtocol};
 use tokio_util::sync::CancellationToken;
 
+use super::secret_tests::{keyed_spec, plan_for};
 use super::*;
 use crate::agents::driver::harness::credentials::{
     CredentialError, HarnessCredentialResolver, InstanceSecretHarnessResolver,
-    MemoryHarnessCredentialResolver, RedactedSecret, canonical_harness_credential_ref,
+    MemoryHarnessCredentialResolver, canonical_harness_credential_ref,
 };
 use crate::credentials::{INSTANCE_ENV_DEV_SERVICE, InstanceSecrets, MemoryBackend};
 use crate::testing::TempDir;
 
 const VICTIM_KEY: &str = "sk-victim-secret-do-not-hijack-1111";
 const CLI_KEY: &str = "sk-cli-instance-secret-preserve-2222";
-
-fn keyed_spec(id: &str, name: &str, url: &str, api_key: Option<&str>) -> UpsertProfileSpec {
-    UpsertProfileSpec {
-        profile_id: id.into(),
-        name: name.into(),
-        protocol: ProviderProtocol::OpenAiChatCompletions,
-        url_mode: EndpointUrlMode::BaseUrl,
-        endpoint_url: url.into(),
-        auth_mode: AuthMode::BearerKey,
-        credential_ref: None,
-        api_key: api_key.map(RedactedSecret::new),
-        model_id: "gpt-4o".into(),
-        allowed_models: None,
-        explicit_local_trust: true,
-        extra_headers: BTreeMap::new(),
-        max_context_tokens: Some(128_000),
-    }
-}
-
-fn plan_for(profile: &ManagedProviderProfile) -> AdmittedProviderPlan {
-    AdmittedProviderPlan::from_profile(
-        &ProviderProfile {
-            profile_id: profile.profile_id.clone(),
-            revision: profile.revision,
-            name: profile.name.clone(),
-            protocol: profile.protocol,
-            base_url: profile.normalized_route.clone(),
-            normalized_route: profile.normalized_route.clone(),
-            auth_mode: profile.auth_mode,
-            credential_ref: profile.credential_ref.clone(),
-            model_id: profile.model_id.clone(),
-            capabilities: profile.capabilities.clone(),
-            verification: profile.verification,
-            explicit_local_trust: profile.explicit_local_trust,
-            extra_headers: profile.extra_headers.clone(),
-        },
-        &profile.model_id,
-        0,
-    )
-    .expect("plan")
-}
 
 #[test]
 fn rejects_cross_profile_and_non_canonical_harness_credential_ref_hijacking() {
