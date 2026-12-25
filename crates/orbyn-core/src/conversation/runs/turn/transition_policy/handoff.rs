@@ -253,7 +253,6 @@ impl RunManager {
             has_warm_process: warm.is_some(),
             previous_model: previous_model.clone(),
             target_model: chosen.model.clone(),
-            pending_handoff: handoff.clone(),
             target_watermark: target_watermark.clone(),
             current_through_seq,
             is_retry: retry,
