@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Thread } from "../../../api/types";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
-import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
+import type { ThreadChannelEvent } from "../../../generated/ThreadChannelEvent";
 import type { BotFaceStyle, BotRole, BotState } from "../../crew";
 import { CREW_MENTION_FALLBACK_RE, getBotSessionFocusStore, getCrewShell, loadCrewShell, readPersistedProfilesFallback, useBotSessionFocusedThreadId, useCrewShell, type CrewShell } from "../crewShell";
 import type { ThreadSections } from "./groups";
@@ -306,7 +306,6 @@ function buildSubagentSnapshot(threads: readonly Thread[], shell: CrewShell | nu
 }
 
 const MAX_LIVE_BOT_THREADS = 12;
-const LIVE_BOT_READ_CONCURRENCY = 4;
 
 function selectCandidateParentThreads(threads: readonly Thread[], parentIds: ReadonlySet<string>): Thread[] {
   const candidates = threads.filter((t) => parentIds.has(t.id));
@@ -325,25 +324,17 @@ function selectCandidateParentThreads(threads: readonly Thread[], parentIds: Rea
 async function readLiveThreadBots(
   candidates: readonly Thread[],
   signal: AbortSignal,
-): Promise<Map<string, ThreadBotsResponse>> {
-  const responses = new Map<string, ThreadBotsResponse>();
+): Promise<Map<string, ThreadChannelEvent>> {
+  const responses = new Map<string, ThreadChannelEvent>();
   if (candidates.length === 0 || signal.aborted) return responses;
-  const readThreadBots = (getCrewShell() ?? (await loadCrewShell()))?.readCrewThreadBotsSafe;
-  if (!readThreadBots || signal.aborted) return responses;
-
-  let cursor = 0;
-  const workerCount = Math.min(LIVE_BOT_READ_CONCURRENCY, candidates.length);
-  const workers = Array.from({ length: workerCount }, async () => {
-    while (!signal.aborted) {
-      const index = cursor++;
-      if (index >= candidates.length) return;
-      const candidate = candidates[index]!;
-      const result = await readThreadBots(candidate.id, signal);
-      if (signal.aborted) return;
-      if (result.status === "ok") responses.set(candidate.id, result.data);
-    }
-  });
-  await Promise.all(workers);
+  const readSummary = (getCrewShell() ?? (await loadCrewShell()))?.readCrewThreadBotSummarySafe;
+  if (!readSummary || signal.aborted) return responses;
+  const ids = candidates.map((thread) => thread.id);
+  const snapshots = await readSummary(ids, signal);
+  if (signal.aborted) return responses;
+  for (const snapshot of snapshots) {
+    if (ids.includes(snapshot.thread_id)) responses.set(snapshot.thread_id, snapshot);
+  }
   return responses;
 }
 

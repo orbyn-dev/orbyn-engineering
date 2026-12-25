@@ -2,7 +2,7 @@ import { ApiFailure } from "../../../api/client";
 import type { FlowCrewRow } from "../../../generated/FlowCrewRow";
 import type { ThreadBotsResponse } from "../../../generated/ThreadBotsResponse";
 import { useConnection } from "../../../product/state/connection";
-import { getThreadBots } from "../home/crewChannelApi";
+import { getThreadBots, getThreadBotSummary, type ThreadChannelEvent } from "../home/crewChannelApi";
 import { flowApi } from "../flow/live/api";
 
 /**
@@ -13,6 +13,15 @@ export async function readCrewFlowCrewsSafe(signal?: AbortSignal): Promise<FlowC
   if (!useConnection.getState().crewPreview) return [];
   try {
     return await flowApi.crews(signal);
+  } catch {
+    return [];
+  }
+}
+
+export async function readCrewThreadBotSummarySafe(ids: readonly string[], signal?: AbortSignal): Promise<ThreadChannelEvent[]> {
+  if (!useConnection.getState().crewPreview || !ids.length || signal?.aborted) return [];
+  try {
+    return await getThreadBotSummary(ids, signal);
   } catch {
     return [];
   }

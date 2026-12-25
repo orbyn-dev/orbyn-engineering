@@ -7,7 +7,7 @@ export {
   type ResolvedCrewSubagentBot,
 } from "./bot-faces/crewSubagent";
 export { resolveBotFaceState, type BotStatusInput } from "./bot-faces/effectiveState";
-export { readCrewFlowCrewsSafe, readCrewThreadBotsSafe, type ThreadBotsReadResult } from "./bot-faces/flowBots";
+export { readCrewFlowCrewsSafe, readCrewThreadBotSummarySafe } from "./bot-faces/flowBots";
 export { useBotSessionFocus } from "./bot-faces/focusStore";
 export { DEFAULT_BOT_FACE_STYLE, isBotFaceStyle } from "./bot-faces/styles/meta";
 export {
