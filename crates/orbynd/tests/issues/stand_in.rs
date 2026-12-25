@@ -30,7 +30,6 @@ impl Seen {
     }
 }
 
-#[allow(dead_code)]
 pub(crate) enum Reply {
     Response { status: u16, body: Vec<u8> },
     DropSocket,
