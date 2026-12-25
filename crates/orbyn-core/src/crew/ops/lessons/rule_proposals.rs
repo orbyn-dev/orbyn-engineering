@@ -182,12 +182,11 @@ impl Core {
         self.crew_preview_only()?;
         let project_id = clean_required("project_id", project_id, ID_FIELD_MAX)?;
         self.store.project(&project_id)?;
-        Ok(self
-            .store
+        self.store
             .list_rule_proposal_memories(&project_id)?
             .into_iter()
-            .filter_map(|e| decode_proposal(&e).ok())
-            .collect())
+            .map(|e| decode_proposal(&e))
+            .collect()
     }
 
     /// Atomically approves a pending rule proposal in one immediate SQLite transaction.

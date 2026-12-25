@@ -352,12 +352,8 @@ fn two_guest_challenge_isolation_takeover_replan_restart_and_teardown() {
         None
     );
 
-    let ra = coord
-        .teardown_guest(PROJECT_A, &ga.workspace_id, "done")
-        .unwrap();
-    let rb = coord
-        .teardown_guest(PROJECT_A, &gb.workspace_id, "done")
-        .unwrap();
+    let ra = coord.teardown_guest(PROJECT_A, &ga.workspace_id).unwrap();
+    let rb = coord.teardown_guest(PROJECT_A, &gb.workspace_id).unwrap();
     assert!(ra.overlay_removed && ra.lease_released && rb.overlay_removed && rb.lease_released);
     assert!(!ga.overlay_dir.exists() && !gb.overlay_dir.exists());
     assert_lease_inactive(&leases, &ga.workspace_id, rec_a.generation, now_s);
@@ -532,7 +528,7 @@ async fn concurrent_take_control_drains_live_in_flight_action_and_teardown_relea
     let lease = takeover_thread.join().unwrap().unwrap();
     assert_eq!(lease.drained_in_flight, 1);
     assert!(matches!(
-        coord.teardown_guest(PROJECT_A, &ga.workspace_id, "cleanup"),
+        coord.teardown_guest(PROJECT_A, &ga.workspace_id),
         Err(GuestControlError::Backend(
             GuestDesktopError::BackendFailure(_)
         ))
