@@ -296,7 +296,7 @@ pub(super) fn build_options(
     let invalid = |option: &str| -> Option<String> {
         unavailable
             .iter()
-            .find(|bad| bad.option == option || (option == EFFORT && bad.option == EFFORT))
+            .find(|bad| bad.option == option)
             .map(|bad| bad.value.clone())
     };
     let mut rows = Vec::new();

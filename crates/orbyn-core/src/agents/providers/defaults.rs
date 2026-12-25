@@ -33,8 +33,7 @@ fn decode_map(value: serde_json::Value, label: &str) -> Result<BTreeMap<String, 
 
 /// Every connection's Orbyn-only default selection, keyed by connection id.
 pub(crate) fn read_account_defaults(store: &Store) -> Result<BTreeMap<String, SelectionRecord>> {
-    let value =
-        crate::settings::preferences::stored_preference(store, ACCOUNT_DEFAULTS, None)?.clone();
+    let value = crate::settings::preferences::stored_preference(store, ACCOUNT_DEFAULTS, None)?;
     decode_map(value, "provider account defaults")
 }
 
@@ -49,8 +48,7 @@ pub(crate) fn read_role_defaults(
     project_id: &str,
 ) -> Result<BTreeMap<String, SelectionRecord>> {
     let value =
-        crate::settings::preferences::stored_preference(store, ROLE_DEFAULTS, Some(project_id))?
-            .clone();
+        crate::settings::preferences::stored_preference(store, ROLE_DEFAULTS, Some(project_id))?;
     decode_map(value, "project role defaults")
 }
 

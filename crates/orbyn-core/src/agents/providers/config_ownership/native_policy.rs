@@ -519,7 +519,7 @@ pub(crate) fn claude(plan: &ProfilePlan, project_path: Option<&Path>) -> Provide
     }
 }
 
-/// Reads one supported profile's native policy; unsupported providers return `None`.
+/// Reads one supported profile's native policy.
 pub(crate) fn read(plan: &ProfilePlan, project_path: Option<&Path>) -> ProviderNativePolicy {
     match plan.kind {
         AdapterKind::CodexToml => codex(plan),
