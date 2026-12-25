@@ -7,7 +7,6 @@ import { plain } from "../model";
 import { deviceToolsApi, useDeviceToolsApiVersion, type DeviceElement, type DeviceElements } from "../toolsApi";
 import { NotVerified, Switch } from "./ToolsShared";
 
-/** The platform's reason on iOS: the service has no command that reads the element tree there. */
 const IOS_REASON = "iOS has no command that reads the element tree.";
 
 const box = (one: DeviceElement): string => {
