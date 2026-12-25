@@ -1,10 +1,8 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import type { SessionPlan } from "../../../../generated/SessionPlan";
-import { AWAKE, topics } from "../../../../lib/dataRefresh";
-import { useAsync } from "../../../../lib/useAsync";
+import { useSessionPlan } from "../../session/useSessionPlan";
 import { useThreadLogs } from "../../../../product/state/threadLogs";
 import { useWorkspace } from "../../../../product/state/workspace";
-import { onSessionPlanChanged, readSessionPlan } from "../../api";
 import { WorkflowPlanActions } from "../../../crew";
 import { ToDoDock, type TodoStep } from "./ToDoDock";
 import { latestLivePlan } from "./livePlan";
@@ -32,17 +30,8 @@ export function planTodoSteps(plan: SessionPlan | null | undefined): TodoStep[] 
  * Live and attached plans stay separate records and are never merged.
  */
 export function ChiefPlanDock({ threadId }: { threadId: string }) {
-  const read = useAsync(
-    "crew-plan:" + threadId,
-    (signal, context) => readSessionPlan(threadId, signal, { share: !context.background && !context.force }),
-    { refreshOn: topics(AWAKE, "session-plan:" + threadId) },
-  );
-  const reload = read.reloadNow;
-  useEffect(() => {
-    return onSessionPlanChanged((id) => {
-      if (id === threadId) void reload();
-    });
-  }, [threadId, reload]);
+  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
+  const read = useSessionPlan(threadId, projectId);
   const logItems = useThreadLogs((state) => state.logs[threadId]?.items);
   const liveSteps = useMemo(
     () => latestLivePlan(logItems).map((step) => ({ text: step.text, status: step.status ?? null })),
@@ -51,7 +40,6 @@ export function ChiefPlanDock({ threadId }: { threadId: string }) {
   const attachedSteps = useMemo(() => planTodoSteps(read.data?.plan), [read.data]);
   const steps = liveSteps.length > 0 ? liveSteps : attachedSteps;
   const plan = read.data?.plan ?? null;
-  const projectId = useWorkspace((state) => state.threads[threadId]?.project_id ?? null);
   if (steps.length === 0) return null;
   const actions =
     plan && plan.steps.length > 0 && projectId ? (

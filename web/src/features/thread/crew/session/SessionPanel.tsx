@@ -9,9 +9,8 @@ import { botTabId, useUi } from "../../../../product/state/ui";
 import type { BackgroundTaskState } from "../../../../product/timeline/types";
 import { IconButton } from "../../../../ui/controls";
 import { api } from "../../../../api/client";
-import { AWAKE, topics } from "../../../../lib/dataRefresh";
 import { useAsync } from "../../../../lib/useAsync";
-import { onSessionPlanChanged, readSessionPlan } from "../../api";
+import { useSessionPlan } from "../../session/useSessionPlan";
 import { SessionPlanDialog } from "../../session-plan/SessionPlanDialog";
 import { QuestionList } from "../questions/QuestionList";
 import { questionCountSummary, questionOutlineOf } from "../questions/questionOutline";
@@ -248,24 +247,13 @@ export function SessionPanel({
     ),
   );
   const solo = view !== null && !team;
-  const planRead = useAsync(
-    "session-panel-plan:" + thread.id,
-    (signal) => readSessionPlan(thread.id, signal),
-    { enabled: solo, refreshOn: topics(AWAKE, "session-plan:" + thread.id) },
-  );
-  const reloadPlan = planRead.reloadNow;
-  useEffect(() => {
-    if (!solo) return;
-    return onSessionPlanChanged((id) => {
-      if (id === thread.id) void reloadPlan();
-    });
-  }, [solo, thread.id, reloadPlan]);
+  const planRead = useSessionPlan(solo ? thread.id : "", thread.project_id);
   const diffRead = useAsync(
     "session-panel-diff:" + thread.id,
     (signal) => api.diff(thread.id, signal),
     { enabled: solo },
   );
-  const plan = planRead.status === "ready" ? planRead.data.plan : null;
+  const plan = planRead.error ? null : planRead.data?.plan;
   const planSteps = plan?.steps ?? [];
   const changedFiles = useMemo(
     () => (diffRead.status === "ready" ? changedFileRowsOf(diffRead.data) : []),
