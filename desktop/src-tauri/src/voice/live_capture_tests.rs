@@ -492,3 +492,62 @@ fn http_daemon_transport_drops_socket_on_malformed_headers_and_chunked_trailers(
     srv.join().unwrap();
     assert_eq!(accepts.load(Ordering::SeqCst), bad_responses.len() + 1);
 }
+
+#[test]
+fn repeated_finish_turn_errors_trigger_fatal_stop() {
+    use orbyn_voice::{FinalTranscript, PartialTranscript};
+
+    struct FailingFinishStream(Arc<AtomicUsize>);
+    impl AsrStream for FailingFinishStream {
+        fn push_audio(
+            &mut self,
+            _samples: &[f32],
+            _timestamp_ms: u64,
+        ) -> VoiceResult<Option<PartialTranscript>> {
+            Ok(None)
+        }
+        fn finish(&mut self) -> VoiceResult<FinalTranscript> {
+            self.0.fetch_add(1, Ordering::AcqRel);
+            Err(VoiceError::Asr("end-of-turn recognizer failure".into()))
+        }
+        fn cancel(&mut self) {}
+    }
+
+    struct FailingFinishEngine(Arc<AtomicUsize>);
+    impl VoiceEngine for FailingFinishEngine {
+        fn kind(&self) -> VoiceEngineKind {
+            VoiceEngineKind::Fake
+        }
+        fn capabilities(&self) -> AsrCapabilities {
+            FakeAsrBackend::with_transcript("").capabilities()
+        }
+        fn is_available(&self) -> bool {
+            true
+        }
+        fn start_stream(&self, _sid: &str, _locale: &str) -> VoiceResult<Box<dyn AsrStream>> {
+            Ok(Box::new(FailingFinishStream(Arc::clone(&self.0))))
+        }
+    }
+
+    let mut samples = FakeAudioSource::silence_ms(64);
+    for _ in 0..7 {
+        samples.extend(FakeAudioSource::sine_wave_ms(440.0, 0.25, 160));
+        samples.extend(FakeAudioSource::silence_ms(520));
+    }
+    let finish_calls = Arc::new(AtomicUsize::new(0));
+    let engine = FailingFinishEngine(Arc::clone(&finish_calls));
+    let first = engine.start_stream("lv-test", "en-US").unwrap();
+    let transport = Arc::new(FakeTransport::default());
+    let stopped = run_test(
+        LiveTalkerProvider::LocalHybrid,
+        samples,
+        false,
+        None,
+        Arc::new(AtomicBool::new(false)),
+        Some((Box::new(engine), first)),
+        Arc::clone(&transport),
+    );
+    assert!(stopped);
+    assert_eq!(finish_calls.load(Ordering::Acquire), 5);
+    assert_eq!(transport.at("/api/voice/live/stop").len(), 1);
+}

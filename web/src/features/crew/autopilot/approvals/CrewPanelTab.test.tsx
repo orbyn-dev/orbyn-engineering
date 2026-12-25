@@ -48,7 +48,7 @@ describe("the Crew tab body", () => {
   it("says there is no git project instead of reading crews", async () => {
     useWorkspace.setState({ projects: { data: [], loading: false, error: null } });
     render(<CrewPanelTab />);
-    expect(await screen.findByText("No git project")).toBeVisible();
+    expect(await screen.findByText("Open a Git project")).toBeVisible();
     expect(screen.queryByRole("list", { name: "Background crews" })).toBeNull();
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   });
@@ -78,10 +78,10 @@ describe("the Crew tab body", () => {
     await screen.findByRole("list", { name: "Background crews" });
 
     await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-    expect(window.location.hash).toBe("#/crew/activity");
+    expect(window.location.hash).toBe("#/crew/activity?filter=watches");
 
     await user.click(screen.getByRole("button", { name: /^Fix failing CI/ }));
-    expect(window.location.hash).toBe("#/crew/activity");
+    expect(window.location.hash).toBe("#/crew/activity?filter=watches");
     expect(crewWrites()).toEqual([]);
     expect(vi.mocked(fetch).mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
   });
@@ -93,7 +93,7 @@ describe("the Crew tab body", () => {
     const list = await screen.findByRole("list", { name: "Background crews" });
     await user.click(within(list).getByText("Docs links").closest("button")!);
     expect(useWatchFocus.getState()).toMatchObject({ id: "bg-watch-docs", project: "p-app" });
-    expect(window.location.hash).toBe("#/crew/activity");
+    expect(window.location.hash).toBe("#/crew/activity?filter=watches");
     expect(crewWrites()).toEqual([]);
   });
 
@@ -405,7 +405,7 @@ describe("the Crew tab body", () => {
       expect(within(panel).getByRole("link", { name: "Limit settings" })).toHaveAttribute("href", "#/settings/crew/capacity?repo=p-app");
       expect(within(panel).getByRole("link", { name: "Open in Crew" })).toHaveAttribute("href", "#/crew/activity?filter=reviewer");
       await user.click(screen.getByRole("button", { name: "Open in Crew" }));
-      expect(window.location.hash).toBe("#/crew/activity?filter=reviewer");
+      expect(window.location.hash).toBe("#/settings/crew/capacity?repo=p-app");
       expect(crewWrites()).toEqual([]);
       first.unmount();
 

@@ -4,20 +4,8 @@ import type { ChiefCommsMode } from "../../../generated/ChiefCommsMode";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
 import { NativeButton, NativeSelect, StatusPill, ToggleSwitch, type StatusPillTone } from "../../../ui/native";
-import {
-  BotFaceStyleButton,
-  FaceStylePicker,
-  normalizeBotSilhouette,
-  resolveBotColor,
-  type BotFaceShape,
-  type BotFaceStyle,
-} from "../bot-faces";
-import {
-  CUSTOM_BOT_ROLE_OPTIONS,
-  isCoreRoleId,
-  toCanonicalBotRole,
-  type CustomBotRole,
-} from "../home/botRole";
+import { FaceStylePicker } from "../bot-faces";
+import { isCoreRoleId, type CustomBotRole } from "../home/botRole";
 import {
   buildCustomCrewRole,
   toWireProvider,
@@ -45,12 +33,14 @@ import { CrewAdvancedLimits } from "./CrewAdvancedLimits";
 import { CrewTemplateTable } from "./CrewTemplateTable";
 import { PerBotEditorModal } from "./PerBotEditorModal";
 import {
+  AddCustomRoleControl,
   CrewAdvancedGroup,
   CrewProjectsSummary,
   CrewSaveFeedback,
   CrewSegmented,
   SettingLine,
   WORKTREE_CLEANUP_OPTIONS,
+  type NewRoleFaceDraft,
 } from "./CrewSettingsControls";
 import "./crewSettings.css";
 import "./crewExecutionPolicy.css";
@@ -87,12 +77,6 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
 
   const projectsList = useMemo(() => (rawProjects ?? []).filter((project) => !project.library && !project.scratch), [rawProjects]);
   const [localProjectId, setLocalProjectId] = useState("");
-  const [newRoleType, setNewRoleType] = useState<CustomBotRole>("build");
-  const [newRoleFace, setNewRoleFace] = useState<{
-    face_shape?: BotFaceShape;
-    face_color?: string;
-    faceStyle?: BotFaceStyle;
-  } | null>(null);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const selectedProject = useMemo(() => projectsList.find((project) => project.id === (projectId ?? localProjectId)) ?? null, [projectsList, projectId, localProjectId]);
@@ -234,23 +218,22 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
     reads.refresh(scope === "global" ? null : scope);
   };
 
-  const handleAddRole = (roleType: CustomBotRole) => {
+  const handleAddRole = (roleType: CustomBotRole, face: NewRoleFaceDraft) => {
     const initialSavedFace =
-      newRoleFace?.face_shape && newRoleFace?.face_color
-        ? { face_shape: newRoleFace.face_shape, face_color: newRoleFace.face_color }
+      face?.face_shape && face?.face_color
+        ? { face_shape: face.face_shape, face_color: face.face_color }
         : undefined;
-    const initialStyle = newRoleFace?.faceStyle ?? global.defaultFaceStyle;
+    const initialStyle = face?.faceStyle ?? global.defaultFaceStyle;
     if (!selectedProject || !scopedProfile) {
       addGlobalRole(
         roleType,
-        initialSavedFace || newRoleFace?.faceStyle
+        initialSavedFace || face?.faceStyle
           ? { faceStyle: initialStyle, savedFace: initialSavedFace }
           : undefined,
       );
-      setNewRoleFace(null);
       return;
     }
-    const provider = providerChoices[0] ?? "Claude SDK";
+    const provider = providerChoices[0] ?? "Claude Code";
     const model = defaultModelForProvider(liveModelsFor(provider));
     const effort = defaultEffortForModel(
       provider,
@@ -270,7 +253,6 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
     patchScopedProject({
       roles: [...activeRoles, newRole],
     });
-    setNewRoleFace(null);
   };
 
   const setMaxParallelBots = (next: number) => {
@@ -399,37 +381,11 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
             <p className="crew-block-subtitle">{templateSubtitle}</p>
           </div>
           <div className="crew-block-actions">
-            {(() => {
-              const newRoleCanonical = toCanonicalBotRole(newRoleType);
-              const newRoleColor = resolveBotColor(newRoleFace?.face_color, newRoleCanonical);
-              return (
-                <BotFaceStyleButton
-                  role={newRoleCanonical}
-                  value={newRoleFace?.faceStyle ?? global.defaultFaceStyle}
-                  shape={normalizeBotSilhouette(newRoleFace?.face_shape, newRoleCanonical)}
-                  color={newRoleColor.id ?? newRoleColor.bg}
-                  botName="New role"
-                  ariaLabel="Customize avatar for new role"
-                  size={24}
-                  animated={global.botAnimations !== "off"}
-                  onChange={(faceStyle) => setNewRoleFace((prev) => ({ ...prev, faceStyle }))}
-                  onAvatarChange={({ face_shape, face_color, faceStyle }) =>
-                    setNewRoleFace({ face_shape, face_color, faceStyle })
-                  }
-                />
-              );
-            })()}
-            <NativeSelect
-              className="crew-role-type-add"
-              ariaLabel="New role type"
-              options={CUSTOM_BOT_ROLE_OPTIONS}
-              value={newRoleType}
-              onChange={(value) => {
-                setNewRoleType(value as CustomBotRole);
-                setNewRoleFace(null);
-              }}
+            <AddCustomRoleControl
+              defaultFaceStyle={global.defaultFaceStyle}
+              animated={global.botAnimations !== "off"}
+              onAdd={handleAddRole}
             />
-            <NativeButton variant="secondary" size="sm" onClick={() => handleAddRole(newRoleType)}>+ Add custom role</NativeButton>
           </div>
         </div>
 
@@ -548,16 +504,13 @@ export function CrewSettingsPage({ projectId, onProjectChange }: { projectId?: s
           <fieldset key={`global-${reads.editorKey}`} disabled={!reads.globalReady} style={{ display: "contents" }}>
             <div className="crew-basics-list">
               <SettingLine id="crew-auto-setup-new-projects" title="Auto-setup new projects" description="Let Chief of Staff detect installed providers and propose a team for unconfigured projects.">
-                <div className="crew-switch-wrap">
-                  <span className="crew-switch-label">{global.autoSetupProjects ? "On" : "Off"}</span>
-                  <ToggleSwitch
-                    className="crew-table-toggle"
-                    hideLabel
-                    label="Auto-setup new projects"
-                    checked={global.autoSetupProjects}
-                    onChange={(checked) => setGlobal({ autoSetupProjects: checked })}
-                  />
-                </div>
+                <ToggleSwitch
+                  className="crew-table-toggle"
+                  hideLabel
+                  label="Auto-setup new projects"
+                  checked={global.autoSetupProjects}
+                  onChange={(checked) => setGlobal({ autoSetupProjects: checked })}
+                />
               </SettingLine>
 
               <SettingLine id="crew-bot-face-animations" title="Bot face animations" description="Always respects your system Reduced Motion setting.">

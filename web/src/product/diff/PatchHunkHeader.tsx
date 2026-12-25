@@ -1,9 +1,34 @@
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { Copy, MoreHorizontal, SquarePen, Undo2 } from "lucide-react";
-import type { HunkStaging } from "../../../../generated/HunkStaging";
-import { IconButton } from "../../../../ui/controls";
-import { MenuButton } from "../ChangesHeader";
-import { hunkLabel, type Row } from "../diffModel";
-import { canRevert, heldReason, hunkPatch, type Hunk } from "../hunkModel";
+import type { HunkStaging } from "../../generated/HunkStaging";
+import { IconButton } from "../../ui/controls";
+import { Menu, type MenuItem } from "../../ui/Menu";
+import { Presence } from "../../ui/Presence";
+import { hunkLabel, type Row } from "./diffModel";
+import { canRevert, heldReason, hunkPatch, type Hunk } from "./hunkModel";
+
+function HunkMenuButton({ items, menuLabel, width, align = "start", children }: {
+  items: MenuItem[];
+  menuLabel: string;
+  width?: number;
+  align?: "start" | "end";
+  children(props: { onClick(event: MouseEvent<HTMLElement>): void; "aria-expanded": boolean; "aria-haspopup": "menu" }): ReactNode;
+}) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  return (
+    <>
+      {children({
+        "aria-haspopup": "menu",
+        "aria-expanded": at !== null,
+        onClick: (event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setAt(at ? null : { x: align === "end" ? rect.right - (width ?? 160) : rect.left, y: rect.bottom + 4 });
+        },
+      })}
+      <Presence>{at ? <Menu x={at.x} y={at.y} label={menuLabel} items={items} minWidth={width} onClose={() => setAt(null)} /> : null}</Presence>
+    </>
+  );
+}
 
 export const UNSTAGE_EDIT_TIP = "Unstage to edit";
 
@@ -67,7 +92,7 @@ export function PatchHunkHeader({
         <span className="pd-ha">
           {stagedView ? (
             narrow ? (
-              <MenuButton
+              <HunkMenuButton
                 menuLabel="Hunk actions"
                 align="end"
                 width={190}
@@ -82,7 +107,7 @@ export function PatchHunkHeader({
                     <MoreHorizontal size={14} aria-hidden />
                   </IconButton>
                 )}
-              </MenuButton>
+              </HunkMenuButton>
             ) : (
               <>
                 <button type="button" className="pd-hb" disabled={unstageDisabled} title={unstageTip} aria-description={unstageTip} onClick={() => { if (actions.unstage) void actions.unstage(hunk); }}>
@@ -100,7 +125,7 @@ export function PatchHunkHeader({
               </>
             )
           ) : narrow ? (
-            <MenuButton
+            <HunkMenuButton
               menuLabel="Hunk actions"
               align="end"
               width={190}
@@ -115,7 +140,7 @@ export function PatchHunkHeader({
                   <MoreHorizontal size={14} aria-hidden />
                 </IconButton>
               )}
-            </MenuButton>
+            </HunkMenuButton>
           ) : (
             <>
               <button type="button" className="pd-hb" disabled={held !== null} aria-label={held ? revertName : undefined} title={held?.tip} aria-description={held?.tip} onClick={() => onConfirmRevert(hunk)}>

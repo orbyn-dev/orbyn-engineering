@@ -59,8 +59,8 @@ export const retryFor = (kind, status) =>
 const ANSI_COLOR = /\u001b\[[0-9;]*m/g; // a colored banner (FORCE_COLOR in the environment) must not leak codes into the URL
 
 /** Starts `opencode serve` and resolves with its URL once it prints where it listens. */
-export async function spawnServer({ command, args, env, cwd }) {
-  const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+export async function spawnServer({ command, args, env, cwd, spawn: spawnImpl = spawn }) {
+  const child = spawnImpl(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
   let exitCode;
   let onExit;
   const exited = new Promise((resolve) => (onExit = resolve));
@@ -69,26 +69,39 @@ export async function spawnServer({ command, args, env, cwd }) {
     onExit(exitCode);
   });
   child.stderr.pipe(process.stderr, { end: false });
+  let onStdout;
+  let onStartExit;
   const url = await withTimeout(
     new Promise((resolve, reject) => {
       let out = "";
-      child.on("error", reject);
-      child.on("exit", () => reject(new Error("OpenCode stopped before it was ready.")));
-      child.stdout.on("data", (chunk) => {
+      onStartExit = () => reject(new Error("OpenCode stopped before it was ready."));
+      onStdout = (chunk) => {
         out += chunk;
         for (const line of out.split("\n").slice(0, -1)) {
           const match = line.replace(ANSI_COLOR, "").match(/server listening on\s+(https?:\/\/\S+)/i);
-          if (match) resolve(match[1]);
+          if (match) {
+            child.stdout.off("data", onStdout);
+            resolve(match[1]);
+            return;
+          }
         }
         out = out.slice(-4096);
-      });
+      };
+      child.on("error", reject);
+      child.once("exit", onStartExit);
+      child.stdout.on("data", onStdout);
     }),
     START_TIMEOUT_MS,
     () => new Error("Timed out waiting for OpenCode to start."),
-  ).catch((cause) => {
-    child.kill("SIGTERM");
-    throw cause;
-  });
+  )
+    .finally(() => {
+      child.stdout.off("data", onStdout);
+      child.off("exit", onStartExit);
+    })
+    .catch((cause) => {
+      child.kill("SIGTERM");
+      throw cause;
+    });
   child.stdout.resume();
   return {
     url,

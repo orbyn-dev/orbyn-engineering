@@ -12,6 +12,31 @@
   font-size: var(--text-meta);
   color: var(--color-textSoft);
 }
+.ap-subpage-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: var(--text-meta);
+}
+.ap-subpage-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-textSoft);
+  text-decoration: none;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  padding: 2px 6px 2px 2px;
+}
+.ap-subpage-back:hover { color: var(--color-text); background: var(--color-sunken); }
+.ap-subpage-back:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.ap-subpage-sep { color: var(--color-muted); }
+.ap-subpage-title { color: var(--color-text); font-weight: 600; }
+.ar-link { color: var(--color-text); text-decoration: underline; text-underline-offset: 2px; }
+.ar-link:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; border-radius: 3px; }
 .ap-surface { height: 100%; min-height: 0; }
 .ap-panel { flex: 1; min-height: 0; min-width: 0; overflow: auto; padding: 16px 24px 24px; container-type: inline-size; }
 .ap-panel > .ap-page,
@@ -35,6 +60,9 @@
 .ap-panel > .ny-root .ny-state { padding-inline: 0; }
 .ap-panel .cx-frame.cx-live { border: 0; border-radius: 0; background: transparent; }
 .ap-panel .cx-frame.cx-sheetpage { padding: 12px 0 0; }
+.ap-stack .cx-stage { padding: 0; align-items: stretch; }
+.ap-stack .cx-frame.cx-live { border: 0; border-radius: 0; background: transparent; padding: 0; max-width: none; }
+.ap-stack .cx-frame.cx-live .cx-cwpg { padding: 0; }
 /* The Crew tab body in the side panel: its header, Crew views and the background/merge-queue cards, in one column. */
 .ap-crew-tab { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .tabpanel[data-flush] > .ap-crew-tab { flex: 1; min-height: 0; overflow: auto; padding-bottom: 16px; }

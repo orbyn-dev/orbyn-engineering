@@ -366,9 +366,9 @@ export function PullsPage({ initialView = "reviews" }: { initialView?: "reviews"
     <div className="pulls-page">
       <PageBar
         actions={
-          phone ? <button type="button" className="btn btn-small" onClick={() => setTable(false)}>Reviews</button> : (
+          phone ? <><button type="button" className="btn btn-small" onClick={() => setTable(false)}>Reviews</button><button type="button" className="btn btn-quiet btn-small" onClick={() => navigate({ name: "pulls", tab: "gate" })}>Review gate</button></> : (
             <>
-              <button type="button" className="btn btn-small" onClick={() => setTable(false)}>Back to Reviews</button>
+              <button type="button" className="btn btn-small" onClick={() => setTable(false)}>Back to Reviews</button><button type="button" className="btn btn-quiet btn-small" onClick={() => navigate({ name: "pulls", tab: "gate" })}>Review gate</button>
               {details.status === "failed" ? (
                 <span className="pulls-upd pulls-upd-details">
                   Details unavailable {"\u00b7"}{" "}

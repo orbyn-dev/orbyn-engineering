@@ -3,7 +3,7 @@
 import { Info, Folder } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAsync } from "../../../../lib/useAsync";
-import { navigate, useRoute } from "../../../../product/state/route";
+import { navigate, routeHref, useRoute } from "../../../../product/state/route";
 import { useUi } from "../../../../product/state/ui";
 import { useVisibleProjects, useWorkspace } from "../../../../product/state/workspace";
 import { Empty, ErrorState, Loading } from "../../../../product/ui/states";
@@ -192,14 +192,28 @@ function AreasView({ project, areas, t, reload }: { project: { id: string; name:
   return (
     <section className="ap-set ar" aria-labelledby="ar-title" data-frame={override.frame ?? frameOf(rows, hasRestored, hasPromoted)}>
       <header className="ap-set-head">
-        <h2 id="ar-title">Crew › Autopilot by area</h2>
+        <h2 id="ar-title">Autopilot by area</h2>
       </header>
       <p className="ap-lead">
         Autopilot mode is the ceiling for each area (e.g. web/app). Under Full, areas start on On and earn Full after {t.promote_merges || 10} clean merges in {t.promote_window_days || 30} days. Reverts, escapes, or requested changes drop it to On.
       </p>
       <div className="ar-chips">
         <span className="ar-mk"><Folder size={12} aria-hidden />Repo: {project.name}</span>
-        <span className="ar-mk">Repo ceiling: {modeName(areas.ceiling)} · change it in Settings › Crew</span>
+        <span className="ar-mk">
+          Repo ceiling: {modeName(areas.ceiling)} ·{" "}
+          <a
+            className="ar-link"
+            href={routeHref({ name: "settings", section: "crew", repo: project.id })}
+            onClick={(event) => {
+              if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                event.preventDefault();
+                navigate({ name: "settings", section: "crew", repo: project.id });
+              }
+            }}
+          >
+            Crew &amp; Bots
+          </a>
+        </span>
         <span className="ar-mk">Window: {plural(t.window_days, "day")}</span>
       </div>
       <small className="ar-sub">As of {asOf(areas.as_of)}</small>

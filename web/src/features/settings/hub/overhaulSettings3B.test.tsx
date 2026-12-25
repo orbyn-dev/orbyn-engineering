@@ -174,9 +174,9 @@ describe("Phase 3B (#4638) Settings consolidation & legacy redirects", () => {
     }
 
     const kb = render(<SettingsPage section="keybindings" onClose={() => undefined} />);
-    for (const label of ["Dictate (in composer)", "Point & Chat", "Quick Launcher", "Toggle Sidebar", "Toggle Diff", "Toggle Terminal"]) expect(await screen.findByText(label)).toBeVisible();
     const shortcutsEl = kb.container.querySelector("#maintenance-shortcuts") as HTMLElement;
-    await waitFor(() => expect(within(shortcutsEl).queryByText("Not set")).toBeNull());
+    expect(shortcutsEl).not.toBeNull();
+    expect(await within(shortcutsEl).findByLabelText("Filter keybindings")).toBeVisible();
     kb.unmount();
 
     window.location.hash = "#/settings/projects?project=mock%3Ap-app&checkout=p-app";

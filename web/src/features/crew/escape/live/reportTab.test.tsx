@@ -82,7 +82,7 @@ describe("the Report tab", () => {
 
     await user.click(screen.getByRole("tab", { name: "All escapes" }));
     await waitFor(() => expect(screen.getByRole("tab", { name: "All escapes" })).toHaveAttribute("aria-selected", "true"));
-    expect(screen.getAllByText("Escape log", { selector: "b" })).toHaveLength(2);
+    expect(screen.getAllByText("Escape log", { selector: "b" })).toHaveLength(1);
     expect(screen.queryByText("Escape report", { selector: "b" })).toBeNull();
     expect(screen.getByRole("tab", { name: /^Possible/ })).toHaveAttribute("aria-selected", "false");
   });

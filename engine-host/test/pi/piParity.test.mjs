@@ -392,3 +392,29 @@ test("one_shot: rejects empty prompt, sanitizes provider errors, and kills child
   assert.equal(crashed.ok, false);
   assert.equal(crashed.error.cause.name, "PiServerLost");
 });
+
+test("one_shot: process loss during model discovery or thinking setup fails fast instead of hanging", async () => {
+  // Dies during get_available_models with bare model slug: must report PiServerLost, not InvalidModel or timeout.
+  const dieOnModels = scriptedPi((frame, p) => {
+    if (frame.type === "get_available_models") p.die();
+  });
+  const h1 = boot({ spawn: () => dieOnModels, requestTimeoutMs: 5_000, oneShotTimeoutMs: 500 });
+  await h1.until((f) => f.type === "hello");
+  h1.send({ id: 1, type: "init", protocol: 1 });
+  await h1.until((f) => f.id === 1);
+  const res1 = await h1.request({ type: "one_shot", prompt: "hi", model: "gpt-5" });
+  assert.equal(res1.ok, false);
+  assert.equal(res1.error.cause.name, "PiServerLost");
+
+  // Dies during set_thinking_level: must report PiServerLost immediately, not hang waiting on prompt.
+  const dieOnThinking = scriptedPi((frame, p) => {
+    if (frame.type === "set_thinking_level") p.die();
+  });
+  const h2 = boot({ spawn: () => dieOnThinking, requestTimeoutMs: 5_000, oneShotTimeoutMs: 500 });
+  await h2.until((f) => f.type === "hello");
+  h2.send({ id: 1, type: "init", protocol: 1 });
+  await h2.until((f) => f.id === 1);
+  const res2 = await h2.request({ type: "one_shot", prompt: "hi", effort: "low" });
+  assert.equal(res2.ok, false);
+  assert.equal(res2.error.cause.name, "PiServerLost");
+});

@@ -441,7 +441,7 @@ export function SessionPanel({
                 ) : null}
                 {parallelSummary.activeExecutingCount > 0 ? (
                   <small className="crew-sp-stop-scope" data-stop-scope="explicit">
-                    Stop scope: open a worker’s conversation to stop one worker only, or use Stop all in the thread header to stop the parallel run ({parallelSummary.activeExecutingCount} active).
+                    Stop all below · open a worker to stop one.
                   </small>
                 ) : null}
               </div>

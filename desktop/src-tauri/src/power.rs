@@ -93,38 +93,23 @@ impl PowerStateTracker {
     }
 }
 
-/// Handle to a running power monitor. Dropping or calling [`Self::stop`] stops
-/// the observer thread and unregisters all native macOS observers cleanly.
+/// Handle to a running power monitor. Dropping it stops the observer thread and unregisters all
+/// native macOS observers cleanly.
+#[cfg(target_os = "macos")]
 pub struct PowerMonitorHandle {
-    #[cfg(target_os = "macos")]
     inner: Option<macos::MacosMonitor>,
-    #[cfg(target_os = "macos")]
     startup_sync: Option<StartupSync>,
 }
 
-impl PowerMonitorHandle {
-    /// Stops the power monitor and waits for its observer thread to exit.
-    #[allow(dead_code)]
-    pub fn stop(mut self) {
-        self.stop_in_place();
-    }
-
-    fn stop_in_place(&mut self) {
-        #[cfg(target_os = "macos")]
-        {
-            if let Some(sync) = self.startup_sync.take() {
-                sync.stop();
-            }
-            if let Some(mut inner) = self.inner.take() {
-                inner.stop();
-            }
-        }
-    }
-}
-
+#[cfg(target_os = "macos")]
 impl Drop for PowerMonitorHandle {
     fn drop(&mut self) {
-        self.stop_in_place();
+        if let Some(sync) = self.startup_sync.take() {
+            sync.stop();
+        }
+        if let Some(mut inner) = self.inner.take() {
+            inner.stop();
+        }
     }
 }
 
@@ -216,7 +201,7 @@ pub fn start(app: &AppHandle) {
     *slot = Some(handle);
 }
 
-/// Starts a native macOS power observer and returns a handle that stops it on [`PowerMonitorHandle::stop`] or drop.
+/// Starts a native macOS power observer and returns a handle that stops it on drop.
 #[cfg(target_os = "macos")]
 pub fn start_monitor(app: &AppHandle) -> PowerMonitorHandle {
     let latest = Arc::new(Mutex::new(macos::read_snapshot()));
@@ -244,13 +229,6 @@ pub fn start_monitor(app: &AppHandle) -> PowerMonitorHandle {
 /// Non-macOS targets report no power state yet, so nothing pauses there.
 #[cfg(not(target_os = "macos"))]
 pub fn start(_app: &AppHandle) {}
-
-/// Non-macOS targets return a no-op monitor handle.
-#[cfg(not(target_os = "macos"))]
-#[allow(dead_code)]
-pub fn start_monitor(_app: &AppHandle) -> PowerMonitorHandle {
-    PowerMonitorHandle {}
-}
 
 #[cfg(test)]
 mod tests {

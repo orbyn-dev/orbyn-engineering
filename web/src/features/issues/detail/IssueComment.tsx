@@ -125,7 +125,9 @@ export function CommentBox({ issue, draftKey: key, write, writing, refreshing, f
       />
       {statusHint ? <p className="iss-quiet" role="status">{statusHint}</p> : null}
       <div className="iss-edit-foot">
-        <span className={over ? "iss-edit-count iss-edit-over" : near ? "iss-edit-count iss-edit-warn" : "iss-edit-count iss-quiet"}>{Math.ceil(bytes / 1024)} of {COMMENT_MAX / 1024} KiB</span>
+        {over || near || bytes >= COMMENT_MAX * 0.8 ? (
+          <span className={over ? "iss-edit-count iss-edit-over" : near ? "iss-edit-count iss-edit-warn" : "iss-edit-count iss-quiet"}>{Math.ceil(bytes / 1024)} of {COMMENT_MAX / 1024} KiB</span>
+        ) : null}
         <Button small tone="primary" type="submit" busy={writing} disabled={!issue || refreshing || problem !== null}>{entry?.unconfirmed ? "Check again" : "Comment"}</Button>
       </div>
       {shown ? <p className="iss-edit-error" role="alert">{shown}</p> : null}

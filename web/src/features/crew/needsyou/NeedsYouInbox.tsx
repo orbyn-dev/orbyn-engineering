@@ -239,9 +239,11 @@ function Inbox({ project, state, requestId }: { project: string | null; state: N
         if (event) state.hold(item.ref)?.approve(event);
       }
       else if (item.kind === "background") {
-        if (item.id.startsWith("watch:")) useWatchFocus.getState().ask(item.ref, item.project);
         if (lead) navigate({ name: "thread", id: lead });
-        else navigate(destination);
+        else if (item.id.startsWith("watch:")) {
+          useWatchFocus.getState().ask(item.ref, item.project);
+          navigate({ name: "crew", tab: "background", ...(item.project ? { repo: item.project } : {}) });
+        } else navigate(destination);
       }
       else if (item.kind === "stopped") {
         if (lead) navigate({ name: "thread", id: lead });

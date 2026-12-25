@@ -15,18 +15,18 @@ const view = () => render(<StartView threadId="t" onOpen={() => undefined} profi
 afterEach(() => vi.restoreAllMocks());
 
 describe("the Browser start view's server list wording (R13)", () => {
-  it("shows the single subtitle when no servers are running", async () => {
+  it("shows the concise heading when no servers are running", async () => {
     serve([]);
     view();
-    expect(await screen.findByText("Enter a URL above or pick a running localhost server.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "No preview open" })).toBeInTheDocument();
     expect(screen.queryByText(/automatically/i)).not.toBeInTheDocument();
   });
 
-  it("with servers listed, keeps the single subtitle and lists local servers", async () => {
+  it("with servers listed, keeps the concise heading and lists local servers", async () => {
     serve([{ port: 5173, pid: 1, process: "vite", in_checkout: false }]);
     view();
     expect(await screen.findByRole("list", { name: "Local servers" })).toBeInTheDocument();
-    expect(screen.getByText("Enter a URL above or pick a running localhost server.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "No preview open" })).toBeInTheDocument();
     expect(screen.queryByText(/automatically/i)).not.toBeInTheDocument();
   });
 });
@@ -62,14 +62,14 @@ describe("the Browser start view's profiles, servers and recent pages", () => {
     useUi.setState({ recentUrls: ["https://example.com/last-page"] });
     open({ isPrivate: true });
     expect(screen.queryByRole("list", { name: "Recent pages" })).toBeNull();
-    expect(await screen.findByText("Enter a URL above or pick a running localhost server.")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "No preview open" })).toBeInTheDocument();
   });
 
   it("shows no profile picker for an ordinary tab with no profiles", async () => {
     const calls = serveAll();
     open();
     await waitFor(() => expect(calls.some((call) => call.path.includes("/browser-profiles"))).toBe(true));
-    await screen.findByText("Enter a URL above or pick a running localhost server.");
+    await screen.findByRole("heading", { name: "No preview open" });
     expect(screen.queryByRole("button", { name: "Profile" })).not.toBeInTheDocument();
   });
 
@@ -139,20 +139,19 @@ describe("the Browser start view's profiles, servers and recent pages", () => {
   it("draws no recent list when there are none", async () => {
     serveAll();
     open();
-    await screen.findByText("Enter a URL above or pick a running localhost server.");
+    await screen.findByRole("heading", { name: "No preview open" });
     expect(screen.queryByRole("list", { name: "Recent pages" })).not.toBeInTheDocument();
   });
 });
 
 describe("the Browser panel with no page open", () => {
-  it("x-browser-empty: with no page open and nothing listed, the heading and single subtitle are all it draws", async () => {
+  it("x-browser-empty: with no page open and nothing listed, only the concise heading is drawn", async () => {
     serveAll();
     const { container } = render(<StartView threadId="t-empty" onOpen={() => undefined} profile="" setProfile={() => undefined} isPrivate={false} />);
-    expect(await screen.findByRole("heading", { name: "No preview yet" })).toBeVisible();
-    expect(screen.getByText("Enter a URL above or pick a running localhost server.")).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "No preview open" })).toBeVisible();
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Profile" })).not.toBeInTheDocument();
-    expect(container.querySelector(".browser-start")?.children).toHaveLength(2);
+    expect(container.querySelector(".browser-start")?.children).toHaveLength(1);
   });
 });

@@ -8,8 +8,6 @@ import { orgAttentionMessage, orgMoney, orgProviderLabel } from "./orgBillingFor
 import type { OrgBillingController } from "./useOrgBilling";
 import { formatCount } from "../usageReadings";
 
-export { orgStatementCard } from "./orgBillingFormat";
-
 export function OrgBillingRow({ org }: { org: OrgBillingController }) {
   const connected = org.connections.find((entry) => entry.status === "connected");
   const report = connected && org.reports[connected.provider];
@@ -26,7 +24,7 @@ export function OrgBillingRow({ org }: { org: OrgBillingController }) {
     const provider = orgProviderLabel(connected.provider);
     const name = connected.label || connected.org_id;
     const who = name ? `${name} · ${provider}` : provider;
-    return row("Connected", "measured", `${who}. Organization totals stay separate from local estimates and are never assigned to bots.`);
+    return row("Connected", "measured", `${who}.`);
   }
   if (!org.overview) {
     if (org.failure) return row("Unavailable", "unavailable", "Review the error and retry below.");

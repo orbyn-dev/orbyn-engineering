@@ -73,17 +73,8 @@ pub enum PreviewCaptureAccess {
 
 /// Helper-authoritative Screen Recording gate (never prompts main-app TCC); returns an actionable
 /// reason when only the helper holds Screen Recording instead of silently emitting zero frames.
-pub fn resolve_preview_capture_access(
-    helper_installed: bool,
-    helper_probe: Option<(bool, bool)>,
-    main_app_sr: bool,
-) -> PreviewCaptureAccess {
-    let auth = if helper_installed {
-        helper_probe.is_some_and(|(_, sr)| sr)
-    } else {
-        main_app_sr
-    };
-    match (auth, main_app_sr) {
+pub fn resolve_preview_capture_access(helper_sr: bool, main_app_sr: bool) -> PreviewCaptureAccess {
+    match (helper_sr, main_app_sr) {
         (true, true) => PreviewCaptureAccess::Ready,
         (true, false) => PreviewCaptureAccess::Unavailable(Some(PREVIEW_MAIN_APP_SR_REASON.into())),
         (false, _) => PreviewCaptureAccess::Unavailable(None),
@@ -241,11 +232,18 @@ pub fn capture_single_preview_frame(
     if (bundle.is_none() && name.is_none()) || is_protected_preview_app(bundle, name) {
         return Some(payload(true, true, None, Some(MASKED_REASON), None));
     }
-    let frame = capturer
-        .capture_jpeg_frame()
-        .ok()
-        .flatten()
-        .filter(|f| !f.jpeg.is_empty())?;
+    let frame = match capturer.capture_jpeg_frame() {
+        Ok(Some(frame)) if !frame.jpeg.is_empty() => frame,
+        Ok(_) => return None,
+        Err(err) => {
+            tracing::warn!(
+                target: "computer_safety::preview",
+                %err,
+                "Failed to capture computer preview frame"
+            );
+            return None;
+        }
+    };
     let b64 = base64::engine::general_purpose::STANDARD.encode(&frame.jpeg);
     let mut out = payload(
         true,
@@ -409,7 +407,7 @@ mod platform {
                 main_sr
             }
         });
-        resolve_preview_capture_access(true, Some((false, auth)), main_sr)
+        resolve_preview_capture_access(auth, main_sr)
     }
 
     pub fn frontmost_app() -> FrontmostAppState {

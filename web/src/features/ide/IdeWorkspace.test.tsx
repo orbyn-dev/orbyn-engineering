@@ -187,7 +187,7 @@ describe("Code", () => {
     await screen.findByText("Opening a.ts…");
     if (pane === "Terminal") fireEvent.keyDown(document.body, { key: "`", ctrlKey: true });
     else {
-      const search = screen.getByRole("button", { name: "Search" });
+      const search = screen.getByRole("tab", { name: "Search" });
       fireEvent.pointerDown(search);
       fireEvent.click(search);
     }

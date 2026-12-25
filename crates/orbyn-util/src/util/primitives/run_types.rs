@@ -124,33 +124,48 @@ pub fn is_protected_name(name: &str) -> bool {
                 .any(|suffix| name.ends_with(suffix)))
 }
 
-/// Removes `.` and `..`, then canonicalizes the deepest existing ancestor.
+/// Resolves `.`, `..`, and symlinks left-to-right against the real filesystem,
+/// canonicalizing every existing prefix before applying `..` so `symlink/../target`
+/// follows the symlink first rather than collapsing lexically.
 pub fn resolve_existing(path: &Path) -> Option<PathBuf> {
-    let mut plain = PathBuf::new();
+    let (mut cur, mut resolved_any, mut missing) = (PathBuf::new(), false, false);
     for part in path.components() {
         match part {
-            Component::ParentDir => {
-                if !plain.pop() {
-                    return None;
+            Component::Prefix(prefix) => cur.push(prefix.as_os_str()),
+            Component::RootDir => {
+                cur.push(part.as_os_str());
+                if let Ok(real) = crate::util::canonicalize(&cur) {
+                    (cur, resolved_any) = (real, true);
                 }
             }
-            Component::CurDir => {}
-            other => plain.push(other),
+            Component::CurDir => {
+                if !missing
+                    && cur.as_os_str().is_empty()
+                    && let Ok(real) = crate::util::canonicalize(Path::new("."))
+                {
+                    (cur, resolved_any) = (real, true);
+                }
+            }
+            Component::ParentDir => {
+                if missing || cur.as_os_str().is_empty() || !cur.pop() {
+                    return None;
+                }
+                (cur, resolved_any) = (crate::util::canonicalize(&cur).ok()?, true);
+            }
+            Component::Normal(seg) => {
+                cur.push(seg);
+                if missing {
+                    continue;
+                }
+                match std::fs::symlink_metadata(&cur) {
+                    Ok(_) => (cur, resolved_any) = (crate::util::canonicalize(&cur).ok()?, true),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => missing = true,
+                    Err(_) => return None,
+                }
+            }
         }
     }
-    let mut existing = plain.as_path();
-    let mut rest = Vec::new();
-    loop {
-        if let Ok(real) = crate::util::canonicalize(existing) {
-            return Some(
-                rest.into_iter()
-                    .rev()
-                    .fold(real, |path, part| path.join(part)),
-            );
-        }
-        rest.push(existing.file_name()?.to_owned());
-        existing = existing.parent()?;
-    }
+    resolved_any.then_some(cur)
 }
 
 /// True when `path` is one of `data_dir`'s protected files.
@@ -227,4 +242,45 @@ pub struct PreparationCapture {
     pub attachments: Vec<String>,
     pub engine: String,
     pub selection: ModelSelection,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::TempDir;
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_existing_and_write_scope_reject_symlink_parent_traversal() {
+        let dir = TempDir::new();
+        let root = crate::util::canonicalize(dir.path()).unwrap();
+        let (checkout, outside) = (root.join("checkout"), root.join("outside"));
+        std::fs::create_dir_all(checkout.join("nested/dir")).unwrap();
+        std::fs::create_dir_all(outside.join("dir")).unwrap();
+        std::fs::write(outside.join("secret"), "top secret").unwrap();
+        std::os::unix::fs::symlink(outside.join("dir"), checkout.join("link")).unwrap();
+        std::os::unix::fs::symlink(checkout.join("nested/dir"), checkout.join("inside_link"))
+            .unwrap();
+        std::os::unix::fs::symlink(outside.join("missing"), checkout.join("dangling")).unwrap();
+
+        let scope = WriteScope {
+            checkout: checkout.clone(),
+            engine_cwd: checkout.clone(),
+            excluded: Vec::new(),
+            data_dir: None,
+        };
+        assert_eq!(
+            resolve_existing(&checkout.join("link/../secret")),
+            Some(outside.join("secret"))
+        );
+        assert_eq!(
+            resolve_existing(&checkout.join("link/../new_secret")),
+            Some(outside.join("new_secret"))
+        );
+        assert!(!scope.permits("link/../secret"));
+        assert!(!scope.permits("link/../new_secret"));
+        assert!(!scope.permits("dangling"));
+        assert!(scope.permits("deep/new/file.rs"));
+        assert!(scope.permits("inside_link/../sibling.rs"));
+    }
 }

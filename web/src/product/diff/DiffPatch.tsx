@@ -1,17 +1,18 @@
+import "./diffPatch.css";
 import { ArrowUp, Copy, MessageSquare, SquarePen } from "lucide-react";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useWorkspace } from "../../../product/state/workspace";
-import { useUi } from "../../../product/state/ui";
-import { useComposerChips } from "../../../product/state/composerChipStore";
-import { formatShortcut } from "../../../product/shell/shortcuts";
-import { charactersOver, chipId, chipLabel, languageForPath, promptWithChips, type ComposerChip, type ReviewChip } from "../../../product/composer/composerContext";
-import { ConfirmDialog } from "../../../ui/Dialog";
-import { Button } from "../../../ui/controls";
-import { diffCommentRange, gutterNumber, markers, numberRows, shownLimit, splitRows, type DiffLine, type Row } from "./diffModel";
-import type { HunkStaging } from "../../../generated/HunkStaging";
+import { useWorkspace } from "../state/workspace";
+import { useUi } from "../state/ui";
+import { useComposerChips } from "../state/composerChipStore";
+import { formatShortcut } from "../shell/shortcuts";
+import { charactersOver, chipId, chipLabel, languageForPath, promptWithChips, type ComposerChip, type ReviewChip } from "../composer/composerContext";
+import { ConfirmDialog } from "../../ui/Dialog";
+import { Button } from "../../ui/controls";
+import { diffCommentRange, gutterNumber, markers, numberRows, shownLimit, splitRows, targetEditorLine, type DiffLine, type Row } from "./diffModel";
+import type { HunkStaging } from "../../generated/HunkStaging";
 import { changedLines, heldReason, hunksOf, type Hunk } from "./hunkModel";
-import { PatchHunkHeader, UNSTAGE_EDIT_TIP, type PatchActions } from "./support/PatchHunkHeader";
-import { buildHunkLookup, buildSplitIndex, useOneShotFocus, usePatchWindow } from "./support/patchWindow";
+import { PatchHunkHeader, UNSTAGE_EDIT_TIP, type PatchActions } from "./PatchHunkHeader";
+import { buildHunkLookup, buildSplitIndex, useOneShotFocus, usePatchWindow } from "./patchWindow";
 
 export type { PatchActions };
 
@@ -46,7 +47,7 @@ interface Pick {
  * on for as long as the chip exists. Removing either removes both. `origin` ties it to this diff view,
  * as a file comment is tied to the source it was made on.
  */
-export function Patch({ lines, path, threadId, origin, needle, current, full, split, onShowAll, actions, staging, narrow, repoId, repoName }: {
+export function Patch({ lines, path, threadId, origin, needle, current, full, split, onShowAll, actions, staging, narrow, repoId, repoName, reviewComments = true, onGutterLineActivate }: {
   lines: readonly DiffLine[];
   path: string;
   threadId: string;
@@ -72,6 +73,10 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
   staging?: readonly HunkStaging[];
   /** The panel is too narrow for a hunk's buttons: they fold into one More menu. */
   narrow?: boolean;
+  /** Enables Chat inline review comments and C / Shift+Arrow selection hotkeys. Default true. */
+  reviewComments?: boolean;
+  /** Optional gutter line activation callback (e.g. jump to line in Code IDE when reviewComments is false). */
+  onGutterLineActivate?: (rowIndex: number, line: number) => void;
 }) {
   const storedLayout = useUi((state) => state.diffLayout);
   const layout = split ? storedLayout : "stacked";
@@ -289,20 +294,20 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
     if (event.key === "Enter" && target.closest("button") && !target.classList.contains("gut")) return;
     if (event.key === "Escape" && pick) { event.stopPropagation(); cancel(); return; }
     // Enter on a selection sends it to the engine; on a single line it still opens the comment.
-    if (event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+    if (reviewComments && event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
       if (pick && !commenting && range) { event.preventDefault(); send(); return; }
     }
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
     if (step) {
       event.preventDefault();
       const at = Math.min(Math.max((cursor ?? (step > 0 ? -1 : shown.length)) + step, 0), shown.length - 1);
-      if (event.shiftKey && shown[at]?.newNo != null) {
+      if (reviewComments && event.shiftKey && shown[at]?.newNo != null) {
         setPick((now) => ({ anchor: now?.anchor ?? cursor ?? at, end: at }));
         setCursor(at);
         setError(null);
         setCommenting(false);
       } else setCursor(at);
-    } else if ((event.key === "c" || event.key === "C") && !event.metaKey && !event.ctrlKey && !event.altKey && cursor !== null && shown[cursor]?.newNo != null) {
+    } else if (reviewComments && (event.key === "c" || event.key === "C") && !event.metaKey && !event.ctrlKey && !event.altKey && cursor !== null && shown[cursor]?.newNo != null) {
       event.preventDefault();
       start(cursor, false);
     }
@@ -310,6 +315,21 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
 
   const gutter = (row: Row, side: "old" | "new") => {
     const number = side === "old" ? row.oldNo : row.newNo;
+    if (!reviewComments) {
+      if (!onGutterLineActivate || number === null) return <i>{number}</i>;
+      const lineNo = targetEditorLine(rows, row.at);
+      return (
+        <button
+          type="button"
+          className="gut gut-jump"
+          tabIndex={cursor === row.at ? 0 : -1}
+          aria-label={`Jump to line ${lineNo}`}
+          onClick={() => onGutterLineActivate(row.at, lineNo)}
+        >
+          <span className="gn">{number}</span>
+        </button>
+      );
+    }
     const commentable = side === "new" && row.newNo !== null;
     if (!commentable) return <i>{number}</i>;
     return (
@@ -377,7 +397,7 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
           setPick((now) => (now ? { ...now, end: row.at } : now));
         }}
       >
-        {split || side === "new" ? gutter(row, side) : <i>{gutterNumber(row)}</i>}
+        {split || side === "new" || (!reviewComments && onGutterLineActivate) ? gutter(row, side) : <i>{gutterNumber(row)}</i>}
         <b aria-hidden>{kind === "add" ? "+" : kind === "del" ? "−" : ""}</b>
         <code>
           {mark ? <span className="sr-only">{mark}: </span> : null}
@@ -432,9 +452,9 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
 
   const after = (row: Row | null) => {
     if (!row || row.newNo === null) return null;
-    const under = commentsByEndLine.get(row.newNo) ?? [];
-    const form = pick !== null && commenting && row.at === high;
-    const bar = pick !== null && !commenting && row.at === high;
+    const under = reviewComments ? (commentsByEndLine.get(row.newNo) ?? []) : [];
+    const form = reviewComments && pick !== null && commenting && row.at === high;
+    const bar = reviewComments && pick !== null && !commenting && row.at === high;
     const editBar = editing?.at === row.at ? row : null;
     if (under.length === 0 && !form && !bar && !editBar) return null;
     return (
@@ -563,7 +583,9 @@ export function Patch({ lines, path, threadId, origin, needle, current, full, sp
           </p>
         </ConfirmDialog>
       ) : null}
-      <span id={hintId} className="sr-only">Arrow keys move between lines, C comments on the line, Shift and an arrow extend the range.</span>
+      <span id={hintId} className="sr-only">
+        {reviewComments ? "Arrow keys move between lines, C comments on the line, Shift and an arrow extend the range." : onGutterLineActivate ? "Arrow keys move between lines, Enter or Space on a line number jumps to that line." : "Arrow keys move between lines."}
+      </span>
       {rows.length > shown.length ? (
         <div className="x2banner">
           <span>Large diff: {count(hidden)} lines not shown.</span>

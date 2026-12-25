@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { spawnServer } from "../../src/families/opencode.mjs";
 
@@ -65,6 +67,25 @@ test("spawnServer: stop is safe to call again after the process has gone", async
   server.stop();
   await server.exited;
   server.stop();
+});
+
+test("spawnServer: detaches its stdout startup listener once the server URL is found", async () => {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.kill = () => {
+    child.emit("exit", 0, null);
+    return true;
+  };
+  const fakeSpawn = () => {
+    queueMicrotask(() => child.stdout.write("opencode server listening on http://127.0.0.1:4321\n"));
+    return child;
+  };
+  const server = await spawnServer({ command: "opencode", args: ["serve"], env: {}, cwd: dir, spawn: fakeSpawn });
+  assert.equal(server.url, "http://127.0.0.1:4321");
+  assert.equal(child.stdout.listenerCount("data"), 0, "startup stdout listener must be removed after URL resolves");
+  server.stop();
+  await server.exited;
 });
 
 // The one test that runs the real program. It needs the OpenCode desktop app's bundled CLI (or the

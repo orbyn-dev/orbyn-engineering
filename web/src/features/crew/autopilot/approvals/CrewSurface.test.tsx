@@ -103,7 +103,7 @@ describe("CrewSurface", () => {
       { tab: "board", hash: "#/crew/board", expectedHash: "#/crew/activity", selected: /^Activity/ },
       { tab: "map", hash: "#/crew/map", expectedHash: "#/crew/activity", selected: /^Activity/ },
       { tab: "lanes", hash: "#/crew/lanes", expectedHash: "#/crew/activity", selected: /^Activity/ },
-      { tab: "background", hash: "#/crew/background", expectedHash: "#/crew/activity", selected: /^Activity/ },
+      { tab: "background", hash: "#/crew/background", expectedHash: "#/crew/activity?filter=watches", selected: /^Activity/ },
     ];
     for (const entry of legacyCases) {
       window.location.hash = entry.hash;

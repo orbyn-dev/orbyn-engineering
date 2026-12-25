@@ -60,9 +60,11 @@
 .tg-toggle:disabled {
   cursor: default;
 }
-.tg-nochev {
-  display: inline-block;
-  width: 13px;
+.tg-summary {
+  margin: 4px 0 2px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--color-muted);
 }
 .tg-count {
   color: var(--color-muted);

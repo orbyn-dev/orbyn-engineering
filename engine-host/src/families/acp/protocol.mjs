@@ -70,6 +70,7 @@ export function connect({ child, ctx, onRequest, onNotification, onCancel, onExi
   child.onError((cause) => {
     if (closed) return;
     closed = true;
+    onExit?.({ code: null, signal: null, error: cause });
     failAll(acpError(cause, "engine"));
   });
 

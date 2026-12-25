@@ -88,6 +88,11 @@ describe("PullListRail", () => {
     const search = within(rail).getByRole("searchbox", { name: "Filter pull requests" });
     fireEvent.change(search, { target: { value: "parser" } });
     expect(within(listbox).getAllByRole("option")).toHaveLength(1);
+
+    // Review gate tab is directly reachable without onTable.
+    window.location.hash = "#/pulls";
+    fireEvent.click(within(rail).getByRole("tab", { name: "Review gate" }));
+    expect(window.location.hash).toBe("#/pulls?tab=gate");
     expect(within(listbox).getByText("Refactor diff parser")).toBeInTheDocument();
   });
 

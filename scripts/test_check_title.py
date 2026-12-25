@@ -44,7 +44,15 @@ class RefusedTitles(unittest.TestCase):
 
     def test_a_sentence_case_title_is_refused(self):
         problems = check("Resize the preview page from its device toolbar", "pr")
+        self.assertTrue(any("starts with a capital letter" in problem for problem in problems), problems)
         self.assertTrue(any("type(scope): summary" in problem for problem in problems), problems)
+
+    def test_punctuation_prefix_does_not_report_capital_letter(self):
+        for title in ("[WIP] fix: keep focus", "- fix: keep focus", "#123 fix: keep focus"):
+            with self.subTest(title=title):
+                problems = check(title, "pr")
+                self.assertTrue(any("type(scope): summary" in problem for problem in problems), problems)
+                self.assertFalse(any("starts with a capital letter" in problem for problem in problems), problems)
 
     def test_an_unknown_kind_names_the_ones_that_work(self):
         problems = check("feature(web): add a gallery", "pr")

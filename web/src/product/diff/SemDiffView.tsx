@@ -1,19 +1,19 @@
 import "./semDiff.css";
 import { ChevronRight, FileDiff, Info, Lock } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { SemDiffChange } from "../../../generated/SemDiffChange";
-import type { SemDiffResponse } from "../../../generated/SemDiffResponse";
-import type { SemEntityRef } from "../../../generated/SemEntityRef";
-import { isAbortError, useAsync } from "../../../lib/useAsync";
+import type { SemDiffChange } from "../../generated/SemDiffChange";
+import type { SemDiffResponse } from "../../generated/SemDiffResponse";
+import type { SemEntityRef } from "../../generated/SemEntityRef";
+import { isAbortError, useAsync } from "../../lib/useAsync";
 import {
   groupSemChangesByFile,
   semChangeKindBadge,
   semLineRangeLabel,
   semShortEntityType,
-} from "../../../product/sem/semFormat";
-import { semDiff, semImpact, type SemDiffParams } from "../api";
-import type { DiffSource } from "./ChangesHeader";
+} from "../sem/semFormat";
+import { semDiff, semImpact, type SemDiffParams } from "../../api/sem";
 
+export type DiffSource = "worktree" | "staged" | "turn" | "thread" | "branch" | "commit";
 export type DiffViewMode = "line" | "semantic";
 
 export function buildSemDiffParams(

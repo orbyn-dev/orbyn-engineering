@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import type { Row } from "../diffModel";
-import type { Hunk } from "../hunkModel";
+import type { Row } from "./diffModel";
+import type { Hunk } from "./hunkModel";
 
 /** Diffs with more visible items than this are windowed to the scroll viewport. */
 export const VIRTUALIZE_THRESHOLD = 200;

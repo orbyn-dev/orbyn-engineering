@@ -109,6 +109,7 @@ describe("Crew bot face style persistence & pickers", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "Add role" }));
     const added = useCrewProfiles.getState().global.roles.at(-1);
     expect(added?.faceStyle).toBe("ahoge");
   });

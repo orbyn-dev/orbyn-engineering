@@ -251,6 +251,68 @@ test("runOneShot: fails on execution.failed, interrupted, and timeout while alwa
   assert.deepEqual(removed, ["ses_to"]);
 });
 
+test("runOneShot: early SSE rejection before session.create does not trigger unhandledRejection", async () => {
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    // Case 1: SSE stream ends immediately while session.create is still pending across a turn.
+    const removed = [];
+    const clientEndEarly = {
+      session: {
+        create: async () => {
+          await new Promise((resolve) => setImmediate(resolve));
+          return { id: "ses_early_end" };
+        },
+        prompt: async () => ({ id: "m1" }),
+        remove: async ({ sessionID }) => removed.push(sessionID),
+      },
+      permission: { reply: async () => {} },
+      event: {
+        subscribe: () => ({
+          async *[Symbol.asyncIterator]() {
+            // Stream ends immediately before session.create finishes.
+          },
+        }),
+      },
+    };
+    await assert.rejects(
+      runOneShot({ client: clientEndEarly, cwd: "/work", prompt: "hi" }),
+      (err) => err.kind === "network" && err.name === "OpenCodeServerLost",
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(removed, ["ses_early_end"]);
+
+    // Case 2: SSE stream throws before session.create itself rejects (outcome is never awaited).
+    const clientBothFail = {
+      session: {
+        create: async () => {
+          await new Promise((resolve) => setImmediate(resolve));
+          throw new Error("create failed");
+        },
+        prompt: async () => ({ id: "m1" }),
+        remove: async () => {},
+      },
+      permission: { reply: async () => {} },
+      event: {
+        subscribe: () => ({
+          async *[Symbol.asyncIterator]() {
+            throw new Error("sse boom");
+          },
+        }),
+      },
+    };
+    await assert.rejects(
+      runOneShot({ client: clientBothFail, cwd: "/work", prompt: "hi" }),
+      /create failed/,
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(unhandled.length, 0, `unexpected unhandledRejection(s): ${unhandled.map(String).join(", ")}`);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
 test("open registers options.mcpUrl as a remote MCP server and exposes supportsDisableBackgroundCompaction", async () => {
   const events = new AsyncQueue();
   events.push({ type: "server.connected", data: {} });

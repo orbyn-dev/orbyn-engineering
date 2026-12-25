@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Project } from "../../../../api/types";
 import { ApiFailure, NETWORK_ERROR } from "../../../../api/client";
+import { useRoute } from "../../../../product/state/route";
 import { Loading } from "../../../../product/ui/states";
 import type { EscapeRow } from "../../../../generated/EscapeRow";
 import { useNarrow } from "../../board/useWidth";
@@ -92,12 +93,14 @@ export function LiveEscapePossible({ project, name, projects, onPick, panel = fa
       });
   };
 
+  const route = useRoute();
+  const inSettings = route.name === "settings";
   const days = all.status === "ready" ? all.data.window_days : null;
   return (
     <Frame live panel={panel}>
       {panel ? <PanelHead onOpen={() => { window.location.hash = href({ page: "possible", project }); }} /> : null}
       <div className="cx-cwpg" ref={measure}>
-        {variant === "full" ? (
+        {variant === "full" && !inSettings ? (
           <div className="cx-flcr">
             <span>Dashboard</span>
             <Ic n="right" sm />
