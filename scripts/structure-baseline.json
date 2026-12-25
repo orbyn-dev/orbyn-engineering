@@ -240,7 +240,7 @@
     "desktop/src-tauri/src/browser/mod.rs": 1030,
     "desktop/src-tauri/src/core_process.rs": 622,
     "desktop/src-tauri/src/desktop_origin.rs": 628,
-    "desktop/src-tauri/src/main.rs": 661,
+    "desktop/src-tauri/src/main.rs": 659,
     "desktop/src-tauri/src/quick_launcher/mod.rs": 621,
     "desktop/src-tauri/src/snap_overlay.rs": 1157,
     "desktop/src-tauri/src/snapshot/accessible.rs": 682,
