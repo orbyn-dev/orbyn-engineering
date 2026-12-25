@@ -341,7 +341,7 @@ test("kiro: /compact without advertised extension is UnsupportedCompact; with ex
   const olderKiro = kiroAgent({ extensions: [] });
   const hOld = boot({ spawn: olderKiro.spawn });
   await handshake(hOld);
-  await openKiro(hOld, olderKiro);
+  await openKiro(hOld);
   hOld.send({ id: 3, type: "send", sessionId: "s", message: "/compact" });
   const refused = await hOld.next((f) => f.id === 3);
   assert.equal(refused.ok, false);
