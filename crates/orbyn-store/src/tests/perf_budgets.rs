@@ -25,11 +25,14 @@ fn explain(store: &Store, sql: &str, args: Vec<SqlValue>) -> String {
         .join("\n")
 }
 
-/// Runs `EXPLAIN QUERY PLAN` on the 15 target queries and Migration 147's cumulative query.
+/// Runs `EXPLAIN QUERY PLAN` on the hot target queries and Migration 147's cumulative query.
 pub(super) fn hot_query_plans(store: &Store) -> Vec<(&'static str, String)> {
     let (s, i) = (|v: &str| SqlValue::Text(v.to_owned()), SqlValue::Integer);
     let q = [
-        ("list_threads", "SELECT * FROM threads WHERE (?1 IS NULL OR project_id = ?1) AND (archived_at IS NOT NULL) = ?2 ORDER BY pinned_at IS NULL, position, created_at DESC".into(), vec![SqlValue::Null, i(0)]),
+        ("list_threads_live_all", "SELECT * FROM threads WHERE archived_at IS NULL ORDER BY (pinned_at IS NULL), position, created_at DESC".into(), vec![]),
+        ("list_threads_live_by_project", "SELECT * FROM threads WHERE project_id = ?1 AND archived_at IS NULL ORDER BY (pinned_at IS NULL), position, created_at DESC".into(), vec![s("p1")]),
+        ("list_threads_archived_all", "SELECT * FROM threads WHERE archived_at IS NOT NULL ORDER BY (pinned_at IS NULL), position, created_at DESC".into(), vec![]),
+        ("list_threads_archived_by_project", "SELECT * FROM threads WHERE project_id = ?1 AND archived_at IS NOT NULL ORDER BY (pinned_at IS NULL), position, created_at DESC".into(), vec![s("p1")]),
         ("unread_threads", "SELECT COUNT(*) FROM threads WHERE unread = 1 AND archived_at IS NULL".into(), vec![]),
         ("with_run_state_latest", "SELECT id, thread_id, state, error, started_at, ended_at, chief_comms_mode, chief_silent_handoff FROM runs WHERE thread_id = ?1 ORDER BY started_at DESC, id DESC LIMIT 1".into(), vec![s("t1")]),
         ("active_runs", format!("SELECT id, thread_id, state, error, started_at, ended_at, chief_comms_mode, chief_silent_handoff FROM runs WHERE state IN {ACTIVE_STATES}"), vec![]),
@@ -44,6 +47,7 @@ pub(super) fn hot_query_plans(store: &Store) -> Vec<(&'static str, String)> {
         ("list_audit_by_action", "SELECT id, ts, actor, action, target, decision, source, thread_id, run_id, detail FROM audit_events WHERE action = ?1 AND (?2 IS NULL OR thread_id = ?2) ORDER BY id DESC LIMIT ?3".into(), vec![s("crew.task.cancel_failed"), SqlValue::Null, i(100)]),
         ("latest_custom_event_row", "SELECT thread_id, seq, run_id, ts, event FROM thread_events WHERE thread_id = ?1 AND json_extract(event, '$.name') = ?2 ORDER BY seq DESC LIMIT 1".into(), vec![s("t1"), s("occupancy")]),
         ("recover_orphan_runs", format!("SELECT id, thread_id, state, stop_requested FROM runs WHERE state IN {ACTIVE_STATES} AND owner_epoch <> ?1"), vec![s("epoch-a")]),
+        ("run_usage_totals_since", "SELECT r.rowid, r.thread_id, r.engine, r.engine_session, COALESCE(r.ended_at, r.started_at) AS at, r.usage FROM runs r WHERE r.usage IS NOT NULL AND COALESCE(r.ended_at, r.started_at) >= ?1 AND NOT EXISTS (SELECT 1 FROM usage_requests u WHERE u.run = r.id AND u.operation = 'billable')".into(), vec![s("2026-01-01")]),
         ("usage_requests_cumulative", effective_page_sql(), vec![SqlValue::Null, SqlValue::Null, i(10)]),
     ];
     q.into_iter()
@@ -152,17 +156,70 @@ fn events_of_run_vec(s: &Store, rid: &str) -> Vec<String> {
         .collect()
 }
 
+fn has_bare_table_scan(plan: &str) -> bool {
+    plan.lines().any(|line| {
+        let trimmed = line.trim();
+        trimmed.starts_with("SCAN ")
+            && !trimmed.contains("USING INDEX ")
+            && !trimmed.contains("USING COVERING INDEX ")
+    })
+}
+
 #[test]
 fn explain_hot_queries_harness_runs_and_pins_cumulative_index() {
     let f = fixture();
     let plans = hot_query_plans(&f.store);
-    assert_eq!(plans.len(), 16);
+    assert_eq!(plans.len(), 20);
+    let expected_indexes: &[(&str, &str)] = &[
+        ("list_threads_live_all", "threads_live_all"),
+        ("list_threads_live_by_project", "threads_live_by_project"),
+        ("list_threads_archived_all", "threads_archived_all"),
+        (
+            "list_threads_archived_by_project",
+            "threads_archived_by_project",
+        ),
+        ("unread_threads", "threads_unread_live"),
+        ("with_run_state_latest", "runs_by_thread_latest"),
+        ("active_runs", "runs_one_active"),
+        ("events_of_run", "thread_events_by_run"),
+        ("search_messages_page", "thread_messages_by_time_seq"),
+        ("approvals_for_thread", "approvals_by_thread"),
+        ("pending_for_thread", "approvals_by_thread"),
+        ("crew_could_not_stop", "audit_events_by_target_action"),
+        ("crew_tasks_in_states", "crew_tasks_by_state_updated"),
+        ("list_audit_by_action", "audit_events_by_action"),
+        ("recover_orphan_runs", "runs_one_active"),
+        ("run_usage_totals_since", "runs_with_usage"),
+        ("usage_requests_cumulative", "usage_requests_cumulative"),
+    ];
     for (name, plan) in &plans {
         assert!(!plan.is_empty(), "{name} returned empty plan");
+        if !matches!(*name, "crew_could_not_stop" | "usage_requests_cumulative") {
+            assert!(
+                !has_bare_table_scan(plan),
+                "{name} performed bare table SCAN:\n{plan}"
+            );
+        } else if *name == "crew_could_not_stop" {
+            assert!(
+                !plan.contains("SCAN f") && !plan.contains("SCAN c"),
+                "crew_could_not_stop scanned audit_events:\n{plan}"
+            );
+        }
+        if !matches!(*name, "crew_could_not_stop" | "crew_tasks_in_states") {
+            assert!(
+                !plan.contains("USE TEMP B-TREE"),
+                "{name} spilled to TEMP B-TREE:\n{plan}"
+            );
+        }
     }
-    let cum = &plans[15].1;
-    assert_eq!(plans[15].0, "usage_requests_cumulative");
-    assert!(cum.contains("usage_requests_cumulative"), "{cum}");
+    for (name, index) in expected_indexes {
+        let plan = &plans
+            .iter()
+            .find(|(q, _)| q == name)
+            .unwrap_or_else(|| panic!("missing plan for {name}"))
+            .1;
+        assert!(plan.contains(index), "{name} missing {index}:\n{plan}");
+    }
     let sql = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'";
     let tables: i64 = f.store.reader().query_row(sql, [], |r| r.get(0)).unwrap();
     let j: String = pragma(&f.store.reader(), "journal_mode");

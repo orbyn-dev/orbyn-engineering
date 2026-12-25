@@ -502,3 +502,97 @@ fn sqlite_pragmas_and_optimize_apply_without_fast_test_gate() {
     assert_eq!(p(&reader, "query_only"), 1);
     assert!(p(&reader, "mmap_size") >= 0);
 }
+
+#[test]
+fn list_threads_static_branches_preserve_pin_position_and_created_order() {
+    use super::thread_in;
+    use orbyn_contracts::UpdateThread;
+
+    let f = fixture();
+    let p1 = f.store.thread(&f.thread).unwrap().project_id;
+    let p2 = f
+        .store
+        .add_project(NewProject {
+            path: "/repo-2",
+            name: "repo-2",
+            is_git: true,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap()
+        .id;
+    let (a, b, pin1, pin2, u2) = (
+        f.thread.clone(),
+        thread_in(&f.store, &p1),
+        thread_in(&f.store, &p1),
+        thread_in(&f.store, &p2),
+        thread_in(&f.store, &p2),
+    );
+    let (ap1, aa, ab, a2) = (
+        thread_in(&f.store, &p1),
+        thread_in(&f.store, &p1),
+        thread_in(&f.store, &p1),
+        thread_in(&f.store, &p2),
+    );
+    for id in [&ap1, &aa, &ab, &a2] {
+        f.store
+            .update_thread(
+                id,
+                &UpdateThread {
+                    archived: Some(true),
+                    ..Default::default()
+                },
+                "t",
+            )
+            .unwrap();
+    }
+    for id in [&pin1, &pin2, &ap1] {
+        f.store
+            .update_thread(
+                id,
+                &UpdateThread {
+                    pinned: Some(true),
+                    ..Default::default()
+                },
+                "t",
+            )
+            .unwrap();
+    }
+    {
+        let w = f.store.writer();
+        for (id, pos, ts) in [
+            (&pin1, 2, "2026-01-01T00:00:01Z"),
+            (&pin2, 1, "2026-01-01T00:00:02Z"),
+            (&a, 0, "2026-01-01T00:00:03Z"),
+            (&b, 0, "2026-01-01T00:00:04Z"),
+            (&u2, 1, "2026-01-01T00:00:05Z"),
+            (&ap1, 3, "2026-01-01T00:00:01Z"),
+            (&aa, 0, "2026-01-01T00:00:02Z"),
+            (&ab, 0, "2026-01-01T00:00:06Z"),
+            (&a2, 2, "2026-01-01T00:00:03Z"),
+        ] {
+            w.execute(
+                "UPDATE threads SET position = ?2, created_at = ?3 WHERE id = ?1",
+                rusqlite::params![id, pos, ts],
+            )
+            .unwrap();
+        }
+    }
+    let ids = |xs: Vec<orbyn_contracts::Thread>| xs.into_iter().map(|t| t.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(f.store.list_threads(None, false).unwrap()),
+        vec![pin2, pin1.clone(), b.clone(), a.clone(), u2]
+    );
+    assert_eq!(
+        ids(f.store.list_threads(Some(&p1), false).unwrap()),
+        vec![pin1, b, a]
+    );
+    assert_eq!(
+        ids(f.store.list_threads(None, true).unwrap()),
+        vec![ap1.clone(), ab.clone(), aa.clone(), a2]
+    );
+    assert_eq!(
+        ids(f.store.list_threads(Some(&p1), true).unwrap()),
+        vec![ap1, ab, aa]
+    );
+}
