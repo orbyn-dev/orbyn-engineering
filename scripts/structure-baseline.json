@@ -220,7 +220,7 @@
     "crates/orbynd/tests/scm/scm/pull_repo.rs": 603,
     "crates/orbynd/tests/scm/scm_writing.rs": 769,
     "crates/orbynd/tests/scm/worktree_cleanup.rs": 1095,
-    "crates/orbynd/tests/service_routes/person_key.rs": 1159,
+    "crates/orbynd/tests/service_routes/person_key.rs": 1158,
     "crates/orbynd/tests/service_routes/rpc_writes.rs": 729,
     "crates/orbynd/tests/service_routes/service.rs": 830,
     "crates/orbynd/tests/settings_security/scoped_preferences.rs": 857,
