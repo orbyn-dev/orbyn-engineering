@@ -261,7 +261,7 @@ fn opt(f: &str, raw: Option<&str>) -> Result<Option<String>> {
         .transpose()
 }
 
-fn env_name(raw: Option<&str>) -> Result<Option<String>> {
+pub(super) fn env_name(raw: Option<&str>) -> Result<Option<String>> {
     let Some(t) = raw.map(str::trim).filter(|t| !t.is_empty()) else {
         return Ok(None);
     };
@@ -377,7 +377,7 @@ impl VaultService {
         let d = json!({"category": i.category.as_str(), "has_env_var": env.is_some()});
         self.store
             .upsert_vault_item(&rec, &audit(actor, "vault.create", &id, d), false)?;
-        let _ = self.sync_redaction_needles();
+        self.refresh_redaction_needles("create");
         summary(rec)
     }
 
@@ -430,7 +430,7 @@ impl VaultService {
         let detail = json!({ "category": cat.as_str(), "secret_rotated": rot.is_some() });
         self.store
             .upsert_vault_item(&r, &audit(actor, "vault.update", id, detail), true)?;
-        let _ = self.sync_redaction_needles();
+        self.refresh_redaction_needles("update");
         summary(r)
     }
 
@@ -438,10 +438,16 @@ impl VaultService {
         let ok = self
             .store
             .delete_vault_item(id, &audit(actor, "vault.delete", id, json!({})))?;
-        if ok && let Err(error) = self.sync_redaction_needles() {
-            tracing::warn!(%error, "could not refresh redaction needles after vault delete");
+        if ok {
+            self.refresh_redaction_needles("delete");
         }
         Ok(ok)
+    }
+
+    fn refresh_redaction_needles(&self, op: &str) {
+        if let Err(error) = self.sync_redaction_needles() {
+            tracing::warn!(%error, op, "could not refresh redaction needles after vault mutation");
+        }
     }
 
     pub fn reveal(&self, actor: &str, id: &str) -> Result<VaultRevealResponse> {
@@ -544,54 +550,5 @@ impl VaultService {
         let n = needles.len();
         self.store.set_vault_redaction_needles(needles);
         Ok(n)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testing::TempDir;
-
-    #[test]
-    fn env_name_distinguishes_malformed_and_reserved_errors() {
-        let check = |err: CoreError, want: &str| {
-            assert!(
-                matches!(&err, CoreError::Invalid(m) if m == want),
-                "{err:?}"
-            );
-        };
-        let bad = "env_var_name: use an uppercase POSIX identifier.";
-        let res = "env_var_name: that variable name or prefix is reserved.";
-        check(env_name(Some("bad key")).unwrap_err(), bad);
-        check(env_name(Some("ORBYN_TEST_KEY")).unwrap_err(), res);
-        assert_eq!(
-            env_name(Some("MY_API_KEY")).unwrap().as_deref(),
-            Some("MY_API_KEY")
-        );
-
-        let dir = TempDir::new();
-        let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "e").unwrap());
-        let vault = VaultService::new(store, Arc::new(MemoryVaultKeyProvider::new()));
-        let mk = |env: &str| VaultCreateItemInput {
-            name: "Test Key".into(),
-            category: VaultItemCategory::EnvSecret,
-            secret_value: "sk-live-secret-1234".into(),
-            env_var_name: Some(env.into()),
-            username_or_hint: None,
-            url_or_scope: None,
-            project_id: None,
-        };
-        check(vault.create("person", &mk("bad key")).unwrap_err(), bad);
-        check(
-            vault.create("person", &mk("ORBYN_TEST_KEY")).unwrap_err(),
-            res,
-        );
-        vault.create("person", &mk("MY_KEY")).unwrap();
-        let r = |v| vault.resolve_env_value(v, None);
-        assert_eq!(r("plain").unwrap().as_str(), "plain");
-        assert_eq!(r("vault://MY_KEY").unwrap().as_str(), "sk-live-secret-1234");
-        assert!(matches!(r("vault://MISSING"), Err(CoreError::Invalid(_))));
-        let bad = r("vault://sk-secret-leak bad").unwrap_err();
-        assert!(matches!(&bad, CoreError::Invalid(m) if !m.contains("sk-secret-leak")));
     }
 }

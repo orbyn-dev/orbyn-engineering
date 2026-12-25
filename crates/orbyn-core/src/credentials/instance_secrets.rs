@@ -154,11 +154,15 @@ impl InstanceSecrets {
         else {
             return Ok(BTreeSet::new());
         };
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            return Ok(BTreeSet::new());
-        };
-        let keys = serde_json::from_str::<Vec<String>>(text)
-            .unwrap_or_default()
+        let text = std::str::from_utf8(&bytes).map_err(|error| {
+            tracing::warn!(%error, instance_id, "instance secret index is not valid UTF-8");
+            Failure::Other
+        })?;
+        let raw = serde_json::from_str::<Vec<String>>(text).map_err(|error| {
+            tracing::warn!(%error, instance_id, "instance secret index is not valid JSON");
+            Failure::Other
+        })?;
+        let keys = raw
             .into_iter()
             .filter(|k| check_key_name(k).is_ok())
             .collect();
@@ -436,5 +440,27 @@ mod tests {
             Err(InstanceSecretError::Unavailable)
         );
         assert!(secrets.take_for_spawn("work").is_empty());
+    }
+
+    #[test]
+    fn corrupt_index_returns_error_instead_of_silently_wiping_keys() {
+        let (secrets, backend) = store();
+        let account = InstanceSecrets::index_account("work");
+        backend
+            .set(INSTANCE_ENV_DEV_SERVICE, &account, &[0xFF, 0xFE])
+            .unwrap();
+        assert_eq!(secrets.list_keys("work"), Err(InstanceSecretError::Failed));
+        assert_eq!(
+            secrets.save("work", "OPENAI_API_KEY", "sk-123"),
+            Err(InstanceSecretError::Failed)
+        );
+        backend
+            .set(INSTANCE_ENV_DEV_SERVICE, &account, b"{corrupt")
+            .unwrap();
+        assert_eq!(secrets.list_keys("work"), Err(InstanceSecretError::Failed));
+        assert_eq!(
+            secrets.remove("work", "OPENAI_API_KEY"),
+            Err(InstanceSecretError::Failed)
+        );
     }
 }

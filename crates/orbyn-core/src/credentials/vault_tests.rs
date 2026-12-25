@@ -288,3 +288,51 @@ async fn reset_app_data_clears_cached_vault_master_key_so_post_reset_items_survi
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn env_name_distinguishes_malformed_and_reserved_errors() {
+    let check = |err: CoreError, want: &str| {
+        assert!(
+            matches!(&err, CoreError::Invalid(m) if m == want),
+            "{err:?}"
+        );
+    };
+    let bad = "env_var_name: use an uppercase POSIX identifier.";
+    let res = "env_var_name: that variable name or prefix is reserved.";
+    check(super::vault::env_name(Some("bad key")).unwrap_err(), bad);
+    check(
+        super::vault::env_name(Some("ORBYN_TEST_KEY")).unwrap_err(),
+        res,
+    );
+    assert_eq!(
+        super::vault::env_name(Some("MY_API_KEY"))
+            .unwrap()
+            .as_deref(),
+        Some("MY_API_KEY")
+    );
+
+    let dir = crate::testing::TempDir::new();
+    let store = Arc::new(Store::open(&dir.path().join("orbyn.sqlite3"), "e").unwrap());
+    let vault = VaultService::new(store, Arc::new(MemoryVaultKeyProvider::new()));
+    let mk = |env: &str| Create {
+        name: "Test Key".into(),
+        category: Cat::EnvSecret,
+        secret_value: "sk-live-secret-1234".into(),
+        env_var_name: Some(env.into()),
+        username_or_hint: None,
+        url_or_scope: None,
+        project_id: None,
+    };
+    check(vault.create("person", &mk("bad key")).unwrap_err(), bad);
+    check(
+        vault.create("person", &mk("ORBYN_TEST_KEY")).unwrap_err(),
+        res,
+    );
+    vault.create("person", &mk("MY_KEY")).unwrap();
+    let r = |v| vault.resolve_env_value(v, None);
+    assert_eq!(r("plain").unwrap().as_str(), "plain");
+    assert_eq!(r("vault://MY_KEY").unwrap().as_str(), "sk-live-secret-1234");
+    assert!(matches!(r("vault://MISSING"), Err(CoreError::Invalid(_))));
+    let bad = r("vault://sk-secret-leak bad").unwrap_err();
+    assert!(matches!(&bad, CoreError::Invalid(m) if !m.contains("sk-secret-leak")));
+}

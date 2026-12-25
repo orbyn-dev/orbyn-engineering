@@ -114,10 +114,16 @@ impl ConnectionBindings {
         let Some(bytes) = self.backend.get(&self.service, instance_id)? else {
             return Ok(None);
         };
-        let Ok(text) = std::str::from_utf8(&bytes) else {
-            return Ok(None);
-        };
-        Ok(serde_json::from_str::<BindingRecord>(text).ok())
+        let text = std::str::from_utf8(&bytes).map_err(|error| {
+            tracing::warn!(%error, instance_id, "connection binding record is not valid UTF-8");
+            Failure::Other
+        })?;
+        serde_json::from_str::<BindingRecord>(text)
+            .map(Some)
+            .map_err(|error| {
+                tracing::warn!(%error, instance_id, "connection binding record is not valid JSON");
+                Failure::Other
+            })
     }
 
     /// Stores a binding for `instance_id` at `endpoint` covering `aliases`.
@@ -262,5 +268,19 @@ mod tests {
         assert_eq!(bindings.get("../evil").unwrap(), None);
         assert_eq!(bindings.set("../evil", None, &[]), Err(Failure::Other));
         assert_eq!(bindings.clear("../evil"), Ok(()));
+    }
+
+    #[test]
+    fn corrupt_binding_records_fail_closed_instead_of_looking_unbound() {
+        let backend = Arc::new(MemoryBackend::default());
+        let bindings = ConnectionBindings::new(backend.clone(), CONNECTION_BINDING_DEV_SERVICE);
+        backend
+            .set(CONNECTION_BINDING_DEV_SERVICE, "claude-work", &[0xFF, 0xFE])
+            .unwrap();
+        assert_eq!(bindings.get("claude-work"), Err(Failure::Other));
+        backend
+            .set(CONNECTION_BINDING_DEV_SERVICE, "claude-work", b"{not json")
+            .unwrap();
+        assert_eq!(bindings.get("claude-work"), Err(Failure::Other));
     }
 }
