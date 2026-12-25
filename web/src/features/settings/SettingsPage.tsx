@@ -122,9 +122,10 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     restoreFocus.current = returnFocus;
     setNavOpen(false);
   }, []);
-  // The narrow drawer is a transient overlay: it closes on navigation, when the window widens, and gives focus back.
+  // Keep the sidebar visible across the breakpoint while search has focus.
+  // The CSS media query can hide the input before ResizeObserver reports the new width.
   useEffect(() => {
-    if (!narrow) setNavOpen(false);
+    if (!narrow) setNavOpen(document.activeElement === searchInput.current);
   }, [narrow]);
   useEffect(() => {
     setNavOpen(false);
@@ -143,6 +144,7 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
       searchInput.current?.select();
       return;
     }
+    if (document.activeElement === searchInput.current) return;
     const active = drawer.current?.querySelector<HTMLElement>('.settings-nav [aria-current="page"]');
     (active ?? drawer.current?.querySelector<HTMLElement>("a[href], button, input"))?.focus();
   }, [narrow, navOpen]);
@@ -259,9 +261,17 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
   const safeActiveSearchIndex = searching && totalSearchItems > 0 ? Math.min(activeSearchIndex, totalSearchItems - 1) : -1;
   const activeOptionId = safeActiveSearchIndex >= 0 ? `${searchMenuId}-opt-${safeActiveSearchIndex}` : undefined;
   useEffect(() => {
-    if (!searching || safeActiveSearchIndex < 0) return;
-    ref.current?.querySelector<HTMLElement>('.settings-search-menu a[data-active="true"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [searching, safeActiveSearchIndex]);
+    if (!searching || safeActiveSearchIndex < 0 || (narrow && !navOpen)) return;
+    const menu = ref.current?.querySelector<HTMLElement>(".settings-search-menu");
+    if (!menu) return;
+    const reveal = () => menu.querySelector<HTMLElement>('a[data-active="true"]')?.scrollIntoView?.({ block: "nearest" });
+    reveal();
+    // Zoom can resize the result list again after the shell switches layouts.
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(menu);
+    return () => observer.disconnect();
+  }, [searching, safeActiveSearchIndex, narrow, navOpen]);
   useEffect(() => {
     if (searching || (narrow && !navOpen)) return;
     const nav = ref.current?.querySelector<HTMLElement>(".settings-nav");
@@ -273,14 +283,14 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
     if (scroller) scroller.scrollTop = 0;
   }, [current, open]);
 
-  const optionProps = (index: number) => ({ id: `${searchMenuId}-opt-${index}`, role: "option" as const, "aria-selected": safeActiveSearchIndex === index, "data-active": safeActiveSearchIndex === index ? "true" : undefined, onPointerEnter: () => setActiveSearchIndex(index) });
+  const optionProps = (index: number) => ({ id: `${searchMenuId}-opt-${index}`, role: "option" as const, "aria-selected": safeActiveSearchIndex === index, "data-active": safeActiveSearchIndex === index ? "true" : undefined, onPointerMove: () => setActiveSearchIndex(index) });
 
   return (
     <section
       ref={setRef}
       className="settings-page"
       data-sidebar-collapsed={collapsed ? "true" : undefined}
-      data-nav-open={narrow && navOpen ? "true" : undefined}
+      data-nav-open={navOpen ? "true" : undefined}
       role="region"
       aria-label="Settings"
     >
@@ -295,6 +305,8 @@ function SettingsPageContent({ section, sub, unknown, row: addressRow, onClose }
               ref={searchInput} type="search" role="combobox" aria-label="Search settings" aria-expanded={searching}
               aria-autocomplete="list" aria-controls={searching ? searchMenuId : undefined} aria-activedescendant={activeOptionId}
               placeholder="Search settings" value={query}
+              onFocus={() => { if (!narrow) setNavOpen(true); }}
+              onBlur={() => { if (!narrow) setNavOpen(false); }}
               onChange={(event) => { setQuery(event.target.value); setActiveSearchIndex(0); }}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) {

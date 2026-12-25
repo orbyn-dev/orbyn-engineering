@@ -136,6 +136,36 @@ test("keyboard search preserves composition and reveals the active result in a s
   await toggle.click({ trial: true });
 });
 
+test("stationary pointers and resizing keep the keyboard search choice", async ({ page }) => {
+  await openSettings(page, 1024);
+  const search = page.getByRole("combobox", { name: "Search settings" });
+  const last = page.getByRole("option", { name: "System & Shortcuts", exact: true });
+  await search.fill("shortcut");
+  await last.hover();
+  await expect(last).toHaveAttribute("aria-selected", "true");
+  await search.press("Escape");
+  await expect(last).toBeHidden();
+
+  // Reopen under the same pointer. ArrowUp should wrap from the first result.
+  await search.fill("shortcut");
+  await expect(last).toBeInViewport();
+  await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+  await search.press("ArrowUp");
+  await expect(last).toHaveAttribute("aria-selected", "true");
+  const toggle = page.getByRole("button", { name: "Open Settings navigation" });
+  for (const width of [640, 320, 641]) {
+    await page.setViewportSize({ width, height: width === 320 ? 240 : 480 });
+    if (width <= 640) await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    else await expect(toggle).toHaveCount(0);
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("shortcut");
+    await expect(last).toHaveAttribute("aria-selected", "true");
+    await expect(last).toBeInViewport({ ratio: 1 });
+  }
+  await search.press("ArrowDown");
+  await expect(page.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+});
+
 test("resizing past 640 px turns the drawer back into the docked sidebar", async ({ page }) => {
   await openSettings(page, 640);
   await page.getByRole("button", { name: "Open Settings navigation" }).click();
