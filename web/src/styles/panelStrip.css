@@ -16,7 +16,7 @@
   padding: 0 6px;
   overflow: clip;
   background: var(--color-sidebar);
-  border-bottom: 1px solid var(--color-divider);
+  border-bottom: 1px solid var(--color-border);
 }
 .ctx-tabs {
   position: relative;
@@ -189,6 +189,16 @@
   color: var(--color-textSoft);
   font-size: var(--text-meta);
   font-weight: 500;
+}
+.ctx-add-attn {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-warn);
+  pointer-events: none;
 }
 .ctx-add:hover {
   background: var(--color-hover);
@@ -374,6 +384,10 @@
     border-color: var(--color-borderStrong);
     background: var(--color-selected);
   }
+  .ctx-add-attn {
+    top: 9px;
+    right: 9px;
+  }
   .ctx-title {
     min-height: var(--hit);
     height: auto;
@@ -476,10 +490,8 @@
   border-color: var(--color-borderStrong);
   background: var(--color-rowActive);
 }
-:root:not([data-window-frame="windows"], [data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-mode="docked"]:not([data-maximized]) {
-  margin-top: var(--titlebar-h);
-}
-.shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {
+.shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip,
+:root:not([data-window-frame="windows"], [data-workspace="reading"]) .shell:has(> .titlebar[data-bar="float"] .titlebar-end:not(:empty)) .context[data-mode="docked"]:not([data-maximized], :has(> .drawer-head)) > .ctx-strip {
   padding-right: max(6px, calc(var(--bar-end-w, 0px) + 14px + 6px));
 }
 .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .context[data-maximized]:not(:has(> .drawer-head)) > .ctx-strip {

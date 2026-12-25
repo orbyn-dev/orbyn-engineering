@@ -34,6 +34,7 @@ interface SharedTabBarProps {
   moreOpen?: boolean;
   plusRef?: RefObject<HTMLButtonElement | null>;
   plusOpen?: boolean;
+  plusAttention?: boolean;
 }
 
 export interface ShownTabBarProps extends SharedTabBarProps {
@@ -104,7 +105,7 @@ function normalizeProps(props: PanelTabBarProps) {
 
 /** Browser-style 44px tab strip shared by the thread panel and file panel. */
 export const PanelTabBar = memo(function PanelTabBar(props: PanelTabBarProps) {
-  const { stripRef, listRef, drag = null, onStartDrag, wasDrag, folded = false, moreOpen = false, plusRef, plusOpen = false } = props;
+  const { stripRef, listRef, drag = null, onStartDrag, wasDrag, folded = false, moreOpen = false, plusRef, plusOpen = false, plusAttention = false } = props;
   const { items, active, idPrefix, controlsPrefix, onSelect, onClose, onKeyDown, onContextMenu, onToggleMore, onTogglePlus, endControls } = normalizeProps(props);
 
   return (
@@ -172,8 +173,21 @@ export const PanelTabBar = memo(function PanelTabBar(props: PanelTabBarProps) {
         </button>
       ) : null}
       {onTogglePlus ? (
-        <button ref={plusRef} type="button" className="ctx-add" title="Open a tab" aria-label="Open a tab" aria-haspopup="menu" aria-expanded={plusOpen} data-open={plusOpen || undefined} onClick={onTogglePlus}>
+        <button
+          ref={plusRef}
+          type="button"
+          className="ctx-add"
+          aria-description={plusAttention ? "Attention needed in open tabs" : undefined}
+          data-attention={plusAttention || undefined}
+          title="Open a tab"
+          aria-label="Open a tab"
+          aria-haspopup="menu"
+          aria-expanded={plusOpen}
+          data-open={plusOpen || undefined}
+          onClick={onTogglePlus}
+        >
           <Plus size={14} aria-hidden />
+          {plusAttention ? <span className="ctx-add-attn" aria-hidden="true" /> : null}
         </button>
       ) : null}
       <div className="ctx-end">{endControls}</div>

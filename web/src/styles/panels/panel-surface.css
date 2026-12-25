@@ -1,4 +1,7 @@
 .terminal-host .xterm {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   background-color: var(--color-raised);
 }
 .terminal-host .xterm-viewport {

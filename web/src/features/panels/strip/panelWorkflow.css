@@ -181,7 +181,7 @@
    final width, clipped by the thread layout, including on a mid-flight reversal. */
 @media (prefers-reduced-motion: no-preference) {
   :root[data-panel-motion="on"]:not([data-workspace="reading"]) .context[data-mode="docked"][data-moves]:not([data-maximized]) {
-    --dock-offset: calc(-1 * min(var(--panel-request), 60vw, 100% - 368px));
+    --dock-offset: calc(-1 * min(var(--panel-request), 60vw, 100% - 360px));
     translate: none;
     opacity: 1;
     transition: margin-right var(--panel-duration) ease-in-out;
