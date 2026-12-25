@@ -178,8 +178,6 @@ async fn permission_approval_budget_and_scope_changes_are_named_reasons() {
             scratch: false,
         })
         .unwrap();
-    // M3: Order 2 adds `execution_policy` to ActiveChannelBotRun. When Order 2 lands on main,
-    // add `execution_policy: Default::default()` to this literal and re-run the whole matrix.
     let active = |paths: Vec<String>| ActiveChannelBotRun {
         parent_thread_id: thread_id.clone(),
         project_id: project_id.clone(),
