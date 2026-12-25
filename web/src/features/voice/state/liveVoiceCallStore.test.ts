@@ -122,4 +122,40 @@ describe("liveVoiceCallStore turn_notice & status state machine (#4892)", () => 
     useLiveVoiceCallStore.getState().reset();
     expect(useLiveVoiceCallStore.getState().turnNotice).toBeNull();
   });
+
+  it("clears turnNotice on thinking notice, SSE error event, SSE onError, and status with live.error", async () => {
+    expect(await useLiveVoiceCallStore.getState().startCall({ threadId: "t-voice" })).toBe(true);
+
+    // 1. turn_notice(thinking) clears a stale arbitration notice.
+    streamHandlers?.onEvent?.({ type: "turn_notice", kind: "merged", message: "Merged." });
+    expect(useLiveVoiceCallStore.getState().turnNotice).toEqual({ kind: "merged", message: "Merged." });
+    streamHandlers?.onEvent?.({ type: "turn_notice", kind: "thinking", message: "Thinking…" });
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ status: "thinking", turnNotice: null, error: null });
+
+    // 2. event: error clears turnNotice.
+    streamHandlers?.onEvent?.({ type: "turn_notice", kind: "queued", message: "Queued." });
+    expect(useLiveVoiceCallStore.getState().turnNotice).not.toBeNull();
+    streamHandlers?.onEvent?.({ type: "error", message: "Upstream reset" });
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({ status: "error", error: "Upstream reset", turnNotice: null });
+
+    // 3. SSE transport onError clears turnNotice.
+    streamHandlers?.onEvent?.({ type: "turn_notice", kind: "steered", message: "Steered." });
+    expect(useLiveVoiceCallStore.getState().turnNotice).not.toBeNull();
+    streamHandlers?.onError?.(new Error("Stream disconnected"));
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({
+      status: "error",
+      error: "Stream disconnected",
+      turnNotice: null,
+    });
+
+    // 4. status event carrying live.error clears turnNotice.
+    streamHandlers?.onEvent?.({ type: "turn_notice", kind: "working_in_background", message: "Working." });
+    expect(useLiveVoiceCallStore.getState().turnNotice).not.toBeNull();
+    streamHandlers?.onEvent?.({ type: "status", status: liveStatus({ error: "Device lost" }) });
+    expect(useLiveVoiceCallStore.getState()).toMatchObject({
+      status: "error",
+      error: "Device lost",
+      turnNotice: null,
+    });
+  });
 });

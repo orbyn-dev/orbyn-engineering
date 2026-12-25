@@ -165,4 +165,59 @@ describe("LiveVoiceCallOverlay honest captions, turn notices & smart Esc (#4892)
     vi.useRealTimers();
     await waitFor(() => expect(useLiveVoiceCallStore.getState().active).toBe(false));
   });
+
+  it("ignores held key auto-repeat on Escape and M and resets stale Esc timestamp on error/connecting", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-25T12:00:00.000Z"));
+    const interruptSpy = vi.spyOn(api, "voiceLiveInterrupt").mockResolvedValue({ ok: true });
+    const stopSpy = vi.spyOn(api, "voiceLiveStop").mockResolvedValue({ stopped: true, session_id: "lv-rep" });
+    const muteSpy = vi.spyOn(api, "voiceLiveMute").mockResolvedValue({ ok: true, muted: true });
+
+    useLiveVoiceCallStore.setState({
+      active: true,
+      sessionId: "lv-rep",
+      status: "speaking",
+      threadId: "t-rep",
+      micMuted: false,
+      startedAt: Date.now(),
+    });
+    render(<LiveVoiceCallOverlay threadId="t-rep" />);
+
+    // First non-repeat Esc interrupts.
+    act(() => pressEsc());
+    expect(interruptSpy).toHaveBeenCalledTimes(1);
+    expect(stopSpy).not.toHaveBeenCalled();
+
+    // Held Esc auto-repeat within 1000 ms must NOT trigger a synthetic double-Esc hangup.
+    act(() => {
+      vi.advanceTimersByTime(150);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", repeat: true, cancelable: true }));
+    });
+    expect(stopSpy).not.toHaveBeenCalled();
+    expect(useLiveVoiceCallStore.getState().active).toBe(true);
+
+    // Held M auto-repeat must NOT toggle mute.
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "m", repeat: true, cancelable: true }));
+    });
+    expect(muteSpy).not.toHaveBeenCalled();
+
+    // Entering error/connecting clears lastInterruptEscAtRef so Retry -> speaking + single Esc interrupts cleanly.
+    act(() => {
+      vi.advanceTimersByTime(200);
+      useLiveVoiceCallStore.setState({ status: "error", error: "Transient disconnect" });
+    });
+    act(() => {
+      vi.advanceTimersByTime(100);
+      useLiveVoiceCallStore.setState({ status: "connecting", error: null });
+    });
+    act(() => {
+      vi.advanceTimersByTime(100);
+      useLiveVoiceCallStore.setState({ status: "speaking", error: null });
+    });
+    act(() => pressEsc());
+    expect(interruptSpy).toHaveBeenCalledTimes(2);
+    expect(stopSpy).not.toHaveBeenCalled();
+    expect(useLiveVoiceCallStore.getState().active).toBe(true);
+  });
 });

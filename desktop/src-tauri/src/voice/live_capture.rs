@@ -334,6 +334,9 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
             } else {
                 (f32_to_pcm16_le(&frame.samples), rate)
             };
+            if pcm16.is_empty() {
+                continue;
+            }
             let b64 = BASE64_STANDARD.encode(pcm16);
             let body = json!({ "pcm16_base64": b64, "sample_rate_hz": out_rate_hz });
             if ended("/api/voice/live/audio", body) {

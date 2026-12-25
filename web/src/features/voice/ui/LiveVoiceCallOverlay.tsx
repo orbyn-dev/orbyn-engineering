@@ -151,6 +151,12 @@ function LiveVoiceCallOverlayBody({
   }, [startedAt]);
 
   useEffect(() => {
+    if (status === "connecting" || status === "error") {
+      lastInterruptEscAtRef.current = null;
+    }
+  }, [status]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       if (event.key === "Escape") {
@@ -159,6 +165,7 @@ function LiveVoiceCallOverlayBody({
         event.preventDefault();
         event.stopPropagation();
         event.stopImmediatePropagation();
+        if (event.repeat) return;
         const now = Date.now();
         const withinDoubleEsc =
           lastInterruptEscAtRef.current !== null && now - lastInterruptEscAtRef.current <= DOUBLE_ESC_WINDOW_MS;
@@ -171,13 +178,16 @@ function LiveVoiceCallOverlayBody({
         }
         return;
       }
-      if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "m" && !isEditable(event.target)) {
+      if (!event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "m" && !isEditable(event.target)) {
         event.preventDefault();
         void useLiveVoiceCallStore.getState().toggleMute();
       }
     };
     document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
+    return () => {
+      lastInterruptEscAtRef.current = null;
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
   }, []);
 
   const elapsedSec = startedAt !== null ? Math.max(0, Math.floor((nowMs - startedAt) / 1000)) : 0;

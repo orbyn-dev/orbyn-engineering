@@ -6,9 +6,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use orbyn_contracts::LiveTalkerProvider;
 use orbyn_voice::asr::VoiceEngine;
-use orbyn_voice::{FakeAudioSource, pcm16_le_to_f32};
+use orbyn_voice::{AudioFrame, AudioSource, FakeAudioSource, VoiceResult, pcm16_le_to_f32};
 
-use super::super::live_capture::{LIVE_MIC_FRAME_SAMPLES, TURN_RESUME_GRACE_MS};
+use super::super::live_capture::{
+    LIVE_MIC_FRAME_SAMPLES, LiveCaptureLoopParams, StopSignal, TURN_RESUME_GRACE_MS,
+    run_live_capture_loop,
+};
 use super::{FakeTransport, MultiTurnAsr, run_test, run_test_with_grace};
 
 #[test]
@@ -131,4 +134,43 @@ fn openai_resamples_16k_to_24k_smoothly_while_gemini_keeps_native_rate() {
             .unwrap(),
     );
     assert_eq!(pcm16.len(), LIVE_MIC_FRAME_SAMPLES);
+
+    // Zero sample_rate_hz produces empty resampled PCM under OpenAiRealtime and must skip POST.
+    struct ZeroRateSource(bool);
+    impl AudioSource for ZeroRateSource {
+        fn sample_rate_hz(&self) -> u32 {
+            0
+        }
+        fn read_chunk(&mut self, _max: usize) -> VoiceResult<Option<AudioFrame>> {
+            if self.0 {
+                return Ok(None);
+            }
+            self.0 = true;
+            Ok(Some(AudioFrame {
+                samples: vec![0.1; 16],
+                sample_rate_hz: 0,
+                timestamp_ms: 0,
+            }))
+        }
+        fn stop(&mut self) {}
+    }
+    let zero_tr = Arc::new(FakeTransport::default());
+    run_live_capture_loop(LiveCaptureLoopParams {
+        session_id: "lv-zero".into(),
+        provider: LiveTalkerProvider::OpenAiRealtime,
+        locale: "en-US".into(),
+        turn_end_silence_ms: 450,
+        grace_ms: 0,
+        source: Box::new(ZeroRateSource(false)),
+        asr: None,
+        transport: zero_tr.clone(),
+        stop: Arc::new(StopSignal::default()),
+        muted: Arc::new(AtomicBool::new(false)),
+        assistant_speaking: Arc::new(AtomicBool::new(false)),
+        fast_for_test: true,
+    });
+    assert!(
+        zero_tr.at("/api/voice/live/audio").is_empty(),
+        "empty resampled PCM from sample_rate_hz=0 must never POST /audio"
+    );
 }
