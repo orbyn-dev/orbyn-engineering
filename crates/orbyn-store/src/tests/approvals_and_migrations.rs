@@ -225,6 +225,12 @@ fn migrations_apply_once() {
         })
         .unwrap();
     assert_eq!(count, migrations::MIGRATIONS.len() as i64);
+
+    // Calling migrate() on a query_only connection proves the fast-path skips all DDL/write transactions.
+    let mut ro = rusqlite::Connection::open(&f.path).unwrap();
+    ro.pragma_update(None, "query_only", "ON").unwrap();
+    assert!(crate::migrate(&mut ro).unwrap().is_none());
+    drop(ro);
 }
 
 #[test]
@@ -424,4 +430,75 @@ fn migration_150_preserves_decision_rows_and_allows_counterexample_values() {
             "counterexample_comparison".to_owned()
         )
     );
+}
+
+#[test]
+fn user_version_fast_path_persists_and_still_verifies_checksums() {
+    let f = fixture();
+    let latest = migrations::MIGRATIONS.last().unwrap().0;
+    let p = |c: &rusqlite::Connection, k: &str| {
+        c.query_row(&format!("PRAGMA {k}"), [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(p(&f.store.writer(), "user_version"), latest);
+    drop(f.store);
+
+    let reopened = Store::open(&f.path, "epoch-fast").unwrap();
+    assert!(reopened.upgrade().is_none());
+    assert_eq!(p(&reopened.writer(), "user_version"), latest);
+    let count: i64 = reopened
+        .reader()
+        .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, migrations::MIGRATIONS.len() as i64);
+
+    // Calling migrate() on a query_only connection proves the fast-path skips all DDL/write transactions.
+    let mut ro = rusqlite::Connection::open(&f.path).unwrap();
+    ro.pragma_update(None, "query_only", "ON").unwrap();
+    assert!(crate::migrate(&mut ro).unwrap().is_none());
+    drop(ro);
+
+    reopened
+        .writer()
+        .execute(
+            "UPDATE schema_migrations SET checksum = 'tampered' WHERE version = ?1",
+            [latest],
+        )
+        .unwrap();
+    drop(reopened);
+
+    let err = Store::open(&f.path, "epoch-tampered")
+        .err()
+        .expect("drift refused");
+    assert!(err.to_string().contains("checksum mismatch"), "{err}");
+}
+
+#[test]
+fn sqlite_pragmas_and_optimize_apply_without_fast_test_gate() {
+    let p = |c: &rusqlite::Connection, k: &str| {
+        c.query_row(&format!("PRAGMA {k}"), [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let f = fixture();
+    assert_eq!(p(&f.store.writer(), "temp_store"), 2);
+    assert_eq!(p(&f.store.reader(), "temp_store"), 2);
+    f.store.optimize();
+
+    let dir = TempDir::new();
+    let prod_path = dir.path().join("prod-pragmas.sqlite3");
+    let writer = rusqlite::Connection::open(&prod_path).unwrap();
+    crate::db::pragmas::apply_common(&writer, false).unwrap();
+    crate::db::pragmas::configure_writer(&writer, false).unwrap();
+    assert_eq!(p(&writer, "temp_store"), 2);
+    assert_eq!(p(&writer, "synchronous"), 1);
+    assert_eq!(p(&writer, "cache_size"), -65_536);
+    assert_eq!(p(&writer, "journal_size_limit"), 67_108_864);
+    assert_eq!(p(&writer, "wal_autocheckpoint"), 1_000);
+
+    let reader = rusqlite::Connection::open(&prod_path).unwrap();
+    crate::db::pragmas::apply_common(&reader, false).unwrap();
+    crate::db::pragmas::configure_reader(&reader, false, true).unwrap();
+    assert_eq!(p(&reader, "cache_size"), -32_768);
+    assert_eq!(p(&reader, "query_only"), 1);
+    assert!(p(&reader, "mmap_size") >= 0);
 }
