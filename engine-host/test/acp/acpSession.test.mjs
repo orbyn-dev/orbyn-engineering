@@ -497,3 +497,35 @@ test("model selection uses session/set_model when the session advertises a model
   ]);
 });
 
+test("child error during prompt runs onExit before failAll so runDone reports broken disposition", async () => {
+  let onLine;
+  let onError;
+  let resolveExit;
+  const spawn = () => ({
+    write(text) {
+      const frame = JSON.parse(text);
+      if (frame.method === "initialize") onLine(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] } }));
+      if (frame.method === "session/new") onLine(JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "s1" } }));
+      if (frame.method === "session/prompt") {
+        queueMicrotask(() => {
+          onError(Object.assign(new Error("spawn EIO"), { code: "EIO" }));
+          resolveExit({ code: null, signal: null });
+        });
+      }
+    },
+    onLine(handler) { onLine = handler; },
+    onStderr() {},
+    onError(handler) { onError = handler; },
+    exited: new Promise((resolve) => { resolveExit = resolve; }),
+    async close() { resolveExit?.({ code: 0, signal: null }); },
+  });
+  const h = boot({ spawn });
+  await handshake(h);
+  assert.equal((await open(h)).ok, true);
+  h.send({ id: 3, type: "send", sessionId: "s", message: "hi" });
+  assert.equal((await h.next((frame) => frame.id === 3)).ok, true);
+  const done = await h.next((frame) => frame.type === "runDone" && frame.sendId === 3);
+  assert.equal(done.ok, false);
+  assert.equal(done.result.threadDisposition, "broken");
+});
+

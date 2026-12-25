@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { discoverCursorSkills, loadWorkspaceMcpServers, parseJsonc } from "../../src/families/cursor/helpers.mjs";
 import { replayCursorSdk } from "./replayCursor.mjs";
 import { boot, fixture, openOptions, openSession, promptOf, transcript } from "./cursorHelpers.mjs";
 
@@ -179,5 +182,88 @@ test("@cursor/sdk is an exact-pinned dependency and stays out of the single-file
   }
   const build = readFileSync(new URL("../../scripts/build-sea.mjs", import.meta.url), "utf8");
   assert.match(build, /external:\s*\[[^\]]*"@cursor\/sdk"/);
+});
+
+test("early cancel during send startup handles waitPromise rejections without unhandledRejection", async () => {
+  let releaseSend;
+  const sdk = {
+    Agent: class {
+      constructor() { this.agentId = "cur-early-cancel"; }
+      static async create() { return new this(); }
+      send() {
+        return new Promise((resolve) => {
+          releaseSend = () => resolve({
+            id: "run-early-cancel",
+            wait: () => Promise.reject(new Error("sdk wait failed after cancel")),
+            cancel: async () => {},
+          });
+        });
+      }
+      async close() {}
+    },
+  };
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const h = boot(sdk);
+    await h.ready;
+    await h.call("open", { operation: "create", sessionId: "s", cwd: "/w", options: { runtimeMode: "supervised" } });
+    const sendPromise = h.call("send", { sessionId: "s", message: "hello" });
+    await Promise.resolve();
+    const cancelRes = await h.call("cancel", { sendId: 3 });
+    assert.equal(cancelRes.response.ok, true);
+    releaseSend();
+    const sendRes = await sendPromise;
+    assert.equal(sendRes.response.ok, false);
+    assert.equal(sendRes.response.error.cause.kind, "cancelled");
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("parseJsonc strips comments and trailing commas while preserving ,} and ,] inside strings", () => {
+  const input = `{
+    // line comment
+    "obj": "keep,}",
+    "arr": ["keep, ]", "esc\\",}", /* block */],
+  }`;
+  assert.deepEqual(parseJsonc(input), { obj: "keep,}", arr: ["keep, ]", 'esc",}'] });
+});
+
+test("empty HOME falls back to USERPROFILE in loadWorkspaceMcpServers and discoverCursorSkills", async () => {
+  const base = mkdtempSync(join(tmpdir(), "cursor-home-fallback-"));
+  try {
+    const projectDir = join(base, "project");
+    const userHome = join(base, "user-home");
+    mkdirSync(join(projectDir, ".cursor"), { recursive: true });
+    mkdirSync(join(userHome, ".cursor", "skills", "fallback-skill"), { recursive: true });
+    writeFileSync(
+      join(userHome, ".cursor", "mcp.json"),
+      JSON.stringify({ mcpServers: { fromUser: { command: "${workspaceFolder}/bin/srv" } } }),
+    );
+    writeFileSync(
+      join(userHome, ".cursor", "skills", "fallback-skill", "SKILL.md"),
+      "---\nname: Fallback Skill\ndescription: discovered via USERPROFILE\n---\n",
+    );
+
+    const servers = await loadWorkspaceMcpServers({
+      cwd: projectDir,
+      env: { HOME: "   ", USERPROFILE: userHome },
+      includeProject: false,
+      resolveGitRoot: async (d) => d,
+    });
+    assert.ok(servers.fromUser, "expected user MCP server from USERPROFILE when HOME is blank");
+    assert.equal(servers.fromUser.command, `${projectDir}/bin/srv`);
+
+    const skills = await discoverCursorSkills({
+      env: { HOME: "", USERPROFILE: userHome },
+    });
+    assert.ok(skills.some((s) => s.name === "fallback-skill"), "expected user skill from USERPROFILE when HOME is empty");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
 

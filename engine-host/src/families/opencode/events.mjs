@@ -55,6 +55,7 @@ export function createOpenCodeEvents({ ctx, sessions, servers, pending, wakeGrac
       if (session.server !== server) continue;
       session.server = null;
       finish(session, failFrame(hostError("OpenCodeServerLost", "OpenCode stopped. Your work in the project is kept; send your message again.", "engine", cause), "engine", { threadDisposition: "broken" }));
+      for (const [id, p] of pending) if (p.sessionId === session.id) pending.delete(id);
       if (session.closing) sessions.delete(session.id);
     }
     server.sessions.clear();
