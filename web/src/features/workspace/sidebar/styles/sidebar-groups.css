@@ -56,7 +56,7 @@ li[data-highlight] .thread-row {
   display: flex;
   align-items: center;
   margin-top: 2px;
-  padding-inline-end: 34px;
+  padding-inline-end: 26px;
 }
 .folder-head:first-child {
   margin-top: 0;
@@ -66,16 +66,16 @@ li[data-highlight] .thread-row {
   display: flex;
   align-items: center;
   flex: 1;
-  gap: 10px;
+  gap: 3px;
   min-width: 0;
   height: 24px;
-  padding: 0 4px 0 18px;
+  padding: 0 0 0 11px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-muted);
   font-size: var(--text-label);
-  font-weight: 600;
+  font-weight: 550;
   cursor: pointer;
 }
 .folder-toggle .group-count {
@@ -126,7 +126,7 @@ li[data-highlight] .thread-row {
 .folder-head > .folder-new {
   position: absolute;
   top: 50%;
-  right: 6px;
+  right: 0;
   width: 24px;
   height: 24px;
   margin-top: -12px;
@@ -143,7 +143,6 @@ li[data-highlight] .thread-row {
   pointer-events: auto;
 }
 @media (hover: none) {
-  .folder-head { padding-inline-end: 34px; }
   .folder-head > .folder-new { opacity: 1; pointer-events: auto; }
 }
 .folder-head > .folder-new:hover {
@@ -368,12 +367,19 @@ details[open] > summary > .chev {
 .folder-needs {
   display: inline-grid;
   place-content: center;
-  min-width: 24px;
-  min-height: 24px;
+  min-width: 10px;
+  min-height: 20px;
+  padding-inline: 0;
   flex: none;
   color: var(--color-warnText);
   font-size: var(--text-label);
   font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+a.folder-needs {
+  min-width: 24px;
+  min-height: 24px;
+  padding-inline: 1px;
 }
 .thread-row[data-nested] {
   min-height: 28px;

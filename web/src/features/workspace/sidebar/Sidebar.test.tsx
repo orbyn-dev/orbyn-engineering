@@ -74,7 +74,9 @@ it("shell-thread-row-actions: every thread row carries Snooze and Settle after i
 it("shell-project-controls: Projects get filter and add buttons, a chosen-icon or swatch per project, a New chat in project plus, and Quick jump", async () => {
   render(<Sidebar route={{ name: "thread", id: "frame-sb-a" }} />);
   await flushMicrotasks();
-  expect(screen.getByRole("button", { name: /^Search chats$/ })).toBeVisible();
+  const searchTrigger = screen.getByRole("button", { name: /^Search chats$/ });
+  expect(searchTrigger).toBeVisible();
+  expect(searchTrigger).toHaveTextContent(/Quick jump/);
   expect(screen.queryByRole("button", { name: "Search threads" })).toBeNull();
   const tools = screen.getByRole("button", { name: "Filter threads by project" }).closest<HTMLElement>(".sidebar-proj-hd")!;
   expect(within(tools).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
@@ -472,7 +474,7 @@ it("draws teammate-first rows and labels the flat conversation list Teammates", 
   await flushMicrotasks();
   expect(screen.getByText("Teammates")).toBeVisible();
 });
-it("uses thread-title-first sidebar rows, narrow drawer values, zero horizontal overflow and a tokenized bottom fade", () => {
+it("uses single-line 28px/6px sidebar rows, raised Quick jump pill, full-width Tools & Apps trigger, unpadded folder headers, and tokenized bottom fade", () => {
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
   const layoutCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-layout.css"), "utf8");
   const groupsCss = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/styles/sidebar-groups.css"), "utf8");
@@ -480,17 +482,24 @@ it("uses thread-title-first sidebar rows, narrow drawer values, zero horizontal 
   expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-body\s*\{[^}]*align-items:\s*baseline;/s);
   expect(css).toMatch(/\.sidebar \.teammate-row \.thread-row-title\s*\{[^}]*color:\s*var\(--color-text\);[^}]*font-size:\s*13px;[^}]*font-weight:\s*500;/s);
   expect(css).toMatch(/\.sidebar \.teammate-row\[data-multiline\] \.thread-row-title\s*\{\s*white-space:\s*normal;\s*\}/s);
-  expect(css).toMatch(/\.thread-row-disambig\s*\{[^}]*max-width:\s*45%;[^}]*text-overflow:\s*ellipsis;/s);
   expect(css).not.toMatch(/\.sidebar\s+\.thread-row\s*\{/);
   expect(css).not.toMatch(/\.sidebar \.thread-row-title\s*\{/);
+  expect(css).toMatch(/\.sidebar \.nav-row\s*\{\s*flex:\s*none;\s*\}/s);
+  expect(css).toMatch(/\.sidebar-ws-disclosure \.native-disclosure-trigger\s*\{[^}]*flex:\s*1 1 auto;\s*width:\s*100%;/s);
+  expect(css).toMatch(/\.sidebar \.sidebar-actions > button\.nav-row:not\(\.sidebar-search-trigger\)/);
+  expect(css).toMatch(/\.sidebar \.sidebar-top \.sidebar-search-trigger\s*\{[^}]*border-radius:\s*var\(--radius-9\);[^}]*background:\s*var\(--color-raised\);/s);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-new-chat\s*\{\s*order:\s*1;\s*\}/s);
   expect(css).toMatch(/\.sidebar-slim \.sidebar-search-trigger\s*\{\s*order:\s*2;\s*\}/s);
   expect(css).toMatch(/\.shell\[data-nav-mode="drawer"\] \.sidebar\s*\{[^}]*max-width:\s*82%;[^}]*box-shadow:\s*16px 0 48px var\(--color-panelShadow\);/s);
   expect(layoutCss).toMatch(/\.sidebar\s*\{[^}]*overflow-x:\s*hidden;/s);
+  expect(groupsCss).not.toMatch(/\.folder-head(?::hover|:has\(:focus-visible\)|\[data-empty\])\s*\{[^}]*padding-inline-end/s);
+  expect(groupsCss).toMatch(/\.folder-head\s*\{[^}]*padding-inline-end:\s*26px;/s);
+  expect(groupsCss).toMatch(/\.folder-needs\s*\{[^}]*text-decoration:\s*none;/s);
+  expect(css).toMatch(/\.thread-row-disambig\s*\{[^}]*max-width:\s*45%;[^}]*text-overflow:\s*ellipsis;/s);
   expect(groupsCss).toMatch(/\.sidebar-foot::before\s*\{[^}]*background:\s*linear-gradient\(to bottom, transparent, var\(--color-sidebar\)\);/s);
   expect(groupsCss).toMatch(/\.sidebar > \.sidebar-rail-wrap \.sidebar-rail\s*\{[^}]*right:\s*0;[^}]*width:\s*8px;/s);
 });
-it("centers narrow trailing indicators, aligns 2-line row-rest, and tightens nested teammate indent (#4535)", () => {
+it("centers narrow trailing indicators and tightens nested teammate indent (#4535)", () => {
   const css = readFileSync(join(process.cwd(), "src/features/workspace/sidebar/sidebarRedesign.css"), "utf8");
   expect(css).toMatch(/\.sidebar \.teammate-row\[data-nested\]\s*\{\s*padding-inline-start:\s*14px;\s*\}/s);
   expect(css).toMatch(/\.sidebar \.teammate-row \.row-rest\s*\{[^}]*min-height:\s*16px;[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;/s);
@@ -526,6 +535,9 @@ it("exposes project grouping, project order, thread order, and wrap long titles 
   expect(useUi.getState().multilineRows).toBe(true);
 
   const groupingTrigger = within(menu).getByRole("menuitem", { name: "Project grouping" });
+  expect(groupingTrigger.querySelector(".menu-value")).toHaveTextContent("Separate");
+  expect(within(menu).getByRole("menuitem", { name: "Project order" }).querySelector(".menu-value")).toHaveTextContent("Last user message");
+  expect(within(menu).getByRole("menuitem", { name: "Thread order" }).querySelector(".menu-value")).toHaveTextContent("Last user message");
   fireEvent.click(groupingTrigger);
   const groupingMenu = screen.getByRole("menu", { name: "Project grouping" });
   const separateRadio = within(groupingMenu).getByRole("menuitemradio", { name: "Separate" });
@@ -534,8 +546,9 @@ it("exposes project grouping, project order, thread order, and wrap long titles 
   expect(repoRadio).toHaveAttribute("aria-checked", "false");
   fireEvent.click(repoRadio);
   expect(useUi.getState().projectGrouping).toBe("repository");
-  // Live submenu stays open and reflects the updated checked state immediately without stale snapshot.
+  // Live submenu stays open and reflects the updated checked state and summary value immediately.
   expect(groupingTrigger).toHaveAttribute("aria-expanded", "true");
+  expect(groupingTrigger.querySelector(".menu-value")).toHaveTextContent("Repository");
   expect(within(groupingMenu).getByRole("menuitemradio", { name: "Repository" })).toHaveAttribute("aria-checked", "true");
   expect(within(groupingMenu).getByRole("menuitemradio", { name: "Separate" })).toHaveAttribute("aria-checked", "false");
 
@@ -543,11 +556,13 @@ it("exposes project grouping, project order, thread order, and wrap long titles 
   const projectOrderMenu = screen.getByRole("menu", { name: "Project order" });
   fireEvent.click(within(projectOrderMenu).getByRole("menuitemradio", { name: "Created" }));
   expect(useUi.getState().projectSort).toBe("created_at");
+  expect(within(menu).getByRole("menuitem", { name: "Project order" }).querySelector(".menu-value")).toHaveTextContent("Created");
 
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Thread order" }));
   const threadOrderMenu = screen.getByRole("menu", { name: "Thread order" });
   fireEvent.click(within(threadOrderMenu).getByRole("menuitemradio", { name: "Created" }));
   expect(useUi.getState().threadSort).toBe("created_at");
+  expect(within(menu).getByRole("menuitem", { name: "Thread order" }).querySelector(".menu-value")).toHaveTextContent("Created");
 });
 
 it("disambiguates colliding thread titles within the same folder without suppressing sr-only status or repeating idle age", async () => {
