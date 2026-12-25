@@ -17,37 +17,7 @@ const OLD_PREFIX_FILLERS: usize = 5_001;
 #[tokio::test]
 async fn acted_run_beyond_old_prefix_is_not_retried_or_host_triggered() {
     let calls = Arc::new(AtomicUsize::new(0));
-    let script: Script = {
-        let calls = Arc::clone(&calls);
-        Arc::new(move |_, events, _| {
-            let call = calls.fetch_add(1, Ordering::SeqCst);
-            tokio::spawn(async move {
-                let _ = events.send(EngineEvent::Session("s-long".into())).await;
-                if call == 0 {
-                    let _ = events.send(usage_event(200, Some(1000))).await;
-                    let _ = events.send(text("hello")).await;
-                    let _ = events
-                        .send(EngineEvent::Finished(EngineOutcome::Completed))
-                        .await;
-                } else {
-                    let _ = events
-                        .send(
-                            AgUiEvent::ToolCallStart {
-                                tool_call_id: "tc-long".into(),
-                                tool_call_name: "Write".into(),
-                            }
-                            .into(),
-                        )
-                        .await;
-                    let _ = events
-                        .send(EngineEvent::Finished(EngineOutcome::Failed(
-                            "context length exceeded".into(),
-                        )))
-                        .await;
-                }
-            })
-        })
-    };
+    let script = acted_rejection_script(&calls, "s-long", "tc-long", "Write");
     let f = fixture_family("kiro-long-acted", "kiro", script).await;
     enable_host_trigger(&f.core, &f.thread);
     let first = f.core.runs.admit(&f.thread, "hello", "t").unwrap();
@@ -81,42 +51,7 @@ async fn acted_run_beyond_old_prefix_is_not_retried_or_host_triggered() {
 #[tokio::test]
 async fn native_reduction_and_used_retry_beyond_old_prefix_stop_after_one_retry() {
     let calls = Arc::new(AtomicUsize::new(0));
-    let script: Script = {
-        let calls = Arc::clone(&calls);
-        Arc::new(move |_, events, _| {
-            let call = calls.fetch_add(1, Ordering::SeqCst);
-            tokio::spawn(async move {
-                let _ = events.send(EngineEvent::Session("s-long".into())).await;
-                match call {
-                    0 => {
-                        let _ = events.send(usage_event(200, Some(1000))).await;
-                        let _ = events.send(text("hello")).await;
-                        let _ = events
-                            .send(EngineEvent::Finished(EngineOutcome::Completed))
-                            .await;
-                    }
-                    1 => {
-                        let _ = events.send(compacting(json!({"trigger": "auto"}))).await;
-                        let _ = events
-                            .send(compacted(json!({"trigger": "auto", "afterTokens": 80})))
-                            .await;
-                        let _ = events
-                            .send(EngineEvent::Finished(EngineOutcome::Failed(
-                                "context length exceeded".into(),
-                            )))
-                            .await;
-                    }
-                    _ => {
-                        let _ = events
-                            .send(EngineEvent::Finished(EngineOutcome::Failed(
-                                "context length exceeded".into(),
-                            )))
-                            .await;
-                    }
-                }
-            })
-        })
-    };
+    let script = native_reduction_script(&calls, "s-long");
     let f = fixture_family("kiro-long-retry", "kiro", script).await;
     enable_host_trigger(&f.core, &f.thread);
     let first = f.core.runs.admit(&f.thread, "hello", "t").unwrap();
@@ -161,7 +96,7 @@ async fn prior_host_attempt_beyond_old_prefix_is_not_repeated() {
     let script: Script = {
         let calls = Arc::clone(&calls);
         Arc::new(move |spec: RunSpec, events, _| {
-            let call = calls.fetch_add(1, Ordering::SeqCst);
+            calls.fetch_add(1, Ordering::SeqCst);
             tokio::spawn(async move {
                 let _ = events.send(EngineEvent::Session("s-long".into())).await;
                 if spec.kind == RunKind::Compact {
@@ -176,7 +111,6 @@ async fn prior_host_attempt_beyond_old_prefix_is_not_repeated() {
                 let _ = events
                     .send(EngineEvent::Finished(EngineOutcome::Completed))
                     .await;
-                let _ = call;
             })
         })
     };

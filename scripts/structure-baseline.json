@@ -44,7 +44,7 @@
     "crates/orbyn-core/src/conversation/renders.rs": 816,
     "crates/orbyn-core/src/conversation/runs/checkpoints.rs": 751,
     "crates/orbyn-core/src/conversation/runs/shape.rs": 689,
-    "crates/orbyn-core/src/conversation/runs/tests/compact.rs": 663,
+    "crates/orbyn-core/src/conversation/runs/tests/compact.rs": 648,
     "crates/orbyn-core/src/conversation/runs/turn/start.rs": 623,
     "crates/orbyn-core/src/conversation/threads.rs": 674,
     "crates/orbyn-core/src/crew/autopilot/merge/correction.rs": 674,
