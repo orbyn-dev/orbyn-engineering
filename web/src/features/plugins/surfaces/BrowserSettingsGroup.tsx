@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { JsonValue } from "../../../api/types";
 import type { PreferenceEdit } from "../../../generated/PreferenceEdit";
 import type { ScopedPreferenceRow } from "../../../generated/ScopedPreferenceRow";
@@ -9,7 +9,7 @@ import { ErrorState, Loading } from "../../../product/ui/states";
 import { NativeButton, ToggleSwitch } from "../../../ui/native";
 import { Segmented } from "../../../ui/Segmented";
 import { queryPreferences, updatePreferences } from "../api";
-import { SearchEngineRows } from "./BrowserSearchEngineRows";
+import { SearchEngineRows, SettingRow as Row } from "./BrowserSearchEngineRows";
 
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 3;
@@ -21,21 +21,6 @@ function overrideSummary(row: ScopedPreferenceRow): string | null {
   const extra = row.overrides.length - shown.length;
   const names = extra > 0 ? `${shown.join(", ")}, +${extra} more` : shown.join(", ");
   return `Overridden in ${row.overrides.length} ${row.overrides.length === 1 ? "project" : "projects"} (${names}).`;
-}
-
-function Row({ title, description, note, actions, children }: {
-  title: string; description: string; note?: string | null; actions?: ReactNode; children: ReactNode;
-}) {
-  return (
-    <div className="setting-line">
-      <div className="setting-line-text">
-        <span className="setting-line-title">{title}</span>
-        <span className="setting-line-desc">{description}</span>
-        {note || actions ? <div className="setting-line-meta">{note ? <span className="setting-line-note">{note}</span> : null}{actions}</div> : null}
-      </div>
-      <div className="setting-line-control">{children}</div>
-    </div>
-  );
 }
 
 function ZoomInput({ value, resetTick, disabled, onSave }: { value: unknown; resetTick: number; disabled: boolean; onSave(next: number): void }) {

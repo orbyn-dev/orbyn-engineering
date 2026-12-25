@@ -2,6 +2,7 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../../app/App";
 import { installMockFetch } from "../../../test-support";
+import { installMockTauri } from "../tests/test-support";
 import { DesktopOverlayView } from "./DesktopOverlayView";
 import { OVERLAY_STATE_COMMAND } from "./overlayBridge";
 import {
@@ -19,68 +20,11 @@ import {
   type DesktopOverlayCommand,
 } from "./overlayModel";
 
-type TauriEventCallback = (event: unknown) => void;
-
-interface MockTauriEnv {
-  emit: (eventName: string, payload: unknown) => void;
-  unlistenCalls: Array<{ event: string; eventId: number }>;
-  cleanup: () => void;
-}
-
-function installMockTauriEvents(options?: { initialStateResponse?: unknown }): MockTauriEnv {
-  let nextCallbackId = 1;
-  let nextEventId = 100;
-  const callbacks = new Map<number, TauriEventCallback>();
-  const listeners = new Map<string, Map<number, number>>();
-  const unlistenCalls: Array<{ event: string; eventId: number }> = [];
-
-  const internals = {
-    transformCallback: (cb: TauriEventCallback) => {
-      const id = nextCallbackId++;
-      callbacks.set(id, cb);
-      return id;
-    },
-    invoke: async (command: string, args?: Record<string, unknown>) => {
-      if (command === OVERLAY_STATE_COMMAND) {
-        return options?.initialStateResponse ?? null;
-      }
-      if (command === "plugin:event|listen" && args) {
-        const eventName = String(args.event);
-        const handlerId = Number(args.handler);
-        const eventId = nextEventId++;
-        if (!listeners.has(eventName)) {
-          listeners.set(eventName, new Map());
-        }
-        listeners.get(eventName)?.set(eventId, handlerId);
-        return eventId;
-      }
-      if (command === "plugin:event|unlisten" && args) {
-        const eventName = String(args.event);
-        const eventId = Number(args.eventId);
-        unlistenCalls.push({ event: eventName, eventId });
-        listeners.get(eventName)?.delete(eventId);
-        return undefined;
-      }
-      return undefined;
-    },
-  };
-
-  (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = internals;
-
-  return {
-    emit: (eventName, payload) => {
-      const eventListeners = listeners.get(eventName);
-      if (!eventListeners) return;
-      for (const handlerId of eventListeners.values()) {
-        callbacks.get(handlerId)?.({ event: eventName, payload });
-      }
-    },
-    unlistenCalls,
-    cleanup: () => {
-      delete (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
-    },
-  };
-}
+const installMockTauriEvents = (options?: { initialStateResponse?: unknown }) =>
+  installMockTauri({
+    initialEventId: 100,
+    onInvoke: (command) => (command === OVERLAY_STATE_COMMAND ? (options?.initialStateResponse ?? null) : undefined),
+  });
 
 describe("overlayModel", () => {
   it("applies mark, arrow, landmarks, pre_click_ripple, and clear commands purely", () => {

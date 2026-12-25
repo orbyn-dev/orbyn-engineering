@@ -1,9 +1,11 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createIssuesMock } from "../../../../mock/issues";
+import { createIssuesMock, issueFixtures } from "../../../../mock/issues";
 import type { Thread } from "../../../api/types";
+import { useWorkspace } from "../../../product/state/workspace";
 import { LinkIssueDialog } from "./LinkIssueDialog";
+import { StartThreadDialog } from "./StartThreadDialog";
 import { setIssuesApi } from "../api";
 import type { IssueListFailure } from "../contract";
 import { resetIssueLinks } from "../model/links";
@@ -12,7 +14,11 @@ const thread = { id: "thread-1", project_id: "p1" } as Thread;
 const SAID = "The tracker did not answer.";
 
 beforeEach(() => { resetIssueLinks(); window.location.hash = ""; });
-afterEach(() => { setIssuesApi(null); vi.restoreAllMocks(); });
+afterEach(() => {
+  setIssuesApi(null);
+  useWorkspace.setState({ projects: { data: null, error: null, loading: false } });
+  vi.restoreAllMocks();
+});
 
 // The mock connects GitHub, Forgejo and Linear.
 const open = (findFailed: IssueListFailure[]) => {
@@ -61,4 +67,28 @@ it("Retry on a strip asks the search again", async () => {
   await userEvent.setup().click(retry);
   await waitFor(() => expect(search).toHaveBeenCalled());
   expect(search.mock.calls.every(([input]) => input === "")).toBe(true);
+});
+
+it("StartThreadDialog selects the first project once projects finish loading after mount", async () => {
+  const mock = createIssuesMock();
+  setIssuesApi(mock);
+  useWorkspace.setState({ projects: { data: null, error: null, loading: true } });
+  const user = userEvent.setup();
+  const detail = await mock.get(issueFixtures()[0]!);
+  render(<StartThreadDialog issue={detail} onClose={() => undefined} />);
+  const dialog = within(await screen.findByRole("dialog"));
+  const start = dialog.getByRole("button", { name: "Start thread" });
+  expect(start).toBeDisabled();
+  act(() => {
+    useWorkspace.setState({
+      projects: {
+        data: [{ id: "p1", name: "Orbyn", path: "/tmp/orbyn", trusted: true, is_git: true, managed: false, scratch: false, created_at: "" }],
+        error: null,
+        loading: false,
+      },
+    });
+  });
+  await waitFor(() => expect(start).toBeEnabled());
+  await user.click(start);
+  await waitFor(() => expect(mock.writes).toContain(`start:${detail.key}:p1`));
 });

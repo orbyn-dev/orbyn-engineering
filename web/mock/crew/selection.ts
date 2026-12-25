@@ -168,7 +168,7 @@ export function mockSelectionError(
 
 function recordResolved(record: SelectionRecord): BotSelectionView {
   const effortId = record.effort?.id;
-  const offers = mockOffers(record.model, record.provider);
+  const offers = mockOffers(record.model, wireProvider(record.provider));
   if (effortId && !offers.includes(effortId)) {
     const label = record.effort?.label ?? legacyLabelOf(effortId);
     return {
@@ -200,7 +200,7 @@ function recordResolved(record: SelectionRecord): BotSelectionView {
 export function resolveMockSelection(bot: CrewBotConfig, record: SelectionRecord | undefined): BotSelectionView {
   const legacyEffort = bot.effort ?? "default";
   const legacy = legacyEffort !== "default";
-  const legacyOffers = mockOffers(bot.model, bot.provider);
+  const legacyOffers = mockOffers(bot.model, wireProvider(bot.provider));
   const legacyMatched = legacy && legacyOffers.includes(legacyEffort) ? legacyEffort : undefined;
   const legacyOriginal = legacy && legacyMatched === undefined ? legacyLabelOf(legacyEffort) : undefined;
   if (record) {

@@ -1,14 +1,13 @@
-import { navigate, routeHref } from "../../../../product/state/route";
+import { navigate, routeHref, useRoute } from "../../../../product/state/route";
 import { useEffect, useState } from "react";
 import type { Project } from "../../../../api/types";
 import type { ReviewCoverage } from "../../../../generated/ReviewCoverage";
 import { Loading } from "../../../../product/ui/states";
-import { NETWORK_ERROR, type ApiFailure } from "../../../../api/client";
 import type { CrewOrigin } from "../../../../product/state/route";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Ic, Seg } from "../../shared/parts";
-import { AreaCoverageView } from "./AreaCoverageView";
+import { AreaCoverageView, CoverageErrorBanner } from "./AreaCoverageView";
 import { ProjectChip } from "./ProjectChip";
 import { count, dateOf, engineLabel, merges, momentOf, NOT_MEASURED, share, split } from "./model";
 import { useCoverage } from "./useCapacity";
@@ -68,6 +67,8 @@ export function LiveCoverage({
     setSelectedArea(target);
     navigate({ name: "settings", section: "crew", crewPage: "coverage", repo: project, area: target, ...(from ? { from } : {}) });
   };
+  const route = useRoute();
+  const inSettings = route.name === "settings";
   const closeArea = () => {
     setSelectedArea(undefined);
     navigate({ name: "settings", section: "crew", crewPage: "coverage", repo: project, ...(from ? { from } : {}) });
@@ -82,7 +83,7 @@ export function LiveCoverage({
             <>
               <Back project={project} from={from} />
               <div className="cx-t10hd">
-                <b>Review coverage</b>
+                {inSettings ? null : <b>Review coverage</b>}
                 <span className="cx-rtag cx-lo">This device only</span>
                 <span className="cx-t10sp">
                   <ProjectChip name={name} projects={projects} current={project} onPick={onPick} />
@@ -90,38 +91,21 @@ export function LiveCoverage({
                 </span>
               </div>
               {read.status === "loading" ? <Loading label="Reading review coverage" rows={3} /> : null}
-              {read.status === "error" ? <CoverageError failure={read.error} onRetry={() => void read.reload()} /> : null}
+              {read.status === "error" ? (
+                <CoverageErrorBanner
+                  failure={read.error}
+                  message="Couldn’t read the provenance notes on this device. Nothing was changed, and no line was counted or removed."
+                  onRetry={() => void read.reload()}
+                >
+                  <div className="cx-t15tile"><b className="cx-n">—</b><small>Not shown while the notes can’t be read</small></div>
+                </CoverageErrorBanner>
+              ) : null}
               {read.status === "ready" ? <CoverageMap coverage={read.data} name={name} project={project} from={from} onOpenArea={openArea} /> : null}
             </>
           )}
         </div>
       </div>
     </Frame>
-  );
-}
-
-function CoverageError({ failure, onRetry }: { failure: ApiFailure; onRetry: () => void }) {
-  const detail = failure.code === NETWORK_ERROR ? failure.message : `${failure.code}: ${failure.message}`;
-  const copy = () => {
-    try {
-      void navigator.clipboard?.writeText(detail).catch(() => undefined);
-    } catch {
-      /* no clipboard here: the text stays visible below */
-    }
-  };
-  return (
-    <>
-      <div className="cx-cwbn cx-red" style={{ margin: "0" }} role="alert">
-        <Ic n="alert" sm />
-        <span>Couldn’t read the provenance notes on this device. Nothing was changed, and no line was counted or removed.</span>
-        <span className="cx-acts">
-          <button type="button" className="cx-ghost" onClick={copy}>Copy the error</button>
-          <button type="button" className="cx-btn" onClick={onRetry}>Try again</button>
-        </span>
-      </div>
-      <small style={{ color: "var(--color-muted)" }}>{detail}</small>
-      <div className="cx-t15tile"><b className="cx-n">—</b><small>Not shown while the notes can’t be read</small></div>
-    </>
   );
 }
 

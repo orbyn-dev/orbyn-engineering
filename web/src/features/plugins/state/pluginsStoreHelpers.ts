@@ -9,13 +9,11 @@ import type {
   VoiceEngineKind,
 } from "../../../api/types";
 
+import { isRecord } from "../../../lib/storage";
+
 export const COMPUTER_USE_ID = "computer_use";
 export const SNAP_SHOT_ID = "snap_shot";
 export const STREAMING_VOICE_ID = "streaming_voice";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 export function normalizeComputerConfig(next: ComputerUseConfig): ComputerUseConfig {
   if (!next.enabled) return { ...next, mode: "off" };

@@ -190,7 +190,7 @@ export function BackgroundCreate({ project, template: first, onClose, onCreated 
           <input id="bg-name" value={name} onChange={(event) => { setName(event.target.value); setNamed(true); clear("name"); }} />
         </Entry>
         {/* The watch frame puts the template with the budgets, after the failing choice; every other kind keeps it first. */}
-        {asksBudget && !watch ? (
+        {!watch ? (
           <div className="field">
             <label>Template</label>
             <Segmented label="Template" value={template} onChange={choose} options={TEMPLATES.map((one) => ({ value: one.id, label: one.name }))} />

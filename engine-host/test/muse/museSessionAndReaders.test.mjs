@@ -12,7 +12,6 @@ const base = readFileSync(fixture("permission"), "utf8").trim().split("\n").map(
 const IDS = base[0].metadata.commandIds.flat();
 const SID = IDS[0];
 const TURN = IDS[2];
-const frameOf = (entry) => entry.frame;
 const head = base.slice(0, 9); // header, host_start, initialize, initialized, session/start and its answers
 const inbound = (label, frame) => ({ type: "emit_inbound", label, frame });
 const outboundEntry = (label, frame) => ({ type: "expect_outbound", label, frame });
@@ -230,14 +229,11 @@ test("requests the family does not implement are UnsupportedRequest", async () =
   }
 });
 
-void frameOf;
-
-
 // Read-only readers. Shapes follow T3 Code's provider-muse modelCatalog, protocol (MuseSubscriptionUsage) and
 // usageLimits tests (MIT, test/fixtures/NOTICE); the connection below is a hand-written fake, not a recording.
 const REPORT = { observedAtMs: 1791447762610, tier: " tier-1 ", window: { usedPercent: 0, windowDurationMins: 300, resetsAtMs: 1791465557000 }, weekly: { usedPercent: 105, resetsAtMs: 1791763200000 } };
 
-function fakeMuse({ catalog, notify = [], fail } = {}) {
+function fakeMuse({ catalog, fail } = {}) {
   const state = { spawned: 0, closed: 0, requests: [], handlers: [] };
   const spawn = () => {
     state.spawned++;

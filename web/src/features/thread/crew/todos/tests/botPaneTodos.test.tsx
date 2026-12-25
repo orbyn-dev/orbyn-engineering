@@ -4,15 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../../../api/client";
 import * as sse from "../../../../../api/sse";
 import type { Thread, WireThreadEvent } from "../../../../../api/types";
+import type { DelegatedBotSummary } from "../../../../../generated/DelegatedBotSummary";
 import { useConnection } from "../../../../../product/state/connection";
 import { useUi } from "../../../../../product/state/ui";
 import { useWorkspace } from "../../../../../product/state/workspace";
 import { BotSessionPanel } from "../../BotSessionPanel";
-import type { DelegatedBotSummaryExt } from "../../botSessionTypes";
 import { clearBotTranscriptCacheForTest } from "../../useBotSessionTranscript";
 import { clearDirectStoreForTest } from "../../direct/directStore";
 
-const bot: DelegatedBotSummaryExt = {
+const bot: DelegatedBotSummary = {
   thread_id: "thread-main",
   bot_id: "builder",
   bot_name: "Builder",
@@ -41,6 +41,17 @@ const steps = [
 
 function wire(seq: number, event: WireThreadEvent["event"]): WireThreadEvent {
   return { seq, thread_id: "worker-t-1", run_id: "run-1", ts: new Date(2026, 11, 16, 10, 5, seq).toISOString(), event };
+}
+
+function mockWorkerThread(): Thread {
+  const workerThread = {
+    id: "worker-t-1", project_id: "proj-1", title: "Builder worker", engine: "claude", model: "sonnet-4-6",
+    cwd: "/repo", worktree: null, skill_profile: null, scratch: false,
+    created_at: new Date(2026, 11, 16, 10, 0).toISOString(), updated_at: new Date(2026, 11, 16, 10, 5).toISOString(),
+    active_run: null, last_run_state: "completed",
+  } as Thread;
+  vi.spyOn(api, "thread").mockResolvedValue(workerThread);
+  return workerThread;
 }
 
 const sessionView = {
@@ -91,13 +102,7 @@ describe("BotSessionPanel execution view", () => {
       captured.onStatus("live");
       return () => undefined;
     });
-    const workerThread = {
-      id: "worker-t-1", project_id: "proj-1", title: "Builder worker", engine: "claude", model: "sonnet-4-6",
-      cwd: "/repo", worktree: null, skill_profile: null, scratch: false,
-      created_at: new Date(2026, 11, 16, 10, 0).toISOString(), updated_at: new Date(2026, 11, 16, 10, 5).toISOString(),
-      active_run: null, last_run_state: "completed",
-    } as Thread;
-    vi.spyOn(api, "thread").mockResolvedValue(workerThread);
+    mockWorkerThread();
 
     render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" />);
     act(() => {
@@ -201,12 +206,7 @@ describe("BotSessionPanel execution view", () => {
       captured.onStatus("live");
       return () => undefined;
     });
-    vi.spyOn(api, "thread").mockResolvedValue({
-      id: "worker-t-1", project_id: "proj-1", title: "Builder worker", engine: "claude", model: "sonnet-4-6",
-      cwd: "/repo", worktree: null, skill_profile: null, scratch: false,
-      created_at: new Date(2026, 11, 16, 10, 0).toISOString(), updated_at: new Date(2026, 11, 16, 10, 5).toISOString(),
-      active_run: null, last_run_state: "completed",
-    } as Thread);
+    mockWorkerThread();
     render(<BotSessionPanel bot={bot} threadId="thread-main" projectId="proj-1" />);
     act(() => {
       handlers?.onEvents([wire(1, { type: "ACTIVITY_SNAPSHOT", messageId: "plan-1", activityType: "plan", content: { steps }, replace: null })]);
@@ -367,12 +367,7 @@ describe("BotSessionPanel execution view", () => {
       captured.onStatus("live");
       return () => undefined;
     });
-    vi.spyOn(api, "thread").mockResolvedValue({
-      id: "worker-t-1", project_id: "proj-1", title: "Builder worker", engine: "claude", model: "sonnet-4-6",
-      cwd: "/repo", worktree: null, skill_profile: null, scratch: false,
-      created_at: new Date(2026, 11, 16, 10, 0).toISOString(), updated_at: new Date(2026, 11, 16, 10, 5).toISOString(),
-      active_run: null, last_run_state: "completed",
-    } as Thread);
+    mockWorkerThread();
     const onStop = vi.fn();
     const pausedBot = { ...bot, state: "paused" as const, status_label: "Paused" };
     const { rerender } = render(<BotSessionPanel bot={pausedBot} threadId="thread-main" projectId="proj-1" onStop={onStop} />);

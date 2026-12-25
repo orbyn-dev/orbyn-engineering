@@ -4,6 +4,7 @@
 import type { AutopilotLogRow } from "../../../../generated/AutopilotLogRow";
 import type { CrewRouteBlocked } from "../../../../generated/CrewRouteBlocked";
 import type { CrewRouteClassHit } from "../../../../generated/CrewRouteClassHit";
+import { clock, text } from "./ledger";
 
 /** Rows of the ledger the Routing view lists. */
 export const ROUTING_KIND = "route_class";
@@ -27,13 +28,7 @@ export interface RoutingRow {
   result: "routed" | "none";
 }
 
-export function clockOf(iso: string): string {
-  const at = new Date(iso);
-  return Number.isNaN(at.getTime()) ? "" : `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
-}
-
 const list = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
-const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
 
 export function routingRow(row: AutopilotLogRow): RoutingRow | null {
   if (row.kind !== ROUTING_KIND) return null;
@@ -41,7 +36,7 @@ export function routingRow(row: AutopilotLogRow): RoutingRow | null {
   const chosen = text(body.chosen);
   return {
     id: String(row.id),
-    time: clockOf(row.at),
+    time: clock(row.at),
     at: row.at,
     task: row.task_id,
     classes: list<CrewRouteClassHit>(body.classes),

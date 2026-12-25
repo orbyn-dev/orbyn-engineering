@@ -36,13 +36,13 @@ it("opens the Tools tab from the panel launcher, shows the thread's MCP servers,
   expect(screen.queryByRole("tab", { name: "Tools" })).toBeNull();
 });
 
-it("says No tools reported for this run in the Tools tab before a reporting engine has run", async () => {
+it("says No tools reported yet in the Tools tab before a reporting engine has run", async () => {
   const user = userEvent.setup();
   vi.spyOn(api, "threadTools").mockResolvedValue({ ...engineTools("claude"), reported: false, groups: [], not_reported: [] });
   render(<App />);
   await user.click(await screen.findByRole("button", { name: "Open a tab" }));
   await user.click(await screen.findByRole("menuitem", { name: "Tools" }));
-  expect(await screen.findByText("No tools reported for this run")).toBeInTheDocument();
+  expect(await screen.findByText("No tools reported yet")).toBeInTheDocument();
 });
 
 it("says Not reported by the engine in the Tools tab for one that lists no tools", async () => {

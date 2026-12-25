@@ -138,6 +138,26 @@ pub async fn fetch_latest_manifest(
     rt::parse_cli_release(&body, os, arch, musl)
 }
 
+#[cfg(test)]
+static LAST_BLOCKING_IO_THREADS: std::sync::Mutex<(
+    Option<std::thread::ThreadId>,
+    Option<std::thread::ThreadId>,
+)> = std::sync::Mutex::new((None, None));
+
+#[cfg(test)]
+pub(super) fn take_blocking_io_threads()
+-> (Option<std::thread::ThreadId>, Option<std::thread::ThreadId>) {
+    let mut guard = LAST_BLOCKING_IO_THREADS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    std::mem::take(&mut *guard)
+}
+
+enum DownloadWriteMsg {
+    Chunk(Vec<u8>),
+    Finish,
+}
+
 pub async fn download_verified_asset(
     http: &reqwest::Client,
     asset: &rt::AntigravityCliReleaseAsset,
@@ -158,21 +178,90 @@ pub async fn download_verified_asset(
     if resp.content_length().unwrap_or(0) > rt::MAX_DOWNLOAD_BYTES {
         return Err(limit_err());
     }
-    let mut file = create_new_file(dest)?;
-    let (mut hasher, mut total, mut stream) = (Sha512::new(), 0u64, resp.bytes_stream());
+    let dest_path = dest.to_path_buf();
+    let expected_sha512 = asset.sha512.clone();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let writer = tokio::task::spawn_blocking(move || -> Result<()> {
+        #[cfg(test)]
+        {
+            LAST_BLOCKING_IO_THREADS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0 = Some(std::thread::current().id());
+        }
+        let mut file = create_new_file(&dest_path)?;
+        let mut hasher = Sha512::new();
+        while let Some(msg) = rx.blocking_recv() {
+            match msg {
+                DownloadWriteMsg::Chunk(chunk) => {
+                    hasher.update(&chunk);
+                    file.write_all(&chunk)?;
+                }
+                DownloadWriteMsg::Finish => {
+                    file.sync_all()?;
+                    return check_sha512_digest(hasher, &expected_sha512);
+                }
+            }
+        }
+        Ok(())
+    });
+    let (mut total, mut stream) = (0u64, resp.bytes_stream());
     while let Some(chunk_res) = stream.next().await {
-        let chunk =
-            chunk_res.map_err(|err| err_unavailable(format!("Download stream error: {err}")))?;
+        let chunk = match chunk_res {
+            Ok(chunk) => chunk,
+            Err(err) => {
+                drop(tx);
+                let _ = writer.await;
+                return Err(err_unavailable(format!("Download stream error: {err}")));
+            }
+        };
         total = total.saturating_add(chunk.len() as u64);
         if total > rt::MAX_DOWNLOAD_BYTES {
+            drop(tx);
+            let _ = writer.await;
             return Err(limit_err());
         }
-        hasher.update(&chunk);
-        file.write_all(&chunk)?;
+        if tx
+            .send(DownloadWriteMsg::Chunk(chunk.to_vec()))
+            .await
+            .is_err()
+        {
+            break;
+        }
     }
-    file.sync_all()?;
-    check_sha512_digest(hasher, &asset.sha512)?;
+    let _ = tx.send(DownloadWriteMsg::Finish).await;
+    drop(tx);
+    writer.await.map_err(|err| {
+        CoreError::Internal(format!("Antigravity download writer failed: {err}"))
+    })??;
     Ok(total)
+}
+
+fn unpack_staged_asset(
+    format: rt::AssetFormat,
+    archive_path: &Path,
+    runtime_dir: &Path,
+    exe_name: &str,
+) -> Result<u64> {
+    #[cfg(test)]
+    {
+        LAST_BLOCKING_IO_THREADS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .1 = Some(std::thread::current().id());
+    }
+    fs::create_dir_all(runtime_dir)?;
+    let exe_path = runtime_dir.join(exe_name);
+    let bytes = match format {
+        rt::AssetFormat::Executable => {
+            let copied = fs::copy(archive_path, &exe_path)?;
+            set_unix_mode(&exe_path, 0o755)?;
+            copied
+        }
+        rt::AssetFormat::TarGz => extract_single_regular_file(archive_path, exe_name, &exe_path)?,
+    };
+    let _ = fs::remove_file(archive_path);
+    Ok(bytes)
 }
 
 pub async fn install_asset(
@@ -182,47 +271,67 @@ pub async fn install_asset(
 ) -> Result<rt::AntigravityExecutable> {
     let managed_dir = rt::managed_root_dir(data_dir);
     let versions_dir = managed_dir.join("versions");
-    if is_symlink(&managed_dir) || is_symlink(&versions_dir) {
-        return Err(err_unavailable(
-            "The managed Antigravity directory is a symbolic link.",
-        ));
-    }
-    fs::create_dir_all(&versions_dir)?;
-    set_dir_owner_only(&managed_dir)?;
+    let data_dir_owned = data_dir.to_path_buf();
+    let managed_prep = managed_dir.clone();
+    let versions_prep = versions_dir.clone();
     let release_id = asset.sha512[..64].to_owned();
-    if versions_dir.join(&release_id).exists()
-        && let Some(existing) = rt::resolve_managed(data_dir).ok().flatten()
-        && existing.version.as_deref() == Some(asset.version.as_str())
-    {
-        return Ok(existing);
-    }
-    let staging = ScopedDir::create_in(&versions_dir, ".install-")?;
+    let version = asset.version.clone();
+    let release_prep = release_id.clone();
+    let staging = tokio::task::spawn_blocking(
+        move || -> Result<std::result::Result<ScopedDir, rt::AntigravityExecutable>> {
+            if is_symlink(&managed_prep) || is_symlink(&versions_prep) {
+                return Err(err_unavailable(
+                    "The managed Antigravity directory is a symbolic link.",
+                ));
+            }
+            fs::create_dir_all(&versions_prep)?;
+            set_dir_owner_only(&managed_prep)?;
+            if versions_prep.join(&release_prep).exists()
+                && let Some(existing) = rt::resolve_managed(&data_dir_owned).ok().flatten()
+                && existing.version.as_deref() == Some(version.as_str())
+            {
+                return Ok(Err(existing));
+            }
+            Ok(Ok(ScopedDir::create_in(&versions_prep, ".install-")?))
+        },
+    )
+    .await
+    .map_err(|err| CoreError::Internal(format!("Antigravity staging task failed: {err}")))??;
+    let staging = match staging {
+        Ok(dir) => dir,
+        Err(existing) => return Ok(existing),
+    };
     let archive_path = staging.0.join("download");
     download_verified_asset(http, asset, &archive_path).await?;
     let runtime_dir = staging.0.join("runtime");
-    fs::create_dir_all(&runtime_dir)?;
     let exe_path = runtime_dir.join(&asset.executable_name);
-    let bytes = match asset.format {
-        rt::AssetFormat::Executable => {
-            let copied = fs::copy(&archive_path, &exe_path)?;
-            set_unix_mode(&exe_path, 0o755)?;
-            copied
-        }
-        rt::AssetFormat::TarGz => {
-            extract_single_regular_file(&archive_path, &asset.executable_name, &exe_path)?
-        }
-    };
-    let _ = fs::remove_file(&archive_path);
+    let format = asset.format;
+    let archive_unpack = archive_path.clone();
+    let runtime_unpack = runtime_dir.clone();
+    let exe_name_unpack = asset.executable_name.clone();
+    let bytes = tokio::task::spawn_blocking(move || {
+        unpack_staged_asset(format, &archive_unpack, &runtime_unpack, &exe_name_unpack)
+    })
+    .await
+    .map_err(|err| CoreError::Internal(format!("Antigravity unpack task failed: {err}")))??;
     validate_acp_executable(&exe_path, &asset.version).await?;
-    activate_staged_release(
-        &managed_dir,
-        &versions_dir,
-        &runtime_dir,
-        &release_id,
-        &asset.version,
-        &asset.executable_name,
-        bytes,
-    )
+    let version_activate = asset.version.clone();
+    let exe_name_activate = asset.executable_name.clone();
+    tokio::task::spawn_blocking(move || {
+        let activated = activate_staged_release(
+            &managed_dir,
+            &versions_dir,
+            &runtime_dir,
+            &release_id,
+            &version_activate,
+            &exe_name_activate,
+            bytes,
+        );
+        drop(staging);
+        activated
+    })
+    .await
+    .map_err(|err| CoreError::Internal(format!("Antigravity activation task failed: {err}")))?
 }
 
 pub(crate) fn activate_staged_release(

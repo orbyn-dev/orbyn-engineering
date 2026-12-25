@@ -120,14 +120,14 @@ export const reloadHeldPulls = (heard: string[]) => quietReloadHeld(heard);
 export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
   // The newest read per thread wins; an older one that lands late is ignored.
   const newest = new Map<string, number>();
-  const pending = new Map<string, number>();
+  const pending = new Map<string, Set<number>>();
   const holders = new Map<string, number>();
   const threads = new Map<string, HeldThread>();
   // Threads whose chip heard of a change while a read was running: one more read follows it.
   const deferred = new Set<string>();
   /** One quiet read for a thread, however many topics of a burst named it. It never takes over a running read. */
   const reloadQuietly = (thread: HeldThread) => {
-    if ((pending.get(thread.id) ?? 0) > 0) {
+    if ((pending.get(thread.id)?.size ?? 0) > 0) {
       deferred.add(thread.id);
       return;
     }
@@ -146,17 +146,17 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
 
   async function mergeables(thread: HeldThread, pulls: PullRequest[], known: Record<string, string | null>, fresh: boolean, quiet: boolean) {
     const wanted = pulls.filter(couldBeReady);
-    const asked = wanted.filter((pull) => fresh || !(outer(pull.number) in known)).slice(0, MAX_MERGEABLE_READS);
+    const asked = wanted.filter((pull) => fresh || !(String(pull.number) in known)).slice(0, MAX_MERGEABLE_READS);
     const entries = await Promise.all(
       asked.map((pull) =>
         (quiet ? asBackground(() => pullsApi.detail(thread.project_id, pull.number)) : pullsApi.detail(thread.project_id, pull.number)).then(
-          (detail) => [outer(pull.number), detail.mergeable] as const,
-          () => [outer(pull.number), null] as const,
+          (detail) => [String(pull.number), detail.mergeable] as const,
+          () => [String(pull.number), null] as const,
         ),
       ),
     );
     return {
-      ...Object.fromEntries(wanted.filter((pull) => outer(pull.number) in known).map((pull) => [outer(pull.number), known[outer(pull.number)] ?? null])),
+      ...Object.fromEntries(wanted.filter((pull) => String(pull.number) in known).map((pull) => [String(pull.number), known[String(pull.number)] ?? null])),
       ...Object.fromEntries(entries),
     };
   }
@@ -168,7 +168,9 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
     if (targets.length === 0) return;
     const mine = ++counter;
     newest.set(thread.id, mine);
-    pending.set(thread.id, (pending.get(thread.id) ?? 0) + 1);
+    const active = pending.get(thread.id);
+    if (active) active.add(mine);
+    else pending.set(thread.id, new Set([mine]));
     // An event-driven read shows no busy state.
     if (!options.quiet) patch(thread.id, { busy: true });
     const current = () => newest.get(thread.id) === mine;
@@ -252,14 +254,14 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
     } catch {
       if (current() && !options.quiet) patch(thread.id, { failed: true });
     } finally {
-      const left = (pending.get(thread.id) ?? 1) - 1;
-      if (left <= 0) {
+      const active = pending.get(thread.id);
+      if (active && active.delete(mine) && active.size === 0) {
         pending.delete(thread.id);
         // A thread that was forgotten meanwhile stays forgotten.
         if (newest.has(thread.id)) patch(thread.id, { busy: false });
         const held = threads.get(thread.id);
         if (deferred.delete(thread.id) && held && newest.has(thread.id)) reloadQuietly(held);
-      } else pending.set(thread.id, left);
+      }
     }
   }
 
@@ -328,11 +330,6 @@ export const useThreadPulls = create<ThreadPullsStore>((set, get) => {
     },
   };
 });
-
-/** `Record` keys are strings; the primary repository keeps the bare number so a thread in one repository is unchanged. */
-function outer(number: number): string {
-  return String(number);
-}
 
 /** The entry a consumer renders for one thread, including an empty one before the first read. */
 export function useThreadPullEntry(threadId: string): ThreadPullsEntry {

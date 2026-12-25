@@ -6,9 +6,9 @@ import { readingKey } from "./terminalKeys";
 import { forgetPersonKey, personKeyProtocols } from "../api";
 import { useUi } from "../../../product/state/ui";
 import { useWorkspace } from "../../../product/state/workspace";
-import { useComposerChips } from "../../../product/state/composerChipStore";
-import { charactersOver, chipId, promptWithChips, terminalSelection } from "../../../product/composer/composerContext";
+import { terminalSelection } from "../../../product/composer/composerContext";
 import { Button } from "../../../ui/controls";
+import { addTerminalChip } from "./terminalChip";
 import { openThreadFileInCode } from "../files/openInEditor";
 import { terminalBrowser } from "./browser/terminalBrowser";
 import { detectLoopbackServerUrls } from "./browser/localhostDetector";
@@ -21,7 +21,12 @@ import { ShellMarks, type Position, type ShellCommand } from "./shellMarks";
 import { folderInRoot, hearShellFolder, shellFolderOf } from "./shellFolder";
 import { clearReportedCommands, publishFinished } from "./shellOutcomes";
 import { TerminalInput } from "./input/TerminalInput";
-import type { ITheme, Terminal as XTerm } from "@xterm/xterm";
+import {
+  loadXterm,
+  mountXtermHost,
+  readCssVar,
+} from "../../../product/terminal";
+import type { Terminal as XTerm } from "@xterm/xterm";
 
 type Connection = "connecting" | "open" | "closed";
 
@@ -55,167 +60,6 @@ const commandFields = (shell: ShellCommand | null): { command?: string; exitCode
 };
 
 type Selection = NonNullable<ReturnType<typeof terminalSelection>> & ReturnType<typeof commandFields>;
-
-const cssVar = (name: string) =>
-  getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-
-function parseColor(value: string): [number, number, number, number] | null {
-  const trimmed = value.trim();
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(trimmed);
-  if (hex) {
-    const digits = hex[1]!;
-    if (digits.length === 3) {
-      return [
-        parseInt(digits[0]! + digits[0]!, 16),
-        parseInt(digits[1]! + digits[1]!, 16),
-        parseInt(digits[2]! + digits[2]!, 16),
-        1,
-      ];
-    }
-    return [
-      parseInt(digits.slice(0, 2), 16),
-      parseInt(digits.slice(2, 4), 16),
-      parseInt(digits.slice(4, 6), 16),
-      1,
-    ];
-  }
-  if (/^rgba?\(/i.test(trimmed)) {
-    const parts = trimmed.match(/[\d.]+%?/g);
-    if (parts && parts.length >= 3) {
-      const channel = (raw: string) =>
-        Math.max(0, Math.min(255, raw.endsWith("%") ? (parseFloat(raw) / 100) * 255 : parseFloat(raw)));
-      const rawAlpha = parts[3];
-      const alpha =
-        rawAlpha === undefined
-          ? 1
-          : Math.max(0, Math.min(1, rawAlpha.endsWith("%") ? parseFloat(rawAlpha) / 100 : parseFloat(rawAlpha)));
-      return [channel(parts[0]!), channel(parts[1]!), channel(parts[2]!), alpha];
-    }
-  }
-  return null;
-}
-
-const ANSI_FALLBACK = {
-  light: {
-    black: "#27272a",
-    red: "#b91c1c",
-    green: "#166534",
-    yellow: "#854d0e",
-    blue: "#1d4ed8",
-    magenta: "#a21caf",
-    cyan: "#155e75",
-    white: "#52525b",
-    brightBlack: "#71717a",
-    brightRed: "#dc2626",
-    brightGreen: "#15803d",
-    brightYellow: "#a16207",
-    brightBlue: "#2563eb",
-    brightMagenta: "#c026d3",
-    brightCyan: "#0e7490",
-    brightWhite: "#3f3f46",
-  },
-  dark: {
-    black: "#3f3f46",
-    red: "#f87171",
-    green: "#4ade80",
-    yellow: "#facc15",
-    blue: "#60a5fa",
-    magenta: "#e879f9",
-    cyan: "#22d3ee",
-    white: "#d4d4d8",
-    brightBlack: "#a1a1aa",
-    brightRed: "#fca5a5",
-    brightGreen: "#86efac",
-    brightYellow: "#fde047",
-    brightBlue: "#93c5fd",
-    brightMagenta: "#f0abfc",
-    brightCyan: "#67e8f9",
-    brightWhite: "#fafafa",
-  },
-} as const;
-
-const isDarkTheme = () =>
-  typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "dark";
-
-export const terminalTheme = (): ITheme => {
-  const dark = isDarkTheme();
-  const baseBg = dark ? "#0a0a0a" : "#ffffff";
-  const bg = solid("--color-raised", baseBg, baseBg);
-  const fg = solid("--color-text", bg, dark ? "#f0f0f0" : "#111111");
-  const ansi = dark ? ANSI_FALLBACK.dark : ANSI_FALLBACK.light;
-  return {
-    background: bg,
-    foreground: fg,
-    cursor: fg,
-    cursorAccent: bg,
-    selectionBackground: solid("--color-selected", bg),
-    black: solid("--ansi-black", bg, ansi.black),
-    red: solid("--ansi-red", bg, ansi.red),
-    green: solid("--ansi-green", bg, ansi.green),
-    yellow: solid("--ansi-yellow", bg, ansi.yellow),
-    blue: solid("--ansi-blue", bg, ansi.blue),
-    magenta: solid("--ansi-magenta", bg, ansi.magenta),
-    cyan: solid("--ansi-cyan", bg, ansi.cyan),
-    white: solid("--ansi-white", bg, ansi.white),
-    brightBlack: solid("--ansi-bright-black", bg, ansi.brightBlack),
-    brightRed: solid("--ansi-bright-red", bg, ansi.brightRed),
-    brightGreen: solid("--ansi-bright-green", bg, ansi.brightGreen),
-    brightYellow: solid("--ansi-bright-yellow", bg, ansi.brightYellow),
-    brightBlue: solid("--ansi-bright-blue", bg, ansi.brightBlue),
-    brightMagenta: solid("--ansi-bright-magenta", bg, ansi.brightMagenta),
-    brightCyan: solid("--ansi-bright-cyan", bg, ansi.brightCyan),
-    brightWhite: solid("--ansi-bright-white", bg, ansi.brightWhite),
-  };
-};
-
-export function terminalSearchMarks() {
-  const dark = isDarkTheme();
-  const baseBg = dark ? "#0a0a0a" : "#ffffff";
-  const back = solid("--color-raised", baseBg, baseBg);
-  const match = solid("--color-selected", back);
-  const text = solid("--color-textSoft", back, dark ? "#cccccc" : "#444444");
-  return {
-    matchBackground: match,
-    matchOverviewRuler: match,
-    activeMatchBackground: match,
-    activeMatchBorder: text,
-    activeMatchColorOverviewRuler: text,
-  };
-}
-
-/** Loaded on first use. xterm's default DOM renderer: WebGL is unsafe on WebKit. */
-const loadXterm = async () => {
-  const [{ Terminal }, { FitAddon }, { SearchAddon }] = await Promise.all([
-    import("@xterm/xterm"),
-    import("@xterm/addon-fit"),
-    import("@xterm/addon-search"),
-    import("@xterm/xterm/css/xterm.css"),
-  ]);
-  return { Terminal, FitAddon, SearchAddon };
-};
-
-/** A theme colour as the opaque #rrggbb xterm and search marks need, laid over the terminal's own background. */
-function solid(name: string, backdrop: string, fallback = "#808080"): string {
-  const resolve = (color: string): [number, number, number, number] | null => {
-    const direct = parseColor(color);
-    if (direct) return direct;
-    if (typeof document === "undefined" || !document.body) return null;
-    const probe = document.createElement("span");
-    probe.style.color = color;
-    document.body.append(probe);
-    const computed = getComputedStyle(probe).color;
-    probe.remove();
-    return parseColor(computed);
-  };
-  const raw = cssVar(name);
-  if (!raw) return fallback;
-  const front = resolve(raw);
-  const back = resolve(backdrop) ?? [255, 255, 255, 1];
-  if (!front) return fallback;
-  const alpha = front[3];
-  const channel = (at: number) => Math.max(0, Math.min(255, Math.round(front[at]! * alpha + back[at]! * (1 - alpha))));
-  return `#${[0, 1, 2].map((at) => channel(at).toString(16).padStart(2, "0")).join("")}`;
-}
 
 export function TerminalPanel({
   threadId,
@@ -266,40 +110,33 @@ export function TerminalPanel({
     setLoopbackUrls([]);
 
     // The key for the shell goes as a subprotocol: a socket has no headers and the key never goes in the URL.
-    void Promise.all([loadXterm(), personKeyProtocols()]).then(([{ Terminal, FitAddon, SearchAddon }, protocols]) => {
+    void Promise.all([loadXterm(), personKeyProtocols()]).then(([modules, protocols]) => {
       if (disposed) return;
-      const terminal = new Terminal({
-        convertEol: false,
-        cursorBlink: false,
-        fontFamily: cssVar("--font-mono"),
-        fontSize: useUi.getState().typography.terminalSize,
-        scrollback: 5000,
-        // The search marks are decorations, which xterm still calls proposed.
-        allowProposedApi: true,
-        theme: terminalTheme(),
+      let socket: WebSocket | null = null;
+      let sentSize = "";
+      const xtermHost = mountXtermHost({
+        modules,
+        mountElement: fitElement,
+        observeElement: element,
+        terminalOptions: {
+          cursorBlink: false,
+          fontFamily: readCssVar("--font-mono"),
+          fontSize: useUi.getState().typography.terminalSize,
+        },
+        customKeyEventHandler: (term, event) => {
+          if (isTerminalShortcut(event)) return false;
+          return !readingKey(term, event, /mac/i.test(navigator.platform));
+        },
+        onFit: (cols, rows) => {
+          const size = JSON.stringify({ cols, rows });
+          if (socket && socket.readyState === WebSocket.OPEN && size !== sentSize) {
+            sentSize = size;
+            socket.send(size);
+          }
+        },
       });
-      terminal.attachCustomKeyEventHandler((event) => {
-        if (isTerminalShortcut(event)) return false;
-        return !readingKey(terminal, event, /mac/i.test(navigator.platform));
-      });
-      const fit = new FitAddon();
-      terminal.loadAddon(fit);
-      const search = new SearchAddon();
-      terminal.loadAddon(search);
-      terminal.open(fitElement);
-      applyThemeRef.current = () => {
-        terminal.options.theme = terminalTheme();
-      };
-      const themeObserver = new MutationObserver(() => {
-        if (!disposed) applyThemeRef.current();
-      });
-      themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["style", "data-theme", "data-preset"],
-      });
-      const themeFrame = requestAnimationFrame(() => {
-        if (!disposed) applyThemeRef.current();
-      });
+      const { terminal, searchControls, fit: resize } = xtermHost;
+      applyThemeRef.current = xtermHost.applyTheme;
       // The shared focus rule puts focus on the terminal's own input, which xterm has just made.
       if (focusOnOpen.current) captureFocusReturn(element.querySelector<HTMLElement>(".xterm-helper-textarea")).restore();
       const marks = new ShellMarks((fromLine, fromCol, toLine) => typedText(terminal, fromLine, fromCol, toLine));
@@ -339,38 +176,28 @@ export function TerminalPanel({
         }),
       );
 
-      const socket = new WebSocket(terminalUrl(threadId, window.location, terminalId, observe, !observe), protocols);
-      const browser = observe ? null : terminalBrowser(threadId, terminalId, () => !disposed && socket.readyState === WebSocket.OPEN);
-      socket.binaryType = "arraybuffer";
+      socket = new WebSocket(terminalUrl(threadId, window.location, terminalId, observe, !observe), protocols);
+      const ws = socket;
+      const browser = observe ? null : terminalBrowser(threadId, terminalId, () => !disposed && ws.readyState === WebSocket.OPEN);
+      ws.binaryType = "arraybuffer";
       const encoder = new TextEncoder();
       const decoder = new TextDecoder();
 
-      let sentSize = "";
-      const resize = () => {
-        if (element.clientWidth === 0 || element.clientHeight === 0) return;
-        fit.fit();
-        const size = JSON.stringify({ cols: terminal.cols, rows: terminal.rows });
-        if (socket.readyState === WebSocket.OPEN && size !== sentSize) {
-          sentSize = size;
-          socket.send(size);
-        }
-      };
-
       let opened = false;
-      socket.onopen = () => {
+      ws.onopen = () => {
         opened = true;
         setConnection("open");
         resize();
         // A Watch socket sends nothing, so it leaves the held lines for the next writable socket.
-        if (!observe) for (const data of held.current.splice(0)) socket.send(encoder.encode(data));
+        if (!observe) for (const data of held.current.splice(0)) ws.send(encoder.encode(data));
       };
-      socket.onclose = () => {
+      ws.onclose = () => {
         // A browser reports a refused upgrade (403 person_required, a stale key) only as a close with no open before it, so forget
         // the cached key: the reconnect then asks the shell for a fresh one.
         if (!opened) forgetPersonKey();
         if (!disposed) setConnection("closed");
       };
-      socket.onmessage = (message: MessageEvent<ArrayBuffer | string>) => {
+      ws.onmessage = (message: MessageEvent<ArrayBuffer | string>) => {
         if (disposed) return;
         if (typeof message.data === "string" && browser?.(message.data)) return;
         const payload = typeof message.data === "string" ? message.data : new Uint8Array(message.data);
@@ -394,7 +221,7 @@ export function TerminalPanel({
         }
       };
       const input = terminal.onData((data) => {
-        if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
+        if (!observe && ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
       });
       const chosen = terminal.onSelectionChange(() => {
         const position = terminal.getSelectionPosition();
@@ -405,27 +232,9 @@ export function TerminalPanel({
         setSelection(picked ? { ...picked, ...commandFields(shell) } : null);
       });
 
-      let frame = 0;
-      const observer = new ResizeObserver(() => {
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(resize);
-      });
-      observer.observe(element);
-
       const unregister = registerTerminal(terminalKey(threadId, terminalId), {
-        find: (text, direction) => {
-          if (text === "") {
-            search.clearDecorations();
-            return;
-          }
-          const options = { decorations: terminalSearchMarks() };
-          if (direction === "previous") search.findPrevious(text, options);
-          else search.findNext(text, options);
-        },
-        onResults: (listener) => {
-          const hear = search.onDidChangeResults(({ resultIndex, resultCount }) => listener({ index: resultIndex, count: resultCount }));
-          return () => hear.dispose();
-        },
+        find: (text, direction) => searchControls?.find(text, direction),
+        onResults: (listener) => searchControls?.onResults(listener) ?? (() => undefined),
         clear: () => {
           marks.clear();
           clearReportedCommands(key);
@@ -434,15 +243,15 @@ export function TerminalPanel({
         },
         fit: resize,
         write: (data) => {
-          if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
+          if (!observe && ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
         },
         writeWhenReady: (data) => {
           if (observe) return;
-          if (socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
-          else if (socket.readyState === WebSocket.CONNECTING) held.current.push(data);
+          if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(data));
+          else if (ws.readyState === WebSocket.CONNECTING) held.current.push(data);
         },
         interrupt: () => {
-          if (!observe && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode("\x03"));
+          if (!observe && ws.readyState === WebSocket.OPEN) ws.send(encoder.encode("\x03"));
         },
         output: () => {
           const buffer = terminal.buffer.active;
@@ -459,21 +268,17 @@ export function TerminalPanel({
       });
       cleanup = () => {
         unregister();
-        themeObserver.disconnect();
-        cancelAnimationFrame(themeFrame);
-        cancelAnimationFrame(frame);
-        observer.disconnect();
         input.dispose();
         chosen.dispose();
         for (const osc of oscs) osc.dispose();
         folder.dispose();
         clearReportedCommands(key);
         links.dispose();
-        socket.onclose = null;
-        socket.close();
+        ws.onclose = null;
+        ws.close();
         applyThemeRef.current = () => undefined;
         marks.dispose();
-        terminal.dispose();
+        xtermHost.dispose();
       };
     });
 
@@ -506,26 +311,19 @@ export function TerminalPanel({
           disabled={selection === null}
           onClick={() => {
             if (!selection) return;
-            const chip = {
-              id: chipId(),
-              kind: "terminal" as const,
-              title: "Terminal selection",
-              output: selection.output,
-              lineStart: selection.lineStart,
-              lineEnd: selection.lineEnd,
-              ...(selection.command === undefined ? {} : { command: selection.command }),
-              ...(selection.exitCode === undefined ? {} : { exitCode: selection.exitCode }),
-            };
-            const chips = useComposerChips.getState().chips[threadId] ?? [];
-            const draft = useUi.getState().drafts[threadId] ?? "";
-            if (charactersOver(promptWithChips(draft, [...chips, chip])) > 0) {
-              useUi
-                .getState()
-                .pushToast("Terminal selection exceeds the message limit. Select a smaller excerpt.");
-              return;
-            }
-            useComposerChips.getState().add(threadId, chip);
-            useUi.getState().pushToast("Selection added to your message");
+            const added = addTerminalChip(
+              threadId,
+              {
+                title: "Terminal selection",
+                output: selection.output,
+                lineStart: selection.lineStart,
+                lineEnd: selection.lineEnd,
+                ...(selection.command === undefined ? {} : { command: selection.command }),
+                ...(selection.exitCode === undefined ? {} : { exitCode: selection.exitCode }),
+              },
+              "Terminal selection exceeds the message limit. Select a smaller excerpt.",
+            );
+            if (added) useUi.getState().pushToast("Selection added to your message");
           }}
         >
           Add selection

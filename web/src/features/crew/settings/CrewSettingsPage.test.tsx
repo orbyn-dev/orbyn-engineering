@@ -2,26 +2,16 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../mock/api";
-import type { EngineModels, EngineStatus, Project } from "../../../api/types";
+import type { EngineModels } from "../../../api/types";
 import { useModelStore } from "../../../product/state/modelStore";
 import { useWorkspace } from "../../../product/state/workspace";
-import { installMockFetch } from "../../../test-support";
 import { toWireGlobalSettings, toWireProjectProfile } from "../home/crewProfileCodec";
 import * as channel from "../home/crewChannelApi";
-import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles, useCrewProfileWrites } from "../home/crewProfileStore";
+import { buildDefaultProjectProfile, DEFAULT_CREW_GLOBAL, useCrewProfiles } from "../home/crewProfileStore";
+import { makeEngineStatus } from "../home/tests/test-support";
 import { auditA11y } from "../shared/a11yAudit.test-support";
 import { CrewSettingsPage } from "./CrewSettingsPage";
-
-const makeProject = (id: string, name: string): Project => ({
-  id,
-  name,
-  path: `/workspace/${name}`,
-  trusted: true,
-  is_git: true,
-  created_at: "2026-01-01T00:00:00Z",
-  managed: false,
-  scratch: false,
-});
+import { makeProject, resetCrewSettingsTest } from "./test-support";
 
 let mock: MockApi;
 
@@ -37,25 +27,7 @@ async function pickModel(
 }
 
 beforeEach(() => {
-  mock = installMockFetch();
-  mock.reset("crew");
-  useCrewProfileWrites.setState(new Map(), true);
-  useModelStore.setState({ byEngine: {}, loading: {}, errors: {} });
-  useCrewProfiles.setState({
-    global: {
-      ...DEFAULT_CREW_GLOBAL,
-      roles: DEFAULT_CREW_GLOBAL.roles.map((role) => ({ ...role })),
-    },
-    projects: {},
-  });
-  useWorkspace.setState({
-    projects: {
-      data: [makeProject("p-app", "orbyn-app"), makeProject("p-web", "orbyn-web")],
-      error: null,
-      loading: false,
-    },
-    engines: { data: [], error: null, loading: false },
-  });
+  mock = resetCrewSettingsTest([makeProject("p-app", "orbyn-app"), makeProject("p-web", "orbyn-web")]);
 });
 
 describe("Settings › Crew (CrewSettingsPage)", () => {
@@ -241,7 +213,7 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     await user.click(within(table).getByRole("switch", { name: "Enable Builder" }));
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")?.enabled).toBe(false);
 
-    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" })); await user.click(screen.getByRole("button", { name: "Add role" }));
     expect(within(table).getAllByRole("row").slice(1)).toHaveLength(5);
   });
 
@@ -328,8 +300,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     useWorkspace.setState({
       engines: {
         data: [
-          { id: "claude", name: "Claude Code", installed: true } as unknown as EngineStatus,
-          { id: "codex", name: "Codex", installed: true } as unknown as EngineStatus,
+          makeEngineStatus("claude", "Claude Code"),
+          makeEngineStatus("codex", "Codex"),
         ],
         error: null,
         loading: false,
@@ -341,20 +313,20 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const chiefTrigger = screen.getByRole("button", { name: "Model for Chief of Staff" });
     expect(chiefTrigger).toHaveAttribute("data-model", "legacy-display-name");
     await user.click(chiefTrigger);
-    const claudeGroup = within(screen.getByRole("dialog", { name: "Model for Chief of Staff" })).getByRole("group", { name: "Claude SDK" });
+    const claudeGroup = within(screen.getByRole("dialog", { name: "Model for Chief of Staff" })).getByRole("group", { name: "Claude Code" });
     expect(within(claudeGroup).getByRole("option", { name: "legacy-display-name (unrecognized)" })).toHaveAttribute("aria-selected", "true");
     expect(within(claudeGroup).getByRole("option", { name: "Provider default" })).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
     expect(screen.getByRole("button", { name: "Model for Builder" })).toHaveAttribute("data-model", "default");
 
-    await pickModel(user, "Model for Builder", "Claude SDK", "Claude Sonnet 4.6");
+    await pickModel(user, "Model for Builder", "Claude Code", "Claude Sonnet 4.6");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "build")).toMatchObject({
       provider: "Claude SDK",
       model: "claude-sonnet-4-6",
     });
 
-    await pickModel(user, "Model for Chief of Staff", "Claude SDK", "Claude Opus 4.6");
+    await pickModel(user, "Model for Chief of Staff", "Claude Code", "Claude Opus 4.6");
     expect(useCrewProfiles.getState().global.roles.find((r) => r.id === "chief")?.model).toBe(
       "claude-opus-4-6",
     );
@@ -594,8 +566,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
 
     await user.click(screen.getByRole("button", { name: "Clean up bot worktrees" })); await user.click(screen.getByRole("option", { name: "When task finishes" }));
     await user.click(screen.getByRole("switch", { name: "Enable Builder" }));
-    await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
-    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" })); await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
+    await user.click(screen.getByRole("button", { name: "Add role" }));
 
     const webAfterAdd = useCrewProfiles.getState().projects["p-web"];
     expect(webAfterAdd).toMatchObject({
@@ -621,8 +593,8 @@ describe("Settings › Crew (CrewSettingsPage)", () => {
     const table = screen.getByRole("table", { name: "Default team template" });
     expect(table).not.toHaveAttribute("data-has-removable");
 
-    await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
-    await user.click(screen.getByRole("button", { name: "+ Add custom role" }));
+    await user.click(screen.getByRole("button", { name: "+ Add custom role" })); await user.click(screen.getByRole("button", { name: "New role type" })); await user.click(screen.getByRole("option", { name: "Designer" }));
+    await user.click(screen.getByRole("button", { name: "Add role" }));
 
     expect(table).toHaveAttribute("data-has-removable", "true");
     expect(container.querySelector('.crew-role-dot[data-role="design"]')).not.toBeNull();

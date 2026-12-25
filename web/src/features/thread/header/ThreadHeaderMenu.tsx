@@ -349,8 +349,8 @@ export function ThreadHeaderMenu({
     return [
       ...leading,
       settled
-        ? { label: "Un-settle", icon: icon(CircleCheck), separatorBefore: leading.length > 0, onSelect: () => void unsettleThreads([thread]) }
-        : { label: "Settle", icon: icon(CircleCheck), separatorBefore: leading.length > 0, onSelect: () => void settleThreads([thread]) },
+        ? { label: "Un-settle", icon: icon(CircleCheck), separatorBefore: true, onSelect: () => void unsettleThreads([thread]) }
+        : { label: "Settle", icon: icon(CircleCheck), separatorBefore: true, onSelect: () => void settleThreads([thread]) },
       snoozed
         ? { label: "Wake", icon: icon(Clock), onSelect: () => void wakeThreads([thread]) }
         : { label: "Snooze…", icon: icon(Clock), children: snoozeChildren([thread], presets) },

@@ -132,6 +132,62 @@ function canonicalize(value) {
 /** Deterministic SHA-256 digest of a JSON-serializable cache key component so secrets never sit in keys. */
 export const digestValue = (value) => createHash("sha256").update(JSON.stringify(canonicalize(value))).digest("hex");
 
+export const IMAGE_MIME_BY_EXT = new Map([
+  [".png", "image/png"],
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".gif", "image/gif"],
+  [".webp", "image/webp"],
+]);
+
+export const SUPPORTED_IMAGE_MIMES = new Set(IMAGE_MIME_BY_EXT.values());
+
+/** Detects common image MIME types from magic bytes (PNG, JPEG, GIF, WebP). */
+export function detectImageMimeType(bytes) {
+  if (!bytes || bytes.length < 4) return undefined;
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return "image/gif";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return undefined;
+}
+
+export const attachedFileNote = (name, filePath) => `[Attached file "${name}" is saved at: ${filePath}]`;
+
 /** Bounded short-TTL, single-flight cache with lazy expiry and epoch safety against stale writes. */
 export function createTtlCache({ ttlMs = 30_000, maxEntries = 64, now = Date.now } = {}) {
   const entries = new Map();

@@ -172,10 +172,14 @@ describe("Pass 614 Next-Gen Crew cards", () => {
     const user = userEvent.setup();
     const onApprove = vi.fn();
     const onStop = vi.fn();
-    render(<ReturnBriefingCard briefing={sampleBriefing} onApproveRoutine={onApprove} onStopRoutine={onStop} />);
+    const { container } = render(<ReturnBriefingCard briefing={sampleBriefing} onApproveRoutine={onApprove} onStopRoutine={onStop} />);
 
-    expect(screen.getByText("Return Briefing")).toBeVisible();
-    expect(screen.getByText("LLM-free · Ledger only")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Return Briefing" })).toBeNull();
+    expect(screen.getByText("Verified record")).toBeVisible();
+    expect(screen.queryByText("LLM-free · Ledger only")).toBeNull();
+    expect(screen.queryByText(/Deterministic summary compiled/)).toBeNull();
+    expect(container.textContent).not.toMatch(/2026-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/);
+    expect(container.textContent).not.toMatch(/compare_design_drift|hop 0/);
     expect(screen.getByText("Ledger outcomes")).toBeVisible();
     expect(screen.getByText("Unresolved blockers")).toBeVisible();
     expect(screen.getByText("Challenged decisions")).toBeVisible();
@@ -269,7 +273,8 @@ describe("Pass 614 Next-Gen Crew cards", () => {
 
     expect(screen.getByText("No winner · Inconclusive")).toBeVisible();
     expect(screen.getByText("Base rev a64ec80c")).toBeVisible();
-    expect(screen.getByText("Fixture sha256:9d4f2c1b")).toBeVisible();
+    expect(screen.getByText("Same test suite")).toBeVisible();
+    expect(screen.queryByText(/Fixture sha256/)).toBeNull();
 
     const table = screen.getByRole("table", { name: "Candidate comparison matrix" });
     expect(within(table).getByText("Pass · 8/8")).toBeVisible();
@@ -441,14 +446,22 @@ it("wires workspace takeover leases, heartbeats, teardown and grants", async () 
     vi.useRealTimers();
   }
 });
-it("restores a persisted takeover lease in the Workspace destination after reload and can release it", async () => {
-  sessionStorage.setItem("orbyn.crew.takeover.p1", JSON.stringify({ "ws-1": "lease-restored" }));
+function captureHeartbeatIntervals(): Array<() => void> {
   const timers: Array<() => void> = [];
   const realInterval = window.setInterval.bind(window);
-  vi.spyOn(window, "setInterval").mockImplementation(((h: TimerHandler, ms?: number, ...rest: unknown[]) => {
-    if (ms === 20_000) { timers.push(h as () => void); return 1 as unknown as number; }
-    return realInterval(h, ms, ...rest) as unknown as number;
+  vi.spyOn(window, "setInterval").mockImplementation(((handler: TimerHandler, ms?: number, ...rest: unknown[]) => {
+    if (ms === 20_000) {
+      timers.push(handler as () => void);
+      return 1;
+    }
+    return realInterval(handler, ms, ...rest);
   }) as typeof window.setInterval);
+  return timers;
+}
+
+it("restores a persisted takeover lease in the Workspace destination after reload and can release it", async () => {
+  sessionStorage.setItem("orbyn.crew.takeover.p1", JSON.stringify({ "ws-1": "lease-restored" }));
+  const timers = captureHeartbeatIntervals();
   const request = vi.spyOn(client, "request").mockImplementation(async (method, path) => {
     if (method === "GET" && path === "/api/crew/projects/p1/workspaces") return sampleWorkspaces;
     return {} as never;
@@ -465,15 +478,7 @@ it("restores a persisted takeover lease in the Workspace destination after reloa
 });
 it("keeps takeover heartbeats in the Workspace destination and releases on unmount", async () => {
   const user = userEvent.setup();
-  const heartbeatTimers: Array<() => void> = [];
-  const realInterval = window.setInterval.bind(window);
-  vi.spyOn(window, "setInterval").mockImplementation(((handler: TimerHandler, ms?: number, ...rest: unknown[]) => {
-    if (ms === 20_000) {
-      heartbeatTimers.push(handler as () => void);
-      return 1 as unknown as number;
-    }
-    return realInterval(handler, ms, ...rest) as unknown as number;
-  }) as typeof window.setInterval);
+  const heartbeatTimers = captureHeartbeatIntervals();
   const request = vi.spyOn(client, "request").mockImplementation(async (method, path) => {
     if (method === "GET" && path === "/api/crew/projects/p1/workspaces") return sampleWorkspaces;
     if (method === "POST" && path.endsWith("/workspaces/ws-1/takeover")) {
@@ -520,13 +525,13 @@ it("loads Always-On inline and dismisses the observation from the receipt", asyn
     throw new Error(`unexpected ${method} ${path}`);
   });
   render(<ActivityRecords projectId="p1" />);
-  await screen.findByText(/1 open observation · 1 runner lease/);
+  await screen.findByText(/1 open observation · 1 active runner/);
   await user.click(screen.getByRole("button", { name: "Dismiss" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith(
     "POST",
     "/api/crew/projects/p1/always-on/observations/obs-1/dismiss",
   ));
-  await screen.findByText(/0 open observations · 1 runner lease/);
+  await screen.findByText(/0 open observations · 1 active runner/);
 });
 
 it("clears a failed write after the project record reload succeeds", async () => {
@@ -559,4 +564,28 @@ it("loads the While you were away destination on mount", async () => {
   render(<ProjectReturnBriefing projectId="p1" />);
   expect(await screen.findByRole("region", { name: "Return Briefing" })).toBeVisible();
   expect(read).toHaveBeenCalledExactlyOnceWith("GET", "/api/crew/projects/p1/briefing", undefined, expect.any(AbortSignal));
+});
+
+it("skips local takeover storage, heartbeats, and unmount release when an external takeover controller is provided", () => {
+  vi.useFakeTimers();
+  try {
+    sessionStorage.setItem("orbyn.crew.takeover.p1", JSON.stringify({ "ws-1": "lease-ext" }));
+    const request = vi.spyOn(client, "request").mockResolvedValue({} as never);
+    const external = { take: vi.fn(), release: vi.fn(), teardown: vi.fn() };
+    const view = render(
+      <WorkspacesRecord
+        projectId="p1"
+        state={sampleWorkspaces}
+        busy={false}
+        write={async () => true}
+        takeover={external}
+      />,
+    );
+    act(() => { vi.advanceTimersByTime(40_000); });
+    view.unmount();
+    expect(request).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("orbyn.crew.takeover.p1")).toBe(JSON.stringify({ "ws-1": "lease-ext" }));
+  } finally {
+    vi.useRealTimers();
+  }
 });

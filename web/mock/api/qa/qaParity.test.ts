@@ -112,7 +112,7 @@ describe("mock API QA parity routes", () => {
     const memoryCss = readFileSync(join(process.cwd(), "src/features/memory/memory.css"), "utf8");
 
     expect(inspectCss).toMatch(/\.inspect-title\s*\{[^}]*font-size:\s*var\(--text-page\);[^}]*font-weight:\s*500;/s);
-    expect(inspectCss).toMatch(/\.shell:has\(> \.titlebar\[data-bar="float"\]\)\s+\.inspect-sheet\s*\{[^}]*padding-top:\s*calc\(var\(--titlebar-h\)\s*\+\s*12px\);/s);
+    expect(inspectCss).toMatch(/\.shell:not\(\[data-ide-integrated="true"\]\):has\(> \.titlebar\[data-nav="hidden"\]\[data-bar="float"\]\)\s+\.inspect-sheet\s*\{[^}]*padding-top:\s*calc\(var\(--titlebar-h\)\s*\+\s*12px\);/s);
     expect(securityCss).toMatch(/\.psr-title\s*\{[^}]*font-size:\s*var\(--text-page\);[^}]*font-weight:\s*500;/s);
     expect(memoryCss).toMatch(/\.mem-head-title h1\s*\{[^}]*font-size:\s*var\(--text-page\);[^}]*font-weight:\s*500;/s);
     expect(memoryCss).toMatch(/\.mem-form \.segmented\s*\{[^}]*width:\s*100%;/s);

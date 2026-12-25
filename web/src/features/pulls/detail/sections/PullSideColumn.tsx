@@ -3,7 +3,7 @@ import type { ForgeStatus, PullRequest, PullRequestDetail } from "../../../../ap
 import type { AsyncState } from "../../../../lib/useAsync";
 import { useWaited } from "../../../../lib/motion";
 import { rememberDeleteBranch } from "../../model/mergeOptions";
-import { changesNeedYou, conflictWords, reviewWords, type PageState } from "../../model/pullModel";
+import { conflictWords, ownPull, reviewWords, type PageState } from "../../model/pullModel";
 import { ProviderNotice } from "../ProviderNotice";
 import { ChecksCard, MergeRow, Row } from "../PullDetailBlocks";
 import type { Tab } from "../PullDetailParts";
@@ -118,7 +118,7 @@ export function PullSideColumn({
           </span>
         </Row>
         {/* Amber only where the person is waited on; a conflict and changes the person asked for stay ink. */}
-        <Row name="Review" tone={requested === null && (state === "review" || (state === "changes" && changesNeedYou(pull, viewers))) ? "warn" : undefined}>
+        <Row name="Review" tone={requested === null && (state === "review" || (state === "changes" && ownPull(pull, viewers))) ? "warn" : undefined}>
           <span className="pull-review-value">
             {loadingNames ? (
               <>

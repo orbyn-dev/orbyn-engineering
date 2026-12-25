@@ -9,7 +9,7 @@ import { installMockFetch } from "../../../../test-support";
 import { CrewSettingsPage } from "../../settings/CrewSettingsPage";
 import { CrewProjectSetup } from "../CrewProjectSetup";
 import { effortOptionsForModel, fromWireProvider, toWireProvider } from "../crewProfileCodec";
-import { normalizeProviderName, PROVIDER_MODELS } from "../crewProfileModel";
+import { CREW_PROVIDERS, normalizeProviderName } from "../crewProfileModel";
 import { isAuthoritativeEngineModels, useCrewProfiles } from "../crewProfileStore";
 import { chooseSide, CrewModelPicker, placeFloating } from "./CrewModelPicker";
 
@@ -238,7 +238,7 @@ describe("CrewModelPicker", () => {
     expect(search).not.toHaveAttribute("aria-activedescendant");
 
     // Every provider group includes Provider default, and active provider preserves unrecognized model.
-    const claudeGroup = within(dialog).getByRole("group", { name: "Claude SDK" });
+    const claudeGroup = within(dialog).getByRole("group", { name: "Claude Code" });
     expect(
       within(claudeGroup).getByRole("option", { name: "legacy-pinned-model (unrecognized)" }),
     ).toHaveAttribute("aria-selected", "true");
@@ -255,7 +255,7 @@ describe("CrewModelPicker", () => {
     expect(allChip).toHaveAttribute("aria-pressed", "true");
     allChip.focus();
     await user.keyboard("{ArrowRight}");
-    const claudeChip = within(chipBar).getByRole("button", { name: "Claude SDK" });
+    const claudeChip = within(chipBar).getByRole("button", { name: "Claude Code" });
     expect(claudeChip).toHaveFocus();
     expect(claudeChip).toHaveAttribute("aria-pressed", "true");
     expect(within(dialog).queryByRole("group", { name: "Codex" })).toBeNull();
@@ -264,7 +264,7 @@ describe("CrewModelPicker", () => {
     const geminiChip = within(chipBar).getByRole("button", { name: "Gemini CLI" });
     expect(geminiChip).toHaveFocus();
     expect(within(dialog).getByRole("group", { name: "Gemini CLI" })).toBeInTheDocument();
-    expect(within(dialog).queryByRole("group", { name: "Claude SDK" })).toBeNull();
+    expect(within(dialog).queryByRole("group", { name: "Claude Code" })).toBeNull();
 
     await user.keyboard("{Home}");
     expect(allChip).toHaveFocus();
@@ -376,7 +376,7 @@ describe("CrewModelPicker", () => {
     expect(screen.getByLabelText("Chief of Staff effort")).toHaveTextContent("Default");
 
     // Switch Builder from Codex to Claude SDK (Claude Opus 4.6) -> effort stays valid and Max is selectable.
-    await pickFromDialog(user, "Builder model", "Claude SDK", /Claude Opus 4\.6/);
+    await pickFromDialog(user, "Builder model", "Claude Code", /Claude Opus 4\.6/);
     await user.click(screen.getByLabelText("Builder effort"));
     await user.click(screen.getByRole("option", { name: "Max" }));
 
@@ -449,7 +449,7 @@ describe("CrewModelPicker", () => {
     await user.click(screen.getByRole("button", { name: "Fallback explanation model" }));
     const dialog = screen.getByRole("dialog", { name: "Fallback explanation model" });
 
-    const claudeGroup = within(dialog).getByRole("group", { name: "Claude SDK" });
+    const claudeGroup = within(dialog).getByRole("group", { name: "Claude Code" });
     expect(within(claudeGroup).getByRole("option", { name: "Provider default" })).toBeInTheDocument();
     expect(within(claudeGroup).getByRole("note")).toHaveTextContent(/Live model list not reported/);
 
@@ -483,7 +483,7 @@ describe("CrewModelPicker", () => {
 
     await user.click(screen.getByRole("button", { name: "Custom model fallback" }));
     const dialog = screen.getByRole("dialog", { name: "Custom model fallback" });
-    const claudeGroup = within(dialog).getByRole("group", { name: "Claude SDK" });
+    const claudeGroup = within(dialog).getByRole("group", { name: "Claude Code" });
     expect(within(claudeGroup).getByRole("note")).toHaveTextContent(
       /keeping your selected model or provider default/,
     );
@@ -570,7 +570,7 @@ describe("CrewModelPicker", () => {
   });
 
   it("normalizes and maps Orbyn Harness across crew codec and effort defaults", () => {
-    expect(PROVIDER_MODELS).toHaveProperty("Orbyn Harness");
+    expect(CREW_PROVIDERS).toContain("Orbyn Harness");
     expect(normalizeProviderName("orbyn-harness")).toBe("Orbyn Harness");
     expect(normalizeProviderName("Orbyn Harness")).toBe("Orbyn Harness");
     expect(toWireProvider("Orbyn Harness")).toBe("orbyn-harness");

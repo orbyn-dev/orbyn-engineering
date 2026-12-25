@@ -7,7 +7,6 @@ type View = Omit<SavedView, "tabs"> & { docs: Document[] };
 export type ReconnectDraftMap = Record<string, SavedTab[]>;
 
 const STORAGE_PREFIX = "orbyn:code-recovery:v2:";
-const LEGACY_PREFIX = "orbyn.code.v1:";
 const RECONNECT_DRAFTS_KEY = "orbyn:code-reconnect-drafts:v1";
 export const RECONNECT_DRAFT_TTL_MS = 5 * 60 * 1000;
 const MAX_TABS = 20;
@@ -25,73 +24,18 @@ function key(part: string) {
   return STORAGE_PREFIX + part;
 }
 
-function legacyKeysFor(part: string): string[] {
-  const matches: string[] = [];
-  try {
-    for (let index = 0; index < sessionStorage.length; index++) {
-      const name = sessionStorage.key(index);
-      if (!name || !name.startsWith(LEGACY_PREFIX)) continue;
-      try {
-        const parsed: unknown = JSON.parse(name.slice(LEGACY_PREFIX.length));
-        if (Array.isArray(parsed) && parsed.length === 2 && parsed[1] === part) {
-          matches.push(name);
-        }
-      } catch {
-        // Ignore malformed legacy entries.
-      }
-    }
-  } catch {
-    return [];
-  }
-  return matches;
-}
-
-function clearLegacyKeys(keys: readonly string[]) {
-  for (const name of keys) {
-    try {
-      sessionStorage.removeItem(name);
-    } catch {
-      // Best-effort cleanup.
-    }
-  }
-}
-
 function read(part: string): unknown {
   try {
     const serialized = sessionStorage.getItem(key(part));
-    if (serialized !== null) return JSON.parse(serialized);
+    return serialized !== null ? JSON.parse(serialized) : null;
   } catch {
     return null;
   }
-  const legacy = legacyKeysFor(part);
-  if (legacy.length === 0) return null;
-  let migrated: unknown = null;
-  for (const name of legacy) {
-    try {
-      const raw = sessionStorage.getItem(name);
-      if (raw !== null) {
-        migrated = JSON.parse(raw);
-        break;
-      }
-    } catch {
-      // Try next matching legacy key.
-    }
-  }
-  clearLegacyKeys(legacy);
-  if (migrated !== null) {
-    try {
-      sessionStorage.setItem(key(part), JSON.stringify(migrated));
-    } catch {
-      // Ignore quota failures during one-shot migration.
-    }
-  }
-  return migrated;
 }
 
 export function remember(part: string, data: unknown): boolean {
   try {
     sessionStorage.setItem(key(part), JSON.stringify(data));
-    clearLegacyKeys(legacyKeysFor(part));
     return true;
   } catch { return false; }
 }
@@ -99,7 +43,6 @@ export function remember(part: string, data: unknown): boolean {
 export function forget(part: string): void {
   try {
     sessionStorage.removeItem(key(part));
-    clearLegacyKeys(legacyKeysFor(part));
     forgetReconnectDrafts(part);
   } catch {
     // Best-effort cleanup.

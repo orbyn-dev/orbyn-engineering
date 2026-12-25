@@ -51,7 +51,6 @@ export function useActivityRunRows(projectId: string | null | undefined, threadI
       setRows(buildActivityRunRows(projectId, results.filter((entry): entry is NonNullable<typeof entry> => entry !== null).map(({ threadId, session, bots }) => ({
         threadId,
         threadTitle: titlesRef.current?.[threadId] ?? null,
-        policy: session.policy ?? bots?.policy ?? null,
         goal: goalsRef.current?.[threadId] ?? bots?.goal ?? null,
         goalStatus: bots?.goal_status ?? null,
         workers: session.workers ?? [],

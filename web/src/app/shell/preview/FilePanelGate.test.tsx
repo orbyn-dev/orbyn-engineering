@@ -4,7 +4,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fileTabId, useUi } from "../../../product/state/ui";
 import { useDraftPreviewScope, previewFiles } from "../../../product/state/navigation/filePreview";
 import { useExplorer } from "../../../features/workspace";
-import { useEditorSessions } from "../../../features/panels/editor/editorSessions";
 import { useWorkspace } from "../../../product/state/workspace";
 import { projects } from "../../../../mock/fixtures";
 import { setViewportWidth } from "../../../test-support";
@@ -39,7 +38,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
-  useEditorSessions.setState({ sessions: {} });
 });
 
 it("does not guess ownerless, missing, secondary repository, or ambiguous checkout tabs", () => {
@@ -52,11 +50,8 @@ it("does not guess ownerless, missing, secondary repository, or ambiguous checko
     { ...scope, reuse: null }, [primary("a")])).toEqual([]);
 });
 
-it("rejects late file reads after a draft change and leaves hidden buffers dirty", async () => {
+it("rejects late file reads after a draft change and hands off to Code via Edit in Code", async () => {
   const user = userEvent.setup();
-  const session = { key: "dirty", threadId: "thread", cwd: "/code/b", path, line: null, tabs: [b],
-    text: "unsaved", saved: "saved", eol: "LF" as const, mixed: false, revision: "abc", saving: false, trouble: null };
-  useEditorSessions.getState().put(session);
   let finish!: (response: Response) => void;
   const request = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -68,16 +63,17 @@ it("rejects late file reads after a draft change and leaves hidden buffers dirty
   const view = render(<FilePanelGate><Draft owner="p-site" /></FilePanelGate>);
   await waitFor(() => expect(finish).toBeDefined(), { timeout: 5000 });
   view.rerender(<FilePanelGate><Draft owner="p-app" /></FilePanelGate>);
-  const box = await screen.findByRole("textbox", { name: "Read src/index.ts" });
-  expect(box).toHaveValue("a\nline two");
+  const region = await screen.findByRole("region", { name: "Read src/index.ts" });
+  expect(region).toHaveTextContent("a");
+  expect(region).toHaveTextContent("line two");
+  expect(view.container.querySelector("textarea")).toBeNull();
   await act(async () => finish(file("b")));
-  expect(box).toHaveValue("a\nline two");
+  expect(region).toHaveTextContent("a");
   expect(screen.getAllByRole("tab")).toHaveLength(1);
   expect(screen.getAllByText("index.ts")).toHaveLength(1);
   expect(screen.getAllByText(/Read-only/)).toHaveLength(1);
-  await user.click(box);
-  await user.keyboard("{Control>}{End}{/Control}");
-  await user.click(screen.getByRole("button", { name: "Open in Code" }));
+  await user.click(screen.getByText("line two"));
+  await user.click(screen.getByRole("button", { name: "Edit in Code" }));
   expect(open).toHaveBeenCalledWith(expect.objectContaining({
     project_id: "p-app", worktreeId: "a", worktreePath: "/code/a", path, line: 2, switch_to_ide: true,
   }));
@@ -85,7 +81,6 @@ it("rejects late file reads after a draft change and leaves hidden buffers dirty
   view.rerender(<FilePanelGate><Draft owner="p-app" worktree="" /></FilePanelGate>);
   expect(screen.queryByRole("complementary", { name: "Files" })).toBeNull();
   expect(useUi.getState().panelTabOrder).toEqual(tabs);
-  expect(useEditorSessions.getState().sessions.dirty).toEqual(session);
 });
 
 it("waits for the second visit to A even when its old checkout request is still pending", async () => {

@@ -16,13 +16,18 @@ import { TimelineThread } from "../../timeline/timelineThread";
 import { transcriptFor } from "../../timeline/transcriptRegistry";
 import { ToolCallRow } from "../../trail/ToolTrail";
 import {
-  WORK_LOG_FILTERS, buildWorkLogRuns, filterWorkLogRuns, hasChiefWorkLogData,
+  WORK_LOG_FILTERS, buildWorkLogRuns, filterWorkLogRuns, hasChiefWorkLogData, isChiefEligibleThread,
   type WorkLogEntry, type WorkLogFilter, type WorkLogRunGroup,
 } from "./chiefWorkLogModel";
 import { openChiefActivity } from "./openChiefActivity";
 import "./chiefComms.css";
 
-const KIND_LABELS: Record<string, string> = { update: "Update", question: "Question", final: "Final", fallback: "Fallback" };
+const KIND_LABELS: Record<string, string> = { update: "Update", question: "Question", final: "Final" };
+const NOTICE_CODE_LABELS: Record<string, string> = {
+  "crew.chief_empty_notice": "No update posted",
+  "permission.denied": "Permission denied",
+};
+const formatNoticeText = (text: string) => text.replace(/\s*Open Activity to inspect\.?/i, "").trim();
 type TimeFormat = Parameters<typeof clockTime>[1];
 
 function EntryTime({ ts, format }: { ts: string; format: TimeFormat }) {
@@ -39,7 +44,6 @@ function WorkLogEntryRow({
         <article className="chief-wl-card scratchpad" data-worklog-entry="internal-text" data-event-type="chief.internal_text">
           <div className="chief-wl-card-head">
             <b>Private scratchpad</b>
-            <code className="chief-wl-mono chief-wl-muted">chief.internal_text</code>
             {entry.item.truncated ? <span className="chief-wl-pill" data-tone="warn" data-truncated="true">Truncated at 256 KiB</span> : null}
             <EntryTime ts={entry.ts} format={format} />
           </div>
@@ -83,15 +87,24 @@ function WorkLogEntryRow({
       const isFallback = meta?.kind === "fallback";
       const kindLabel = isFallback ? "Promoted fallback" : meta ? (KIND_LABELS[meta.kind] ?? meta.kind) : "Reply";
       const kindTone = meta?.kind === "question" || isFallback ? "warn" : "neutral";
-      const sourceLabel = isFallback ? "fallback" : meta ? "crew_tell_user" : "Assistant";
+      const sourceLabel = isFallback ? "Fallback" : meta ? "Chief message" : "Assistant";
+      const jumpContext = meta?.headline ?? entry.item.text.slice(0, 48).trim();
       return (
         <article className="chief-wl-card comms" data-worklog-entry="comms" data-tool-name={meta && !isFallback ? "crew_tell_user" : undefined}>
           <div className="chief-wl-card-head">
-            <code className="chief-wl-mono">{sourceLabel}</code>
+            <span className="chief-wl-source">{sourceLabel}</span>
             <span className="chief-wl-pill" data-tone={kindTone}>{kindLabel}</span>
             {meta?.headline ? <span className="chief-wl-muted">{meta.headline}</span> : null}
             <EntryTime ts={entry.ts} format={format} />
-            <button type="button" className="chief-wl-jump" data-jump-to-chat="true" onClick={() => onJumpToChat(entry.messageId)}>Jump to chat</button>
+            <button
+              type="button"
+              className="chief-wl-jump"
+              data-jump-to-chat="true"
+              aria-label={jumpContext ? `Jump to chat: ${jumpContext}` : "Jump to chat"}
+              onClick={() => onJumpToChat(entry.messageId)}
+            >
+              Jump to chat
+            </button>
           </div>
           <p className="chief-wl-body">{entry.item.text}</p>
         </article>
@@ -100,13 +113,14 @@ function WorkLogEntryRow({
     case "notice": {
       const cardTone = entry.item.tone === "error" ? " danger" : entry.item.tone === "warn" ? " warn" : "";
       const pillTone = entry.item.tone === "error" ? "danger" : entry.item.tone === "warn" ? "warn" : "muted";
+      const codeLabel = entry.item.code ? (NOTICE_CODE_LABELS[entry.item.code] ?? "Notice") : "Notice";
       return (
         <article className={`chief-wl-card${cardTone}`} data-worklog-entry="notice">
           <div className="chief-wl-card-head">
-            <span className="chief-wl-pill" data-tone={pillTone}>{entry.item.code ?? "Notice"}</span>
+            <span className="chief-wl-pill" data-tone={pillTone}>{codeLabel}</span>
             <EntryTime ts={entry.ts} format={format} />
           </div>
-          <p className="chief-wl-body">{entry.item.text}</p>
+          <p className="chief-wl-body">{formatNoticeText(entry.item.text)}</p>
         </article>
       );
     }
@@ -137,7 +151,9 @@ function WorkLogRunCard({
       <button type="button" className="chief-wl-run-head" aria-expanded={expanded} onClick={onToggle}>
         <span className="chief-wl-run-lead">
           <ChevronRight size={14} className="chief-wl-chev" aria-hidden />
-          <span className="chief-wl-pill" data-tone={run.modeBadge.tone} data-worklog-mode={run.modeBadge.mode}>{run.modeBadge.label}</span>
+          {run.modeBadge.mode === "downgraded" ? (
+            <span className="chief-wl-pill" data-tone={run.modeBadge.tone} data-worklog-mode={run.modeBadge.mode}>{run.modeBadge.label}</span>
+          ) : null}
           {run.silentHandoff ? <span className="chief-wl-pill" data-tone="muted">Silent handoff</span> : null}
           {run.outcomeLabel ? <span className="chief-wl-pill" data-tone={run.outcomeTone}>{run.outcomeLabel}</span> : null}
         </span>
@@ -197,7 +213,7 @@ export function ChiefWorkLogView({ threadId, activeRunId }: { threadId: string; 
   return (
     <div className="chief-wl" ref={rootRef} data-worklog-view="true">
       {runs.length === 0 ? (
-        <Empty title="No Chief work log yet"><p>Private scratchpad, raw tools, wakes, and updates appear here as Chief works.</p></Empty>
+        <Empty title="No work log yet" />
       ) : (
         <>
           <div className="chief-wl-toolbar">
@@ -257,14 +273,10 @@ export function ChiefWorkLogView({ threadId, activeRunId }: { threadId: string; 
 
 /** Quiet 1-click jump row inside SessionPanel to open Chief's Work log without conflating Chief with Workers. */
 export function ChiefWorkLogJumpRow({ thread, team }: { thread: Thread; team: boolean }) {
-  const relation = thread.lifecycle?.relation ?? null;
   const hasWorkLog = useThreadLogs((state) => hasChiefWorkLogData(state.logs[thread.id]));
   const globalProfile = useCrewProfiles((state) => state.global);
   const projectProfile = useCrewProfiles((state) => state.projects[thread.project_id]);
-  const eligible =
-    relation !== "crew" && relation !== "subagent" && relation !== "side"
-    && thread.imported_at === undefined && !thread.scratch && !thread.project_removed;
-  if (!eligible || (!team && !hasWorkLog)) return null;
+  if (!isChiefEligibleThread(thread) || (!team && !hasWorkLog)) return null;
 
   const avatar = resolveConfiguredBotAvatar(globalProfile, projectProfile, "chief_of_staff", "chief");
   return (

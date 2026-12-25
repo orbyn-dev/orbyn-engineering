@@ -6,6 +6,7 @@ import { desktopServiceOrigin } from "../api/origin";
 import { followShell, readShellStatus } from "../api/shell";
 import { readToken } from "../api/token";
 import { adoptEnvironmentTheme } from "./environmentTheme";
+import { AWAKE, registerRefresh } from "../lib/dataRefresh";
 import { toFailure } from "../lib/useAsync";
 import { useUi, applyTheme } from "../product/state/ui";
 import { Logo } from "../product/ui/Logo";
@@ -19,17 +20,34 @@ import { migrateLegacyModelPrefsOnce } from "../product/state/modelStore";
 import { useIdeMode } from "../features/ide/ideModeStore";
 import { upgradeToast } from "../product/state/healthToasts";
 
-function DeferredHost({ load }: { load: () => Promise<ComponentType<Record<string, never>>> }) {
+export function DeferredHost({
+  label,
+  load,
+  onError,
+}: {
+  label: string;
+  load: () => Promise<ComponentType<Record<string, never>>>;
+  onError?: (error: unknown) => void;
+}) {
   const [Host, setHost] = useState<ComponentType<Record<string, never>> | null>(null);
   useEffect(() => {
     let live = true;
-    void load()
-      .then((Comp) => { if (live) setHost(() => Comp); })
-      .catch(() => undefined);
+    void load().then(
+      (Comp) => { if (live) setHost(() => Comp); },
+      (error: unknown) => {
+        if (!live) return;
+        console.error(`[DeferredHost] Failed to load ${label}:`, error);
+        onError?.(error);
+      },
+    );
     return () => { live = false; };
-  }, [load]);
+  }, [label, load, onError]);
   return Host ? <Host /> : null;
 }
+
+const onQuitGuardLoadError = () => {
+  useUi.getState().pushToast("Couldn't load the unsaved-changes guard. Reload if closing behaves unexpectedly.");
+};
 
 const loadCodeQuitGuard = () => import("./shell/quit/CodeQuitGuard").then((m) => m.CodeQuitGuard);
 const loadSnapshotRuntime = () => import("../features/snapshot").then((m) => m.SnapshotRuntime);
@@ -165,17 +183,18 @@ export function App() {
     query?.addEventListener?.("change", sync);
     return () => query?.removeEventListener?.("change", sync);
   }, []);
+  const auxiliary = isAuxiliaryRoute(hash);
   if (__ORBYN_PREVIEWS__ && hash.startsWith("#/preview/")) {
-    return <DevPreviewHost hash={hash} fallback={<BootedApp />} />;
+    return <DevPreviewHost hash={hash} fallback={<BootedApp auxiliary={auxiliary} />} />;
   }
   if (isLivePillRoute(hash)) {
     return <LivePillHost />;
   }
   return <>
-    {bridge()?.invoke && !isAuxiliaryRoute(hash) ? (
-      <DeferredHost load={loadCodeQuitGuard} />
+    {bridge()?.invoke && !auxiliary ? (
+      <DeferredHost label="CodeQuitGuard" load={loadCodeQuitGuard} onError={onQuitGuardLoadError} />
     ) : null}
-    <BootedApp />
+    <BootedApp auxiliary={auxiliary} />
   </>;
 }
 
@@ -194,7 +213,7 @@ function canPreflightBoot(): boolean {
   return typeof window !== "undefined" && isLoopbackHost(window.location.hostname);
 }
 
-function BootedApp() {
+function BootedApp({ auxiliary }: { auxiliary: boolean }) {
   const [boot, setBoot] = useState<Boot>({ state: "loading" });
   const theme = useUi((state) => state.theme);
   const preflightedRef = useRef(false);
@@ -260,15 +279,30 @@ function BootedApp() {
   const ready = boot.state === "ready";
   useEffect(() => {
     if (!ready) return;
-    // The theme streams as it is set; a focus re-check covers a missed frame and Crew Preview switched by a restarted service. A re-check that fails turns the flag off.
-    const recheck = () => void api.info().then((info) => { adoptEnvironmentTheme(info.environment_theme); useConnection.setState({ crewPreview: info.crew_preview === true }); }, () => useConnection.setState({ crewPreview: false }));
-    const stopTheme = followEnvironmentTheme((theme) => adoptEnvironmentTheme(theme));
-    window.addEventListener("focus", recheck);
-    return () => {
-      window.removeEventListener("focus", recheck);
-      stopTheme();
-    };
+    return followEnvironmentTheme((theme) => adoptEnvironmentTheme(theme));
   }, [ready]);
+  useEffect(() => {
+    if (!ready) return;
+    // The theme streams as it is set; a focus re-check covers a missed frame and Crew Preview switched by a restarted service. A re-check that fails turns the flag off.
+    const recheck = () =>
+      void api.info().then(
+        (info) => {
+          adoptEnvironmentTheme(info.environment_theme);
+          useConnection.setState({ crewPreview: info.crew_preview === true });
+        },
+        () => useConnection.setState({ crewPreview: false }),
+      );
+    if (auxiliary) {
+      window.addEventListener("focus", recheck);
+      return () => window.removeEventListener("focus", recheck);
+    }
+    return registerRefresh(
+      (what) => what === AWAKE,
+      (heard) => {
+        if (heard.includes(AWAKE)) recheck();
+      },
+    );
+  }, [ready, auxiliary]);
   useEffect(() => {
     if (!ready) return;
     return watchConnection((signal) =>
@@ -355,14 +389,14 @@ function BootedApp() {
       }
       return (
         <>
-          <DeferredHost load={loadSnapshotRuntime} />
+          <DeferredHost label="SnapshotRuntime" load={loadSnapshotRuntime} />
           {preview ? (
             <Suspense fallback={null}>
               <PreviewWindow {...preview} />
             </Suspense>
           ) : (
             <>
-              <DeferredHost load={loadLauncherRuntime} />
+              <DeferredHost label="LauncherRuntime" load={loadLauncherRuntime} />
               <Shell />
             </>
           )}

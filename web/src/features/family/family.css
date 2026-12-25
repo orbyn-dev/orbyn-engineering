@@ -76,7 +76,6 @@
 .fam-engine {
   grid-column: 1;
 }
-.fam-pop[data-sheet] .fam-row,
 .pulls-sheet-body .fam-row {
   padding-block: 12px;
 }

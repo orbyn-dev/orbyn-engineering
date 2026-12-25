@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { Thread } from "../../api/types";
 import type { ThreadFamily } from "../../generated/ThreadFamily";
-import { familyRows, otherCount, parentLine, relationLabel, rowStatus } from "./model";
+import { familyRows, otherCount, relationLabel, rowStatus } from "./model";
 
 const NOW = Date.parse("2026-11-21T12:00:00Z");
 const make = (id: string, parent: string | null, relation: string | null, over: Partial<Thread> = {}): Thread =>
@@ -68,20 +68,6 @@ describe("relationLabel", () => {
     expect(relationLabel("subagent")).toBe("Subagent");
     expect(relationLabel("hax")).toBeNull();
     expect(relationLabel(null)).toBeNull();
-  });
-});
-
-describe("parentLine", () => {
-  const threads = { a: make("a", null, null), b: make("b", "a", "side") };
-  it("is the relation and the parent's title", () => {
-    expect(parentLine(threads.b, threads)).toEqual({ relation: "Side chat", parent: threads.a });
-  });
-  it("is nothing for a thread with no parent, or whose parent is not known", () => {
-    expect(parentLine(threads.a, threads)).toBeNull();
-    expect(parentLine(make("z", "gone", "fork"), threads)).toBeNull();
-  });
-  it("is nothing for a relation the app does not know", () => {
-    expect(parentLine(make("z", "a", "other"), threads)).toBeNull();
   });
 });
 

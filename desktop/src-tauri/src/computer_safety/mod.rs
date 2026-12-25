@@ -26,9 +26,9 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 pub use self::commands::*;
 pub use self::drag_companion::DragCompanionController;
-pub use self::held_keys::{
-    HeldInputRelease, HeldKey, KeyReleaseDispatcher, PlatformKeyReleaseDispatcher,
-};
+#[cfg(test)]
+pub use self::held_keys::HeldKey;
+pub use self::held_keys::{HeldInputRelease, KeyReleaseDispatcher, PlatformKeyReleaseDispatcher};
 pub use self::permissions_guide::{PermissionPane, PermissionsGuide, PermissionsGuideStatus};
 pub use self::preview_emitter::PreviewEmitter;
 pub use self::state::{
@@ -138,56 +138,16 @@ impl ComputerSafety {
             focus_gate: commands::FocusRefreshGate::default(),
         }
     }
-    /// Monotonic milliseconds since this safety monitor was created (shared with OS hooks).
-    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
-    pub fn elapsed_ms(&self) -> u64 {
-        self.clock.elapsed().as_millis() as u64
-    }
-
-    /// Records a synthetic pointer move using the same monotonic clock as the native OS hooks.
-    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
-    pub fn record_synthetic_pointer(&self, pos: PointerPos) {
-        let now_ms = self.elapsed_ms();
-        if let Ok(mut guard) = self.state.lock() {
-            guard.record_synthetic_pointer(pos, now_ms);
-        }
-    }
-
-    /// Records a synthetic key press and marks the key down until released or aborted.
-    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
-    pub fn record_synthetic_key(&self, key_code: u16) {
-        let now_ms = self.elapsed_ms();
-        if let Ok(mut guard) = self.state.lock() {
-            guard.record_synthetic_key(key_code, now_ms);
-        }
-        self.held
-            .mark_down(HeldKey::from_platform_key_code(key_code));
-    }
-
-    /// Clears a synthetic key tracked by `record_synthetic_key` once its key-up completes.
-    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
-    pub fn release_synthetic_key(&self, key_code: u16) {
-        self.held.mark_up(HeldKey::from_platform_key_code(key_code));
-    }
-
     /// Marks a modifier or key as currently held down by Computer Use.
-    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
+    #[cfg(test)]
     pub fn mark_key_down(&self, key: HeldKey) {
         self.held.mark_down(key);
     }
 
     /// Marks a previously held modifier or key as released normally.
-    #[allow(dead_code)] // Integration API invoked by the Computer Use input driver.
+    #[cfg(test)]
     pub fn mark_key_up(&self, key: HeldKey) {
         self.held.mark_up(key);
-    }
-
-    /// Configures whether non-synthetic external key presses pause execution.
-    #[allow(dead_code)] // Integration API configured by the Computer Use driver.
-    pub fn set_pause_on_external_key(&self, enabled: bool) {
-        if let Ok(mut guard) = self.state.lock() {
-            guard.set_pause_on_external_key(enabled);
-        }
     }
 
     /// Updates `pointer_pause` and/or `double_esc_abort` toggles (applies immediately if running

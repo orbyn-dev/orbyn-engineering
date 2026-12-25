@@ -39,9 +39,27 @@ export function detailOf(entry: AutopilotQueueEntry): string {
   return parts.join(" · ");
 }
 
+function formatTaskTitle(taskId: string, titles?: ReadonlyMap<string, string>): string {
+  const known = titles?.get(taskId)?.trim();
+  if (known) return known;
+  const trimmed = taskId.trim();
+  if (/^task[-_]/i.test(trimmed)) {
+    const words = trimmed.replace(/^task[-_]+/i, "").replace(/[-_]+/g, " ").trim();
+    if (words) return words.charAt(0).toUpperCase() + words.slice(1);
+  }
+  return trimmed;
+}
+
 /** One entry as the queue draws it, at the position the service sent it. */
-export function rowOf(entry: AutopilotQueueEntry, n: number): MergeQueueRow {
-  return { n, title: entry.task_id, detail: detailOf(entry), state: ROW_STATE[entry.state] ?? "waiting", status: STATUS[entry.state] ?? entry.state, tier: entry.risk };
+export function rowOf(entry: AutopilotQueueEntry, n: number, titles?: ReadonlyMap<string, string>): MergeQueueRow {
+  return {
+    n,
+    title: formatTaskTitle(entry.task_id, titles),
+    detail: detailOf(entry),
+    state: ROW_STATE[entry.state] ?? "waiting",
+    status: STATUS[entry.state] ?? entry.state,
+    tier: entry.risk,
+  };
 }
 
 /** What the queue says it is, above the rows: how many candidates the service holds and how many already merged. */
@@ -50,25 +68,9 @@ function summaryOf(total: number, merged: number): string {
   return merged > 0 ? `${candidates} · ${merged} merged` : candidates;
 }
 
-/**
- * The two notes beside the list: the queue's order, and that the merge is decided by the checks and not by a model. Both are the
- * `mergequeue-main` frame's own words, drawn as the frame draws them.
- */
-const NOTES: MergeQueueData["notes"] = [
-  {
-    heading: "How the queue works",
-    items: [
-      "Verified work joins the queue in order.",
-      "Each candidate is merged onto the branch tip in a scratch checkout, one at a time, and its required checks run again on that combined state before main moves.",
-      "If the combined checks fail, the candidate leaves the queue with its reason and goes back to Build.",
-    ],
-  },
-  { heading: "Merging is code", text: "The queue does not merge on a model’s say-so. It merges when the required checks pass on the combined state, and not otherwise." },
-];
-
-export function mergeQueueOf(read: AutopilotMergeQueue): MergeQueueData {
+export function mergeQueueOf(read: AutopilotMergeQueue, titles?: ReadonlyMap<string, string>): MergeQueueData {
   const entries = read.entries;
-  const rows = entries.map((entry, index) => rowOf(entry, index + 1));
+  const rows = entries.map((entry, index) => rowOf(entry, index + 1, titles));
   const merged = entries.filter((entry) => entry.state === "merged").length;
-  return { heading: "Merge queue", summary: summaryOf(read.total, merged), rows, notes: NOTES };
+  return { heading: "Merge queue", summary: summaryOf(read.total, merged), rows, notes: [] };
 }

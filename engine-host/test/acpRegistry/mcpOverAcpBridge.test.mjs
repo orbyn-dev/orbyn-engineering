@@ -38,11 +38,9 @@ test("mcpOverAcpBridge: connect validates serverId and enforces MAX_CONNECTIONS 
   await assert.rejects(() => bridge.connect({ serverId: "unknown" }), /Unknown ACP MCP server/);
   await assert.rejects(() => bridge.connect({}), /Unknown ACP MCP server/);
 
-  const ids = [];
   for (let i = 0; i < MAX_CONNECTIONS; i += 1) {
     const res = await bridge.connect({ serverId: "orbyn-mcp" });
     assert.equal(typeof res.connectionId, "string");
-    ids.push(res.connectionId);
   }
   await assert.rejects(() => bridge.connect({ serverId: "orbyn-mcp" }), /Too many MCP-over-ACP connections/);
   assert.equal(bridge.connectionCount, MAX_CONNECTIONS);

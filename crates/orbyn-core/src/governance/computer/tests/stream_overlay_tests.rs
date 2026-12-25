@@ -204,6 +204,16 @@ impl Harness {
     }
 
     async fn drain_commands(&self, expected: usize) -> Vec<Value> {
+        if expected == 0 {
+            tokio::task::yield_now().await;
+            return self
+                .shell_messages
+                .lock()
+                .unwrap()
+                .drain(..)
+                .filter_map(|msg| msg.get("command").cloned())
+                .collect();
+        }
         loop {
             let notified = self.shell_notify.notified();
             tokio::pin!(notified);
@@ -216,16 +226,6 @@ impl Harness {
                         .filter_map(|msg| msg.get("command").cloned())
                         .collect();
                 }
-            }
-            if expected == 0 {
-                tokio::task::yield_now().await;
-                return self
-                    .shell_messages
-                    .lock()
-                    .unwrap()
-                    .drain(..)
-                    .filter_map(|msg| msg.get("command").cloned())
-                    .collect();
             }
             notified.await;
         }

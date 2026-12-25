@@ -1,7 +1,8 @@
 import { useState } from "react";
 import type { Project } from "../../../../api/types";
 import type { EscapeReport } from "../../../../generated/EscapeReport";
-import { useNarrow } from "../../board/useWidth";
+import { useRoute } from "../../../../product/state/route";
+import { useNarrow } from "../../shared/useWidth";
 import { Frame } from "../../shared/Frame";
 import { useCrewHref } from "../../shared/nav";
 import { Ic } from "../../shared/parts";
@@ -142,7 +143,7 @@ function Figures({ report, narrow, project }: { report: EscapeReport; narrow: bo
 
 const copy = (text: string) => {
   try {
-    void navigator.clipboard.writeText(text);
+    void navigator.clipboard?.writeText(text)?.catch(() => undefined);
   } catch {
     // A page with no clipboard leaves the error on screen to be read.
   }
@@ -151,10 +152,6 @@ const copy = (text: string) => {
 /** The report of one window. Its own read, keyed by project and window, so a press of the switch drops the other window's figures at once. */
 function Report({ project, days, narrow, onPick }: { project: string; days: number; narrow: boolean; onPick(days: number): void }) {
   const read = useEscapeReport(project, days);
-  return <ReportBody read={read} project={project} days={days} narrow={narrow} onPick={onPick} />;
-}
-
-function ReportBody({ read, project, days, narrow, onPick }: { read: ReturnType<typeof useEscapeReport>; project: string; days: number; narrow: boolean; onPick(days: number): void }) {
   if (read.status === "loading") return <Reading days={days} />;
   if (read.status === "error") {
     const failure = read.error;
@@ -200,6 +197,8 @@ function ReportBody({ read, project, days, narrow, onPick }: { read: ReturnType<
  * unmarked and asks for a choice, since the service refuses it. A press of the switch reads again and the last press wins.
  */
 export function LiveEscapeDashboard({ project, name, projects, onPick }: { project: string; name: string; projects: readonly Project[]; onPick(id: string): void }) {
+  const route = useRoute();
+  const inSettings = route.name === "settings";
   const [measure, narrow] = useNarrow();
   const thresholds = useEscapeThresholds();
   const [chosen, setChosen] = useState<number | null>(null);
@@ -209,11 +208,13 @@ export function LiveEscapeDashboard({ project, name, projects, onPick }: { proje
   return (
     <Frame live>
       <div className="cx-cwpg" ref={measure}>
-        <div className="cx-flcr">
-          <span>Dashboard</span>
-          <Ic n="right" sm />
-          <b>Escape log</b>
-        </div>
+        {!inSettings ? (
+          <div className="cx-flcr">
+            <span>Dashboard</span>
+            <Ic n="right" sm />
+            <b>Escape log</b>
+          </div>
+        ) : null}
         <div className="cx-t14pg">
           <div className="cx-t10hd">
             <b>Escape report</b>

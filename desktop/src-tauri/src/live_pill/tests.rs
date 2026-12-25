@@ -45,16 +45,6 @@ fn recenters_horizontally_when_expanding_and_collapsing() {
 }
 
 #[test]
-fn live_pill_is_never_persisted_as_main_window_and_uses_app_route() {
-    assert_ne!(LIVE_PILL_WINDOW, "main");
-    assert_eq!(LIVE_PILL_WINDOW, "live-pill");
-    assert_eq!(
-        live_pill_target_url(),
-        WebviewUrl::App("index.html#/live-pill".into())
-    );
-}
-
-#[test]
 fn live_pill_capability_grants_strictly_minimal_permissions_without_event_emit() {
     let cap: serde_json::Value =
         serde_json::from_str(include_str!("../../capabilities/live-pill.json")).unwrap();

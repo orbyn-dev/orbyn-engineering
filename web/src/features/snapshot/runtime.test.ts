@@ -409,6 +409,22 @@ describe("failures and exclusions", () => {
     });
     await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("macOS has not allowed Screen Recording for Orbyn."));
   });
+
+  it("surfaces a capture failure toast and delivers nothing when snapshot_take returns invalid base64", async () => {
+    mock.setTake(takeOf({ png_base64: "%%%not-base64%%%" }));
+    await start();
+    useUi.getState().setPrefs({ snapshotEnabled: true });
+    await vi.waitFor(() => expect(useSnapshot.getState().state?.enabled).toBe(true));
+    const { target, delivered, phases } = recordingTarget();
+    useSnapshot.getState().registerTarget(target);
+    await useSnapshot.getState().captureFromPerson();
+    mock.emit("snapshot://ready", { id: useSnapshot.getState().capture!.id });
+    await vi.waitFor(() => expect(useUi.getState().toasts.at(-1)?.text).toContain("Could not capture"));
+    expect(useUi.getState().toasts.at(-1)?.kind).toBe("failed");
+    expect(delivered).toHaveLength(0);
+    expect(useSnapshot.getState().capture).toBeNull();
+    expect(phases.at(-1)).toBeNull();
+  });
 });
 
 describe("the no-thread composer", () => {

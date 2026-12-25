@@ -2,11 +2,14 @@ import { act, fireEvent, render, renderHook, screen } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiFailure } from "../../../api/client";
 import { pullsApi } from "../../../api/pulls";
-import type { PullRequestDetail } from "../../../api/types";
 import { deleteBranchChoice, rememberDeleteBranch, resetMergeOptions, useMergeOptions } from "../model/mergeOptions";
 import { MergeDialog, RowMergeDialog } from "./MergeDialog";
+import { makePullDetail } from "./support/fakePullsServer";
 
-const detail = { pull: { number: 7, base: "main", title: "T" }, body: "Message", head_sha: "abc" } as unknown as PullRequestDetail;
+const detail = makePullDetail(
+  { number: 7, base: "main", title: "T" },
+  { body: "Message", head_sha: "abc", mergeable: null },
+);
 const flush = () => act(async () => void (await Promise.resolve()));
 
 beforeEach(() => {
@@ -112,7 +115,7 @@ describe("the merge dialog from a row", () => {
   it("sends the head it was opened with, not one the page read since", async () => {
     const props = { projectId: "p", initialMethod: "squash", onClose: vi.fn(), onMerged: vi.fn(), onStale: vi.fn() };
     const { rerender } = render(<MergeDialog {...props} detail={detail} />);
-    rerender(<MergeDialog {...props} detail={{ ...detail, head_sha: "newer" } as PullRequestDetail} />);
+    rerender(<MergeDialog {...props} detail={{ ...detail, head_sha: "newer" }} />);
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "Merge" }));
     await flush();

@@ -1,4 +1,4 @@
-import { previewTransport } from "../api";
+import { request } from "../../../api/client";
 import type { Wired } from "../../../api/types";
 import type { PreviewRecording as RecordingWire } from "../../../generated/PreviewRecording";
 import { toFailure } from "../../../lib/useAsync";
@@ -27,7 +27,7 @@ export class PreviewRecordings {
   private listeners = new Set<() => void>();
   private focused: { endpoint: string; token: symbol } | null = null;
 
-  constructor(private readonly transport: Transport = previewTransport) {}
+  constructor(private readonly transport: Transport = request) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);

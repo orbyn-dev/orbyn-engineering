@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PreviewTab } from "../../../api/types";
+import { useUi } from "../../../product/state/ui";
 import { BrowserPanel } from "./BrowserPanel";
 import { useBrowserPanels } from "./browserPanels";
 
@@ -80,5 +81,56 @@ describe("the Preview's load state", () => {
     const card = await screen.findByRole("region", { name: "Page didn’t load" });
     expect(within(card).getByRole("heading", { name: "Can’t load this page" })).toBeInTheDocument();
     expect(within(card).queryByRole("button")).toBeNull();
+  });
+
+  it("resets private draft state when switching back to an existing non-private tab", async () => {
+    let tabs: PreviewTab[] = [{
+      id: "one", thread_id: "t", url: "http://localhost:5173/", title: "App", control: "none", recording: false, viewers: 0,
+      width: 1280, height: 800, can_go_back: false, can_go_forward: false, zoom: 1, appearance: "system",
+      mobile: false, private: false, profile: null, opened_by: "person", crashed: false, load: "idle",
+    }];
+    const posts: { path: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      if (method === "DELETE" && path.endsWith("/previews/one")) {
+        tabs = [];
+        return new Response(null, { status: 204 });
+      }
+      if (method === "POST") {
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        posts.push({ path, body });
+        if (path.endsWith("/previews")) {
+          const created = { ...tabs[0], id: "two", url: body.url, private: Boolean(body.private) } as PreviewTab;
+          tabs = [created];
+          return new Response(JSON.stringify(created), { status: 200 });
+        }
+      }
+      const body = path === "/api/shell" ? { attached: false, windows: 1, facts: {} } : path.endsWith("/previews") ? tabs : [];
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    const priorRecent = useUi.getState().recentUrls;
+    useUi.setState({ recentUrls: ["http://localhost:4000/"] });
+    try {
+      const user = userEvent.setup();
+      render(<BrowserPanel threadId="t" />);
+      const existingTab = await screen.findByRole("tab", { name: "App" });
+      await user.click(screen.getByRole("button", { name: "New private tab" }));
+      // Private draft hides recent pages in StartView.
+      expect(screen.queryByRole("list", { name: "Recent pages" })).toBeNull();
+
+      // Switch back to the non-private tab, then close it so StartView mounts again.
+      await user.click(existingTab);
+      await user.click(screen.getByRole("button", { name: "Close tab" }));
+
+      // Because isPrivate was reset on tab switch, StartView shows Recent pages and opens non-private.
+      expect(await screen.findByRole("list", { name: "Recent pages" })).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "http://localhost:4000/" }));
+      await waitFor(() => expect(posts.find((post) => post.path.endsWith("/previews"))?.body).toMatchObject({
+        url: "http://localhost:4000/",
+        private: false,
+      }));
+    } finally {
+      useUi.setState({ recentUrls: priorRecent });
+    }
   });
 });

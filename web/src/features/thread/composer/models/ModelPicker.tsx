@@ -13,7 +13,7 @@ import { isOrbynHarnessEngine, parseHarnessModel } from "../../../../product/eng
 import { NotVerifiedLabel, notVerifiedId, useNotVerified } from "../../../../product/engines/notVerified";
 import { acpStartGap, engineSignedOut } from "./acpPickerStates";
 import { HarnessEmptySetupRow, HarnessModelOptionContent } from "./HarnessPickerRows";
-import { formatCapabilityLabel, matchSelectedModelId } from "./modelMatching";
+import { formatCapabilityLabel } from "./modelMatching";
 import { ModelReadinessSection } from "./ModelReadiness";
 import { UnmanagedLabel } from "../../../../product/engines/UnmanagedLabel";
 import { isUnmanaged } from "../../../../product/engines/unmanaged";
@@ -21,6 +21,7 @@ import { closingProps, Presence } from "../../../../ui/Presence";
 import { tabbables } from "../../../../ui/focusReturn";
 import { usePopover } from "../../../../ui/usePopover";
 import {
+  matchSelectedModelId,
   modelKey,
   resolveModel,
   shortModelName,

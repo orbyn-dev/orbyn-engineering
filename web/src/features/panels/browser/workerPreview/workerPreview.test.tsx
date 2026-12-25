@@ -5,8 +5,8 @@ import {
   transformWorkerPointer,
   type WorkerPointerEvent,
   type WorkerPreviewFrameMeta,
-} from "./coordinateTransform";
-import { WorkerPreviewTile } from "./WorkerPreviewTile";
+} from "../../../../ui/workerPreview/coordinateTransform";
+import { WorkerPreviewTile } from "../../../../ui/workerPreview/WorkerPreviewTile";
 import { WorkerStrip } from "../../../crew/home/board/WorkerStrip";
 
 afterEach(() => {

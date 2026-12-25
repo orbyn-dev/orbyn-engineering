@@ -19,8 +19,6 @@ export type BotState =
   | "waiting"
   | "failed";
 
-export type BotShape = BotFaceShape;
-
 export type BotSize = 16 | 24 | 28 | 32 | 40 | 48 | 56 | 64;
 
 export type BotAnimMode = "subtle" | "expressive" | "off";
@@ -36,7 +34,7 @@ export const DEFAULT_BOT_STATUS_LABEL: Record<BotState, string> = {
 
 export interface BotRoleMeta {
   label: string;
-  shape: BotShape;
+  shape: BotFaceShape;
   colorVar: string;
   haloVar: string;
   eyeVar: string;
@@ -97,12 +95,7 @@ export type BotReactionKind =
   | "verified"
   | "failure";
 
-/** Reaction names from before Pass 618, still accepted and mapped onto a canonical kind. */
-export type BotLegacyReactionKind = "look-up" | "focus" | "success" | "send" | "receive";
-
-export type BotReactionInputKind = BotReactionKind | BotLegacyReactionKind;
-
-/** Which half of a handoff pair a face plays. Legacy send/receive imply the side. */
+/** Which half of a handoff pair a face plays. */
 export type BotReactionSide = "sender" | "recipient";
 
 /** Handoff glance direction: right in a horizontal lane, down in the vertical thread strip. */
@@ -111,8 +104,8 @@ export type BotReactionDirection = "right" | "down";
 export interface BotReaction {
   /** Event identity, for example a thread/bot/task id or an approval id. */
   id: string;
-  /** Canonical kind, or a legacy alias mapped onto one. */
-  kind: BotReactionInputKind;
+  /** Canonical reaction kind. */
+  kind: BotReactionKind;
   /** Attempt identity: a retry is a new event; reconnect, virtualization and replay are not. */
   attempt?: string;
   /** Meaningful phase for reading/building; one reaction per phase, not per tool call. */
@@ -136,7 +129,7 @@ export interface BotFaceProps {
   sunglasses?: boolean;
   state?: BotState;
   size?: BotSize;
-  shape?: BotShape;
+  shape?: BotFaceShape;
   color?: string;
   halo?: boolean;
   animated?: boolean;
@@ -164,7 +157,7 @@ export interface FocusedBotSession {
   id: string;
   role: BotRole;
   faceStyle?: BotFaceStyle;
-  shape?: BotShape;
+  shape?: BotFaceShape;
   color?: string;
   parentThreadId?: string;
   threadId?: string | null;

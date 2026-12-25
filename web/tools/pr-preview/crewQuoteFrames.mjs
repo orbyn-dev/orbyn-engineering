@@ -22,7 +22,7 @@ const attachmentRunningBotsRoute = {
   },
 };
 // A short, finished direct conversation: U2's reply at 10:41 with no pending approval or plan dock in the way.
-const quoteSessionRoute = {
+export const quoteSessionRoute = {
   route: "**/api/crew/threads/t-approval/session",
   json: {
     ...sessionFixture,

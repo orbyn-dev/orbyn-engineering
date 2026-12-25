@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { planRestoreWorkerLog } from "../../../../../../mock/crew/sessionViewGeneric.ts";
+import { planRestoreWorkerLog } from "../../../../../../mock/crew/sessionViewShared.ts";
 import { ContextEvidenceView } from "../ContextEvidenceView";
 import { contextEvidenceOf } from "../contextEvidence";
 

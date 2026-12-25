@@ -41,7 +41,7 @@ it("issues-views-empty: the menu says there are no saved views and Save is off w
   expect(menu.getByText("Nothing to save: no filters set and the default sort.")).toBeVisible();
   await user.keyboard("{Escape}");
   // A tab other than Open is something to save.
-  await user.click(screen.getByRole("button", { name: "Closed · 2" }));
+  await user.click(screen.getByRole("button", { name: "Closed 2" }));
   const again = await openMenu();
   expect(again.getByRole("button", { name: "Save current filters…" })).toBeEnabled();
   expect(again.queryByText(/Nothing to save/)).toBeNull();
@@ -57,7 +57,7 @@ it("issues-views-empty: a sort other than Updated counts as something to save", 
 
 it("issues-views-save: Save adds the view, stores the filters and not the tracker, and the control then reads its name", async () => {
   const { user, openMenu } = await open();
-  await user.click(screen.getByRole("button", { name: "Closed · 2" }));
+  await user.click(screen.getByRole("button", { name: "Closed 2" }));
   await user.type(screen.getByRole("searchbox", { name: "Search issues" }), "label:bug{Enter}");
   await gone();
   await user.click(screen.getByRole("button", { name: /^Tracker/ }));
@@ -75,7 +75,7 @@ it("issues-views-save: Save adds the view, stores the filters and not the tracke
 it("issues-views-save-refused: a name that is taken (ignoring case), empty or over 40 characters is said in one sentence and Save stays off", async () => {
   seed(view("My open bugs"));
   const { user, openMenu } = await open();
-  await user.click(screen.getByRole("button", { name: "Closed · 2" }));
+  await user.click(screen.getByRole("button", { name: "Closed 2" }));
   await user.click((await openMenu()).getByRole("button", { name: "Save current filters…" }));
   const save = screen.getByRole("button", { name: "Save" });
   expect(save).toBeDisabled();
@@ -99,7 +99,7 @@ it("issues-views-save-refused: a name that is taken (ignoring case), empty or ov
 it("issues-views-save-refused: at 20 views the form stays open with the limit sentence and Save off", async () => {
   seed(...Array.from({ length: 20 }, (_, index) => view(`View ${index + 1}`)));
   const { user, openMenu } = await open();
-  await user.click(screen.getByRole("button", { name: "Closed · 2" }));
+  await user.click(screen.getByRole("button", { name: "Closed 2" }));
   await user.click((await openMenu()).getByRole("button", { name: "Save current filters…" }));
   expect(screen.getByRole("alert")).toHaveTextContent("You have 20 saved views. Delete one to save another.");
   await user.type(screen.getByRole("textbox", { name: "Name" }), "One more");
@@ -147,7 +147,7 @@ it("issues-views-applied: Save as new view opens the name form, and changing the
   await user.click(within(await screen.findByRole("dialog", { name: "Tracker" })).getByRole("button", { name: /Linear/ }));
   await user.keyboard("{Escape}");
   expect(screen.getByRole("button", { name: "Views: Everything" })).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Closed · 0" }));
+  await user.click(screen.getByRole("button", { name: "Closed 0" }));
   await user.click((await openMenu()).getByRole("button", { name: "Save as new view…" }));
   await user.type(screen.getByRole("textbox", { name: "Name" }), "Closed ones");
   await user.click(screen.getByRole("button", { name: "Save" }));
@@ -195,7 +195,7 @@ it("issues-views-row-menu: Delete asks first, Cancel keeps the view, Delete remo
 
 it("issues-views-failed: when the browser refuses to keep the view the form stays open as typed, says so, and adds nothing", async () => {
   const { user, openMenu } = await open();
-  await user.click(screen.getByRole("button", { name: "Closed · 2" }));
+  await user.click(screen.getByRole("button", { name: "Closed 2" }));
   await user.click((await openMenu()).getByRole("button", { name: "Save current filters…" }));
   await user.type(screen.getByRole("textbox", { name: "Name" }), "Old bugs");
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("full", "QuotaExceededError"); });
@@ -225,7 +225,7 @@ it("issues-views-failed: an unreadable stored view is left out, the others work,
 it("issues-views-failed: stored text that is not a list is one unreadable view, never overwritten by a save, and Forget it clears it", async () => {
   window.localStorage.setItem(VIEWS_KEY, "{oops");
   const { user, openMenu } = await open();
-  await user.click(screen.getByRole("button", { name: "Closed · 2" }));
+  await user.click(screen.getByRole("button", { name: "Closed 2" }));
   const menu = await openMenu();
   expect(menu.getByText("1 saved view couldn’t be read and was left out.")).toBeVisible();
   await user.click(menu.getByRole("button", { name: "Save current filters…" }));

@@ -57,7 +57,7 @@ export interface InstanceStore {
 export function useProviderInstances(): InstanceStore {
   const scope = useSettingsScope();
   const preferences = useAsync("provider-instances", (signal) => queryPreferences({ scope: {}, keys: ["provider_instances"] }, signal), { keep: true });
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [conflict, setConflict] = useState(false);
+  const [busy, setBusy] = useState(false), [conflict, setConflict] = useState(false);
   const pending = useRef(false), mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const refresh = useWorkspace((state) => state.refreshEngines);
@@ -69,7 +69,7 @@ export function useProviderInstances(): InstanceStore {
   const disabled = ambiguous || busy || conflict || unavailable || preferences.status !== "ready" || preferences.refreshing || !row || !Array.isArray(row.value);
   const save = async (next: JsonValue[]): Promise<string | null> => {
     if (pending.current || disabled || !row || !preferences.data) return "Provider settings aren't ready yet.";
-    pending.current = true; setBusy(true); setError(null);
+    pending.current = true; setBusy(true);
     try {
       const changed = await updatePreferences({ scope: {}, membership_version: preferences.data.catalog.version,
         if_match: { provider_instances: row.revision }, edits: { provider_instances: { op: "set", value: next } } });
@@ -86,9 +86,9 @@ export function useProviderInstances(): InstanceStore {
   return {
     raw, instances, disabled, conflict,
     revision: row?.revision ?? null,
-    error: error ?? preferences.error?.message ?? null,
+    error: preferences.error?.message ?? null,
     save,
-    reload() { setConflict(false); setError(null); preferences.reload(); },
+    reload() { setConflict(false); preferences.reload(); },
   };
 }
 
@@ -168,7 +168,6 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   const close = () => { clearProviderDraft(draftSlot); onClose(); };
   const [reason, setReason] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [secretKeys, setSecretKeys] = useState<string[]>([]);
   const [savedAliases, setSavedAliases] = useState<string[] | null>(null);
   const [binding, setBinding] = useState<{ oldEndpoint: string; newEndpoint: string; oldHost: string; newHost: string; aliases: string[] } | null>(null);
   // Saving an endpoint edit waits for the binding read: a credential must never move before Orbyn knows its aliases.
@@ -181,10 +180,6 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
     const controller = new AbortController();
     setBindingLoaded(false);
     setBindingError(null);
-    api.instanceSecretKeys(instance.id, controller.signal).then(
-      (answer) => { if (!controller.signal.aborted) setSecretKeys(answer.keys); },
-      () => { if (!controller.signal.aborted) setSecretKeys([]); },
-    );
     // The binding lists every saved credential alias, including a Claude router token; it is authoritative.
     api.providerInstanceBinding(instance.id, controller.signal).then(
       (answer) => { if (!controller.signal.aborted) { setSavedAliases(answer.saved_credential_aliases); setBindingError(null); setBindingLoaded(true); } },
@@ -262,7 +257,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
   const oldEndpoint = (claudeDriver ? first.baseUrl : first.serverUrl).trim();
   const newEndpoint = (claudeDriver ? draft.baseUrl : draft.serverUrl).trim();
   const endpointChanged = !create && oldEndpoint !== newEndpoint;
-  const aliases = savedAliases ?? secretKeys;
+  const aliases = savedAliases ?? [];
   // Fields other than the endpoint; they are saved before the endpoint moves so a refused rebind never strands them.
   const otherChanged = !create && (first.name !== draft.name || first.accent !== draft.accent || first.program !== draft.program
     || first.compact !== draft.compact || first.configDir !== draft.configDir || first.args !== draft.args || first.launchArgs !== draft.launchArgs
@@ -298,7 +293,7 @@ export function InstanceEditor({ store, engines, instance, create, onClose, onSa
         ...(!otherChanged && store.revision ? { expected_revision: store.revision } : {}),
       });
       store.reload();
-      onSaved?.(result.instance as unknown as ProviderInstanceRecord);
+      onSaved?.(result.instance);
       setBinding(null);
       setSaving(false);
       close();

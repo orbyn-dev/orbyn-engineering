@@ -158,6 +158,7 @@ async fn worktree_follow_returns_immediately_and_streams_frames_once_async_setup
     assert_eq!(first.topic, topic);
     match first.body {
         Body::Event(payload) => assert_eq!(payload["branch"], "main"),
+        Body::RawThreadEvent(_) => panic!("expected value event, got raw thread event"),
         Body::Control(word, reason) => panic!("expected event, got control {word} {reason:?}"),
     }
     let closed = rx.recv().await.expect("closed frame when stream ends");

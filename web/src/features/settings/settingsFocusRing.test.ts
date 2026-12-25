@@ -75,12 +75,7 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
 
   it("fits the 2 px inset ring and transient halo inside the narrow 375 px gutter without clipping", () => {
     const phone = media(pages, 767);
-    const body = (() => {
-      for (const [, selectors = "", decls = ""] of phone.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-        if (selectors.trim() === ".settings-body") return decls;
-      }
-      return "";
-    })();
+    const body = rule(phone, ".settings-body");
     const bodyPadX = horizontalPadding(body);
     const anchored = rule(settings, '.settings-page [data-anchored="true"]');
     const marginInline = px(anchored, "margin-inline");
@@ -117,11 +112,8 @@ describe("the row an address names (pb-k55-row-anchor)", () => {
 describe("the narrow settings horizontal category strip (UX-060)", () => {
   it("hides the sidebar inside the 767px breakpoint and keeps strip targets >= 44px with inset focus rings", () => {
     const narrow = media(pages, 767);
-    const block = (selector: string) => {
-      for (const [, selectors = "", body = ""] of narrow.matchAll(/([^{}]+)\{([^{}]*)\}/g)) if (selectors.replace(/\s+/g, " ").trim() === selector) return body;
-      return "";
-    };
-    expect(block(".settings-page > .settings-side, .settings-page > .sidebar-rail-wrap")).toMatch(/display:\s*none/);
+    expect(rule(narrow, ".settings-page > .settings-side")).toMatch(/display:\s*none/);
+    expect(rule(narrow, ".settings-page > .sidebar-rail-wrap")).toMatch(/display:\s*none/);
     expect(rule(pages, ".settings-nav-strip")).toMatch(/overflow-x:\s*auto/);
     expect(rule(pages, ".settings-nav-strip")).toMatch(/scrollbar-width:\s*none/);
     expect(rule(pages, ".settings-nav-strip a")).toMatch(/min-height:\s*44px/);

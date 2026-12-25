@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { openPanelTab, startProject, type Service } from "./service";
+import { join } from "node:path";
+import { startProject, type Service } from "./service";
+import { openDevicesPanel, readDeviceToolCalls, writeFakeDeviceTool } from "./service/devices";
 
 /**
  * H24/H25: the fold, unfold, hinge angle and hinge preset controls against the real orbynd, with the shared fake
@@ -11,7 +12,6 @@ import { openPanelTab, startProject, type Service } from "./service";
  * iOS. The fixture stands in for the emulator: a real foldable emulator is not run here.
  */
 
-const FIXTURE = resolve(import.meta.dirname, "../../../crates/orbynd/tests/fixtures/devices-fake-tool.js");
 const SERIAL = "emulator-5554";
 
 let service: Service;
@@ -19,38 +19,8 @@ let bin = "";
 let stateDir = "";
 let threadId = "";
 
-function writeTool(tool: string): void {
-  const path = join(bin, tool);
-  if (process.platform === "win32") {
-    const node = process.execPath.replace(/%/g, "%%");
-    const fixture = FIXTURE.replace(/%/g, "%%");
-    const dir = stateDir.replace(/%/g, "%%");
-    writeFileSync(`${path}.cmd`, `@echo off\r\n"${node}" "${fixture}" ${tool} "${dir}" %*\r\n`);
-    return;
-  }
-  writeFileSync(path, `#!/bin/sh\nexec "${process.execPath}" "${FIXTURE}" ${tool} "${stateDir}" "$@"\n`);
-  chmodSync(path, 0o755);
-}
-
-interface ToolCall {
-  tool: string;
-  args: string[];
-}
-
-function calls(): ToolCall[] {
-  const path = join(stateDir, "calls.ndjson");
-  if (!existsSync(path)) return [];
-  return readFileSync(path, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .flatMap((line) => {
-      try {
-        return [JSON.parse(line) as ToolCall];
-      } catch {
-        return [];
-      }
-    });
-}
+const writeTool = (tool: string) => writeFakeDeviceTool(bin, stateDir, tool);
+const calls = () => readDeviceToolCalls(stateDir);
 
 /** How many times the fixture ran `adb` with exactly these arguments. */
 function adbCount(...args: string[]): number {
@@ -74,12 +44,7 @@ function resetDeviceState(mode: "flat" | "foldable"): void {
   writeFileSync(join(stateDir, "calls.ndjson"), "");
 }
 
-async function openDevices(page: Page) {
-  await page.goto(`${service.page}#/threads/${threadId}`);
-  await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
-  await page.addStyleTag({ content: ".dev-live{width:162px!important;height:360px!important}.dev-live-shot{width:100%!important;height:100%!important}" });
-  return openPanelTab(page, "Devices");
-}
+const openDevices = (page: Page) => openDevicesPanel(page, service.page, threadId);
 
 test.beforeAll(async () => {
   bin = mkdtempSync(join(tmpdir(), "orbyn-device-fold-bin-"));

@@ -5,6 +5,7 @@ import { api, ApiFailure } from "../../api/client";
 import type { EngineStatus, UsageReport } from "../../api/types";
 import { useWorkspace } from "../../product/state/workspace";
 import { UsagePage } from "./UsagePage";
+import { UsageView } from "./UsageView";
 
 const engine = (id: string, name: string): EngineStatus => ({
   id,
@@ -370,4 +371,56 @@ it("usage-env-details: Details lists each engine's folder, read count, unreadabl
   await userEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByRole("list", { name: "Scan details" })).toBeNull();
+});
+
+it("UsageView computes period dates using its now prop rather than drifting to wall-clock Date", () => {
+  const fixedNow = Date.UTC(2025, 0, 15, 12, 0, 0);
+  const fixedReport: UsageReport = {
+    host_id: "local",
+    scanned_at: "2025-01-15T12:00:00Z",
+    engines: [
+      {
+        engine: "claude",
+        status: "scanned",
+        files_scanned: 1,
+        files_skipped: 0,
+        history_path: null,
+        models: [
+          {
+            model: "local-model",
+            input_tokens: 150,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            estimated_cost: 0.01,
+            cost_split: null,
+            tiers: [{ tier: "standard", tokens: 150, estimated_cost: 0.01 }],
+            unpriced_tokens: 0,
+            days: [{ date: "2025-01-15", tokens: 150, estimated_cost: 0.01 }],
+          },
+        ],
+        days: [{ date: "2025-01-15", tokens: 150, estimated_cost: 0.01 }],
+      },
+    ],
+  };
+  const { container } = render(
+    <UsageView
+      report={fixedReport}
+      metric="tokens"
+      days={7}
+      only={null}
+      now={fixedNow}
+      nameOf={(id) => id}
+      onSaved={() => undefined}
+    />,
+  );
+  // Chart renders a bar rect and x-axis ticks anchored to fixedNow (2025-01-09..2025-01-15);
+  // if UsageView ignored `now`, 2025-01-15 would fall outside wall-clock dates with 0 bar rects.
+  const expectedTick = (iso: string) =>
+    new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }).toUpperCase();
+  const ticks = Array.from(container.querySelectorAll("text.usage-tick")).map((el) => el.textContent);
+  expect(ticks).toContain(expectedTick("2025-01-09"));
+  expect(ticks).toContain(expectedTick("2025-01-12"));
+  expect(ticks).toContain(expectedTick("2025-01-15"));
+  expect(container.querySelectorAll("rect.usage-bar")).toHaveLength(1);
 });

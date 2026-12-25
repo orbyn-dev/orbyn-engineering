@@ -221,11 +221,10 @@ export function ContextEvidenceView({
                       {receipt.at ? " · " + receipt.at : ""}
                     </small>
                     {(() => {
-                      const extra = receipt as typeof receipt & { selectionBasis?: unknown; purpose?: unknown };
                       const fallback = receiptBasis?.get(receipt.skillId);
-                      const basis = selectionBasisLabel(extra.selectionBasis ?? fallback?.basis);
-                      const rawBasis = selectionBasisRaw(extra.selectionBasis ?? fallback?.basis);
-                      const purpose = selectionPurpose(extra.purpose ?? fallback?.purpose);
+                      const basis = selectionBasisLabel(receipt.selectionBasis ?? fallback?.basis);
+                      const rawBasis = selectionBasisRaw(receipt.selectionBasis ?? fallback?.basis);
+                      const purpose = selectionPurpose(receipt.purpose ?? fallback?.purpose);
                       if (!basis && !purpose) return null;
                       return (
                         <small className="crew-explain-selection" data-selection-basis={rawBasis ?? undefined}>

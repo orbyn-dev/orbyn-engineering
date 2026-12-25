@@ -128,7 +128,7 @@ export function HistoryImportStep({
   // Before the person presses Import, no task exists: show what will be brought in and start nothing.
   // A remount with no sessions while a task runs must observe that task, not show a ready state, so it
   // falls through to the progress view below.
-  if (task === null && sessions.length > 0) {
+  if (task === null) {
     return (
       <>
         <h2 id="welcome-title" ref={heading} tabIndex={-1}>
@@ -143,13 +143,11 @@ export function HistoryImportStep({
     );
   }
 
-  // Render the running task's totals when one exists, so a remount with an empty prop still shows its
-  // real progress; fall back to this mount's own sessions before any task has started.
-  const total = task?.total ?? sessions.length;
-  const done = task?.done ?? 0;
-  const failed = task?.failed ?? 0;
+  const total = task.total;
+  const done = task.done;
+  const failed = task.failed;
   const settled = done + failed;
-  const complete = task ? task.complete : settled >= total;
+  const complete = task.complete;
   const percent = total === 0 ? 100 : Math.round((settled / total) * 100);
 
   return (

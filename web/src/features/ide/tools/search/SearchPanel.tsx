@@ -6,7 +6,7 @@ import type { SearchHit } from "../../../../generated/SearchHit";
 import { Button, IconButton } from "../../../../ui/controls";
 import { Dialog } from "../../../../ui/Dialog";
 import { FileTypeIcon } from "../../../content";
-import { errorText, nameOf, type CodeSession } from "../../session/codeSession";
+import { errorText, nameOf, parentDirOf, type CodeSession } from "../../session/codeSession";
 import {
   buildSearchRegex,
   extractSearchAnchors,
@@ -37,12 +37,6 @@ function renderHighlightedSnippet(text: string, spans: readonly [number, number]
   });
   if (cursor < text.length) parts.push(<Fragment key="tail">{text.slice(cursor)}</Fragment>);
   return parts;
-}
-
-function parentDirOf(path: string): string {
-  const parts = path.split("/");
-  parts.pop();
-  return parts.join("/");
 }
 
 export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPanelProps) {
@@ -84,11 +78,12 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
   const anchorKey = anchors.join("\0");
 
   useEffect(() => {
+    const activeAnchors = anchorKey ? anchorKey.split("\0") : [];
     if (!query || (useRegex && buildSearchRegex(query, { matchCase: false, wholeWord: false, useRegex: true }).error)) {
       setRawResult({ hits: [] });
       return;
     }
-    if (useRegex && anchors.length === 0) {
+    if (useRegex && activeAnchors.length === 0) {
       // Regex without a literal anchor (e.g. `\d+`): search open buffers so results stay responsive.
       const openHits: SearchHit[] = [];
       for (const doc of session.store.getState().docs) {
@@ -103,14 +98,14 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
     const ctrl = new AbortController();
     setRawResult({ hits: [], busy: true });
     const timer = setTimeout(() => {
-      if (anchors.length === 1) {
-        void session.api.search(anchors[0]!, true, ctrl.signal).then(
+      if (activeAnchors.length === 1) {
+        void session.api.search(activeAnchors[0]!, true, ctrl.signal).then(
           (response) => { if (!ctrl.signal.aborted) setRawResult(response); },
           (err) => { if (!ctrl.signal.aborted) setRawResult({ hits: [], error: errorText(err) }); },
         );
         return;
       }
-      void Promise.all(anchors.map((anchor) => session.api.search(anchor, true, ctrl.signal))).then(
+      void Promise.all(activeAnchors.map((anchor) => session.api.search(anchor, true, ctrl.signal))).then(
         (responses) => {
           if (ctrl.signal.aborted) return;
           const seen = new Set<string>();
@@ -134,7 +129,6 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
       ctrl.abort();
       clearTimeout(timer);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- anchorKey captures anchors contents cleanly.
   }, [query, useRegex, anchorKey, session, version]);
 
   const { groups, totalLines, regex, regexError, skippedLongLines } = useMemo(
@@ -202,7 +196,7 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
     || (rawResult.busy
       ? "Searching…"
       : isTruncated
-        ? `Partial results · ${totalLines} matching lines. Some files were skipped or a search limit was reached.`
+        ? `${totalLines}+ matches (limit reached)`
         : `${totalLines} matching line${totalLines === 1 ? "" : "s"}${groups.length > 0 ? ` in ${groups.length} file${groups.length === 1 ? "" : "s"}` : ""}`);
 
   return (
@@ -332,9 +326,11 @@ export function SearchPanel({ session, locked, reveal, focusTick = 0 }: SearchPa
                     <span className="code-search-line">{hit.line}</span>
                     <span className="code-search-snippet">{renderHighlightedSnippet(hit.text, hit.spans)}</span>
                   </button>
-                  <Button small tone="quiet" disabled={locked} onClick={() => { setPreview(hit); setFailure(""); }}>
-                    Preview
-                  </Button>
+                  {replacement.length > 0 && (
+                    <Button small tone="quiet" disabled={locked} onClick={() => { setPreview(hit); setFailure(""); }}>
+                      Preview
+                    </Button>
+                  )}
                 </div>
               ))}
             </div>

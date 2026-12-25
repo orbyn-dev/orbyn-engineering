@@ -7,8 +7,7 @@ import "../../styles/terminalInput.css";
 import "../../styles/panelStrip.css";
 import "../../styles/pages.css";
 export { UsagePage } from "./UsagePage";
-export { defaultProviderLabel, usageSpendSummary, type SpendProviderSummary, type UsageSpendSummary } from "./usageModel";
-export { openUsageSession } from "./usageNavigation";
+export { defaultProviderLabel, openUsageSession, usageSpendSummary, type SpendProviderSummary, type UsageSpendSummary } from "./usageModel";
 export {
   exhaustedUsageWindow,
   resetText,

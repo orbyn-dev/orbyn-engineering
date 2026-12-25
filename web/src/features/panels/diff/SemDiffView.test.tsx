@@ -9,7 +9,7 @@ import {
   deferredResponse,
   type FakeDiffServer,
 } from "./support/fakeDiffServer";
-import { SemDiffView, buildSemDiffParams } from "./SemDiffView";
+import { SemDiffView, buildSemDiffParams } from "../../../product/diff";
 
 const SAMPLE_DIFF: SemDiffResponse = {
   available: true,

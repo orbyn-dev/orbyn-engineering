@@ -53,6 +53,7 @@ fn offline_url(dir: &TempDir) -> String {
         .into_owned()
 }
 
+mod adopt_and_url;
 mod legacy;
 mod staging;
 mod upgrade;

@@ -50,9 +50,9 @@ import { useVisibleProjects, useWorkspace } from "../../product/state/workspace"
 import { TitleBar } from "../TitleBar";
 import { chatAddress } from "./navigation/surface";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
-import { useSidebarWidth } from "../../product/shell/sidebarWidth";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy panels barrel into initial boot
 import { useTerminalAttention } from "../../features/panels/terminal/attention/useAttention";
+import { AWAKE, registerRefresh } from "../../lib/dataRefresh";
 import { startAppDataRefresh } from "./dataRefresh";
 import { lastFull, loadAll, loadEngines } from "./loading";
 import { startShellPolling } from "./polling";
@@ -206,7 +206,7 @@ export function Shell() {
     };
   }, [integratedIde]);
   const collapsed = useUi((state) => state.sidebarCollapsed);
-  const sidebarWidth = useSidebarWidth();
+  const sidebarWidth = useUi((state) => state.sidebarWidth);
   const settingsWide = useMediaQuery("(min-width: 768px)");
   const behindSettings = useRef<PageRoute>({ name: "home" });
   const main = useRef<HTMLElement>(null);
@@ -269,14 +269,19 @@ export function Shell() {
     void loadAll();
     void loadEngines();
     const stopRefresh = startAppDataRefresh();
-    const stopPolling = startShellPolling();
+    const stopPolling = startShellPolling({ handleVisibility: false });
     // Coming back to the window: what changed while it was away, Git state included.
-    const onFocus = () => void loadAll(quickFocus(Date.now(), lastFull));
-    window.addEventListener("focus", onFocus);
+    const stopAwake = registerRefresh(
+      (what) => what === AWAKE,
+      (heard) => {
+        if (!heard.includes(AWAKE)) return;
+        void loadAll(quickFocus(Date.now(), lastFull));
+      },
+    );
     return () => {
       stopRefresh();
       stopPolling();
-      window.removeEventListener("focus", onFocus);
+      stopAwake();
     };
   }, []);
 
@@ -473,7 +478,7 @@ export function Shell() {
           // failure answer Escape, because the page that owns the key is not up in either.
           <ScreenBoundary screenKey={routeKey} onScreen={setSettingsOnPage} onClose={() => closeSettings(underneath)}>
             <Suspense fallback={<SettingsLoading onClose={() => closeSettings(underneath)} />}>
-              <SettingsPage section={route.section} sub={route.sub} unknown={route.unknown} row={route.row} onClose={() => closeSettings(underneath)} />
+              <SettingsPage section={route.section} unknown={route.unknown} row={route.row} onClose={() => closeSettings(underneath)} />
               <ScreenPainted screenKey={routeKey} onScreen={setSettingsOnPage} />
             </Suspense>
           </ScreenBoundary>
@@ -512,7 +517,7 @@ export function Shell() {
                 >
                   <PaneSplitter
                     orientation="vertical"
-                    label="Resize docked thread"
+                    label="Resize docked chat"
                     onDelta={(delta) => setThreadDockWidth((prev) => clampThreadDockWidth(prev - delta))}
                     onResizeEnd={() => writeStoredThreadDockWidth(threadDockWidthRef.current)}
                   />

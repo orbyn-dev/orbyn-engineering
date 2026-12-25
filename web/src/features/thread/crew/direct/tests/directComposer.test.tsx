@@ -1,14 +1,10 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Thread } from "../../../../../api/types";
 import type { DirectBotMessage } from "../../../../../generated/DirectBotMessage";
-import type { DirectBotAction } from "../../../../../generated/DirectBotAction";
 import type { DirectBotMessageStatus } from "../../../../../generated/DirectBotMessageStatus";
 import { useComposerChips } from "../../../../../product/state/composerChipStore";
 import { useConnection } from "../../../../../product/state/connection";
 import { useUi } from "../../../../../product/state/ui";
-import { useWorkspace } from "../../../../../product/state/workspace";
 import {
   DIRECT_DRAFT_STORE_KEY,
   clearDirectStoreForTest,
@@ -20,54 +16,28 @@ import {
   type DirectQuote,
 } from "../directStore";
 import { directQuoteBlock, directQuoteKey, quoteChipHeader } from "../directQuote";
-import { DirectComposer, type DirectComposerProps } from "../DirectComposer";
-
-const parent: Thread = {
-  id: "lead",
-  project_id: "p1",
-  title: "Remember notifications",
-  engine: "claude",
-  model: "sonnet-4-6",
-  cwd: "/repo",
-  worktree: null,
-  skill_profile: null,
-  scratch: false,
-  created_at: "2026-12-16T09:00:00Z",
-  updated_at: "2026-12-16T10:00:00Z",
-  active_run: null,
-  last_run_state: null,
-};
+import {
+  directMessageFor,
+  directTextbox as textbox,
+  installDirectComposerFetch,
+  json,
+  renderDirectComposer as setup,
+  type DirectPostBody,
+} from "../../support/directComposerHarness";
 
 interface PostRecord {
-  body: { project_id: string; client_message_id: string; text: string; action: DirectBotAction; attachment_ids?: string[] };
+  body: DirectPostBody;
 }
 
 let posts: PostRecord[];
 let gets: number;
 let uploads: string[];
 let serverMessages: DirectBotMessage[];
-let postHandler: (body: PostRecord["body"]) => Promise<Response> | Response;
+let postHandler: (body: DirectPostBody) => Promise<Response> | Response;
 let uploadHandler: ((name: string) => Promise<Response> | Response) | null;
 
-function messageFor(body: PostRecord["body"], status: DirectBotMessageStatus, reason: string | null = null): DirectBotMessage {
-  return {
-    id: "m-" + body.client_message_id,
-    thread_id: "lead",
-    project_id: "p1",
-    bot_id: "U2",
-    client_message_id: body.client_message_id,
-    action: body.action,
-    status,
-    attachments: [],
-    task_id: null,
-    worker_thread_id: null,
-    reason,
-    created_at: "2026-12-16T10:00:00Z",
-    updated_at: "2026-12-16T10:00:00Z",
-  };
-}
-
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const messageFor = (body: DirectPostBody, status: DirectBotMessageStatus, reason: string | null = null) =>
+  directMessageFor(body, status, "U2", reason);
 
 beforeEach(() => {
   posts = [];
@@ -76,44 +46,22 @@ beforeEach(() => {
   serverMessages = [];
   uploadHandler = null;
   postHandler = (body) => json({ message: messageFor(body, "queued"), replayed: false, delegated_bots: [] });
-  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
-    const method = init?.method ?? "GET";
-    if (input === "/api/crew/threads/lead/bots/U2/attachments") {
-      return json({ supported: true, kinds: ["file", "image"], max_count: 10, max_image_bytes: 10_485_760, max_file_bytes: 52_428_800, max_total_bytes: 83_886_080 });
-    }
-    if (input.startsWith("/api/threads/lead/attachments")) {
-      const name = new URL(input, "http://local").searchParams.get("name") ?? "file";
+  installDirectComposerFetch({
+    onGet: () => { gets += 1; },
+    getMessages: () => serverMessages,
+    onUpload: (name) => {
       uploads.push(name);
       if (uploadHandler) return uploadHandler(name);
       return json({ id: "att-" + uploads.length, thread_id: "lead", name, mime: "", size: 1, created_at: "2026-12-16T10:00:00Z" }, 201);
-    }
-    if (input === "/api/crew/threads/lead/bots/U2/messages") {
-      if (method === "GET") {
-        gets += 1;
-        return json({ thread_id: "lead", bot_id: "U2", messages: serverMessages });
-      }
-      const body = JSON.parse(String(init?.body ?? "{}")) as PostRecord["body"];
+    },
+    onPost: (body) => {
       posts.push({ body });
-      const response = await postHandler(body);
-      // The service stores the durable record before answering; the next GET sees it.
-      try {
-        const parsed = (await response.clone().json()) as { message?: DirectBotMessage };
-        if (parsed.message) {
-          const stored = parsed.message;
-          serverMessages = [...serverMessages.filter((entry) => entry.client_message_id !== stored.client_message_id), stored];
-        }
-      } catch {
-        // Error bodies carry no record.
-      }
-      return response;
-    }
-    return json({ code: "not_found", message: "Not found" }, 404);
-  }));
-  clearDirectStoreForTest();
-  useComposerChips.setState({ chips: {} });
-  useUi.setState({ panelOpen: true, panelTab: "bot:U2", drafts: {} });
-  useWorkspace.setState({ threads: { lead: parent }, missingThreads: {} });
-  useConnection.setState({ offline: false, serviceDown: false, crewPreview: true });
+      return postHandler(body);
+    },
+    onStored: (stored) => {
+      serverMessages = [...serverMessages.filter((entry) => entry.client_message_id !== stored.client_message_id), stored];
+    },
+  });
 });
 
 afterEach(() => {
@@ -121,32 +69,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   clearDirectStoreForTest();
 });
-
-function setup(props: Partial<DirectComposerProps> = {}) {
-  const user = userEvent.setup();
-  const onStop = vi.fn();
-  const onRefreshBots = vi.fn();
-  const onSent = vi.fn();
-  const view = render(
-    <DirectComposer
-      threadId="lead"
-      projectId="p1"
-      botId="U2"
-      botName="U2"
-      botState="dormant"
-      hasSession={false}
-      workerThreadId={null}
-      attemptId={null}
-      onStop={onStop}
-      onRefreshBots={onRefreshBots}
-      onSent={onSent}
-      {...props}
-    />,
-  );
-  return { ...view, user, onStop, onRefreshBots, onSent };
-}
-
-const textbox = () => screen.getByRole("textbox") as HTMLTextAreaElement;
 
 describe("DirectComposer", () => {
   it("uses one clean message input with an Ask Chief instead chip and keeps independent drafts per route", async () => {

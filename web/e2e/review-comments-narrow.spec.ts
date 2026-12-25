@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { boxOf } from "./support/layout";
 
 /**
  * Frame "Review and comments: narrow panel", measured in a real layout at 320 px (the jsdom ReviewPanel tests have no layout).
@@ -8,14 +9,6 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
  */
 
 const LONG = "crates/orbyn-core/tests/approval_expiry_with_a_long_test_file_name_to_check_row_wrapping.rs";
-
-type Box = { x: number; y: number; width: number; height: number };
-
-async function boxOf(locator: Locator): Promise<Box> {
-  const box = await locator.boundingBox();
-  expect(box, "the element has a box").not.toBeNull();
-  return box!;
-}
 
 async function openTab(page: Page, name: RegExp) {
   const tab = page.getByRole("tab", { name });

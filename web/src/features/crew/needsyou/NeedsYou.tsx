@@ -120,7 +120,7 @@ function ActionButton({ item, action, handlers }: { item: NeedsItem; action: Nee
 }
 
 /** One item of the inbox as a row: bot face, status, what it is, who asked, the risk in words, what waiting costs, and its actions. */
-export function NeedsRow({ item, handlers }: { item: NeedsItem; rank?: number; handlers: NeedsActions }) {
+export function NeedsRow({ item, handlers }: { item: NeedsItem; handlers: NeedsActions }) {
   const animated = useUi((state) => state.botAnimations);
   const global = useCrewProfiles((state) => state.global);
   const projectProfile = useCrewProfiles((state) => (item.project ? state.projects[item.project] : undefined));
@@ -283,7 +283,7 @@ export function NeedsList({ items, unscopedAt, requestId, narrow, handlers, labe
   ) : (
     <ol ref={list} onFocusCapture={rememberFocus} className="ny-list" aria-label={label}>
       {errors.map((source) => <SourceErrorRow key={source} source={source} onRetry={onRetry} />)}
-      {items.map((item, index) => <Fragment key={item.id}>{index === unscopedAt ? <li role="presentation" className="ny-note">No project assigned</li> : null}<NeedsRow item={item} rank={index + 1} handlers={handlers} /></Fragment>)}
+      {items.map((item, index) => <Fragment key={item.id}>{index === unscopedAt ? <li role="presentation" className="ny-note">No project assigned</li> : null}<NeedsRow item={item} handlers={handlers} /></Fragment>)}
     </ol>
   );
 }

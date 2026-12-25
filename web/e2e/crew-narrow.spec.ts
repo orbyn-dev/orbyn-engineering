@@ -22,13 +22,11 @@ const ONE_ROW = 40;
 
 /**
  * What each page draws at a wide window: the tile columns the drawing gives it, and whether its
- * header row fits on one line there. `0` columns leaves the count to the page (the dashboard's
- * tile row draws as many columns as it has figures). A page whose header already takes two rows at
- * 1280 px (the report's five items) says so.
+ * header row wraps at narrow width.
  */
 const PAGES = [
-  { name: "the review coverage page", route: "#/settings/crew/capacity/coverage?repo=p-app", scenario: "crew-capacity", wideColumns: 3, wraps: true, oneRowWide: true },
-  { name: "the escape log", route: "#/settings/crew/escapes?repo=p-app", scenario: "crew-escapes", wideColumns: 4, wraps: false, oneRowWide: true },
+  { name: "the review coverage page", route: "#/settings/crew/capacity/coverage?repo=p-app", scenario: "crew-capacity", wideColumns: 3, wraps: true },
+  { name: "the escape log", route: "#/settings/crew/escapes?repo=p-app", scenario: "crew-escapes", wideColumns: 4, wraps: false },
 ] as const;
 
 async function openCrew(page: Page, route: string, scenario: string) {
@@ -51,15 +49,11 @@ async function boxes(page: Page) {
       }));
     const frame = document.querySelector(".cx-frame");
     if (!(frame instanceof HTMLElement)) throw new Error("no .cx-frame");
-    const style = getComputedStyle(frame);
     const doc = document.documentElement;
     return {
       sideways: doc.scrollWidth - doc.clientWidth,
-      sheet: frame.classList.contains("cx-sheetpage"),
-      padding: { left: parseFloat(style.paddingLeft), right: parseFloat(style.paddingRight) },
       tiles: [...grids(".cx-t15map"), ...grids(".cx-t10g")],
       headers: grids(".cx-t10hd"),
-      two: grids(".cx-t14two"),
     };
   });
 }
@@ -71,7 +65,7 @@ function expectNoSidewaysScroll(measured: { sideways: number }) {
 
 /**
  * Every tile keeps the 150 px floor inside its grid, and the row holds the columns it draws:
- * one on a narrow page, and `columns` on a wide one (`0` leaves the count to the page).
+ * one on a narrow page, and `columns` on a wide one.
  */
 function expectTiles(tiles: { box: { right: number; width: number }; children: { left: number; right: number; width: number }[] }[], columns: number) {
   expect(tiles.length, "tile grids on the page").toBeGreaterThan(0);
@@ -82,7 +76,6 @@ function expectTiles(tiles: { box: { right: number; width: number }; children: {
       expect(child.right, "a tile past its grid").toBeLessThanOrEqual(tile.box.right + 1);
     }
     const lefts = new Set(tile.children.map((child) => Math.round(child.left))).size;
-    if (columns === 0) continue;
     expect(lefts, "tile columns").toBe(Math.min(columns, tile.children.length));
   }
 }
@@ -97,7 +90,7 @@ function expectHeaders(headers: { box: { right: number; width: number }; childre
   }
 }
 
-for (const { name, route, scenario, wideColumns, wraps, oneRowWide } of PAGES) {
+for (const { name, route, scenario, wideColumns, wraps } of PAGES) {
   test(`${name} keeps one tile column and a wrapped header at ${NARROW}px`, async ({ page }) => {
     await page.setViewportSize({ width: NARROW, height: 900 });
     await openCrew(page, route, scenario);
@@ -123,7 +116,7 @@ for (const { name, route, scenario, wideColumns, wraps, oneRowWide } of PAGES) {
     expectTiles(measured.tiles, wideColumns);
     expectHeaders(measured.headers);
     for (const header of measured.headers) {
-      if (oneRowWide) expect(header.box.height, "the header wrapped with room to spare").toBeLessThanOrEqual(ONE_ROW);
+      expect(header.box.height, "the header wrapped with room to spare").toBeLessThanOrEqual(ONE_ROW);
     }
   });
 }
@@ -155,14 +148,12 @@ async function escapeDetailBoxes(page: Page) {
       const rect = node.getBoundingClientRect();
       return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width };
     };
-    const body = document.querySelector(".cx-t14two");
     const doc = document.documentElement;
     const row = document.querySelector(".cx-t14tl > div:not(.cx-h)");
     return {
       sideways: doc.scrollWidth - doc.clientWidth,
       timeline: box(document.querySelector(".cx-t14tl")),
       column: box(document.querySelector(".cx-t14col")),
-      body: box(body),
       time: box(row?.querySelector(".cx-t") ?? null),
       text: box(row?.lastElementChild ?? null),
       page: box(document.querySelector(".cx-t14pg")),

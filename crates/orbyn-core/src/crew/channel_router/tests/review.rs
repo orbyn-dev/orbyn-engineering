@@ -284,3 +284,43 @@ fn cancelled_review_and_tester_completion_never_supply_a_checks_result() {
         Err(CoreError::Invalid(ref msg)) if msg.contains("IndependentReviewGate")
     ));
 }
+
+#[test]
+fn report_builder_task_overwrites_stale_report_when_task_is_redispatched() {
+    let sched = Arc::new(BotDrainScheduler::new());
+    let svc = ThreadChannelService::new(sched.clone());
+    let profile = ready_profile();
+    let global = CrewGlobalSettings::default();
+    let thread = "th-redispatch-report";
+
+    let mut req = post_req("@builder implement feature");
+    req.estimated_files = Some(2);
+    svc.post(thread, &req, &profile, &global).unwrap();
+    let task_id = svc
+        .thread_bots(thread)
+        .bots
+        .into_iter()
+        .find(|b| b.bot_id == "builder")
+        .unwrap()
+        .active_task_id
+        .unwrap();
+    sched.try_acquire(thread, "builder", 4).unwrap();
+    sched.grant_execution(thread, "builder").unwrap();
+    let snap = sched.complete_turn(thread, "builder").unwrap();
+    svc.sync_bot_finished(thread, "builder", &snap, "Done".into(), None, None);
+    svc.report_builder_task(thread, &task_id, "child-1", None)
+        .unwrap();
+    assert_eq!(svc.review_scope(thread).unwrap().1, vec!["child-1"]);
+
+    // Re-dispatch the same builder task via `reply_to_task_id` and report a new child thread.
+    let mut reply = post_req("follow-up fix");
+    reply.reply_to_task_id = Some(task_id.clone());
+    svc.post(thread, &reply, &profile, &global).unwrap();
+    sched.try_acquire(thread, "builder", 4).unwrap();
+    sched.grant_execution(thread, "builder").unwrap();
+    let snap2 = sched.complete_turn(thread, "builder").unwrap();
+    svc.sync_bot_finished(thread, "builder", &snap2, "Done".into(), None, None);
+    svc.report_builder_task(thread, &task_id, "child-2", None)
+        .unwrap();
+    assert_eq!(svc.review_scope(thread).unwrap().1, vec!["child-2"]);
+}

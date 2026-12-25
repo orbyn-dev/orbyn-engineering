@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../mock/api";
-import { arrangeTimeline, groupWork } from "../../product/timeline/timeline";
+import { groupWork } from "../../product/timeline/timeline";
 import type { ToolItem } from "../../product/timeline/types";
 import { forgetOpenState, OpenStateScope } from "../../ui/openState";
 import { codeRun } from "../../../mock/codemode";
@@ -11,8 +11,6 @@ import { TimelineRow } from "../thread/timeline/items";
 import { TimelineThread } from "../thread/timeline/timelineThread";
 import { resetCodeRuns } from "./useCodeRun";
 import type { CodeRunCall, CodeRunRecord } from "./types";
-
-void arrangeTimeline;
 
 const NAME = "mcp__orbyn_engineering__orbyn_code_run";
 const SCRIPT = [

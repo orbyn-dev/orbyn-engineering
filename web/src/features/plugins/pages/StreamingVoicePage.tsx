@@ -12,7 +12,6 @@ import { VoicePickerContent, useLiveVoiceCallStore, validateVoiceHotkey } from "
 import { routeHref } from "../../../product/state/route";
 import { Button } from "../../../ui/controls";
 import { NativeSelect, StatusPill, ToggleSwitch } from "../../../ui/native";
-import type { ApiFailure } from "../api";
 import { usePluginsStore } from "../state/pluginsStore";
 import { PluginDetailChrome } from "../ui/PluginDetailChrome";
 
@@ -112,9 +111,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
   const voice = usePluginsStore((state) => state.overview?.voice ?? DEFAULT_VOICE);
   const overviewLoaded = usePluginsStore((state) => state.overview !== null);
   const voiceStatus = usePluginsStore((state) => state.voiceStatus);
-  const voiceStatusError = usePluginsStore(
-    (state) => (state as { voiceStatusError?: ApiFailure | null }).voiceStatusError ?? null,
-  );
+  const voiceStatusError = usePluginsStore((state) => state.voiceStatusError);
   const saving = usePluginsStore((state) => state.savingIds.streaming_voice === true);
   const storeError = usePluginsStore((state) => state.error);
   const loadOverview = usePluginsStore((state) => state.loadOverview);
@@ -255,13 +252,6 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
         void togglePlugin("streaming_voice", next);
       }}
     >
-      <div className="plugins-banner" role="status">
-        <span>
-          Streaming Voice is off by default and decoupled from Computer Use (Beta) — enabling or
-          disabling one never changes the other.
-        </span>
-      </div>
-
       {storeError ? (
         <div className="plugins-banner plugins-banner-err" role="alert">
           <span>{storeError.message}</span>
@@ -326,10 +316,6 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             </strong>
           </div>
           <div className="plugins-kv-item">
-            <span>Model name</span>
-            <strong className="mono">{voiceStatus?.model_name ?? "—"}</strong>
-          </div>
-          <div className="plugins-kv-item">
             <span>Listening</span>
             <strong>
               {statusFailureMessage
@@ -340,6 +326,16 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
             </strong>
           </div>
         </div>
+
+        {voiceStatus?.model_name ? (
+          <details className="plugins-diagnostics">
+            <summary>Diagnostics</summary>
+            <div className="plugins-diagnostics-body">
+              <span>Model</span>
+              <code className="mono">{voiceStatus.model_name}</code>
+            </div>
+          </details>
+        ) : null}
 
         {statusFailureMessage ? (
           <div className="plugins-banner plugins-banner-err" role="alert">
@@ -388,7 +384,7 @@ export function StreamingVoicePage({ descriptor }: { descriptor?: PluginDescript
           </a>
         </div>
 
-        <VoicePickerContent title="Curated voices" />
+        <VoicePickerContent title="Curated voices" voiceEnabled={voice.enabled} />
       </section>
 
       <section className="plugins-detail-card" aria-label="Shortcut and behavior">

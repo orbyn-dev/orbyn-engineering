@@ -69,10 +69,6 @@ fn settings_from_body(body: &InvokeBody) -> Result<Settings, &'static str> {
     }
 }
 
-fn settings_from(request: Request<'_>) -> Result<Settings, &'static str> {
-    settings_from_body(request.body())
-}
-
 #[tauri::command]
 pub fn snapshot_state(
     window: WebviewWindow,
@@ -91,7 +87,7 @@ pub async fn snapshot_configure(
     request: Request<'_>,
 ) -> Result<SnapShotState, &'static str> {
     require_caller(&window)?;
-    let settings = settings_from(request)?;
+    let settings = settings_from_body(request.body())?;
     tauri::async_runtime::spawn_blocking(move || {
         let snapshot = app.state::<SnapShot>();
         snapshot.configure(&app, settings)

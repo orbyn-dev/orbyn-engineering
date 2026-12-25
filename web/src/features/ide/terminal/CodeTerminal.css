@@ -3,7 +3,7 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--color-raised);
+  background: var(--color-background);
   color: var(--color-text);
   border-top: 1px solid var(--color-border);
   font-size: var(--text-small);
@@ -68,7 +68,7 @@
   z-index: 1;
   height: 31px;
   margin-bottom: -1px;
-  background: var(--color-raised);
+  background: var(--color-background);
   box-shadow:
     inset 1px 0 0 var(--color-divider),
     inset -1px 0 0 var(--color-divider),
@@ -285,7 +285,7 @@ input.code-pty-rename-input:focus-visible {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  background: var(--color-raised);
+  background: var(--color-background);
 }
 .code-pty-empty {
   display: flex;
@@ -303,7 +303,7 @@ input.code-pty-rename-input:focus-visible {
   min-height: 0;
   padding: 6px 8px;
   overflow: hidden;
-  background: var(--color-raised);
+  background: var(--color-background);
 }
 .code-pty-mount {
   flex: 1;
@@ -314,16 +314,16 @@ input.code-pty-rename-input:focus-visible {
   padding: 0;
   margin: 0;
   overflow: hidden;
-  background: var(--color-raised);
+  background: var(--color-background);
   font-family: var(--font-mono);
   font-variant-ligatures: none;
 }
 .code-pty-mount .xterm {
-  background-color: var(--color-raised);
+  background-color: var(--color-background);
 }
 .code-pty-mount .xterm-viewport {
   overscroll-behavior: contain;
-  background-color: var(--color-raised) !important;
+  background-color: var(--color-background) !important;
 }
 
 @container (max-width: 560px) {

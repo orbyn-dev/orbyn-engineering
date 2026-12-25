@@ -112,8 +112,8 @@ describe("a deep link to a row (pb-k55-row-anchor)", () => {
     });
     try {
       window.location.hash = "#/settings/general/quick-launcher";
-      const first = render(<SettingsPage section="maintenance" row="quick-launcher" onClose={() => undefined} />);
-      await waitFor(() => expect(window.location.hash).toBe("#/settings/maintenance/quick-launcher"));
+      const first = render(<SettingsPage section="keybindings" row="quick-launcher" onClose={() => undefined} />);
+      await waitFor(() => expect(window.location.hash).toBe("#/settings/keybindings/quick-launcher"));
       await waitFor(() => expect(ringed()?.id).toBe("keybindings-quick-launcher"));
       expect(screen.queryByText(/This setting is unavailable/i)).toBeNull();
       first.unmount();

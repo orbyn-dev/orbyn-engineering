@@ -87,7 +87,7 @@ beforeEach(() => {
                   ? answers.capacity
                   : { status: 404 };
       if (hold && url.includes("/api/crew/capacity/coverage") && new URL(url, "http://x").searchParams.get("project") === hold.project) return hold.answer;
-      if (answer === "never") return new Promise<Response>(() => undefined);
+      if (answer === "never") return new Promise<Response>((_r, reject) => { init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true }); });
       // The device lost its network: `request` turns this into its own network failure.
       if (answer === "reject") throw new TypeError("Failed to fetch");
       return new Response(answer.body === undefined ? null : JSON.stringify(answer.body), { status: answer.status });
@@ -334,7 +334,7 @@ describe("Review capacity on the real routes", () => {
     render(<LiveCapacity view="settings" />);
     expect(await screen.findByText("No sampling plan to show")).toBeInTheDocument();
     expect(screen.getByText("Review a sample")).toBeInTheDocument();
-    expect(screen.getByText("What the limit does and doesn’t do")).toBeInTheDocument();
+    expect(screen.queryByText("What the limit does and doesn’t do")).toBeNull();
   });
 
   it("keeps the title and the intro while it reads and when the read fails", async () => {

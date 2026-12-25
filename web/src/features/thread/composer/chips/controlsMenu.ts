@@ -1,6 +1,7 @@
 import type { ModelInfo, PermissionMode, Thread } from "../../../../api/types";
+import { ACCESS } from "../../../../product/composer/access";
 import type { MenuItem } from "../../../../ui/Menu";
-import { ACCESS, type AccessView, type useTraitsMenu } from "./ComposerTraits";
+import type { AccessView, useTraitsMenu } from "./ComposerTraits";
 import { effortButton, toolbarModel } from "../composerConstants";
 
 /** The footer's controls, folded into one menu on a narrow composer. */

@@ -443,8 +443,8 @@ pub(super) fn parse_elicitation_form(params: &Value) -> Option<(Vec<Question>, V
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| key.clone()),
             question: text(field, "description")
-                .or_else(|| text(field, "title"))
                 .filter(|s| !s.is_empty())
+                .or_else(|| text(field, "title").filter(|s| !s.is_empty()))
                 .unwrap_or_else(|| key.clone()),
             options: q_options,
             multi_select: false,

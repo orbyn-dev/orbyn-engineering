@@ -17,33 +17,29 @@ describe("direct bot model", () => {
   it("offers steer with explicit queue and Stop while a bot is running", () => {
     const model = botDirectModel("U2", "executing", false);
     expect(model).toMatchObject({
-      mode: "running",
       primary: "steer",
       primaryLabel: "Steer U2",
-      secondary: "queue",
-      secondaryLabel: "Queue for U2",
       canStop: true,
       readOnly: false,
     });
-    expect(model.enterHint).toBe("Press Enter to steer U2.");
+    expect(model.statusLine).toBe("Steer now or queue for later.");
   });
 
   it("queues while a bot is queued and continues while paused or dormant with a session", () => {
     expect(botDirectModel("U2", "queued", false)).toMatchObject({ primary: "queue", primaryLabel: "Queue for U2", canStop: false });
     const paused = botDirectModel("U2", "paused", true);
-    expect(paused).toMatchObject({ mode: "paused", primary: "continue", primaryLabel: "Continue U2", secondary: null });
+    expect(paused).toMatchObject({ primary: "continue", primaryLabel: "Continue U2", readOnly: false, canStop: false });
     expect(paused.statusLine).toContain("cannot answer the pending approval");
     const stopped = botDirectModel("U2", "dormant", true);
-    expect(stopped).toMatchObject({ mode: "dormant", primary: "continue", secondary: "send", secondaryLabel: "Send as new message" });
+    expect(stopped).toMatchObject({ primary: "continue", primaryLabel: "Continue U2", readOnly: false });
     expect(stopped.statusLine).toContain("It won’t start a replacement attempt.");
     const fresh = botDirectModel("U2", "dormant", false);
-    expect(fresh).toMatchObject({ primary: "send", primaryLabel: "Send to U2", secondary: null });
-    expect(fresh.ariaLabel).toBe("Message U2");
+    expect(fresh).toMatchObject({ primary: "send", primaryLabel: "Send to U2", readOnly: false });
   });
 
   it("keeps a retired session read-only with no direct action", () => {
     const retired = botDirectModel("U2", "retired", true);
-    expect(retired).toMatchObject({ mode: "retired", readOnly: true, primary: null, canStop: false });
+    expect(retired).toMatchObject({ readOnly: true, primary: null, canStop: false });
     expect(retired.statusLine).toContain("read-only");
     expect(retired.statusLine).toContain("Viewing starts no run");
   });

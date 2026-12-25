@@ -532,3 +532,37 @@ async fn external_and_hosted_hooks_wrap_only_the_deepseek_agent() {
         "non-DeepSeek hosted agents are untouched"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn watch_offloads_zstd_session_log_reads_off_tokio_worker() {
+    let worker_tid = std::thread::current().id();
+    let temp = TempDir::new();
+    let home = temp.path().join("dsh-home");
+    let cwd = temp.path().join("repo");
+    fs::create_dir_all(&cwd).unwrap();
+    write_log(&home, &cwd, SESSION, &[header(SESSION)], true);
+    let appended = vec![header(SESSION), summary_row(2, "c-offload", true, &[1], 50)];
+
+    *LAST_WATCH_READ_THREAD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    let (tx, rx) = mpsc::channel(64);
+    let events = run_once(
+        watch(tx, home.clone(), cwd.clone()),
+        rx,
+        &home,
+        &cwd,
+        &appended,
+    )
+    .await;
+    assert_eq!(compacted_values(&events).len(), 1);
+    let read_tid = *LAST_WATCH_READ_THREAD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert!(read_tid.is_some(), "watch must read session log");
+    assert_ne!(
+        read_tid,
+        Some(worker_tid),
+        "watch must offload zstd log I/O off the Tokio worker thread"
+    );
+}

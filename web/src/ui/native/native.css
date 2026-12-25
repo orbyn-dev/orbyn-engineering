@@ -118,7 +118,7 @@
   padding: 4px 8px 8px 28px;
 }
 
-/* StatusPill — 100% borderless whisper-soft translucent fills */
+/* StatusPill — monochrome ink for neutral/working/done, amber for waiting, red for failed */
 .native-status-pill {
   display: inline-flex;
   align-items: center;
@@ -128,7 +128,7 @@
   height: 20px;
   padding: 0 8px;
   border-radius: var(--radius-pill);
-  border: none;
+  border: 1px solid transparent;
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
@@ -152,17 +152,19 @@
 }
 
 .native-status-pill-working {
-  background: var(--color-blueSoft);
-  color: var(--color-blue);
+  background: var(--color-selected);
+  color: var(--color-text);
+  border-color: var(--color-borderStrong);
 }
 
 .native-status-pill-working .native-status-pill-dot {
-  background: var(--color-blueSolid);
+  background: var(--color-text);
 }
 
 .native-status-pill-done {
-  background: var(--color-greenSoft);
-  color: var(--color-green);
+  background: var(--color-sunken);
+  color: var(--color-text);
+  border-color: var(--color-border);
 }
 
 .native-status-pill-waiting {
@@ -237,7 +239,7 @@
 }
 
 .native-usage-meter-fill-normal {
-  background: var(--color-blueSolid);
+  background: var(--color-textSoft);
 }
 
 .native-usage-meter-fill-warn {

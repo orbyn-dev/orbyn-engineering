@@ -117,12 +117,12 @@ impl Core {
                 .map(|b| b.role)
         });
         // Only enforce strict read-only Tester mode on active goal `"check"` steps so non-goal
-        // Tester delegations can still write/run tests. Reviewers are always read-only.
+        // Tester delegations can still write/run tests. Reviewers and Researchers are always read-only.
         let read_only_step_kind = match active_goal_step_kind.as_deref() {
             Some("check") => Some("check"),
             Some("review") => Some("review"),
             _ => match resolved_role {
-                Some(CrewBotRole::Reviewer) => Some("review"),
+                Some(CrewBotRole::Reviewer | CrewBotRole::Researcher) => Some("review"),
                 _ => None,
             },
         };

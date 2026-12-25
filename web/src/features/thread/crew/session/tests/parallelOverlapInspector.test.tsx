@@ -330,7 +330,7 @@ describe("SessionPanel parallel overlap & blocker inspector (#4286)", () => {
     expect(strip).toHaveTextContent("2 waiting");
     expect(strip).toHaveTextContent("1 queued");
     expect(strip).toHaveTextContent(/Overlap/);
-    expect(strip).toHaveTextContent(/Stop scope: open a worker’s conversation to stop one worker only, or use Stop all in the thread header to stop the parallel run \(2 active\)/);
+    expect(strip).toHaveTextContent(/Stop all below · open a worker to stop one\./);
 
     const depChain = within(strip).getByLabelText("Dependency chain");
     expect(depChain).toHaveTextContent("Edit settings (Executing)");

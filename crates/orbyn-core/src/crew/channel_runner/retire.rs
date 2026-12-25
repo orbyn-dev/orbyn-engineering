@@ -92,16 +92,54 @@ impl Core {
         if !cleanup || retired.is_empty() {
             return;
         }
+        let to_remove = self.collect_worktrees_to_remove(thread_id, project_id, &retired);
+        if to_remove.is_empty() {
+            return;
+        }
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                for wt in to_remove {
+                    if !wt.exists() {
+                        continue;
+                    }
+                    let Ok(primary) = primary_checkout(&wt).await else {
+                        continue;
+                    };
+                    let wt_canon = canonicalize(&wt).unwrap_or_else(|_| wt.clone());
+                    if primary == wt_canon {
+                        continue;
+                    }
+                    let target = wt_canon.to_string_lossy().into_owned();
+                    let _ = git(&primary, &["worktree", "remove", "--", &target]).await;
+                }
+            });
+        }
+    }
+
+    pub(super) fn collect_worktrees_to_remove(
+        &self,
+        thread_id: &str,
+        project_id: &str,
+        retired: &[(String, Option<String>)],
+    ) -> Vec<PathBuf> {
+        let live_threads = match self.store.list_threads(Some(project_id), false) {
+            Ok(threads) => threads,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    %thread_id,
+                    %project_id,
+                    "could not list live threads while retiring Crew channel thread; skipping worktree cleanup"
+                );
+                return Vec::new();
+            }
+        };
         let project_root = self
             .store
             .project(project_id)
             .ok()
             .map(|p| PathBuf::from(p.path))
             .map(|p| canonicalize(&p).unwrap_or(p));
-        let live_threads = self
-            .store
-            .list_threads(Some(project_id), false)
-            .unwrap_or_default();
         let live_ids: BTreeSet<&str> = live_threads
             .iter()
             .filter(|t| t.id != thread_id)
@@ -126,7 +164,7 @@ impl Core {
             let Some(path) = worktree else {
                 continue;
             };
-            let wt = PathBuf::from(&path);
+            let wt = PathBuf::from(path);
             let wt_key = canonicalize(&wt).unwrap_or_else(|_| wt.clone());
             if active_cwds.contains(&wt_key) {
                 continue;
@@ -138,27 +176,7 @@ impl Core {
                 to_remove.push(wt_key);
             }
         }
-        if to_remove.is_empty() {
-            return;
-        }
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                for wt in to_remove {
-                    if !wt.exists() {
-                        continue;
-                    }
-                    let Ok(primary) = primary_checkout(&wt).await else {
-                        continue;
-                    };
-                    let wt_canon = canonicalize(&wt).unwrap_or_else(|_| wt.clone());
-                    if primary == wt_canon {
-                        continue;
-                    }
-                    let target = wt_canon.to_string_lossy().into_owned();
-                    let _ = git(&primary, &["worktree", "remove", "--", &target]).await;
-                }
-            });
-        }
+        to_remove
     }
 
     pub(in crate::crew) fn stop_goal_workers(

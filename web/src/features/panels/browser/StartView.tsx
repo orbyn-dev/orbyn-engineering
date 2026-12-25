@@ -1,5 +1,6 @@
 import { Square } from "lucide-react";
-import { listBrowserProfiles, listThreadServers, stopThreadServer } from "../api";
+import { listBrowserProfiles } from "../../../api/endpoints/plugins";
+import { listThreadServers, stopThreadServer } from "../api";
 import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
@@ -30,8 +31,7 @@ export function StartView({
   const list = servers.data ?? [];
   return (
     <div className="browser-start">
-      <h3>No preview yet</h3>
-      <p>Enter a URL above or pick a running localhost server.</p>
+      <h3>No preview open</h3>
       {profiles.data && profiles.data.length > 0 ? (
         <label className="browser-profile">
           Profile

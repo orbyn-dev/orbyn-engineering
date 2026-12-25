@@ -433,6 +433,7 @@ export function cursorFamily({
                 starting.delete(sendId);
               }
               if (pendingCancel.delete(sendId) || run.done) {
+                waitPromise?.catch(() => {});
                 await cancelRun(run).catch(() => {});
                 if (session.run === run) session.run = null;
                 runs.delete(sendId);
@@ -568,9 +569,8 @@ export function cursorFamily({
               if (!session) return null;
               sessions.delete(request.sessionId);
               const run = session.run;
-              if (run && starting.has(run.sendId)) {
-                run.done = true;
-              } else if (run) {
+              if (run && starting.has(run.sendId)) run.done = true;
+              else if (run) {
                 await cancelRun(run).catch(() => {});
                 finish(session, run, { ok: true, result: { reason: "cancelled", threadDisposition: "reusable" } });
               }

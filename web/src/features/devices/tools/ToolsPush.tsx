@@ -3,7 +3,7 @@ import { ApiFailure } from "../../../api/client";
 import { Bell } from "lucide-react";
 import { NativeButton, NativeSelect } from "../../../ui/native";
 import { plain } from "../model";
-import { hasControl, NotVerified, type PushProps } from "./ToolsShared";
+import { NotVerified, type PushProps } from "./ToolsShared";
 import { PUSH_INVALID, PUSH_LIMIT, PUSH_REFUSED, pushLength, validPushPayload } from "./pushPayload";
 
 const SAMPLE_PAYLOAD = '{ "aps": { "alert": { "title": "Order shipped", "body": "Arrives Friday" } } }';
@@ -24,7 +24,7 @@ function PushEditor({ state, busy, canWrite, onSendPush }: PushProps) {
   useEffect(() => {
     if (!apps.includes(app)) setApp(apps[0] ?? "");
   }, [apps, app]);
-  if (!hasControl(state, "push")) {
+  if (!state.controls.includes("push")) {
     return (
       <>
         <NotVerified />

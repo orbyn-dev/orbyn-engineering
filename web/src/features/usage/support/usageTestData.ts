@@ -1,4 +1,5 @@
-import type { UsageReport, UsageRequestPage, UsageRequestRow } from "../../../api/types";
+import type { UsageReport, UsageRequestPage, UsageRequestRow, UsageSessionPage, UsageSessionRow } from "../../../api/types";
+import type { OrgCurrencyAmount } from "../api";
 
 export const today = new Date().toISOString().slice(0, 10);
 export const at = `${today}T01:00:00Z`;
@@ -119,3 +120,38 @@ export const page = (rows: UsageRequestRow[], over: Partial<UsageRequestPage> = 
   coverage: [],
   ...over,
 });
+
+export const sessionRow = (over: Partial<UsageSessionRow> = {}): UsageSessionRow => ({
+  thread_id: "t-chief",
+  project_id: "p",
+  title: "Chief thread",
+  bot: "Chief of Staff",
+  engine: "claude",
+  account: "claude",
+  session: "sess-1",
+  turns: 6,
+  steps: 141,
+  cumulative_tokens: 8_049_685,
+  uncached_input_tokens: 500_000,
+  cache_read_tokens: 6_000_000,
+  cache_write_tokens: 0,
+  output_tokens: 1_500_000,
+  cache_hit: 0.8587,
+  unknown_requests: 0,
+  speed_tokens_per_second: 65,
+  context_used_tokens: 43_520,
+  context_window_tokens: 128_000,
+  context_percent: 34,
+  last_at: at,
+  measured_zero: false,
+  unknown: false,
+  ...over,
+});
+
+export const sessionPage = (sessions: UsageSessionRow[], coverage: string[] = []): UsageSessionPage => ({
+  sessions,
+  coverage,
+});
+
+export const orgBig = (value: number) => value as unknown as bigint;
+export const orgUsd = (amount: number, currency = "USD"): OrgCurrencyAmount => ({ currency, amount });

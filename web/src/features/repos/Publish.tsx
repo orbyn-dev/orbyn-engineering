@@ -1,12 +1,12 @@
 import { Check } from "lucide-react";
 import "../../styles/pages.css";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { ApiFailure } from "../../api/client";
+import { api, ApiFailure } from "../../api/client";
 import { toFailure } from "../../lib/useAsync";
 import { Field } from "../../ui/controls";
 import { Dialog } from "../../ui/Dialog";
 import { NativeButton } from "../../ui/native";
-import { publicationHosts, publishedUrl, publishPrimary, reposApi } from "./api";
+import { publicationHosts, publishedUrl, reposApi } from "./api";
 import type { RepoRow } from "./contract";
 import { usePublishDestination } from "./PublishDestination";
 import { ConfirmFacts, Path } from "./Dialogs";
@@ -58,7 +58,7 @@ export function PublishDialog({ projectId, repo, onClose, onDone, startAtReposit
     try {
       const target = destination.target;
       if (target) {
-        if (primary) await publishPrimary(projectId, target);
+        if (primary) await api.publishProject(projectId, target);
         else if (repo.branch) await reposApi().publish(projectId, repo.id, { ...target, expected_branch: repo.branch });
         else return;
         const url = await publishedUrl(projectId, repo.id, target);
@@ -67,7 +67,7 @@ export function PublishDialog({ projectId, repo, onClose, onDone, startAtReposit
       } else if (primary && provider === "github") {
         const sent = name.trim();
         const github = { forge: "github" as const, name: sent, private: visibility === "private" };
-        await publishPrimary(projectId, github);
+        await api.publishProject(projectId, github);
         setResult({ name: sent, host, url: await publishedUrl(projectId, repo.id, github) });
       } else return;
       setStep("done");

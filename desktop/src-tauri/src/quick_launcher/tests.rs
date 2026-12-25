@@ -253,16 +253,16 @@ fn validate_action_rejects_oversized_draft_and_bad_ids() {
 #[test]
 fn state_serializes_expected_fields() {
     let settings = QuickLauncherSettings::default();
-    let state = compute_state(
-        &settings,
-        false,
-        Some(shortcut_conflict_message(
+    let state = QuickLauncherState {
+        supported: true,
+        platform: "macos",
+        shortcut: settings.quick_launcher_shortcut.clone(),
+        shortcut_registered: false,
+        shortcut_message: Some(shortcut_conflict_message(
             &settings.quick_launcher_shortcut,
             "macos",
         )),
-        true,
-        "macos",
-    );
+    };
     let value = serde_json::to_value(&state).unwrap();
     assert_eq!(value["supported"], true);
     assert_eq!(value["platform"], "macos");

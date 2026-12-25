@@ -86,6 +86,36 @@ pub fn classify(working: &str, cached: &str) -> Vec<HunkStaging> {
         .collect()
 }
 
+/// Extracts the path from a standard unquoted `diff --git` header (`a/<p> b/<p>`, `<c>/<p> <w>/<p>`,
+/// or `<p> <p>`). Quoted or non-standard headers return `None` and fall back to `names`.
+fn extract_chunk_path(chunk: &[u8]) -> Option<&[u8]> {
+    let header = chunk.split(|b| *b == b'\n').next()?;
+    let rest = header.strip_prefix(b"diff --git ")?;
+    if rest.first() == Some(&b'"') || rest.len() < 3 || (rest.len() & 1) == 0 {
+        return None;
+    }
+    let mid = rest.len() / 2;
+    if rest[mid] != b' ' {
+        return None;
+    }
+    let (src, dst) = (&rest[..mid], &rest[mid + 1..]);
+    if src == dst {
+        return Some(src);
+    }
+    if src.len() >= 3
+        && dst.len() >= 3
+        && src[0].is_ascii_alphanumeric()
+        && src[1] == b'/'
+        && dst[0].is_ascii_alphanumeric()
+        && dst[1] == b'/'
+        && src[0] != dst[0]
+        && src[2..] == dst[2..]
+    {
+        return Some(&src[2..]);
+    }
+    None
+}
+
 /// Fills `hunk_staging` of each file from the index's combined patch. A file the index patch does not name (nothing of it
 /// is staged) gets `None` for every hunk; a rename or copy, whose header names two paths, is left empty.
 pub fn mark(
@@ -95,17 +125,74 @@ pub fn mark(
     names: fn(&[u8], &str) -> bool,
 ) {
     let chunks = split(cached);
+    let mut by_path: HashMap<&[u8], Vec<(usize, &[u8])>> = HashMap::with_capacity(chunks.len());
+    let mut fallback: Vec<(usize, &[u8])> = Vec::new();
+    for (idx, chunk) in chunks.into_iter().enumerate() {
+        match extract_chunk_path(chunk) {
+            Some(path) => by_path.entry(path).or_default().push((idx, chunk)),
+            None => fallback.push((idx, chunk)),
+        }
+    }
     for file in files {
         if matches!(file.status.as_str(), "renamed" | "copied") {
             continue;
         }
-        let staged = chunks
-            .iter()
-            .copied()
-            .find(|chunk| names(chunk, &file.path))
-            .map(String::from_utf8_lossy)
-            .unwrap_or_default();
+        let indexed = by_path
+            .get(file.path.as_bytes())
+            .and_then(|list| list.iter().copied().find(|(_, c)| names(c, &file.path)));
+        let unindexed = fallback.iter().copied().find(|(_, c)| names(c, &file.path));
+        let chosen = match (indexed, unindexed) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a.1 } else { b.1 }),
+            (Some(a), None) => Some(a.1),
+            (None, Some(b)) => Some(b.1),
+            (None, None) => None,
+        };
+        let staged = chosen.map(String::from_utf8_lossy).unwrap_or_default();
         file.hunk_staging = classify(&file.patch, &staged);
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::*;
+    use crate::git::{patch_chunk_is_for, split_git_patch};
+    use orbyn_contracts::HunkStaging;
+
+    fn file(path: &str, status: &str, patch: &str) -> FileDiff {
+        FileDiff {
+            path: path.into(),
+            status: status.into(),
+            additions: 1,
+            deletions: 0,
+            patch: patch.into(),
+            hunk_staging: Vec::new(),
+            repo_id: None,
+        }
+    }
+
+    #[test]
+    fn mark_indexes_headers_preserves_first_duplicate_and_skips_renames() {
+        let h_a = "diff --git a/a b.txt b/a b.txt\n@@ -1 +1 @@\n-old\n+new\n";
+        let h_a_dup = "diff --git a/a b.txt b/a b.txt\n@@ -1 +1 @@\n-old\n+other\n";
+        let h_q =
+            "diff --git \"a/caf\\303\\251.txt\" \"b/caf\\303\\251.txt\"\n@@ -1 +1 @@\n-x\n+y\n";
+        let cached = format!("{h_a}{h_a_dup}{h_q}");
+        let mut files = vec![
+            file("a b.txt", "modified", h_a),
+            file("café.txt", "modified", h_q),
+            file("moved.txt", "renamed", h_a),
+            file("missing.txt", "modified", h_a),
+        ];
+        mark(
+            &mut files,
+            cached.as_bytes(),
+            split_git_patch,
+            patch_chunk_is_for,
+        );
+        assert_eq!(files[0].hunk_staging, [HunkStaging::Staged]);
+        assert_eq!(files[1].hunk_staging, [HunkStaging::Staged]);
+        assert!(files[2].hunk_staging.is_empty());
+        assert_eq!(files[3].hunk_staging, [HunkStaging::None]);
     }
 }
 

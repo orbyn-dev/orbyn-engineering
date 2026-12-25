@@ -1,5 +1,5 @@
 import { bridge } from "../../../api/bridge";
-import { saveTextFile } from "./download";
+import { saveTextFile } from "../../../lib/download";
 
 /** Why the desktop shell refused or failed a save (`save_run_page`, docs/crew-run-page.md). `reason` is the shell's own
  * one-line text, already stripped of the path, its folder and the file name; it is absent when the rejection had no shape. */

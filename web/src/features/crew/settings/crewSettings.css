@@ -201,6 +201,17 @@
   flex-wrap: wrap;
 }
 
+.crew-add-role-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+}
+
 .crew-settings .crew-role-type-add {
   width: auto;
   min-width: 104px;
@@ -462,7 +473,7 @@
 
 /* Per-project teams summary & disclosure */
 .crew-projects-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.crew-projects-bar > a { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.crew-projects-bar > a { max-width: 100%; overflow: hidden; text-overflow: ellipsis; border-radius: var(--radius-md); }
 .crew-projects-toggle { flex: 1 1 200px; width: auto; }
 .crew-projects-compact { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-sunken); }
 .crew-projects-list { display: flex; flex-direction: column; border-top: 1px solid var(--color-border); }

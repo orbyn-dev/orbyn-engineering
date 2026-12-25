@@ -23,7 +23,7 @@ async function open(scenario: Scenario) {
   window.location.hash = "#/settings/crew/areas?repo=p-app";
   const user = userEvent.setup();
   const view = render(<CrewSettingsSection />);
-  await screen.findByRole("heading", { name: "Crew › Autopilot by area" });
+  await screen.findByRole("heading", { name: "Autopilot by area" });
   return { user, view };
 }
 const frame = () => document.querySelector("[data-frame]")?.getAttribute("data-frame");
@@ -46,7 +46,8 @@ describe("autonomy-table", () => {
     expect(rowOf(".github/workflows")).toHaveTextContent("Reverted: Not measured");
     expect(screen.getByText(`As of ${stamp(at(6, 17, 0)).replace(/^(\w+ \d+ \w+),/, `$1 2026,`)}`)).toBeVisible();
     expect(screen.getByText("Repo: orbyn-engineering")).toBeVisible();
-    expect(screen.getByText("Repo ceiling: Full · change it in Settings › Crew")).toBeVisible();
+    expect(screen.getByText(/Repo ceiling: Full/)).toBeVisible();
+    expect(screen.getByRole("navigation", { name: "Crew settings navigation" })).toHaveTextContent("Crew & Bots/Autopilot by area");
     expect(screen.getByText("Window: 30 days")).toBeVisible();
     expect(screen.getByText(/clean merges in 30 days/)).toBeVisible();
     expect(screen.queryByText("Preview")).toBeNull();
@@ -128,7 +129,7 @@ describe("autonomy-demoted-ceiling-lowered", () => {
   it("shows the ceiling winning over the demotion, with the record still counted", async () => {
     await open("crew-areas-ceiling-off");
     expect(frame()).toBe("autonomy-demoted-ceiling-lowered");
-    expect(screen.getByText("Repo ceiling: Off · change it in Settings › Crew")).toBeVisible();
+    expect(screen.getByText(/Repo ceiling: Off/)).toBeVisible();
     expect(cells(rowOf("web/auth"))[1]).toBe("OffYour ceiling is Off: it wins over the demotion");
     expect(cells(rowOf("web/app"))[1]).toBe("OffYour ceiling is Off: the record is shown, nothing changes");
     const panel = screen.getByRole("region", { name: "web/auth: the ceiling wins" });
@@ -229,7 +230,8 @@ describe("autonomy-empty", () => {
     // The design's sentence in the table is Planned; the app draws the head row alone, and nothing is changed.
     expect(screen.queryByText(/No merges in the window yet/)).toBeNull();
     expect(screen.getByText("Repo: orbyn-engineering")).toBeVisible();
-    expect(screen.getByText("Repo ceiling: Full · change it in Settings › Crew")).toBeVisible();
+    expect(screen.getByText(/Repo ceiling: Full/)).toBeVisible();
+    expect(screen.getByRole("navigation", { name: "Crew settings navigation" })).toHaveTextContent("Crew & Bots/Autopilot by area");
     expect(screen.getByText("Window: 30 days")).toBeVisible();
     expect(screen.getByText(/^As of /)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Open the thresholds" })).toBeNull();

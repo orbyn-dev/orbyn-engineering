@@ -1,8 +1,7 @@
 import type { CSSProperties } from "react";
 import { useUi } from "../../../product/state/ui";
 import "./botFaces.css";
-import { useFaceMotion } from "./useFaceMotion";
-import { motionPhase } from "./phase";
+import { motionPhase, useFaceMotion } from "./useFaceMotion";
 import {
   DEFAULT_BOT_STATUS_LABEL,
   type BotAnimMode,
@@ -23,7 +22,7 @@ export function BotStatusPill({
 }: BotStatusPillProps) {
   const botAnimations = useUi((ui) => ui.botAnimations);
   const botAnimMode = useUi((ui) => ui.botAnimMode);
-  const isAnimated = animated ?? (botAnimations && botAnimMode !== "off");
+  const isAnimated = animMode !== "off" && (animated ?? (botAnimations && botAnimMode !== "off"));
   const resolvedAnimMode: BotAnimMode = !isAnimated
     ? "off"
     : animMode ?? (botAnimMode === "expressive" ? "expressive" : "subtle");

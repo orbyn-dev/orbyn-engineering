@@ -83,20 +83,46 @@ export function classifyParallelState(input: {
 
 export function buildDependencyChains(items: readonly ChainInput[]): DependencyChainNode[][] {
   const byId = new Map<string, ChainInput>();
-  const children = new Map<string, string[]>();
-  const hasParent = new Set<string>();
+  const rawChildren = new Map<string, string[]>();
   for (const item of items) byId.set(item.id, item);
   for (const item of items) {
     for (const dep of item.dependsOn) {
       if (!byId.has(dep) || dep === item.id) continue;
-      hasParent.add(item.id);
-      const list = children.get(dep) ?? [];
+      const list = rawChildren.get(dep) ?? [];
       if (!list.includes(item.id)) list.push(item.id);
-      children.set(dep, list);
+      rawChildren.set(dep, list);
+    }
+  }
+  // Transitive reduction: drop direct edge u -> v when v is already reachable from u via another child.
+  const canReach = (start: string, target: string): boolean => {
+    const seen = new Set<string>([start]);
+    const stack = [start];
+    while (stack.length > 0) {
+      const current = stack.pop()!;
+      for (const next of rawChildren.get(current) ?? []) {
+        if (next === target) return true;
+        if (!seen.has(next)) {
+          seen.add(next);
+          stack.push(next);
+        }
+      }
+    }
+    return false;
+  };
+  const children = new Map<string, string[]>();
+  const hasParent = new Set<string>();
+  for (const [parent, kids] of rawChildren) {
+    const reduced = kids.filter(
+      (kid) => !kids.some((other) => other !== kid && canReach(other, kid) && !canReach(kid, other)),
+    );
+    if (reduced.length > 0) {
+      children.set(parent, reduced);
+      for (const kid of reduced) hasParent.add(kid);
     }
   }
   const roots = items.filter((item) => !hasParent.has(item.id) && (children.get(item.id)?.length ?? 0) > 0);
   const chains: DependencyChainNode[][] = [];
+  const emittedKeys = new Set<string>();
   const visitedAny = new Set<string>();
   const toNode = (item: ChainInput, cycle = false): DependencyChainNode => ({
     id: item.id,
@@ -106,12 +132,18 @@ export function buildDependencyChains(items: readonly ChainInput[]): DependencyC
     stateLabel: cycle ? "Cycle" : PARALLEL_UNIT_LABELS[item.state],
     ...(cycle ? { cycle: true } : {}),
   });
+  const pushUnique = (chain: DependencyChainNode[]) => {
+    const key = chain.map((node) => `${node.id}${node.cycle ? ":cycle" : ""}`).join("->");
+    if (emittedKeys.has(key)) return;
+    emittedKeys.add(key);
+    chains.push(chain);
+  };
   const walk = (id: string, path: DependencyChainNode[], seen: Set<string>) => {
     const item = byId.get(id);
     if (!item) return;
     if (seen.has(id)) {
       if (path.length >= 1 && chains.length < 6) {
-        chains.push([...path, toNode(item, true)]);
+        pushUnique([...path, toNode(item, true)]);
       }
       return;
     }
@@ -121,7 +153,7 @@ export function buildDependencyChains(items: readonly ChainInput[]): DependencyC
     const nextPath = [...path, toNode(item)];
     const kids = children.get(id) ?? [];
     if (kids.length === 0) {
-      if (nextPath.length >= 2) chains.push(nextPath);
+      if (nextPath.length >= 2) pushUnique(nextPath);
       return;
     }
     for (const kid of kids) {

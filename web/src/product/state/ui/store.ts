@@ -74,7 +74,6 @@ interface UiState extends Prefs {
   /** Closes the notice; with `undo`, also turns project folders back off. */
   closeFoldersNotice(undo: boolean): void;
   setTheme(theme: ThemeChoice): void;
-  /** Opens `tab`, or closes its surface if `tab` is already showing. */
   /** A file the Files surface should open next, with the line to reveal and the repository of a multi-repository thread it is in. */
   fileReveal: ThreadNavigationOrigin & { path: string; line: number | null; nonce: number; repoId?: string } | null;
   revealFile(path: string, line: number | null, origin: ThreadNavigationOrigin, repoId?: string): void;
@@ -99,8 +98,6 @@ interface UiState extends Prefs {
   closeAllPanelTabs(): void;
   /** Opens or focuses a surface or file tab without toggling it closed. */
   openPanelTab(tab: RightTab): void;
-  /** Puts a closed surface back in the row, opens it and shows the panel. */
-  reopenPanelTab(tab: RightTab): void;
   /** Reopens the surface closed last, as the reopen shortcut does; false when none is closed. */
   reopenLastClosedPanelTab(): boolean;
   /** Opens a file from the left bar as a tab, or shows the one already open. */
@@ -327,9 +324,6 @@ export const useUi = create<UiState>((set, get) => {
       set(focusTabFields(get(), tab));
       savePrefs();
     },
-    reopenPanelTab(tab) {
-      get().openPanelTab(tab);
-    },
     reopenLastClosedPanelTab() {
       const stack = closedTabs.get(get().layoutKey) ?? [];
       // The tab closed last comes back first; one that is back already (opened again by hand) is skipped.
@@ -337,12 +331,12 @@ export const useUi = create<UiState>((set, get) => {
         const tab = stack.pop()!;
         const { panelTabOrder, panelTabsClosed } = get();
         if (isDynamicTab(tab) ? panelTabOrder.includes(tab) : !panelTabsClosed.includes(tab)) continue;
-        get().reopenPanelTab(tab);
+        get().openPanelTab(tab);
         return true;
       }
       const last = get().panelTabsClosed.at(-1);
       if (last === undefined) return false;
-      get().reopenPanelTab(last);
+      get().openPanelTab(last);
       return true;
     },
     movePanelTab(tab, index) {

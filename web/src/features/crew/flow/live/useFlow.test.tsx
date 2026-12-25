@@ -33,4 +33,38 @@ describe("useFlowTasks, the next page", () => {
     await waitFor(() => expect(result.current.rows).toHaveLength(60));
     expect(nextPages()).toHaveLength(1);
   });
+
+  it("drops in-flight busy/failure state and allows showMore when query changes mid-fetch", async () => {
+    mock.reset("crew-flow-many");
+    const real = vi.mocked(fetch).getMockImplementation()!;
+    let failFirst!: (error: Error) => void;
+    const firstGate = new Promise<never>((_, reject) => { failFirst = reject; });
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes("offset=50") && !url.includes("q=second")) return firstGate;
+      return real(input, init);
+    });
+    const { result, rerender } = renderHook(
+      ({ q }) => useFlowTasks({ crew: MOCK_CREW, filter: "all", q, engine: null }),
+      { initialProps: { q: "" } },
+    );
+    await waitFor(() => expect(result.current.rows).toHaveLength(50));
+
+    let firstMore!: Promise<void>;
+    act(() => { firstMore = result.current.showMore(); });
+    expect(result.current.busy).toBe(true);
+
+    // Switch query while first showMore is still in flight.
+    rerender({ q: "second" });
+    expect(result.current.busy).toBe(false);
+    expect(result.current.failure).toBeNull();
+
+    // Old request rejecting must not leak failure onto the new query.
+    await act(async () => {
+      failFirst(new TypeError("network down"));
+      await firstMore;
+    });
+    expect(result.current.failure).toBeNull();
+    expect(result.current.busy).toBe(false);
+  });
 });

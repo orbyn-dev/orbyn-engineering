@@ -77,7 +77,7 @@ it("offers the file through the keyboard menu and drops only its own drag on Cha
   render(<Host />);
   const file = await screen.findByRole("button", { name: "a.ts" });
   fireEvent.keyDown(file, { key: "F10", shiftKey: true });
-  expect(screen.getByRole("menuitem", { name: "Open in an outside editor" })).toBeEnabled();
+  expect(screen.getByRole("menuitem", { name: "Open in editor" })).toBeEnabled();
   expect(screen.getByRole("menuitem", { name: "Add to Chat" })).toBeEnabled();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   const values = new Map<string, string>();
@@ -143,7 +143,7 @@ it("allows Chat and outside-editor handoff on a secondary-repo main checkout", a
   expect(result.current.target).toBe("t");
   expect(result.current.canOpenOutside).toBe(true);
   await act(async () => {
-    await result.current.sendSelectionToChat("src/index.ts", { line: 4, end: 8, text: "export const x = 1;" });
+    await result.current.attach("src/index.ts", { line: 4, end: 8, text: "export const x = 1;" });
   });
   expect(useComposerChips.getState().chips.t?.[0]).toMatchObject({
     kind: "file",

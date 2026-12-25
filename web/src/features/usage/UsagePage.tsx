@@ -9,17 +9,15 @@ import { readJson, writeJson } from "../../lib/storage";
 import { under } from "../../lib/dataRefresh";
 import { useAsync } from "../../lib/useAsync";
 import { useWorkspace } from "../../product/state/workspace";
-import { navigate, routeHref } from "../../product/state/route";
-import { useUi } from "../../product/state/ui";
-import { LinkButton } from "../../ui/controls";
-import { NativeButton, StatusPill } from "../../ui/native";
+import { NativeButton } from "../../ui/native";
 import { Menu } from "../../ui/Menu";
 import { Presence } from "../../ui/Presence";
 import { PageBar } from "../../product/ui/PageBar";
 import { ErrorState, Loading } from "../../product/ui/states";
 import { useUsageReport } from "./useUsageReport";
 import { useUsageScan } from "./useUsageScan";
-import { USAGE_PERIODS, USAGE_PREFS_KEY, defaultProviderLabel, formatOsLabel, orderedProviderIds, usageSpendSummary, type UsageDays, type UsageMetric } from "./usageModel";
+import { USAGE_PERIODS, USAGE_PREFS_KEY, defaultProviderLabel, formatOsLabel, orderedProviderIds, type UsageDays, type UsageMetric } from "./usageModel";
+import { UsageBudgetEditor } from "./budgets/UsageBudgetEditor";
 import { UsageAccounts, UsageView } from "./UsageView";
 import { UsageAgents } from "./agents/UsageAgents";
 import { UsageBilling } from "./UsageBilling";
@@ -42,21 +40,13 @@ const PREFS_KEY = USAGE_PREFS_KEY;
 /** Set once a usage report has loaded, so only the first visit says the history is being read. */
 const SEEN_KEY = "orbyn.usage.seen.v1";
 
-const TABS: { id: UsageMetric; label: string; title: string }[] = [
-  { id: "tokens", label: "Tokens", title: "Usage" },
-  { id: "cost", label: "Cost", title: "Usage · Cost" },
-  { id: "limits", label: "Limits", title: "Usage · Limits" },
-  { id: "billing", label: "Account billing", title: "Usage · Account billing" },
-  { id: "session", label: "Sessions", title: "Usage · Sessions" },
+const TABS: { id: UsageMetric; label: string }[] = [
+  { id: "tokens", label: "Tokens" },
+  { id: "cost", label: "Cost" },
+  { id: "limits", label: "Limits" },
+  { id: "billing", label: "Account billing" },
+  { id: "session", label: "Sessions" },
 ];
-
-const TITLES: Record<UsageMetric, string> = {
-  tokens: "Usage",
-  cost: "Usage · Cost",
-  limits: "Usage · Limits",
-  billing: "Usage · Account billing",
-  session: "Usage · Sessions",
-};
 
 /** What agents used, by day, provider and model, and the limits that matter most. */
 export function UsagePage() {
@@ -72,7 +62,6 @@ export function UsagePage() {
   const [envMenu, setEnvMenu] = useState<{ x: number; y: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const engines = useWorkspace((state) => state.engines.data);
-  const spendCaps = useUi((state) => state.spendCaps);
   const nameOf = (id: string) => engines?.find((engine) => engine.id === id)?.name ?? defaultProviderLabel(id);
 
   const usage = useUsageReport(days, device);
@@ -210,7 +199,7 @@ export function UsagePage() {
         }
       >
         <h1 tabIndex={-1} data-page-title>
-          {TITLES[metric] ?? "Usage"}
+          Usage
         </h1>
       </PageBar>
       <div
@@ -351,7 +340,7 @@ export function UsagePage() {
               {usage.data ? (
                 <div className="usage-data" data-reveal={revealed || undefined}>
                   {metric === "billing" ? (
-                    <UsageBilling report={usage.data} days={days} only={only} now={now} nameOf={nameOf} onTab={setMetric} />
+                    <UsageBilling report={usage.data} days={days} only={only} now={now} nameOf={nameOf} />
                   ) : metric === "session" ? (
                     <UsageSessions
                       page={sessions.data}
@@ -367,37 +356,13 @@ export function UsagePage() {
                     />
                   ) : (
                     <>
-                      {(spendCaps.monthlyCapUsd !== null || spendCaps.dailyCapUsd !== null) && (() => {
-                        const usd = (n: number) => (n > 0 && n < 0.01 ? "<$0.01" : `$${n.toFixed(2)}`);
-                        const { periodCost, dailyCost } = usageSpendSummary(usage.data.engines, days);
-                        const cap = spendCaps.monthlyCapUsd ?? spendCaps.dailyCapUsd!, spent = spendCaps.monthlyCapUsd !== null ? periodCost : dailyCost, pct = cap > 0 ? Math.max(0, Math.min(100, Math.round((spent / cap) * 100))) : 0, over = cap > 0 && spent >= cap, warn = pct >= spendCaps.alertAtPercent;
-                        const dCap = spendCaps.dailyCapUsd, dPct = dCap && dCap > 0 ? Math.max(0, Math.min(100, Math.round((dailyCost / dCap) * 100))) : 0, dOver = dCap !== null && dCap > 0 && dailyCost >= dCap, dWarn = dCap !== null && dPct >= spendCaps.alertAtPercent;
-                        const tone = over ? "over" : warn ? "warn" : "normal";
-                        return (
-                          <div className="usage-callout usage-spend-caps" data-usage-spend-caps="true">
-                            <div className="usage-spend-head">
-                              <span className="usage-spend-figure"><b>{spendCaps.monthlyCapUsd !== null ? (days === 30 ? "Monthly budget" : `${days}-day spend vs monthly cap`) : "Daily budget"}</b> · {usd(spent)} / {usd(cap)}{spendCaps.monthlyCapUsd !== null && dCap !== null ? ` · Today: ${usd(dailyCost)} / ${usd(dCap)}` : ""}</span>
-                              <span className="usage-spend-actions">
-                                {over ? <StatusPill tone="failed" label="Cap reached" /> : warn ? <StatusPill tone="waiting" label={`At ${pct}%`} /> : null}
-                                {spendCaps.monthlyCapUsd !== null && dCap !== null ? (dOver ? <StatusPill tone="failed" label="Daily cap reached" /> : dWarn ? <StatusPill tone="waiting" label={`Daily at ${dPct}%`} /> : null) : null}
-                                <LinkButton small href={routeHref({ name: "settings", section: "budgets" })} onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); navigate({ name: "settings", section: "budgets" }); } }}>Budgets</LinkButton>
-                              </span>
-                            </div>
-                            <div className="usage-spend-track" role="progressbar" aria-label={`Spend budget usage: ${usd(spent)} of ${usd(cap)}`} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-                              <div className="usage-spend-fill" data-tone={tone} style={{ width: `${pct}%` }} />
-                            </div>
-                          </div>
-                        );
-                      })()}
+                      <UsageBudgetEditor engines={usage.data.engines} days={days} />
                       {metric === "cost" ? (
                         <UsageCostDetails
                           report={usage.data}
                           requests={requests.data}
-                          days={days}
                           only={only}
-                          now={now}
                           nameOf={nameOf}
-                          onTab={setMetric}
                           loadMore={() => void requests.loadMore()}
                         />
                       ) : (
@@ -408,7 +373,6 @@ export function UsagePage() {
                           only={only}
                           now={now}
                           nameOf={nameOf}
-                          onTab={setMetric}
                         />
                       )}
                       <UsageView

@@ -221,13 +221,19 @@ test.describe("in the thread's own checkout", () => {
   });
 });
 
-interface Answer {
+interface Answer<T = { code?: string; message?: string }> {
   status: number;
-  body: { code?: string; message?: string } | null;
+  body: T | null;
 }
 
 /** One call to a service's route, with the launch token and, only when given, the person key. */
-async function call(target: Service, method: string, path: string, body?: unknown, key?: string): Promise<Answer> {
+async function call<T = { code?: string; message?: string }>(
+  target: Service,
+  method: string,
+  path: string,
+  body?: unknown,
+  key?: string,
+): Promise<Answer<T>> {
   const token = new URL(target.page).searchParams.get("token") ?? "";
   const response = await fetch(`${target.url}${path}`, {
     method,
@@ -239,7 +245,7 @@ async function call(target: Service, method: string, path: string, body?: unknow
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  return { status: response.status, body: text ? (JSON.parse(text) as Answer["body"]) : null };
+  return { status: response.status, body: text ? (JSON.parse(text) as T) : null };
 }
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "ignore" });
@@ -499,8 +505,8 @@ test.describe("without the person key", () => {
     }
     const project = (await call(keyed, "POST", "/api/projects/add", { path: keyed.repo }, key)).body as { id: string };
     expect((await call(keyed, "POST", `/api/projects/${project.id}/trust`, undefined, key)).status).toBeLessThan(300);
-    const engines = (await call(keyed, "GET", "/api/engines", undefined, key)).body as unknown as { id: string }[];
-    const thread = await call(
+    const engines = (await call<{ id: string }[]>(keyed, "GET", "/api/engines", undefined, key)).body ?? [];
+    const thread = await call<{ id: string }>(
       keyed,
       "POST",
       "/api/threads",
@@ -508,7 +514,7 @@ test.describe("without the person key", () => {
       key,
     );
     expect(thread.status).toBeLessThan(300);
-    keyedThread = (thread.body as unknown as { id: string }).id;
+    keyedThread = thread.body!.id;
   });
   test.afterAll(() => keyed.stop());
 

@@ -57,7 +57,7 @@ const INLINE_TARGETS = [
   { path: "styles/tools.css", selector: ".tg-link", inline: true, what: "the Tools panel inline status links" },
   { path: "styles/tools.css", selector: ".tg-footlink", inline: true, what: "the Tools panel footer settings link" },
   { path: "features/panels/diff/styles/changes-actions.css", selector: ".linkish", inline: true, what: "the Changes diff inline scope link" },
-  { path: "features/panels/diff/styles/changes-diff.css", selector: ".gut", inline: true, what: "the Changes diff line gutter button" },
+  { path: "product/diff/diffPatch.css", selector: ".gut", inline: true, what: "the Changes diff line gutter button" },
 ] as const;
 
 describe("the inline controls' target size", () => {

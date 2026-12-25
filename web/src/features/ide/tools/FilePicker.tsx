@@ -1,4 +1,4 @@
-import { Fragment, useId, useMemo, useState } from "react";
+import { Fragment, useCallback, useId, useMemo, useState } from "react";
 import { Dialog } from "../../../ui/Dialog";
 import { FileTypeIcon } from "../../content";
 import type { CodeSession } from "../session/codeSession";
@@ -35,6 +35,31 @@ function renderFuzzyLabel(text: string, indices: readonly number[]) {
   return parts;
 }
 
+function splitPath(path: string): { name: string; dir: string; dirEnd: number } {
+  const slash = path.lastIndexOf("/");
+  if (slash <= 0) return { name: path, dir: "", dirEnd: 0 };
+  return { dir: path.slice(0, slash), name: path.slice(slash + 1), dirEnd: slash };
+}
+
+function renderPickerLabel(label: string, path: string | undefined, indices: readonly number[]) {
+  if (!path) {
+    return <span className="code-picker-name">{renderFuzzyLabel(label, indices)}</span>;
+  }
+  const { name, dir, dirEnd } = splitPath(label);
+  if (!dir) {
+    return <span className="code-picker-name">{renderFuzzyLabel(name, indices)}</span>;
+  }
+  const nameStart = dirEnd + 1;
+  const dirIndices = indices.filter((i) => i < dirEnd);
+  const nameIndices = indices.filter((i) => i >= nameStart).map((i) => i - nameStart);
+  return (
+    <>
+      <span className="code-picker-name">{renderFuzzyLabel(name, nameIndices)}</span>
+      <span className="code-picker-dir">{renderFuzzyLabel(dir, dirIndices)}</span>
+    </>
+  );
+}
+
 export function FilePicker({
   session,
   commands,
@@ -55,14 +80,17 @@ export function FilePicker({
   const { hits, busy, error, truncated } = useMatches(session, commands ? "" : parsed.fileQuery, false);
   const workspacePaths = useWorkspacePaths(session, !commands);
 
-  const openTarget = (path: string, jump?: { line: number; column: number }) => {
-    if (onSelectFile) {
-      onSelectFile(path, jump);
-    } else {
-      void session.open(path, true, jump);
-    }
-    reveal();
-  };
+  const openTarget = useCallback(
+    (path: string, jump?: { line: number; column: number }) => {
+      if (onSelectFile) {
+        onSelectFile(path, jump);
+      } else {
+        void session.open(path, true, jump);
+      }
+      reveal();
+    },
+    [onSelectFile, session, reveal],
+  );
 
   const rows: PickerRow[] = useMemo(() => {
     if (commands) {
@@ -138,8 +166,7 @@ export function FilePicker({
       posLabel,
       run: () => openTarget(path, jump),
     }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- openTarget only captures stable props.
-  }, [commands, query, parsed, hits, workspacePaths, session]);
+  }, [commands, query, parsed, hits, workspacePaths, session, openTarget]);
 
   const activeIndex = rows.length === 0 ? 0 : Math.min(index, rows.length - 1);
   const title = commands ? "Run command" : "Quick open";
@@ -149,52 +176,68 @@ export function FilePicker({
   };
 
   return (
-    <Dialog className="code-picker" title={title} onClose={close}>
-      <input
-        className="code-input"
-        data-dialog-focus
-        aria-label={title}
-        role="combobox"
-        aria-autocomplete="list"
-        aria-expanded="true"
-        aria-controls={listId}
-        aria-activedescendant={rows[activeIndex] ? "code-option-" + activeIndex : undefined}
-        value={query}
-        placeholder={commands ? "Search commands" : "Search files by name (or path:line:col)"}
-        onChange={(e) => { setQuery(e.target.value); setIndex(0); }}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing || !rows.length) return;
-          if (e.key === "Enter" && rows[activeIndex]) {
-            e.preventDefault();
-            select(rows[activeIndex]!);
-          }
-          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-            e.preventDefault();
-            const next = (activeIndex + (e.key === "ArrowUp" ? -1 : 1) + rows.length) % rows.length;
-            setIndex(next);
-            document.getElementById("code-option-" + next)?.scrollIntoView?.({ block: "nearest" });
-          }
-        }}
-      />
-      {error && <p role="alert">{error}</p>}
-      {truncated && !commands && <p role="status">Partial results · Some files could not be searched.</p>}
+    <Dialog
+      className="code-picker"
+      title={title}
+      onClose={close}
+      showClose
+      dismissOnBackdrop
+      footer={
+        <>
+          <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
+          <span><kbd>Enter</kbd> {commands ? "Run" : "Open"}</span>
+          <span><kbd>Esc</kbd> Close</span>
+        </>
+      }
+    >
+      <div className="code-picker-search">
+        <input
+          className="code-input"
+          data-dialog-focus
+          aria-label={title}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded="true"
+          aria-controls={listId}
+          aria-activedescendant={rows[activeIndex] ? "code-option-" + activeIndex : undefined}
+          value={query}
+          placeholder={commands ? "Search commands" : "Search files by name (or path:line:col)"}
+          onChange={(e) => { setQuery(e.target.value); setIndex(0); }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || !rows.length) return;
+            if (e.key === "Enter" && rows[activeIndex]) {
+              e.preventDefault();
+              select(rows[activeIndex]!);
+            }
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              const next = (activeIndex + (e.key === "ArrowUp" ? -1 : 1) + rows.length) % rows.length;
+              setIndex(next);
+              document.getElementById("code-option-" + next)?.scrollIntoView?.({ block: "nearest" });
+            }
+          }}
+        />
+      </div>
+      {error && <p className="code-picker-status" role="alert">{error}</p>}
+      {truncated && !commands && <p className="code-picker-status" role="status">Partial results · Some files could not be searched.</p>}
       {!error && !truncated && query && rows.length === 0 && (
-        <p role="status">{busy ? "Searching…" : "No matches"}</p>
+        <p className="code-picker-status" role="status">{busy ? "Searching…" : "No matches"}</p>
       )}
-      <div id={listId} role="listbox" aria-label={title}>
+      <div id={listId} className="code-picker-list" role="listbox" aria-label={title}>
         {rows.map((row, i) => (
           <button
             type="button"
             role="option"
             id={"code-option-" + i}
             key={row.key}
-            className="code-row"
+            className="code-row code-picker-row"
+            aria-label={row.label}
             aria-selected={activeIndex === i}
             data-current={activeIndex === i}
             onClick={() => select(row)}
           >
             {row.path && <FileTypeIcon path={row.path} size={13} className="code-tree-icon" />}
-            <span className="code-picker-label">{renderFuzzyLabel(row.label, row.indices)}</span>
+            <span className="code-picker-label">{renderPickerLabel(row.label, row.path, row.indices)}</span>
             {row.posLabel && <span className="code-picker-pos">{row.posLabel}</span>}
           </button>
         ))}

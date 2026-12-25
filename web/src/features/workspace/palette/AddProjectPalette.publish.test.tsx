@@ -10,6 +10,7 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { installMockFetch } from "../../../test-support";
 import { setReposApi, type RepoRow } from "../../repos";
 import { AddProjectPalette } from "./AddProjectPalette";
+import { openNewProjectDialog as openNew } from "./tests/test-support";
 
 // The publish path is built but not offered yet, so these tests run with the row offered.
 vi.mock("./newProjectCreation", async (importOriginal) => ({ ...(await importOriginal<typeof import("./newProjectCreation")>()), PUBLISH_OFFERED: true }));
@@ -26,15 +27,6 @@ afterEach(() => {
 });
 
 const publishBox = "Publish to GitHub as a private repository";
-
-async function openNew(onClose: () => void = () => undefined) {
-  const user = userEvent.setup();
-  render(<AddProjectPalette onClose={onClose} onSubdialog={() => {}} />);
-  await screen.findByRole("textbox", { name: "Folder path" });
-  await user.click(await screen.findByRole("button", { name: /New project/ }));
-  const dialog = await screen.findByRole("dialog", { name: "New project" });
-  return { user, dialog };
-}
 
 async function chooseRocket(user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) {
   await user.click(within(dialog).getByRole("button", { name: "Choose a project icon" }));

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, GitBranch, GitCommitHorizontal, Loader2, RefreshCcw, RotateCw, UploadCloud } from "lucide-react";
+import { ArrowDown, ArrowUp, CloudDownload, GitBranch, GitCommitHorizontal, Loader2, RotateCw, UploadCloud } from "lucide-react";
 import type { FileDiff } from "../../../../generated/FileDiff";
 import { isMacClient } from "../../../../lib/platform";
 import { Dialog } from "../../../../ui/Dialog";
@@ -35,7 +35,7 @@ export function ScmHeading({
     <div className="code-heading">
       <h3>Source Control</h3>
       <IconButton label="Fetch status" title={fetchTip} disabled={!canFetch} busy={syncOp === "fetch"} onClick={onFetch}>
-        {syncOp === "fetch" ? <Loader2 size={14} className="spin" aria-hidden /> : <RefreshCcw size={14} aria-hidden />}
+        {syncOp === "fetch" ? <Loader2 size={14} className="spin" aria-hidden /> : <CloudDownload size={14} aria-hidden />}
       </IconButton>
       <IconButton label="Pull" title={pullTip} disabled={!canPull} busy={syncOp === "pull"} onClick={onPull}>
         {syncOp === "pull" ? <Loader2 size={14} className="spin" aria-hidden /> : <ArrowDown size={14} aria-hidden />}
@@ -80,14 +80,12 @@ export function NonGitEmptyState({
       <div className="ide-scm-empty-state">
         <GitBranch size={24} strokeWidth={1.5} className="ide-scm-empty-icon" aria-hidden="true" />
         <h4>{isSubfolder ? "Subfolder checkout" : "Not a Git repository"}</h4>
-        <p>
-          {initNote ?? "Initialize a Git repository here to inspect diffs, stage files, and commit changes."}
-        </p>
+        {initNote && <p>{initNote}</p>}
         {error && <p className="ide-scm-inline-error" role="alert">{error}</p>}
         {syncNotice && <p className="ide-scm-notice" role="status">{syncNotice}</p>}
         {!isSubfolder && (
           <Button small tone="primary" busy={initBusy} disabled={initDisabled} onClick={onInitGit}>
-            Initialize Git repository
+            Initialize Git
           </Button>
         )}
       </div>

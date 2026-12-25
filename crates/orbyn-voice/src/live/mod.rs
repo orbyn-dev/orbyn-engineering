@@ -202,6 +202,18 @@ impl Default for LiveTalkerConfig {
     }
 }
 
+/// Non-fatal turn arbitration and lifecycle notice emitted during a live voice session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceTurnNoticeKind {
+    Merged,
+    Steered,
+    Queued,
+    Thinking,
+    WorkingInBackground,
+    WaitingForMore,
+}
+
 /// Asynchronous events emitted by a [`LiveTalkerBackend`] session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -220,6 +232,10 @@ pub enum LiveTalkerEvent {
         call_id: String,
         name: String,
         arguments: Value,
+    },
+    TurnNotice {
+        kind: VoiceTurnNoticeKind,
+        message: String,
     },
     BargedIn,
     StoppedByVoice,

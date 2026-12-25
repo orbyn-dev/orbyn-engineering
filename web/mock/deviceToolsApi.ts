@@ -64,10 +64,8 @@ const refuse = (code: string): never => {
   throw new ApiFailure(code, message, status);
 };
 
-const clone = (state: DeviceToolsState): DeviceToolsState => structuredClone(state);
-
 const apply = (state: DeviceToolsState, change: DeviceToolChange): DeviceToolsState => {
-  const next = clone(state);
+  const next = structuredClone(state);
   switch (change.type) {
     case "appearance": next.appearance.mode = change.mode; break;
     case "increase_contrast": next.appearance.increase_contrast = change.on; break;
@@ -138,9 +136,6 @@ export interface DeviceToolsApiMock extends DeviceToolsApi {
   holdNextWrite(): () => void;
 }
 
-/** The short name for callers that read this mock beside the `toolsApi` client. */
-export const createToolsMock = createDeviceToolsApiMock;
-
 export function createDeviceToolsApiMock(init: {
   platform?: Platform;
   state?: Partial<DeviceToolsState>;
@@ -161,7 +156,6 @@ export function createDeviceToolsApiMock(init: {
   const writes: DeviceToolChange[] = [];
   const pushes: PushRequest[] = [];
   const wait = () => new Promise<void>((resolve) => setTimeout(resolve, init.delayMs ?? 0));
-  const take = (held: string | null): string | null => held;
   return {
     get reads() { return reads; },
     writes,
@@ -175,8 +169,8 @@ export function createDeviceToolsApiMock(init: {
       elementsGate = new Promise<void>((resolve) => { release = resolve; });
       return () => release();
     },
-    readState: () => clone(state),
-    setState(next) { state = clone(next); },
+    readState: () => structuredClone(state),
+    setState(next) { state = structuredClone(next); },
     failNextRead(code) { readFail = code; },
     failNextWrite(code) { writeFail = code; },
     failNextPush(code) { pushFail = code; },
@@ -193,28 +187,28 @@ export function createDeviceToolsApiMock(init: {
     async read() {
       reads += 1;
       await wait();
-      const code = take(readFail);
+      const code = readFail;
       readFail = null;
       if (code !== null) refuse(code);
-      return clone(state);
+      return structuredClone(state);
     },
     async change(_id, change) {
       writes.push(structuredClone(change));
       await wait();
       const held = gate;
       if (held) await held;
-      const code = take(writeFail);
+      const code = writeFail;
       writeFail = null;
       if (code !== null) refuse(code);
       state = apply(state, change);
-      return clone(state);
+      return structuredClone(state);
     },
     async elements(id) {
       elementReads.push(id);
       // Taken when the read starts, so a read of another device started later is not held by this one.
       const held = elementsGate;
       elementsGate = null;
-      const code = take(elementsFail);
+      const code = elementsFail;
       elementsFail = null;
       await wait();
       if (held) await held;
@@ -224,7 +218,7 @@ export function createDeviceToolsApiMock(init: {
     async push(_id, body) {
       pushes.push(structuredClone(body));
       await wait();
-      const code = take(pushFail);
+      const code = pushFail;
       pushFail = null;
       if (code !== null) refuse(code);
       const answer = pushAnswer;

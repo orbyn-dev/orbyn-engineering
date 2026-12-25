@@ -22,7 +22,7 @@ import {
   attachmentIdsOf,
   directAttachmentKey,
   readyAttachmentMetas,
-  restoreShownAttachments,
+  restoreShownAttachment,
   type DirectAttachmentMeta,
 } from "./directAttachments";
 import type { DirectRecipient } from "../directModel";
@@ -101,7 +101,7 @@ export function useDirectAttachments({
       hydratedRef.current = attachKey;
       const kept = getDirectAttachments(attachKey);
       if (attachments.length === 0 && kept.length > 0) {
-        setAttachments(restoreShownAttachments(kept));
+        setAttachments(kept.map(restoreShownAttachment));
         return;
       }
     }

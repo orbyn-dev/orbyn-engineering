@@ -306,16 +306,19 @@ pub(super) async fn run_turn_collect(
     cancel: CancellationToken,
 ) -> (String, Option<TurnOutcome>) {
     let (tx, mut rx) = mpsc::channel(64);
-    run_turn_with_host(input, transport.as_model_transport(), host, tx, cancel).await;
-    let (mut text, mut outcome) = (String::new(), None);
-    while let Some(ev) = rx.recv().await {
-        match ev {
-            HarnessEvent::TextDelta { delta, .. } => text.push_str(&delta),
-            HarnessEvent::Finished(o) => outcome = Some(o),
-            _ => {}
+    let turn = run_turn_with_host(input, transport.as_model_transport(), host, tx, cancel);
+    let drain = async move {
+        let (mut text, mut outcome) = (String::new(), None);
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                HarnessEvent::TextDelta { delta, .. } => text.push_str(&delta),
+                HarnessEvent::Finished(o) => outcome = Some(o),
+                _ => {}
+            }
         }
-    }
-    (text, outcome)
+        (text, outcome)
+    };
+    tokio::join!(turn, drain).1
 }
 
 async fn op_expect_failure<F, C>(

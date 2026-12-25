@@ -1,11 +1,11 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ProviderLogo } from "../../../product/ui/ProviderLogo";
 import { ConfirmDialog, Dialog } from "../../../ui/Dialog";
-import { NativeButton, StatusPill, type StatusPillTone } from "../../../ui/native";
+import { NativeButton } from "../../../ui/native";
 import { SettingRow } from "../rows/SettingRow";
 import { SettingsBanner } from "../rows/SettingsBanner";
-import { KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type KeyStorage, type StorageChoice, engineHostApi, useKeyStorage, plain } from "../../enginehost";
-import { reasonOf } from "./HostParts";
+import { KEYCHAIN_DENIED, KEYCHAIN_LOCKED, type Chip, type KeyStorage, type StorageChoice, engineHostApi, useKeyStorage, plain } from "../../enginehost";
+import { HostPill, reasonOf } from "./HostParts";
 import "./engineHost.css";
 
 /**
@@ -18,7 +18,6 @@ import "./engineHost.css";
 
 type Variant = "list" | "detail";
 type Step = "ask" | "enter" | "replace" | "remove";
-type Chip = { label: string; tone: "ok" | "info" | "err" | "plain"; spin?: boolean };
 
 const CHIPS = new Map<string, Chip>(Object.entries({
   not_asked: { label: "Not asked", tone: "plain" },
@@ -34,7 +33,7 @@ const CHIPS = new Map<string, Chip>(Object.entries({
 }));
 
 /** A choice the service sent that this screen does not know is Unknown; it never looks like Saved. */
-const chipOf = (choice: string): Chip => (typeof choice === "string" ? CHIPS.get(choice) : undefined) ?? { label: "Unknown", tone: "plain" };
+const chipOf = (choice: string): Chip => CHIPS.get(choice) ?? { label: "Unknown", tone: "plain" };
 
 function line(name: string, choice: StorageChoice, variant: Variant): string {
   switch (choice) {
@@ -62,17 +61,6 @@ const bannerOf = (name: string, choice: StorageChoice): { text: string; retry: b
     default: return null;
   }
 };
-
-function StateChip({ chip }: { chip: Chip }) {
-  const tone: StatusPillTone = chip.tone === "ok"
-    ? "done"
-    : chip.tone === "err"
-      ? "failed"
-      : chip.tone === "info"
-        ? (chip.spin ? "working" : "waiting")
-        : "idle";
-  return <StatusPill tone={tone} label={chip.label} />;
-}
 
 /** The one hidden field and its two buttons. The value is read once, on Save key, and the field is emptied at that moment. */
 function KeyDialog({ title, lead, label, busy, error, onCancel, onSave }: {
@@ -243,7 +231,7 @@ function GroupRow({ row, replace }: { row: KeyStorage; replace(next: KeyStorage)
       <div role="row" className="set-tr">
         <span role="cell"><span className="set-mark set-mark-logo" title={entry.name}><ProviderLogo provider={row.engine_id} size={16} decorative /></span></span>
         <span role="cell"><span className="name">{entry.name}</span><br /><span className="sub eh-sub">{line(entry.name, entry.choice, "list")}</span></span>
-        <span role="cell" className="eh-chips"><StateChip chip={chipOf(entry.choice)} /></span>
+        <span role="cell" className="eh-chips"><HostPill chip={chipOf(entry.choice)} /></span>
         <span role="cell" className="row-actions">{entry.actions("list")}</span>
       </div>
       {entry.banner ? <div role="row" className="eh-row-error"><span role="cell"><Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /></span></div> : null}
@@ -274,7 +262,7 @@ function DetailRow({ row, replace, envVar, onChanged }: { row: KeyStorage; repla
     <>
       {entry.banner ? <Banner text={entry.banner.text} onRetry={entry.banner.retry ? entry.retry : null} busy={entry.busy} label={entry.banner.label} /> : null}
       <SettingRow title="API key" description={line(entry.name, entry.choice, "detail")}>
-        <StateChip chip={chipOf(entry.choice)} />{entry.actions("detail")}
+        <HostPill chip={chipOf(entry.choice)} />{entry.actions("detail")}
       </SettingRow>
       {entry.notice ? <p className="setting-line-desc" role="status">{entry.notice}</p> : null}
       <p className="setting-line-desc eh-caption">

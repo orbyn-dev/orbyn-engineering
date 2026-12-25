@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../../api/client";
 import type { Approval } from "../../../api/types";
 import { useWorkspace } from "../../../product/state/workspace";
-import { resetComputerControlStore } from "../../computer";
+import { useComputerControlStore } from "../../computer";
 import { useLiveVoiceUiStore } from "../state/liveVoiceUiStore";
 import { useVoiceStore } from "../state/voiceStore";
 import { LivePillCoordinator } from "../ui/LivePillCoordinator";
@@ -78,7 +78,7 @@ describe("LivePillCoordinator", () => {
   beforeEach(() => {
     useVoiceStore.getState().reset();
     useLiveVoiceUiStore.getState().reset();
-    resetComputerControlStore();
+    useComputerControlStore.getState().reset();
     useWorkspace.setState(useWorkspace.getInitialState(), true);
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
   });
@@ -87,7 +87,7 @@ describe("LivePillCoordinator", () => {
     cleanup();
     useVoiceStore.getState().reset();
     useLiveVoiceUiStore.getState().reset();
-    resetComputerControlStore();
+    useComputerControlStore.getState().reset();
     useWorkspace.setState(useWorkspace.getInitialState(), true);
     delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
     vi.restoreAllMocks();

@@ -82,7 +82,6 @@ try {
       ORBYN_INSTALL_BASE: base,
       ORBYN_INSTALL_DIR: join(home, "bin"),
       ORBYN_HOME: join(home, "share"),
-      ...extra,
     };
     delete env.ORBYN_VERSION;
     delete env.ORBYN_CHANNEL;

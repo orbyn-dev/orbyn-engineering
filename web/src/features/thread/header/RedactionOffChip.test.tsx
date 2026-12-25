@@ -5,7 +5,7 @@ import type { MockApi } from "../../../../mock/api";
 import type { Thread } from "../../../api/types";
 import { installMockFetch } from "../../../test-support";
 import { changeSecretProject, changeSecretSurfaces } from "../../settings/api";
-import { TopBar } from "../ThreadView";
+import { TopBar } from "../view/ThreadTopBar";
 
 vi.mock("./GitControl", () => ({ GitActions: () => null, BranchShortcut: () => null }));
 vi.mock("./ThreadHeaderMenu", () => ({ ThreadHeaderMenu: () => null }));
@@ -31,7 +31,6 @@ const draw = (thread = makeThread()) =>
     <TopBar
       thread={thread}
       project={null}
-      detailsShown={false}
       panelShown={false}
       onToggleDetails={() => {}}
       onTogglePanel={() => {}}

@@ -12,8 +12,8 @@ use orbyn_contracts::LiveTalkerProvider;
 use orbyn_voice::asr::os_native::{TaskRestartPolicy, is_recoverable_no_speech_error};
 use orbyn_voice::{
     AdaptiveSpeechVad, AecMode, AsrStream, AudioSource, TURN_END_SILENCE_DEFAULT_MS, VadDetector,
-    VadState, VoiceEngine, VoiceEngineKind, clamp_turn_end_silence_ms, f32_to_pcm16_le,
-    open_default_live_input, resolve_voice_engine,
+    VadState, VoiceEngine, VoiceEngineKind, VoiceResult, clamp_turn_end_silence_ms,
+    f32_to_pcm16_le, open_default_live_input, resample_mono, resolve_voice_engine,
 };
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
@@ -28,6 +28,10 @@ use crate::desktop_coord::{AudioArbiter, AudioLease, AudioOwner};
 
 /// Live microphone capture frame size: 512 samples at 16 kHz = 32 ms.
 pub(super) const LIVE_MIC_FRAME_SAMPLES: usize = 512;
+/// Post-VAD commit grace window: keeps `AsrStream` open if the user resumes speaking mid-thought.
+pub(super) const TURN_RESUME_GRACE_MS: u64 = 350;
+/// OpenAI Realtime WebSocket PCM16 ingress rate.
+pub(super) const OPENAI_REALTIME_SAMPLE_RATE_HZ: u32 = 24_000;
 
 /// RAII guard releasing the desktop `AudioOwner::LiveVoice` lease on normal exit or panic.
 pub(super) struct LiveCaptureLeaseGuard(pub(super) Option<Box<dyn FnOnce() + Send>>);
@@ -167,6 +171,7 @@ pub(super) struct LiveCaptureLoopParams {
     pub provider: LiveTalkerProvider,
     pub locale: String,
     pub turn_end_silence_ms: u32,
+    pub grace_ms: u64,
     pub source: Box<dyn AudioSource>,
     pub asr: Option<(Box<dyn VoiceEngine>, Box<dyn AsrStream>)>,
     pub transport: Arc<dyn LiveDaemonTransport>,
@@ -176,16 +181,56 @@ pub(super) struct LiveCaptureLoopParams {
     pub fast_for_test: bool,
 }
 
+fn error_cooldown(policy: &mut TaskRestartPolicy, msg: &str) -> Option<Duration> {
+    if is_recoverable_no_speech_error(msg) {
+        Some(policy.on_no_speech())
+    } else {
+        policy.on_transient_failure(msg).ok()
+    }
+}
+
+fn commit_turn_and_reopen(
+    stream: &mut Option<Box<dyn AsrStream>>,
+    eng: Option<&dyn VoiceEngine>,
+    p: &LiveCaptureLoopParams,
+    policy: &mut TaskRestartPolicy,
+    fatal: &mut bool,
+) -> bool {
+    let cd = match finish_turn(stream, p.transport.as_ref()) {
+        Ok(Some(PostOutcome::Ok)) => {
+            policy.on_progress();
+            Duration::ZERO
+        }
+        Ok(Some(PostOutcome::SessionEnded)) => return false,
+        Ok(Some(PostOutcome::TransientError) | None) => Duration::ZERO,
+        Err(err) => {
+            let msg = err.to_string();
+            tracing::warn!(target: "voice::live_capture", error = %msg, "ASR finish failed");
+            let Some(w) = error_cooldown(policy, &msg) else {
+                *fatal = true;
+                return false;
+            };
+            w
+        }
+    };
+    *stream = reopen_asr(eng, p, policy, cd);
+    *fatal = stream.is_none() && !p.stop.stopped();
+    stream.is_some()
+}
+
 fn finish_turn(
     stream: &mut Option<Box<dyn AsrStream>>,
     transport: &dyn LiveDaemonTransport,
-) -> Option<PostOutcome> {
-    let ftx = stream.take()?.finish().ok()?;
+) -> VoiceResult<Option<PostOutcome>> {
+    let Some(mut active) = stream.take() else {
+        return Ok(None);
+    };
+    let ftx = active.finish()?;
     let text = ftx.text.trim();
-    (!text.is_empty()).then(|| {
+    Ok((!text.is_empty()).then(|| {
         let body = json!({ "text": text, "is_final": true }).to_string();
         transport.post_json("/api/voice/live/transcript", &body)
-    })
+    }))
 }
 
 pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
@@ -207,6 +252,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
     );
     let (mut speech_seen, mut barge_sent, mut was_muted) = (false, false, false);
     let (mut speech_frames, mut last_partial, mut last_at) = (0u32, String::new(), None::<Instant>);
+    let mut pending_commit_since: Option<u64> = None;
     let mut policy = TaskRestartPolicy::default();
     let (asr_eng, mut stream) = p
         .asr
@@ -214,7 +260,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         .map_or((None, None), |(e, s)| (Some(e), Some(s)));
     let ended =
         |path, v: Value| p.transport.post_json(path, &v.to_string()) == PostOutcome::SessionEnded;
-    let mut notify_fatal_stop = false;
+    let mut fatal = false;
 
     while !p.stop.stopped() {
         let Ok(Some(frame)) = p.source.read_chunk(LIVE_MIC_FRAME_SAMPLES) else {
@@ -228,6 +274,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
                 vad.reset();
                 p.assistant_speaking.store(false, Ordering::Release);
                 (speech_seen, speech_frames, barge_sent, was_muted) = (false, 0, false, true);
+                pending_commit_since = None;
                 last_partial.clear();
                 last_at = None;
                 if let Some(mut s) = stream.take() {
@@ -241,7 +288,7 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
             if p.provider == LiveTalkerProvider::LocalHybrid && stream.is_none() {
                 stream = reopen_asr(asr_eng.as_deref(), &p, &mut policy, Duration::ZERO);
                 if stream.is_none() {
-                    notify_fatal_stop = !p.stop.stopped();
+                    fatal = !p.stop.stopped();
                     break;
                 }
             }
@@ -278,8 +325,20 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         }
 
         if p.provider != LiveTalkerProvider::LocalHybrid {
-            let b64 = BASE64_STANDARD.encode(f32_to_pcm16_le(&frame.samples));
-            let body = json!({ "pcm16_base64": b64, "sample_rate_hz": frame.sample_rate_hz });
+            let rate = frame.sample_rate_hz;
+            let (pcm16, out_rate_hz) = if p.provider == LiveTalkerProvider::OpenAiRealtime
+                && rate != OPENAI_REALTIME_SAMPLE_RATE_HZ
+            {
+                let resampled = resample_mono(&frame.samples, rate, OPENAI_REALTIME_SAMPLE_RATE_HZ);
+                (f32_to_pcm16_le(&resampled), OPENAI_REALTIME_SAMPLE_RATE_HZ)
+            } else {
+                (f32_to_pcm16_le(&frame.samples), rate)
+            };
+            if pcm16.is_empty() {
+                continue;
+            }
+            let b64 = BASE64_STANDARD.encode(pcm16);
+            let body = json!({ "pcm16_base64": b64, "sample_rate_hz": out_rate_hz });
             if ended("/api/voice/live/audio", body) {
                 break;
             }
@@ -288,6 +347,25 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
                 vad.reset();
             }
             continue;
+        }
+
+        if let Some(since) = pending_commit_since {
+            if frame.timestamp_ms.saturating_sub(since) >= p.grace_ms {
+                pending_commit_since = None;
+                (speech_seen, speech_frames, barge_sent) = (human_speech, 0, false);
+                if !human_speech {
+                    vad.reset();
+                }
+                last_partial.clear();
+                last_at = None;
+                let eng = asr_eng.as_deref();
+                if !commit_turn_and_reopen(&mut stream, eng, &p, &mut policy, &mut fatal) {
+                    break;
+                }
+            } else if human_speech {
+                pending_commit_since = None;
+                tracing::debug!(target: "voice::live_capture", "TurnResumed within grace window");
+            }
         }
 
         if let Some(active) = stream.as_mut() {
@@ -310,20 +388,18 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
                     if let Some(mut failed) = stream.take() {
                         failed.cancel();
                     }
+                    pending_commit_since = None;
+                    speech_seen = false;
+                    vad.reset();
                     last_partial.clear();
                     last_at = None;
-                    let msg = err.to_string();
-                    let cd = if is_recoverable_no_speech_error(&msg) {
-                        policy.on_no_speech()
-                    } else if let Ok(w) = policy.on_transient_failure(&msg) {
-                        w
-                    } else {
-                        notify_fatal_stop = true;
+                    let Some(cd) = error_cooldown(&mut policy, &err.to_string()) else {
+                        fatal = true;
                         break;
                     };
                     stream = reopen_asr(asr_eng.as_deref(), &p, &mut policy, cd);
                     if stream.is_none() {
-                        notify_fatal_stop = !p.stop.stopped();
+                        fatal = !p.stop.stopped();
                         break;
                     }
                     continue;
@@ -331,25 +407,23 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
             }
         }
 
-        if dec.speech_ended && speech_seen {
-            (speech_seen, speech_frames, barge_sent) = (false, 0, false);
-            vad.reset();
-            match finish_turn(&mut stream, p.transport.as_ref()) {
-                Some(PostOutcome::Ok) => policy.on_progress(),
-                Some(PostOutcome::SessionEnded) => break,
-                Some(PostOutcome::TransientError) | None => {}
-            }
-            last_partial.clear();
-            last_at = None;
-            stream = reopen_asr(asr_eng.as_deref(), &p, &mut policy, Duration::ZERO);
-            if stream.is_none() {
-                notify_fatal_stop = !p.stop.stopped();
-                break;
+        if dec.speech_ended && speech_seen && pending_commit_since.is_none() {
+            if p.grace_ms == 0 {
+                (speech_seen, speech_frames, barge_sent) = (false, 0, false);
+                vad.reset();
+                last_partial.clear();
+                last_at = None;
+                let eng = asr_eng.as_deref();
+                if !commit_turn_and_reopen(&mut stream, eng, &p, &mut policy, &mut fatal) {
+                    break;
+                }
+            } else {
+                pending_commit_since = Some(frame.timestamp_ms);
             }
         }
     }
 
-    if notify_fatal_stop {
+    if fatal {
         if let Some(mut active) = stream.take() {
             active.cancel();
         }
@@ -359,7 +433,13 @@ pub(super) fn run_live_capture_loop(mut p: LiveCaptureLoopParams) {
         && !p.muted.load(Ordering::Acquire)
         && speech_seen
     {
-        let _ = finish_turn(&mut stream, p.transport.as_ref());
+        if let Err(err) = finish_turn(&mut stream, p.transport.as_ref()) {
+            tracing::warn!(
+                target: "voice::live_capture",
+                error = %err,
+                "ASR stream finish failed on capture exit"
+            );
+        }
     } else if let Some(mut active) = stream.take() {
         active.cancel();
     }
@@ -475,6 +555,7 @@ pub(super) fn start_live_capture_blocking(
                     provider: options.provider,
                     locale,
                     turn_end_silence_ms,
+                    grace_ms: TURN_RESUME_GRACE_MS,
                     source,
                     asr,
                     transport: Arc::new(HttpDaemonTransport::new(endpoint)),

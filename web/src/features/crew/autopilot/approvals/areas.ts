@@ -31,7 +31,6 @@ const clockOf = (seconds: number) => {
 export { clockOf as clock };
 
 export const modeName = (mode: AutopilotMode) => MODE_COPY[mode].name;
-export { plural };
 
 /** The chip around a mode is quiet when the mode is Off or when the area sits below its ceiling. */
 export const quiet = (mode: AutopilotMode, ceiling: AutopilotMode, now: boolean) => mode === "off" || (now && mode !== ceiling);
@@ -132,6 +131,6 @@ export function frameOf(rows: AutopilotAreaRow[], restored: boolean, promoted = 
   if (rows.some((row) => row.state === "criteria_met" && row.ceiling === "full")) return "autonomy-criteria-met";
   if (restored) return "autonomy-restored";
   if (promoted) return "autonomy-promoted";
-  if (rows.length > 0 && rows.every((row) => row.state === "not_enough_data")) return "autonomy-lowdata";
+  if (rows.every((row) => row.state === "not_enough_data")) return "autonomy-lowdata";
   return "autonomy-table";
 }

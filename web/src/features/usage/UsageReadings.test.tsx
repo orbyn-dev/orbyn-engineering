@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
-import type { UsageReport, UsageRequestPage, UsageRequestRow, UsageSessionPage, UsageSessionRow } from "../../api/types";
+import type { UsageReport, UsageRequestPage, UsageRequestRow } from "../../api/types";
 import { codexLimits, createFakeUsageServer, report, type FakeUsageServer } from "./support/fakeUsageServer";
+import { sessionPage, sessionRow } from "./support/usageTestData";
 import { UsagePage } from "./UsagePage";
 
 const today = new Date().toISOString().slice(0, 10);
@@ -76,35 +77,6 @@ const page = (rows: UsageRequestRow[], over: Partial<UsageRequestPage> = {}): Us
   ...over,
 });
 
-const sessionRow = (over: Partial<UsageSessionRow> = {}): UsageSessionRow => ({
-  thread_id: "t-chief",
-  project_id: "p",
-  title: "Chief thread",
-  bot: "Chief of Staff",
-  engine: "claude",
-  account: "claude",
-  session: "sess-1",
-  turns: 6,
-  steps: 141,
-  cumulative_tokens: 8_049_685,
-  uncached_input_tokens: 500_000,
-  cache_read_tokens: 6_000_000,
-  cache_write_tokens: 0,
-  output_tokens: 1_500_000,
-  cache_hit: 0.8587,
-  unknown_requests: 0,
-  speed_tokens_per_second: 65,
-  context_used_tokens: 43_520,
-  context_window_tokens: 128_000,
-  context_percent: 34,
-  last_at: at,
-  measured_zero: false,
-  unknown: false,
-  ...over,
-});
-
-const sessionPage = (sessions: UsageSessionRow[], coverage: string[] = []): UsageSessionPage => ({ sessions, coverage });
-
 const card = (label: string) => {
   const node = screen
     .getAllByText(label)
@@ -170,7 +142,7 @@ it("tokens overview shows measured tokens, cache hit and an unreported cache wri
 
   // Switching tabs opens the Cost reading and keeps the tabs in step.
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
 });
 
 it("cost reading separates estimated, reported and unpriced requests and shows provenance", async () => {
@@ -205,7 +177,7 @@ it("cost reading separates estimated, reported and unpriced requests and shows p
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
 
   expect(card("Estimated")).toHaveTextContent("$0.0022");
   expect(card("Reported")).toHaveTextContent("$0.0020");
@@ -280,7 +252,7 @@ it("unknown splits stay Unknown rather than zero and unpriced is not free", asyn
   expect(screen.getByText(/1,000 tokens have an unknown split/)).toBeVisible();
 
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(card("Unpriced")).toHaveTextContent("1,200 tokens");
   await userEvent.click(screen.getByText("Request breakdown"));
   const unknown = screen.getByRole("row", { name: /req-unknown/ });
@@ -322,7 +294,7 @@ it("cost reading pages older requests and shows a currency that is not combined"
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(card("Estimated")).toHaveTextContent("€3.00");
   await userEvent.click(screen.getByText("Request breakdown"));
   expect(screen.getByText("Showing newest 1 of 2 requests.")).toBeVisible();
@@ -354,18 +326,17 @@ it("account billing keeps a provider statement separate or says not connected", 
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
-  expect(card("Account billing")).toHaveTextContent("$5.00");
-  expect(screen.getByText(/Grok Build \(Cursor\) account statement/)).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
+  const billingTable = screen.getByRole("table", { name: "Billing sources" });
+  expect(within(billingTable).getByRole("row", { name: /Grok Build \(Cursor\) account statement/ })).toHaveTextContent("$5.00");
+  expect(within(billingTable).getByRole("row", { name: /Local measured requests/ })).toHaveTextContent("$0.0020");
+  expect(screen.getByText(/Provider and organization statements are shown separately and never added to local estimates\./)).toBeVisible();
   await userEvent.click(screen.getByText("About account billing"));
-  expect(screen.getByText("Never add a provider statement to local estimates")).toBeVisible();
   expect(screen.getByText("What is authorized")).toBeVisible();
   // Organization rows do not exist while reporting is not connected: the old present-tense
   // claim is gone and the sentence is conditional on a connection that is not here.
   expect(screen.queryByText("Unmatched external use and delayed data stay in their own rows.")).toBeNull();
   expect(screen.getByText(/When organization reporting is connected, unmatched external use and delayed data stay in their own rows; it is not connected here\./)).toBeVisible();
-  // The local estimate is still its own row and is not added to the provider statement.
-  expect(card("Local measured")).toHaveTextContent("$0.0020");
 });
 
 it("account billing says not connected when no provider statement exists", async () => {
@@ -373,9 +344,10 @@ it("account billing says not connected when no provider statement exists", async
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
-  expect(card("Account billing")).toHaveTextContent("Not connected");
-  expect(await screen.findByRole("row", { name: /Organization reporting.*Not connected/ })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
+  const billingTable = screen.getByRole("table", { name: "Billing sources" });
+  expect(within(billingTable).getByRole("row", { name: /Account statement/ })).toHaveTextContent("Not connected");
+  expect(await within(billingTable).findByRole("row", { name: /Organization reporting.*Not connected/ })).toBeVisible();
   expect(screen.queryByText(/Account billing is the provider’s own reported charges/)).toBeNull();
   // No organization rows exist, so no present-tense claim that unmatched/delayed rows are shown.
   await userEvent.click(screen.getByText("About account billing"));
@@ -389,11 +361,11 @@ it("limits stays quota only and the four readings change the page title", async 
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Limits" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Limits" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(await screen.findByRole("meter", { name: "5-hour window" })).toHaveAttribute("aria-valuetext", "85% used");
   expect(screen.queryByRole("heading", { name: "Measured tokens" })).toBeNull();
   await userEvent.click(screen.getByRole("tab", { name: "Account billing" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Account billing" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   expect(screen.queryByRole("meter")).toBeNull();
 });
 
@@ -445,7 +417,7 @@ it("session usage separates context occupancy from cumulative usage and never ad
   render(<UsagePage />);
   await screen.findByRole("row", { name: /local-model/ });
   await userEvent.click(screen.getByRole("tab", { name: "Sessions" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Sessions" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
 
   const chiefRow = await screen.findByRole("row", { name: /Chief of Staff/ });
   expect(within(chiefRow).getByText("Chief thread")).toBeVisible();
@@ -578,7 +550,7 @@ it("U1 to U3 rendered numbers: measured tokens, cache hit and an unknown split s
   expect(screen.getByText(/1,000 tokens have an unknown split/)).toBeVisible();
   // U3's request row keeps its split Unknown, never zero on the Cost reading.
   await userEvent.click(screen.getByRole("tab", { name: "Cost" }));
-  expect(await screen.findByRole("heading", { level: 1, name: "Usage · Cost" })).toBeVisible();
+  expect(await screen.findByRole("heading", { level: 1, name: "Usage" })).toBeVisible();
   await userEvent.click(screen.getByText("Request breakdown"));
   const unknown = await screen.findByRole("row", { name: /req-u3/ });
   expect(unknown).toHaveTextContent("Input Unknown");

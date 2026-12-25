@@ -2,9 +2,10 @@
 import type { EngineModels, ModelOption } from "../../../../../api/types";
 import type { AppliesTiming } from "../../../../../generated/AppliesTiming";
 import type { BehaviorOption } from "../../../../../generated/BehaviorOption";
+import type { EngineControlMatrixEntry } from "../../../../../generated/EngineControlMatrixEntry";
 import type { ProviderBehaviorView } from "../../../../../generated/ProviderBehaviorView";
 import type { ReadbackSupport } from "../../../../../generated/ReadbackSupport";
-import type { MatrixEntry, StatusTone } from "../providerWorkspaceData";
+import type { StatusTone } from "../providerWorkspaceData";
 
 export interface BehaviorRow {
   key: string;
@@ -25,13 +26,13 @@ export interface BehaviorRow {
 export const APPLIES_LABEL: Record<AppliesTiming, string> = { now: "Now", next_turn: "Next turn", restart: "Restart" };
 
 /** The engine matrix declares Antigravity's readback Confirmed but no stable option id; without one the value cannot be read back. */
-export function effectiveReadback(view: ProviderBehaviorView, matrix: MatrixEntry | null, row: BehaviorOption): ReadbackSupport {
+export function effectiveReadback(view: ProviderBehaviorView, matrix: EngineControlMatrixEntry | null, row: BehaviorOption): ReadbackSupport {
   const reasoning = matrix?.reasoning;
   if (row.id === "effort" && reasoning && reasoning.kind === "enumeration" && reasoning.option_id === undefined) return "unconfirmed";
   return row.readback ?? view.readback;
 }
 
-function labelsFor(matrix: MatrixEntry | null, row: BehaviorOption): Record<string, string> {
+function labelsFor(matrix: EngineControlMatrixEntry | null, row: BehaviorOption): Record<string, string> {
   const values = row.id === "effort" || row.id === "config:reasoning_effort"
     ? matrix?.reasoning.values ?? []
     : row.id === "service_tier"
@@ -40,7 +41,7 @@ function labelsFor(matrix: MatrixEntry | null, row: BehaviorOption): Record<stri
   return Object.fromEntries(values.map((value) => [value.id, value.label]));
 }
 
-function modelOptionFor(row: BehaviorOption, models: EngineModels | null, modelId: string | undefined, matrix: MatrixEntry | null): ModelOption | null {
+function modelOptionFor(row: BehaviorOption, models: EngineModels | null, modelId: string | undefined, matrix: EngineControlMatrixEntry | null): ModelOption | null {
   if (row.id === "model") return null;
   const model = models?.models.find((entry) => entry.id === modelId);
   const options = model?.options ?? [];
@@ -52,7 +53,7 @@ function modelOptionFor(row: BehaviorOption, models: EngineModels | null, modelI
 }
 
 /** Labels for one option's offered values, preferring the chosen model's own catalog values. */
-export function offeredLabels(row: BehaviorOption, models: EngineModels | null, modelId: string | undefined, matrix: MatrixEntry | null): { ids: string[]; labels: Record<string, string>; defaultId: string | null } {
+export function offeredLabels(row: BehaviorOption, models: EngineModels | null, modelId: string | undefined, matrix: EngineControlMatrixEntry | null): { ids: string[]; labels: Record<string, string>; defaultId: string | null } {
   const declared = labelsFor(matrix, row);
   if (row.id === "model") {
     const labels = Object.fromEntries((models?.models ?? []).map((model) => [model.id, model.label]));
@@ -68,7 +69,7 @@ export function offeredLabels(row: BehaviorOption, models: EngineModels | null, 
 
 export const labelOf = (id: string | null | undefined, labels: Record<string, string>): string => (id === null || id === undefined ? "" : labels[id] ?? id);
 
-export function buildRows(view: ProviderBehaviorView, matrix: MatrixEntry | null, models: EngineModels | null): BehaviorRow[] {
+export function buildRows(view: ProviderBehaviorView, matrix: EngineControlMatrixEntry | null, models: EngineModels | null): BehaviorRow[] {
   return view.options.map((option) => {
     const offered = offeredLabels(option, models, view.model, matrix);
     const invalid = option.invalid_saved;
@@ -97,9 +98,7 @@ export function buildRows(view: ProviderBehaviorView, matrix: MatrixEntry | null
         : confirmedValue === "unconfirmed"
           ? { tone: "wait", label: "Unconfirmed" }
           : { tone: "good", label: labelOf(confirmedValue, offered.labels) };
-    const note = option.id === "model"
-      ? (offered.defaultId ? `Advertised default: ${labelOf(offered.defaultId, offered.labels)}` : undefined)
-      : offered.defaultId ? `Advertised default: ${labelOf(offered.defaultId, offered.labels)}` : undefined;
+    const note = offered.defaultId ? `Advertised default: ${labelOf(offered.defaultId, offered.labels)}` : undefined;
     return {
       key: option.id,
       label: option.label || option.id,
@@ -122,9 +121,3 @@ export const reasoningRowOf = (rows: BehaviorRow[]): BehaviorRow | null =>
   rows.find((row) => row.key !== "model" && row.key !== "service_tier" && /effort|thinking|thought|reasoning|variant/i.test(`${row.key} ${row.label}`)) ?? null;
 
 export const otherRowsOf = (rows: BehaviorRow[]): BehaviorRow[] => rows.filter((row) => row.key !== "model" && row !== reasoningRowOf(rows));
-
-/** The default option values for a chosen model, used by the account-default editor. */
-export function optionsForModel(row: BehaviorRow, models: EngineModels | null, modelId: string, matrix: MatrixEntry | null): { ids: string[]; labels: Record<string, string> } {
-  const offered = offeredLabels(row.raw, models, modelId, matrix);
-  return { ids: offered.ids, labels: offered.labels };
-}

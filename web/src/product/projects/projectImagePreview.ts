@@ -7,6 +7,11 @@ export const PROJECT_IMAGE_MIME: Record<ProjectIconMediaType, string> = {
   avif: "image/avif", bmp: "image/bmp", ico: "image/x-icon", svg: "image/svg+xml",
   heic: "image/heic", heif: "image/heif", tiff: "image/tiff",
 };
+/** The image types a browser can draw; HEIC, HEIF and TIFF stay filename-only. */
+const UNDRAWABLE_THUMBNAIL = new Set(["image/heic", "image/heif", "image/tiff"]);
+
+export const canDrawImageThumbnail = (file: File) =>
+  file.type.startsWith("image/") && !UNDRAWABLE_THUMBNAIL.has(file.type.toLowerCase());
 const MAX_SOURCE = 4 * 1024 * 1024;
 export class MissingProjectImage extends Error {}
 

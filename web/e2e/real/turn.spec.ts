@@ -116,7 +116,7 @@ test("a thread archives, comes back from Archive, and deletes", async ({ page })
   await page.goto(service.page);
   const row = page.locator("li[data-thread-item]").filter({ hasText: "Throwaway" });
   await row.click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Archive thread" }).click();
+  await page.getByRole("menuitem", { name: "Archive chat" }).click();
   await expect(row).toHaveCount(0);
   await page.goto(`${service.page}#/settings/archive`);
   await page.getByRole("button", { name: "Unarchive" }).first().click();

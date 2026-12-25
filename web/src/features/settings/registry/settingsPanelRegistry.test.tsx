@@ -14,11 +14,11 @@ import {
 const ALL_SECTIONS: readonly SettingsSection[] = [
   "general",
   "crew",
-  "harness",
   "providers",
+  "projects",
+  "keybindings",
   "safety",
   "secrets",
-  "budgets",
   "maintenance",
 ];
 
@@ -41,14 +41,13 @@ describe("settingsPanelRegistry", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps one compiled table for all 8 consolidated sections", () => {
+  it("keeps one compiled table for all consolidated sections", () => {
     expect(SETTINGS_PANELS).toHaveLength(ALL_SECTIONS.length);
     expect(SETTINGS_PANELS.map((entry) => entry.id)).toEqual([...ALL_SECTIONS]);
     for (const section of ALL_SECTIONS) {
       const resolved = resolveSettingsSectionPanel(section);
       expect(resolved).toEqual({
         Component: SETTINGS_VIEWS[section],
-        isRegistryBacked: true,
       });
       expect(SETTINGS_PANEL_REGISTRY.resolveById(section)).toBe(SETTINGS_VIEWS[section]);
     }
@@ -66,14 +65,13 @@ describe("settingsPanelRegistry", () => {
     let failMaintenance = true;
     vi.spyOn(panelRegistry, "resolveSettingsSectionPanel").mockImplementation((section) => ({
       Component: section === "maintenance" && failMaintenance ? BrokenPanel : HealthyPanel,
-      isRegistryBacked: true,
     }));
 
     const view = render(<SettingsPage section="maintenance" onClose={() => undefined} />);
     await settleAsyncRender();
 
     expect(screen.getByRole("region", { name: "Settings" })).toBeVisible();
-    expect(screen.getByRole("status")).toHaveTextContent(/Unable to render “System & Shortcuts” settings right now\./);
+    expect(screen.getByRole("status")).toHaveTextContent(/Unable to render “System” settings right now\./);
     expect(screen.getByRole("status")).toHaveAttribute("data-settings-panel-fallback", "unavailable");
     const callsAfterCrash = renderCount.mock.calls.length;
 

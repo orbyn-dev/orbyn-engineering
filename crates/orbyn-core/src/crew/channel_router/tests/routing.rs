@@ -483,3 +483,20 @@ fn multi_word_mentions_and_reply_to_task_priority_route_deterministically() {
         BotSessionState::Queued
     );
 }
+
+#[test]
+fn run_solo_once_routes_to_cos_direct_without_dispatching_bots_when_profile_ready() {
+    let sched = Arc::new(BotDrainScheduler::new());
+    let svc = ThreadChannelService::new(sched.clone());
+    let profile = ready_profile();
+    let global = CrewGlobalSettings::default();
+
+    let mut req = post_req("@builder implement this solo");
+    req.mode = Some(CrewThreadMode::Team);
+    req.run_solo_once = true;
+    let decision = svc.post("th-solo-ready", &req, &profile, &global).unwrap();
+    assert_eq!(decision.state, ThreadChannelState::CoSDirect);
+    assert_eq!(decision.target, ThreadRouteTarget::CoSDirect);
+    assert_eq!(svc.thread_mode("th-solo-ready"), Some(CrewThreadMode::Solo));
+    assert!(sched.snapshot("th-solo-ready", "builder").is_none());
+}

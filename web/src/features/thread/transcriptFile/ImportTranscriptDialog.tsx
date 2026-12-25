@@ -1,7 +1,7 @@
 import { CircleAlert, FileText, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiFailure } from "../../../api/client";
-import type { Project } from "../../../api/types";
+import type { PreferenceView, Project } from "../../../api/types";
 import type { TranscriptImportAnswer } from "../../../generated/TranscriptImportAnswer";
 import { toFailure } from "../../../lib/useAsync";
 import { navigate } from "../../../product/state/route";
@@ -55,7 +55,7 @@ function formatFileSize(bytes: number): string {
   return `${bytes} B`;
 }
 
-const preference = (rows: { key: string; value: unknown }[] | null, key: string): unknown =>
+const preference = (rows: readonly PreferenceView[] | null, key: string): unknown =>
   rows?.find((row) => row.key === key)?.value;
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -74,7 +74,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
  */
 export function ImportTranscriptDialog({ project, file, onClose, onChooseAnother }: ImportTranscriptDialogProps) {
   const engines = useWorkspace((state) => state.engines);
-  const [preferences, setPreferences] = useState<{ key: string; value: unknown }[] | null>(null);
+  const [preferences, setPreferences] = useState<PreferenceView[] | null>(null);
   const [answer, setAnswer] = useState<TranscriptImportAnswer | null>(null);
   const [failure, setFailure] = useState<ApiFailure | null>(null);
   const [pickedEngine, setPickedEngine] = useState<string | null>(null);
@@ -93,7 +93,7 @@ export function ImportTranscriptDialog({ project, file, onClose, onChooseAnother
     const controller = new AbortController();
     readProjectPreferences(project.id, controller.signal).then(
       (rows) => {
-        if (!controller.signal.aborted) setPreferences(rows as unknown as { key: string; value: unknown }[]);
+        if (!controller.signal.aborted) setPreferences(rows);
       },
       () => {
         if (!controller.signal.aborted) setPreferences([]);

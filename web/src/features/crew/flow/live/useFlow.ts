@@ -38,31 +38,55 @@ export function useFlowTasks(query: Omit<TaskQuery, "offset">) {
   const key = keyOf(query);
   const first = useAsync(`flow-tasks:${key}`, (signal) => flowApi.tasks({ ...query, offset: 0 }, signal));
   const [more, setMore] = useState<{ key: string; of: unknown; rows: FlowTaskRow[]; next: number | null } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busyFor, setBusyFor] = useState<{ key: string; of: unknown } | null>(null);
   // A second click while a page is on its way sends nothing: state is read after the next render, a ref at once.
-  const inFlight = useRef(false);
-  const [failure, setFailure] = useState<ApiFailure | null>(null);
+  const inFlight = useRef<{ key: string; of: unknown; controller: AbortController } | null>(null);
+  const [failureFor, setFailureFor] = useState<{ key: string; of: unknown; error: ApiFailure } | null>(null);
   const page = first.data;
   const mine = more && more.key === key && more.of === page ? more : null;
+  const busy = busyFor !== null && busyFor.key === key && busyFor.of === page;
+  const failure = failureFor && failureFor.key === key && failureFor.of === page ? failureFor.error : null;
   const next = mine ? mine.next : (page?.next_offset ?? null);
   const rows = useMemo(
     () => [...(page?.tasks ?? []), ...(mine?.rows ?? [])],
     [page?.tasks, mine?.rows],
   );
 
+  useEffect(() => {
+    const active = inFlight.current;
+    if (active && (active.key !== key || active.of !== page)) {
+      active.controller.abort();
+      inFlight.current = null;
+    }
+    setBusyFor((current) => (current && (current.key !== key || current.of !== page) ? null : current));
+  }, [key, page]);
+
+  useEffect(() => () => {
+    inFlight.current?.controller.abort();
+    inFlight.current = null;
+  }, []);
+
   const showMore = useCallback(async () => {
-    if (!page || next === null || inFlight.current) return;
-    inFlight.current = true;
-    setBusy(true);
-    setFailure(null);
+    if (!page || next === null) return;
+    if (inFlight.current && inFlight.current.key === key && inFlight.current.of === page) return;
+    inFlight.current?.controller.abort();
+    const controller = new AbortController();
+    const token = { key, of: page, controller };
+    inFlight.current = token;
+    setBusyFor({ key, of: page });
+    setFailureFor(null);
     try {
-      const read = await flowApi.tasks({ ...query, offset: next });
+      const read = await flowApi.tasks({ ...query, offset: next }, controller.signal);
+      if (inFlight.current !== token || controller.signal.aborted) return;
       setMore((now) => ({ key, of: page, rows: [...(now && now.key === key && now.of === page ? now.rows : []), ...read.tasks], next: read.next_offset ?? null }));
     } catch (error) {
-      setFailure(toFailure(error));
+      if (inFlight.current !== token || controller.signal.aborted) return;
+      setFailureFor({ key, of: page, error: toFailure(error) });
     } finally {
-      inFlight.current = false;
-      setBusy(false);
+      if (inFlight.current === token) {
+        inFlight.current = null;
+        setBusyFor((current) => (current && current.key === key && current.of === page ? null : current));
+      }
     }
     // `query` is rebuilt every render; its parts are in `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps

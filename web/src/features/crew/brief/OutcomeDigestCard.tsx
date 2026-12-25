@@ -232,6 +232,28 @@ function DigestBody({ report }: { report: OutcomeDigestReport }) {
   );
 }
 
+type DigestFetcher = (projectId: string, query?: OutcomeDigestQuery) => Promise<OutcomeDigestReport>;
+
+const unavailableDigestByFetcher = new WeakMap<DigestFetcher, Set<string>>();
+
+function isDigestUnavailable(fetcher: DigestFetcher, projectId: string): boolean {
+  return unavailableDigestByFetcher.get(fetcher)?.has(projectId) ?? false;
+}
+
+function markDigestUnavailable(fetcher: DigestFetcher, projectId: string): void {
+  let set = unavailableDigestByFetcher.get(fetcher);
+  if (!set) {
+    set = new Set();
+    unavailableDigestByFetcher.set(fetcher, set);
+  }
+  set.add(projectId);
+}
+
+/** Clear memoized 404 outcome-digest endpoints (for tests). */
+export function resetOutcomeDigest404Cache(fetcher: DigestFetcher = fetchOutcomeDigest): void {
+  unavailableDigestByFetcher.delete(fetcher);
+}
+
 export function OutcomeDigestCard({
   projectId,
   days,
@@ -243,7 +265,9 @@ export function OutcomeDigestCard({
       ? providedReport
         ? { status: "ready", data: providedReport }
         : { status: "hidden" }
-      : { status: "loading" },
+      : isDigestUnavailable(fetcher, projectId)
+        ? { status: "hidden" }
+        : { status: "loading" },
   );
   const [attempt, setAttempt] = useState(0);
 
@@ -254,6 +278,10 @@ export function OutcomeDigestCard({
   useEffect(() => {
     if (providedReport !== undefined) {
       setState(providedReport ? { status: "ready", data: providedReport } : { status: "hidden" });
+      return;
+    }
+    if (isDigestUnavailable(fetcher, projectId)) {
+      setState({ status: "hidden" });
       return;
     }
     const controller = new AbortController();
@@ -275,6 +303,7 @@ export function OutcomeDigestCard({
       (err: unknown) => {
         if (controller.signal.aborted) return;
         if (err instanceof ApiFailure && err.status === 404) {
+          markDigestUnavailable(fetcher, projectId);
           setState({ status: "hidden" });
           return;
         }

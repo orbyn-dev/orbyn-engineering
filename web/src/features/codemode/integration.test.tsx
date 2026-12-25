@@ -30,9 +30,24 @@ describe("Code Mode ownership: Plugins › Code Mode only (not Settings › Prov
   });
 
   it("renders Code Mode in CodeModePluginPage without the Planned pill once the service answers", async () => {
-    render(<CodeModePluginPage />);
-    const toggle = await screen.findByRole("switch", { name: "Use Code Mode" });
+    const enabledDescriptor = {
+      id: "code_mode",
+      name: "Code Mode (PTC)",
+      description: "Programmatic tool calling script execution sandbox.",
+      group: "builtin",
+      enabled: true,
+      configurable: true,
+      beta: false,
+    } as never;
+    const { rerender } = render(<CodeModePluginPage />);
+    const disabledToggle = await screen.findByRole("switch", { name: "Claude Code" });
+    expect(disabledToggle).toBeDisabled();
+    expect(screen.getByText(/Enable Code Mode above/i)).toBeVisible();
+
+    rerender(<CodeModePluginPage descriptor={enabledDescriptor} />);
+    const toggle = await screen.findByRole("switch", { name: "Claude Code" });
     await waitFor(() => expect(toggle).toBeEnabled());
+    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
   });
 
@@ -44,7 +59,7 @@ describe("Code Mode ownership: Plugins › Code Mode only (not Settings › Prov
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Claude Code" })).toBeNull();
     expect(screen.queryByText("Planned")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -52,7 +67,7 @@ describe("Code Mode ownership: Plugins › Code Mode only (not Settings › Prov
   it("has no Code Mode toggle for an engine that is not installed", () => {
     useWorkspace.setState({ engines: { data: [engine({ installed: false, path: null, version: null })], error: null, loading: false } });
     render(<CodeModePluginPage />);
-    expect(screen.queryByRole("switch", { name: "Use Code Mode" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "Claude Code" })).toBeNull();
   });
 });
 

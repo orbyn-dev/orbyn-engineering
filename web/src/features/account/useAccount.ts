@@ -19,3 +19,11 @@ export function useAccount() {
   useEffect(() => onAccountChange(reloadNow), [reloadNow]);
   return read;
 }
+
+/** The account's devices as the service lists them; read again when the account changes. */
+export function useDevices() {
+  const read = useAsync("account-devices", (signal) => accountApi.devices(signal), { keep: true });
+  const { reload } = read;
+  useEffect(() => onAccountChange(reload), [reload]);
+  return read;
+}

@@ -5,6 +5,7 @@ use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::json;
 
 use super::RUN_COLUMNS;
+use crate::db::events_batch::insert_events_batch;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, now};
 use crate::{
@@ -26,11 +27,8 @@ pub struct Guard {
 /// Rejects a write from a non-owner or against a finished run.
 pub fn guard_active(tx: &Transaction<'_>, epoch: &str, run_id: &str) -> Result<Guard> {
     let row: Option<(String, String, String)> = tx
-        .query_row(
-            "SELECT thread_id, state, owner_epoch FROM runs WHERE id = ?1",
-            [run_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
+        .prepare_cached("SELECT thread_id, state, owner_epoch FROM runs WHERE id = ?1")?
+        .query_row([run_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
         .optional()?;
     let (thread_id, state, owner) = row.ok_or_else(|| CoreError::NotFound("run".into()))?;
     let state: RunState = parse_wire(1, state)?;
@@ -44,10 +42,9 @@ pub fn guard_active(tx: &Transaction<'_>, epoch: &str, run_id: &str) -> Result<G
 }
 
 pub fn set_state(tx: &Transaction<'_>, run_id: &str, from: RunState, to: RunState) -> Result<()> {
-    let changed = tx.execute(
-        "UPDATE runs SET state = ?2 WHERE id = ?1 AND state = ?3",
-        params![run_id, wire_name(to)?, wire_name(from)?],
-    )?;
+    let changed = tx
+        .prepare_cached("UPDATE runs SET state = ?2 WHERE id = ?1 AND state = ?3")?
+        .execute(params![run_id, wire_name(to)?, wire_name(from)?])?;
     if changed == 0 {
         return Err(CoreError::InvalidTransition {
             from: wire_name(from)?,
@@ -75,6 +72,22 @@ impl Store {
             )
             .optional()?
             .ok_or_else(|| CoreError::NotFound("run".into()))
+    }
+
+    /// Returns the run promoted from `queued_message_id`, if any (indexed by
+    /// `runs_by_queued_message`).
+    pub fn run_for_queued_message(&self, queued_message_id: &str) -> Result<Option<Run>> {
+        self.reader()
+            .query_row(
+                &format!(
+                    "SELECT {RUN_COLUMNS} FROM runs WHERE queued_message_id = ?1 \
+                     ORDER BY rowid DESC LIMIT 1"
+                ),
+                [queued_message_id],
+                run_row,
+            )
+            .optional()
+            .map_err(Into::into)
     }
 
     /// Whether the run was admitted from a message Crew queued for a lead: a task's result, a
@@ -132,9 +145,24 @@ impl Store {
 
     /// Appends an engine event for a live run owned by this process.
     pub fn append_run_event(&self, run_id: &str, event: &AgUiEvent) -> Result<ThreadEvent> {
+        self.append_run_events(run_id, std::slice::from_ref(event))?
+            .pop()
+            .ok_or_else(|| CoreError::Internal("missing appended event".into()))
+    }
+
+    /// Atomically verifies the run is active and appends `events` in a single transaction;
+    /// an empty slice returns `Ok(Vec::new())` without running `guard_active`.
+    pub fn append_run_events(
+        &self,
+        run_id: &str,
+        events: &[AgUiEvent],
+    ) -> Result<Vec<ThreadEvent>> {
+        if events.is_empty() {
+            return Ok(Vec::new());
+        }
         self.commit(|tx, appended| {
             let guard = guard_active(tx, &self.epoch, run_id)?;
-            insert_event(tx, appended, &guard.thread_id, Some(run_id), event)
+            insert_events_batch(tx, appended, &guard.thread_id, Some(run_id), events)
         })
     }
 
@@ -153,17 +181,7 @@ impl Store {
         self.commit(|tx, appended| {
             let guard = guard_active(tx, &self.epoch, run_id)?;
             insert_audit(tx, audit)?;
-            let mut written = Vec::with_capacity(events.len());
-            for event in events {
-                written.push(insert_event(
-                    tx,
-                    appended,
-                    &guard.thread_id,
-                    Some(run_id),
-                    event,
-                )?);
-            }
-            Ok(written)
+            insert_events_batch(tx, appended, &guard.thread_id, Some(run_id), events)
         })
     }
 
@@ -419,4 +437,36 @@ pub fn admit_in_for_engine(
     }
     crate::setup::capture_input(tx, &run, prompt, &[])?;
     Ok(run)
+}
+
+#[cfg(test)]
+mod queued_link_tests {
+    use orbyn_contracts::ModelSelection;
+
+    use crate::tests::fixture;
+
+    #[test]
+    fn run_for_queued_message_returns_exact_promoted_run() {
+        let f = fixture();
+        let q1 = f
+            .store
+            .enqueue(&f.thread, "first queued", &[], &ModelSelection::default())
+            .unwrap();
+        let q2 = f
+            .store
+            .enqueue(&f.thread, "second queued", &[], &ModelSelection::default())
+            .unwrap();
+        assert!(f.store.run_for_queued_message(&q1.id).unwrap().is_none());
+        assert!(f.store.run_for_queued_message(&q2.id).unwrap().is_none());
+
+        let (run1, _) = f.store.admit_next(&f.thread, "user").unwrap().unwrap();
+        assert_eq!(
+            f.store
+                .run_for_queued_message(&q1.id)
+                .unwrap()
+                .map(|r| r.id),
+            Some(run1.id)
+        );
+        assert!(f.store.run_for_queued_message(&q2.id).unwrap().is_none());
+    }
 }

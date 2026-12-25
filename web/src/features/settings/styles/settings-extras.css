@@ -139,9 +139,6 @@
   .settings-body {
     padding: 6px 16px 76px;
   }
-  .settings-crumbs-back {
-    padding: 12px 16px 0;
-  }
   .shell:has(> .titlebar[data-bar="float"]) .settings-page .settings-head {
     padding-right: 16px;
   }
@@ -150,7 +147,6 @@
 @media (max-width: 640px), (pointer: coarse) {
   .settings-main .btn,
   .settings-scope .btn,
-  .settings-crumbs-back a,
   .settings-clear-search {
     min-height: var(--hit);
   }
@@ -167,23 +163,18 @@
   }
 }
 
-.setting-line[data-muted="true"] .setting-line-text {
+.setting-line[data-muted="true"] .setting-line-text,
+.setting-line[data-muted="true"] .setting-line-control {
   opacity: 0.55;
+}
+.setting-line[data-subordinate="true"] {
+  padding-left: 16px;
+  border-left: 2px solid var(--color-border);
 }
 
 /* Phase 3B (#4638): Consolidated Settings widgets */
-.settings-hub-block, .settings-shortcuts-summary { display: flex; flex-direction: column; gap: 10px; }
-.settings-shortcuts-summary { gap: 0; }
-.settings-budget-badges { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.settings-hub-block { display: flex; flex-direction: column; gap: 10px; }
 .settings-inline-add { display: flex; align-items: center; gap: 8px; flex: none; width: 100%; }
 .settings-inline-add input { flex: 1; min-width: 0; }
-.settings-budget-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.settings-budget-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; margin-bottom: 10px; border-radius: var(--radius-lg); border: 1px solid var(--color-border); background: var(--color-sunken); }
-.settings-budget-meter { height: 7px; border-radius: 999px; background: var(--color-background); border: 1px solid var(--color-border); overflow: hidden; }
-.settings-budget-meter > i { display: block; height: 100%; border-radius: 999px; background: var(--color-blue); transition: width var(--m-fast) var(--m-io); }
-@media (prefers-reduced-motion: reduce) { .settings-budget-meter > i { transition: none; } }
-.settings-budget-meter > i[data-tone="wait"] { background: var(--color-warn); }
-.settings-budget-meter > i[data-tone="bad"] { background: var(--color-danger); }
 .settings-tag-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .settings-tag-item { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px 3px 10px; border-radius: 999px; border: 1px solid var(--color-border); background: var(--color-sunken); font-size: var(--text-label); color: var(--color-text); }
-.settings-shortcut-cap { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 24px; padding: 0 7px; border-radius: var(--radius-sm); border: 1px solid var(--color-borderStrong); background: var(--color-sunken); font-family: var(--font-mono); font-size: var(--text-label); font-weight: 600; color: var(--color-text); }

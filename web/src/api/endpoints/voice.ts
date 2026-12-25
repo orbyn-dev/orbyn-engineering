@@ -3,7 +3,8 @@ import type { VoiceEngineKind } from "../../generated/VoiceEngineKind";
 import type { VoiceStatus } from "../../generated/VoiceStatus";
 import type { VoiceTranscriptEvent as VoiceTranscriptEventWire } from "../../generated/VoiceTranscriptEvent";
 import { serviceUrl } from "../origin.ts";
-import { authHeaders, failureFrom, request } from "./transport.ts";
+import { SseFrameParser, type SseFrame } from "../sseParser.ts";
+import { authHeaders, failureFrom, isRecord, request } from "./transport.ts";
 
 /** Streaming Voice transcript frame with optional runtime error and server turn-routing fields. */
 export type VoiceTranscriptEvent = VoiceTranscriptEventWire & {
@@ -89,11 +90,33 @@ export interface LiveTalkerTranscriptRequest { text: string; is_final: boolean; 
 export interface LiveTalkerAudioRequest { pcm16_base64: string; sample_rate_hz: number; }
 export interface LiveTalkerIngestResponse { ok: boolean; accepted: boolean; muted: boolean; }
 
+export type VoiceTurnNoticeKind =
+  | "merged"
+  | "steered"
+  | "queued"
+  | "thinking"
+  | "working_in_background"
+  | "waiting_for_more";
+
+const VOICE_TURN_NOTICE_KINDS: ReadonlySet<string> = new Set<VoiceTurnNoticeKind>([
+  "merged",
+  "steered",
+  "queued",
+  "thinking",
+  "working_in_background",
+  "waiting_for_more",
+]);
+
+function isVoiceTurnNoticeKind(value: unknown): value is VoiceTurnNoticeKind {
+  return typeof value === "string" && VOICE_TURN_NOTICE_KINDS.has(value);
+}
+
 export type LiveTalkerStreamEvent =
   | { type: "status"; status: LiveTalkerStatus }
   | { type: "listening" }
   | { type: "user_transcript"; text: string; is_final: boolean }
   | { type: "assistant_text"; text: string; is_final: boolean }
+  | { type: "turn_notice"; kind: VoiceTurnNoticeKind; message: string }
   | { type: "barged_in" }
   | { type: "stopped_by_voice" }
   | { type: "muted"; muted: boolean }
@@ -164,51 +187,38 @@ export interface VoiceStreamHandlers {
   onClose?: () => void;
 }
 
-type VoiceSseFrame = {
-  eventName: string | undefined;
-  data: string;
-};
-
-/** Incremental `text/event-stream` parser preserving `event:` names for `/api/voice/stream`. */
-class VoiceSseParser {
-  private buffer = "";
-  private currentEvent: string | undefined;
-  private dataLines: string[] = [];
-
-  push(chunk: string): VoiceSseFrame[] {
-    this.buffer += chunk;
-    const out: VoiceSseFrame[] = [];
-    for (;;) {
-      const match = /\r\n|\n|\r/.exec(this.buffer);
-      if (!match) break;
-      // A lone trailing CR might be the first half of CRLF in the next chunk.
-      if (match[0] === "\r" && match.index === this.buffer.length - 1) break;
-      const line = this.buffer.slice(0, match.index);
-      this.buffer = this.buffer.slice(match.index + match[0].length);
-      if (line === "") {
-        if (this.dataLines.length > 0) {
-          out.push({
-            eventName: this.currentEvent,
-            data: this.dataLines.join("\n"),
-          });
-        }
-        this.currentEvent = undefined;
-        this.dataLines = [];
-      } else if (line.startsWith(":")) {
-        continue;
-      } else if (line.startsWith("event:")) {
-        this.currentEvent = line.slice(6).trim();
-      } else if (line.startsWith("data:")) {
-        const value = line.slice(5);
-        this.dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
-      }
-    }
-    return out;
-  }
+function isLiveTalkerProvider(value: unknown): value is LiveTalkerProvider {
+  return value === "local_hybrid" || value === "gemini_live" || value === "openai_realtime";
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function parseLiveTalkerStatus(raw: unknown): LiveTalkerStatus | null {
+  if (
+    !isRecord(raw) ||
+    typeof raw.active !== "boolean" ||
+    !isLiveTalkerProvider(raw.provider) ||
+    typeof raw.locale !== "string" ||
+    !Array.isArray(raw.tools) ||
+    !raw.tools.every((tool): tool is string => typeof tool === "string") ||
+    typeof raw.screen_frames_enabled !== "boolean" ||
+    typeof raw.key_configured !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    active: raw.active,
+    provider: raw.provider,
+    locale: raw.locale,
+    tools: raw.tools,
+    screen_frames_enabled: raw.screen_frames_enabled,
+    key_configured: raw.key_configured,
+    ...(typeof raw.session_id === "string" || raw.session_id === null ? { session_id: raw.session_id } : {}),
+    ...(typeof raw.thread_id === "string" || raw.thread_id === null ? { thread_id: raw.thread_id } : {}),
+    ...(typeof raw.muted === "boolean" ? { muted: raw.muted } : {}),
+    ...(typeof raw.last_announcement === "string" || raw.last_announcement === null
+      ? { last_announcement: raw.last_announcement }
+      : {}),
+    ...(typeof raw.error === "string" || raw.error === null ? { error: raw.error } : {}),
+  };
 }
 
 function parseTranscriptFrame(raw: unknown): VoiceTranscriptEvent | null {
@@ -237,7 +247,7 @@ function parseTranscriptFrame(raw: unknown): VoiceTranscriptEvent | null {
   };
 }
 
-function dispatchVoiceFrame(frame: VoiceSseFrame, handlers: VoiceStreamHandlers): void {
+function dispatchVoiceFrame(frame: SseFrame, handlers: VoiceStreamHandlers): void {
   if (frame.eventName !== "status" && frame.eventName !== "transcript") return;
   let parsed: unknown;
   try {
@@ -255,15 +265,21 @@ function dispatchVoiceFrame(frame: VoiceSseFrame, handlers: VoiceStreamHandlers)
   }
 }
 
-function parseLiveVoiceFrame(frame: VoiceSseFrame): LiveTalkerStreamEvent | null {
+function parseLiveVoiceFrame(frame: SseFrame): LiveTalkerStreamEvent | null {
   let parsed: unknown;
   try { parsed = JSON.parse(frame.data); } catch { return null; }
   const obj = isRecord(parsed) ? parsed : null;
   const kind = frame.eventName ?? (obj && typeof obj.type === "string" ? obj.type : undefined);
-  if (kind === "status") return obj && typeof obj.active === "boolean" ? { type: "status", status: obj as unknown as LiveTalkerStatus } : null;
+  if (kind === "status") {
+    const status = parseLiveTalkerStatus(obj);
+    return status ? { type: "status", status } : null;
+  }
   if (kind === "listening" || kind === "barged_in" || kind === "stopped_by_voice" || kind === "closed") return { type: kind };
   if ((kind === "user_transcript" || kind === "assistant_text") && obj && typeof obj.text === "string") {
     return { type: kind, text: obj.text, is_final: obj.is_final === true };
+  }
+  if (kind === "turn_notice" && obj && isVoiceTurnNoticeKind(obj.kind) && typeof obj.message === "string") {
+    return { type: "turn_notice", kind: obj.kind, message: obj.message };
   }
   if (kind === "muted" && obj && typeof obj.muted === "boolean") return { type: "muted", muted: obj.muted };
   if (kind === "error" && obj && typeof obj.message === "string") return { type: "error", message: obj.message };
@@ -272,7 +288,7 @@ function parseLiveVoiceFrame(frame: VoiceSseFrame): LiveTalkerStreamEvent | null
 
 function openAuthenticatedSse(
   path: string,
-  onFrame: (frame: VoiceSseFrame) => void,
+  onFrame: (frame: SseFrame) => void,
   lifecycle: { onError?: (error: unknown) => void; onClose?: () => void },
   signal?: AbortSignal,
 ): () => void {
@@ -319,7 +335,7 @@ function openAuthenticatedSse(
         }
         return;
       }
-      const parser = new VoiceSseParser();
+      const parser = new SseFrameParser();
       reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       for (;;) {
         const { value, done } = await reader.read();

@@ -174,6 +174,7 @@ impl CliControl {
 
     async fn shutdown(mut self) {
         let _ = self.stdin.shutdown().await;
+        drop(self.stdin);
         let exited = matches!(
             tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await,
             Ok(Ok(_))
@@ -250,14 +251,15 @@ static AUTH_CLIENTS: LazyLock<AsyncMutex<HashMap<String, AuthClient>>> =
 
 async fn take_auth(driver: &ClaudeDriver) -> Option<CliControl> {
     let key = driver.control_key();
-    let mut clients = AUTH_CLIENTS.lock().await;
-    if clients
-        .get(&key)
-        .is_some_and(|entry| entry.created.elapsed() >= AUTH_TTL)
-    {
-        clients.remove(&key);
+    let entry = {
+        let mut clients = AUTH_CLIENTS.lock().await;
+        clients.remove(&key)
+    }?;
+    if entry.created.elapsed() >= AUTH_TTL {
+        entry.client.shutdown().await;
+        return None;
     }
-    clients.remove(&key).map(|entry| entry.client)
+    Some(entry.client)
 }
 
 async fn store_auth(driver: &ClaudeDriver, client: CliControl) {
@@ -451,5 +453,58 @@ impl ClaudeDriver {
             .await;
         client.shutdown().await;
         result.map(|_| json!({ "reconnected": true }))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+    use crate::testing::TempDir;
+
+    #[tokio::test]
+    async fn take_auth_shuts_down_expired_client_gracefully_outside_lock() {
+        let dir = TempDir::new();
+        let marker = dir.path().join("graceful-shutdown");
+        let script = dir.path().join("fake-claude-control.sh");
+        let body = format!(
+            "#!/bin/sh\n\
+while IFS= read -r line; do\n\
+  case \"$line\" in\n\
+    *'\"subtype\":\"initialize\"'*) printf '%s\\n' '{{\"type\":\"control_response\",\"response\":{{\"subtype\":\"success\",\"request_id\":\"orbyn-mcp-1\",\"response\":{{}}}}}}';;\n\
+  esac\n\
+done\n\
+printf 'eof' > \"{}\"\n",
+            marker.display()
+        );
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let driver = ClaudeDriver::new(
+            script.to_string_lossy().into_owned(),
+            Duration::from_secs(5),
+        );
+        let client = CliControl::start(&driver, None).await.unwrap();
+        let key = driver.control_key();
+        {
+            let mut clients = AUTH_CLIENTS.lock().await;
+            clients.insert(
+                key,
+                AuthClient {
+                    client,
+                    created: Instant::now()
+                        .checked_sub(AUTH_TTL + Duration::from_secs(1))
+                        .expect("subtract AUTH_TTL"),
+                },
+            );
+        }
+
+        assert!(take_auth(&driver).await.is_none());
+        assert_eq!(
+            std::fs::read_to_string(&marker).unwrap_or_default(),
+            "eof",
+            "expired AuthClient must be shut down gracefully via CliControl::shutdown"
+        );
     }
 }

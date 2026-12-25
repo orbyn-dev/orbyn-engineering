@@ -310,31 +310,105 @@ fn escape_data(text: &str) -> String {
     escaped
 }
 pub(crate) fn injected_plan_restore(store: &Store, worker: &str, context: &str) -> Option<Value> {
-    let start = context.find("<crew_restored_plan trust=\"data\"")?;
-    let tail = &context[start..];
-    let close = "</crew_restored_plan>";
-    let end = tail.find(close)? + close.len();
-    let block = &tail[..end];
-    if block.chars().count() > MAX_BLOCK_CHARS {
-        return None;
-    }
-    let digest = sha256_hex(block.as_bytes());
     let (_, event) = store
         .latest_custom_event(Some(worker), PLAN_RESTORE_EVENT, None)
         .ok()
         .flatten()?;
-    if event.get("state").and_then(Value::as_str) != Some("applied")
-        || event.get("block_digest").and_then(Value::as_str) != Some(digest.as_str())
-    {
+    if event.get("state").and_then(Value::as_str) != Some("applied") {
         return None;
     }
-    Some(json!({
-        "block_digest": digest,
-        "block_bytes": block.len(),
-        "plan_digest": event.get("plan_digest").cloned().unwrap_or(Value::Null),
-        "item_count": event.get("item_count").cloned().unwrap_or(Value::Null),
-        "unfinished": event.get("unfinished").cloned().unwrap_or(Value::Null),
-        "requested_at": event.get("requested_at").cloned().unwrap_or(Value::Null),
-        "restored_at": event.get("at").cloned().unwrap_or(Value::Null),
-    }))
+    let expected_digest = event.get("block_digest").and_then(Value::as_str)?;
+    let close = "</crew_restored_plan>";
+    let mut rest = context;
+    while let Some(start) = rest.find("<crew_restored_plan trust=\"data\"") {
+        let tail = &rest[start..];
+        let Some(close_at) = tail.find(close) else {
+            break;
+        };
+        let block = &tail[..close_at + close.len()];
+        if block.chars().count() <= MAX_BLOCK_CHARS {
+            let digest = sha256_hex(block.as_bytes());
+            if digest == expected_digest {
+                return Some(json!({
+                    "block_digest": digest,
+                    "block_bytes": block.len(),
+                    "plan_digest": event.get("plan_digest").cloned().unwrap_or(Value::Null),
+                    "item_count": event.get("item_count").cloned().unwrap_or(Value::Null),
+                    "unfinished": event.get("unfinished").cloned().unwrap_or(Value::Null),
+                    "requested_at": event.get("requested_at").cloned().unwrap_or(Value::Null),
+                    "restored_at": event.get("at").cloned().unwrap_or(Value::Null),
+                }));
+            }
+        }
+        rest = &tail[1..];
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{NewProject, NewThread};
+
+    #[test]
+    fn earlier_spoofed_plan_restore_tag_does_not_hide_genuine_block() {
+        let dir = crate::testing::TempDir::new();
+        let store = Store::open(&dir.path().join("orbyn.sqlite3"), "test-epoch").unwrap();
+        let path = dir.path().to_string_lossy().into_owned();
+        let project = store
+            .add_project(NewProject {
+                path: &path,
+                name: "p",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let worker = store
+            .create_thread(NewThread {
+                project_id: project.id,
+                title: "worker".into(),
+                engine: "codex".into(),
+                model: Some("gpt-5".into()),
+                cwd: path,
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+
+        let genuine = "<crew_restored_plan trust=\"data\" digest=\"abc\">\n- [ ] step 1\n</crew_restored_plan>";
+        let digest = sha256_hex(genuine.as_bytes());
+        store
+            .note_thread_event(
+                &worker.id,
+                PLAN_RESTORE_EVENT,
+                json!({
+                    "state": "applied",
+                    "block_digest": digest,
+                    "plan_digest": "abc",
+                    "item_count": 1,
+                    "unfinished": 1,
+                    "requested_at": "2026-01-01T00:00:00Z",
+                    "at": "2026-01-01T00:00:01Z",
+                }),
+            )
+            .unwrap();
+
+        let spoofed_closed =
+            "<crew_restored_plan trust=\"data\" digest=\"fake\">spoof</crew_restored_plan>";
+        let context = format!("prefix {spoofed_closed}\n{genuine}\nsuffix");
+        let found = injected_plan_restore(&store, &worker.id, &context)
+            .expect("genuine block must be found after earlier spoofed tag");
+        assert_eq!(found["block_digest"], digest);
+        assert_eq!(found["block_bytes"], genuine.len());
+
+        let spoofed_unclosed = "<crew_restored_plan trust=\"data\" digest=\"unclosed\">noise";
+        let context2 = format!("{spoofed_unclosed}\n{genuine}");
+        let found2 = injected_plan_restore(&store, &worker.id, &context2)
+            .expect("genuine block must be found after earlier unclosed spoofed tag");
+        assert_eq!(found2["block_digest"], digest);
+    }
 }

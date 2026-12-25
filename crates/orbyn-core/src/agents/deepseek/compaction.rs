@@ -147,6 +147,17 @@ fn read_session_log_status(dsh_home: &Path, cwd: &Path, session_id: &str) -> Log
     }
 }
 
+#[cfg(test)]
+static LAST_WATCH_READ_THREAD: std::sync::Mutex<Option<std::thread::ThreadId>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+fn record_watch_read_thread() {
+    *LAST_WATCH_READ_THREAD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::thread::current().id());
+}
+
 /// Wraps a run's event channel. Every event is forwarded unchanged; for a DeepSeek
 /// run the DSH session log is read when the engine names its session (to
 /// record the starting seq) and again at Finished, and each compaction written during
@@ -167,7 +178,15 @@ pub(crate) fn watch(
             if let EngineEvent::Session(id) = &event
                 && session.as_deref() != Some(id.as_str())
             {
-                baseline = match read_session_log_status(&dsh_home, &cwd, id) {
+                let (home, dir, session_id) = (dsh_home.clone(), cwd.clone(), id.clone());
+                let status = tokio::task::spawn_blocking(move || {
+                    #[cfg(test)]
+                    record_watch_read_thread();
+                    read_session_log_status(&home, &dir, &session_id)
+                })
+                .await
+                .unwrap_or(LogRead::Unreadable);
+                baseline = match status {
                     LogRead::Missing => LogBaseline::Empty,
                     LogRead::Read(log) => match log.last_seq {
                         Some(seq) => LogBaseline::Known(seq),
@@ -182,51 +201,59 @@ pub(crate) fn watch(
             {
                 saw_billable_usage = true;
             }
-            if finished
-                && let Some(id) = &session
-                && let Some(log) = read_session_log(&dsh_home, &cwd, id)
-            {
-                let is_new_seq = |seq: u64| match baseline {
-                    LogBaseline::Empty => true,
-                    LogBaseline::Known(since) => seq > since,
-                    LogBaseline::Unknown => false,
-                };
-                for counts in log
-                    .compactions
-                    .into_iter()
-                    .filter(|counts| is_new_seq(counts.seq))
+            if finished && let Some(id) = &session {
+                let (home, dir, session_id) = (dsh_home.clone(), cwd.clone(), id.clone());
+                if let Some(log) = tokio::task::spawn_blocking(move || {
+                    #[cfg(test)]
+                    record_watch_read_thread();
+                    read_session_log(&home, &dir, &session_id)
+                })
+                .await
+                .ok()
+                .flatten()
                 {
-                    let event = EngineEvent::Agui(AgUiEvent::Custom {
-                        name: "context.compacted".into(),
-                        value: counts.payload(),
-                    });
-                    if events.send(event).await.is_err() {
-                        return;
-                    }
-                }
-                if !saw_billable_usage && baseline != LogBaseline::Unknown {
-                    let new_usages: Vec<TurnUsage> = log
-                        .usages
+                    let is_new_seq = |seq: u64| match baseline {
+                        LogBaseline::Empty => true,
+                        LogBaseline::Known(since) => seq > since,
+                        LogBaseline::Unknown => false,
+                    };
+                    for counts in log
+                        .compactions
                         .into_iter()
-                        .filter(|usage| is_new_seq(usage.seq))
-                        .collect();
-                    for usage in &new_usages {
-                        if events
-                            .send(EngineEvent::Usage(usage.to_thread_usage(id)))
-                            .await
-                            .is_err()
-                        {
+                        .filter(|counts| is_new_seq(counts.seq))
+                    {
+                        let event = EngineEvent::Agui(AgUiEvent::Custom {
+                            name: "context.compacted".into(),
+                            value: counts.payload(),
+                        });
+                        if events.send(event).await.is_err() {
                             return;
                         }
                     }
-                    if new_usages.len() > 1
-                        && let Some(sum) = TurnUsage::sum(&new_usages)
-                        && events
-                            .send(EngineEvent::Usage(sum.to_run_summary_usage()))
-                            .await
-                            .is_err()
-                    {
-                        return;
+                    if !saw_billable_usage && baseline != LogBaseline::Unknown {
+                        let new_usages: Vec<TurnUsage> = log
+                            .usages
+                            .into_iter()
+                            .filter(|usage| is_new_seq(usage.seq))
+                            .collect();
+                        for usage in &new_usages {
+                            if events
+                                .send(EngineEvent::Usage(usage.to_thread_usage(id)))
+                                .await
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                        if new_usages.len() > 1
+                            && let Some(sum) = TurnUsage::sum(&new_usages)
+                            && events
+                                .send(EngineEvent::Usage(sum.to_run_summary_usage()))
+                                .await
+                                .is_err()
+                        {
+                            return;
+                        }
                     }
                 }
             }

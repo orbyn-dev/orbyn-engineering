@@ -12,7 +12,6 @@ import { Button, IconButton } from "../../../../ui/controls";
 import { GitActionDialog } from "../../../panels";
 import { dirty, errorText, type CodeSession } from "../../session/codeSession";
 import type { FileHandoff } from "../useFileHandoff";
-import type { OpenFile } from "../useExplorerOpen";
 import { BranchPopover } from "./BranchPopover";
 import { ChangeSection } from "./ChangeSection";
 import { CommitComposer, DiscardConfirmDialog, NonGitEmptyState, ScmHeading } from "./SourceControlPanels";
@@ -27,9 +26,7 @@ export interface SourceControlToolProps {
   locked: boolean;
   reveal(): void;
   refreshCheckout?(): void;
-  openFile?: OpenFile;
   files?: FileHandoff;
-  cwd?: string;
   row?: ExplorerWorktree;
   git?: boolean;
   agentLocked?: boolean;
@@ -229,7 +226,7 @@ export function SourceControlTool({
   }
 
   async function stageFile(file: FileDiff, staged: boolean) {
-    if (!canMutate || !canSendPersonKey()) return;
+    if (!canMutate) return;
     await runWithLock(async () => {
       setBusy(true);
       setActionError("");
@@ -247,7 +244,7 @@ export function SourceControlTool({
   }
 
   async function stageAll(staged: boolean) {
-    if (!canMutate || !canSendPersonKey()) return;
+    if (!canMutate) return;
     const targets = staged ? worktreeFiles : stagedFiles;
     if (targets.length === 0) return;
     await runWithLock(async () => {
@@ -272,7 +269,7 @@ export function SourceControlTool({
   }
 
   async function confirmDiscard() {
-    if (!discardTarget || !canMutate || !canSendPersonKey()) return;
+    if (!discardTarget || !canMutate) return;
     const target = discardTarget;
     await runWithLock(async () => {
       setDiscardBusy(true);
@@ -346,7 +343,7 @@ export function SourceControlTool({
 
   async function handleCommit() {
     const trimmed = commitMessage.trim();
-    if (!canMutate || !threadId || !trimmed || totalChanges === 0 || hasConflicts || detached || !canSendPersonKey()) return;
+    if (!canMutate || !threadId || !trimmed || totalChanges === 0 || hasConflicts || detached) return;
     await runExclusiveSyncOp("commit", async () => {
       const result = await sourceControlApi.runGitAction(threadId, {
         commit_message: trimmed,

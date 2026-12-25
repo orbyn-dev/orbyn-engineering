@@ -61,7 +61,7 @@ export function LicenceLists({ onBack }: { onBack(): void }) {
   return (
     <>
       <div className="set-back">
-        <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>System &amp; Shortcuts</Button>
+        <Button small tone="quiet" icon={<ChevronLeft size={13} aria-hidden />} onClick={onBack}>System</Button>
         <h2 className="set-back-title">Open-source licences</h2>
       </div>
       <div className="set-licence-bar">
