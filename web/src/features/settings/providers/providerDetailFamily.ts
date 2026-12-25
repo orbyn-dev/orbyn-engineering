@@ -33,8 +33,6 @@ const DETAIL_FAMILIES = new Set([
 
 export const GEMINI_HOMEBREW_COMMAND = "brew install gemini-cli";
 export const GEMINI_LOGIN_NOTE = "Run gemini to sign in with Google; Orbyn never stores Google credentials.";
-export const GEMINI_ACP_DETAIL_NOTICE =
-  "Orbyn runs Google’s official Gemini CLI directly over ACP with your own CLI login and no credential proxy, and never stores or extracts tokens.";
 
 /** Detail pages exist for all supported provider families except custom ACP commands and unknown drivers. */
 export function hasProviderDetailForDriver(driver: string): boolean {
