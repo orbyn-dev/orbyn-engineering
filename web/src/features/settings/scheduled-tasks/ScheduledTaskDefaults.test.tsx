@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it } from "vitest";
 import * as fixtures from "../../../../mock/fixtures";
@@ -37,4 +37,21 @@ it("s-tasks: renders generalized provider wording and mounts task defaults under
   await user.click(toggle);
   expect(await screen.findByRole("switch", { name: "Skip a run when a limit is near" })).toBeVisible();
   expect(screen.getByRole("switch", { name: "Notify when a run finishes or fails" })).toBeVisible();
+});
+
+it("blocks saving a webhook task when dedupe key is set and window is empty", async () => {
+  const user = userEvent.setup();
+  render(<ScheduledTasksPage />);
+  await waitFor(() => expect(screen.queryByText("Loading tasks")).toBeNull());
+  await user.click(screen.getByRole("button", { name: "New task" }));
+  const dialog = await screen.findByRole("dialog", { name: "New scheduled task" });
+  await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Webhook triage");
+  await user.type(within(dialog).getByRole("textbox", { name: "What should the agent do?" }), "Handle hook.");
+  await user.click(within(dialog).getByRole("button", { name: "Schedule" }));
+  await user.click(within(screen.getByRole("listbox")).getByRole("option", { name: "From a webhook" }));
+  await user.type(within(dialog).getByRole("textbox", { name: "Skip repeats of this field" }), "delivery.id");
+  const windowInput = within(dialog).getByRole("spinbutton", { name: "Within (seconds)" });
+  fireEvent.change(windowInput, { target: { value: "" } });
+  expect(within(dialog).getByRole("button", { name: "Save task" })).toBeDisabled();
+  expect(within(dialog).getByText(/a window of at least 1 second/)).toBeVisible();
 });

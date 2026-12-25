@@ -378,6 +378,7 @@ export function BrowserView({ threadId, selection, onlyTabId, excludedTabId, onM
               aria-selected={tab.id === active?.id}
               onClick={() => {
                 setDraftTab(false);
+                setPrivate(false);
                 setActiveId(tab.id);
               }}
             >

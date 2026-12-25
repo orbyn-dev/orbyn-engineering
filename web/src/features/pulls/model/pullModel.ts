@@ -215,7 +215,7 @@ export function visiblePulls<T extends PullRowEntry>(
   const anyCreated = kept.some((entry) => detailsOf(entry)?.created_at);
   const key = (entry: PullListEntry): string | null =>
     sort.by === "updated"
-      ? (entry.pull.updated_at ?? "")
+      ? (entry.pull.updated_at || null)
       : sort.by === "comments"
         ? ((count) => (count === undefined ? null : String(count).padStart(12, "0")))(detailsOf(entry)?.comment_count)
         : anyCreated

@@ -405,7 +405,6 @@ export function useBotSessionTranscript(
       );
       return openRuns[0]![0];
     }
-    if (rawActiveRunId && !(rawActiveRunId in log.runs)) return rawActiveRunId;
     return null;
   }, [log.runs, rawActiveRunId]);
   const entries = useMemo(

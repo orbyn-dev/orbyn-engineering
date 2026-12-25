@@ -16,15 +16,23 @@ export function useEngineGate(thread: Thread, engine: EngineStatus | null, setEr
   const [refused, setRefused] = useState(false);
   const [overriding, setOverriding] = useState(false);
   const writing = useRef(false);
+  const watchRef = useRef<MutationObserver | null>(null);
   const engineId = engine?.id ?? thread.engine;
   const engineName = engine?.name ?? thread.engine;
   const savedMode = thread.lifecycle?.permission_mode ?? "full_access";
 
+  const disconnectWatch = () => {
+    watchRef.current?.disconnect();
+    watchRef.current = null;
+  };
+
   // A different engine ends the path: nothing is owed for the engine the thread left.
   useEffect(() => {
+    disconnectWatch();
     setNoticeOpen(false);
     setChoosing(false);
     setRefused(false);
+    return disconnectWatch;
   }, [thread.engine]);
 
   /** A failed run start that this gate owns: true when it drew a card or a line, false when the composer's own error applies. */
@@ -74,18 +82,22 @@ export function useEngineGate(thread: Thread, engine: EngineStatus | null, setEr
   const choose = (from: HTMLElement) => {
     const trigger = from.closest("form")?.querySelector<HTMLButtonElement>("[data-model-trigger]");
     if (!trigger || trigger.disabled) return;
+    disconnectWatch();
     setChoosing(true);
     let seenOpen = false;
     const watch = new MutationObserver(() => {
       const open = trigger.getAttribute("aria-expanded") === "true";
       if (open) seenOpen = true;
       else if (seenOpen) {
+        if (watchRef.current === watch) watchRef.current = null;
         watch.disconnect();
         setChoosing(false);
       }
     });
+    watchRef.current = watch;
     watch.observe(trigger, { attributes: true, attributeFilter: ["aria-expanded"] });
     trigger.click();
+    if (trigger.getAttribute("aria-expanded") === "true") seenOpen = true;
   };
 
   const cards = (resend: () => void, runWithout: () => Promise<boolean>) => (

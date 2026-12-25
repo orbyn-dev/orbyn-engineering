@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ACP_PROTOCOL_VERSION } from "../../src/families/acp.mjs";
-import { AGENT, answer, ask, boot, deltas, incoming, notification, open, promptLine, replayAcp, reply, request, runs, scripted, sessionHead, START } from "./replayAcp.mjs";
+import { AGENT, answer, ask, boot, notification, open, promptLine, replayAcp, reply, request, runs, scripted, sessionHead, START } from "./replayAcp.mjs";
 import { handshake, settle } from "../support/harness.mjs";
 
 const fixture = (name) => fileURLToPath(new URL(`../fixtures/acp/${name}.ndjson`, import.meta.url));
@@ -369,12 +368,10 @@ test("cancel refuses the pending ask with the cancelled outcome before session/c
 });
 
 test("the process exit fails the run broken and stderr is only a redacted excerpt", async () => {
-  let promptId;
   const agent = scripted({
     onRequest(frame) {
       if (frame.method === "initialize") agent.respond(frame.id, { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] });
       if (frame.method === "session/new") agent.respond(frame.id, { sessionId: "s1" });
-      if (frame.method === "session/prompt") promptId = frame.id;
     },
   });
   const h = boot({ spawn: agent.spawn });
@@ -392,7 +389,6 @@ test("the process exit fails the run broken and stderr is only a redacted excerp
   assert.match(done.error.cause.message, /\[redacted\]/);
   assert.ok(!JSON.stringify(h.all).includes("super-secret-token"), "no token in any frame");
   assert.ok(!JSON.stringify(h.all).includes("sk-abcdefghijklmnop"), "no key in any frame");
-  void promptId;
   h.send({ id: 4, type: "send", sessionId: "s", message: "again" });
   assert.equal((await h.next((frame) => frame.id === 4)).error.cause.kind, "session_lost");
 });

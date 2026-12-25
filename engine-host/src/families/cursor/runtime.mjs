@@ -5,16 +5,13 @@
 import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { helperError as runtimeError } from "./helpers.mjs";
 
 const BACKGROUND_SHELL_HOOK = Symbol.for("@cursor/sdk.backgroundShell");
 const MAX_INLINE_IMAGE_DATA_CHARS = 4 * 1024 * 1024;
 const ONE_SHOT_CLOSE_GRACE_MS = 3000;
 
 const backgroundShellListeners = new Map();
-
-function runtimeError(name, message, kind) {
-  return Object.assign(new Error(message), { name, kind });
-}
 
 /**
  * Registers a listener for `@cursor/sdk` background shell lifecycle events for `agentId`.

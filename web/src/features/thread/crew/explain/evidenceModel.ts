@@ -437,6 +437,19 @@ export interface TimelineRow {
 
 const TIMELINE_LIMIT = 40;
 
+export function trustedChildrenOf(group: ToolCallGroup): ToolChildRow[] {
+  return group.children.map((child) => {
+    const state = trustedChildState(child.status);
+    return {
+      key: child.tool_call_id,
+      label: child.tool,
+      state: state.state,
+      stateLabel: state.label,
+      meta: trustedChildDuration(child.duration_ms),
+    };
+  });
+}
+
 /**
  * Recorded checkpoints, context assembly and evidence events, in event order. When W2's trusted
  * Code Mode groups are loaded, each matched run is added as one expandable row at its recorded
@@ -545,10 +558,7 @@ export function timelineOf(
     let after = latest + 1;
     for (const group of toolGroups) {
       const parent = toolByCall.get(group.parent_tool_call_id);
-      const children: ToolChildRow[] = group.children.map((child) => {
-        const state = trustedChildState(child.status);
-        return { key: child.tool_call_id, label: child.tool, state: state.state, stateLabel: state.label, meta: trustedChildDuration(child.duration_ms) };
-      });
+      const children = trustedChildrenOf(group);
       const warning = trustedGroupWarning(group.children);
       rows.push({
         key: "cg:" + group.parent_tool_call_id,

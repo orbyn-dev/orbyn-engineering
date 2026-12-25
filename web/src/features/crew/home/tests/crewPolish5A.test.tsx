@@ -4,7 +4,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
-import type { EngineStatus, Project } from "../../../../api/types";
+import type { Project } from "../../../../api/types";
 import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch, setViewportWidth } from "../../../../test-support";
@@ -12,6 +12,7 @@ import { ActivityRecords } from "../../nextgen/ActivityRecords";
 import { CrewHome } from "../CrewHome";
 import { CrewProjectSetup } from "../CrewProjectSetup";
 import { useCrewProfiles } from "../crewProfileStore";
+import { makeEngineStatus } from "./test-support";
 
 const project: Project = {
   id: "p-app",
@@ -24,25 +25,7 @@ const project: Project = {
   created_at: "2026-11-01T00:00:00Z",
 };
 
-const engine = (id: string, name: string): EngineStatus =>
-  ({
-    id,
-    name,
-    tier: "cli",
-    installed: true,
-    path: `/usr/local/bin/${id}`,
-    version: "1.0.0",
-    auth: "logged_in",
-    installer: "npm",
-    latest: null,
-    support: "supported",
-    update_command: null,
-    manual_hint: null,
-    sign_in_command: null,
-    updating: false,
-    problem: null,
-    capabilities: {},
-  }) as unknown as EngineStatus;
+const engine = makeEngineStatus;
 
 let mock: MockApi;
 

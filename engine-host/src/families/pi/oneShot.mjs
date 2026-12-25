@@ -1,4 +1,3 @@
-import { mergeOptionEnv, resolveWindowsLaunch as piLaunch } from "../shared.mjs";
 import {
   ONE_SHOT_TIMEOUT_MS,
   THINKING_LEVELS,
@@ -7,7 +6,8 @@ import {
   owned,
   withoutToolAndExtensionArgs,
 } from "./launch.mjs";
-import { accumulateUsage, isObject, kindOf, num, piError, recordFramer, resolveModelSlug, str, summarize, usageOf } from "./protocol.mjs";
+import { accumulateUsage, isObject, kindOf, resolveModelSlug, str, usageOf } from "./protocol.mjs";
+import { createPiRpcChannel, piSpawnError, preparePiLaunch, pumpPiStdout } from "./rpc.mjs";
 
 function extractAssistantText(message) {
   if (!isObject(message)) return "";
@@ -35,25 +35,12 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
   if (effort !== undefined && !THINKING_LEVELS.has(effort)) {
     throw hostError("InvalidEffort", `Pi does not know the thinking level '${effort}'.`, "invalid_request");
   }
-  const confinement = request.confinement;
-  const prefix = confinement?.argvPrefix;
-  if (prefix !== undefined && !(Array.isArray(prefix) && prefix.length > 0 && prefix.every((p) => typeof p === "string" && p.length > 0))) {
-    throw hostError("InvalidConfinement", "confinement.argvPrefix must be a list of non-empty strings.", "invalid_request");
-  }
   const safeArgs = withoutToolAndExtensionArgs(checkLaunchArgs(request.args));
-  const fromCore = confinement?.env !== undefined;
-  const env = {};
-  for (const [name, value] of Object.entries(fromCore ? confinement.env : process.env)) {
-    if (typeof value === "string") env[name] = value;
-  }
-  const optEnv = request.options?.env ?? request.env;
-  mergeOptionEnv(env, optEnv, { makeError: hostError });
-  if (optEnv?.GH_CONFIG_DIR) {
-    for (const k of Object.keys(env)) if (/^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GH_HOST)$/i.test(k)) delete env[k];
-  }
-  const binary = request.piPath ?? "pi";
-  const launch = prefix === undefined ? piLaunch(binary, env) : { command: binary, args: [] };
-  const [command, ...head] = prefix === undefined ? [launch.command, ...launch.args] : [...prefix, binary];
+  const { command, head, env, cwd } = preparePiLaunch({
+    confinement: request.confinement,
+    optEnv: request.options?.env ?? request.env,
+    piPath: request.piPath,
+  });
   const args = [
     ...head,
     "--mode",
@@ -72,14 +59,11 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
 
   let proc;
   try {
-    proc = spawn({ command, args, cwd: confinement?.cwd ?? request.cwd, env });
+    proc = spawn({ command, args, cwd: cwd ?? request.cwd, env });
   } catch (cause) {
-    if (cause?.code === "ENOENT") throw hostError("PiNotFound", "Pi is not installed or not on PATH.", "engine");
-    throw hostError("PiStartFailed", `Pi did not start${cause?.message ? `: ${cause.message}` : "."}`, "engine", cause);
+    throw piSpawnError(cause);
   }
 
-  const pending = new Map();
-  let nextId = 0;
   let closing = false;
   let settleTimer;
   let overallTimer;
@@ -96,58 +80,24 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
   let lastAssistantText = "";
   let accumulatedUsage;
 
+  const rpc = createPiRpcChannel({
+    getProc: () => proc,
+    idPrefix: "orbyn-oneshot",
+    defaultTimeoutMs: requestTimeoutMs,
+    getClosedError: () => lostError,
+    unrefTimers: true,
+  });
+
   const failAll = (error) => {
     lostError ??= error;
-    for (const [, p] of pending) {
-      clearTimeout(p.timer);
-      p.reject(error);
-    }
-    pending.clear();
+    rpc.failPending(error);
     rejectSettled(error);
-  };
-
-  const write = (record) => {
-    try {
-      proc.write(`${JSON.stringify(record)}\n`);
-    } catch (cause) {
-      throw piError("write", String(cause?.message ?? cause), "engine");
-    }
-  };
-
-  const call = (record, ms = requestTimeoutMs) => {
-    if (lostError !== undefined) return Promise.reject(lostError);
-    const id = `orbyn-oneshot-${++nextId}`;
-    return new Promise((resolveCall, rejectCall) => {
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        rejectCall(piError(record.type, `timed out after ${ms}ms`, "network"));
-      }, ms);
-      timer.unref?.();
-      pending.set(id, { command: record.type, resolve: resolveCall, reject: rejectCall, timer });
-      try {
-        write({ ...record, id });
-      } catch (cause) {
-        clearTimeout(timer);
-        pending.delete(id);
-        rejectCall(cause);
-      }
-    });
   };
 
   const onRecord = (record) => {
     const type = str(record, "type");
     if (type === "response") {
-      const commandName = str(record, "command");
-      let id = str(record, "id");
-      if (id === undefined || !pending.has(id)) {
-        id = [...pending].find(([, p]) => p.command === commandName && str(record, "id") === undefined)?.[0];
-      }
-      const entry = id === undefined ? undefined : pending.get(id);
-      if (!entry) return;
-      pending.delete(id);
-      clearTimeout(entry.timer);
-      if (record.success === true) entry.resolve(record.data);
-      else entry.reject(piError(commandName ?? "request", summarize(record.error)));
+      rpc.handleResponse(record);
       return;
     }
     if (type === "extension_ui_request") {
@@ -155,7 +105,7 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
       const id = str(record, "id");
       if (id !== undefined && (method === "select" || method === "confirm" || method === "input" || method === "editor")) {
         try {
-          write({ type: "extension_ui_response", id, cancelled: true });
+          rpc.write({ type: "extension_ui_response", id, cancelled: true });
         } catch {
           // exit path handles transport loss
         }
@@ -197,27 +147,15 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
     }
   };
 
-  void (async () => {
-    const frame = recordFramer();
-    try {
-      for await (const chunk of proc.stdout) {
-        const { lines } = frame(String(chunk));
-        for (const line of lines) {
-          let record;
-          try {
-            record = JSON.parse(line);
-          } catch {
-            continue;
-          }
-          if (isObject(record)) onRecord(record);
-        }
-      }
-    } catch (cause) {
+  void pumpPiStdout(proc.stdout, {
+    onRecord,
+    onError: (cause) => {
       if (!closing) failAll(hostError("PiServerLost", String(cause?.message ?? cause), "engine"));
-      return;
-    }
-    if (!closing) failAll(hostError("PiServerLost", "Pi closed its output.", "engine"));
-  })();
+    },
+    onClose: () => {
+      if (!closing) failAll(hostError("PiServerLost", "Pi closed its output.", "engine"));
+    },
+  });
 
   void Promise.resolve(proc.exited).then((exit) => {
     if (closing) return;
@@ -235,7 +173,7 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
 
   const execute = async () => {
     if (typeof request.model === "string" && request.model.trim() !== "" && request.model !== "default") {
-      const inventory = await call({ type: "get_available_models" }).catch(() => {
+      const inventory = await rpc.call({ type: "get_available_models" }).catch(() => {
         if (lostError !== undefined) throw lostError;
         return undefined;
       });
@@ -243,21 +181,21 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
       if (parsed === null) {
         throw hostError("InvalidModel", `Pi model '${request.model}' must use provider/model format.`, "invalid_request");
       }
-      await call({ type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
+      await rpc.call({ type: "set_model", provider: parsed.provider, modelId: parsed.modelId });
     }
     if (effort !== undefined) {
-      await call({ type: "set_thinking_level", level: effort }).catch(() => {
+      await rpc.call({ type: "set_thinking_level", level: effort }).catch(() => {
         if (lostError !== undefined) throw lostError;
       });
     }
-    await call({ type: "prompt", message: prompt });
+    await rpc.call({ type: "prompt", message: prompt });
     await settled;
     if (turnError !== undefined) {
       throw hostError("PiOneShotError", turnError, kindOf(rawTurnError ?? turnError));
     }
     let text = "";
     try {
-      const data = await call({ type: "get_last_assistant_text" });
+      const data = await rpc.call({ type: "get_last_assistant_text" });
       if (typeof data?.text === "string") text = data.text.trim();
     } catch {
       // Older Pi without get_last_assistant_text falls back to message_end text.
@@ -284,8 +222,7 @@ export async function runPiOneShot(request, { spawn, requestTimeoutMs, settleFal
     closing = true;
     clearTimeout(settleTimer);
     clearTimeout(overallTimer);
-    for (const [, p] of pending) clearTimeout(p.timer);
-    pending.clear();
+    rpc.clearPending();
     await Promise.resolve(proc.kill()).catch(() => {});
   }
 }

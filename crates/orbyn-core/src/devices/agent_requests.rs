@@ -194,8 +194,8 @@ impl Core {
         self.agent_access_state_for_thread(thread_id).await
     }
 
-    /// Revokes one thread's grant for one device, a thread's whole set, or every
-    /// grant on this computer. The device itself keeps running.
+    /// Revokes one thread's grant for one device, a thread's whole set, one device's
+    /// grants across threads, or every grant on this computer. The device itself keeps running.
     pub fn revoke_agent_device_grants(
         &self,
         thread: Option<&str>,
@@ -203,15 +203,12 @@ impl Core {
         actor: &str,
     ) -> Result<usize> {
         match (thread, device) {
-            (Some(thread), Some(device)) => {
-                Ok(if self.store.revoke_device_grant(thread, device, actor)? {
-                    1
-                } else {
-                    0
-                })
-            }
+            (Some(thread), Some(device)) => Ok(usize::from(
+                self.store.revoke_device_grant(thread, device, actor)?,
+            )),
             (Some(thread), None) => self.store.revoke_thread_device_grants(thread, actor),
-            _ => self.store.revoke_all_device_grants(actor),
+            (None, Some(device)) => self.store.revoke_grants_for_device(device, actor),
+            (None, None) => self.store.revoke_all_device_grants(actor),
         }
     }
 

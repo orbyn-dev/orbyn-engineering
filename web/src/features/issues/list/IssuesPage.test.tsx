@@ -546,3 +546,13 @@ it("opens the All trackers popover start-aligned rightward instead of leftward o
   expect(pop.style.right).toBe("");
   expect(pop.style.transformOrigin).toBe("top left");
 });
+
+it("omits a leading ' on ' when the only connected tracker has no scope", async () => {
+  const mock = createIssuesMock({
+    trackers: [{ tracker: "linear", connected: true, scope: null }],
+    issues: [],
+  });
+  setIssuesApi(mock);
+  render(<IssuesPage />);
+  expect(await screen.findByText("Open issues from Linear show up here.")).toBeVisible();
+});

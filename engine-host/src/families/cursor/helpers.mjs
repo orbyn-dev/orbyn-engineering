@@ -7,21 +7,13 @@ import { lstat, readdir, readFile as fsReadFile, realpath, stat } from "node:fs/
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { createTtlCache } from "../shared.mjs";
+import { IMAGE_MIME_BY_EXT, SUPPORTED_IMAGE_MIMES, attachedFileNote, createTtlCache, detectImageMimeType } from "../shared.mjs";
 
 const execFileAsync = promisify(execFile);
 const GIT_ROOT_TTL_MS = 30_000;
 
 const MAX_ATTACHMENTS = 100;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const IMAGE_MIME_BY_EXT = new Map([
-  [".png", "image/png"],
-  [".jpg", "image/jpeg"],
-  [".jpeg", "image/jpeg"],
-  [".gif", "image/gif"],
-  [".webp", "image/webp"],
-]);
-const SUPPORTED_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 const PLACEHOLDER_RE = /\$\{(?:env:([A-Za-z_][A-Za-z0-9_]*)|([^:}]+)(?::-([^}]*))?)\}/g;
 const WORKSPACE_VAR_RE = /\$\{(?:workspaceFolder|workspaceFolderBasename|userHome|pathSeparator|\/)\}/;
@@ -35,7 +27,7 @@ const MAX_SKILL_SCAN_ENTRIES = 10_000;
 const MAX_SKILL_SCAN_STATS = 100_000;
 const MAX_SKILL_SCAN_BYTES = 8_000_000;
 
-function helperError(name, message, kind) {
+export function helperError(name, message, kind) {
   return Object.assign(new Error(message), { name, kind });
 }
 
@@ -48,7 +40,7 @@ function isFullAccessMode(runtimeMode) {
  * and whether untrusted project `.cursor/mcp.json` / project settings may load.
  */
 export function resolveCursorAgentPolicy(options = {}, platform = process.platform) {
-  const mode = options.mode === undefined ? undefined : options.mode;
+  const mode = options.mode;
   if (mode !== undefined && mode !== "agent" && mode !== "plan") {
     throw helperError("InvalidRequest", `Cursor mode must be "agent" or "plan", got "${mode}".`, "invalid_request");
   }
@@ -87,15 +79,6 @@ export function resolveCursorAgentPolicy(options = {}, platform = process.platfo
     sandboxEnabled,
     includeProjectConfig,
   };
-}
-
-function sniffImageMime(buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 12) return undefined;
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return "image/png";
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
-  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return "image/gif";
-  if (buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
-  return undefined;
 }
 
 function imageMimeFor(att) {
@@ -188,11 +171,11 @@ export async function buildCursorSendPayload(message, { readFile = fsReadFile } 
       }
       images.push({
         data: buf.toString("base64"),
-        mimeType: sniffImageMime(buf) ?? mime,
+        mimeType: detectImageMimeType(buf) ?? mime,
         ...(att.dimension ? { dimension: att.dimension } : {}),
       });
     } else {
-      fileNotes.push(`[Attached file "${name}" is saved at: ${att.path}]`);
+      fileNotes.push(attachedFileNote(name, att.path));
     }
   }
 

@@ -18,6 +18,7 @@ import type {
 } from "../../src/api/endpoints/voice.ts";
 import { DEFAULT_VOICE_HOTKEY } from "../../src/product/shell/shortcutDefaults.ts";
 import { err, type MockResponse } from "./types.ts";
+import { isRecord } from "./harness/helpers.ts";
 
 const MOCK_VOICE_CATALOG: readonly VoiceCatalogPreset[] = [
   { id: "sage", name: "Sage", tagline: "Warm & calm", provider: "all", default_bot: "Chief of Staff" },
@@ -55,10 +56,6 @@ export function defaultVoiceConfig(): VoiceConfig {
     mode: "dictation",
     live_provider: "local_hybrid",
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function voiceUnavailableMessage(engine: VoiceEngineKind): string {

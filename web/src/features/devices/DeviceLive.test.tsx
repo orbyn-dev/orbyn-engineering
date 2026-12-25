@@ -6,6 +6,7 @@ import { IOS_LOGIN } from "../../../mock/deviceScreens";
 import { DeviceView } from "./DeviceView";
 import { setDevicesApi } from "./api";
 import type { Device } from "./contract";
+import { pointerDevice } from "./liveInput";
 import { setDevicesPlannedApi } from "./planned";
 import { setDeviceToolsApi } from "./toolsApi";
 
@@ -36,6 +37,17 @@ it("shows live screen as unavailable in production while the built toolbar keeps
   await userEvent.setup().click(within(toolbar).getByRole("button", { name: "Screenshot" }));
   expect(await screen.findByRole("img", { name: "Screenshot of iPhone 16" })).toBeVisible();
   expect(api.writes).toEqual(["ios:7C2D-0001:screenshot"]);
+});
+
+it("pointerDevice checks swipe capability for swipe and scroll actions rather than tap", async () => {
+  const actSpy = vi.fn(async () => ({ ok: true }));
+  const detailSpy = vi.fn(async () => ({ actions: ["tap"] }));
+  setDevicesApi({ detail: detailSpy, act: actSpy } as never);
+  expect(await pointerDevice("dev-1", { type: "swipe", from: { x: 0.5, y: 0.8 }, to: { x: 0.5, y: 0.2 }, durationMs: 200 })).toBeNull();
+  expect(await pointerDevice("dev-1", { type: "scroll", x: 0.5, y: 0.5, deltaY: 1 })).toBeNull();
+  expect(actSpy).not.toHaveBeenCalled();
+  expect(await pointerDevice("dev-1", { type: "tap", x: 0.5, y: 0.5 })).toBe(true);
+  expect(actSpy).toHaveBeenCalledTimes(1);
 });
 
 it("draws the Planned stream and sends a tap in normalized screen coordinates", async () => {

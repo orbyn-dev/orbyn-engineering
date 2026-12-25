@@ -137,7 +137,6 @@ export const PanelTabBar = memo(function PanelTabBar(props: PanelTabBarProps) {
               >
                 {item.hideIcon ? null : item.iconNode ?? <Icon size={12} aria-hidden />}
                 <span className="ctx-tab-label">{label}</span>
-                {dirty ? <i className="ctx-dot" aria-hidden /> : null}
                 {waiting !== undefined && waiting > 0 ? <span className="ctx-count" aria-hidden>{waiting}</span> : null}
               </button>
               <button

@@ -48,25 +48,25 @@ describe("direct attachment uploads, snapshots and validation", () => {
 
     const created = api.handle("POST", "/api/crew/threads/t-done/bots/build/messages", sendBody({ attachment_ids: ["att-qa-1", "att-qa-2"] }));
     expect(created.status).toBe(200);
-    const message = sent(created.body).message as unknown as { id: string; status: string; attachments: unknown[] };
+    const message = sent(created.body).message;
     expect(message.status).toBe("queued");
     expect(message.attachments).toEqual([
       { id: "att-qa-1", name: "keyboard-focus.png", mime: "image/png", size: 245_760, kind: "image" },
       { id: "att-qa-2", name: "focus-trace.log", mime: "text/plain", size: 18_432, kind: "file" },
     ]);
     const listed = api.handle("GET", "/api/crew/threads/t-done/bots/build/messages").body as DirectBotMessagesResponse;
-    expect((listed.messages[0] as unknown as { attachments: unknown[] }).attachments).toHaveLength(2);
+    expect(listed.messages[0]!.attachments).toHaveLength(2);
 
     const edited = api.handle("PATCH", "/api/crew/threads/t-done/bots/build/messages/" + message.id, { text: "Review the attached spec again" });
     expect(edited.status).toBe(200);
-    expect((sent(edited.body).message as unknown as { attachments: unknown[] }).attachments).toHaveLength(2);
+    expect(sent(edited.body).message.attachments).toHaveLength(2);
 
     const removed = api.handle("DELETE", "/api/crew/threads/t-done/bots/build/messages/" + message.id);
     expect(removed.status).toBe(200);
-    expect((sent(removed.body).message as unknown as { attachments: unknown[] }).attachments).toHaveLength(2);
+    expect(sent(removed.body).message.attachments).toHaveLength(2);
 
     const plain = api.handle("POST", "/api/crew/threads/t-done/bots/build/messages", sendBody({ client_message_id: "att-plain", text: "No attachments here" }));
-    expect((sent(plain.body).message as unknown as { attachments: unknown[] }).attachments).toEqual([]);
+    expect(sent(plain.body).message.attachments).toEqual([]);
 
     // QA/W9 queued sample: keyboard-spec.png is att-qa-3 (composer chip keyboard-focus.png is att-qa-1).
     const spec = upload("t-done", "keyboard-spec.png");
@@ -75,20 +75,13 @@ describe("direct attachment uploads, snapshots and validation", () => {
       client_message_id: "att-spec", attachment_ids: ["att-qa-3", "att-qa-2"],
     }));
     expect(queuedSpec.status).toBe(200);
-    expect((sent(queuedSpec.body).message as unknown as { attachments: unknown[] }).attachments).toEqual([
+    expect(sent(queuedSpec.body).message.attachments).toEqual([
       { id: "att-qa-3", name: "keyboard-spec.png", mime: "image/png", size: 245_760, kind: "image" },
       { id: "att-qa-2", name: "focus-trace.log", mime: "text/plain", size: 18_432, kind: "file" },
     ]);
   });
 
   it("refuses unknown/other-thread ids, unsupported kinds, count and size caps with W2 copies, keeping declined snapshots", () => {
-    upload("t-done", "keyboard-focus.png");
-    upload("t-done", "focus-trace.log");
-    upload("t-tools", "focus-trace.log");
-    upload("t-done", "huge-image.png");
-    upload("t-done", "huge-file.bin");
-    upload("t-done", "large-a.bin");
-    upload("t-done", "large-b.bin");
     const attempt = (bot: string, overrides: Record<string, unknown>) => api.handle("POST", "/api/crew/threads/t-done/bots/" + bot + "/messages", sendBody(overrides));
 
     const unknown = attempt("build", { client_message_id: "att-unknown", attachment_ids: ["nope"] });
@@ -141,7 +134,7 @@ describe("direct attachment uploads, snapshots and validation", () => {
     // A post-validation decline keeps the attachment snapshot as history (continue with no eligible session).
     const declined = attempt("review", { client_message_id: "att-declined", attachment_ids: ["att-qa-2"], action: "continue" });
     expect(declined.status).toBe(200);
-    const message = sent(declined.body).message as unknown as { status: string; reason: string; attachments: unknown[] };
+    const message = sent(declined.body).message;
     expect(message.status).toBe("declined");
     expect(message.reason).toContain("no eligible session to continue");
     expect(message.attachments).toEqual([{ id: "att-qa-2", name: "focus-trace.log", mime: "text/plain", size: 18_432, kind: "file" }]);

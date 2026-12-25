@@ -1,5 +1,6 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { send, settled, startProject, threadIdOf, toggleTerminal, type Service } from "./service";
+import { runInTerminal as run, selectTerminalWord as selectWord } from "./service/terminal";
 
 /** A terminal excerpt becomes a composer chip and reaches the engine as plain prompt text. */
 
@@ -20,25 +21,6 @@ const fresh = async (page: Page, prompt: string) => {
   await settled(service, id);
   return id;
 };
-
-/** Types until the shell answers, since a shell still starting can lose what is typed. */
-async function run(page: Page, command: string, output: RegExp): Promise<Locator> {
-  const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
-  const line = page.locator(".terminal-drawer-body .xterm-rows > div").filter({ hasText: output }).first();
-  await expect(async () => {
-    await input.focus();
-    await page.keyboard.type(command);
-    await expect(line).toBeVisible({ timeout: 4000 });
-  }).toPass({ timeout: 25_000 });
-  return line;
-}
-
-/** Double-clicking a word is xterm's own selection gesture. */
-async function selectWord(page: Page, line: Locator) {
-  const place = await line.boundingBox();
-  if (!place) throw new Error("no line");
-  await page.mouse.dblclick(place.x + 6, place.y + place.height / 2);
-}
 
 test("a terminal selection becomes a chip that survives navigation and is sent as text", async ({ page }) => {
   test.setTimeout(90_000);

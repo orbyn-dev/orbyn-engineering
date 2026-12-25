@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../../api/client";
-import type { EngineStatus, Project, Thread } from "../../api/types";
 import { useThreadLogs } from "../../product/state/threadLogs";
 import { useUi } from "../../product/state/ui";
 import { useWorkspace } from "../../product/state/workspace";
@@ -38,65 +37,17 @@ vi.mock("../panels", async (importOriginal) => {
   };
 });
 
-const project: Project = {
-  id: "p-ide",
-  name: "IdeProj",
-  path: "/repo/ide",
-  trusted: true,
-  is_git: true,
-  created_at: "2026-12-08T00:00:00Z",
-  managed: false,
-  scratch: false,
-};
+import { makeClaudeEngine, makeTestProject, makeTestThread } from "./tests/threadFixtures";
 
-const claudeEngine = {
-  id: "claude",
-  name: "Claude Code",
-  tier: "managed",
-  installed: true,
-  auth: "logged_in",
-  capabilities: {
-    managed: true,
-    approvals: true,
-    permission_modes: ["supervised"],
-    skill_delivery: [],
-    streaming: true,
-    resume: true,
-    mcp: true,
-    sandbox: true,
-    goal_control: false,
-    decline_feedback: true,
-  },
-} as unknown as EngineStatus;
-
-const thread: Thread = {
+const project = makeTestProject({ id: "p-ide", name: "IdeProj", path: "/repo/ide" });
+const claudeEngine = makeClaudeEngine();
+const thread = makeTestThread({
   id: "t-ide",
   project_id: "p-ide",
   title: "IDE panel suppression thread",
-  engine: "claude",
-  model: null,
   cwd: "/repo/ide",
-  worktree: null,
-  skill_profile: null,
-  active_run: null,
-  last_run_state: null,
-  scratch: false,
-  created_at: "2026-12-08T08:00:00Z",
   updated_at: "2026-12-08T08:59:35Z",
-  lifecycle: {
-    pinned_at: null,
-    archived_at: null,
-    settled_at: null,
-    snoozed_until: null,
-    unread: false,
-    auto_settle: null,
-    position: 0,
-    parent_thread_id: null,
-    relation: null,
-    permission_mode: "supervised",
-    visited_at: "2026-12-08T09:00:00Z",
-  },
-};
+}, "2026-12-08T09:00:00Z");
 
 describe("ThreadView integrated IDE suppression", () => {
   beforeEach(() => {

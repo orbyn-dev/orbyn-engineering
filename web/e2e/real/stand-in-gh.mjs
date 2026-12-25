@@ -364,7 +364,6 @@ function apiCall() {
     save();
     return out({ id, node_id: `IC_${id}`, user: { login: state.viewer ?? "me" }, body, created_at: createdAt });
   }
-  if (local.startsWith("assignees")) return out(state.people.map((login) => ({ login })));
   if ((match = /^issues\/(\d+)\/comments/.exec(local))) return out(pull(match[1]).issueComments ?? []);
   if ((match = /^issues\/(\d+)\/timeline/.exec(local))) return out(pull(match[1]).timeline ?? []);
   if ((match = /^pulls\/(\d+)\/files/.exec(local))) return out(pull(match[1]).files ?? []);

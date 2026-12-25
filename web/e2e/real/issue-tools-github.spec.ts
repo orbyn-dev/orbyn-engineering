@@ -10,7 +10,8 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { settled, startProject, type Service } from "./service";
+import { startProject, type Service } from "./service";
+import { createIssueToolThread, parseToolAnswer as answered, runIssueTool } from "./service/issueTools";
 
 /**
  * N24, the read and local-link tools against a real GitHub repository: `orbyn_issue_list`, `orbyn_issue_read`,
@@ -131,56 +132,10 @@ test.afterAll(async () => {
   if (tmp) rmSync(tmp, { recursive: true, force: true });
 });
 
-const prompt = (tool: string, args: Record<string, unknown>) =>
-  `[mcp-call:${tool}]${JSON.stringify(args)}[/mcp-call]`;
-
-async function newThread(title: string) {
-  const thread = await service.api<{ id: string }>("POST", "/api/threads", {
-    project_id: projectId,
-    engine: "codex",
-    title,
-  });
-  // Link and unlink are acting tools under the run's approval policy; the thread is full access so they run.
-  await service.api("PATCH", `/api/threads/${thread.id}`, {
-    permission_mode: "full_access",
-  });
-  return thread.id;
-}
-
-async function run(
-  threadId: string,
-  tool: string,
-  args: Record<string, unknown>,
-): Promise<string> {
-  const count = async () =>
-    (
-      await service.api<{ role: string; text: string }[]>(
-        "GET",
-        `/api/threads/${threadId}/messages`,
-      )
-    ).length;
-  const start = await count();
-  await service.api("POST", `/api/threads/${threadId}/runs`, {
-    prompt: prompt(tool, args),
-  });
-  await settled(service, threadId);
-  const messages = await service.api<{ role: string; text: string }[]>(
-    "GET",
-    `/api/threads/${threadId}/messages`,
-  );
-  return messages
-    .slice(start)
-    .filter((message) => message.role === "assistant")
-    .map((message) => message.text)
-    .join("\n");
-}
-
-function answered<T>(text: string): T {
-  const marker = "tool error=false ";
-  const at = text.indexOf(marker);
-  if (at < 0) throw new Error(`the tool did not answer: ${text}`);
-  return JSON.parse(text.slice(at + marker.length)) as T;
-}
+// Link and unlink are acting tools under the run's approval policy; the thread is full access so they run.
+const newThread = (title: string) => createIssueToolThread(service, projectId, title, "full_access");
+const run = (threadId: string, tool: string, args: Record<string, unknown>) =>
+  runIssueTool(service, threadId, tool, args);
 
 const ghArgv = () =>
   readFileSync(ghLog, "utf8")

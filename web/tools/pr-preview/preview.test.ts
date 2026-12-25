@@ -11,7 +11,7 @@ import { MARKER, askForFrames, buildComment } from "./comment.mjs";
 import { MAX_FRAMES, framesBuilt, selectFrames } from "./frames.mjs";
 
 type Built = { line: "missing" | "empty" | "none" | "ids"; ids: string[]; version: string | null };
-const built = framesBuilt as (body: string) => Built;
+const built = framesBuilt as (body: string | null) => Built;
 const pick = selectFrames as (ids: string[], known: Record<string, unknown>, max?: number) => { use: string[]; unknown: string[]; over: string[] };
 const comment = buildComment as (p: Record<string, unknown>) => string;
 const ask = askForFrames as (reason: string) => string;
@@ -50,7 +50,7 @@ describe("the Frames built line", () => {
 
   it("asks when the line is missing or empty, and the template's own example in a comment does not count", () => {
     expect(built("## Summary\n- x").line).toBe("missing");
-    expect(built(null as unknown as string).line).toBe("missing");
+    expect(built(null).line).toBe("missing");
     expect(built("Frames built:").line).toBe("empty");
     expect(built("<!-- Frames built: shell-home @ v56 -->\n\nFrames built:\n").line).toBe("empty");
   });

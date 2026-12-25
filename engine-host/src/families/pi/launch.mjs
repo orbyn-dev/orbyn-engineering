@@ -48,7 +48,6 @@ export const PI_ARGUMENTS_WITHOUT_VALUES = new Set([
   "--no-approve", "-na", "--no-builtin-tools", "-nbt", "--no-context-files", "-nc", "--no-extensions", "-ne", "--no-mcp", "--no-prompt-templates", "-np",
   "--no-skills", "-ns", "--no-themes", "--no-tools", "-nt", "--offline", "--verbose",
 ]);
-const ARGS_WITHOUT_VALUES = PI_ARGUMENTS_WITHOUT_VALUES;
 
 export const owned = new WeakSet();
 export const hostError = (name, message, kind, cause) => {
@@ -70,7 +69,6 @@ export function checkLaunchArgs(args) {
     if (equals > 0 && ARGS_WITH_VALUES.has(arg.slice(0, equals))) {
       out.push(arg.slice(0, equals), arg.slice(equals + 1));
       arg = arg.slice(0, equals);
-      if (RESERVED_ARGS.has(arg)) throw hostError("ReservedArg", `Pi launch argument '${arg}' is controlled by Orbyn.`, "invalid_request");
       if (arg === "--provider") hasProvider = true;
       if (arg === "--model") hasModel = true;
       continue;
@@ -87,7 +85,7 @@ export function checkLaunchArgs(args) {
       i += 1;
       continue;
     }
-    if (ARGS_WITHOUT_VALUES.has(arg) || (arg.startsWith("--") && arg.includes("="))) {
+    if (PI_ARGUMENTS_WITHOUT_VALUES.has(arg) || (arg.startsWith("--") && arg.includes("="))) {
       out.push(arg);
       continue;
     }

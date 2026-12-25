@@ -7,14 +7,12 @@ import type { EscapeReportRow } from "../../../../generated/EscapeReportRow";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { useConnection } from "../../../../product/state/connection";
 import { LiveEscapes } from "./LiveEscapes";
-import { project } from "./support";
+import { json, project, stubWidth, type Answer } from "./support";
 
 const AS_OF = 1_793_984_400;
-type Reply = { status: number; body?: unknown } | "never";
 let reports: string[] = [];
-let reply: (days: number) => Reply;
+let reply: (days: number) => Answer;
 let storedWindow = 60;
-const answer = (r: Reply): Promise<Response> => (r === "never" ? new Promise<Response>(() => undefined) : Promise.resolve(new Response(r.body === undefined ? null : JSON.stringify(r.body), { status: r.status })));
 
 beforeEach(() => {
   reports = [];
@@ -26,14 +24,14 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (input: string) => {
       const url = String(input);
-      if (url.startsWith("/api/projects")) return answer({ status: 200, body: [project] });
-      if (url.includes("/api/crew/preview")) return answer({ status: 200, body: { enabled: true } });
-      if (url.includes("/api/crew/escapes/thresholds")) return answer({ status: 200, body: { report_days: storedWindow, follow_up_days: 14, min_merges: 10, rate_multiple: 2, stored: false } });
+      if (url.startsWith("/api/projects")) return json({ status: 200, body: [project] });
+      if (url.includes("/api/crew/preview")) return json({ status: 200, body: { enabled: true } });
+      if (url.includes("/api/crew/escapes/thresholds")) return json({ status: 200, body: { report_days: storedWindow, follow_up_days: 14, min_merges: 10, rate_multiple: 2, stored: false } });
       if (url.includes("/api/crew/escapes/report")) {
         reports.push(url);
-        return answer(reply(Number(new URL(url, "http://x").searchParams.get("days"))));
+        return json(reply(Number(new URL(url, "http://x").searchParams.get("days"))));
       }
-      return answer({ status: 404, body: { code: "not_found", message: "No such route." } });
+      return json({ status: 404, body: { code: "not_found", message: "No such route." } });
     }),
   );
 });
@@ -51,7 +49,7 @@ const cellsOf = (name: string): string[] => {
   return cells;
 };
 
-const withReport = (over: Partial<EscapeReport>, kind: "figures" | "low" | "quiet" = "figures"): ((days: number) => Reply) => (days) => ({ status: 200, body: { ...escapeReportOf(kind, days, AS_OF), ...over } });
+const withReport = (over: Partial<EscapeReport>, kind: "figures" | "low" | "quiet" = "figures"): ((days: number) => Answer) => (days) => ({ status: 200, body: { ...escapeReportOf(kind, days, AS_OF), ...over } });
 const rowOf = (key: string, over: Partial<EscapeReportRow> = {}): EscapeReportRow => ({ key, model: null, merges: 20, possible: 0, confirmed: 2, dismissed: 0, rate: 0.1, low_sample: false, ...over });
 
 describe("the escape Dashboard on the report", () => {
@@ -291,17 +289,7 @@ describe("the escape Dashboard on the report", () => {
   });
 
   it("escape-dashboard-narrow: below 640 px each engine and area is a card with the same facts as its row", async () => {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(private readonly callback: (entries: unknown[]) => void) {}
-        observe() {
-          this.callback([{ contentRect: { width: 600 } }]);
-        }
-        disconnect() {}
-        unobserve() {}
-      },
-    );
+    stubWidth(600);
     render(<LiveEscapes view="dashboard" />);
     expect(await screen.findByText("21 merges · rate 9.5%")).toBeInTheDocument();
     expect(screen.getByText("2 confirmed")).toBeInTheDocument();
@@ -315,5 +303,15 @@ describe("the escape Dashboard on the report", () => {
     const { container } = render(<LiveEscapes view="dashboard" />);
     await waitFor(() => expect(container.textContent).toBe(""));
     expect(reports).toHaveLength(0);
+  });
+
+  it("swallows async clipboard rejection when clicking Copy the error", async () => {
+    const user = userEvent.setup();
+    const rejected = vi.fn().mockRejectedValue(new Error("permission denied"));
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: rejected } });
+    reply = () => ({ status: 500, body: { code: "unreadable", message: "Broken log." } });
+    render(<LiveEscapes view="dashboard" />);
+    await user.click(await screen.findByRole("button", { name: "Copy the error" }));
+    expect(rejected).toHaveBeenCalledWith("unreadable: Broken log.");
   });
 });

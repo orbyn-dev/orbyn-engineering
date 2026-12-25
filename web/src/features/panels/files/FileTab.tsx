@@ -12,9 +12,7 @@ import { plain } from "../../repos";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { Button } from "../../../ui/controls";
 import { canStartThreadIn, readExplorerFile, startThreadIn, threadPathOf, useExplorer, useFileTabNames } from "../../workspace";
-import { EditorLoading } from "../editor/EditorShell";
-import { EditorSurface } from "../editor/EditorSurface";
-import { useEditorSessions } from "../editor/editorSessions";
+import { FileLoading, ReadOnlyCodeView } from "./viewer/ReadOnlyCodeView";
 import { Viewer } from "./FileViewer";
 import { AttachmentViewer } from "./attachment/AttachmentViewer";
 import { OutsideFileViewer, fullPathOf, isFullPath } from "./OutsideFileViewer";
@@ -108,7 +106,7 @@ function RepoFile({ threadId, tabId, path, repoId, repoName, repoFolder }: { thr
 }
 
 /** A file of any worktree, read through the explorer and never written. */
-function ReadOnlyFile({ threadId, tabId, target, worktree }: { threadId: string | null; tabId: string; target: ExplorerTarget; worktree: ExplorerWorktree | undefined }) {
+function ReadOnlyFile({ threadId, target, worktree }: { threadId: string | null; target: ExplorerTarget; worktree: ExplorerWorktree | undefined }) {
   const read = useAsync(`explorer-file:${JSON.stringify([target.projectId, target.worktreeId, target.path, target.repoId ?? null])}`, (signal) =>
     readExplorerFile(target.projectId, target.worktreeId, target.path, signal, target.repoId),
   );
@@ -118,13 +116,7 @@ function ReadOnlyFile({ threadId, tabId, target, worktree }: { threadId: string 
   const notMine = !!worktree && !worktree.is_subfolder && !locked && (threadId === null || !worktree.threads.some((one) => one.id === threadId));
   const names = useFileTabNames(target.projectId, target.worktreeId, threadId);
   const threads = useWorkspace((state) => state.threads);
-  // The header says Read-only beside the worktree's name.
-  const setLock = useEditorSessions((state) => state.lock);
   const readOnly = threadId === null || notMine || locked;
-  useEffect(() => {
-    setLock(threadId ?? "", tabId, readOnly);
-    return () => setLock(threadId ?? "", tabId, false);
-  }, [threadId, tabId, readOnly, setLock]);
   const openInCode = (line: number, column: number) => {
     void openCodeLocation({
       project_id: target.projectId, worktreeId: target.worktreeId, path: target.path,
@@ -169,7 +161,7 @@ function ReadOnlyFile({ threadId, tabId, target, worktree }: { threadId: string 
       {/* A text file carries the banner inside the editor, under the folders; any other state shows it first. */}
       {file && file.kind !== "binary" && file.kind !== "too_large" ? null : banner}
       {read.status === "loading" ? (
-        <EditorLoading path={target.path} />
+        <FileLoading path={target.path} />
       ) : read.status === "error" && read.error.status === 404 ? (
         <Empty title="This file isn't in this worktree." />
       ) : read.status === "error" ? (
@@ -179,8 +171,7 @@ function ReadOnlyFile({ threadId, tabId, target, worktree }: { threadId: string 
       ) : file.kind === "binary" ? (
         <Empty title={`This file isn't text (${formatBytes(file.size)}).`} />
       ) : (
-        <EditorSurface path={target.path} text={file.content} standing="read-only" banner={banner}
-          onOpenInCode={openInCode} />
+        <ReadOnlyCodeView path={target.path} text={file.content} banner={banner} onEditInCode={openInCode} />
       )}
     </div>
   );
@@ -193,7 +184,7 @@ function ExplorerFile({ threadId, tabId, target }: { threadId: string | null; ta
   useEffect(() => {
     if (target.repoId === undefined && !kept) void useExplorer.getState().loadWorktrees(target.projectId, { thread: threadId });
   }, [kept, target.projectId, target.repoId, threadId]);
-  if (target.repoId !== undefined) return <ReadOnlyFile threadId={threadId} tabId={tabId} target={target} worktree={undefined} />;
+  if (target.repoId !== undefined) return <ReadOnlyFile threadId={threadId} target={target} worktree={undefined} />;
   const worktree = kept?.data?.worktrees.find((one) => one.id === target.worktreeId);
   if (!kept || (kept.loading && !kept.data)) return <Loading label="Loading file" rows={6} />;
   if (worktree?.read_only_reason === "missing") {
@@ -203,7 +194,7 @@ function ExplorerFile({ threadId, tabId, target }: { threadId: string | null; ta
   // a file relative to its own folder, and reads only what is inside it.
   const own = threadId && worktree && cwd ? threadPathOf(worktree.path, cwd, target.path) : null;
   if (threadId && own !== null) return <ThreadFile threadId={threadId} tabId={tabId} path={own} locked={!!worktree?.read_only} />;
-  return <ReadOnlyFile threadId={threadId} tabId={tabId} target={target} worktree={worktree} />;
+  return <ReadOnlyFile threadId={threadId} target={target} worktree={worktree} />;
 }
 
 /** What a file tab shows. With no thread open only the explorer's own tabs can show: a thread file has no thread to name it. */

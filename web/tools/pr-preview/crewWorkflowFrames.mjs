@@ -1,23 +1,7 @@
 // DEVELOPMENT ONLY. Round-17 reusable-workflows preview frames: project list, save request, use request,
 // delete confirm, empty and forbidden states, and the narrow sheet at 420 px.
-import { click, sessionFixture } from "./crewSessionFrames.mjs";
-
-// U2's finished conversation with the plan dock visible; the plan is the save dialog's preview source.
-const workflowSessionRoute = {
-  route: "**/api/crew/threads/t-approval/session",
-  json: {
-    ...sessionFixture,
-    context: null,
-    questions: [],
-    shared_tasks: [],
-    background_jobs: [],
-    notices: [],
-    deliverables: [],
-    workers: sessionFixture.workers.map((worker, index) => index === 0
-      ? { ...worker, group: "settled", status_label: "Idle", plan: [] }
-      : worker),
-  },
-};
+import { click } from "./crewSessionFrames.mjs";
+import { quoteSessionRoute } from "./crewQuoteFrames.mjs";
 const workflowPlanRoute = {
   route: "**/api/threads/t-approval/session-plan",
   json: {
@@ -72,7 +56,7 @@ const workflowsForbiddenRoute = {
   status: 403,
   json: { code: "forbidden", message: "You can't manage workflows in this project." },
 };
-const workflowPre = [workflowSessionRoute, workflowPlanRoute];
+const workflowPre = [quoteSessionRoute, workflowPlanRoute];
 const openList = [
   click("button", "Workflows", { exact: true }),
   { do: "wait", ms: 700 },

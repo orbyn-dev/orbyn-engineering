@@ -143,7 +143,7 @@ function Figures({ report, narrow, project }: { report: EscapeReport; narrow: bo
 
 const copy = (text: string) => {
   try {
-    void navigator.clipboard.writeText(text);
+    void navigator.clipboard?.writeText(text)?.catch(() => undefined);
   } catch {
     // A page with no clipboard leaves the error on screen to be read.
   }
@@ -152,10 +152,6 @@ const copy = (text: string) => {
 /** The report of one window. Its own read, keyed by project and window, so a press of the switch drops the other window's figures at once. */
 function Report({ project, days, narrow, onPick }: { project: string; days: number; narrow: boolean; onPick(days: number): void }) {
   const read = useEscapeReport(project, days);
-  return <ReportBody read={read} project={project} days={days} narrow={narrow} onPick={onPick} />;
-}
-
-function ReportBody({ read, project, days, narrow, onPick }: { read: ReturnType<typeof useEscapeReport>; project: string; days: number; narrow: boolean; onPick(days: number): void }) {
   if (read.status === "loading") return <Reading days={days} />;
   if (read.status === "error") {
     const failure = read.error;

@@ -233,8 +233,7 @@ export function ContextFullBanner({ thread }: { thread: Thread }) {
   }, [nearlyFull, inProgress, thread.active_run]);
 
   if (dismissed) return null;
-  if (!inProgress && !error && (!nearlyFull || thread.active_run !== null)) return null;
-  if (thread.active_run !== null && !inProgress) return null;
+  if (!inProgress && (thread.active_run !== null || (!error && !nearlyFull))) return null;
   if (!commands.data?.some((command) => command.name === "compact")) return null;
 
   const compact = () => {
@@ -321,8 +320,7 @@ export function ThreadErrorBanner({ thread }: { thread: Thread }) {
   const engines = useWorkspace((state) => state.engines.data);
   const crew = useComposerCrew(thread, thread.lifecycle?.relation === "side", thread.active_run != null, (m) => { if (m) pushToast(m); });
   const canShow = !thread.active_run && thread.last_run_state === "failed" && !thread.lifecycle?.limit && Boolean(items);
-  const rawFailure = canShow ? items?.findLast((item): item is NoticeItem => item.kind === "notice" && item.tone === "error") : undefined;
-  const failure = rawFailure?.kind === "notice" ? rawFailure : undefined;
+  const failure = canShow ? items?.findLast((item): item is NoticeItem => item.kind === "notice" && item.tone === "error") : undefined;
   const failedEngineId = failure ? failedEngineOf(failure, thread.engine) : null;
   const failedEngine = failedEngineId ? engines?.find((entry) => entry.id === failedEngineId) : undefined;
   const sessionBusy = Boolean(failure) && !isHistoricalRecord(thread) && (failedEngineId === "codex" || failedEngine?.instance_of === "codex")

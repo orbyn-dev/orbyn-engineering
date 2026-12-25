@@ -11,16 +11,19 @@ import { useThreadCrewChannel } from "./useThreadCrewChannel";
 
 function bot(id: string, state: DelegatedBotSummary["state"]): DelegatedBotSummary {
   return {
+    thread_id: "t-crew",
     bot_id: id,
-    name: id,
-    role: "worker",
+    bot_name: id,
+    role: "builder",
+    face_shape: "hex",
+    face_color: "blue",
     state,
-    task_id: null,
-    summary: null,
+    status_label: state,
+    active_task_id: null,
+    queue_depth: 0,
     worker_thread_id: null,
-    pending_approvals: 0,
-    updated_at: "2026-01-01T00:00:00Z",
-  } as unknown as DelegatedBotSummary;
+    last_summary: null,
+  };
 }
 
 describe("useThreadCrewChannel sequenced SSE snapshot fencing", () => {

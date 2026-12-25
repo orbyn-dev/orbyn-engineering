@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { openPanelTab, startProject, type Service } from "./service";
+import { openDevicesPanel, readDeviceToolCalls, writeFakeDeviceTool } from "./service/devices";
 
 /**
  * H20/H22/H23: the Devices panel against the real orbynd, with the shared fake adb/emulator/xcrun fixture on the
@@ -10,7 +11,6 @@ import { openPanelTab, startProject, type Service } from "./service";
  * live-screen taps and swipes, then the device list, tabs, rename, float/dock/close and the platform read failure.
  */
 
-const FIXTURE = resolve(import.meta.dirname, "../../../crates/orbynd/tests/fixtures/devices-fake-tool.js");
 const PNG_PREFIX = "data:image/png;base64,";
 /** The fixture puts this text after the PNG magic bytes, so one frame proves it came from `exec-out screencap`. */
 const FRAME_TEXT = "ORBYN_LIVE_FRAME";
@@ -22,41 +22,8 @@ let bin = "";
 let stateDir = "";
 let threadId = "";
 
-/** A tiny program beside the fixture's other tools. Linux runs it directly; Windows runs the matching `.cmd`. */
-function writeTool(tool: string): void {
-  const path = join(bin, tool);
-  if (process.platform === "win32") {
-    const node = process.execPath.replace(/%/g, "%%");
-    const fixture = FIXTURE.replace(/%/g, "%%");
-    const dir = stateDir.replace(/%/g, "%%");
-    writeFileSync(`${path}.cmd`, `@echo off\r\n"${node}" "${fixture}" ${tool} "${dir}" %*\r\n`);
-    return;
-  }
-  writeFileSync(path, `#!/bin/sh\nexec "${process.execPath}" "${FIXTURE}" ${tool} "${stateDir}" "$@"\n`);
-  chmodSync(path, 0o755);
-}
-
-/** Every call the fixture wrote, oldest first. */
-interface ToolCall {
-  tool: string;
-  args: string[];
-}
-
-function calls(): ToolCall[] {
-  const path = join(stateDir, "calls.ndjson");
-  if (!existsSync(path)) return [];
-  return readFileSync(path, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .flatMap((line) => {
-      // A fixture can be appending the next line while the test reads; an incomplete line is simply retried.
-      try {
-        return [JSON.parse(line) as ToolCall];
-      } catch {
-        return [];
-      }
-    });
-}
+const writeTool = (tool: string) => writeFakeDeviceTool(bin, stateDir, tool);
+const calls = () => readDeviceToolCalls(stateDir);
 
 /** The app also reads the device on open, so each test starts from a clean call log and flat devices. */
 function resetDeviceState(): void {
@@ -117,14 +84,7 @@ async function actionAfter(
 /** The service maps a fraction to a pixel with `fraction * (dimension - 1)` rounded, so the test does too. */
 const pixel = (fraction: number, dimension: number): string => String(Math.round(fraction * (dimension - 1)));
 
-async function openDevices(page: Page) {
-  await page.goto(`${service.page}#/threads/${threadId}`);
-  await expect(page.getByRole("textbox", { name: /^Message/ })).toBeVisible();
-  // The fixture's frame is a valid PNG signature around test text, not a decodable bitmap, so a broken <img> would
-  // otherwise have no box. Give the stand-in live screen the 1080x2400 shape a real screenshot supplies.
-  await page.addStyleTag({ content: ".dev-live{width:162px!important;height:360px!important}.dev-live-shot{width:100%!important;height:100%!important}" });
-  return openPanelTab(page, "Devices");
-}
+const openDevices = (page: Page) => openDevicesPanel(page, service.page, threadId);
 
 test.beforeAll(async () => {
   bin = mkdtempSync(join(tmpdir(), "orbyn-devices-live-bin-"));

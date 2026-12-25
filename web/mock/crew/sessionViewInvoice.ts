@@ -13,7 +13,7 @@ import type { ThreadSessionView } from "../../src/generated/ThreadSessionView.ts
 import { invoiceGoal } from "../crewGoal.ts";
 import {
   ALT_REV, DIGEST_A, DIGEST_B, DIGEST_C, DIGEST_D, DIGEST_E, DIGEST_F, REV,
-  baseEnvironment, big, deliveryJob, iso, roleOfBot, threadContext,
+  baseEnvironment, big, deliverableRow, deliveryJob, iso, roleOfBot, threadContext,
   type CrewSessionMockContext,
 } from "./sessionViewShared.ts";
 
@@ -105,7 +105,6 @@ export function invoiceView(thread: Thread, ctx: CrewSessionMockContext): Thread
   for (const step of steps) {
     const latest = workerFor(step.id);
     if (!latest) continue;
-    const list = attemptsOf(step.id);
     const group = latest.state === "running" ? "running" : latest.state === "queued" ? "waiting" : "settled";
     const status = latest.state === "running" ? "Working" : latest.state === "queued" ? "Queued" : latest.state === "failed" ? "Failed" : "Done";
     const started = Date.parse(latest.started_at ?? latest.queued_at ?? now);
@@ -115,7 +114,6 @@ export function invoiceView(thread: Thread, ctx: CrewSessionMockContext): Thread
       elapsed: Math.max(0, Math.round((ended - started) / 1000)),
       ...(step.id === "boundary" ? { checkpoint: checkpointRequested, plan: workerPlan } : {}),
       ...(step.id === "dates" ? { checkpoint: checkpointAcknowledged } : {}),
-      ...(list.length > 0 ? {} : {}),
     });
   }
   const rawWorkers: SessionWorker[] = workerSeeds.map((seed) => {
@@ -149,36 +147,31 @@ export function invoiceView(thread: Thread, ctx: CrewSessionMockContext): Thread
     };
   });
 
-  const deliverable = (row: Omit<SessionDeliverable, "size" | "selected_at"> & { size: number; selected_at: string }): SessionDeliverable => ({
-    ...row,
-    size: big(row.size),
-    ...(row.current_size !== undefined && row.current_size !== null ? { current_size: big(Number(row.current_size)) } : {}),
-  });
   const deliverables: SessionDeliverable[] = [
-    deliverable({
+    deliverableRow({
       path: "src/features/invoices/exportRange.ts", task_id: "boundary", attempt_id: "boundary-1",
       producing_bot_id: "api", producing_bot_name: "Kai", revision: "84949c5dae64ff8946eb87054baf027aed717722",
       digest: DIGEST_A, size: 4820, state: "verified", evidence: "Unit checks passed on a UTC account.",
       selected_by: "person", selected_at: iso(now, 17), last_seen_at: null,
     }),
-    deliverable({
+    deliverableRow({
       path: "docs/invoice-date-ranges.md", task_id: "docs", attempt_id: "docs-1",
       producing_bot_id: "docs", producing_bot_name: "Rue", revision: REV, digest: DIGEST_B, size: 2140,
       state: "changed", current_digest: DIGEST_C, current_size: big(2260),
       selected_by: "person", selected_at: iso(now, 15), last_seen_at: null,
     }),
-    deliverable({
+    deliverableRow({
       path: "fixtures/invoices/ambiguous-row.csv", task_id: "csv", attempt_id: "csv-1",
       producing_bot_id: "qa", producing_bot_name: "Mira", revision: REV, digest: DIGEST_D, size: 640,
       state: "missing", selected_by: "person", selected_at: iso(now, 14), last_seen_at: iso(now, 9),
     }),
-    deliverable({
+    deliverableRow({
       path: "docs/date-ranges-draft.md", task_id: "docs", attempt_id: "docs-1",
       producing_bot_id: "docs", producing_bot_name: "Rue", revision: REV, digest: DIGEST_E, size: 980,
       state: "moved", moved_to: "docs/invoice-date-ranges.md", selected_by: "person",
       selected_at: iso(now, 13), last_seen_at: iso(now, 8),
     }),
-    deliverable({
+    deliverableRow({
       path: "web/src/features/invoices/dateRange.ts", task_id: "dates", attempt_id: "dates-1",
       producing_bot_id: "web", producing_bot_name: "Bea", revision: ALT_REV, digest: DIGEST_F, size: 1680,
       state: "presented", evidence: null, selected_by: "chief", selected_at: iso(now, 4), last_seen_at: null,

@@ -12,7 +12,6 @@ import "../../../../styles/review.css";
 import "../../../../styles/pages.css";
 import { canonicalCrewRoute, navigate, routeHref, useRoute, type CrewTab } from "../../../../product/state/route";
 import { LinkButton } from "../../../../ui/controls";
-import { useBoardFocus } from "../../board/focus";
 import { CrewHome } from "../../home/CrewHome";
 import { CrewProjectSetup } from "../../home/CrewProjectSetup";
 import { useRunFocus } from "./runFocus";
@@ -61,13 +60,6 @@ export function CrewSurface({ tab: opened, task }: { tab: CrewTab; task?: string
       window.dispatchEvent(new HashChangeEvent("hashchange"));
     }
   }, [on, opened, canonicalHref, currentHash]);
-
-  const wantsBoard = useBoardFocus((state) => state.task !== null);
-  useEffect(() => {
-    if (wantsBoard) {
-      useBoardFocus.getState().clear();
-    }
-  }, [wantsBoard]);
 
   const wantsRun = useRunFocus((state) => state.id !== null);
   useEffect(() => {

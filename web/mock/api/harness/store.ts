@@ -39,7 +39,6 @@ interface HarnessMockDeps {
 /** Deterministic stateful mock matching PR 1A's `/api/harness/*` wire contract. */
 export function createHarnessMock(deps: HarnessMockDeps) {
   const profiles = new Map<string, ManagedProviderProfile>();
-  const secrets = new Map<string, string>();
   const selections = new Map<string, ScopeSelection>();
 
   function syncCatalog(): void {
@@ -83,7 +82,6 @@ export function createHarnessMock(deps: HarnessMockDeps) {
 
   function reset(): void {
     profiles.clear();
-    secrets.clear();
     selections.clear();
     syncCatalog();
   }
@@ -163,17 +161,14 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     let credentialRef: string | null = explicitCredRef ?? prev?.credential_ref ?? null;
 
     if (authMode === "none_local_trusted") {
-      secrets.delete(profileId);
       hasCredential = false;
       credentialRevoked = false;
       credentialRef = null;
     } else if (apiKey) {
-      secrets.set(profileId, apiKey);
       hasCredential = true;
       credentialRevoked = false;
       credentialRef = explicitCredRef ?? `harness:${profileId}/API_KEY`;
     } else if (endpointChanged) {
-      secrets.delete(profileId);
       hasCredential = false;
       credentialRevoked = false;
       credentialRef = explicitCredRef ?? `harness:${profileId}/API_KEY`;
@@ -233,7 +228,6 @@ export function createHarnessMock(deps: HarnessMockDeps) {
     const apiKey = asNonEmptyString(body.api_key);
     if (!apiKey) return err(400, "invalid_input", "Enter an API key.");
 
-    secrets.set(id, apiKey);
     const wasRestricted = prev.verification === "restricted";
     const updated: ManagedProviderProfile = {
       ...prev,
@@ -256,7 +250,6 @@ export function createHarnessMock(deps: HarnessMockDeps) {
   function handleRevoke(id: string): MockResponse {
     const prev = profiles.get(id);
     if (!prev) return err(404, "not_found", `Harness profile '${id}' not found.`);
-    secrets.delete(id);
     const updated: ManagedProviderProfile = {
       ...prev,
       credential_revoked: true,
@@ -274,7 +267,6 @@ export function createHarnessMock(deps: HarnessMockDeps) {
   function handleDelete(id: string): MockResponse {
     if (!profiles.has(id)) return err(404, "not_found", `Harness profile '${id}' not found.`);
     profiles.delete(id);
-    secrets.delete(id);
     for (const [key, sel] of selections.entries()) {
       if (sel.profile_id === id) selections.delete(key);
     }

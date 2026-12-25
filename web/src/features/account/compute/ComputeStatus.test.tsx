@@ -83,8 +83,9 @@ it("cancels an outstanding check on sign-out and ignores its late response", asy
 
 it("withholds Compute from Account SignedInPage and from stale, unsigned, unverified and remote views", async () => {
   const view = await account();
-  render(page(view)).unmount();
+  const mountedPage = render(page(view));
   expect(screen.queryByText("Compute")).toBeNull();
+  mountedPage.unmount();
   for (const stub of [
     () => vi.spyOn(accountApi, "view").mockRejectedValueOnce(new Error("offline")),
     () => vi.spyOn(accountApi, "view").mockResolvedValueOnce({ ...view, session: undefined }),

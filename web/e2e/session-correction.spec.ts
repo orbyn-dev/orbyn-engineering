@@ -1,4 +1,5 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { expectDialogFits } from "./support/layout";
 
 const action = "Revise plan from message";
 const path = "/api/threads/t-done/session-plan";
@@ -6,16 +7,8 @@ const source = "Check the invoice dates and verify the exported CSV.";
 const proposal = "Compare the exported dates with local time on both sides of midnight.";
 const draft = "Unsent question about tax invoices";
 
-async function fits(dialog: Locator) {
-  const clipped = await dialog.evaluate((root) => {
-    const boxes = [root, ...root.querySelectorAll(".dialog-body, .dialog-foot, select, textarea, button")];
-    return boxes.filter((box) => {
-      const rect = box.getBoundingClientRect();
-      return rect.left < -1 || rect.right > innerWidth + 1 || box.scrollWidth > box.clientWidth + 1;
-    }).map((box) => box.className || box.tagName);
-  });
-  expect(clipped).toEqual([]);
-}
+const fits = (dialog: Parameters<typeof expectDialogFits>[0]) =>
+  expectDialogFits(dialog, ".dialog-body, .dialog-foot, select, textarea, button");
 
 for (const width of [375, 1280]) {
   test(`Revise a single check from chat without sending or replacing the composer at ${width}px`, async ({ page }) => {

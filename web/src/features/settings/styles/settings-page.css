@@ -165,9 +165,7 @@
 .shell:has(> .titlebar[data-nav="shown"][data-bar="float"]) .settings-page .settings-head {
   padding-right: max(32px, calc(var(--bar-end-w, 0px) + 14px + 12px));
 }
-/* The one page-title rule. Settings draws its title twice: the visible .settings-title span and the page's own
-   h1, which stays for the screen reader. Both are the page title, so both take this rule and a measuring tool
-   reads one size for the title whichever of them it lands on. */
+/* The one page-title rule: Settings renders a single h1.settings-title for the active section. */
 .settings-title,
 .settings-main > h1 {
   font-size: var(--text-page);
@@ -476,19 +474,8 @@ p.settings-scope {
   padding-block: 0;
   line-height: 1.35;
 }
-.settings-page .settings-crumbs,
-.settings-page .settings-crumbs-back {
-  max-width: none;
-  margin-inline: 0;
-}
-@media (min-width: 900px) {
-  .settings-page .settings-crumbs,
-  .settings-page .settings-crumbs-back {
-    padding-inline: 32px;
-  }
-}
-/* The wide side panel: every page under its group heading. At 767px and below the horizontal category strip
-   in settings-extras.css takes its place. */
+/* The wide side panel: flat list of the 8 top-level Settings sections. At 767px and below the horizontal
+   category strip in settings-extras.css takes its place. */
 @media (min-width: 768px) {
   /* When navigation is hidden, drop Settings below the floating title bar so the title and body stay flush-left together. */
   .shell:has(> .titlebar[data-nav="hidden"][data-bar="float"]) .settings-main {

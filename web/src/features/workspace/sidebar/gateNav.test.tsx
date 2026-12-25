@@ -37,17 +37,19 @@ describe("Workspace in the left rail", () => {
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
   });
 
-  it("highlights only Activity when legacy #/gate or #/review-gate deep links are parsed", () => {
+  it("highlights Reviews (not Crew or Activity) when legacy #/gate or #/review-gate deep links are parsed", () => {
     useConnection.setState({ remote: false, crewPreview: true });
 
     const view = render(<SidebarNav route={parseRoute("#/gate")} ledger={false} />);
     expect(screen.getByRole("link", { name: "Crew" })).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", { name: "Activity" })).toBeNull();
+    expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
 
     view.rerender(<SidebarNav route={parseRoute("#/review-gate")} ledger={false} />);
     expect(screen.getByRole("link", { name: "Crew" })).not.toHaveAttribute("aria-current");
-    expect(screen.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", { name: "Activity" })).toBeNull();
+    expect(screen.getByRole("link", { name: /^Reviews/ })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("link", { name: "Review gate" })).toBeNull();
   });
 

@@ -50,9 +50,9 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
-const cleanPath = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "");
+export const cleanPath = (value: string) => value.replaceAll("\\", "/").replace(/\/+$/, "");
 
-function matchingWorktreeId(projectId: string, threadId: string, worktreePath: string, repoId?: string): string | undefined {
+export function matchingWorktreeId(projectId: string, threadId: string, worktreePath: string, repoId?: string): string | undefined {
   const rows = useExplorer.getState().worktrees[projectId]?.data?.worktrees;
   if (!rows) return undefined;
   const target = cleanPath(worktreePath);

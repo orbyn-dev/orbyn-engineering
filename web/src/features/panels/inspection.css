@@ -11,6 +11,5 @@
   min-width: 0;
 }
 .artifact-scope > code, .artifact-scope > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.artifact-scope > small, .file-draft-note { font-size: var(--text-caption); color: var(--color-muted); }
-.file-draft-note { padding: 0 12px 6px; }
+.artifact-scope > small { font-size: var(--text-caption); color: var(--color-muted); }
 .term-conn-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

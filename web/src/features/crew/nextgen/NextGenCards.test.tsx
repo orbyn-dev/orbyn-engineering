@@ -441,14 +441,22 @@ it("wires workspace takeover leases, heartbeats, teardown and grants", async () 
     vi.useRealTimers();
   }
 });
-it("restores a persisted takeover lease in the Workspace destination after reload and can release it", async () => {
-  sessionStorage.setItem("orbyn.crew.takeover.p1", JSON.stringify({ "ws-1": "lease-restored" }));
+function captureHeartbeatIntervals(): Array<() => void> {
   const timers: Array<() => void> = [];
   const realInterval = window.setInterval.bind(window);
-  vi.spyOn(window, "setInterval").mockImplementation(((h: TimerHandler, ms?: number, ...rest: unknown[]) => {
-    if (ms === 20_000) { timers.push(h as () => void); return 1 as unknown as number; }
-    return realInterval(h, ms, ...rest) as unknown as number;
+  vi.spyOn(window, "setInterval").mockImplementation(((handler: TimerHandler, ms?: number, ...rest: unknown[]) => {
+    if (ms === 20_000) {
+      timers.push(handler as () => void);
+      return 1;
+    }
+    return realInterval(handler, ms, ...rest);
   }) as typeof window.setInterval);
+  return timers;
+}
+
+it("restores a persisted takeover lease in the Workspace destination after reload and can release it", async () => {
+  sessionStorage.setItem("orbyn.crew.takeover.p1", JSON.stringify({ "ws-1": "lease-restored" }));
+  const timers = captureHeartbeatIntervals();
   const request = vi.spyOn(client, "request").mockImplementation(async (method, path) => {
     if (method === "GET" && path === "/api/crew/projects/p1/workspaces") return sampleWorkspaces;
     return {} as never;
@@ -465,15 +473,7 @@ it("restores a persisted takeover lease in the Workspace destination after reloa
 });
 it("keeps takeover heartbeats in the Workspace destination and releases on unmount", async () => {
   const user = userEvent.setup();
-  const heartbeatTimers: Array<() => void> = [];
-  const realInterval = window.setInterval.bind(window);
-  vi.spyOn(window, "setInterval").mockImplementation(((handler: TimerHandler, ms?: number, ...rest: unknown[]) => {
-    if (ms === 20_000) {
-      heartbeatTimers.push(handler as () => void);
-      return 1 as unknown as number;
-    }
-    return realInterval(handler, ms, ...rest) as unknown as number;
-  }) as typeof window.setInterval);
+  const heartbeatTimers = captureHeartbeatIntervals();
   const request = vi.spyOn(client, "request").mockImplementation(async (method, path) => {
     if (method === "GET" && path === "/api/crew/projects/p1/workspaces") return sampleWorkspaces;
     if (method === "POST" && path.endsWith("/workspaces/ws-1/takeover")) {
@@ -559,4 +559,28 @@ it("loads the While you were away destination on mount", async () => {
   render(<ProjectReturnBriefing projectId="p1" />);
   expect(await screen.findByRole("region", { name: "Return Briefing" })).toBeVisible();
   expect(read).toHaveBeenCalledExactlyOnceWith("GET", "/api/crew/projects/p1/briefing", undefined, expect.any(AbortSignal));
+});
+
+it("skips local takeover storage, heartbeats, and unmount release when an external takeover controller is provided", () => {
+  vi.useFakeTimers();
+  try {
+    sessionStorage.setItem("orbyn.crew.takeover.p1", JSON.stringify({ "ws-1": "lease-ext" }));
+    const request = vi.spyOn(client, "request").mockResolvedValue({} as never);
+    const external = { take: vi.fn(), release: vi.fn(), teardown: vi.fn() };
+    const view = render(
+      <WorkspacesRecord
+        projectId="p1"
+        state={sampleWorkspaces}
+        busy={false}
+        write={async () => true}
+        takeover={external}
+      />,
+    );
+    act(() => { vi.advanceTimersByTime(40_000); });
+    view.unmount();
+    expect(request).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("orbyn.crew.takeover.p1")).toBe(JSON.stringify({ "ws-1": "lease-ext" }));
+  } finally {
+    vi.useRealTimers();
+  }
 });

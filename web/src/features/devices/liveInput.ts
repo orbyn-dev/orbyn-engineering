@@ -76,7 +76,8 @@ async function send(id: string, actions: DeviceAction[], needs: ActionType): Pro
   return true;
 }
 
-export const pointerDevice = (id: string, input: DevicePointerInput): Promise<boolean | null> => send(id, toActions(input), "tap");
+export const pointerDevice = (id: string, input: DevicePointerInput): Promise<boolean | null> =>
+  send(id, toActions(input), input.type === "tap" ? "tap" : "swipe");
 
 /** Splits at the service's 200-character limit, in order. */
 const chunks = (text: string): string[] => {

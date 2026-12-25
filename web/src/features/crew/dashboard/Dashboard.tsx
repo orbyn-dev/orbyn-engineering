@@ -10,7 +10,7 @@ import { Bars, Tile } from "./parts";
 import { AreaTable, EngineTable } from "./Tables";
 import { Tiles, type Metric } from "./Tiles";
 import { PERIODS, dashboardClient, type DashboardClient, type Period } from "./contract";
-import { CHECKS_TEXT, NEEDED_TEXT, dayLong, mergesOf, text, waitingKindLabel, workingWhyLabel, type DashLive, type DashModel } from "./model";
+import { CHECKS_TEXT, NEEDED_TEXT, dayLong, mergesOf, waitingKindLabel, workingWhyLabel, type DashLive, type DashModel } from "./model";
 import { ALL, readChoice, writeChoice } from "./prefs";
 import { useModel } from "./useDashboard";
 import "./dashboard.css";
@@ -24,6 +24,10 @@ export interface DashboardProps {
   sample?: boolean;
   /** The 320 px panel: one column, tiles only. */
   compact?: boolean;
+  /** Hide the inner ProjectMenu when embedded inside a host that already owns the project selector. */
+  hideProjectMenu?: boolean;
+  /** Hide the repo-local Needs you tile when the app shell's sidebar Inbox badge owns that count. */
+  hideNeedsYou?: boolean;
   /** A project the address named. */
   wanted?: string;
   /** A period the address named. */
@@ -67,8 +71,8 @@ function Unread() {
 
 const totalOf = (rows: readonly { count: number }[]) => rows.reduce((total, row) => total + row.count, 0);
 
-/** KC3's two live tiles: what waits for the person now, and which workers own live work. Neither reads the window. */
-function RightNow({ live }: { live: DashLive }) {
+/** KC3's live tiles: what waits for the person now, and which workers own live work. Neither reads the window. */
+function RightNow({ live, hideNeedsYou = false }: { live: DashLive; hideNeedsYou?: boolean }) {
   const waiting = totalOf(live.needsYou);
   const working = totalOf(live.working);
   const cut = live.truncated ? ". Showing the newest workers only." : "";
@@ -78,19 +82,21 @@ function RightNow({ live }: { live: DashLive }) {
         <small style={{ color: "var(--color-text)", fontSize: "12px", fontWeight: 500 }}>Right now{live.idle ? <span style={{ color: "var(--color-muted)", fontSize: "12px", fontWeight: 400 }}> · Idle</span> : null}</small>
         <span style={{ color: "var(--color-muted)", fontSize: "11.5px" }}>Live count. Ignores the 30, 60 and 90 day range.</span>
       </div>
-      <div className="cx-t10g cx-t10two" style={{ gridColumn: "1 / -1" }}>
-        <Tile
-          label="Needs you"
-          value={waiting}
-          sub="waiting for you now"
-          sample={waiting === 0 ? "Nothing waits for you." : "This repository only. The Inbox may list more."}
-        >
-          {live.needsYou.length > 0 ? (
-            <div className="cx-t10e">
-              {live.needsYou.map((row, at) => <span key={`${row.kind}-${at}`}><i>{waitingKindLabel(row.kind)}</i><b>{row.count}</b></span>)}
-            </div>
-          ) : null}
-        </Tile>
+      <div className={hideNeedsYou ? "cx-t10g cx-t10two cx-t10one" : "cx-t10g cx-t10two"} style={{ gridColumn: "1 / -1" }}>
+        {!hideNeedsYou ? (
+          <Tile
+            label="Needs you"
+            value={waiting}
+            sub="waiting for you now"
+            sample={waiting === 0 ? "Nothing waits for you." : "This repository only. The Inbox may list more."}
+          >
+            {live.needsYou.length > 0 ? (
+              <div className="cx-t10e">
+                {live.needsYou.map((row, at) => <span key={`${row.kind}-${at}`}><i>{waitingKindLabel(row.kind)}</i><b>{row.count}</b></span>)}
+              </div>
+            ) : null}
+          </Tile>
+        ) : null}
         <Tile
           label="Working"
           value={working}
@@ -108,7 +114,7 @@ function RightNow({ live }: { live: DashLive }) {
   );
 }
 
-function Empty(_: { name: string }) {
+function Empty() {
   return (
     <div className="cx-cwstate">
       <b>No merges yet</b>
@@ -191,7 +197,7 @@ function MetricView({ model, metric, onBack }: { model: DashModel; metric: Metri
   );
 }
 
-function ProjectView({ client, id, name, days, compact, metric, onMetric, onWindow }: { client: DashboardClient; id: string; name: string; days: Period; compact: boolean; metric: Metric | null; onMetric(next: Metric | null): void; onWindow(days: number | null): void }) {
+function ProjectView({ client, id, days, compact, hideNeedsYou, metric, onMetric, onWindow }: { client: DashboardClient; id: string; days: Period; compact: boolean; hideNeedsYou: boolean; metric: Metric | null; onMetric(next: Metric | null): void; onWindow(days: number | null): void }) {
   const read = useModel(client, id, days);
   const slow = useWaited(read.status === "loading");
   // Only the trust record reads one window of its own; the history read honours the period chosen.
@@ -204,7 +210,7 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
   if (read.status === "error") return <><Failure failure={read.error} onRetry={() => void read.reload()} /><Unread /></>;
   const model = read.data;
   // Right now ignores the window: a repository with no merges still shows what waits for the person and what works.
-  if (model.merges === 0) return <>{!compact && model.live ? <RightNow live={model.live} /> : null}<Empty name={name} /></>;
+  if (model.merges === 0) return <>{!compact && model.live ? <RightNow live={model.live} hideNeedsYou={hideNeedsYou} /> : null}<Empty /></>;
   if (metric && model.weeks && model.weeks.length > 0 && !compact) return <MetricView model={model} metric={metric} onBack={() => onMetric(null)} />;
   const few = model.merges < model.minRate;
   return (
@@ -214,22 +220,13 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
           <span>This repo has {mergesOf(model.merges)} in the last {model.days} days. A rate shows from {model.minRate} merges, so each tile says what it rests on{model.recent && model.recent.length > 0 ? " and Crew lists the merges themselves" : ""}.</span>
         </div>
       ) : null}
-      {!compact && model.live ? <RightNow live={model.live} /> : null}
+      {!compact && model.live ? <RightNow live={model.live} hideNeedsYou={hideNeedsYou} /> : null}
       <Tiles model={model} onOpen={onMetric} compact={compact} />
       {compact ? (
         <a className="cx-ghost" style={{ alignSelf: "flex-start" }} href={routeHref({ name: "crew", tab: "review", view: "dashboard", repo: id })}>Open in Crew</a>
       ) : (
         <>
           {few ? <RecentMerges model={model} /> : null}
-          {model.weeks && model.weeks.length > 0 ? (
-            <>
-              <h5 className="cx-t10h5" aria-level={3}>Over time<span className="cx-t10r" style={{ textDecoration: "none" }}>Autonomy, by week</span></h5>
-              <div className="cx-t10c">
-                <Bars weeks={model.weeks} mode="unaided" big />
-                <span className="cx-t10f">Each bar is a week. Its height and the figure under it are the merges that week; the filled part is the merges that needed nothing from you.</span>
-              </div>
-            </>
-          ) : null}
           <EngineTable model={model} />
           <AreaTable model={model} />
           <AreaModes client={client} project={id} days={model.days || days} />
@@ -245,7 +242,7 @@ function ProjectView({ client, id, name, days, compact, metric, onMetric, onWind
  * hold and omits unavailable metrics cleanly rather than fabricating zeros. Every tile says the number of merges it rests
  * on, a rate shows only from the minimum sample, and cost stays per engine in its own unit.
  */
-export function Dashboard({ projects, client: given, sample, compact, wanted, wantedDays, onChoice, onResolved, initial }: DashboardProps) {
+export function Dashboard({ projects, client: given, sample, compact, hideProjectMenu = false, hideNeedsYou = false, wanted, wantedDays, onChoice, onResolved, initial }: DashboardProps) {
   const client = given ?? dashboardClient();
   const [kept] = useState(() => (sample ? { project: null, days: null } : readChoice()));
   const valid = (id: string | null | undefined): id is string =>
@@ -287,7 +284,6 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, wa
       onChoice?.(next, period);
     }
   };
-  const current = projects.find((entry) => entry.id === project);
   return (
     <section className="cx-dash" aria-label="Crew dashboard" data-compact={compact ? "" : undefined}>
       <div className="cx-t10hd">
@@ -295,7 +291,9 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, wa
         {sample ? <span className="cx-rtag cx-lo">Sample data</span> : null}
         <span className="cx-rtag cx-lo">This device only</span>
         <span className="cx-t10sp">
-          <ProjectMenu projects={projects} current={project} days={menuDays} client={client} onPick={(id) => choose(id, days)} open={initial?.menu} allowAll={!compact} />
+          {!hideProjectMenu ? (
+            <ProjectMenu projects={projects} current={project} days={menuDays} client={client} onPick={(id) => choose(id, days)} open={initial?.menu} allowAll={!compact} />
+          ) : null}
           <PeriodChoice days={shown} fixed={fixed} onPick={(period) => choose(project, period)} />
         </span>
       </div>
@@ -309,9 +307,9 @@ export function Dashboard({ projects, client: given, sample, compact, wanted, wa
             key={`${project}:${days}`}
             client={client}
             id={project}
-            name={text(current?.name) || "this project"}
             days={days}
             compact={compact === true}
+            hideNeedsYou={hideNeedsYou}
             metric={metric}
             onMetric={setMetric}
             onWindow={setWindow}

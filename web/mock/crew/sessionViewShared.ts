@@ -1,6 +1,7 @@
 // Shared helpers, constants and fixture builders for the QA mock session view (W5/W10 contract).
 import type { WireThreadEvent } from "../../src/api/types.ts";
 import type { SessionContext } from "../../src/generated/SessionContext.ts";
+import type { SessionDeliverable } from "../../src/generated/SessionDeliverable.ts";
 import type { ThreadSessionView } from "../../src/generated/ThreadSessionView.ts";
 import type { DelegatedBotSummary } from "../../src/generated/DelegatedBotSummary.ts";
 import type { Project } from "../../src/generated/Project.ts";
@@ -32,6 +33,13 @@ export const DIGEST_F = "f".repeat(64);
 export const TAIL_BYTES = 64 * 1024;
 export const MINUTE = 60_000;
 export const big = (value: number): bigint => value as unknown as bigint;
+export const deliverableRow = (
+  input: Omit<SessionDeliverable, "size" | "selected_at"> & { size: number; selected_at: string },
+): SessionDeliverable => ({
+  ...input,
+  size: big(input.size),
+  ...(input.current_size !== undefined && input.current_size !== null ? { current_size: big(Number(input.current_size)) } : {}),
+});
 export const iso = (now: string, minutesAgo: number): string => new Date(Date.parse(now) - minutesAgo * MINUTE).toISOString();
 export const engineName = (engine: string): string => {
   switch (engine) {
@@ -306,7 +314,7 @@ export const RESTORE_NOTE = "Selected recorded context is restored once into the
 export const RESTORE_EPISODE = "compaction:42";
 export const RESTORE_SELECTION_IDS = ["message:m-restore-assistant-1", "decision:decision:d-restore-1", "approval:approval:appr-restore-1", "verification:evidence:ev-restore-1"] as const;
 const RESTORE_AT = (hour: number, minute: number): string => new Date(2026, 11, 16, hour, minute, 0).toISOString();
-const restoreDigest = (prefix: string): string => (prefix + prefix).slice(0, 64);
+const restoreDigest = (prefix: string): string => prefix.repeat(Math.ceil(64 / prefix.length)).slice(0, 64);
 
 export const RESTORE_CANDIDATES = [
   { id: "message:m-restore-user", kind: "user_text", source: "thread_message", ref: "message:m-restore-user", label: "Invoice export review", preview: "Check the export totals against the recorded dates and flag any row that lacks a receipt.", bytes: 512, source_digest: restoreDigest("a1"), at: RESTORE_AT(10, 2), role: "user", selectable: true, reason: null },
@@ -445,7 +453,7 @@ export function g11ViewOf(scenario: string, view: ThreadSessionView, now: string
   if (!scenario.startsWith("crew-g11") || view.thread_id !== "t-done") return view;
   const kind = scenario.slice("crew-g11".length);
   const base = structuredClone(view);
-  const countsOf = (v: ThreadSessionView, queued: number, jobsOverride?: number) => ({
+  const countsOf = (v: ThreadSessionView, queued: number) => ({
     // W5 buckets are disjoint: open_tasks excludes blocked/ready/awaiting; total incomplete is their sum.
     running_workers: v.workers.filter((worker) => worker.group === "running").length,
     waiting_workers: v.workers.filter((worker) => worker.group === "waiting" || worker.group === "attention").length,
@@ -453,7 +461,7 @@ export function g11ViewOf(scenario: string, view: ThreadSessionView, now: string
     awaiting_verification: v.shared_tasks.filter((task) => task.state === "completed" && task.verification !== "verified" && task.verification !== "not_required").length,
     blocked_tasks: v.shared_tasks.filter((task) => task.state === "blocked").length,
     ready_tasks: v.shared_tasks.filter((task) => task.state === "pending").length,
-    running_jobs: jobsOverride ?? v.background_jobs.filter((job) => job.state === "running").length,
+    running_jobs: v.background_jobs.filter((job) => job.state === "running").length,
     queued_direct_messages: queued,
   });
   if (kind === "-none") {

@@ -1,7 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { AutopilotReviewQueue } from "../../src/generated/AutopilotReviewQueue";
-import type { CrewDashboard } from "../../src/generated/CrewDashboard";
-import type { NeedsYouList } from "../../src/generated/NeedsYouList";
+import { crewCount, crewDashboard, crewNeedsYou, crewReviewQueue } from "./crew/needsYouHarness";
 import { expectNoRawId, expectTitled } from "./needs-you-title";
 import { startProject, type Service } from "./service";
 
@@ -108,22 +106,9 @@ async function unstartableTask(): Promise<string> {
   return cards[0]!.id;
 }
 
-const needsYou = () => service.api<NeedsYouList>("GET", "/api/crew/needs-you");
-const review = () =>
-  service.api<AutopilotReviewQueue>(
-    "GET",
-    "/api/crew/autopilot/review?limit=50&offset=0",
-  );
-const dashboard = (page: Page) =>
-  page
-    .evaluate(() => -new Date().getTimezoneOffset())
-    .then((offset) =>
-      service.api<CrewDashboard>(
-        "GET",
-        `/api/crew/dashboard?project=${encodeURIComponent(projectId)}&days=60&utc_offset_minutes=${offset}`,
-      ),
-    );
-const crewCount = (page: Page) => page.locator(".fv-nav-count");
+const needsYou = () => crewNeedsYou(service);
+const review = () => crewReviewQueue(service);
+const dashboard = (page: Page) => crewDashboard(service, projectId, page);
 
 test("one could-not-start task is the one item every reader draws", async ({
   page,

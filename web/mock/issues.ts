@@ -50,7 +50,7 @@ export function trackerFixtures(): TrackerRow[] {
   return TRACKER_KINDS.map((tracker): TrackerRow => ({
     tracker, connected: tracker in connected, scope: connected[tracker] ?? null,
     host: tracker === "forgejo" ? "https://git.orbyn.dev" : tracker === "linear" ? "https://api.linear.app" : null,
-    detail: tracker in connected ? null : tracker === "github" ? null : "No connection yet.",
+    detail: tracker in connected ? null : "No connection yet.",
   }));
 }
 
@@ -83,12 +83,12 @@ export interface IssuesMock extends IssuesApi {
   messages: string[];
   /** Every create the screen sent, as the screen sent it. */
   creates: CreateIssueInput[];
+  /** Every list read, in order: the query and the `cursors` it carried (`undefined` for the first page). */
+  listed: { query: IssueQuery; cursors: Record<string, string> | undefined }[];
   /**
    * Make the next call of that kind fail: `reject` is a token the tracker does not accept, `unreachable` a host that does not
    * answer, `host` an address the service refuses, `token` a locked keychain, `keychain` a keychain that cannot be used.
    */
-  /** Every list read, in order: the query and the `cursors` it carried (`undefined` for the first page). */
-  listed: { query: IssueQuery; cursors: Record<string, string> | undefined }[];
   failNext(what: "list" | "get" | "links" | "start" | "find" | "state" | "draft" | "update" | "candidates" | "comment" | "create" | "templates" | "react" | "link" | "token" | "keychain" | "host" | "reject" | "unreachable" | null): void;
   /** Every candidates read, as `<tracker> <scope>`. */
   candidatesRead: string[];

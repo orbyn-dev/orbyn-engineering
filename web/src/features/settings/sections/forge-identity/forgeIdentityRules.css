@@ -2,7 +2,6 @@
 .fi-rules-section { display: grid; gap: 10px; min-width: 0; margin-top: 16px; }
 .fi-rules-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; min-width: 0; }
 .fi-rules-title { display: grid; gap: 2px; min-width: 0; flex: 1 1 200px; }
-.fi-rules-title b { font-size: var(--text-small); font-weight: 600; color: var(--color-text); }
 .fi-rules-sub { margin: 0; font-size: var(--text-meta); color: var(--color-muted); overflow-wrap: anywhere; }
 .fi-rules-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--color-border); border-radius: var(--radius-10); overflow: hidden; min-width: 0; }
 .fi-rule-item { display: grid; gap: 8px; padding: 12px 14px; min-width: 0; overflow-wrap: anywhere; }

@@ -4,6 +4,7 @@
 import type { AutopilotLogRow } from "../../../../generated/AutopilotLogRow";
 import type { CrewRouteBlocked } from "../../../../generated/CrewRouteBlocked";
 import type { CrewRouteClassHit } from "../../../../generated/CrewRouteClassHit";
+import { text } from "./ledger";
 
 /** Rows of the ledger the Routing view lists. */
 export const ROUTING_KIND = "route_class";
@@ -33,7 +34,6 @@ export function clockOf(iso: string): string {
 }
 
 const list = <T,>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
-const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
 
 export function routingRow(row: AutopilotLogRow): RoutingRow | null {
   if (row.kind !== ROUTING_KIND) return null;

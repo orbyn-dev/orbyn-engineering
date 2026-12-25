@@ -321,7 +321,7 @@ export function resolveConfiguredBotAvatar(
 
   const rawFaceStyle: BotFaceStyle = override?.face_style ?? entry?.faceStyle ?? global.defaultFaceStyle;
   const sunglasses = override?.sunglasses ?? entry?.sunglasses ?? false;
-  const faceStyle: BotFaceStyle = override?.face_style == null && isLegacyDefaultBabyBoss(global.defaultFaceStyle, roles) ? DEFAULT_BOT_FACE_STYLE : rawFaceStyle;
+  const faceStyle: BotFaceStyle = override?.face_style == null && isLegacyDefaultBabyBoss(global.defaultFaceStyle, roles, global.defaultFaceStyleExplicit) ? DEFAULT_BOT_FACE_STYLE : rawFaceStyle;
   const wireColor = override?.face_color?.trim() || undefined;
   const rawShape = override?.face_shape ?? entry?.savedFace?.face_shape ?? undefined;
   const rawColor = wireColor ?? entry?.savedFace?.face_color ?? undefined;

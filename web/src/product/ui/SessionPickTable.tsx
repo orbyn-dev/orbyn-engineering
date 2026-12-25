@@ -64,7 +64,7 @@ export function SessionPickTable({
                 onChange={(event) => onToggle(session, event.target.checked)}
               />
             </span>
-            <span role="cell" className={boldTitle ? "pick-title" : undefined}>
+            <span role="cell" className={boldTitle ? "pick-title pick-bold" : "pick-title"}>
               {session.title}
             </span>
             <span role="cell" className="pick-muted" title={session.cwd}>

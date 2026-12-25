@@ -2,7 +2,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { startProject, toggleTerminal, type Service } from "./service";
+import { startProject, type Service } from "./service";
+import {
+  listTerminalBlocks,
+  openTerminalThread,
+  oscEndMark as end,
+  oscStartMark as start,
+  shellInput,
+} from "./service/terminal";
 
 /**
  * G17's running block, Send to agent chip, Filter output and Find in output, against a real orbynd and a real PTY.
@@ -30,10 +37,7 @@ let service: Service;
 let projectId = "";
 let threadId = "";
 
-const TERMINAL = "main";
-const terminalsPath = (id: string) => `/api/threads/${encodeURIComponent(id)}/terminals`;
-interface KeptBlock { id: string; command: string | null; ended_at: string | null; exit_code: number | null }
-const listBlocks = () => service.api<{ blocks: KeptBlock[] }>("GET", `${terminalsPath(threadId)}/${TERMINAL}/blocks`);
+const listBlocks = () => listTerminalBlocks(service, threadId);
 
 test.beforeAll(async () => {
   ({ service, projectId } = await startProject({ crewPreview: true }));
@@ -44,34 +48,14 @@ test.afterAll(async () => {
 test.beforeEach(({ page }) => page.setViewportSize({ width: 1400, height: 900 }));
 
 async function openThread(page: Page, title: string) {
-  threadId = (await service.api<{ id: string }>("POST", "/api/threads", {
-    project_id: projectId, engine: "codex", title, model: null, worktree: null, skill_profile: null,
-  })).id;
-  await page.goto(`${service.page}#/threads/${threadId}`);
-  await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible({ timeout: 30_000 });
-  await toggleTerminal(page);
-  const input = page.locator(".terminal-drawer-body .xterm-helper-textarea").first();
-  await expect(input).toBeVisible();
-  const line = page.locator(".terminal-drawer-body .xterm-rows > div").filter({ hasText: /^G17_SHELL_READY\s*$/ }).first();
-  await expect(async () => {
-    await input.focus();
-    await page.keyboard.type("echo G17_SHELL_READY\n");
-    await expect(line).toBeVisible({ timeout: 4000 });
-  }).toPass({ timeout: 25_000 });
+  threadId = await openTerminalThread(service, projectId, page, title);
 }
 
 /** Types one line into the shell. */
 async function type(page: Page, text: string) {
-  await page.locator(".terminal-drawer-body .xterm-helper-textarea").first().focus();
+  await shellInput(page).focus();
   await page.keyboard.type(text);
 }
-/** The marks on one line: `start` defines the escapes on Windows, so `end` must follow it on the same line. */
-const start = (command: string) => WINDOWS
-  ? `$e=[char]27; $b=[char]7; [Console]::Write("$e]633;E;${command}$b$e]133;C$b")`
-  : `printf '\\033]633;E;${command}\\a\\033]133;C\\a'`;
-const end = (code: number) => WINDOWS
-  ? `[Console]::Write("$e]133;D;${code}$b")`
-  : `printf '\\033]133;D;${code}\\a'`;
 /** Blocks the shell until the test creates `gate`, so a block stays running exactly as long as the test needs. */
 const waitFor = (gate: string) => WINDOWS
   ? `while (-not (Test-Path '${gate}')) { Start-Sleep -Milliseconds 200 }`

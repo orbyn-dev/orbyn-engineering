@@ -44,7 +44,7 @@ export function handleComposerPaste(
     return;
   }
   if (pasteFiles(event, upload, setError)) return;
-  const text = event.clipboardData?.getData?.("text/plain") ?? "";
+  const text = event.clipboardData.getData("text/plain");
   const asAttachment = text.length >= LARGE_PASTE_BYTES && !shiftPaste.current;
   if (text && onTextPaste?.(text, { asAttachment })) {
     event.preventDefault();

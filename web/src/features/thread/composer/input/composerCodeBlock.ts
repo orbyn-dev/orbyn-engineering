@@ -59,7 +59,7 @@ export function indentCodeLines(
   const block = text.slice(from, to);
   const lines = block.split("\n");
   if (outdent) {
-    if (!lines.some((line) => /^ {1,2}\S/.test(line) || /^ {1,2}$/.test(line))) return null;
+    if (!lines.some((line) => line.startsWith(" "))) return null;
     const lifted = lines.map((line) => line.replace(/^ {1,2}/, ""));
     const removed = lines.map((line, at) => line.length - (lifted[at]?.length ?? 0));
     const removedFirst = removed[0] ?? 0;

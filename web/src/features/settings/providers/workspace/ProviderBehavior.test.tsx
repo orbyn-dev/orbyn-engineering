@@ -1,12 +1,16 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockApi } from "../../../../../mock/api";
 import { useConnection } from "../../../../product/state/connection";
 import { useWorkspace } from "../../../../product/state/workspace";
 import { installMockFetch } from "../../../../test-support";
 import { wireWrites } from "../../../../wire.test-support";
 import { ProvidersSection } from "../Providers";
+import { BehaviorArea } from "./areas/providerBehaviorArea";
+import { api as settingsApi } from "../../api";
+import * as readiness from "../../../../product/engines/readiness";
+import { useModelStore } from "../../../../product/state/modelStore";
 
 /** Account default behavior readback and writes inside Advanced; RoleDefaults and NativePolicySection are retired from provider tabs. */
 let mock: MockApi;
@@ -171,5 +175,102 @@ describe("behavior readback and account defaults", () => {
     await openTab(user, "Advanced");
     await screen.findByRole("heading", { name: "Account default" });
     expect(screen.queryByRole("switch", { name: "Warm the next turn" })).toBeNull();
+  });
+
+  it("Pi BehaviorArea prefers selected instance base_url over base engine endpoint_origin and reads thinking exclusions from effectiveMatrix", async () => {
+    const basePi = {
+      id: "pi",
+      name: "Pi",
+      available: true,
+      endpoint_origin: "https://base.pi.example",
+      account: null,
+      instance_of: null,
+    } as never;
+    const altPi = {
+      id: "pi-alt",
+      name: "Pi Alt",
+      available: true,
+      endpoint_origin: "https://alt.pi.example",
+      account: "alt",
+      instance_of: "pi",
+    } as never;
+    const altInstance = {
+      id: "pi-alt",
+      engine: "pi",
+      name: "Pi Alt",
+      base_url: "https://custom.alt.example",
+      server_url: null,
+    } as never;
+    const baseMatrix = {
+      engine: "pi",
+      family: "pi",
+      reasoning: { values: [{ id: "low", label: "Low" }, { id: "high", label: "High" }] },
+      controls: [],
+    } as never;
+    const altMatrix = {
+      engine: "pi-alt",
+      family: "pi",
+      reasoning: { values: [{ id: "low", label: "Low" }, { id: "xhigh", label: "Extra high" }] },
+      controls: [],
+    } as never;
+    const prevModels = useModelStore.getState().byEngine;
+    useModelStore.setState((state) => ({
+      ...state,
+      byEngine: {
+        ...state.byEngine,
+        "pi-alt": {
+          engine: "pi-alt",
+          checked_at: "2026-12-01T00:00:00Z",
+          source: "engine",
+          models: [
+            {
+              id: "acme/pi-model",
+              label: "acme/pi-model",
+              options: [{ id: "effort", label: "Reasoning effort", values: [{ id: "low", label: "Low" }] }],
+            },
+          ],
+        } as never,
+      },
+    }));
+    const behaviorSpy = vi.spyOn(settingsApi, "providerBehavior").mockResolvedValue({
+      engine: "pi",
+      account: "pi-alt",
+      model: "acme/pi-model",
+      options: [],
+      selection: { schema_version: 1, provider: "pi", model: "acme/pi-model", options: {} },
+      generation: "g1",
+      layers: [],
+      readback: "none",
+      applies: "next_turn",
+    } as never);
+    const capSpy = vi.spyOn(readiness, "useEngineCapabilities").mockImplementation((id) => ({
+      entry: id === "pi-alt" ? altMatrix : baseMatrix,
+      loading: false,
+      error: null,
+    }));
+    let mounted: ReturnType<typeof render> | null = null;
+    try {
+      mounted = render(
+        <BehaviorArea
+          engine={basePi}
+          engines={[basePi, altPi]}
+          instances={[altInstance]}
+          matrix={baseMatrix}
+          record={null}
+          onOpenModels={() => undefined}
+          onRefreshModels={() => undefined}
+        />,
+      );
+      await screen.findByText("https://custom.alt.example");
+      expect(screen.queryByText("https://base.pi.example")).toBeNull();
+      const table = screen.getByRole("table", { name: "Thinking values per model" });
+      expect((await within(table).findAllByText("Extra high excluded")).length).toBeGreaterThan(0);
+      expect(within(table).queryByText("High excluded")).toBeNull();
+    } finally {
+      mounted?.unmount();
+      useModelStore.setState({ byEngine: prevModels });
+      behaviorSpy.mockRestore();
+      capSpy.mockRestore();
+    }
   });
 });

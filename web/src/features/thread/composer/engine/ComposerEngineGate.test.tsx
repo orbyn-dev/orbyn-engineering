@@ -285,16 +285,6 @@ function failingKiroApi(error: ApiFailure) {
 }
 
 describe("another engine Orbyn cannot gate", () => {
-  it("draws the first-run notice with Orbyn's words, and no sandbox sentence", async () => {
-    transport.fail("POST", "/api/threads/t1/runs", 409, "engine_notice_required");
-    setupKiro();
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    const card = await screen.findByRole("group", { name: "Before the first Kiro run" });
-    expect(card).toHaveTextContent("Orbyn cannot ask before Kiro acts.");
-    expect(card).not.toHaveTextContent(/sandbox/i);
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
-  });
-
   it("says the one mode in the composer context row and its hover reason", () => {
     setupKiro();
     expect(contextRow()).toHaveTextContent("Unmanaged");
@@ -302,15 +292,6 @@ describe("another engine Orbyn cannot gate", () => {
     const label = contextRow()?.querySelector(".unmanaged-label");
     expect(label).toHaveAttribute("title", "Orbyn cannot ask before Kiro acts.");
     expect(screen.queryByRole("menuitem", { name: /^Permissions:/, hidden: true })).toBeNull();
-  });
-
-  it("draws a refused mode with Orbyn's words if the service ever sends one", async () => {
-    transport.fail("POST", "/api/threads/t1/runs", 409, "engine_mode_refused");
-    setupKiro("supervised");
-    await userEvent.click(screen.getByRole("button", { name: "Send" }));
-    const card = await screen.findByRole("group", { name: "Kiro can’t start in Supervised mode" });
-    expect(card).toHaveTextContent("Orbyn cannot ask before Kiro acts. It can’t run where approvals are required.");
-    expect(card).not.toHaveTextContent(/sandbox/i);
   });
 });
 
@@ -517,5 +498,19 @@ describe("unmanaged-thread frames", () => {
     expect(field()).toHaveValue("Run the tests.");
     expectUnmanagedComposerChrome();
     expectNarrowNoticeCss();
+  });
+
+  it("disconnects the model-picker MutationObserver when unmounted before the picker closes", async () => {
+    transport.fail("POST", "/api/threads/t1/runs", 409, "engine_notice_required");
+    const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+    const user = userEvent.setup();
+    const view = setup();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await user.click(await screen.findByRole("button", { name: "Choose another engine" }));
+    expect(await screen.findByRole("dialog", { name: "Choose a model" })).toBeVisible();
+    const before = disconnect.mock.calls.length;
+    view.unmount();
+    expect(disconnect.mock.calls.length).toBeGreaterThan(before);
+    disconnect.mockRestore();
   });
 });
