@@ -2,8 +2,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ZipViewer } from "./ZipViewer";
-import { buildZipArchive } from "./zipArchive.test-support";
-import { METHOD_DEFLATED, METHOD_STORED } from "./zipArchive";
+import { buildZipArchive } from "../../../product/filePreview/zipArchive.test-support";
+import { METHOD_DEFLATED, METHOD_STORED } from "../../../product/filePreview/zipArchive";
 
 afterEach(() => vi.restoreAllMocks());
 

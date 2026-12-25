@@ -9,8 +9,8 @@ import { useWorkspace } from "../../../product/state/workspace";
 import { useEditorSessions } from "../editor/editorSessions";
 import { FileTab } from "./FileTab";
 import { Viewer } from "./FileViewer";
-import { buildZipArchive } from "./zipArchive.test-support";
-import { buildDocx, docxParagraph, stubWorker } from "./office.test-support";
+import { buildZipArchive } from "../../../product/filePreview/zipArchive.test-support";
+import { buildDocx, docxParagraph, stubWorker } from "../../../product/filePreview/office.test-support";
 
 // F70 (#1060): another repository's file tab previews its media, archive and document from the raw route, which
 // carries the tab's repo_id; the thread's own checkout keeps sending none.

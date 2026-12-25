@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { toFailure } from "../../../lib/useAsync";
-import { Button } from "../../../ui/controls";
-import { rawUrl, type MediaKind } from "../../../product/media/media";
+import { toFailure } from "../../lib/useAsync";
+import { Button } from "../../ui/controls";
+import { rawUrl, type MediaKind } from "../media/media";
 
 const CHUNK_BYTES = 64 * 1024;
 const ROW_BYTES = 16;
@@ -53,14 +53,41 @@ function FontSample({ url, path }: { url: string; path: string }) {
   );
 }
 
-export function FileMedia({ kind, threadId, path, repoId }: { kind: MediaKind; threadId: string; path: string; /** Another repository of a multi-repository thread; absent is the thread's own checkout. */ repoId?: string }) {
-  const url = rawUrl(threadId, path, false, repoId);
+export function FileMedia({
+  kind,
+  threadId,
+  path,
+  repoId,
+  url: urlOverride,
+  imgClassName,
+  frameClassName,
+  onImageError,
+}: {
+  kind: MediaKind;
+  threadId: string;
+  path: string;
+  /** Another repository of a multi-repository thread; absent is the thread's own checkout. */
+  repoId?: string;
+  /** Optional pre-resolved media URL (e.g. project image candidate when no thread is open). */
+  url?: string;
+  imgClassName?: string;
+  frameClassName?: string;
+  onImageError?: () => void;
+}) {
+  const url = urlOverride ?? rawUrl(threadId, path, false, repoId);
   const name = path.split("/").at(-1) ?? path;
   switch (kind) {
     case "image":
       return (
         <div className="file-media">
-          <img src={url} alt={name} crossOrigin="anonymous" style={{ aspectRatio: "auto" }} />
+          <img
+            className={imgClassName}
+            src={url}
+            alt={name}
+            crossOrigin="anonymous"
+            style={{ aspectRatio: "auto" }}
+            onError={onImageError}
+          />
         </div>
       );
     case "video":
@@ -76,7 +103,7 @@ export function FileMedia({ kind, threadId, path, repoId }: { kind: MediaKind; t
         </div>
       );
     case "pdf":
-      return <iframe className="file-frame" title={name} src={url} />;
+      return <iframe className={frameClassName ?? "file-frame"} title={name} src={url} />;
     case "font":
       return <FontSample url={url} path={path} />;
   }

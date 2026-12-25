@@ -5,10 +5,10 @@ import { toFailure, useAsync } from "../../../lib/useAsync";
 import { useUi } from "../../../product/state/ui";
 import { IconButton } from "../../../ui/controls";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { BytesFallback } from "./FileMedia";
+import { BytesFallback } from "../../../product/filePreview/FileMedia";
 import { rawUrl } from "../../../product/media/media";
 import { FilePreview, previewKind } from "./FilePreview";
-import { ZipError, buildZipTree, decodeEntryText, looksBinary, readEntryBytes, readZipArchive, type ZipEntry, type ZipReadResult, type ZipTreeNode } from "./zipArchive";
+import { ZipError, buildZipTree, decodeEntryText, looksBinary, readEntryBytes, readZipArchive, type ZipEntry, type ZipReadResult, type ZipTreeNode } from "../../../product/filePreview/zipArchive";
 import { formatBytes } from "../../../lib/format";
 
 /** Only the name decides, the way a path is typed elsewhere in the panel. */
