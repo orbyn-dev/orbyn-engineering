@@ -5,7 +5,7 @@
 // Included: the Cursor SDK's package for the build platform. Install scripts never run. The only
 // network use is npm fetching the tarballs the lockfile names, checked against its integrity hashes.
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
