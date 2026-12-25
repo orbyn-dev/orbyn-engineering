@@ -114,8 +114,8 @@ export type Route =
   | { name: "inspect" }
   | { name: "plugins"; plugin?: string }
   | { name: "security-review"; reportId?: string; findingId?: string }
-  /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, `repo` the project a sub-view or setup opens for, and `filter` narrows Activity (e.g. `reviewer`). */
-  | { name: "crew"; tab: CrewTab; goal?: string; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" }
+  /** Crew Preview: drawn only while the service says Crew is on. `view` is a sub-view of the tab it sits in, `repo` the project a sub-view or setup opens for, and `filter` narrows Activity (e.g. `reviewer` or `watches`). */
+  | { name: "crew"; tab: CrewTab; goal?: string; task?: string; view?: CrewReviewView; repo?: string; days?: 30 | 60 | 90; filter?: "reviewer" | "watches" }
   /** The list, or one pull request of one project, or a branch that has no pull request yet (the `pr-detail-none` page of issue 506, read through `GET /api/projects/{id}/branches/detail`). `number` and `branch` are mutually exclusive. `run` names the tab the way in asked for (`?run=1`): the list's Crew run marker opens the pull request on its Run page. */
   /** A pull request is a project's and a number's; `repo` names which of the project's repositories it is in, absent for the project's own. */
   | { name: "pulls"; project?: string; number?: number; branch?: string; run?: boolean; repo?: string }
@@ -165,17 +165,14 @@ export function canonicalCrewRoute(
     case "board":
     case "map":
     case "lanes":
+      return { name: "crew", tab: "activity", ...(validTask !== undefined ? { task: validTask } : {}) };
     case "background":
-      return {
-        name: "crew",
-        tab: "activity",
-        ...(validTask !== undefined ? { task: validTask } : {}),
-      };
+      return { name: "crew", tab: "activity", filter: "watches", ...(validTask !== undefined ? { task: validTask } : {}), ...(route.repo ? { repo: route.repo } : {}) };
     case "activity":
       return {
         name: "crew",
         tab: "activity",
-        ...(route.filter === "reviewer" ? { filter: "reviewer" } : {}),
+        ...(route.filter === "reviewer" || route.filter === "watches" ? { filter: route.filter } : {}),
         ...(route.view ? { view: route.view } : {}),
         ...(route.goal ? { goal: route.goal } : {}),
         ...(validTask !== undefined ? { task: validTask } : {}),
@@ -243,7 +240,7 @@ export function routeHref(route: Route): string {
           return canonical.repo ? `#/crew/setup?project=${enc(canonical.repo)}` : "#/crew/setup";
         case "activity": {
           const params = new URLSearchParams();
-          if (canonical.filter === "reviewer") params.set("filter", "reviewer");
+          if (canonical.filter === "reviewer" || canonical.filter === "watches") params.set("filter", canonical.filter);
           if (canonical.view !== undefined) params.set("view", canonical.view);
           if (canonical.task !== undefined) params.set("task", canonical.task);
           if (canonical.repo) params.set("project", canonical.repo);
@@ -404,7 +401,7 @@ export function parseRoute(hash: string): Route {
         return {
           name: "crew",
           tab: "activity",
-          ...(filterParam === "reviewer" ? { filter: "reviewer" } : {}),
+          ...(filterParam === "reviewer" || filterParam === "watches" ? { filter: filterParam } : {}),
           ...(view ? { view } : {}),
           ...(goal ? { goal } : {}),
           ...(task !== undefined ? { task } : {}),

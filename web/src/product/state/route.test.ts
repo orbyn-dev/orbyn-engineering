@@ -136,7 +136,7 @@ describe("routes", () => {
     expect(canonicalCrewRoute({ name: "crew", tab: "approvals" })).toEqual({ name: "crew", tab: "inbox" });
     expect(canonicalCrewRoute({ name: "crew", tab: "review", repo: "p/app" })).toEqual({ name: "crew", tab: "activity", filter: "reviewer", repo: "p/app" });
     expect(canonicalCrewRoute({ name: "crew", tab: "flow", task: "task-1" })).toEqual({ name: "crew", tab: "activity", task: "task-1" });
-    expect(canonicalCrewRoute({ name: "crew", tab: "background", task: "bad/id" })).toEqual({ name: "crew", tab: "activity" });
+    expect(canonicalCrewRoute({ name: "crew", tab: "background", task: "bad/id" })).toEqual({ name: "crew", tab: "activity", filter: "watches" });
 
     expect(routeHref({ name: "crew", tab: "trust" })).toBe("#/crew/team");
     expect(routeHref({ name: "crew", tab: "approvals" })).toBe("#/crew/inbox");
@@ -156,7 +156,7 @@ describe("routes", () => {
     expect(parseRoute("#/crew/board/merge-queue")).toEqual({ name: "crew", tab: "activity" });
     expect(parseRoute("#/crew/map")).toEqual({ name: "crew", tab: "activity" });
     expect(parseRoute("#/crew/lanes")).toEqual({ name: "crew", tab: "activity" });
-    expect(parseRoute("#/crew/background")).toEqual({ name: "crew", tab: "activity" });
+    expect(parseRoute("#/crew/background")).toEqual({ name: "crew", tab: "activity", filter: "watches" });
     expect(parseRoute("#/crew/review")).toEqual({ name: "crew", tab: "activity", filter: "reviewer" });
     expect(parseRoute("#/crew/review/merge-queue")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "merge-queue" });
     expect(parseRoute("#/crew/review/digest")).toEqual({ name: "crew", tab: "activity", filter: "reviewer", view: "digest" });

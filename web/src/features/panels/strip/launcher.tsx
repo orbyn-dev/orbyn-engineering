@@ -119,7 +119,6 @@ export function buildPanelLauncherItems({
   const builtIns = [
     ...PRIMARY_TAB_IDS.map(launcherItem),
     ...SECONDARY_ORDER.map(launcherItem),
-    ...(crewPreview ? [launcherItem("crew")] : []),
     ...devicesItem,
   ].filter((item): item is MenuItem => item !== null);
   const dynamicItems: MenuItem[] = rowIds
