@@ -21,8 +21,6 @@ function Mark({ status }: { status: CallStatus }) {
 
 const SAY: Partial<Record<CallStatus, string>> = {
   declined: "Declined",
-  expired: "Expired",
-  refused: "Refused",
   interrupted: "Running when Orbyn restarted",
   failed: "Failed",
   unknown: "Unknown",
