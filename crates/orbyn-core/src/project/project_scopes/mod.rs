@@ -20,7 +20,7 @@ use crate::error::{CoreError, Result};
 pub(crate) use crate::util::primitives::MAX_PROJECT_METADATA_BYTES;
 
 pub use catalog::resolve_project_settings_scope;
-use catalog::{CATALOG_BUDGET, catalog_read_key, checkout, observe_catalog, trim_project_title};
+use catalog::{CATALOG_BUDGET, catalog_read_key, checkout, observe_catalog};
 pub(crate) use catalog::{fence_members, selected_members, visible_members};
 #[cfg(test)]
 use git_probe::{discovery_window, git_spawns};
@@ -61,6 +61,28 @@ impl Core {
         .await
     }
 
+    async fn verify_selected_scope_fence<'a>(
+        &self,
+        scope: &orbyn_contracts::ProjectScopesQuery,
+        membership_version: &str,
+        expected_ids: impl IntoIterator<Item = &'a String>,
+    ) -> Result<(ProjectScopeCatalog, std::path::PathBuf)> {
+        let catalog = self.project_scope_catalog(scope).await?;
+        if membership_version != catalog.version {
+            return Err(CoreError::SettingsConflict);
+        }
+        let ids = selected_members(&catalog)?;
+        if ids.is_empty() {
+            return Err(CoreError::SettingsScopeUnavailable);
+        }
+        if ids.iter().collect::<BTreeSet<_>>() != expected_ids.into_iter().collect::<BTreeSet<_>>()
+        {
+            return Err(CoreError::SettingsConflict);
+        }
+        let root = self.workspace.root()?;
+        Ok((catalog, root))
+    }
+
     async fn apply_project_image(
         &self,
         scope: &orbyn_contracts::ProjectScopesQuery,
@@ -74,21 +96,11 @@ impl Core {
             ));
         }
         for revision in expected_revisions.values() {
-            crate::project::project_icon_override::revision(revision)?;
+            crate::util::primitives::project_icon::revision(revision)?;
         }
-        let catalog = self.project_scope_catalog(scope).await?;
-        if membership_version != catalog.version {
-            return Err(CoreError::SettingsConflict);
-        }
-        let ids = selected_members(&catalog)?;
-        if ids.is_empty() {
-            return Err(CoreError::SettingsScopeUnavailable);
-        }
-        if ids.iter().collect::<BTreeSet<_>>() != expected_revisions.keys().collect::<BTreeSet<_>>()
-        {
-            return Err(CoreError::SettingsConflict);
-        }
-        let root = self.workspace.root()?;
+        let (catalog, root) = self
+            .verify_selected_scope_fence(scope, membership_version, expected_revisions.keys())
+            .await?;
         let remember = crate::project::project_image_import::imported_name(hint).is_none();
         self.store
             .change_selected_project_image(&root, expected_revisions, hint, remember, |p| {
@@ -106,27 +118,20 @@ impl Core {
             ));
         }
         for revision in request.expected_revisions.values() {
-            crate::project::project_icon_override::revision(revision)?;
+            crate::util::primitives::project_icon::revision(revision)?;
         }
         let icon = request
             .icon
             .as_ref()
-            .map(crate::project::project_icon_override::validate)
+            .map(crate::util::primitives::project_icon::validate)
             .transpose()?;
-        let catalog = self.project_scope_catalog(&request.scope).await?;
-        if request.membership_version != catalog.version {
-            return Err(CoreError::SettingsConflict);
-        }
-        let ids = selected_members(&catalog)?;
-        if ids.is_empty() {
-            return Err(CoreError::SettingsScopeUnavailable);
-        }
-        if ids.iter().collect::<BTreeSet<_>>()
-            != request.expected_revisions.keys().collect::<BTreeSet<_>>()
-        {
-            return Err(CoreError::SettingsConflict);
-        }
-        let root = self.workspace.root()?;
+        let (catalog, root) = self
+            .verify_selected_scope_fence(
+                &request.scope,
+                &request.membership_version,
+                request.expected_revisions.keys(),
+            )
+            .await?;
         self.store
             .change_selected_project_icon(&root, &request.expected_revisions, &icon, |p| {
                 fence_members(p, &catalog, &root)
@@ -137,7 +142,7 @@ impl Core {
         &self,
         request: &orbyn_contracts::RenameSelectedProjects,
     ) -> Result<Vec<Project>> {
-        let name = trim_project_title(&request.name);
+        let name = crate::util::primitives::project_icon::js_trim(&request.name);
         if name.is_empty() {
             return Err(CoreError::Invalid("Enter a project name.".into()));
         }
@@ -152,20 +157,13 @@ impl Core {
                 "This settings scope is too large.".into(),
             ));
         }
-        let catalog = self.project_scope_catalog(&request.scope).await?;
-        if request.membership_version != catalog.version {
-            return Err(CoreError::SettingsConflict);
-        }
-        let ids = selected_members(&catalog)?;
-        if ids.is_empty() {
-            return Err(CoreError::SettingsScopeUnavailable);
-        }
-        if ids.iter().collect::<BTreeSet<_>>()
-            != request.expected_names.keys().collect::<BTreeSet<_>>()
-        {
-            return Err(CoreError::SettingsConflict);
-        }
-        let root = self.workspace.root()?;
+        let (catalog, root) = self
+            .verify_selected_scope_fence(
+                &request.scope,
+                &request.membership_version,
+                request.expected_names.keys(),
+            )
+            .await?;
         self.store
             .rename_selected_projects(&root, &request.expected_names, name, |p| {
                 fence_members(p, &catalog, &root)

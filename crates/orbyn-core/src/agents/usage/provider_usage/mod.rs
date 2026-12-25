@@ -172,7 +172,6 @@ pub fn tier_of(raw: &Value) -> String {
 }
 
 fn parsed(
-    _provider: Provider,
     raw: &Value,
     tokens: CanonicalTokens,
     semantics: &'static str,
@@ -493,7 +492,6 @@ pub fn is_context_reading(raw: &Value) -> bool {
 pub fn parse_usage(provider: Provider, raw: &Value) -> Option<ParsedUsage> {
     if is_context_reading(raw) {
         return Some(parsed(
-            provider,
             raw,
             CanonicalTokens::default(),
             "cumulative",
@@ -518,7 +516,7 @@ pub fn parse_usage(provider: Provider, raw: &Value) -> Option<ParsedUsage> {
             }
         }
     };
-    Some(parsed(provider, raw, tokens, semantics, "billable"))
+    Some(parsed(raw, tokens, semantics, "billable"))
 }
 
 fn merge_anthropic(base: CanonicalTokens, delta: CanonicalTokens) -> CanonicalTokens {

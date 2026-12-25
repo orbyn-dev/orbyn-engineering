@@ -143,8 +143,6 @@ pub fn migrate_legacy_selection(
         None
     } else {
         let label = legacy_label(effort);
-        // A default or unknown model has no model-scoped controls: only an exact model match may
-        // migrate an effort (matching the version 2 rule that default + effort is not storable).
         let matched =
             exact_model.and_then(|model| unique_effort_value(Some(model), catalog, label));
         match matched {
@@ -440,4 +438,4 @@ fn effort_offered(catalog: &EngineModels, model: &str, effort: &str) -> bool {
 
 #[cfg(test)]
 #[path = "selection_tests.rs"]
-mod tests;
+pub(super) mod tests;

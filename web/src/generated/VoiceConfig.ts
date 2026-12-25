@@ -4,5 +4,6 @@ import type { LiveTurnDetectionMode } from "./LiveTurnDetectionMode";
 import type { LiveTurnEagerness } from "./LiveTurnEagerness";
 import type { VoiceEngineKind } from "./VoiceEngineKind";
 import type { VoiceInputMode } from "./VoiceInputMode";
+import type { VoiceRoutingMode } from "./VoiceRoutingMode";
 
-export type VoiceConfig = { enabled: boolean, engine: VoiceEngineKind, hotkey: string, floating_pill: boolean, tts_replies: boolean, include_active_window_default: boolean, mode: VoiceInputMode, live_provider: LiveTalkerProvider, tts_rate?: number, locale?: string, voice_name?: string, turn_end_silence_ms?: number, live_turn_detection?: LiveTurnDetectionMode, live_turn_eagerness?: LiveTurnEagerness, live_model?: string, };
+export type VoiceConfig = { enabled: boolean, engine: VoiceEngineKind, hotkey: string, floating_pill: boolean, tts_replies: boolean, include_active_window_default: boolean, mode: VoiceInputMode, live_provider: LiveTalkerProvider, tts_rate?: number, locale?: string, voice_name?: string, turn_end_silence_ms?: number, live_turn_detection?: LiveTurnDetectionMode, live_turn_eagerness?: LiveTurnEagerness, live_model?: string, routing_mode?: VoiceRoutingMode, fast_talker_model?: string, };

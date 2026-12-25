@@ -19,9 +19,7 @@ export const RUNTIME_MODE_ENV = "ORBYN_PI_RUNTIME_MODE";
 export const T3_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const EXTENSION_PATH_ENV = "ORBYN_PI_EXTENSION_PATH";
 export const SUGGESTION_GUARD_ENV = "ORBYN_PI_SUGGESTION_GUARD";
-export const T3_SUGGESTION_GUARD_ENV = "T3_PI_SUGGESTION_GUARD";
 export const CACHE_SESSION_ID_ENV = "ORBYN_PI_CACHE_SESSION_ID";
-export const T3_CACHE_SESSION_ID_ENV = "T3_PI_CACHE_SESSION_ID";
 
 export const RUNTIME_MODE_COMMAND = "orbyn-runtime-mode";
 export const SERVICE_TIER_COMMAND = "orbyn-service-tier";
@@ -162,8 +160,8 @@ export function preserveToolOutput(preparation) {
 }
 
 export default async function (pi) {
-  const suggestionGuard = env(SUGGESTION_GUARD_ENV) === "1" || env(T3_SUGGESTION_GUARD_ENV) === "1";
-  const cacheSessionId = env(CACHE_SESSION_ID_ENV) ?? env(T3_CACHE_SESSION_ID_ENV);
+  const suggestionGuard = env(SUGGESTION_GUARD_ENV) === "1";
+  const cacheSessionId = env(CACHE_SESSION_ID_ENV);
   let activeRuntimeMode = readEnvRuntimeMode();
   let serviceTier;
   let reportsCompactionPoint = false;

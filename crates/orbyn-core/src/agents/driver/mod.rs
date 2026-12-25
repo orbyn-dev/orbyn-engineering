@@ -509,14 +509,14 @@ pub trait EngineDriver: Send + Sync {
         false
     }
 
-    /// Every input this engine's run process is launched with, for an engine that can
-    /// start the next turn's process ahead of time. `None` means it cannot.
     /// Whether this engine enforces a result schema on a turn itself. An engine that does not gets Orbyn's fixed prompt
     /// instruction instead.
     fn native_result_schema(&self) -> bool {
         false
     }
 
+    /// Every input this engine's run process is launched with, for an engine that can
+    /// start the next turn's process ahead of time. `None` means it cannot.
     fn warm_key(&self, _spec: &RunSpec) -> Option<String> {
         None
     }

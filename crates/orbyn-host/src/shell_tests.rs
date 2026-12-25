@@ -209,15 +209,26 @@ fn preview_intent_waits_when_only_auxiliary_windows_are_listening() {
 #[test]
 fn an_internal_observer_does_not_count_as_a_main_window() {
     let shell = ShellBridge::default();
-    let _observer = shell.watch_observer();
+    let mut observer = shell.watch_observer();
     assert_eq!(shell.status().windows, 0);
     let intent = ShellEvent::ShowPreview {
         thread_id: "thread".into(),
         tab_id: "tab".into(),
     };
+    let navigate = ShellEvent::Navigate {
+        href: "#/usage".into(),
+    };
+    let command = ShellEvent::Command {
+        command: "chat.new".into(),
+    };
     shell.publish(intent.clone());
+    shell.publish(navigate.clone());
+    shell.publish(command.clone());
+    assert_eq!(observer.events.try_recv().unwrap(), intent);
+    assert_eq!(observer.events.try_recv().unwrap(), navigate);
+    assert_eq!(observer.events.try_recv().unwrap(), command);
     let main = shell.watch();
-    assert_eq!(main.held, vec![intent]);
+    assert_eq!(main.held, vec![intent, navigate, command]);
 }
 
 #[test]

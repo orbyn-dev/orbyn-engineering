@@ -87,7 +87,7 @@ pub fn argv_prefix(confine: &Confinement) -> Result<Vec<String>> {
     let mut command = ResolvedCommand {
         program: marker.clone(),
         prefix: Vec::new(),
-        path: marker.clone(),
+        path: marker,
     };
     confine.wrap(&mut command)?;
     let mut argv: Vec<OsString> = vec![command.program.into_os_string()];

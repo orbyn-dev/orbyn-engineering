@@ -356,16 +356,11 @@ pub mod test_backend {
     pub struct InMemoryGuestDesktopBackend {
         guests: Mutex<HashMap<String, InMemoryGuest>>,
         next_id: AtomicU64,
-        host_personal_pointer_touches: AtomicU64,
     }
 
     impl InMemoryGuestDesktopBackend {
         pub fn new() -> Self {
             Self::default()
-        }
-
-        pub fn host_personal_pointer_touches(&self) -> u64 {
-            self.host_personal_pointer_touches.load(Ordering::SeqCst)
         }
 
         fn lock_guests(&self) -> std::sync::MutexGuard<'_, HashMap<String, InMemoryGuest>> {

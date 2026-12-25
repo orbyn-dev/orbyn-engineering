@@ -428,3 +428,29 @@ fn a_log_over_the_cap_is_an_error_not_a_shortened_list() {
         2
     );
 }
+
+#[test]
+fn escape_tallies_drop_escapes_whose_lead_thread_was_deleted() {
+    let (_dir, store) = open();
+    let task = seed(&store.writer(), 1, "waiting", None, "alpha", 100);
+    store.set_merge_reverted(&task, "feed01").unwrap();
+
+    let before = store.crew_escape_tallies(PROJECT, 0).unwrap();
+    assert_eq!(before["alpha"].merges, 1);
+    assert_eq!(before["alpha"].possible, 1);
+    let before_area = store
+        .crew_escape_tallies_in_area(PROJECT, "src/app", 0)
+        .unwrap();
+    assert_eq!(before_area["alpha"].merges, 1);
+    assert_eq!(before_area["alpha"].possible, 1);
+
+    store.delete_thread("lead-1", "tester").unwrap();
+
+    assert!(store.crew_escape_tallies(PROJECT, 0).unwrap().is_empty());
+    assert!(
+        store
+            .crew_escape_tallies_in_area(PROJECT, "src/app", 0)
+            .unwrap()
+            .is_empty()
+    );
+}

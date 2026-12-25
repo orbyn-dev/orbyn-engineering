@@ -20,10 +20,10 @@ fn agents_without_http_mcp_get_the_stdio_bridge() {
     let dir = crate::testing::TempDir::new();
     let run = dir.path();
     assert_eq!(
-        servers_for(&http, Some(url), run, program)[0]["type"],
+        servers_for_family("", &http, Some(url), run, program)[0]["type"],
         "http"
     );
-    let stdio = servers_for(&plain, Some(url), run, program);
+    let stdio = servers_for_family("", &plain, Some(url), run, program);
     assert_eq!(stdio[0]["args"], json!(["acp-mcp-bridge"]));
     let file = run.join(crate::agents::acp_mcp_bridge::ENDPOINT_FILE);
     assert_eq!(
@@ -32,11 +32,20 @@ fn agents_without_http_mcp_get_the_stdio_bridge() {
     );
     assert!(!stdio.to_string().contains("/mcp/token"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), url);
-    assert_eq!(servers_for(&plain, Some(url), run, || None), json!([]));
-    assert_eq!(servers_for(&plain, None, run, program), json!([]));
+    assert_eq!(
+        servers_for_family("", &plain, Some(url), run, || None),
+        json!([])
+    );
+    assert_eq!(
+        servers_for_family("", &plain, None, run, program),
+        json!([])
+    );
     let missing = run.join("gone").join("deeper");
     std::fs::write(run.join("gone"), b"a file, not a folder").unwrap();
-    assert_eq!(servers_for(&plain, Some(url), &missing, program), json!([]));
+    assert_eq!(
+        servers_for_family("", &plain, Some(url), &missing, program),
+        json!([])
+    );
 }
 
 #[test]

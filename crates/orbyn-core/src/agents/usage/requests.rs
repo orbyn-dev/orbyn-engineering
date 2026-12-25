@@ -3,9 +3,9 @@
 use orbyn_contracts::{ServerSettings, UsageRequestPage, UsageRequestRow};
 use serde_json::Value;
 
-use super::pricing::{self, DEFAULT_CURRENCY};
+use super::pricing;
 use super::provider_usage::{CanonicalTokens, ParsedUsage, Provider, parse_usage};
-use super::summarize::{Entry, period_start, resolve_model};
+use super::summarize::{Entry, normalize_currency, period_start, resolve_model};
 use super::{Tokens, UsageCenter};
 use crate::error::{CoreError, Result};
 use crate::store::{NewUsageRequest, StoredUsageRequest};
@@ -160,14 +160,6 @@ pub(super) fn row_tokens(row: &StoredUsageRequest) -> (Tokens, u64, u64) {
         unknown,
         tokens.reasoning.unwrap_or(0),
     )
-}
-
-fn currency_or_default(currency: Option<&str>) -> String {
-    currency
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_ascii_uppercase)
-        .unwrap_or_else(|| DEFAULT_CURRENCY.to_owned())
 }
 
 /// The pricing decision for one stored request: reported cost replaces the estimate for that
@@ -333,7 +325,7 @@ pub fn request_row(settings: &ServerSettings, row: &StoredUsageRequest) -> Usage
         operation: row.operation.clone(),
         reported_cost,
         reported_currency: reported_cost
-            .map(|_| currency_or_default(row.reported_currency.as_deref())),
+            .map(|_| normalize_currency(row.reported_currency.as_deref())),
         estimated_cost: price.estimated_cost,
         cost_currency: if price.estimated_cost.is_some() {
             price.cost_currency.clone()
@@ -365,7 +357,7 @@ pub(super) fn ledger_entry(settings: &ServerSettings, row: &StoredUsageRequest) 
         reasoning,
         reported_cost,
         reported_currency: reported_cost
-            .map(|_| currency_or_default(row.reported_currency.as_deref())),
+            .map(|_| normalize_currency(row.reported_currency.as_deref())),
         priced: true,
         estimated_cost: price.estimated_cost,
         estimated_currency: if price.estimated_cost.is_some() {

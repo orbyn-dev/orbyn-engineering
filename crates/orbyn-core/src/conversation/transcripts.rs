@@ -8,7 +8,6 @@
 //! project's own folder; it reads no path, fetches nothing and runs nothing, and the thread has no engine session until its own
 //! first run. Nothing from the file reaches an engine: the messages are history the person reads.
 
-use std::path::Path;
 use std::sync::OnceLock;
 
 use orbyn_contracts::{
@@ -34,7 +33,8 @@ const MAX_LABEL_CHARS: usize = 100;
 /// Export stops adding older messages at this size, so its own file always imports.
 const EXPORT_BUDGET: usize = TRANSCRIPT_IMPORT_BYTES - 64 * 1024;
 
-fn refused(status: u16, code: &'static str, message: &str) -> CoreError {
+/// A refusal with the status and code a client already knows, and plain words for a person.
+pub(super) fn refused(status: u16, code: &'static str, message: &str) -> CoreError {
     CoreError::Refused {
         status,
         code,
@@ -362,7 +362,7 @@ impl Core {
                 engine,
                 model: None,
                 // The project's own folder, never a path from the file.
-                cwd: Path::new(&project.path).to_string_lossy().into_owned(),
+                cwd: project.path.clone(),
                 worktree: None,
                 skill_profile: None,
                 parent_thread_id: None,

@@ -230,6 +230,32 @@ impl Started {
     }
 }
 
+pub(super) fn text_deltas(events: &[EngineEvent]) -> String {
+    use orbyn_contracts::AgUiEvent;
+    events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Agui(AgUiEvent::TextMessageContent { delta, .. }) => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(super) fn raw_requests(rig: &Rig) -> Vec<Value> {
+    rig.raw()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+pub(super) fn pi_spec_in(prompt: &str, prefix: &str) -> RunSpec {
+    let mut run = spec(prompt);
+    let dir = std::env::temp_dir().join(format!("{prefix}-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    (run.run_dir, run.mcp_url) = (dir, None);
+    run
+}
+
 pub(super) async fn wait_for(pool: &Arc<Pool>, want: impl Fn(&HostState) -> bool, what: &str) {
     let mut changes = pool.subscribe();
     let waited = tokio::time::timeout(Duration::from_secs(15), async {

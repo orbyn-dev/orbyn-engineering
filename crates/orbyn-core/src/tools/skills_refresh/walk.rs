@@ -54,17 +54,13 @@ struct CatalogEntry {
     name: String,
 }
 
-fn valid_name(name: &str, max: usize) -> bool {
+fn valid_name(name: &str) -> bool {
     !name.is_empty()
-        && name.len() <= max
+        && name.len() <= MAX_NAME_BYTES
         && name != "."
         && name != ".."
         && !name.contains(['/', '\\', ':'])
         && !name.chars().any(char::is_control)
-}
-
-fn valid_file_name(name: &str) -> bool {
-    valid_name(name, MAX_NAME_BYTES) && !name.contains('\\')
 }
 
 fn entry_name(path: &Path) -> Option<&str> {
@@ -139,7 +135,7 @@ impl TreeWalk<'_> {
             let path = entry.path();
             let name =
                 entry_name(&path).ok_or_else(|| refused("a library entry has a non-UTF-8 name"))?;
-            if !valid_file_name(name) {
+            if !valid_name(name) {
                 return Err(refused(format!(
                     "the library holds an unsafe path component {name:?}"
                 )));
@@ -213,10 +209,6 @@ impl TreeWalk<'_> {
     }
 
     fn walk_skills(&mut self, skills: &Path, relative: &Path) -> Result<()> {
-        let mut listed_dirs = BTreeSet::new();
-        for name in self.listed {
-            listed_dirs.insert(name.clone());
-        }
         let entries = std::fs::read_dir(skills).map_err(|_| refused("skills/ is unreadable"))?;
         let mut entries: Vec<_> = entries
             .collect::<std::result::Result<Vec<_>, _>>()
@@ -226,7 +218,7 @@ impl TreeWalk<'_> {
             let path = entry.path();
             let name =
                 entry_name(&path).ok_or_else(|| refused("a skills/ entry has a non-UTF-8 name"))?;
-            if !valid_file_name(name) {
+            if !valid_name(name) {
                 return Err(refused(format!(
                     "skills/ holds an unsafe path component {name:?}"
                 )));
@@ -242,7 +234,7 @@ impl TreeWalk<'_> {
                 )));
             }
             if kind.is_dir() {
-                if !listed_dirs.contains(name) {
+                if !self.listed.contains(name) {
                     return Err(refused(format!(
                         "skills/{} is a folder the catalog does not list",
                         child.display()
@@ -295,9 +287,9 @@ impl TreeWalk<'_> {
             MAX_SKILL_BYTES,
             &format!("skills/{name}/SKILL.md"),
         )?;
-        let text = String::from_utf8(bytes.clone())
+        let text = std::str::from_utf8(&bytes)
             .map_err(|_| refused(format!("skills/{name}/SKILL.md is not UTF-8")))?;
-        let Some((parsed, _description)) = parse_frontmatter(&text) else {
+        let Some((parsed, _description)) = parse_frontmatter(text) else {
             return Err(refused(format!(
                 "skills/{name}/SKILL.md has no skill frontmatter"
             )));
@@ -322,7 +314,7 @@ impl TreeWalk<'_> {
             let path = entry.path();
             let name = entry_name(&path)
                 .ok_or_else(|| refused("a skill reference has a non-UTF-8 name"))?;
-            if !valid_file_name(name) {
+            if !valid_name(name) {
                 return Err(refused(format!(
                     "skill {skill_name} holds an unsafe path component {name:?}"
                 )));
@@ -404,7 +396,7 @@ pub(crate) fn validate_library_tree(root: &Path) -> Result<ValidatedLibrary> {
     let mut listed = BTreeSet::new();
     let mut skills = Vec::with_capacity(catalog.skills.len());
     for entry in &catalog.skills {
-        if !valid_name(&entry.name, MAX_NAME_BYTES) {
+        if !valid_name(&entry.name) {
             return Err(refused(format!(
                 "the catalog holds an unsafe skill name {:?}",
                 entry.name
@@ -429,20 +421,13 @@ pub(crate) fn validate_library_tree(root: &Path) -> Result<ValidatedLibrary> {
     // Kept root files first; required AGENTS.md and the optional instruction files.
     for name in KEPT_ROOT_FILES {
         let path = root.join(name);
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        if std::fs::symlink_metadata(&path).is_err() {
             if *name == "AGENTS.md" {
                 return Err(refused("AGENTS.md is missing"));
             }
             continue;
-        };
-        if meta.file_type().is_symlink() {
-            return Err(refused(format!("{name} is a symlink")));
         }
-        if !meta.file_type().is_file() {
-            return Err(refused(format!("{name} is not a regular file")));
-        }
-        let label = name.to_string();
-        walk.add_file(&path, name, MAX_REFERENCED_BYTES, &label)?;
+        walk.add_file(&path, name, MAX_REFERENCED_BYTES, name)?;
     }
     // Walk the rest of the tree for unsafe names, unlisted folders and escaping links.
     walk.entries += 1;

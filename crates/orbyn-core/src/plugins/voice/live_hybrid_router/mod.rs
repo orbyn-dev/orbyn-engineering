@@ -8,9 +8,10 @@ mod chunker;
 mod tests;
 mod tts_drain;
 
-use self::chunker::SentenceChunker;
+pub(super) use self::chunker::SentenceChunker;
+use self::tts_drain::TurnStreamState;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
@@ -22,6 +23,9 @@ use tokio::task::AbortHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::catalog::{normalize_language_to_locale, resolve_provider_voice};
+#[cfg(test)]
+use super::fast_talker::FastTalkerModelClient;
+use super::fast_talker::VoiceMemory;
 use super::live::LiveTalkerController;
 use super::turn_arbitration::PriorVoiceTurn;
 use crate::app::Core;
@@ -32,9 +36,9 @@ const ROUTED_RUN_HISTORY_CAP: usize = 32;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct TtsSpeakOptions {
-    locale: Option<String>,
-    rate: Option<f32>,
-    voice_name: Option<String>,
+    pub(super) locale: Option<String>,
+    pub(super) rate: Option<f32>,
+    pub(super) voice_name: Option<String>,
 }
 
 impl TtsSpeakOptions {
@@ -73,6 +77,8 @@ struct CancelState {
     routing_thread: Option<(u64, String)>,
     routed_runs: VecDeque<String>,
     last_voice_turn: Option<PriorVoiceTurn>,
+    #[cfg(test)]
+    fast_talker_override: Option<Arc<dyn FastTalkerModelClient>>,
 }
 
 /// Shared cancellation & run-tracking state bridging [`LiveTalkerController`] controls
@@ -196,38 +202,12 @@ impl Drop for RoutingThreadGuard {
     }
 }
 
-async fn send_tts(tx: &mpsc::Sender<String>, tok: &CancellationToken, sentence: String) -> bool {
-    tokio::select! {
-        biased;
-        () = tok.cancelled() => false,
-        res = tx.send(sentence) => res.is_ok(),
-    }
-}
-
 enum BatchOutcome {
     Empty,
     Continue,
     Finished { cancelled: bool },
     Error(String),
     Stale,
-}
-
-struct TurnStreamState {
-    other_ids: HashSet<String>,
-    last_asst_msg_id: Option<String>,
-    chunker: SentenceChunker,
-    full: String,
-}
-
-impl TurnStreamState {
-    fn new() -> Self {
-        Self {
-            other_ids: HashSet::new(),
-            last_asst_msg_id: None,
-            chunker: SentenceChunker::default(),
-            full: String::new(),
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -237,6 +217,7 @@ pub(super) struct LocalHybridRouter {
     events_tx: broadcast::Sender<LiveTalkerEvent>,
     tts: Arc<dyn TtsEngine>,
     tts_options: TtsSpeakOptions,
+    memory: Arc<Mutex<VoiceMemory>>,
 }
 
 impl LocalHybridRouter {
@@ -253,6 +234,7 @@ impl LocalHybridRouter {
             events_tx,
             tts,
             tts_options,
+            memory: Arc::new(Mutex::new(VoiceMemory::default())),
         }
     }
 
@@ -363,7 +345,7 @@ impl LocalHybridRouter {
                         is_final: false,
                     });
                     for part in st.chunker.push_delta(&chunk) {
-                        if !send_tts(tts_tx, tok, part).await {
+                        if !self.send_tts_sentence(tts_tx, tok, part).await {
                             return BatchOutcome::Stale;
                         }
                     }
@@ -404,14 +386,14 @@ impl LocalHybridRouter {
             && !reply.trim().is_empty()
         {
             for part in st.chunker.push_delta(&reply) {
-                if !send_tts(tts_tx, tok, part).await {
+                if !self.send_tts_sentence(tts_tx, tok, part).await {
                     return;
                 }
             }
             st.full = reply;
         }
         if let Some(tail) = st.chunker.flush()
-            && !send_tts(tts_tx, tok, tail).await
+            && !self.send_tts_sentence(tts_tx, tok, tail).await
         {
             return;
         }
@@ -457,10 +439,25 @@ impl LocalHybridRouter {
                 "No active conversation thread is bound to this live voice session.".into(),
             );
         };
-        let opts = core
-            .voice_config()
-            .map(|c| self.tts_options.or_config(&c))
-            .unwrap_or_else(|_| self.tts_options.clone());
+        let voice_cfg = core.voice_config().ok();
+        let opts = voice_cfg.as_ref().map_or_else(
+            || self.tts_options.clone(),
+            |c| self.tts_options.or_config(c),
+        );
+        if self
+            .try_fast_companion_turn(
+                &core,
+                &tid,
+                &text,
+                voice_cfg.as_ref(),
+                opts.clone(),
+                gen_id,
+                &tok,
+            )
+            .await
+        {
+            return;
+        }
 
         let mut cursor = match core.thread_latest_seq(&tid) {
             Ok(seq) => seq,

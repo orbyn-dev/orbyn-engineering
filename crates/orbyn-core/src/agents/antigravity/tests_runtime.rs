@@ -8,10 +8,11 @@ use sha2::{Digest, Sha512};
 
 use super::prepare_engine_launch;
 use super::runtime::{
-    AssetFormat, activate_staged_release, cli_target, extract_single_regular_file,
-    is_compatible_version, parse_cli_release, parse_cli_version, remove_managed, resolve_managed,
-    validate_initialize_response, verify_sha512_bytes, verify_sha512_file,
+    AssetFormat, cli_target, extract_single_regular_file, is_compatible_version, parse_cli_release,
+    parse_cli_version, remove_managed, resolve_managed, validate_initialize_response,
+    verify_sha512_bytes, verify_sha512_file,
 };
+use super::runtime_install::activate_staged_release;
 use crate::store::Store;
 use crate::testing::TempDir;
 

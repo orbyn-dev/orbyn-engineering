@@ -19,17 +19,6 @@ pub(super) fn codex_model_family(slug: &str) -> &str {
         .unwrap_or(slug)
 }
 
-/// Minimum Codex CLI version required to discover a known model.
-#[cfg(test)]
-pub(super) fn min_cli_version(slug: &str) -> Option<&'static str> {
-    match codex_model_family(slug) {
-        "gpt-6.3-astra" => Some("0.177.3"),
-        "gpt-6.1-sol" | "gpt-6-astra" => Some("0.153.0"),
-        "gpt-6-luna" => Some("0.155.0"),
-        _ => None,
-    }
-}
-
 fn known_label(slug: &str) -> Option<&'static str> {
     match codex_model_family(slug) {
         "gpt-6.3-astra" => Some("GPT-6.3 Astra"),
@@ -337,14 +326,9 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn model_family_min_version_and_labels_work() {
+    fn model_family_and_labels_work() {
         assert_eq!(codex_model_family("openai.gpt-6.3-astra"), "gpt-6.3-astra");
         assert_eq!(codex_model_family("gpt-6-luna"), "gpt-6-luna");
-        assert_eq!(min_cli_version("openai.gpt-6.3-astra"), Some("0.177.3"));
-        assert_eq!(min_cli_version("gpt-6.1-sol"), Some("0.153.0"));
-        assert_eq!(min_cli_version("gpt-6-astra"), Some("0.153.0"));
-        assert_eq!(min_cli_version("gpt-6-luna"), Some("0.155.0"));
-        assert_eq!(min_cli_version("gpt-daybreak-blue-latest"), None);
 
         let astra = parse_model(&json!({
             "model": "gpt-6-astra",

@@ -145,19 +145,16 @@ impl UpdateMapper {
                     None => {
                         let id = self.next_message_id();
                         self.text = Some(id.clone());
+                        events.push(
+                            AgUiEvent::TextMessageStart {
+                                message_id: id.clone(),
+                                role: role.into(),
+                            }
+                            .into(),
+                        );
                         id
                     }
                 };
-                if !self.tools.contains(&format!("open:{id}")) {
-                    self.tools.insert(format!("open:{id}"));
-                    events.push(
-                        AgUiEvent::TextMessageStart {
-                            message_id: id.clone(),
-                            role: role.into(),
-                        }
-                        .into(),
-                    );
-                }
                 events.push(
                     AgUiEvent::TextMessageContent {
                         message_id: id,
@@ -174,19 +171,16 @@ impl UpdateMapper {
                     None => {
                         let id = self.next_message_id();
                         self.reasoning = Some(id.clone());
+                        events.push(
+                            AgUiEvent::ReasoningMessageStart {
+                                message_id: id.clone(),
+                                role: "reasoning".into(),
+                            }
+                            .into(),
+                        );
                         id
                     }
                 };
-                if !self.tools.contains(&format!("open:{id}")) {
-                    self.tools.insert(format!("open:{id}"));
-                    events.push(
-                        AgUiEvent::ReasoningMessageStart {
-                            message_id: id.clone(),
-                            role: "reasoning".into(),
-                        }
-                        .into(),
-                    );
-                }
                 events.push(
                     AgUiEvent::ReasoningMessageContent {
                         message_id: id,
@@ -579,14 +573,12 @@ impl UpdateMapper {
     fn close_text(&mut self, events: &mut Vec<EngineEvent>) {
         self.text_role = None;
         if let Some(id) = self.text.take() {
-            self.tools.remove(&format!("open:{id}"));
             events.push(AgUiEvent::TextMessageEnd { message_id: id }.into());
         }
     }
 
     fn close_reasoning(&mut self, events: &mut Vec<EngineEvent>) {
         if let Some(id) = self.reasoning.take() {
-            self.tools.remove(&format!("open:{id}"));
             events.push(AgUiEvent::ReasoningMessageEnd { message_id: id }.into());
         }
     }
@@ -619,17 +611,10 @@ fn has_non_empty_input(value: &Value) -> bool {
     }
 }
 
-fn non_empty_str(value: Option<&Value>) -> Option<&str> {
-    value
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-}
-
 fn first_str_in(sources: &[Option<&Value>], keys: &[&str]) -> Option<String> {
     for source in sources.iter().flatten() {
         for key in keys {
-            if let Some(value) = non_empty_str(source.get(*key)) {
+            if let Some(value) = super::antigravity::non_empty_str(source.get(*key)) {
                 return Some(value.to_owned());
             }
         }

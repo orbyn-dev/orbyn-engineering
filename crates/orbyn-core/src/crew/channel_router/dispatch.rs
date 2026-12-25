@@ -6,20 +6,19 @@ use orbyn_contracts::{
 
 use crate::conversation::automations::rfc3339;
 use crate::crew::bot_drain::HelperModelOverride;
+use crate::crew::channel_runner::is_writer_bot_config;
 use crate::error::{CoreError, Result};
 use crate::util::{new_id, unix_now};
 
 use super::ThreadChannelService;
-use super::state::{
-    ThreadChannelRecord, TrackedTask, is_builder_writer, status_label_for, summary_from_config,
-};
+use super::state::{ThreadChannelRecord, TrackedTask, status_label_for, summary_from_config};
 
 impl ThreadChannelService {
     pub(super) fn next_state_for_dispatch(
         rec: &ThreadChannelRecord,
         targets: &[&CrewBotConfig],
     ) -> ThreadChannelState {
-        if targets.iter().any(|cfg| is_builder_writer(cfg)) {
+        if targets.iter().any(|cfg| is_writer_bot_config(cfg)) {
             return ThreadChannelState::Dispatched;
         }
         if rec.review_id.is_some()
@@ -185,7 +184,7 @@ impl ThreadChannelService {
         }
         rec.last_mode = Some(recorded_mode);
         if let Some(cfg) = configured_bot(&bot_id) {
-            if is_builder_writer(cfg) {
+            if is_writer_bot_config(cfg) {
                 rec.begin_builder_work();
             }
             rec.state = Self::next_state_for_dispatch(rec, &[cfg]);
@@ -240,7 +239,7 @@ impl ThreadChannelService {
             summary.active_tool_calls.clear();
             summary.last_error = None;
         }
-        if is_builder_writer(cfg) {
+        if is_writer_bot_config(cfg) {
             rec.begin_builder_work();
         }
         rec.state = Self::next_state_for_dispatch(rec, &[cfg]);
@@ -285,7 +284,7 @@ impl ThreadChannelService {
             self.settle_paused_for_new_dispatch(thread_id, rec, &cfg.id);
             let snap =
                 self.enqueue_for_bot(thread_id, &profile.project_id, cfg, task_id.clone(), prompt)?;
-            let builder_root = is_builder_writer(cfg);
+            let builder_root = is_writer_bot_config(cfg);
             rec.tasks.push(TrackedTask {
                 task_id: task_id.clone(),
                 bot_id: cfg.id.clone(),
@@ -493,7 +492,7 @@ impl ThreadChannelService {
             let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
             let rec = threads.entry(thread_id.to_owned()).or_default();
             rec.sync_roles_from(profile);
-            let builder_root = is_builder_writer(target_bot);
+            let builder_root = is_writer_bot_config(target_bot);
             let mut reset_turns = false;
             if let Some(task) = rec.tasks.iter_mut().rev().find(|t| t.task_id == task_id) {
                 task.bot_id = target_bot.id.clone();

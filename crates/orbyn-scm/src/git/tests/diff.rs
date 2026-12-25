@@ -244,13 +244,11 @@ async fn untracked_patches_stay_identical_to_git_apart_from_the_index_line() {
             without_index_line(&output.stdout),
             "{path}"
         );
-        if path != "plusplus.txt" {
-            assert_eq!(
-                file.additions as usize,
-                count_file_lines(&content),
-                "{path}"
-            );
-        }
+        assert_eq!(
+            file.additions as usize,
+            count_file_lines(&content),
+            "{path}"
+        );
     }
 }
 

@@ -134,7 +134,13 @@ impl Core {
 
     /// One pass of the issue watch loop. A failure waits for the next pass.
     pub async fn watch_issues(&self) {
-        let watches = self.store.issue_watches(None).unwrap_or_default();
+        let watches = match self.store.issue_watches(None) {
+            Ok(watches) => watches,
+            Err(error) => {
+                tracing::warn!(%error, "could not list issue watches");
+                return;
+            }
+        };
         for watch in watches {
             if let Err(error) = self.check_issue_watch(&watch, None).await {
                 tracing::debug!(%error, "could not check a watched issue");
@@ -242,12 +248,12 @@ fn diff_issue_watch(
 ) -> (Vec<String>, bool) {
     let mut news = Vec::new();
     let now_state = state_category_str(detail.summary.state.category);
-    let state_changed = watch
+    let prev_state = watch
         .last_state
         .as_deref()
-        .is_some_and(|prev| prev != now_state);
-    if state_changed {
-        let prev = watch.last_state.as_deref().unwrap_or("unknown");
+        .filter(|prev| *prev != now_state);
+    let state_changed = prev_state.is_some();
+    if let Some(prev) = prev_state {
         news.push(format!(
             "- State changed from {prev} to {now_state} ({}).",
             detail.summary.state.name

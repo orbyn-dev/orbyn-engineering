@@ -1,10 +1,10 @@
 //! Pure streaming sentence boundary chunker for low-latency spoken TTS replies.
 
 #[derive(Debug, Default, Clone)]
-pub(super) struct SentenceChunker(String);
+pub(in crate::plugins::voice) struct SentenceChunker(String);
 
 impl SentenceChunker {
-    pub(super) fn push_delta(&mut self, delta: &str) -> Vec<String> {
+    pub(in crate::plugins::voice) fn push_delta(&mut self, delta: &str) -> Vec<String> {
         self.0.push_str(delta);
         let mut out = Vec::new();
         while let Some(at) = find_split(&self.0) {
@@ -22,7 +22,7 @@ impl SentenceChunker {
         out
     }
 
-    pub(super) fn flush(&mut self) -> Option<String> {
+    pub(in crate::plugins::voice) fn flush(&mut self) -> Option<String> {
         let rest = std::mem::take(&mut self.0)
             .split_whitespace()
             .collect::<Vec<_>>()

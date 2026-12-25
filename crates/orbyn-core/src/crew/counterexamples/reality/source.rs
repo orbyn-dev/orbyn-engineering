@@ -185,9 +185,6 @@ impl MeasurementSource for CounterexampleMeasurementSource {
                 gates,
             });
         }
-        if candidates.len() != run.candidates.len() || receipts.len() != candidates.len() {
-            return Err(stale("The candidate set is incomplete."));
-        }
         let digest = reality_measurement_digest(
             &binding,
             &comparison_record.digest,

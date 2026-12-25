@@ -44,10 +44,9 @@ use crate::crew::bot_drain::BotDrainScheduler;
 use crate::error::{CoreError, Result};
 use crate::store::Store;
 
+use super::channel_runner::is_writer_bot_config;
 use bus::ThreadEventBus;
-use state::{
-    ThreadChannelRecord, TrackedTask, is_builder_writer, status_label_for, summary_from_config,
-};
+use state::{ThreadChannelRecord, TrackedTask, status_label_for, summary_from_config};
 
 type StopAllHook = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -391,22 +390,22 @@ impl ThreadChannelService {
         if queued_items.is_empty() {
             return;
         }
-        let global_roster = store
-            .crew_global_settings()
-            .map(|settings| settings.default_roster)
-            .unwrap_or_default();
-        let default_face_style = store
-            .crew_global_settings()
-            .map(|g| g.default_face_style)
-            .unwrap_or_default();
+        let global = store.crew_global_settings().unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not load crew global settings during queue rehydration");
+            Default::default()
+        });
+        let (global_roster, default_face_style) =
+            (global.default_roster, global.default_face_style);
         let mut profiles: HashMap<String, ProjectCrewProfile> = HashMap::new();
         let mut threads = self.threads.lock().expect("channel_router mutex poisoned");
         for item in queued_items {
             let profile = profiles.entry(item.project_id.clone()).or_insert_with(|| {
                 store
                     .project_crew_profile(&item.project_id)
-                    .ok()
-                    .flatten()
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, project_id = %item.project_id, "could not load project crew profile during queue rehydration");
+                        None
+                    })
                     .unwrap_or_else(|| ProjectCrewProfile::unconfigured(&item.project_id))
             });
             let rec = threads.entry(item.thread_id.clone()).or_default();
@@ -430,7 +429,7 @@ impl ThreadChannelService {
                 enabled: true,
                 skill_profile: None,
             });
-            let builder_root = is_builder_writer(&cfg);
+            let builder_root = is_writer_bot_config(&cfg);
             if !rec.tasks.iter().any(|t| t.task_id == item.task_id) {
                 rec.tasks.push(TrackedTask {
                     task_id: item.task_id.clone(),

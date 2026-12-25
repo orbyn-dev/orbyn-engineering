@@ -219,11 +219,7 @@ pub fn is_logout_prompt(text: &str, has_attachments: bool) -> bool {
 }
 
 fn config_setting_key(instance_id: &str) -> String {
-    let effective = if instance_id.trim().is_empty() {
-        DEFAULT_INSTANCE_ID
-    } else {
-        instance_id
-    };
+    let effective = super::effective_instance_id(instance_id);
     format!("antigravity.auth.{effective}")
 }
 

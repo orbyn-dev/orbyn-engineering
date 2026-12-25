@@ -277,10 +277,6 @@ impl Core {
         }
     }
 
-    async fn instance_row(&self) -> Result<instance_store::InstancesRow> {
-        instance_store::read_row(self).await
-    }
-
     fn find_instance<'a>(
         &self,
         row: &'a instance_store::InstancesRow,
@@ -297,7 +293,7 @@ impl Core {
         &self,
         instance_id: &str,
     ) -> Result<ProviderInstanceBinding> {
-        let row = self.instance_row().await?;
+        let row = instance_store::read_row(self).await?;
         let instance = self.find_instance(&row, instance_id)?.clone();
         let record = self.bindings().get(instance_id).map_err(keychain_error)?;
         let saved = self.saved_aliases_for(&instance)?;
@@ -311,7 +307,7 @@ impl Core {
         instance_id: &str,
         request: &ProviderInstanceEndpointRequest,
     ) -> Result<ProviderInstanceBindingResult> {
-        let row = self.instance_row().await?;
+        let row = instance_store::read_row(self).await?;
         if let Some(expected) = &request.expected_revision
             && expected != &row.revision
         {
@@ -379,7 +375,7 @@ impl Core {
         instance_id: &str,
         request: &ProviderInstanceRebindRequest,
     ) -> Result<ProviderInstanceBindingResult> {
-        let row = self.instance_row().await?;
+        let row = instance_store::read_row(self).await?;
         if let Some(expected) = &request.expected_revision
             && expected != &row.revision
         {
@@ -413,7 +409,7 @@ impl Core {
     /// the shared readiness probe checks the runtime, sign-in and model list. No credential
     /// is sent, and the probe sends no prompt.
     pub async fn test_provider_instance(&self, instance_id: &str) -> Result<ConnectionTestResult> {
-        let row = self.instance_row().await?;
+        let row = instance_store::read_row(self).await?;
         let instance = self.find_instance(&row, instance_id)?.clone();
         let current = instance_store::declared_endpoint(&instance);
         let saved = self.saved_aliases_for(&instance)?;

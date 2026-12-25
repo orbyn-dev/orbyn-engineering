@@ -22,13 +22,9 @@ pub(super) const CLONE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 pub(super) const FIRST_ATTEMPT: Duration = Duration::from_secs(5);
 pub(super) const LONGEST_GAP: Duration = Duration::from_secs(6 * 60 * 60);
 /// How often a finished clone looks for a moment with no run.
-const IDLE_POLL: Duration = Duration::from_secs(30);
+pub(in crate::project::workspace) const IDLE_POLL: Duration = Duration::from_secs(30);
 /// Far more than the library holds: this bounds a damaged bundle.
 const MAX_BUNDLE_ENTRIES: usize = 200_000;
-
-pub(in crate::project::workspace) fn idle_poll() -> Duration {
-    IDLE_POLL
-}
 
 /// Removes a staging folder however its owner ends.
 pub(super) struct Staging(pub(super) PathBuf);

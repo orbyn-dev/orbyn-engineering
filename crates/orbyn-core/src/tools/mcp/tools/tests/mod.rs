@@ -145,13 +145,28 @@ impl DeviceWorld {
         }
     }
 
+    fn audit(&self) -> Vec<AuditEvent> {
+        self.core.store.list_audit(None, 100).unwrap()
+    }
+
+    /// The same world with a permission mode that asks the gate, so a test can answer it.
+    fn in_mode(mut self, mode: PermissionMode) -> Self {
+        self.binding.scope.mode = mode;
+        self
+    }
+}
+
+pub(in crate::tools::mcp::tools) trait McpTestWorld {
+    fn core(&self) -> &Core;
+    fn token(&self) -> &str;
+
     /// One request through the MCP transport, the way the shell sends it: the JSON-RPC
     /// envelope, the token's binding and the budget timer around the dispatch entry.
     async fn rpc(&self, method: &str, params: Value) -> Value {
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-        self.core
+        self.core()
             .mcp
-            .handle(&self.token, &message)
+            .handle(self.token(), &message)
             .await
             .unwrap()
             .unwrap()
@@ -184,32 +199,22 @@ impl DeviceWorld {
     }
 
     async fn tool_names(&self) -> Vec<String> {
-        let reply = self
-            .core
-            .mcp
-            .handle(
-                &self.token,
-                &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} }),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        reply["result"]["tools"]
+        self.rpc("tools/list", json!({})).await["result"]["tools"]
             .as_array()
             .unwrap()
             .iter()
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
     }
+}
 
-    fn audit(&self) -> Vec<AuditEvent> {
-        self.core.store.list_audit(None, 100).unwrap()
+impl McpTestWorld for DeviceWorld {
+    fn core(&self) -> &Core {
+        &self.core
     }
 
-    /// The same world with a permission mode that asks the gate, so a test can answer it.
-    fn in_mode(mut self, mode: PermissionMode) -> Self {
-        self.binding.scope.mode = mode;
-        self
+    fn token(&self) -> &str {
+        &self.token
     }
 }
 

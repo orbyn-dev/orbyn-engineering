@@ -11,14 +11,14 @@ use orbyn_contracts::{
 use super::super::*;
 use crate::testing::TempDir;
 
-fn edit(key: &str, value: Option<&str>) -> ConfigEdit {
+pub(super) fn edit(key: &str, value: Option<&str>) -> ConfigEdit {
     ConfigEdit {
         key: key.to_owned(),
         value: value.map(str::to_owned),
     }
 }
 
-fn codex_plan(dir: &TempDir, admin: bool) -> ProfilePlan {
+pub(super) fn codex_plan(dir: &TempDir, admin: bool) -> ProfilePlan {
     ProfilePlan {
         engine: "codex".into(),
         connection: None,
@@ -40,7 +40,7 @@ fn codex_plan(dir: &TempDir, admin: bool) -> ProfilePlan {
     }
 }
 
-fn view(plan: &ProfilePlan) -> ProviderConfigView {
+pub(super) fn view(plan: &ProfilePlan) -> ProviderConfigView {
     plan.preview(&ProviderConfigPreviewRequest {
         edits: Vec::new(),
         reset: false,
@@ -50,21 +50,21 @@ fn view(plan: &ProfilePlan) -> ProviderConfigView {
     .config
 }
 
-fn value<'a>(view: &'a ProviderConfigView, key: &str) -> &'a ConfigValue {
+pub(super) fn value<'a>(view: &'a ProviderConfigView, key: &str) -> &'a ConfigValue {
     view.values
         .iter()
         .find(|value| value.key == key)
         .unwrap_or_else(|| panic!("no value for {key}"))
 }
 
-fn key<'a>(view: &'a ProviderConfigView, name: &str) -> &'a ConfigManagedKey {
+pub(super) fn key<'a>(view: &'a ProviderConfigView, name: &str) -> &'a ConfigManagedKey {
     view.managed_keys
         .iter()
         .find(|key| key.key == name)
         .unwrap_or_else(|| panic!("no managed key for {name}"))
 }
 
-fn preview(plan: &ProfilePlan, edits: Vec<ConfigEdit>) -> Result<ProviderConfigPreview> {
+pub(super) fn preview(plan: &ProfilePlan, edits: Vec<ConfigEdit>) -> Result<ProviderConfigPreview> {
     plan.preview(&ProviderConfigPreviewRequest {
         edits,
         reset: false,
@@ -72,7 +72,7 @@ fn preview(plan: &ProfilePlan, edits: Vec<ConfigEdit>) -> Result<ProviderConfigP
     })
 }
 
-const CODEX_CONFIG: &str = r#"# Codex profile, kept by hand.
+pub(super) const CODEX_CONFIG: &str = r#"# Codex profile, kept by hand.
 model = "gpt-6-astra" # base model
 model_reasoning_effort = "medium"
 approval_policy = "on-request"
