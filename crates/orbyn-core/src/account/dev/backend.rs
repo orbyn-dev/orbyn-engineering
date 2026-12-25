@@ -170,8 +170,9 @@ impl AccountApi for DevAccount {
     async fn second_factor(&self, code: &str) -> Result<SignInOutcome, DeviceError> {
         let mut state = self.lock();
         let normalized = code.replace('-', "").to_ascii_uppercase();
-        if state.pending_second_factor.is_some() && SECOND_FACTOR.contains(&normalized.as_str()) {
-            let email = state.pending_second_factor.take().unwrap_or_default();
+        if SECOND_FACTOR.contains(&normalized.as_str())
+            && let Some(email) = state.pending_second_factor.take()
+        {
             state.session = Some(email.clone());
             Ok(SignInOutcome::Signed(session(&email)))
         } else {

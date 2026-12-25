@@ -478,7 +478,7 @@ impl Server {
                         let held = zone.records.get(id);
                         let has = held.map(|r| r["version"].clone());
                         let wants = change["expected_version"].clone();
-                        (has.clone().unwrap_or(Value::Null) != wants)
+                        (has.unwrap_or(Value::Null) != wants)
                             .then(|| json!({ "record_id": id, "server_record": held }))
                     })
                     .collect();
