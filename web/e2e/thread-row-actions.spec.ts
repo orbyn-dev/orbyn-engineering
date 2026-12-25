@@ -24,6 +24,16 @@ const shown = async (row: Locator) => (await strip(row).evaluate((element) => {
   return style.visibility === "visible" && style.opacity === "1";
 }));
 
+// Tab into the tree until a thread row has focus, and tag it so the locator keeps naming it after :focus leaves.
+async function focusFirstThreadRow(page: Page): Promise<Locator> {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const focused = page.locator("a.thread-row:focus");
+  for (let presses = 0; presses < 60 && (await focused.count()) === 0; presses += 1) await page.keyboard.press("Tab");
+  await expect(focused).toHaveCount(1);
+  await focused.first().evaluate((element) => element.setAttribute("data-probe-row", ""));
+  return page.locator("a.thread-row[data-probe-row]");
+}
+
 test("shell-thread-row-actions: Snooze and Settle appear on hover and on keyboard focus, and go away when the pointer or focus leaves", async ({ page }) => {
   const rows = await open(page, 1400);
   const row = rows.nth(1);
@@ -38,13 +48,7 @@ test("shell-thread-row-actions: Snooze and Settle appear on hover and on keyboar
   await expect(row.getByRole("button", { name: "Snooze thread" })).toBeHidden();
 
   // Keyboard: Tab into the tree until a thread row has focus. Its strip shows, and it goes away when focus leaves the row.
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  const focused = page.locator("a.thread-row:focus");
-  for (let presses = 0; presses < 60 && (await focused.count()) === 0; presses += 1) await page.keyboard.press("Tab");
-  await expect(focused).toHaveCount(1);
-  // Tag the row, so the locator keeps naming it after it loses :focus (a bare `:focus` locator would match nothing, and the hidden check would pass for the wrong reason).
-  await focused.first().evaluate((element) => element.setAttribute("data-probe-row", ""));
-  const active = page.locator("a.thread-row[data-probe-row]");
+  const active = await focusFirstThreadRow(page);
   await expect(active.getByRole("button", { name: "Snooze thread" })).toBeVisible();
   await expect(active.getByRole("button", { name: "Settle thread" })).toBeVisible();
   await active.evaluate((element) => (element as HTMLElement).blur());
@@ -81,12 +85,7 @@ for (const motion of ["no-preference", "reduce"] as const) {
   test(`shell-thread-row-actions: Tab from a focused row reaches Snooze then Settle and Shift+Tab walks back, with ${motion === "reduce" ? "reduced" : "full"} motion`, async ({ page }) => {
     const rows = await open(page, 1400, "/%23/threads/t-done", motion);
     await expect(rows.nth(1)).toBeVisible();
-    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-    const focused = page.locator("a.thread-row:focus");
-    for (let presses = 0; presses < 60 && (await focused.count()) === 0; presses += 1) await page.keyboard.press("Tab");
-    await expect(focused).toHaveCount(1);
-    await focused.first().evaluate((element) => element.setAttribute("data-probe-row", ""));
-    const row = page.locator("a.thread-row[data-probe-row]");
+    const row = await focusFirstThreadRow(page);
     const snooze = row.getByRole("button", { name: "Snooze thread" });
     const settle = row.getByRole("button", { name: "Settle thread" });
     await expect(snooze).toBeVisible();
