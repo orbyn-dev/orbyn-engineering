@@ -2,9 +2,9 @@ import { useState } from "react";
 import { ApiFailure } from "../api";
 import { useAsync } from "../../../lib/useAsync";
 import { ErrorState, Loading } from "../../../product/ui/states";
-import { BytesFallback } from "./FileMedia";
+import { BytesFallback } from "../../../product/filePreview/FileMedia";
 import { rawUrl } from "../../../product/media/media";
-import { MAX_ARCHIVE_BYTES } from "./zipArchive";
+import { MAX_ARCHIVE_BYTES } from "../../../product/filePreview/zipArchive";
 import {
   MAX_COLUMNS_PER_SHEET,
   MAX_ROWS_PER_SHEET,
@@ -15,7 +15,7 @@ import {
   type OfficeResponse,
   type OfficeSheet,
   type XlsxDocument,
-} from "./office";
+} from "../../../product/filePreview/office";
 import { formatBytes } from "../../../lib/format";
 
 /**
@@ -54,7 +54,7 @@ export function runInWorker(request: OfficeRequest, signal: AbortSignal): Promis
     let worker: Worker;
     try {
       if (typeof Worker === "undefined") throw new Error("no Worker");
-      worker = new Worker(new URL("./office.worker.ts", import.meta.url), { type: "module" });
+      worker = new Worker(new URL("../../../product/filePreview/office.worker.ts", import.meta.url), { type: "module" });
     } catch {
       // No Worker, or a worker-src policy that refuses this one: the document
       // cannot be read on this page, which is not an unexpected failure.

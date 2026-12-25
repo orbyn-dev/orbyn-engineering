@@ -12,7 +12,7 @@ import { chipId, fileExcerpt, languageForPath } from "../../../product/composer/
 import { Button, IconButton } from "../../../ui/controls";
 import { Empty, ErrorState, Loading } from "../../../product/ui/states";
 import { DocumentViewer, officeKind } from "./DocumentViewer";
-import { FileBytes, FileMedia } from "./FileMedia";
+import { FileBytes, FileMedia } from "../../../product/filePreview/FileMedia";
 import { mediaKind, rawUrl } from "../../../product/media/media";
 import { FilePreview, previewKind } from "./FilePreview";
 import { ZipViewer, isZipPath } from "./ZipViewer";
