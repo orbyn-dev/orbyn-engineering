@@ -393,15 +393,6 @@ pub fn mode_env(id: &str, mode: PermissionMode) -> &'static [(&'static str, &'st
     }
 }
 
-pub fn npm_package(_id: &str) -> Option<&'static str> {
-    None
-}
-
-/// DeepSeek is an external npm CLI; its install plan and vendor page live with the other external engines.
-pub fn manual_hint(_id: &str) -> Option<&'static str> {
-    None
-}
-
 pub fn effort_launch(id: &str) -> Option<&'static EffortLaunch> {
     (id == "cline").then_some(&CLINE_THINKING)
 }
