@@ -98,8 +98,10 @@ function Notebook({
 }) {
   const cells = useMemo<NotebookCell[] | null>(() => {
     try {
-      const parsed = JSON.parse(text) as { cells?: NotebookCell[] };
-      return parsed.cells ?? null;
+      const parsed = JSON.parse(text) as { cells?: unknown } | null;
+      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.cells)) return null;
+      if (!parsed.cells.every((cell) => cell !== null && typeof cell === "object")) return null;
+      return parsed.cells as NotebookCell[];
     } catch {
       return null;
     }

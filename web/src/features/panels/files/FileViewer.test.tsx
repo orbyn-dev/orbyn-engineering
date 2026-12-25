@@ -331,4 +331,11 @@ it("derives clean FileBody updates in a single render and preserves dirty drafts
   nextRevision = "r5";
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(puts[1]).toEqual({ path: "notes.md", content: "# V2\ndraft!", base_revision: "r4" }));
+
+  // Reverting back to the stale pre-save file.content while file prop has not yet reloaded keeps Save enabled.
+  await user.click(screen.getByRole("radio", { name: "Edit" }));
+  const box = screen.getByRole("textbox", { name: "Edit notes.md" });
+  await user.clear(box);
+  await user.type(box, "# V3\n");
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 });
