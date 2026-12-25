@@ -717,9 +717,8 @@ async fn the_key_is_in_no_file_env_argv_or_log() {
     assert!(!log.is_empty(), "the service logged something");
     assert!(!log.contains(&key), "the service log holds the key");
     // The token is on disk for the CLI; the key must not travel with it.
-    let handle =
-        std::fs::read_to_string(f.dir.path().join("data/service.json")).unwrap_or_default();
-    assert!(handle.is_empty() || !handle.contains("person"));
+    let handle = std::fs::read_to_string(f.dir.path().join("data/service.json")).unwrap();
+    assert!(!handle.is_empty() && !handle.contains("person") && !handle.contains(&key));
 }
 
 /// Probe every Person route with only the service token. Keyed calls with fake ids can return handler errors,

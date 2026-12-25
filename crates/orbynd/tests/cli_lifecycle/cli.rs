@@ -335,8 +335,9 @@ async fn start_leaves_a_service_running_after_it_exits() {
     let found: Value =
         serde_json::from_str(&std::fs::read_to_string(data.join("service.json")).unwrap()).unwrap();
     let pid = found["pid"].as_u64().unwrap().to_string();
-    let status = run(&data, &["status", "--json"]).await;
-    assert!(stdout(&status).contains("running") || status.status.success());
+    let status = parsed(&run(&data, &["status", "--json"]).await);
+    assert_eq!(status["pid"], found["pid"]);
+    assert_eq!(status["url"], found["url"]);
     Command::new("kill").arg(&pid).status().unwrap();
 }
 
@@ -711,10 +712,9 @@ fn a_service_dry_run_says_what_it_would_do_and_does_nothing() {
     let plan: Value = serde_json::from_str(stdout(&output).trim()).unwrap();
     assert!(!plan["steps"].as_array().unwrap().is_empty());
     assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0);
-    if let Some(file) = plan["file"].as_str() {
-        assert!(std::path::Path::new(file).starts_with(&home));
-        assert!(plan["text"].as_str().unwrap().contains("service"));
-    }
+    let file = plan["file"].as_str().unwrap();
+    assert!(std::path::Path::new(file).starts_with(&home), "{plan}");
+    assert!(plan["text"].as_str().unwrap().contains("service"), "{plan}");
     let output = orbyn_with(&data, &["service", "uninstall", "--dry-run"], env);
     assert!(stdout(&output).contains("Would"));
 }

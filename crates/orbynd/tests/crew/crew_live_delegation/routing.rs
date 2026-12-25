@@ -188,7 +188,6 @@ async fn chief_delegation_drains_queue_executes_real_worker_and_streams_updates(
 
     super::delegate(&service, &thread, "Builder", "inspect project files").await;
 
-    let mut updates = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     let final_frame = loop {
         let remaining = deadline
@@ -198,7 +197,6 @@ async fn chief_delegation_drains_queue_executes_real_worker_and_streams_updates(
             .await
             .expect("SSE stream timed out")
             .expect("SSE stream closed unexpectedly");
-        updates.push(frame.clone());
         if frame["bots"].as_array().is_some_and(|list| {
             list.iter().any(|bot| {
                 bot["bot_id"] == "builder"
@@ -210,10 +208,6 @@ async fn chief_delegation_drains_queue_executes_real_worker_and_streams_updates(
             break frame;
         }
     };
-    assert!(
-        !updates.is_empty(),
-        "expected live SSE updates for bot execution"
-    );
     let sse_bot = final_frame["bots"]
         .as_array()
         .unwrap()

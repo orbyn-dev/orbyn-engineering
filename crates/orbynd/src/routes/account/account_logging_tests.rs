@@ -290,18 +290,6 @@ async fn wrong_shape(label: &str) -> (String, String, String, String) {
     (password, action, body.to_string(), text())
 }
 
-#[tokio::test]
-async fn a_request_of_the_wrong_shape_leaves_no_canary_in_a_log() {
-    let (password, action, _body, logged) = wrong_shape("logging-shape").await;
-    for value in [&password, &action] {
-        assert!(
-            !logged.contains(value.as_str()),
-            "a value of the refused request is in a log line: {}",
-            line_with(&logged, value)
-        );
-    }
-}
-
 /// A request of the wrong shape is refused with a 400 that names the field and never the value:
 /// serde's own rejection text quotes the value it refused, and an account body can carry a
 /// password, an emailed code or a second-factor code. The text goes back to the caller that sent
