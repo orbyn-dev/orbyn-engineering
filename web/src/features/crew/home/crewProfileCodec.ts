@@ -209,8 +209,8 @@ export function toWireBot(role: CrewRoleConfig): CrewBotConfig {
   };
 }
 
-export const isLegacyDefaultBabyBoss = (defaultFaceStyle: BotFaceStyle, roles: readonly CrewRoleConfig[]) =>
-  defaultFaceStyle === "baby_boss" && roles.every((r) => r.faceStyle === "baby_boss" && !r.savedFace && r.sunglasses === undefined);
+export const isLegacyDefaultBabyBoss = (defaultFaceStyle: BotFaceStyle, roles: readonly CrewRoleConfig[], explicit?: boolean) =>
+  !explicit && defaultFaceStyle === "baby_boss" && roles.every((r) => r.faceStyle === "baby_boss" && !r.savedFace && r.sunglasses === undefined);
 
 const toWireBotSunglasses = (roles: readonly CrewRoleConfig[]): Record<string, boolean> =>
   Object.fromEntries(roles.filter((r) => typeof r.sunglasses === "boolean").map((r) => [r.id, r.sunglasses!]));
@@ -261,7 +261,7 @@ export function fromWireGlobalSettings(
   wire: CrewGlobalSettings,
   current: CrewGlobalDefaults,
 ): CrewGlobalDefaults {
-  const defaultFaceStyle = isBotFaceStyle(wire.default_face_style)
+  const defaultFaceStyle: BotFaceStyle = isBotFaceStyle(wire.default_face_style)
     ? wire.default_face_style
     : DEFAULT_BOT_FACE_STYLE;
   const existingById = new Map(current.roles.map((r) => [r.id, r]));
@@ -269,18 +269,18 @@ export function fromWireGlobalSettings(
     wire.default_roster.length > 0
       ? wire.default_roster.map((bot) => fromWireBot(bot, existingById.get(bot.id), defaultFaceStyle, wire.bot_sunglasses?.[bot.id]))
       : current.roles.map((r) => ({ ...r }));
-  const legacy = isLegacyDefaultBabyBoss(defaultFaceStyle, roles);
-  const nextRoles = legacy ? roles.map((r) => ({ ...r, faceStyle: DEFAULT_BOT_FACE_STYLE })) : roles;
+  const faceStyleExplicit = isBotFaceStyle(wire.default_face_style) || current.defaultFaceStyleExplicit === true;
   return {
     defaultThreadMode: wire.default_thread_mode,
     chiefCommsMode: wire.chief_comms_mode === "tool_only" ? "tool_only" : "standard",
     autoSetupProjects: wire.auto_setup_new_projects,
     botAnimations: fromWireAnim(wire.bot_animations),
-    defaultFaceStyle: legacy ? DEFAULT_BOT_FACE_STYLE : defaultFaceStyle,
+    defaultFaceStyle,
+    ...(faceStyleExplicit ? { defaultFaceStyleExplicit: true } : {}),
     maxParallelBots: Math.min(8, Math.max(1, wire.max_parallel_bots)),
     turnLimit: Math.max(1, Math.round(wire.turn_budget)),
     worktreeCleanup: fromWireCleanup(wire.cleanup_worktrees, current.worktreeCleanup),
-    roles: nextRoles,
+    roles,
   };
 }
 

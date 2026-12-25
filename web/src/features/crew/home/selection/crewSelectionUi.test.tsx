@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BotSelectionView } from "../../../../generated/BotSelectionView";
 import type { EngineModels, EngineStatus, Project } from "../../../../api/types";
 import { useModelStore } from "../../../../product/state/modelStore";
@@ -181,6 +181,10 @@ describe("Crew setup selection save", () => {
       projects: { data: [project], error: null, loading: false },
       engines: { data: [engine("claude", "Claude Code"), engine("codex", "Codex")], error: null, loading: false },
     });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("blocks a silent save while ambiguous, then saves the profile and PUTs a v2 record with the chosen effort", async () => {
@@ -390,6 +394,10 @@ describe("Crew settings global default-roster selection", () => {
       projects: { data: [project], error: null, loading: false },
       engines: { data: [engine("claude", "Claude Code")], error: null, loading: false },
     });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("only migrates a legacy global selection after leaving an unavailable project for All projects", async () => {

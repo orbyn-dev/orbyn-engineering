@@ -99,19 +99,23 @@ function CandidateDetail({ candidate }: { candidate: CrewRealityCandidate }): JS
 function RealityRunCard({ projectId, run, write, busy }: { projectId: string; run: CrewRealityRun; write: Write; busy: boolean }): JSX.Element {
   const api = crewNextGenApi(projectId);
   const [inspectedId, setInspectedId] = useState<string | null>(null);
-  const [inspectedRun, setInspectedRun] = useState<CrewRealityRun>(run);
+  const [inspectedOverride, setInspectedOverride] = useState<{ base: CrewRealityRun; run: CrewRealityRun } | null>(null);
   const [binding, setBinding] = useState<RealityBindingSummary | null>(null);
   const [bindComparisonId, setBindComparisonId] = useState("");
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [importComparisonId, setImportComparisonId] = useState("");
   const [gateProfileText, setGateProfileText] = useState("");
   const [gateError, setGateError] = useState<string | null>(null);
-  const current = inspectedRun.id === run.id ? inspectedRun : run;
+  const current = inspectedOverride && inspectedOverride.base === run ? inspectedOverride.run : run;
   const inspected = current.candidates.find((candidate) => candidate.id === inspectedId) ?? null;
   const proposed = current.status === "proposed";
   const inspect = (candidateId: string) => {
     setInspectedId(candidateId);
-    void write(async () => { setInspectedRun(await api.getRealityRun(run.id)); });
+    const base = run;
+    void write(async () => {
+      const fresh = await api.getRealityRun(run.id);
+      setInspectedOverride({ base, run: fresh });
+    });
   };
   const bind = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -125,8 +129,10 @@ function RealityRunCard({ projectId, run, write, busy }: { projectId: string; ru
     if (gateProfileText.trim()) {
       try { gateProfile = JSON.parse(gateProfileText) as GateProfile; } catch { setGateError("Gate profile must be valid JSON."); return; }
     }
+    const base = run;
     void write(async () => {
-      setInspectedRun(await api.importRealityMeasurements(run.id, { comparisonId: importComparisonId.trim(), ...(gateProfile ? { gateProfile } : {}) }));
+      const fresh = await api.importRealityMeasurements(run.id, { comparisonId: importComparisonId.trim(), ...(gateProfile ? { gateProfile } : {}) });
+      setInspectedOverride({ base, run: fresh });
       setBinding(null);
     });
   };
