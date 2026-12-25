@@ -88,11 +88,11 @@ impl Core {
     ) -> Result<SessionDeliverable> {
         self.crew_preview_only()?;
         let thread = self.deliverable_thread(thread_id)?;
-        let goal = self.store.crew_goal(thread_id).ok().flatten();
+        let goal = self.store.crew_goal(thread_id)?;
         let path = validate_deliverable_path(&request.path)?;
         let producing = producing_facts(self, &thread, goal.as_ref(), &request.task_id)?;
-        let observed = observed_paths(self, &producing.task_id);
-        let scope = write_scope_patterns(self, &producing.task_id);
+        let observed = observed_paths(self, &producing.task_id)?;
+        let scope = write_scope_patterns(self, &producing.task_id)?;
         let eligible = observed.iter().any(|observed| observed == &path)
             || scope.iter().any(|pattern| paths_overlap(pattern, &path));
         if !eligible {
@@ -126,6 +126,66 @@ impl Core {
             size,
             selected_by,
         })?;
-        Ok(derive_one(self, &thread, goal.as_ref(), &row))
+        derive_one(self, &thread, goal.as_ref(), &row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::CoreConfig;
+    use crate::store::{NewProject, NewThread};
+    use crate::testing::TempDir;
+
+    #[test]
+    fn deliverable_reads_propagate_store_errors_instead_of_swallowing() {
+        let dir = TempDir::new();
+        let proj = dir.path().join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let mut config = CoreConfig::new(dir.path().join("data"), "http://127.0.0.1:1".into());
+        config.crew_preview = true;
+        let core = Core::open(config).unwrap();
+        let project = core
+            .store
+            .add_project(NewProject {
+                path: &proj.to_string_lossy(),
+                name: "proj",
+                is_git: false,
+                managed: false,
+                scratch: false,
+            })
+            .unwrap();
+        let thread = core
+            .store
+            .create_thread(NewThread {
+                project_id: project.id.clone(),
+                title: "Lead".into(),
+                engine: "alpha".into(),
+                model: None,
+                cwd: proj.to_string_lossy().into_owned(),
+                worktree: None,
+                skill_profile: None,
+                parent_thread_id: None,
+                relation: None,
+                scratch: false,
+            })
+            .unwrap();
+        let db_path = core.config.data_dir.join("orbyn.sqlite3");
+        rusqlite::Connection::open(&db_path)
+            .unwrap()
+            .execute_batch(
+                "DROP TABLE crew_deliverables; DROP TABLE crew_runs; DROP TABLE crew_leases; DROP TABLE crew_evidence; DROP TABLE crew_goals;",
+            )
+            .unwrap();
+
+        assert!(deliverable_rows(&core, &thread, None).is_err());
+        assert!(observed_paths(&core, "task-1").is_err());
+        assert!(write_scope_patterns(&core, "task-1").is_err());
+        assert!(facts::verification_labels(&core, None, "task-1", "deadbeef").is_err());
+        let req = PresentDeliverableRequest {
+            task_id: "task-1".into(),
+            path: "README.md".into(),
+        };
+        assert!(core.crew_present_deliverable(&thread.id, &req).is_err());
     }
 }

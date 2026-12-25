@@ -220,7 +220,7 @@ impl Core {
             profile.as_ref(),
             &task_workers,
             &checkpoints,
-        );
+        )?;
         let notices = collect_notices(NoticeInputs {
             core: self,
             thread_id,
