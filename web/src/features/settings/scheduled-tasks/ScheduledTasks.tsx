@@ -546,7 +546,7 @@ export function ScheduledTasksPage() {
                       checked={task.enabled}
                       onChange={(checked) => void act(setScheduledTaskEnabled(task.id, checked))}
                       label={`Enable ${task.name}`}
-                      className="setting-toggle-bare"
+                      hideLabel
                     />
                   </span>
                   <span role="cell" className="task-actions">

@@ -113,8 +113,8 @@ export function PermissionsSafetySection() {
           <LinkButton small href={routeHref({ name: "plugins", plugin: "snap_shot" })} onClick={go({ name: "plugins", plugin: "snap_shot" })}>Snap Shot</LinkButton>
         </SettingRow>
         {computerUse ? <>
-          <SettingRow title="Auto-pause on pointer movement" description="Pause active desktop automation immediately when you move the mouse or press a key."><ToggleSwitch className="setting-toggle-bare" label="Auto-pause on pointer movement" checked={computerUse.pointer_pause} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ pointer_pause: checked })} /></SettingRow>
-          <SettingRow title="Double-Esc panic abort" description="Press Escape twice to abort any active Computer Use sequence."><ToggleSwitch className="setting-toggle-bare" label="Double-Esc panic abort" checked={computerUse.double_esc_abort} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ double_esc_abort: checked })} /></SettingRow>
+          <SettingRow title="Auto-pause on pointer movement" description="Pause active desktop automation immediately when you move the mouse or press a key."><ToggleSwitch hideLabel label="Auto-pause on pointer movement" checked={computerUse.pointer_pause} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ pointer_pause: checked })} /></SettingRow>
+          <SettingRow title="Double-Esc panic abort" description="Press Escape twice to abort any active Computer Use sequence."><ToggleSwitch hideLabel label="Double-Esc panic abort" checked={computerUse.double_esc_abort} disabled={savingComputerUse} onChange={(checked) => handleSafetyToggle({ double_esc_abort: checked })} /></SettingRow>
         </> : null}
         {pluginsError ? <SettingsBanner tone="err">{pluginsError.message}</SettingsBanner> : null}
       </SettingGroup>

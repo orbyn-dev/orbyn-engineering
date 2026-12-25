@@ -110,7 +110,7 @@ export function SecretsSection() {
             checked={settings.terminal}
             onChange={(checked) => void quiet(changeSecretSurfaces({ terminal: checked }))}
             label="Terminal blocks"
-            className="setting-toggle-bare"
+            hideLabel
           />
         </SettingRow>
         <SettingRow
@@ -189,7 +189,7 @@ export function SecretsSection() {
                 checked={format.enabled}
                 onChange={(checked) => (checked ? void quiet(changeSecretFormat(format.id, true)) : setTurningOff(format))}
                 label={format.label}
-                className="setting-toggle-bare"
+                hideLabel
               />
             </SettingRow>
           ))}
