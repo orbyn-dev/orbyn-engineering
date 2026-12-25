@@ -2,14 +2,9 @@ import { ChevronRight, FileCode2, Minus, Plus, Undo2 } from "lucide-react";
 import type { FileDiff } from "../../../../generated/FileDiff";
 import { IconButton } from "../../../../ui/controls";
 import { FileTypeIcon } from "../../../content";
-import { nameOf } from "../../session/codeSession";
+import { nameOf, parentDirOf } from "../../session/codeSession";
 import { canDiscardWorktreeFile, vcsBadgeFor, type DiffScope } from "./sourceControlApi";
 import "./sourceControl.css";
-
-function parentDirOf(path: string): string {
-  const idx = path.lastIndexOf("/");
-  return idx > 0 ? path.slice(0, idx) : "";
-}
 
 export interface ChangeSectionProps {
   scope: DiffScope;

@@ -82,6 +82,10 @@ function recover(tab: SavedTab, file?: FileContent): Document | null {
 }
 
 export const nameOf = (path: string) => path.split("/").pop() || path;
+export const parentDirOf = (path: string): string => {
+  const idx = path.lastIndexOf("/");
+  return idx > 0 ? path.slice(0, idx) : "";
+};
 export const errorText = (error: unknown) => error instanceof Error ? error.message : "Could not complete this action.";
 export const rootKey = (root: CodeRoot) => JSON.stringify([root.projectId, root.repoId, root.worktreeId, root.revision]);
 
