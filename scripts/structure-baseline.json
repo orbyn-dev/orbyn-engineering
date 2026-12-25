@@ -23,7 +23,6 @@
     "crates/orbyn-core/src/agents/driver/codex/events.rs": 645,
     "crates/orbyn-core/src/agents/driver/host/delta/cursor_delta/mod.rs": 720,
     "crates/orbyn-core/src/agents/driver/host/delta/cursor_delta/tests.rs": 1261,
-    "crates/orbyn-core/src/agents/driver/host/delta/muse_delta.rs": 632,
     "crates/orbyn-core/src/agents/driver/host/tests/acp.rs": 990,
     "crates/orbyn-core/src/agents/driver/host/tests/cursor.rs": 950,
     "crates/orbyn-core/src/agents/driver/host/tests/pi.rs": 959,

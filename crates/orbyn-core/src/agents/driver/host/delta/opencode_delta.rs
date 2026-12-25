@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use orbyn_contracts::{AgUiEvent, ThreadUsage};
 use serde_json::{Value, json};
 
+use super::TurnState;
 use crate::agents::driver::EngineEvent;
 
 #[path = "opencode_delta_compaction.rs"]
@@ -40,13 +41,9 @@ fn capped_progress(text: &str) -> String {
 /// One OpenCode run's events in order.
 #[derive(Default)]
 pub(crate) struct OpenCodeMapper {
-    text: Option<String>,
-    reasoning: Option<String>,
+    turn: TurnState,
     /// Tool name by call id, from `session.tool.input.started`.
     names: BTreeMap<String, String>,
-    /// Open tool calls in start order, for a run that ends mid-tool.
-    tools: Vec<(String, String)>,
-    completed: BTreeSet<String>,
     streamed_text: BTreeSet<String>,
     streamed_reasoning: BTreeSet<String>,
     /// Cumulative usage from `session.usage.updated`, authoritative when present.
@@ -148,15 +145,15 @@ impl OpenCodeMapper {
         match field(update, "type") {
             Some("session.text.started") => {
                 let id = self.message_id("text", data);
-                self.close_reasoning(&mut events);
-                self.open_text(id, &mut events);
+                self.turn.close_reasoning(&mut events);
+                self.turn.open_text(id, &mut events);
             }
             Some("session.text.delta") => {
                 let id = self.message_id("text", data);
                 if let Some(delta) = field(data, "delta").filter(|text| !text.is_empty()) {
                     self.streamed_text.insert(id.clone());
-                    self.close_reasoning(&mut events);
-                    self.open_text(id.clone(), &mut events);
+                    self.turn.close_reasoning(&mut events);
+                    self.turn.open_text(id.clone(), &mut events);
                     events.push(
                         AgUiEvent::TextMessageContent {
                             message_id: id,
@@ -171,7 +168,7 @@ impl OpenCodeMapper {
                 if self.streamed_text.insert(id.clone())
                     && let Some(text) = field(data, "text").filter(|text| !text.is_empty())
                 {
-                    self.open_text(id.clone(), &mut events);
+                    self.turn.open_text(id.clone(), &mut events);
                     events.push(
                         AgUiEvent::TextMessageContent {
                             message_id: id.clone(),
@@ -180,21 +177,21 @@ impl OpenCodeMapper {
                         .into(),
                     );
                 }
-                if self.text.as_deref() == Some(id.as_str()) {
-                    self.close_text(&mut events);
+                if self.turn.text.as_deref() == Some(id.as_str()) {
+                    self.turn.close_text(&mut events);
                 }
             }
             Some("session.reasoning.started") => {
                 let id = self.message_id("reasoning", data);
-                self.close_text(&mut events);
-                self.open_reasoning(id, &mut events);
+                self.turn.close_text(&mut events);
+                self.turn.open_reasoning(id, &mut events);
             }
             Some("session.reasoning.delta") => {
                 let id = self.message_id("reasoning", data);
                 if let Some(delta) = field(data, "delta").filter(|text| !text.is_empty()) {
                     self.streamed_reasoning.insert(id.clone());
-                    self.close_text(&mut events);
-                    self.open_reasoning(id.clone(), &mut events);
+                    self.turn.close_text(&mut events);
+                    self.turn.open_reasoning(id.clone(), &mut events);
                     events.push(
                         AgUiEvent::ReasoningMessageContent {
                             message_id: id,
@@ -209,7 +206,7 @@ impl OpenCodeMapper {
                 if self.streamed_reasoning.insert(id.clone())
                     && let Some(text) = field(data, "text").filter(|text| !text.is_empty())
                 {
-                    self.open_reasoning(id.clone(), &mut events);
+                    self.turn.open_reasoning(id.clone(), &mut events);
                     events.push(
                         AgUiEvent::ReasoningMessageContent {
                             message_id: id.clone(),
@@ -218,8 +215,8 @@ impl OpenCodeMapper {
                         .into(),
                     );
                 }
-                if self.reasoning.as_deref() == Some(id.as_str()) {
-                    self.close_reasoning(&mut events);
+                if self.turn.reasoning.as_deref() == Some(id.as_str()) {
+                    self.turn.close_reasoning(&mut events);
                 }
             }
             Some("session.tool.input.started") => {
@@ -320,22 +317,8 @@ impl OpenCodeMapper {
     /// What closes at the end of a run: open messages, every tool left open, then usage once.
     /// A compaction that only started is left running: the run end never invents a checkpoint.
     pub(crate) fn finish(&mut self) -> Vec<EngineEvent> {
-        let mut events = Vec::new();
-        self.close_text(&mut events);
-        self.close_reasoning(&mut events);
-        for (call_id, _) in std::mem::take(&mut self.tools) {
-            self.completed.insert(call_id.clone());
-            events.push(
-                AgUiEvent::ToolCallEnd {
-                    tool_call_id: call_id,
-                }
-                .into(),
-            );
-        }
-        if let Some(event) = self.usage_event() {
-            events.push(event);
-        }
-        events
+        let usage = self.usage_event();
+        self.turn.finish_open(usage)
     }
 
     fn message_id(&self, kind: &str, data: &Value) -> String {
@@ -348,16 +331,18 @@ impl OpenCodeMapper {
         let Some(call_id) = field(data, "id").filter(|id| !id.is_empty()) else {
             return;
         };
-        if self.completed.contains(call_id) || self.tools.iter().any(|(open, _)| open == call_id) {
+        if self.turn.completed.contains(call_id)
+            || self.turn.tools.iter().any(|open| open == call_id)
+        {
             return;
         }
-        self.close_turn(events);
+        self.turn.close_turn(events);
         let name = self
             .names
             .get(call_id)
             .cloned()
             .unwrap_or_else(|| "tool".to_owned());
-        self.tools.push((call_id.to_owned(), name.clone()));
+        self.turn.tools.push(call_id.to_owned());
         events.push(
             AgUiEvent::ToolCallStart {
                 tool_call_id: call_id.to_owned(),
@@ -379,17 +364,16 @@ impl OpenCodeMapper {
         let Some(call_id) = field(data, "id").filter(|id| !id.is_empty()) else {
             return;
         };
-        if !self.completed.insert(call_id.to_owned()) {
+        if !self.turn.completed.insert(call_id.to_owned()) {
             return;
         }
-        self.close_turn(events);
-        if !self.tools.iter().any(|(open, _)| open == call_id) {
+        self.turn.close_turn(events);
+        if !self.turn.tools.iter().any(|open| open == call_id) {
             let name = self
                 .names
                 .get(call_id)
                 .cloned()
                 .unwrap_or_else(|| "tool".to_owned());
-            self.tools.push((call_id.to_owned(), name.clone()));
             events.push(
                 AgUiEvent::ToolCallStart {
                     tool_call_id: call_id.to_owned(),
@@ -398,7 +382,7 @@ impl OpenCodeMapper {
                 .into(),
             );
         }
-        self.tools.retain(|(open, _)| open != call_id);
+        self.turn.tools.retain(|open| open != call_id);
         events.push(
             AgUiEvent::ToolCallEnd {
                 tool_call_id: call_id.to_owned(),
@@ -440,53 +424,6 @@ impl OpenCodeMapper {
                 .into(),
             );
         }
-    }
-
-    fn open_text(&mut self, message_id: String, events: &mut Vec<EngineEvent>) {
-        if self.text.as_deref() == Some(message_id.as_str()) {
-            return;
-        }
-        self.close_text(events);
-        self.text = Some(message_id.clone());
-        events.push(
-            AgUiEvent::TextMessageStart {
-                message_id,
-                role: "assistant".into(),
-            }
-            .into(),
-        );
-    }
-
-    fn close_text(&mut self, events: &mut Vec<EngineEvent>) {
-        if let Some(message_id) = self.text.take() {
-            events.push(AgUiEvent::TextMessageEnd { message_id }.into());
-        }
-    }
-
-    fn open_reasoning(&mut self, message_id: String, events: &mut Vec<EngineEvent>) {
-        if self.reasoning.as_deref() == Some(message_id.as_str()) {
-            return;
-        }
-        self.close_reasoning(events);
-        self.reasoning = Some(message_id.clone());
-        events.push(
-            AgUiEvent::ReasoningMessageStart {
-                message_id,
-                role: "reasoning".into(),
-            }
-            .into(),
-        );
-    }
-
-    fn close_reasoning(&mut self, events: &mut Vec<EngineEvent>) {
-        if let Some(message_id) = self.reasoning.take() {
-            events.push(AgUiEvent::ReasoningMessageEnd { message_id }.into());
-        }
-    }
-
-    fn close_turn(&mut self, events: &mut Vec<EngineEvent>) {
-        self.close_text(events);
-        self.close_reasoning(events);
     }
 
     fn usage_event(&mut self) -> Option<EngineEvent> {

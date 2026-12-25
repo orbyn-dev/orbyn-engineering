@@ -1,24 +1,10 @@
 //! Pi compaction mapping tests (R2): covered-item derivation fields and reported/estimated tokens.
 
 use super::PiMapper;
+use super::tests::events_of;
 use crate::agents::driver::EngineEvent;
 use orbyn_contracts::AgUiEvent;
 use serde_json::{Value, json};
-
-/// Every non-response Pi event a recorded transcript sent, in order.
-fn events_of(name: &str) -> Vec<Value> {
-    let path = format!(
-        "{}/../../engine-host/test/fixtures/pi/{name}.ndjson",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
-    text.lines()
-        .map(|line| serde_json::from_str::<Value>(line).expect("a fixture line"))
-        .filter(|line| line["type"] == "emit_inbound")
-        .map(|line| line["frame"].clone())
-        .filter(|frame| frame["type"] != "response")
-        .collect()
-}
 
 #[test]
 fn compaction_events_and_context_window_map_cleanly() {
