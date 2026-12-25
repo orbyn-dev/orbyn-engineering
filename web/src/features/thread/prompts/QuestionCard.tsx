@@ -11,8 +11,6 @@ import { Markdown } from "../../content";
 
 const POLL_MS = 1500;
 
-const pending = (threadId: string, signal?: AbortSignal) => pendingQuestions(threadId, signal);
-
 const normalizeLabel = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
 
 function isOtherHeaderOf(prevHeader: string, candHeader: string): boolean {
@@ -185,7 +183,7 @@ function QuestionRow({
 export function QuestionCard({ threadId, waiting, worker }: { threadId: string; waiting: boolean; worker?: { bar: ReactNode } }) {
   const connection = useConnectionKind();
   const list = useAsync(`questions:${threadId}:${waiting}`, (signal) =>
-    waiting ? pending(threadId, signal) : Promise.resolve([]),
+    waiting ? pendingQuestions(threadId, signal) : Promise.resolve([]),
   );
   const first = list.data?.[0];
   /** What the service said about one request's text; a verdict is only ever read for the request it was asked about. */

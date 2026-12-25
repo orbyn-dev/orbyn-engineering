@@ -94,7 +94,7 @@ function Message({ item, live, quoteToBot }: { item: MessageItem; live: boolean;
     >
       {chief?.kind === "question" ? <div className="chief-question-card">{body}</div> : body}
       {item.done ? (
-        <MessageActions text={item.text} runId={item.runId} role="assistant" at={item.ts} done={item.role === "assistant" && item.done} quoteToBot={quoteToBot} />
+        <MessageActions text={item.text} runId={item.runId} role="assistant" at={item.ts} done={item.role === "assistant"} quoteToBot={quoteToBot} />
       ) : live ? (
         <div className="msg-streaming" aria-hidden><span className="caret" /></div>
       ) : null}
