@@ -78,8 +78,8 @@ fn probe() -> EngineProbe {
 
 /// A stub engine that counts starts and completes immediately, so wake runs settle like a
 /// silent lead turn without any provider call.
-struct CountingDriver {
-    starts: Arc<AtomicUsize>,
+pub(super) struct CountingDriver {
+    pub(super) starts: Arc<AtomicUsize>,
 }
 
 #[async_trait]
@@ -148,14 +148,14 @@ impl EngineDriver for HeldRunDriver {
     }
 }
 
-fn core_with_driver(dir: &TempDir, driver: Arc<dyn EngineDriver>) -> Arc<Core> {
+pub(super) fn core_with_driver(dir: &TempDir, driver: Arc<dyn EngineDriver>) -> Arc<Core> {
     let core = Arc::new(Core::open(test_config(dir.path().join("data"))).unwrap());
     core.engines.register(driver);
     core.runs.ensure_crew_bound(&core);
     core
 }
 
-async fn add_project_thread(
+pub(super) async fn add_project_thread(
     core: &Arc<Core>,
     dir: &TempDir,
     name: &str,
@@ -274,7 +274,7 @@ fn idle_goal() -> CrewGoal {
     .unwrap()
 }
 
-fn ci_wait_attempt() -> Value {
+pub(super) fn ci_wait_attempt() -> Value {
     json!({
         "task_id": "deliver-1",
         "step_id": "deliver",
@@ -300,7 +300,12 @@ fn record(core: &Core, project_id: &str, target: &str, edge: WakeEdge) -> WakeOb
     core.wake_observation_snapshot(project_id)
 }
 
-async fn wait_for_wake_runs(core: &Core, starts: &AtomicUsize, expected: usize, parent: &str) {
+pub(super) async fn wait_for_wake_runs(
+    core: &Core,
+    starts: &AtomicUsize,
+    expected: usize,
+    parent: &str,
+) {
     let settled = wait_until(2000, Duration::from_millis(10), || {
         let thread = core.store.thread(parent).ok()?;
         (starts.load(Ordering::SeqCst) >= expected
