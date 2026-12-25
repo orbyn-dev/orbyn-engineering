@@ -320,8 +320,8 @@ pub(crate) struct RecordedWakeObservation {
     pub suppression_reason: Option<&'static str>,
     pub outcomes: OutcomeCounts,
 }
-/// Per-project cumulative counters. `saved_chief_calls_observed` stays zero in Slice A: no enqueue
-/// is ever skipped. `redundant_candidates` is reported separately as a counterfactual signal only.
+/// Per-project cumulative counters. `redundant_candidates` is reported separately as a
+/// counterfactual signal only.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProjectCounters {
     pub automatic_candidates: u64,
@@ -339,7 +339,6 @@ pub(crate) struct ProjectCounters {
     pub suppressed_ci_rechecks: u64,
     /// Closed per-reason counts (both suppressed and not_suppressed decisions).
     pub suppression_reasons: BTreeMap<&'static str, u64>,
-    pub saved_chief_calls_observed: u64,
     last_seq: u64,
 }
 #[cfg(any(test, feature = "test-support"))]

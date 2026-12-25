@@ -92,7 +92,25 @@ impl RunManager {
             return;
         };
         let route = self.route_for_run(&thread);
-        let generation = current_generation(&self.store, thread_id, Some(run_id));
+        let generation = match current_generation(&self.store, thread_id, Some(run_id)) {
+            Ok(generation) => generation,
+            Err(error) => {
+                tracing::warn!(%error, thread = %thread_id, run = %run_id, "could not compute recovery generation");
+                let had_host_run = self
+                    .host_trigger_runs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .remove(run_id)
+                    .is_some();
+                if had_host_run {
+                    self.pending_retries
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(thread_id);
+                }
+                return;
+            }
+        };
         let episode = latest_episode(&self.store, thread_id);
         let run = self.store.run(run_id).ok();
         let host_run = self

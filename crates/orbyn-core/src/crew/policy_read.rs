@@ -47,8 +47,7 @@ pub(crate) fn worker_turns_used(launch: Option<&LaunchRead>) -> Option<u32> {
 
 /// Closed stop/pause cause for a worker, only from facts that actually distinguish it.
 /// Priority: in-memory stall pause cause, exact closed status label, then the human-stop
-/// evidence on a goal attempt. Unknown labels and interrupted-only attempts stay `None`;
-/// `paused_for_owner`/`retry_exhausted` are not derivable from this read today.
+/// evidence on a goal attempt. Unknown labels and interrupted-only attempts stay `None`.
 pub(crate) fn worker_stop_code(
     status_label: &str,
     attempt: Option<&CrewGoalAttempt>,
@@ -232,8 +231,6 @@ mod tests {
         let read = profile.policy_read();
         assert_eq!(read.saved_policy, Some(CrewExecutionPolicy::continuous()));
         assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
-        assert!(!read.fallback);
-        assert_eq!(read.turn_budget, 20);
         assert_eq!(read.chief_wake_ceiling, 20);
 
         let legacy: ProjectCrewProfile =
@@ -241,8 +238,6 @@ mod tests {
         let read = legacy.policy_read();
         assert!(read.saved_policy.is_none());
         assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
-        assert!(!read.fallback);
-        assert_eq!(read.turn_budget, 40);
         assert_eq!(read.chief_wake_ceiling, 40);
 
         let unknown: ProjectCrewProfile = serde_json::from_str(
@@ -254,15 +249,12 @@ mod tests {
         assert_eq!(saved.version, 2);
         assert_eq!(saved.mode.label(), "adaptive");
         assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
-        assert!(!read.fallback);
-        assert_eq!(read.turn_budget, 40);
         assert_eq!(read.chief_wake_ceiling, 30);
 
         profile.execution_policy = None;
         let read = profile.policy_read();
         assert!(read.saved_policy.is_none());
         assert_eq!(read.effective_policy, CrewExecutionPolicy::continuous());
-        assert!(!read.fallback);
     }
 
     #[test]

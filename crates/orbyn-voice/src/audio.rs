@@ -23,9 +23,6 @@ pub trait AudioSource: Send {
     fn stop(&mut self);
 }
 
-/// Canonical alias emphasizing input capture semantics alongside [`crate::playback::AudioOutputSink`].
-pub use AudioSource as AudioInputSource;
-
 /// Downmixes interleaved multi-channel PCM and linearly resamples it to 16 kHz mono.
 pub fn resample_to_16k_mono(interleaved: &[f32], channels: usize, from_rate_hz: u32) -> Vec<f32> {
     if interleaved.is_empty() || channels == 0 || from_rate_hz == 0 {

@@ -29,21 +29,21 @@ fn shape(value: &str, base_rev: u64) -> Value {
 /// Two workers who have written to each other, with a runtime marker in every text they wrote.
 async fn talked(marker: &str) -> (Duo, String) {
     let d = duo().await;
-    let (_, error) = d.call(&d.ta, "crew_board_write", shape(marker, 0)).await;
+    let (_, error) = d.w.call(&d.ta, "crew_board_write", shape(marker, 0)).await;
     assert!(!error, "the first fact was refused");
-    let (_, error) = d.call(&d.tb, "crew_board_write", shape(marker, 1)).await;
+    let (_, error) = d.w.call(&d.tb, "crew_board_write", shape(marker, 1)).await;
     assert!(!error, "the second fact was refused");
     // beta's message to alpha is handed to alpha's running turn; alpha's to beta waits, and beta makes no call after it.
-    let (_, error) = d
-        .call(
+    let (_, error) =
+        d.w.call(
             &d.tb,
             "crew_post",
             Duo::fact(&d.ma, &format!("reply {marker}")),
         )
         .await;
     assert!(!error, "the first message was refused");
-    let (_, error) = d
-        .call(
+    let (_, error) =
+        d.w.call(
             &d.ta,
             "crew_post",
             Duo::fact(&d.mb, &format!("note {marker}")),
@@ -741,10 +741,7 @@ async fn a_worker_node_names_the_branch_its_run_published() {
         .unwrap();
     assert_eq!(node.branch.as_deref(), Some("crew/the-work"));
     let lead = after.nodes.iter().find(|n| n.role == FlowRole::Lead);
-    assert!(
-        lead.is_none_or(|lead| lead.branch.is_none()),
-        "a lead has no branch"
-    );
+    assert_eq!(lead.expect("the map has its lead").branch, None);
 }
 
 #[tokio::test]

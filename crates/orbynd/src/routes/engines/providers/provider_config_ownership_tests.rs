@@ -167,7 +167,6 @@ async fn a_codex_instance_edits_its_own_home_and_never_the_shared_file() {
         base["path"].as_str().unwrap(),
         s.shared_config().to_string_lossy()
     );
-    assert_eq!(base["shared"], true);
 }
 
 #[tokio::test]

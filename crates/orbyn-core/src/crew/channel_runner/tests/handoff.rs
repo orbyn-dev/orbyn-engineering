@@ -206,3 +206,100 @@ async fn channel_handoff_requires_the_current_bound_task_lead_and_one_recipient(
         DirectCaller::authenticated(&core, &binding, &channel.id, &profile, "review").is_none()
     );
 }
+
+#[test]
+fn extract_thread_items_warns_on_handoff_event_store_error_while_preserving_pinned() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct WarnCounter(Arc<AtomicUsize>);
+    impl tracing::Subscriber for WarnCounter {
+        fn enabled(&self, meta: &tracing::Metadata<'_>) -> bool {
+            *meta.level() <= tracing::Level::WARN
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if *event.metadata().level() == tracing::Level::WARN {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    let dir = TempDir::new();
+    let store = crate::store::Store::open(&dir.path().join("orbyn.sqlite3"), "alpha").unwrap();
+    let project = store
+        .add_project(NewProject {
+            path: "/project",
+            name: "project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    let thread = store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "lead".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    store
+        .set_goal(
+            &thread.id,
+            Some(&orbyn_contracts::ThreadGoal {
+                objective: "Keep pinned goal".into(),
+                status: "active".into(),
+                tokens_used: None,
+                token_budget: None,
+                seconds_used: None,
+            }),
+        )
+        .unwrap();
+    // Corrupt JSON in thread_events so effective_handoff_events returns Err.
+    store
+        .reader()
+        .execute(
+            "INSERT INTO thread_events (thread_id, seq, run_id, ts, event)
+             VALUES (
+                 ?1,
+                 (SELECT COALESCE(MAX(seq), 0) + 1 FROM thread_events WHERE thread_id = ?1),
+                 NULL,
+                 '2026-01-01T00:00:00Z',
+                 '{corrupt'
+             )",
+            rusqlite::params![thread.id],
+        )
+        .unwrap();
+
+    let warns = Arc::new(AtomicUsize::new(0));
+    let (pinned, timeline) = tracing::subscriber::with_default(WarnCounter(warns.clone()), || {
+        crate::crew::channel_runner::restore::extract_thread_items(
+            &store,
+            &thread.id,
+            Some(&project.id),
+            10,
+        )
+    });
+    assert!(
+        warns.load(Ordering::SeqCst) >= 1,
+        "effective_handoff_events error must emit a tracing::warn!"
+    );
+    assert!(
+        !pinned.is_empty(),
+        "pinned thread items must still be preserved"
+    );
+    assert!(timeline.is_empty());
+}

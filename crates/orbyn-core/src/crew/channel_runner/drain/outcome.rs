@@ -12,6 +12,21 @@ use crate::crew::channel_wake::BotWakeOutcome;
 use crate::crew::guard::redact;
 use crate::util::new_id;
 
+pub(in crate::crew::channel_runner) struct BotOutcomePost<'a> {
+    pub parent_thread_id: &'a str,
+    pub bot_id: &'a str,
+    pub bot_name: &'a str,
+    pub role: CrewBotRole,
+    pub task_id: &'a str,
+    pub child_thread_id: Option<&'a str>,
+    pub worktree: Option<&'a str>,
+    pub status: &'a str,
+    pub summary: Option<&'a str>,
+    pub error: Option<&'a str>,
+    pub review_gate: Option<&'a ReviewGateMeta>,
+    pub caller_run_id: Option<&'a str>,
+}
+
 pub(super) struct FailedLaunch<'a> {
     pub(super) thread_id: &'a str,
     pub(super) project_id: &'a str,
@@ -186,20 +201,20 @@ impl Core {
                 false,
             );
         }
-        self.post_bot_outcome_to_parent(
-            failed.outcome_target,
-            failed.bot_id,
-            failed.bot_name,
-            failed.role,
-            failed.task_id,
-            None,
-            failed.worktree_path,
-            "Failed",
-            None,
-            Some(&failed.scrubbed),
-            None,
-            failed.batch_run_id,
-        );
+        self.post_bot_outcome_to_parent(BotOutcomePost {
+            parent_thread_id: failed.outcome_target,
+            bot_id: failed.bot_id,
+            bot_name: failed.bot_name,
+            role: failed.role,
+            task_id: failed.task_id,
+            child_thread_id: None,
+            worktree: failed.worktree_path,
+            status: "Failed",
+            summary: None,
+            error: Some(&failed.scrubbed),
+            review_gate: None,
+            caller_run_id: failed.batch_run_id,
+        });
         self.record_cos_wake_outcome(
             failed.outcome_target,
             failed.project_id,
@@ -218,22 +233,24 @@ impl Core {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::crew::channel_runner) fn post_bot_outcome_to_parent(
         self: &Arc<Self>,
-        parent_thread_id: &str,
-        bot_id: &str,
-        bot_name: &str,
-        role: CrewBotRole,
-        task_id: &str,
-        child_thread_id: Option<&str>,
-        worktree: Option<&str>,
-        status: &str,
-        summary: Option<&str>,
-        error: Option<&str>,
-        review_gate: Option<&ReviewGateMeta>,
-        caller_run_id: Option<&str>,
+        post: BotOutcomePost<'_>,
     ) {
+        let BotOutcomePost {
+            parent_thread_id,
+            bot_id,
+            bot_name,
+            role,
+            task_id,
+            child_thread_id,
+            worktree,
+            status,
+            summary,
+            error,
+            review_gate,
+            caller_run_id,
+        } = post;
         let message_id = format!("crew-bot-{}", new_id());
         let mut payload = json!({
             "botId": bot_id,

@@ -1,15 +1,14 @@
 //! Per-project opt-in reviewer backtest settings stored in `project_preferences` (`crew_backtest_settings`),
 //! with strict validation (no money fields, positive per-engine token budgets, valid lanes, bounded history window).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use orbyn_contracts as wire;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::history::{DEFAULT_HISTORY_DAYS, MAX_HISTORY_DAYS, MIN_HISTORY_DAYS};
-use super::replay::{BUILDER_WORDS, check_name, words};
-use orbyn_store::MOST_BUDGET_TOKENS;
+use super::replay::{validate_budget_entry, validate_lanes};
 use orbyn_util::error::{CoreError, Result};
 
 const MAX_LANES: usize = 64;
@@ -68,12 +67,7 @@ pub fn validate_settings_parts(
 
     let mut budget_map = BTreeMap::new();
     for budget in budgets {
-        check_name("a budget", &budget.engine)?;
-        if !(1..=MOST_BUDGET_TOKENS).contains(&budget.tokens) {
-            return Err(CoreError::Invalid(format!(
-                "a token budget must be from 1 to {MOST_BUDGET_TOKENS}"
-            )));
-        }
+        validate_budget_entry(&budget.engine, budget.tokens)?;
         if budget_map
             .insert(budget.engine.as_str(), budget.tokens)
             .is_some()
@@ -84,28 +78,16 @@ pub fn validate_settings_parts(
         }
     }
 
-    let mut seen_lanes = BTreeSet::new();
-    for lane in lanes {
-        check_name("a lane", &lane.lane)?;
-        check_name("an engine", &lane.engine)?;
-        check_name("a model", &lane.model)?;
-        if words(&lane.lane).any(|word| BUILDER_WORDS.contains(&word.as_str())) {
-            return Err(CoreError::Invalid(
-                "a backtest replays reviews and checks, never a builder".into(),
-            ));
-        }
-        if !seen_lanes.insert((lane.lane.as_str(), lane.engine.as_str())) {
-            return Err(CoreError::Invalid(
-                "a lane is listed twice on one engine".into(),
-            ));
-        }
-        if !budget_map.contains_key(lane.engine.as_str()) {
-            return Err(CoreError::Invalid(
-                "every engine of a lane needs a token budget of at least 1".into(),
-            ));
-        }
-    }
-    Ok(())
+    validate_lanes(
+        lanes.iter().map(|lane| {
+            (
+                lane.lane.as_str(),
+                lane.engine.as_str(),
+                lane.model.as_str(),
+            )
+        }),
+        |engine| budget_map.contains_key(engine),
+    )
 }
 
 /// Validates a `crew_backtest_settings` JSON preference value. An empty object `{}` represents the unset default.

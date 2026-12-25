@@ -10,6 +10,7 @@ mod live_capture;
 #[cfg(test)]
 mod live_capture_tests;
 mod live_transport;
+mod turn_engine;
 mod types;
 mod worker;
 

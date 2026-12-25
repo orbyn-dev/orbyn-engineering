@@ -282,8 +282,9 @@ async fn an_acp_version_two_terminal_sign_in_with_an_empty_env_list_is_offered_t
     assert!(command.ends_with(" acp login"), "{custom}");
 }
 
-/// Version 2 negotiation is the default since `01d4c6cf7`; an agent that answers 1 still runs
-/// (below), so the default offer is what the contract says: version 2 beside version 1's fields.
+/// Version 2 negotiation is the default since `01d4c6cf7`: Orbyn offers version 2 beside version
+/// 1's fields, and the fake agent (which answers version 1 by default) still completes the turn
+/// unchanged.
 #[tokio::test]
 async fn the_default_acp_handshake_is_version_two() {
     let dir = TempDir::new();
@@ -313,22 +314,6 @@ async fn the_acp_version_two_opt_out_still_negotiates_plain_version_one() {
     assert_eq!(inits.len(), 1);
     assert_eq!(inits[0]["protocolVersion"], 1);
     assert!(inits[0].get("info").is_none() && inits[0].get("capabilities").is_none());
-}
-
-#[tokio::test]
-async fn an_acp_agent_that_answers_version_one_still_runs_unchanged() {
-    let dir = TempDir::new();
-    let inits = acp_turn_with(
-        vec![
-            ("ORBYN_ACP_V2".into(), "1".into()),
-            ("ORBYN_FAKE_ACP_RECORD_INIT".into(), "1".into()),
-        ],
-        &dir,
-    )
-    .await;
-    // With version 2 on, Orbyn offers the same fields to every agent; this one answered 1 and ran.
-    assert_eq!(inits[0]["protocolVersion"], 2);
-    assert_eq!(inits[0]["clientInfo"]["name"], "orbyn");
 }
 
 #[tokio::test]

@@ -11,10 +11,10 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
-use orbyn_core::CoreError;
 use orbyn_core::crew::lessons::{ProjectRuleProposal, ProposeProjectRuleRequest};
 use serde::{Deserialize, Serialize};
 
+use super::crew_skill_proposals::map_core;
 use crate::http::{ApiFailure, ApiJson, ApiResult, AppState};
 
 /// Human reviewer marker recorded for person-key-enforced HTTP transitions (`actor_is_person = true`).
@@ -76,15 +76,6 @@ fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
         .unwrap_or(0)
-}
-
-fn map_core<T>(result: orbyn_core::Result<T>) -> ApiResult<T> {
-    result.map_err(|error| match error {
-        CoreError::Invalid(message) => {
-            ApiFailure::new(StatusCode::BAD_REQUEST, "invalid", &message)
-        }
-        other => other.into(),
-    })
 }
 
 fn ensure_project_owns_proposal(

@@ -544,4 +544,16 @@ describe("mock plugins voice & computer-consent scenario", () => {
     mock.reset("computer-consent");
     expect(mock.plugins.liveSnapshot().tools).toContain("steer_task");
   });
+
+  it("lists voice model packs, downloads smart-turn-v3-int8, and rejects unknown pack IDs", async () => {
+    installMockFetch();
+    const before = await api.voiceModels();
+    expect(before.active_turn_detector).toBe("heuristic");
+    expect(before.packs.find((p) => p.id === "smart-turn-v3-int8")).toMatchObject({ approx_size_mb: 9, required: false, installed: false });
+    expect(await api.downloadVoiceModel("smart-turn-v3-int8")).toMatchObject({ ok: true, pack_id: "smart-turn-v3-int8", installed: true, active_turn_detector: "smart_turn_v3_onnx" });
+    const after = await api.voiceModels();
+    expect(after.active_turn_detector).toBe("smart_turn_v3_onnx");
+    expect(after.packs.find((p) => p.id === "smart-turn-v3-int8")?.installed).toBe(true);
+    await expect(api.downloadVoiceModel("unknown-pack")).rejects.toThrow(/Unknown voice model pack/);
+  });
 });

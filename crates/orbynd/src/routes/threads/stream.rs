@@ -374,16 +374,18 @@ impl Projection {
             } if activity_type == "approval"
                 && content.get("state") == Some(&json!(ApprovalState::Pending)) =>
             {
-                let interrupts = self.open_interrupts();
-                if interrupts.is_empty() {
-                    self.forward(&event.event);
-                } else {
-                    self.finish(json!({
+                match self.open_interrupts() {
+                    Ok(interrupts) if interrupts.is_empty() => self.forward(&event.event),
+                    Ok(interrupts) => self.finish(json!({
                         "type": "RUN_FINISHED",
                         "threadId": self.log.thread_id,
                         "runId": self.run_id,
                         "outcome": { "type": "interrupt", "interrupts": interrupts },
-                    }));
+                    })),
+                    Err(error) => {
+                        tracing::warn!(thread_id = %self.log.thread_id, %error, "could not read pending approvals");
+                        self.finish(run_error(&error.public_message(), error.code()));
+                    }
                 }
             }
             // They carry the person's typed prompt text, which an external run never sees.
@@ -403,13 +405,11 @@ impl Projection {
         self.finished = true;
     }
 
-    fn open_interrupts(&self) -> Vec<Value> {
-        let pending = self
+    fn open_interrupts(&self) -> orbyn_core::Result<Vec<Value>> {
+        Ok(self
             .log
             .core
-            .pending_approvals_for_thread(&self.log.thread_id)
-            .unwrap_or_default();
-        pending
+            .pending_approvals_for_thread(&self.log.thread_id)?
             .into_iter()
             .map(|approval| {
                 json!({
@@ -419,7 +419,7 @@ impl Projection {
                     "metadata": { "kind": approval.kind, "detail": approval.detail },
                 })
             })
-            .collect()
+            .collect())
     }
 
     async fn next_frame(&mut self) -> Option<Value> {

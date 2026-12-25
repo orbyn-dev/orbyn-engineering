@@ -31,7 +31,7 @@ pub use review::rules::RULES_FILE;
 pub use check_kinds::{
     accessibility, browser, budget, http_probe, licence, page_detail, preview, visual,
 };
-pub use workspace::{artifact_retention, evidence_files, guard, index_flags, protect};
+pub use workspace::{artifact_retention, evidence_files, index_flags, protect};
 
 /// The wire spelling of an enum, such as `code_review`.
 pub fn wire_name<T: serde::Serialize>(value: &T) -> String {

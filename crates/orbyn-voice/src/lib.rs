@@ -21,9 +21,7 @@ pub use asr::{
 pub use audio::CpalAudioSource;
 #[cfg(target_os = "macos")]
 pub use audio::MacosVoiceProcessingAudioSource;
-pub use audio::{
-    AudioInputSource, AudioSource, FakeAudioSource, open_default_live_input, resample_to_16k_mono,
-};
+pub use audio::{AudioSource, FakeAudioSource, open_default_live_input, resample_to_16k_mono};
 pub use error::{VoiceError, VoiceResult};
 pub use live::{
     FakeLiveTalkerBackend, FakeLiveTalkerHandle, GeminiLiveBackend, LIVE_MODEL_MAX_LEN,
@@ -45,8 +43,9 @@ pub use tts::{
 };
 pub use tts_neural::{FallbackTtsEngine, LocalNeuralTtsEngine, NeuralTtsSynthesizer};
 pub use turn_detector::{
-    AdaptiveBargeInConfig, AdaptiveBargeInGate, BargeInAction, HeuristicTurnDetector, TurnContext,
-    TurnDecision, TurnDetector, is_passive_backchannel, should_interrupt_on_partial,
+    AdaptiveBargeInConfig, AdaptiveBargeInGate, AudioRingBuffer8s, BargeInAction,
+    HeuristicTurnDetector, HybridTurnDetector, SmartTurnModel, TurnContext, TurnDecision,
+    TurnDetector, is_passive_backchannel, should_interrupt_on_partial,
 };
 pub use types::{
     ActiveWindowContext, AsrCapabilities, AudioFrame, CHUNK_DURATION_MS, CHUNK_SAMPLES,

@@ -316,13 +316,13 @@ async fn a_revert_outside_the_crew_is_one_possible_escape() {
 #[tokio::test]
 async fn a_revert_that_was_reapplied_is_not_offered() {
     let mut s = scan_rig().await;
-    s.merge(3, 3).await;
-    let merge = s.repo.head();
+    let (_, merge) = s.merge(3, 3).await;
     s.repo.git(&["revert", "-m", "1", "--no-edit", &merge]);
     let revert = s.repo.head();
     s.repo.git(&["revert", "--no-edit", &revert]);
+    let before = s.counts().2;
     nothing_found(&s.scan().await, 1);
-    assert_eq!(s.counts(), (0, 0, s.counts().2));
+    assert_eq!(s.counts(), (0, 0, before));
 }
 
 #[tokio::test]

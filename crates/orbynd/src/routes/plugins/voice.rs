@@ -418,24 +418,24 @@ async fn voice_catalog_and_preview_routes_return_presets_and_clamp_rate() {
     assert_eq!(preview_json["spoken"], preview_json["played"]);
     assert!(!preview_json["sample_text"].as_str().unwrap().is_empty());
 
-    // Legacy alias fields (`voice_name`, `locale`, `tts_rate`) remain supported.
-    let alias_res = voice_preview(
+    // Canonical fields map another preset and clamp low speeds to the minimum rate.
+    let clamp_res = voice_preview(
         State(state.clone()),
-        Bytes::from_static(br#"{"voice_name":"helix","locale":"en-GB","tts_rate":0.4}"#),
+        Bytes::from_static(br#"{"voice_id":"helix","language":"en-GB","speed":0.4}"#),
     )
     .await
     .into_response();
-    assert_eq!(alias_res.status(), StatusCode::OK);
-    let alias_json: Value = serde_json::from_slice(
-        &axum::body::to_bytes(alias_res.into_body(), 4096)
+    assert_eq!(clamp_res.status(), StatusCode::OK);
+    let clamp_json: Value = serde_json::from_slice(
+        &axum::body::to_bytes(clamp_res.into_body(), 4096)
             .await
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(alias_json["voice_id"], "helix");
-    assert_eq!(alias_json["voice_name"], "Daniel");
-    assert_eq!(alias_json["locale"], "en-GB");
-    assert!((alias_json["tts_rate"].as_f64().unwrap() - 0.75).abs() < 1e-5);
+    assert_eq!(clamp_json["voice_id"], "helix");
+    assert_eq!(clamp_json["voice_name"], "Daniel");
+    assert_eq!(clamp_json["locale"], "en-GB");
+    assert!((clamp_json["tts_rate"].as_f64().unwrap() - 0.75).abs() < 1e-5);
 
     // Malformed JSON fails cleanly with 400 Bad Request.
     let bad = voice_preview(State(state), Bytes::from_static(b"{not-json"))

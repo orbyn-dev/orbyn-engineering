@@ -149,20 +149,20 @@ mod tests {
         ] {
             core.set_thread_chief_comms_mode(&lead.id, Some(mode))
                 .unwrap();
-            core.post_bot_outcome_to_parent(
-                &lead.id,
-                "builder",
-                "Builder",
-                CrewBotRole::Builder,
+            core.post_bot_outcome_to_parent(crate::crew::channel_runner::drain::BotOutcomePost {
+                parent_thread_id: &lead.id,
+                bot_id: "builder",
+                bot_name: "Builder",
+                role: CrewBotRole::Builder,
                 task_id,
-                None,
-                None,
-                "Done",
-                Some("Built cleanly"),
-                None,
-                None,
-                None,
-            );
+                child_thread_id: None,
+                worktree: None,
+                status: "Done",
+                summary: Some("Built cleanly"),
+                error: None,
+                review_gate: None,
+                caller_run_id: None,
+            });
             let bot_results = core
                 .store
                 .events_after(&lead.id, 0, 200)

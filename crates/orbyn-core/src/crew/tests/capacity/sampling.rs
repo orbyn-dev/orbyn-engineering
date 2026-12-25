@@ -457,16 +457,13 @@ async fn sampling_off_then_on_again_resets_the_boundary() {
         w.core.store.crew_sampling_since(&project(&w)).unwrap(),
         Some(T1 + 2000)
     );
-    let mut last = None;
     let mut picked = Vec::new();
     let mut fresh = Vec::new();
     for i in 20..24 {
         let m = landed_at(&w, i, "low", T1 + 2010).await;
         picked = sample_after_merge(&w.core.store, &m, NOW).unwrap();
-        fresh.push(m.clone());
-        last = Some(m);
+        fresh.push(m);
     }
-    assert!(last.is_some());
     assert_eq!(picked.len(), 1);
     assert_eq!(rows(&w), 4);
     assert!(fresh.iter().all(|m| recorded(&w, m) == 1));

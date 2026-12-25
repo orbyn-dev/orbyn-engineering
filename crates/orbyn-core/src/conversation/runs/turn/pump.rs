@@ -92,11 +92,27 @@ impl RunManager {
             requests: Default::default(),
             saw_context_usage: false,
             recovery: Default::default(),
-            recovery_generation: crate::agents::context_recovery::current_generation(
+            recovery_generation: match crate::agents::context_recovery::current_generation(
                 &self.store,
                 &thread.id,
                 Some(&scope.run_id),
-            ),
+            ) {
+                Ok(generation) => generation,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        thread = %thread.id,
+                        run = %scope.run_id,
+                        "could not compute initial recovery generation"
+                    );
+                    crate::agents::context_recovery::generation_for(
+                        &thread.engine,
+                        &thread.id,
+                        None,
+                        Some(&scope.run_id),
+                    )
+                }
+            },
         };
         let recovery_route = route_for_thread(self, thread);
         if let Err(error) = crate::agents::context_recovery::observe_start(
@@ -286,26 +302,37 @@ impl RunManager {
                                             &session,
                                         );
                                     }
-                                    let current = crate::agents::context_recovery::current_generation(
+                                    match crate::agents::context_recovery::current_generation(
                                         &self.store,
                                         &thread.id,
                                         Some(&scope.run_id),
-                                    );
-                                    // A run that started without a session adopts its first one; a later
-                                    // session change is a reset, so keep the generation the observed
-                                    // episode belongs to and let a late terminal record stale_generation.
-                                    if state.recovery_generation.starts_with("fresh:") {
-                                        state.recovery_generation = current.clone();
-                                    }
-                                    if state.recovery_generation == current {
-                                        let route = route_for_thread(self, thread);
-                                        if let Err(error) = crate::agents::context_recovery::observe_session(
-                                            &self.store,
-                                            thread,
-                                            &scope.run_id,
-                                            &route,
-                                        ) {
-                                            tracing::debug!(%error, "could not record the compaction route owner");
+                                    ) {
+                                        Ok(current) => {
+                                            // A run that started without a session adopts its first one; a later
+                                            // session change is a reset, so keep the generation the observed
+                                            // episode belongs to and let a late terminal record stale_generation.
+                                            if state.recovery_generation.starts_with("fresh:") {
+                                                state.recovery_generation = current.clone();
+                                            }
+                                            if state.recovery_generation == current {
+                                                let route = route_for_thread(self, thread);
+                                                if let Err(error) = crate::agents::context_recovery::observe_session(
+                                                    &self.store,
+                                                    thread,
+                                                    &scope.run_id,
+                                                    &route,
+                                                ) {
+                                                    tracing::debug!(%error, "could not record the compaction route owner");
+                                                }
+                                            }
+                                        }
+                                        Err(error) => {
+                                            tracing::warn!(
+                                                %error,
+                                                thread = %thread.id,
+                                                run = %scope.run_id,
+                                                "could not compute recovery generation for session"
+                                            );
                                         }
                                     }
                                 }

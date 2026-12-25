@@ -95,8 +95,31 @@ impl BotDrainScheduler {
             session.state = BotSessionState::Executing;
             (session.snapshot(), candidate.task_id)
         };
-        if let Some(store) = &self.store {
-            let _ = store.remove_crew_bot_queue_item(&granted_task_id);
+        if let Some(store) = &self.store
+            && let Err(err) = store.remove_crew_bot_queue_item(&granted_task_id)
+        {
+            tracing::warn!(
+                thread_id,
+                bot_id,
+                task_id = %granted_task_id,
+                error = %err,
+                "failed to remove persisted crew bot queue item on grant_execution; rolling back to Queued"
+            );
+            let mut sessions = self.sessions.lock().expect("bot_drain mutex poisoned");
+            if let Some(session) = sessions.get_mut(&(thread_id.to_owned(), bot_id.to_owned()))
+                && session.state == BotSessionState::Executing
+                && session
+                    .active_item
+                    .as_ref()
+                    .is_some_and(|item| item.task_id == granted_task_id)
+            {
+                if let Some(item) = session.active_item.take() {
+                    session.queue.push_front(item);
+                }
+                session.active_task_state = None;
+                session.state = BotSessionState::Queued;
+            }
+            return Err(err);
         }
         Ok(snapshot)
     }

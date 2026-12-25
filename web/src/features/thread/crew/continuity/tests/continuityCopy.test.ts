@@ -18,8 +18,6 @@ import {
 const continuousPolicy = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
   saved_policy: { mode: "continuous", version: 1 },
   effective_policy: { mode: "continuous", version: 1 },
-  fallback: false,
-  turn_budget: 20,
   chief_wake_ceiling: 20,
   ...over,
 });

@@ -272,7 +272,7 @@ async fn an_answer_is_never_served_for_another_project() {
         .await
         .1;
     assert_eq!(again["pull"]["title"], mine["pull"]["title"]);
-    // A different pull request number is a different key too.
+    // Each project holds its own cached answer for PR 12 (two fetches total, one per project).
     assert_eq!(f.asked("pr view 12"), 2);
     // The list across projects holds each project's own.
     let all = f.timed("/api/pulls").await.1;

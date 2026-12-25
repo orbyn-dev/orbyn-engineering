@@ -450,3 +450,137 @@ async fn bot_item_override_with_no_valid_selection_fails_instead_of_silently_def
     );
     core.runs.shutdown().await;
 }
+
+#[tokio::test]
+async fn drain_skips_pass_without_staling_profile_when_engine_statuses_fail() {
+    let dir = TempDir::new();
+    let core = stub_core(&dir, Vec::new());
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: "/project",
+            name: "project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+    let thread = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "lead".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let bot = test_bot(BotEffort::Default);
+    let profile = test_profile(&project.id, bot.clone());
+    core.store
+        .save_project_crew_profile(&profile, "test")
+        .unwrap();
+    core.crew
+        .channels
+        .dispatch_bot_delegation(&thread.id, &profile, &bot, "t-1", Vec::new(), 0)
+        .unwrap();
+
+    // Force `self.engines.statuses(false)` to fail via `list_custom_engines()`.
+    core.store
+        .reader()
+        .execute_batch("DROP TABLE custom_engines;")
+        .unwrap();
+
+    core.drain_project_queues(&project.id).await;
+
+    let stored = core
+        .store
+        .project_crew_profile(&project.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        stored.state,
+        ProjectCrewProfileState::Ready,
+        "engine status read error must not durably flip a Ready profile to Stale"
+    );
+    let snap = core.crew.bot_drain.snapshot(&thread.id, "builder").unwrap();
+    assert_eq!(
+        snap.state,
+        BotSessionState::Queued,
+        "queued task must remain Queued when status lookup fails"
+    );
+    core.runs.shutdown().await;
+}
+
+#[tokio::test]
+async fn drain_skips_pass_without_failing_global_bot_when_global_settings_damaged() {
+    let dir = TempDir::new();
+    let core = stub_core(&dir, Vec::new());
+    let project = core
+        .store
+        .add_project(NewProject {
+            path: "/project",
+            name: "project",
+            is_git: false,
+            managed: false,
+            scratch: false,
+        })
+        .unwrap();
+    core.store.trust_project(&project.id, "test").unwrap();
+    let thread = core
+        .store
+        .create_thread(NewThread {
+            project_id: project.id.clone(),
+            title: "lead".into(),
+            engine: "alpha".into(),
+            model: None,
+            cwd: "/project".into(),
+            worktree: None,
+            skill_profile: None,
+            parent_thread_id: None,
+            relation: None,
+            scratch: false,
+        })
+        .unwrap();
+    let project_bot = test_bot(BotEffort::Default);
+    let profile = core
+        .crew_save_project_profile(&project.id, test_profile(&project.id, project_bot))
+        .await
+        .unwrap();
+    let mut global_bot = test_bot(BotEffort::Default);
+    global_bot.id = "global-helper".into();
+    global_bot.name = "Global Helper".into();
+    core.crew
+        .channels
+        .dispatch_bot_delegation(&thread.id, &profile, &global_bot, "t-1", Vec::new(), 0)
+        .unwrap();
+
+    // Corrupt `crew_global_settings` JSON so `crew_store.global_settings()` returns Err.
+    core.store
+        .reader()
+        .execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('crew_global_settings', '{corrupt')",
+            [],
+        )
+        .unwrap();
+
+    core.drain_project_queues(&project.id).await;
+
+    let snap = core
+        .crew
+        .bot_drain
+        .snapshot(&thread.id, "global-helper")
+        .unwrap();
+    assert_eq!(
+        snap.state,
+        BotSessionState::Queued,
+        "damaged global settings must abort drain pass instead of failing inherited global bots"
+    );
+    core.runs.shutdown().await;
+}

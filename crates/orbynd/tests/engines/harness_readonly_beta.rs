@@ -2,7 +2,6 @@
 
 use crate::support;
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -176,17 +175,12 @@ async fn read_http_request(stream: &mut tokio::net::TcpStream) -> Option<Recorde
     let head = String::from_utf8_lossy(&buf[..header_end]);
     let mut lines = head.lines();
     let path = lines.next()?.split_whitespace().nth(1)?.to_owned();
-    let mut headers = BTreeMap::new();
     let mut content_len = 0usize;
     for (k, v) in lines.filter_map(|line| line.split_once(':')) {
-        let key = k.trim().to_ascii_lowercase();
-        let val = v.trim().to_owned();
-        if key == "content-length" {
-            content_len = val.parse().unwrap_or(0);
+        if k.trim().eq_ignore_ascii_case("content-length") {
+            content_len = v.trim().parse().unwrap_or(0);
         }
-        headers.insert(key, val);
     }
-    let _ = headers;
     let mut body = buf[header_end..].to_vec();
     while body.len() < content_len {
         let n = stream.read(&mut tmp).await.ok()?;

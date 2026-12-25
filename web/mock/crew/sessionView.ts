@@ -57,7 +57,7 @@ function continuityView(thread: Thread, ctx: CrewSessionMockContext): ThreadSess
   if (!template) return null;
   const continuous: CrewPolicyRead = {
     saved_policy: { version: 1, mode: "continuous" }, effective_policy: { version: 1, mode: "continuous" },
-    fallback: false, turn_budget: 20, chief_wake_ceiling: 20,
+    chief_wake_ceiling: 20,
   };
   const worker = (over: Partial<SessionWorker>): SessionWorker => ({
     ...template, worker_thread_id: "w-build", task_id: "task-build", bot_id: "build", bot_name: "Builder", role: "builder",

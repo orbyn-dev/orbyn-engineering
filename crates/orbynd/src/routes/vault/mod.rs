@@ -1,16 +1,17 @@
 //! Local encrypted Vault routes (#4638): 100% local, zero cloud sync.
 //! `GET /api/vault/items` returns masked previews only; mutations and reveal are `Person` + `local_only`.
 
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
-use axum::middleware::{Next, from_fn_with_state};
-use axum::response::{IntoResponse, Response};
+use axum::middleware::from_fn_with_state;
+use axum::response::IntoResponse;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use orbyn_contracts::{VaultCreateItemInput, VaultItemCategory, VaultUpdateItemInput};
 use orbyn_core::CoreError;
 
-use crate::http::{ApiFailure, ApiJson, ApiResult, AppState, LOCAL_USER, QueryMap};
+use super::engine_credentials::local_only;
+use crate::http::{ApiJson, ApiResult, AppState, LOCAL_USER, QueryMap};
 
 pub fn routes(state: AppState) -> Router<AppState> {
     let person_local = Router::new()
@@ -21,20 +22,6 @@ pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/api/vault/items", get(list))
         .merge(person_local)
-}
-
-async fn local_only(
-    State(state): State<AppState>,
-    req: Request,
-    next: Next,
-) -> Result<Response, ApiFailure> {
-    if state.remote {
-        return Err(ApiFailure::forbidden(
-            "local_only",
-            "Do this from the computer the app runs on.",
-        ));
-    }
-    Ok(next.run(req).await)
 }
 
 async fn list(State(s): State<AppState>, q: QueryMap) -> ApiResult<impl IntoResponse> {

@@ -5,47 +5,22 @@ use crate::support;
 use serde_json::{Value, json};
 use support::*;
 
-async fn fx_service(dir: &TempDir) -> (Service, String, String) {
-    fx_service_with(dir, &[]).await
-}
-
 async fn fx_service_with(dir: &TempDir, extra: &[(&str, &str)]) -> (Service, String, String) {
-    let bin = dir.path().join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let name = format!("fx{}", std::env::consts::EXE_SUFFIX);
-    std::fs::copy(FAKE, bin.join(name)).unwrap();
-    let path = std::env::join_paths(
-        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
-    let launch = dir.path().join("launches");
-    let mut env = vec![
-        ("PATH".into(), path.to_string_lossy().into_owned()),
-        (
-            "ORBYN_FAKE_LAUNCH_FILE".into(),
-            launch.to_string_lossy().into_owned(),
-        ),
-    ];
-    env.extend(extra.iter().map(|(k, v)| ((*k).into(), (*v).into())));
-    let options = Options {
-        env,
-        ..Options::default()
-    };
-    let (service, thread) = setup(dir, options, "codex").await;
+    let options = super::engines::fake_bin_options(dir, &["fx"], true, extra);
+    let (service, _thread) = setup(dir, options, "codex").await;
     service.post("/api/engines/refresh").send().await.unwrap();
     let project = service.json("/api/projects").await[0]["id"]
         .as_str()
         .unwrap()
         .to_owned();
     let thread_on_fx = service.thread(&project, "fx").await;
-    let _ = thread;
     (service, project, thread_on_fx)
 }
 
 #[tokio::test]
 async fn fx_lists_its_three_modes_and_states_the_run_mode_at_launch() {
     let dir = TempDir::new();
-    let (service, project, thread) = fx_service(&dir).await;
+    let (service, project, thread) = fx_service_with(&dir, &[]).await;
 
     let engines = service.json("/api/engines").await;
     let fx = engines

@@ -460,6 +460,7 @@ async fn static_build_output_is_pinned_and_the_shell_revalidates() {
         ("/threads/abc", false),
         ("/favicon.ico", false),
     ] {
+        // The shell must never be pinned, or a deploy could not reach a stale tab.
         let expected = if pinned { IMMUTABLE } else { REVALIDATE };
         let response = client
             .get(format!("{}{path}", service.url))
@@ -472,14 +473,6 @@ async fn static_build_output_is_pinned_and_the_shell_revalidates() {
             Some(expected),
             "{path}"
         );
-        // The shell must never be pinned, or a deploy could not reach a stale tab.
-        if !pinned {
-            assert_ne!(
-                cache_control(&response).as_deref(),
-                Some(IMMUTABLE),
-                "{path}"
-            );
-        }
         // HEAD carries the same policy, since a browser may probe before a GET.
         let head = client
             .head(format!("{}{path}", service.url))

@@ -117,7 +117,7 @@ fn probe_start(d: &Duo, worker: &str, reject: bool, release: Option<Arc<Notify>>
 
 async fn waiting_message(d: &Duo, body: &str) -> String {
     let worker = pause_worker(d).await;
-    let (sent, error) = d.call(&d.ta, "crew_post", Duo::fact(&d.mb, body)).await;
+    let (sent, error) = d.w.call(&d.ta, "crew_post", Duo::fact(&d.mb, body)).await;
     assert!(!error, "{sent}");
     worker
 }
@@ -239,8 +239,8 @@ async fn cancellation_during_engine_acceptance_keeps_held_receipts_unacknowledge
 #[tokio::test]
 async fn unreadable_answer_key_state_never_becomes_permission_to_send_a_held_body() {
     let d = duo().await;
-    let (sent, error) = d
-        .call(
+    let (sent, error) =
+        d.w.call(
             &d.ta,
             "crew_post",
             Duo::fact(&d.mb, "Pending before a guard read fails."),
@@ -275,7 +275,7 @@ async fn unreadable_answer_key_state_never_becomes_permission_to_send_a_held_bod
 async fn a_collector_rechecks_pending_after_another_delivery_finishes() {
     let d = duo().await;
     let body = "One completed delivery is enough.";
-    let (sent, error) = d.call(&d.ta, "crew_post", Duo::fact(&d.mb, body)).await;
+    let (sent, error) = d.w.call(&d.ta, "crew_post", Duo::fact(&d.mb, body)).await;
     assert!(!error, "{sent}");
     let crew = d.w.task(&d.b).crew_id;
     let thread = d.w.worker(&d.b);
@@ -319,7 +319,7 @@ async fn a_needs_person_worker_receives_held_messages_when_its_turn_resumes() {
     .await;
 
     let body = "Keep the parser's newline behavior on resume.";
-    let (sent, error) = d.call(&d.ta, "crew_post", Duo::fact(&d.mb, body)).await;
+    let (sent, error) = d.w.call(&d.ta, "crew_post", Duo::fact(&d.mb, body)).await;
     assert!(!error, "{sent}");
     assert_eq!(delivered_to(&sent, &d.mb)["mode"], "held");
     d.w.core
@@ -352,7 +352,7 @@ async fn a_compact_command_leaves_held_messages_for_the_next_ordinary_turn() {
     let worker = pause_worker(&d).await;
 
     let body = "Keep the parser's newline behavior after a compact.";
-    let (sent, error) = d.call(&d.ta, "crew_post", Duo::fact(&d.mb, body)).await;
+    let (sent, error) = d.w.call(&d.ta, "crew_post", Duo::fact(&d.mb, body)).await;
     assert!(!error, "{sent}");
     d.w.core
         .store
@@ -406,7 +406,7 @@ async fn a_compact_command_leaves_held_messages_for_the_next_ordinary_turn() {
 async fn a_terminal_worker_lists_undelivered_ids_to_the_lead_without_forwarding_bodies() {
     let d = duo().await;
     let body = "This worker-only note must not become a lead instruction.";
-    let (sent, error) = d.call(&d.ta, "crew_post", Duo::fact(&d.mb, body)).await;
+    let (sent, error) = d.w.call(&d.ta, "crew_post", Duo::fact(&d.mb, body)).await;
     assert!(!error, "{sent}");
     let crew = d.w.task(&d.b).crew_id;
     let held = d.w.core.store.held_crew_messages(&crew, &d.mb).unwrap();

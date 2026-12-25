@@ -19,8 +19,6 @@ import { StopTaskDialog, type StopRequest } from "../StopTaskDialog";
 const continuous = (over: Partial<CrewPolicyRead> = {}): CrewPolicyRead => ({
   saved_policy: { mode: "continuous", version: 1 },
   effective_policy: { mode: "continuous", version: 1 },
-  fallback: false,
-  turn_budget: 20,
   chief_wake_ceiling: 20,
   ...over,
 });
@@ -96,8 +94,8 @@ describe("RunStateCard (continuous-only)", () => {
   });
 
   it("never renders finite-fallback alerts or turn-limit-paused cards", () => {
-    const legacyFallback = continuous({ fallback: true });
-    render(<RunStateCard policy={legacyFallback} workers={[{ bot_name: "Builder", group: "waiting", status_label: "Paused", turns_used: 20 }]} goalState="active" />);
+    const legacyPolicy = continuous({ saved_policy: null });
+    render(<RunStateCard policy={legacyPolicy} workers={[{ bot_name: "Builder", group: "waiting", status_label: "Paused", turns_used: 20 }]} goalState="active" />);
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("status")).toBeNull();
   });

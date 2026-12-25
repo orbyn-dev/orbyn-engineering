@@ -24,8 +24,6 @@ async fn bots_response_maps_closed_goal_pause_and_human_stop_reads() {
         policy.saved_policy.as_ref().map(|p| p.mode.clone()),
         Some(orbyn_contracts::CrewExecutionMode::Continuous)
     );
-    assert!(!policy.fallback);
-    assert_eq!(policy.turn_budget, 20);
     assert_eq!(policy.chief_wake_ceiling, 20);
     let status = bots.goal_status.expect("goal status read");
     assert_eq!(status.state, "active");

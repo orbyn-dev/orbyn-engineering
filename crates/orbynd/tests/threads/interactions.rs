@@ -39,11 +39,8 @@ async fn open_question(service: &Service, thread: &str) -> Value {
 }
 
 fn launches(path: &std::path::Path, mode: &str) -> Vec<String> {
-    std::fs::read_to_string(path)
-        .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str::<Value>(line).unwrap())
-        .filter(|entry| entry["mode"] == mode)
+    super::native_sessions::launches(path, mode)
+        .into_iter()
         .map(|entry| entry["args"][0].as_str().unwrap_or_default().to_owned())
         .collect()
 }
@@ -561,20 +558,13 @@ async fn a_project_default_model_and_mode_reach_a_new_thread() {
     let (service, thread) = setup(&dir, engines(false, &dir.path().join("l")), "codex").await;
     let saved = service.json(&format!("/api/threads/{thread}")).await;
     let project = saved["project_id"].as_str().unwrap().to_owned();
-    let response = service
-        .client
-        .put(format!(
-            "{}/api/projects/{project}/preferences",
-            service.url
-        ))
-        .bearer_auth(&service.token)
-        .json(&json!({ "values": {
-            "default_model": "fake-small", "default_engine": "codex",
-        }}))
-        .send()
-        .await
-        .unwrap();
-    assert!(response.status().is_success(), "{}", response.status());
+    let status = set_project_preferences(
+        &service,
+        &project,
+        json!({ "default_model": "fake-small", "default_engine": "codex" }),
+    )
+    .await;
+    assert_eq!(status, 200);
     // The access mode is a device choice: only the global value applies.
     assert_eq!(
         set_project_preferences(

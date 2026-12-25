@@ -770,12 +770,11 @@ async fn the_risk_report_the_review_queue_and_the_digest_carry_the_areas() {
     }));
     let digest = r.w.core.autopilot_digest(NOW + 1, Some(24)).unwrap();
     assert!(!digest.areas_changed.is_empty());
-    let changed = digest
+    digest
         .areas_changed
         .iter()
         .find(|changed| changed.area == "src/a" && changed.kind == "demoted")
         .expect("the area's demoted change row");
-    assert_eq!(changed.kind, "demoted");
     assert!(!digest.quiet);
     let quiet = rig().await;
     let digest = quiet.w.core.autopilot_digest(NOW, Some(24)).unwrap();

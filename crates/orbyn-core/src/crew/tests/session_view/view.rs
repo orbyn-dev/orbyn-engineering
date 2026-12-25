@@ -182,7 +182,6 @@ async fn session_view_keeps_lists_independent_scopes_jobs_by_thread_and_reports_
         .find(|job| job.task_id == "bg-parent-1")
         .unwrap();
     assert_eq!(parent_job.worker_thread_id, None);
-    assert!(parent_job.worker_thread_id.is_none());
     assert_eq!(
         (parent_job.kind.as_str(), parent_job.state.as_str()),
         ("shell", "failed")
