@@ -96,11 +96,10 @@ impl Core {
     async fn load_artifact_context(&self, id: &str) -> Result<ArtifactContext> {
         self.crew_preview_only()?;
         valid_id(id)?;
-        let task = self
-            .store
-            .crew_task(id)?
-            .filter(|_| self.store.crew_task_is_work(id).unwrap_or(false))
-            .ok_or_else(|| CoreError::NotFound("task".into()))?;
+        let task = match self.store.crew_task(id)? {
+            Some(task) if self.store.crew_task_is_work(id)? => task,
+            _ => return Err(CoreError::NotFound("task".into())),
+        };
         let person = self.display_redactor()?;
         let facts = self.flow_facts(task)?;
         let scrub = Scrub::of_run(self, &person, &facts.task.crew_id, &facts.task.id)?;

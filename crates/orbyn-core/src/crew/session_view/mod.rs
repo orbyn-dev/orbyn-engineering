@@ -372,7 +372,7 @@ impl Core {
             &events_by_thread,
             &thread.project_id,
             &thread.cwd,
-        );
+        )?;
         workers.sort_by(|a, b| {
             group_rank(&a.group)
                 .cmp(&group_rank(&b.group))
@@ -387,7 +387,7 @@ impl Core {
             profile.as_ref(),
             &task_workers,
             &checkpoints,
-        );
+        )?;
         progress::apply(self, &mut workers, &mut shared_tasks, &task_workers);
         let stats = stats::apply(self, thread_id, &events_by_thread, &mut workers);
 
@@ -443,7 +443,7 @@ impl Core {
             delegated_work: Some(delegated_work),
             context: latest_context(selected_events),
             questions: question_outline(self, thread_id, &threads_to_read, &task_workers),
-            deliverables: deliverable_rows(self, &thread, goal.as_ref()),
+            deliverables: deliverable_rows(self, &thread, goal.as_ref())?,
             environment: environment(&project, &thread, goal.as_ref(), engine_status.as_ref()),
             workers,
             shared_tasks,
