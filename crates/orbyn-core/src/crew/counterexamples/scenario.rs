@@ -68,7 +68,7 @@ pub fn fixture_name(fixture: CounterexampleFixture) -> &'static str {
     }
 }
 
-fn safe_text(text: &str, max: usize, field: &str) -> Result<String> {
+pub(super) fn safe_text(text: &str, max: usize, field: &str) -> Result<String> {
     let text = text.trim();
     if text.is_empty() {
         return Err(CoreError::Invalid(format!("{field} cannot be empty.")));
