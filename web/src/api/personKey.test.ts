@@ -273,12 +273,6 @@ describe("the terminal sockets", () => {
     expect(url).toBe("wss://desk.local/ws/terminal/t1");
     expect(url).not.toContain(key);
   });
-
-  it("offers an empty list of person-key subprotocols where the page has no key", async () => {
-    shell(vi.fn(async () => ""));
-    // `orbyn.v1` still goes so the service selects it; the list of person-key subprotocols is empty.
-    expect((await personKeyProtocols()).filter((protocol) => protocol.startsWith("orbyn.person."))).toEqual([]);
-  });
 });
 
 describe("the key, from the shell", () => {

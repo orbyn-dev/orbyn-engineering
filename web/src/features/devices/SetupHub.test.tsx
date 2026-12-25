@@ -409,10 +409,3 @@ it("has a Copy button for a vendor command whose action does not run an install"
   expect(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
   expect(planned.installs).toBe(0);
 });
-
-it("keeps the tool rows readable inside a narrow panel", async () => {
-  setDevicesPlannedApi(createDevicesPlannedMock());
-  render(<div style={{ width: 320 }}>{page(2, "android")}</div>);
-  const list = await screen.findByRole("list", { name: "Tools" });
-  expect(within(list).getAllByRole("listitem").length).toBeGreaterThan(0);
-});

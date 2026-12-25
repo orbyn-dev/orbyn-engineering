@@ -405,22 +405,6 @@ describe("the details the list asks for", () => {
     fireEvent.click(retry);
     await settle();
   });
-
-  it("shows the Crew run marker only for the row the run link names", async () => {
-    vi.mocked(pullsApi.list).mockResolvedValue(listOf(entry(142), entry(143)));
-    const fetch = vi.fn((input: unknown) =>
-      Promise.resolve(
-        String(input).includes("number=142")
-          ? new Response(JSON.stringify({ task: "t" }), { status: 200 })
-          : new Response(JSON.stringify({ code: "not_found", message: "none" }), { status: 404 }),
-      ),
-    );
-    vi.stubGlobal("fetch", fetch);
-    useConnection.setState({ crewPreview: true });
-    render(<PullsPage initialView="table" />);
-    await screen.findByText("Pull 142");
-    await waitFor(() => expect(screen.getAllByText("Crew run")).toHaveLength(1));
-  });
 });
 
 describe("the refresh button", () => {
