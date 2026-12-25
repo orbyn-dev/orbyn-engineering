@@ -133,7 +133,7 @@
     "crates/orbyn-core/src/operations/updates.rs": 1008,
     "crates/orbyn-core/src/operations/updates/tests.rs": 884,
     "crates/orbyn-core/src/profiles/tests.rs": 1071,
-    "crates/orbyn-core/src/project/explorer/mod.rs": 613,
+    "crates/orbyn-core/src/project/explorer/mod.rs": 607,
     "crates/orbyn-core/src/project/explorer/tests/write.rs": 813,
     "crates/orbyn-core/src/project/outside_files.rs": 646,
     "crates/orbyn-core/src/project/project_file.rs": 682,
