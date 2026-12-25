@@ -528,7 +528,7 @@ export function MaintenanceSection() {
           noChannel={noChannel}
         />
         <SettingRow title={continueTitle} settingId="maintenance-continue-after-update" description="Resume threads the update interrupted">
-          <ToggleSwitch checked={continueAfterUpdate} disabled={savingPref === "continue_threads_after_update" || !continueRow} label={continueTitle} className="setting-toggle-bare" onChange={(on) => void savePref("continue_threads_after_update", on)} />
+          <ToggleSwitch checked={continueAfterUpdate} disabled={savingPref === "continue_threads_after_update" || !continueRow} label={continueTitle} hideLabel onChange={(on) => void savePref("continue_threads_after_update", on)} />
         </SettingRow>
       </SettingGroup>
       <StorageHygieneCard />
