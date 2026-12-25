@@ -1,3 +1,5 @@
+import "./diffPatch.css";
+import "./semDiff.css";
 export {
   LARGE_DIFF_BYTES,
   LARGE_DIFF_LINES,
