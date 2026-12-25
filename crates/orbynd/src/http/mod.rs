@@ -2,6 +2,7 @@
 
 pub mod access;
 mod activity;
+pub mod compression;
 mod detached;
 mod error;
 mod json;
