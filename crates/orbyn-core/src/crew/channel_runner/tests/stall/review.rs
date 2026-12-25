@@ -73,7 +73,7 @@ fn uncertain_checkpoint(run_id: &str, worker: &str) -> SaveCheckpointRequest {
 
 #[tokio::test]
 async fn direct_human_worker_is_exempt_from_stall_ask_and_pause() {
-    let f = fixture_with(None, false, false, "running").await;
+    let f = fixture_with(false, false, "running").await;
     // E2 covers non-goal channel crew_delegate workers; direct @bot/human origin stays outside.
     f.core
         .crew
@@ -113,7 +113,7 @@ async fn direct_human_worker_is_exempt_from_stall_ask_and_pause() {
 async fn queued_and_acquiring_work_is_exempt_and_lease_rollback_clears_episode() {
     // A queued goal attempt with an active channel entry and failing events reaches the runtime
     // queued/acquiring exemption (not an early missing-active-worker return).
-    let queued = fixture_with(None, false, true, "queued").await;
+    let queued = fixture_with(false, true, "queued").await;
     for n in 0..3 {
         failed_call(&queued, &format!("q-{n}"), "Bash", "{\"cmd\":\"false\"}");
     }
@@ -132,7 +132,7 @@ async fn queued_and_acquiring_work_is_exempt_and_lease_rollback_clears_episode()
 
     // Lease rollback/acquiring during an episode clears the in-memory episode and its timer, so
     // old failure evidence cannot pause after the work resumes.
-    let rollback = fixture(None, false).await;
+    let rollback = fixture(false).await;
     for n in 0..3 {
         failed_call(&rollback, &format!("rb-{n}"), "Bash", "{\"cmd\":\"false\"}");
     }
@@ -168,7 +168,7 @@ async fn queued_and_acquiring_work_is_exempt_and_lease_rollback_clears_episode()
 
 #[tokio::test]
 async fn approval_set_and_clear_does_not_leave_a_stale_stall_pause() {
-    let f = fixture(None, false).await;
+    let f = fixture(false).await;
     for n in 0..3 {
         failed_call(&f, &format!("ap-{n}"), "Bash", "{\"cmd\":\"false\"}");
     }
@@ -213,7 +213,7 @@ async fn approval_set_and_clear_does_not_leave_a_stale_stall_pause() {
 
 #[tokio::test]
 async fn pending_chief_quiet_ask_and_failure_episode_keep_one_pending_ask() {
-    let f = fixture(None, false).await;
+    let f = fixture(false).await;
     for n in 0..3 {
         failed_call(&f, &format!("mix-{n}"), "Bash", "{\"cmd\":\"false\"}");
     }
@@ -256,7 +256,7 @@ async fn pending_chief_quiet_ask_and_failure_episode_keep_one_pending_ask() {
 
 #[tokio::test]
 async fn stale_unknown_write_row_does_not_pause_a_clean_attempt() {
-    let f = fixture(None, false).await;
+    let f = fixture(false).await;
     let stale = uncertain_checkpoint("old-run", &f.worker);
     f.core
         .store

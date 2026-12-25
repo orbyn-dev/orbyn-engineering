@@ -1,12 +1,8 @@
-use orbyn_contracts::{
-    BotEffort, CrewThreadMode, PermissionMode, RunState, ThreadChannelState, ThreadPostRequest,
-};
+use orbyn_contracts::{BotEffort, CrewThreadMode, RunState, ThreadChannelState, ThreadPostRequest};
 use serde_json::json;
 
-use super::{NewProject, NewThread, TempDir, stub_core, test_bot, test_profile};
+use super::{TempDir, add_project_and_thread, cos_binding, stub_core, test_bot, test_profile};
 use crate::crew::channel_wake::BotWakeOutcome;
-use crate::governance::approvals::RunScope;
-use crate::tools::mcp::McpBinding;
 
 fn tool_names(tools: &[serde_json::Value]) -> Vec<String> {
     tools
@@ -15,55 +11,12 @@ fn tool_names(tools: &[serde_json::Value]) -> Vec<String> {
         .collect()
 }
 
-fn cos_binding(project_id: &str, thread_id: &str, run_id: &str) -> McpBinding {
-    McpBinding {
-        scope: RunScope {
-            run_id: run_id.to_owned(),
-            thread_id: thread_id.to_owned(),
-            project_id: project_id.to_owned(),
-            engine: "alpha".into(),
-            family: "alpha".into(),
-            mode: PermissionMode::FullAccess,
-            write_scope: None,
-        },
-        permission_prompt: false,
-        skills: Vec::new(),
-    }
-}
-
 #[tokio::test]
 async fn solo_mode_hides_and_blocks_crew_delegate_and_suppresses_auto_wake_on_switch() {
     let dir = TempDir::new();
     let core = stub_core(&dir, Vec::new());
-    let project_dir = dir.path().join("project");
-    std::fs::create_dir_all(&project_dir).unwrap();
-    let project_path = project_dir.to_string_lossy().into_owned();
-    let project = core
-        .store
-        .add_project(NewProject {
-            path: &project_path,
-            name: "project",
-            is_git: false,
-            managed: false,
-            scratch: false,
-        })
-        .unwrap();
-    core.store.trust_project(&project.id, "test").unwrap();
-    let parent = core
-        .store
-        .create_thread(NewThread {
-            project_id: project.id.clone(),
-            title: "chief".into(),
-            engine: "alpha".into(),
-            model: None,
-            cwd: project_path,
-            worktree: None,
-            skill_profile: None,
-            parent_thread_id: None,
-            relation: None,
-            scratch: false,
-        })
-        .unwrap();
+    let (project, parent) =
+        add_project_and_thread(&core, &dir, "project", "project", false, "chief", "alpha");
 
     // 1. Unconfigured profile keeps crew_delegate in tools/list unless explicitly Solo.
     let binding = cos_binding(&project.id, &parent.id, "run-solo-1");
