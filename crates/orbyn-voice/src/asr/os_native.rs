@@ -34,6 +34,7 @@ pub enum OsNativeBridgeEvent {
     Error { message: String },
     NoSpeech,
     Retry { message: String },
+    Eof,
 }
 
 /// Joins two transcript segments with a single space, trimming outer whitespace.
