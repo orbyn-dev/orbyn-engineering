@@ -17,7 +17,7 @@ use support::{Options, Service, TempDir, run_git};
 
 const KEY_HEADER: &str = "x-orbyn-person";
 
-fn repo(path: &Path) {
+pub(super) fn repo(path: &Path) {
     std::fs::create_dir_all(path).unwrap();
     run_git(path, &["init", "-q", "-b", "main"]);
     run_git(path, &["config", "user.email", "t@example.com"]);
