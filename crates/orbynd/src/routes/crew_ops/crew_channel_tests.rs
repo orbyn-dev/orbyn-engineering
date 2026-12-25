@@ -1,53 +1,27 @@
 //! HTTP route tests for Crew settings, per-project profiles, SetupProber, thread channel routing,
 //! delegated bot summaries, and `local_only` / `Person` key enforcement.
 
-use std::ops::Deref;
-
 use orbyn_core::crew::fixtures;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::fixture;
 
-struct Served {
-    inner: fixture::Served,
-}
-
-impl Deref for Served {
-    type Target = fixture::Served;
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-async fn serve(remote: bool) -> Served {
-    let inner = fixture::serve_crew_with(
+fn serve(remote: bool) -> fixture::Served {
+    fixture::serve_crew_with(
         "orbynd-crew-channel",
         true,
         remote,
         fixture::person_access("person-key"),
-    );
-    Served { inner }
-}
-
-impl Served {
-    async fn call(&self, method: &str, path: &str, body: Option<Value>, key: bool) -> (u16, Value) {
-        self.inner
-            .call_as(
-                method,
-                path,
-                body,
-                Some("token"),
-                key.then_some("person-key"),
-            )
-            .await
-    }
+    )
 }
 
 #[tokio::test]
 async fn settings_get_put_and_person_enforcement() {
-    let served = serve(false).await;
+    let served = serve(false);
 
-    let (status, body) = served.call("GET", "/api/crew/settings", None, false).await;
+    let (status, body) = served
+        .call_person("GET", "/api/crew/settings", None, false)
+        .await;
     assert_eq!(status, 200);
     assert_eq!(body["default_thread_mode"], "team");
     assert_eq!(body["max_parallel_bots"], 4);
@@ -55,7 +29,7 @@ async fn settings_get_put_and_person_enforcement() {
 
     // Without person key -> 403
     let (status, _) = served
-        .call(
+        .call_person(
             "PUT",
             "/api/crew/settings",
             Some(json!({
@@ -74,7 +48,7 @@ async fn settings_get_put_and_person_enforcement() {
 
     // Invalid max_parallel_bots = 0 -> 400
     let (status, _) = served
-        .call(
+        .call_person(
             "PUT",
             "/api/crew/settings",
             Some(json!({
@@ -93,7 +67,7 @@ async fn settings_get_put_and_person_enforcement() {
 
     // Valid write with person key -> 200 and persisted
     let (status, body) = served
-        .call(
+        .call_person(
             "PUT",
             "/api/crew/settings",
             Some(json!({
@@ -111,7 +85,9 @@ async fn settings_get_put_and_person_enforcement() {
     assert_eq!(status, 200);
     assert_eq!(body["max_parallel_bots"], 5);
 
-    let (status, body) = served.call("GET", "/api/crew/settings", None, false).await;
+    let (status, body) = served
+        .call_person("GET", "/api/crew/settings", None, false)
+        .await;
     assert_eq!(status, 200);
     assert_eq!(body["default_thread_mode"], "solo");
     assert_eq!(body["bot_animations"], "reduced");
@@ -120,7 +96,7 @@ async fn settings_get_put_and_person_enforcement() {
 
 #[tokio::test]
 async fn profile_probe_save_and_thread_channel_routing() {
-    let served = serve(false).await;
+    let served = serve(false);
     let repo_dir = served.dir.join("sample-repo");
     std::fs::create_dir_all(&repo_dir).unwrap();
     std::fs::write(repo_dir.join("Cargo.toml"), "[package]\nname=\"demo\"\n").unwrap();
@@ -130,13 +106,13 @@ async fn profile_probe_save_and_thread_channel_routing() {
     let probe_url = format!("{profile_url}/probe");
 
     // Starts Unconfigured
-    let (status, body) = served.call("GET", &profile_url, None, false).await;
+    let (status, body) = served.call_person("GET", &profile_url, None, false).await;
     assert_eq!(status, 200);
     assert_eq!(body["state"], "unconfigured");
 
     // Posting on Unconfigured project enters SetupGate (0 LLM calls)
     let (status, body) = served
-        .call(
+        .call_person(
             "POST",
             "/api/crew/threads/th-1/channel/post",
             Some(json!({
@@ -152,11 +128,11 @@ async fn profile_probe_save_and_thread_channel_routing() {
     assert_eq!(body["llm_routing_calls"], 0);
 
     // Probe without person key -> 403
-    let (status, _) = served.call("POST", &probe_url, None, false).await;
+    let (status, _) = served.call_person("POST", &probe_url, None, false).await;
     assert_eq!(status, 403);
 
     // Probe with person key -> 200 Proposed with rust stack detected
-    let (status, body) = served.call("POST", &probe_url, None, true).await;
+    let (status, body) = served.call_person("POST", &probe_url, None, true).await;
     assert_eq!(status, 200);
     assert_eq!(body["profile"]["state"], "proposed");
     assert!(
@@ -169,7 +145,7 @@ async fn profile_probe_save_and_thread_channel_routing() {
 
     // Confirming Ready with a nonexistent/unavailable provider is ALWAYS rejected (NoSilentModelSwap).
     let (status, body) = served
-        .call(
+        .call_person(
             "PUT",
             &profile_url,
             Some(json!({
@@ -206,7 +182,7 @@ async fn profile_probe_save_and_thread_channel_routing() {
 
     // Empty enabled roster cannot be confirmed Ready.
     let (status, body) = served
-        .call(
+        .call_person(
             "PUT",
             &profile_url,
             Some(json!({
@@ -227,7 +203,7 @@ async fn profile_probe_save_and_thread_channel_routing() {
 
     // Mismatched body.project_id is rejected.
     let (status, body) = served
-        .call(
+        .call_person(
             "PUT",
             &profile_url,
             Some(json!({
@@ -248,7 +224,7 @@ async fn profile_probe_save_and_thread_channel_routing() {
 
     // A saved Proposed profile persists until the person resets it with DELETE.
     let (status, body) = served
-        .call(
+        .call_person(
             "PUT",
             &profile_url,
             Some(json!({
@@ -269,22 +245,22 @@ async fn profile_probe_save_and_thread_channel_routing() {
     assert_eq!(body["state"], "proposed");
     assert_eq!(body["work_mode"], "parallel");
 
-    let (status, body) = served.call("GET", &profile_url, None, false).await;
+    let (status, body) = served.call_person("GET", &profile_url, None, false).await;
     assert_eq!(status, 200);
     assert_eq!(body["state"], "proposed");
     assert_eq!(body["work_mode"], "parallel");
 
-    let (status, body) = served.call("DELETE", &profile_url, None, true).await;
+    let (status, body) = served.call_person("DELETE", &profile_url, None, true).await;
     assert_eq!(status, 200, "{body:?}");
     assert_eq!(body["state"], "unconfigured");
 
-    let (status, body) = served.call("GET", &profile_url, None, false).await;
+    let (status, body) = served.call_person("GET", &profile_url, None, false).await;
     assert_eq!(status, 200);
     assert_eq!(body["state"], "unconfigured");
 
     // GET /api/crew/threads/th-1/bots returns SetupGate state deterministically.
     let (status, bots_body) = served
-        .call("GET", "/api/crew/threads/th-1/bots", None, false)
+        .call_person("GET", "/api/crew/threads/th-1/bots", None, false)
         .await;
     assert_eq!(status, 200);
     assert_eq!(bots_body["thread_id"], "th-1");
@@ -295,7 +271,7 @@ async fn profile_probe_save_and_thread_channel_routing() {
 async fn channel_sse_stream_emits_initial_snapshot_with_timestamp_and_live_update() {
     use futures_util::StreamExt;
 
-    let served = serve(false).await;
+    let served = serve(false);
     let project = fixtures::add_project(&served.core, &served.dir.to_string_lossy());
 
     let url = format!(
@@ -327,7 +303,7 @@ async fn channel_sse_stream_emits_initial_snapshot_with_timestamp_and_live_updat
 
     // 2. Post run_solo_once on th-sse -> triggers live "update" SSE event!
     let (status, body) = served
-        .call(
+        .call_person(
             "POST",
             "/api/crew/threads/th-sse/channel/post",
             Some(json!({
@@ -356,7 +332,7 @@ async fn channel_sse_stream_emits_initial_snapshot_with_timestamp_and_live_updat
 
 #[tokio::test]
 async fn remote_caller_is_refused_on_all_crew_channel_writes() {
-    let served = serve(true).await;
+    let served = serve(true);
     let project = fixtures::add_project(&served.core, "/remote-proj");
 
     for (method, path, body) in [
@@ -424,7 +400,7 @@ async fn remote_caller_is_refused_on_all_crew_channel_writes() {
             Some(json!({ "mode": "tool_only" })),
         ),
     ] {
-        let (status, resp) = served.call(method, &path, body, true).await;
+        let (status, resp) = served.call_person(method, &path, body, true).await;
         assert_eq!(status, 403, "{method} {path} must be local_only");
         assert_eq!(resp["code"], "local_only");
     }
@@ -437,7 +413,7 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
         ProjectCrewProfile, ProjectCrewProfileState,
     };
 
-    let served = serve(false).await;
+    let served = serve(false);
     let project = fixtures::add_project(&served.core, &served.dir.to_string_lossy());
     served.core.store.trust_project(&project, "test").unwrap();
     let thread = fixtures::thread(
@@ -518,14 +494,14 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
     let stop_all_url = format!("/api/crew/threads/{}/stop-all", thread.id);
 
     // Without person key -> 403
-    let (status, _) = served.call("POST", &stop_bot_url, None, false).await;
+    let (status, _) = served.call_person("POST", &stop_bot_url, None, false).await;
     assert_eq!(status, 403);
-    let (status, _) = served.call("POST", &stop_all_url, None, false).await;
+    let (status, _) = served.call_person("POST", &stop_all_url, None, false).await;
     assert_eq!(status, 403);
 
     let goal_url = format!("/api/crew/threads/{}/goal", thread.id);
     let (status, _) = served
-        .call(
+        .call_person(
             "POST",
             &format!("{goal_url}/start"),
             Some(json!({"prompt":"test"})),
@@ -534,11 +510,13 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
         .await;
     assert_eq!(status, 403);
     let control = json!({"goal_id": "goal-1", "action": "stop"});
-    let (status, _) = served.call("POST", &goal_url, Some(control), false).await;
+    let (status, _) = served
+        .call_person("POST", &goal_url, Some(control), false)
+        .await;
     assert_eq!(status, 403);
 
     // Stop ONLY builder -> builder pauses ("Stopped"), reviewer stays queued, parent CoS run stays active!
-    let (status, body) = served.call("POST", &stop_bot_url, None, true).await;
+    let (status, body) = served.call_person("POST", &stop_bot_url, None, true).await;
     assert_eq!(status, 200, "{body}");
     let bots = body["bots"].as_array().unwrap();
     let builder_after = bots.iter().find(|b| b["bot_id"] == "builder").unwrap();
@@ -553,7 +531,7 @@ async fn stop_bot_cancels_only_target_bot_and_stop_all_clears_channel_with_perso
     );
 
     // Stop All -> cancels/clears all bots and transitions channel to idle, still leaving parent run alone!
-    let (status, body) = served.call("POST", &stop_all_url, None, true).await;
+    let (status, body) = served.call_person("POST", &stop_all_url, None, true).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["state"], "idle", "{body}");
     for bot in body["bots"].as_array().unwrap() {
