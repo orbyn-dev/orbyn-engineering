@@ -51,8 +51,6 @@ import { TitleBar } from "../TitleBar";
 import { chatAddress } from "./navigation/surface";
 import { useSidebarDrawer } from "../../product/shell/sidebarDrawer";
 import { useSidebarWidth } from "../../product/shell/sidebarWidth";
-import { tabbables } from "../../ui/focusReturn";
-import { useEscapeClose } from "../../ui/useEscapeClose";
 // eslint-disable-next-line architecture/boundaries -- shell chrome subpath avoids pulling the lazy panels barrel into initial boot
 import { useTerminalAttention } from "../../features/panels/terminal/attention/useAttention";
 import { startAppDataRefresh } from "./dataRefresh";
@@ -71,7 +69,7 @@ import { useCommand } from "../../product/shell/shortcuts";
 import { useRouteFocus, useToastClearance } from "./focus";
 import { RouteView, ScreenPainted, type PageRoute } from "./routes";
 import { ScreenBoundary } from "./ScreenBoundary";
-import { useCloseOnEscape } from "./closeOnEscape";
+import { useCloseOnEscape, useDrawerFocusTrap } from "./closeOnEscape";
 import { useScreenSharePrivacy } from "../../lib/privacy/screenSharePrivacy";
 
 installAccountSync({ SyncFooter, useSignedInAccount });
@@ -321,21 +319,14 @@ export function Shell() {
     document.addEventListener("click", intercept);
     return () => document.removeEventListener("click", intercept);
   }, []);
-  useEscapeClose(overlaid, closeDrawer, () => document.querySelector<HTMLElement>("[data-sidebar-toggle]"));
-  const dismissDrawer = () => {
+  const dismissDrawer = useCallback(() => {
     closeDrawer();
     document.querySelector<HTMLElement>("[data-sidebar-toggle]")?.focus();
-  };
-  // The phone's drawer sits over the page, so keyboard focus moves into it; Escape and the scrim
-  // give it back to the title bar button, which never leaves the screen.
+  }, [closeDrawer]);
+  // The narrow/phone drawer sits over the page, so keyboard focus moves into it and stays trapped
+  // with the sidebar toggle; Escape and the scrim give it back to the toggle button.
   const sheetNav = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (phone && drawerOpen && sheetNav.current) tabbables(sheetNav.current)[0]?.focus();
-  }, [phone, drawerOpen]);
-  // A link in the sidebar is a choice: it closes the drawer or the sheet as well as changing the page.
-  const chooseInNav = (event: React.MouseEvent) => {
-    if ((event.target as Element).closest("a[href]")) dismissDrawer();
-  };
+  useDrawerFocusTrap(overlaid, sheetNav, dismissDrawer);
 
   const toggleCodeChat = useCallback(() => {
     if (settingsVisible) return true;
@@ -418,12 +409,12 @@ export function Shell() {
       }}>
         Skip to content
       </a>
-      <TitleBar layout={layout} navShown={settingsVisible ? settingsSidebarShown : showNav} drawerNav={navDrawer} code={integratedIde && !settingsVisible} settings={settingsVisible} />
-      {navDrawer && overlaid ? <div className="drawer-scrim" aria-hidden onClick={dismissDrawer} /> : null}
+      <TitleBar layout={layout} navShown={settingsVisible ? settingsSidebarShown : showNav} drawerNav={navDrawer} drawerOpen={navDrawer && overlaid} code={integratedIde && !settingsVisible} settings={settingsVisible} />
+      {navDrawer && overlaid ? <button type="button" className="drawer-scrim" aria-label="Close navigation" tabIndex={-1} onClick={dismissDrawer} /> : null}
       {navMounted ? (
         navDrawer ? (
           // Choosing a thread or page closes the drawer, even one already open.
-          <div ref={phone ? sheetNav : undefined} className="sidebar-drawer" onClick={chooseInNav}>
+          <div ref={sheetNav} className="sidebar-drawer" role="dialog" aria-modal={overlaid ? "true" : undefined} aria-label="Navigation">
             <Sidebar route={underneath} inert={docked && !showNav} />
           </div>
         ) : (
@@ -475,7 +466,7 @@ export function Shell() {
         </Suspense>
       ) : null}
       {!integratedIde ? <RecentThreadSwitcher route={route} /> : null}
-      <main id="main" ref={main} aria-label="Workspace content" tabIndex={-1} className="main">
+      <main id="main" ref={main} aria-label="Workspace content" tabIndex={-1} className="main" inert={overlaid}>
         {route.name === "settings" ? (
           // Both boundaries hand the answer back to this page: the failure reports Settings' own address,
           // so focus follows the error state as it follows the page, and both the loading state and the

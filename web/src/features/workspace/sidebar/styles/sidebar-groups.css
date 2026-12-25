@@ -78,6 +78,12 @@ li[data-highlight] .thread-row {
   font-weight: 550;
   cursor: pointer;
 }
+@media (max-width: 640px), (pointer: coarse) {
+  .folder-toggle {
+    min-height: 44px;
+    height: auto;
+  }
+}
 .folder-toggle .group-count {
   font-family: var(--font-mono);
   font-variant-ligatures: none;
