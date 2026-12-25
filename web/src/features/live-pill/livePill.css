@@ -59,7 +59,7 @@ body:has(.lp-viewport) {
 .lp-drag-handle {
   display: inline-grid;
   place-items: center;
-  width: 18px;
+  width: 24px;
   height: 28px;
   flex: none;
   border: 0;
@@ -165,7 +165,7 @@ body:has(.lp-viewport) {
   background: transparent;
   color: var(--color-muted);
   cursor: pointer;
-  opacity: 0;
+  opacity: 1;
   transition:
     opacity var(--m-fast) var(--m-out),
     background-color var(--m-fast) var(--m-out),
@@ -181,6 +181,22 @@ body:has(.lp-viewport) {
 .lp-dismiss:hover {
   background: var(--color-hover);
   color: var(--color-text);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .lp-pill {
+    padding-block: 4px;
+  }
+
+  .lp-drag-handle,
+  .lp-dismiss {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .lp-dismiss {
+    opacity: 1;
+  }
 }
 
 /* State 2: Codex / Antigravity Live Voice Orb/Pill */

@@ -197,8 +197,8 @@
   cursor: pointer;
   transition: background-color var(--m-fast) var(--m-io);
 }
-.code-switcher-item:hover:not(:disabled),
-.code-switcher-item:focus-visible { background: var(--color-rowHover); outline: none; }
+.code-switcher-item:hover:not(:disabled) { background: var(--color-rowHover); }
+.code-switcher-item:focus-visible { background: var(--color-rowHover); outline: 2px solid var(--color-focus); outline-offset: -2px; }
 .code-switcher-item[data-selected="true"] { background: var(--color-selected); font-weight: 500; }
 .code-switcher-item:disabled { opacity: 0.45; cursor: not-allowed; }
 .code-switcher-check {
@@ -240,6 +240,11 @@
   .code-topbar-back-label { display: none; }
   .code-quick-open,
   .code-topbar-back { width: 28px; padding: 0; justify-content: center; }
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .code-checkout-pill { min-height: 36px; height: auto; }
+  .code-quick-open { min-width: 36px; min-height: 36px; height: auto; }
 }
 
 @media (max-width: 599px) {

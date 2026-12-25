@@ -104,4 +104,22 @@ describe("standalone controls' 24px hit target minimum", () => {
     ];
     for (const [path, pattern] of checks) expect(read(path), path).toMatch(pattern);
   });
+
+  it("keeps button.review-path inline-block for RTL ellipsis while sizing interactive and coarse targets", () => {
+    const reviewCss = read("styles/review.css");
+    expect(reviewCss).toMatch(/\.review-path\s*\{[^}]*display:\s*inline-block;/s);
+    expect(reviewCss).toMatch(/button\.review-path\s*\{[^}]*min-height:\s*24px;/s);
+    expect(reviewCss).toMatch(/@media \(max-width:\s*640px\),\s*\(pointer:\s*coarse\)\s*\{[^}]*button\.review-path,\s*\.review-disclosure\s*\{\s*min-height:\s*44px;\s*\}/s);
+
+    const terminalCss = read("features/ide/terminal/CodeTerminal.css");
+    const terminalCoarse = terminalCss.slice(terminalCss.lastIndexOf("@media (max-width: 640px), (pointer: coarse)"));
+    expect(terminalCoarse).toMatch(/\.code-pty-head\s*\{[^}]*height:\s*48px;[^}]*min-height:\s*48px;/s);
+    expect(terminalCoarse).toMatch(/\.code-pty-tab\s*\{[^}]*height:\s*44px;/s);
+    expect(terminalCoarse).toMatch(/\.code-pty-tab\[data-selected\]\s*\{[^}]*height:\s*45px;/s);
+    expect(terminalCoarse).toMatch(/\.code-pty-tab-close\s*\{[^}]*width:\s*44px;\s*height:\s*44px;/s);
+
+    const composerBarCss = read("features/thread/composer/composerBar.css");
+    const composerCoarse = composerBarCss.slice(composerBarCss.lastIndexOf("@media (max-width: 640px), (pointer: coarse)"));
+    expect(composerCoarse).toMatch(/\.composer-plus-chief \.crew-tseg-btn\s*\{[^}]*min-height:\s*44px;/s);
+  });
 });

@@ -134,8 +134,8 @@
   display: inline-grid;
   flex: none;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-5);
@@ -168,11 +168,11 @@
   height: 100%;
   padding-right: 6px;
 }
-input.code-pty-rename-input:not([type="checkbox"], [type="radio"]) {
+input.code-pty-rename-input:not([type="checkbox"]):not([type="radio"]) {
   width: 100%;
   min-width: 72px;
-  height: 22px;
-  min-height: 22px;
+  height: 24px;
+  min-height: 24px;
   padding: 0 6px;
   border: 1px solid var(--color-focus);
   border-radius: var(--radius-xs);
@@ -180,7 +180,10 @@ input.code-pty-rename-input:not([type="checkbox"], [type="radio"]) {
   color: var(--color-text);
   font-size: var(--text-meta);
   line-height: 1.2;
-  outline: none;
+}
+input.code-pty-rename-input:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
 }
 
 .code-pty-head .icon-btn {
@@ -334,8 +337,18 @@ input.code-pty-rename-input:not([type="checkbox"], [type="radio"]) {
   }
 }
 @media (max-width: 640px), (pointer: coarse) {
+  .code-pty-head {
+    height: 48px;
+    min-height: 48px;
+  }
+  .code-pty-tab {
+    height: 44px;
+  }
+  .code-pty-tab[data-selected] {
+    height: 45px;
+  }
   .code-pty-tab-close {
-    width: 28px;
-    height: 28px;
+    width: 44px;
+    height: 44px;
   }
 }
