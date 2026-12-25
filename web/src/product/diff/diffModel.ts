@@ -5,6 +5,12 @@ import { gutterNumber, numberRows, parsePatch, splitRows, type DiffLine, type Ro
 
 export { gutterNumber, numberRows, parsePatch, splitRows, type DiffLine, type Row, type SplitPair };
 
+/** Byte and line thresholds for guarding huge diffs behind a preview slice. */
+export const LARGE_DIFF_BYTES = 512 * 1024;
+export const LARGE_DIFF_LINES = 6000;
+const LARGE_DIFF_PREVIEW_BYTES = 128 * 1024;
+const LARGE_DIFF_PREVIEW_LINES = 1500;
+
 /** A diff over this many lines is cut after its first screen; Show anyway draws the rest. */
 export const LINE_LIMIT = 2000;
 /** A lock file shorter than this is shown as any other file is. */
@@ -113,4 +119,105 @@ export function findHits(files: readonly { path: string; lines: readonly DiffLin
     });
   }
   return hits;
+}
+
+export interface PatchHeaderMeta {
+  fromFile?: string;
+  toFile?: string;
+  renameFrom?: string;
+  similarity?: number | null;
+  modeNote?: string;
+}
+
+/** Extracts rename, file-mode, and `---`/`+++` header metadata from before the first hunk. */
+export function extractHeaderMeta(patch: string): PatchHeaderMeta {
+  const firstHunk = patch.search(/^@@/m);
+  const head = firstHunk < 0 ? patch.slice(0, 4096) : patch.slice(0, Math.min(firstHunk, 4096));
+  const lines = head.split("\n");
+  const meta: PatchHeaderMeta = {};
+  const renamed = renameOf(head);
+  if (renamed) {
+    meta.renameFrom = renamed.from;
+    meta.similarity = renamed.similarity;
+  }
+  for (const line of lines) {
+    if (line.startsWith("--- ")) meta.fromFile = line.slice(4).trim();
+    else if (line.startsWith("+++ ")) meta.toFile = line.slice(4).trim();
+    else if (line.startsWith("new file mode ")) meta.modeNote = `new file (${line.slice(14).trim()})`;
+    else if (line.startsWith("deleted file mode ")) meta.modeNote = `deleted (${line.slice(18).trim()})`;
+    else if (line.startsWith("new mode ")) meta.modeNote = `mode ${line.slice(9).trim()}`;
+  }
+  return meta;
+}
+
+/** Counts lines up to `LARGE_DIFF_LINES` without splitting a multi-megabyte string into an array. */
+export function measurePatch(patch: string): { bytes: number; lines: number; exceedsLines: boolean } {
+  const bytes = patch.length;
+  let lines = bytes > 0 ? 1 : 0;
+  let pos = -1;
+  while ((pos = patch.indexOf("\n", pos + 1)) !== -1) {
+    lines += 1;
+    if (lines > LARGE_DIFF_LINES) {
+      return { bytes, lines, exceedsLines: true };
+    }
+  }
+  return { bytes, lines, exceedsLines: false };
+}
+
+/** Slices a large patch to a bounded preview window for initial render. */
+export function previewSlice(patch: string): string {
+  const capped = patch.length > LARGE_DIFF_PREVIEW_BYTES ? patch.slice(0, LARGE_DIFF_PREVIEW_BYTES) : patch;
+  let count = 0;
+  let idx = -1;
+  while (count < LARGE_DIFF_PREVIEW_LINES) {
+    const next = capped.indexOf("\n", idx + 1);
+    if (next === -1) return capped;
+    idx = next;
+    count += 1;
+  }
+  return capped.slice(0, idx);
+}
+
+const RAW_HEADER_RE = /^(?:diff --git |diff --cc |diff --combined |index |--- |\+\+\+ |old mode |new mode |new file mode |deleted file mode |rename from |rename to |similarity index |copy from |copy to |\* Unmerged path )/;
+
+/**
+ * Parses a patch into structured DiffLines. Standard patches use `parsePatch`;
+ * headerless or combined-conflict patches fall back cleanly without miscoloring `---`/`+++`.
+ */
+export function parseDiffLinesSafe(patch: string): DiffLine[] {
+  const standard = parsePatch(patch);
+  if (standard.length > 0) return standard;
+  if (!patch.trim()) return [];
+  const raw = patch.split("\n");
+  if (raw.at(-1) === "") raw.pop();
+  return raw.map((text): DiffLine => {
+    if (RAW_HEADER_RE.test(text)) return { kind: "meta", text };
+    if (text.startsWith("@@")) return { kind: "hunk", text };
+    if (text.startsWith("+")) return { kind: "add", text };
+    if (text.startsWith("-")) return { kind: "del", text };
+    if (text.startsWith("\\")) return { kind: "meta", text };
+    return { kind: "ctx", text: text.startsWith(" ") ? text : ` ${text}` };
+  });
+}
+
+/** Resolves the best 1-based new-file editor line for a clicked diff row (even on deletions). */
+export function targetEditorLine(rows: readonly Row[], rowIndex: number): number {
+  const row = rows[rowIndex];
+  if (!row) return 1;
+  if (row.newNo !== null) return row.newNo;
+  for (let i = rowIndex + 1; i < rows.length; i += 1) {
+    const candidate = rows[i]!;
+    if (candidate.line.kind === "hunk") break;
+    if (candidate.newNo !== null) return candidate.newNo;
+  }
+  for (let i = rowIndex - 1; i >= 0; i -= 1) {
+    const candidate = rows[i]!;
+    if (candidate.line.kind === "hunk") {
+      const match = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(candidate.line.text);
+      if (match?.[1]) return Math.max(1, Number(match[1]));
+      break;
+    }
+    if (candidate.newNo !== null) return candidate.newNo;
+  }
+  return Math.max(1, row.oldNo ?? 1);
 }
