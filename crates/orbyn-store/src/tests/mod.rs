@@ -19,6 +19,7 @@ mod migration_checksums;
 mod perf_budgets;
 mod read_pool;
 mod runs_and_admission;
+mod scrub_reads;
 mod store_cascades;
 mod store_integrity;
 mod thread_tool_events;
