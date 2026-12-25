@@ -12,7 +12,7 @@ import type { ApprovalRow, EngineRef, GuardFacts, HardKind, LeadAnswer, ResultKi
 /** The kinds the approval log lists. The ledger also holds merge rows and trip wires. */
 export const APPROVAL_KINDS = ["allowed", "denied", "person", "disagreement"];
 
-const clock = (iso: string) => {
+export const clock = (iso: string): string => {
   const at = new Date(iso);
   return Number.isNaN(at.getTime()) ? "" : `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
 };
