@@ -180,15 +180,6 @@ impl Core {
         Ok(scopes)
     }
 
-    async fn scope_list(
-        &self,
-        kind: TrackerKind,
-        scope: &str,
-        query: &IssueQuery,
-    ) -> Result<ScopeList> {
-        self.scope_list_inner(kind, scope, query, true).await
-    }
-
     async fn scope_list_inner(
         &self,
         kind: TrackerKind,
@@ -289,7 +280,7 @@ impl Core {
                 });
             }
             let answers = futures_util::future::join_all(
-                scopes.iter().map(|s| self.scope_list(kind, s, query)),
+                scopes.iter().map(|s| self.scope_issues(kind, s, query)),
             )
             .await;
             let mut failed: Option<String> = None;
