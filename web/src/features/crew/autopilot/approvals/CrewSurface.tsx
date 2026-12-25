@@ -15,7 +15,7 @@ import { LinkButton } from "../../../../ui/controls";
 import { CrewHome } from "../../home/CrewHome";
 import { CrewProjectSetup } from "../../home/CrewProjectSetup";
 import { useRunFocus } from "./runFocus";
-import { useCrewFlag } from "../../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../../product/state/connection";
 
 export const CREW_TABS: { id: CrewTab; label: string }[] = [
   { id: "team", label: "Team" },

@@ -10,7 +10,7 @@ import { useNow } from "../../../lib/useNow";
 import { navigate, routeHref } from "../../../product/state/route";
 import { useThreadLogs } from "../../../product/state/threadLogs";
 import { flowApi } from "../flow/live/api";
-import { useCrewFlag } from "../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../product/state/connection";
 import { mapApi } from "../map/api";
 import { buildCrewSummaryModel, hasCrewToolCall, isActiveTask, pickPrimaryTask, type CrewSummaryWorker } from "./crewSummary";
 import "./crewSummary.css";

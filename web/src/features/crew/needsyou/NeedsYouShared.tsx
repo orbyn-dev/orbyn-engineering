@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRoute } from "../../../product/state/route";
 import { useRepo } from "../autopilot/approvals/AutonomyAreas";
-import { useCrewFlag } from "../flow/live/useCrewFlag";
+import { useCrewFlag } from "../../../product/state/connection";
 import { SharedNeedsContext, useSharedNeeds, type SharedNeeds } from "../sharedNeeds";
 import { refreshNeedsYou, useNeedsYou, useNeedsYouSummary } from "./useNeedsYou";
 

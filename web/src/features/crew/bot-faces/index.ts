@@ -91,7 +91,6 @@ export {
   type BotRole,
   type BotRoleMeta,
   type BotSessionFocusStore,
-  type BotShape,
   type BotSize,
   type BotState,
   type BotStatusPillProps,

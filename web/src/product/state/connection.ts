@@ -55,6 +55,13 @@ export function connectionKind(state: Pick<ConnectionStore, "offline" | "service
 
 export const useConnectionKind = (): ConnectionKind | null => useConnection(connectionKind);
 
+/**
+ * Whether the service runs with Crew Preview on, from the info the app already reads at start (`crew_preview`, present only when
+ * on). Shell surfaces use this, never a Crew route: with Preview off a Crew route answers 404, which the browser logs as an error.
+ * False until the info says so, so a read that is loading or failed shows nothing.
+ */
+export const useCrewFlag = (): boolean => useConnection((state) => state.crewPreview);
+
 const PROBE_MS = 3000;
 /** A probe that has not answered by now counts as failed, so probes never pile up. */
 const PROBE_TIMEOUT_MS = 2500;
