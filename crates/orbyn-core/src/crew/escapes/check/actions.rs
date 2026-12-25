@@ -25,7 +25,7 @@ impl Core {
         id: &str,
         body: &wire::EscapeCheckPropose,
     ) -> Result<wire::EscapeCheckAnswer> {
-        self.check_scope(&body.project, id)?;
+        self.escape_scope(&body.project, id)?;
         let path = body.path.trim();
         if let Some(why) = check_paths::refusal(path) {
             return Err(CoreError::Invalid(why.into()));
@@ -123,7 +123,7 @@ impl Core {
         id: &str,
         body: &wire::EscapeCheckAct,
     ) -> Result<wire::EscapeCheckAnswer> {
-        self.check_scope(&body.project, id)?;
+        self.escape_scope(&body.project, id)?;
         let escape = self.check_escape(&body.project, id)?;
         let check = self.check_of(id)?;
         if check.state == EscapeCheckState::Writing {
@@ -258,7 +258,7 @@ impl Core {
         id: &str,
         body: &wire::EscapeCheckAct,
     ) -> Result<wire::EscapeCheckAnswer> {
-        self.check_scope(&body.project, id)?;
+        self.escape_scope(&body.project, id)?;
         self.check_escape(&body.project, id)?;
         let (escape, check) =
             self.store
@@ -274,7 +274,7 @@ impl Core {
         id: &str,
         body: &wire::EscapeCheckApprove,
     ) -> Result<wire::EscapeCheckAnswer> {
-        self.check_scope(&body.project, id)?;
+        self.escape_scope(&body.project, id)?;
         self.check_escape(&body.project, id)?;
         if !is_hex(&body.commit, 40)
             || body.diff_hash.len() != 64
@@ -306,7 +306,7 @@ impl Core {
         id: &str,
         body: &wire::EscapeCheckAct,
     ) -> Result<wire::EscapeCheckAnswer> {
-        self.check_scope(&body.project, id)?;
+        self.escape_scope(&body.project, id)?;
         self.check_escape(&body.project, id)?;
         let (escape, check, was) =
             self.store

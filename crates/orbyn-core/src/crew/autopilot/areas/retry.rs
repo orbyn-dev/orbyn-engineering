@@ -43,8 +43,12 @@ impl Core {
     /// Looks again at every revert whose breaker failed and has not since worked. Called under the merge lock before a merge or a
     /// revert is evaluated. A failure here is logged only: the first failure is already in the ledger.
     pub(crate) fn area_breaker_retry(&self, now: i64) {
-        let Ok(events) = self.store.crew_unresolved_breaker_failures(READ) else {
-            return;
+        let events = match self.store.crew_unresolved_breaker_failures(READ) {
+            Ok(events) => events,
+            Err(error) => {
+                tracing::warn!(%error, "could not read unresolved area breaker failures");
+                return;
+            }
         };
         let mut seen = BTreeSet::new();
         for event in &events {
@@ -54,8 +58,17 @@ impl Core {
             if !seen.insert(revert.clone()) {
                 continue;
             }
-            let Ok(Some(record)) = self.store.crew_merge(&event.task_id) else {
-                continue;
+            let record = match self.store.crew_merge(&event.task_id) {
+                Ok(Some(record)) => record,
+                Ok(None) => continue,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        task_id = %event.task_id,
+                        "could not read merge record while retrying area breaker"
+                    );
+                    continue;
+                }
             };
             if record.reverted_commit.as_deref() != Some(revert.as_str()) {
                 continue;

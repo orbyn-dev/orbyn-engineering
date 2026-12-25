@@ -480,7 +480,7 @@ fn u32_field(val: &Value, key: &str) -> Option<u32> {
         .and_then(|v| u32::try_from(v).ok())
 }
 
-fn non_empty_str(val: Option<&Value>) -> Option<&str> {
+pub(crate) fn non_empty_str(val: Option<&Value>) -> Option<&str> {
     val.and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 

@@ -136,8 +136,7 @@ pub(crate) fn validate_deliverable_path(raw: &str) -> Result<String> {
 }
 
 /// Changed files recorded for the task's engine run, deduplicated and sorted. Sources, in order:
-/// the last reporting engine run, the worker thread's active/latest run, and the task's own run id
-/// (a fixture/legacy fallback that is empty when no changes were kept there).
+/// the last reporting engine run and the worker thread's active/latest run.
 pub(crate) fn observed_paths(core: &Core, task_id: &str) -> Vec<String> {
     let mut runs: Vec<String> = Vec::new();
     if let Ok(Some(run)) = core.store.crew_run(task_id) {
@@ -154,9 +153,6 @@ pub(crate) fn observed_paths(core: &Core, task_id: &str) -> Vec<String> {
                 runs.push(latest.id);
             }
         }
-    }
-    if let Ok(Some(task)) = core.store.crew_task(task_id) {
-        runs.push(task.run_id);
     }
     let mut seen = BTreeSet::new();
     let mut paths = Vec::new();

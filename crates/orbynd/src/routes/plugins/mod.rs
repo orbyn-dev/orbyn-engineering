@@ -63,6 +63,14 @@ pub fn routes() -> Router<AppState> {
             post(voice_live::voice_live_interrupt),
         )
         .route(
+            "/api/voice/live/tts-pause",
+            post(voice_live::voice_live_tts_pause),
+        )
+        .route(
+            "/api/voice/live/tts-resume",
+            post(voice_live::voice_live_tts_resume),
+        )
+        .route(
             "/api/voice/live/transcript",
             post(voice_live::voice_live_transcript),
         )

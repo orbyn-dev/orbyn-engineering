@@ -1,16 +1,13 @@
 //! The Chief draft tool: a closed allowlisted scenario becomes a DRAFT bound to an explicit
 //! person correction, never accepted, run or policy.
 
-use std::sync::Arc;
-
 use serde_json::{Value, json};
 
 use super::test_support::{
-    assistant_message, binding, person_message, plain_core, scenario_spec, trusted_project,
+    assistant_message, binding, call_tool, error_message, person_message, plain_core,
+    scenario_spec, trusted_project,
 };
-use crate::Core;
 use crate::testing::TempDir;
-use crate::tools::mcp::McpBinding;
 
 const TOOL: &str = "crew_counterexample_draft";
 
@@ -23,18 +20,6 @@ fn args() -> Value {
         "title": "Switching reviews keeps the detail",
         "spec": spec_value(),
     })
-}
-
-async fn call(core: &Arc<Core>, binding: &McpBinding, args: &Value) -> (Value, bool) {
-    let (text, failed) = core.crew_tool_text(binding, TOOL, args).await;
-    (
-        serde_json::from_str(&text).unwrap_or_else(|_| json!(text)),
-        failed,
-    )
-}
-
-fn error_message(reply: &Value) -> String {
-    reply["message"].as_str().unwrap_or_default().to_owned()
 }
 
 #[tokio::test]
@@ -50,7 +35,7 @@ async fn draft_tool_stores_only_a_draft_bound_to_the_current_person_message() {
         "When I switch reviews I sometimes see the old review flash.",
     );
 
-    let (reply, failed) = call(&core, &binding, &args()).await;
+    let (reply, failed) = call_tool(&core, &binding, TOOL, &args()).await;
     assert!(!failed, "{reply}");
     assert_eq!(reply["created"], true);
     assert_eq!(reply["status"], "draft");
@@ -113,7 +98,7 @@ async fn explicit_person_message_is_bound_and_non_person_sources_are_refused() {
     // Explicit message id binds that person message, not the current turn.
     let mut explicit = args();
     explicit["message_id"] = json!("run-old:prompt");
-    let (reply, failed) = call(&core, &lead, &explicit).await;
+    let (reply, failed) = call_tool(&core, &lead, TOOL, &explicit).await;
     assert!(!failed, "{reply}");
     assert_eq!(reply["message_id"], "run-old:prompt");
     let stored = core
@@ -124,20 +109,20 @@ async fn explicit_person_message_is_bound_and_non_person_sources_are_refused() {
     // An assistant message is never an explicit person correction.
     let mut assistant = args();
     assistant["message_id"] = json!("msg-assistant");
-    let (reply, failed) = call(&core, &lead, &assistant).await;
+    let (reply, failed) = call_tool(&core, &lead, TOOL, &assistant).await;
     assert!(failed, "{reply}");
     assert!(error_message(&reply).contains("person"), "{reply}");
 
     // A missing message id is refused.
     let mut missing = args();
     missing["message_id"] = json!("no-such-message");
-    let (reply, failed) = call(&core, &lead, &missing).await;
+    let (reply, failed) = call_tool(&core, &lead, TOOL, &missing).await;
     assert!(failed, "{reply}");
     assert!(error_message(&reply).contains("message_id"), "{reply}");
 
     // A turn with no person message is not a correction source.
     let other = binding(&thread, "run-without-person");
-    let (reply, failed) = call(&core, &other, &args()).await;
+    let (reply, failed) = call_tool(&core, &other, TOOL, &args()).await;
     assert!(failed, "{reply}");
     assert!(
         error_message(&reply).contains("person correction"),
@@ -157,7 +142,7 @@ async fn an_injected_tag_prompt_is_not_a_person_correction() {
         "run-wake",
         "<crew-bot-results>done</crew-bot-results>",
     );
-    let (reply, failed) = call(&core, &binding, &args()).await;
+    let (reply, failed) = call_tool(&core, &binding, TOOL, &args()).await;
     assert!(failed, "{reply}");
     assert!(error_message(&reply).contains("person"), "{reply}");
     assert!(
@@ -180,32 +165,32 @@ async fn draft_tool_refuses_closed_or_hostile_specs_and_hostile_arguments() {
     // Extra argument.
     let mut extra = args();
     extra["decision_id"] = json!("dec-1");
-    let (reply, failed) = call(&core, &binding, &extra).await;
+    let (reply, failed) = call_tool(&core, &binding, TOOL, &extra).await;
     assert!(failed, "{reply}");
     assert!(error_message(&reply).contains("not an argument"), "{reply}");
 
     // Non-allowlisted fixture.
     let mut fixture = args();
     fixture["spec"]["fixture"] = json!("reviews.switch-identity");
-    let (reply, failed) = call(&core, &binding, &fixture).await;
+    let (reply, failed) = call_tool(&core, &binding, TOOL, &fixture).await;
     assert!(failed, "{reply}");
 
     // Unknown field inside the spec.
     let mut unknown = args();
     unknown["spec"]["url"] = json!("https://example.invalid");
-    let (reply, failed) = call(&core, &binding, &unknown).await;
+    let (reply, failed) = call_tool(&core, &binding, TOOL, &unknown).await;
     assert!(failed, "{reply}");
 
     // Unknown step field.
     let mut step = args();
     step["spec"]["steps"][0]["command"] = json!("rm -rf /");
-    let (reply, failed) = call(&core, &binding, &step).await;
+    let (reply, failed) = call_tool(&core, &binding, TOOL, &step).await;
     assert!(failed, "{reply}");
 
     // Secret text in a synthetic label is refused by storage validation.
     let mut secret = args();
     secret["spec"]["items"][0]["label"] = json!("sk-abcdefghijklmnopqrstuvwxyz1234567890");
-    let (reply, failed) = call(&core, &binding, &secret).await;
+    let (reply, failed) = call_tool(&core, &binding, TOOL, &secret).await;
     assert!(failed, "{reply}");
     assert!(
         error_message(&reply).contains("secret") || error_message(&reply).contains("credential"),
@@ -215,7 +200,7 @@ async fn draft_tool_refuses_closed_or_hostile_specs_and_hostile_arguments() {
     // A spec with fewer than two items is refused.
     let mut few = args();
     few["spec"]["items"] = json!([{ "key": "old", "label": "#41", "title": "One" }]);
-    let (reply, failed) = call(&core, &binding, &few).await;
+    let (reply, failed) = call_tool(&core, &binding, TOOL, &few).await;
     assert!(failed, "{reply}");
 
     // Nothing was stored by any refusal.
@@ -236,7 +221,7 @@ async fn untrusted_projects_and_worker_or_subagent_threads_cannot_call_the_draft
     let lead = binding(&thread, "run-access");
     person_message(&core, &thread.id, "run-access", "Explicit correction.");
     core.store.untrust_project_for_test(&project);
-    let (reply, failed) = call(&core, &lead, &args()).await;
+    let (reply, failed) = call_tool(&core, &lead, TOOL, &args()).await;
     assert!(failed, "{reply}");
     assert!(
         core.crew_counterexample_project(&project).await.is_err()
@@ -267,7 +252,7 @@ async fn untrusted_projects_and_worker_or_subagent_threads_cannot_call_the_draft
         .unwrap();
     person_message(&core, &child.id, "run-worker", "Explicit correction.");
     let child_binding = binding(&child, "run-worker");
-    let (reply, failed) = call(&core, &child_binding, &args()).await;
+    let (reply, failed) = call_tool(&core, &child_binding, TOOL, &args()).await;
     assert!(failed, "{reply}");
     assert!(
         error_message(&reply).contains("Chief") || error_message(&reply).contains("worker"),

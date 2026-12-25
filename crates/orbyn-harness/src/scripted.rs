@@ -65,18 +65,11 @@ impl ModelTransport for ScriptedModel {
                         break;
                     }
                 }
-                ScriptStep::Delay(duration) => {
+                ScriptStep::Delay(duration) | ScriptStep::WaitCancelled(duration) => {
                     tokio::select! {
                         biased;
                         _ = cancel.cancelled() => {}
                         _ = tokio::time::sleep(duration) => {}
-                    }
-                }
-                ScriptStep::WaitCancelled(timeout) => {
-                    tokio::select! {
-                        biased;
-                        _ = cancel.cancelled() => {}
-                        _ = tokio::time::sleep(timeout) => {}
                     }
                 }
             }

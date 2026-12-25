@@ -42,6 +42,7 @@ use crate::agents::engines::maintenance;
 use crate::agents::engines::probe::probe_cli;
 use crate::error::{CoreError, Result};
 use limits::limit_fields;
+#[cfg(test)]
 use one_shot::parse_login;
 #[cfg(test)]
 use orbyn_contracts::AuthState;
@@ -218,7 +219,7 @@ impl EngineDriver for CodexDriver {
         );
         let mut probe = probe_cli(&prog, &["--version"]).await;
         if probe.path.is_some() {
-            let (auth, account) = one_shot::probe_driver_login(self, &prog, parse_login).await;
+            let (auth, account) = one_shot::probe_driver_login(self, &prog).await;
             probe.auth = Some(auth);
             probe.account = account;
         }
@@ -515,7 +516,7 @@ fn confined_home(spec: &RunSpec, codex_workers_allowed: bool) -> Result<Option<&
     confinement.codex_home().map(Some)
 }
 
-fn text(value: &Value, key: &str) -> Option<String> {
+pub(super) fn text(value: &Value, key: &str) -> Option<String> {
     value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
@@ -594,4 +595,4 @@ mod session_writer_tests {
 #[cfg(test)]
 mod confined_tests;
 #[cfg(test)]
-mod tests;
+pub(in crate::agents::driver) mod tests;

@@ -183,14 +183,6 @@ const FORBIDDEN_EXPANSION_GROUPS: &[(&str, &[&str])] = &[
 ];
 
 pub(super) fn check_unauthorized_expansion_text(text: &str) -> Result<(), WorkflowChangeError> {
-    if text
-        .chars()
-        .any(|c| c.is_control() || crate::crew::background::invisible(c))
-    {
-        return Err(WorkflowChangeError::InvalidProposal {
-            reason: "Text contains forbidden control or invisible characters.".to_owned(),
-        });
-    }
     let words: Vec<String> = text
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())

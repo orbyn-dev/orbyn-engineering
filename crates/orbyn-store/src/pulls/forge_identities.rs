@@ -24,7 +24,11 @@ fn is_valid_segment(segment: &str) -> bool {
 }
 
 fn strip_git_suffix_ci(value: &str) -> &str {
-    if value.len() >= 4 && value[value.len() - 4..].eq_ignore_ascii_case(".git") {
+    if value
+        .as_bytes()
+        .last_chunk::<4>()
+        .is_some_and(|tail| tail.eq_ignore_ascii_case(b".git"))
+    {
         &value[..value.len() - 4]
     } else {
         value
@@ -290,6 +294,18 @@ mod tests {
                 "gitlab.com",
                 ForgeIdentityScope::Repository,
                 "acme/../service",
+                "alice",
+            ),
+            (
+                "github.com",
+                ForgeIdentityScope::Repository,
+                "org/😀a",
+                "alice",
+            ),
+            (
+                "github.com",
+                ForgeIdentityScope::Repository,
+                "org/😀.git",
                 "alice",
             ),
         ] {

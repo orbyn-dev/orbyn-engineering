@@ -384,53 +384,13 @@ async fn issue_world_reader(connected: bool, origin: &str, reader: Arc<FakeIssue
     }
 }
 
-impl IssueWorld {
-    pub(super) async fn rpc(&self, method: &str, params: Value) -> Value {
-        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
-        self.core
-            .mcp
-            .handle(&self.token, &message)
-            .await
-            .unwrap()
-            .unwrap()
+impl super::McpTestWorld for IssueWorld {
+    fn core(&self) -> &Core {
+        &self.core
     }
 
-    pub(in crate::tools::mcp::tools) async fn call_text(
-        &self,
-        name: &str,
-        args: Value,
-    ) -> (String, bool) {
-        let reply = self
-            .rpc("tools/call", json!({ "name": name, "arguments": args }))
-            .await;
-        let text = reply["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("{name} did not answer: {reply}"))
-            .to_owned();
-        (
-            text,
-            reply["result"]["isError"] == json!(true) || reply.get("error").is_some(),
-        )
-    }
-
-    pub(in crate::tools::mcp::tools) async fn call_json(
-        &self,
-        name: &str,
-        args: Value,
-    ) -> (Value, bool) {
-        let (text, error) = self.call_text(name, args).await;
-        let answer = serde_json::from_str(&text)
-            .unwrap_or_else(|why| panic!("{name} answered text that is not JSON ({why}): {text}"));
-        (answer, error)
-    }
-
-    pub(in crate::tools::mcp::tools) async fn tool_names(&self) -> Vec<String> {
-        self.rpc("tools/list", json!({})).await["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tool| tool["name"].as_str().unwrap().to_owned())
-            .collect()
+    fn token(&self) -> &str {
+        &self.token
     }
 }
 

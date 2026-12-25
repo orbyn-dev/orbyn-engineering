@@ -507,6 +507,21 @@ fn timeline(f: &Fixture) -> String {
     serde_json::to_string(&f.core.store.events_after(&f.thread, 0, 200).unwrap()).unwrap()
 }
 
+fn thread_custom_events(core: &Core, thread_id: &str, name: &str) -> Vec<Value> {
+    core.store
+        .events_after(thread_id, 0, 500)
+        .unwrap()
+        .into_iter()
+        .filter_map(|record| match record.event {
+            AgUiEvent::Custom {
+                name: event_name,
+                value,
+            } if event_name == name => Some(value),
+            _ => None,
+        })
+        .collect()
+}
+
 /// What each attached file held at the path the engine was told, read while the run's folder
 /// still exists (it is removed when the run ends).
 type Read = Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;

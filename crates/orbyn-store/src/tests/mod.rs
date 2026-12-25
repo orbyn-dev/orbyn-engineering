@@ -34,6 +34,36 @@ pub(super) struct Fixture {
     _dir: TempDir,
 }
 
+/// Opens a pre-migration SQLite database with `MIGRATIONS` replayed through `through` (inclusive).
+pub(crate) fn legacy_db_at(
+    filename: &str,
+    through: i64,
+    foreign_keys: bool,
+) -> (TempDir, PathBuf, rusqlite::Connection) {
+    let dir = TempDir::new();
+    let path = dir.path().join(filename);
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    if foreign_keys {
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    }
+    conn.execute_batch(
+        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+    )
+    .unwrap();
+    for (version, sql) in crate::migrations::MIGRATIONS
+        .iter()
+        .filter(|(version, _)| *version <= through)
+    {
+        conn.execute_batch(sql).unwrap();
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 'fixture')",
+            [version],
+        )
+        .unwrap();
+    }
+    (dir, path, conn)
+}
+
 pub(super) fn fixture() -> Fixture {
     let dir = TempDir::new();
     let path = dir.path().join("orbyn.sqlite3");

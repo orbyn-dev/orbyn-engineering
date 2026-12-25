@@ -8,7 +8,7 @@ use orbyn_contracts::{IssueReaction, IssueReactionCount};
 use std::sync::{Arc, Mutex};
 
 /// The method and address of every write the server saw, without the HTTP version.
-fn written_requests(seen: &[Seen]) -> Vec<String> {
+pub(super) fn written_requests(seen: &[Seen]) -> Vec<String> {
     seen.iter()
         .filter(|req| req.line.starts_with("POST ") || req.line.starts_with("DELETE "))
         .map(|req| req.line.split(' ').take(2).collect::<Vec<_>>().join(" "))

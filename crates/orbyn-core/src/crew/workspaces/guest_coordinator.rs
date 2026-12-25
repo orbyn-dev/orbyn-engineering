@@ -316,7 +316,6 @@ impl<B: GuestDesktopBackend> GuestDesktopCoordinator<B> {
         let g = guard.guest_mut(project_id, workspace_id)?;
         let expected_epoch = g.takeover_epoch;
         let drained = g.begin_takeover_drain(workspace_id)?;
-        let _ = g;
 
         let (mut guard, _) = self
             .in_flight_cv

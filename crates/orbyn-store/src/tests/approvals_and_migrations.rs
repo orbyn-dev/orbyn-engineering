@@ -175,24 +175,7 @@ fn migration_versions_run_from_one_with_no_gap_through_the_account_owner() {
     }
     // A database from before the owner column, with a sync zone already in it, upgraded through the store's own path:
     // the zone has no owner until one is claimed, so migration 35 must not invent one by defaulting the column.
-    let dir = TempDir::new();
-    let path = dir.path().join("before-the-owner.db");
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    )
-    .unwrap();
-    for (version, sql) in migrations::MIGRATIONS
-        .iter()
-        .filter(|(version, _)| *version <= 34)
-    {
-        conn.execute_batch(sql).unwrap();
-        conn.execute(
-            "INSERT INTO schema_migrations VALUES (?1, 'fixture')",
-            [version],
-        )
-        .unwrap();
-    }
+    let (_dir, path, conn) = super::legacy_db_at("before-the-owner.db", 34, false);
     conn.execute(
         "INSERT INTO account_sync (zone, capture, device) VALUES ('zone-1', 1, 'device-1')",
         [],
@@ -340,24 +323,7 @@ fn claude_engine_path_cleanup_removes_the_retired_preference() {
 fn migration_150_preserves_decision_rows_and_allows_counterexample_values() {
     // A database stopped before migration 150 keeps its existing decision rows and child
     // evidence, and afterwards accepts the dedicated counterexample_comparison values.
-    let dir = TempDir::new();
-    let path = dir.path().join("before-provenance.db");
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    )
-    .unwrap();
-    for (version, sql) in migrations::MIGRATIONS
-        .iter()
-        .filter(|(version, _)| *version <= 149)
-    {
-        conn.execute_batch(sql).unwrap();
-        conn.execute(
-            "INSERT INTO schema_migrations VALUES (?1, 'fixture')",
-            [version],
-        )
-        .unwrap();
-    }
+    let (_dir, path, conn) = super::legacy_db_at("before-provenance.db", 149, false);
     conn.execute_batch(
         "INSERT INTO projects(id, name, path, trusted, is_git, created_at)
          VALUES ('p1', 'P', '/tmp/provenance-p1', 1, 0, '2026-01-01T00:00:00Z');

@@ -6,7 +6,6 @@ use orbyn_contracts::{
     AppearanceMode, DeviceToolChange, DeviceToolsState, PermissionDecision, PushRequest,
     ToolControl,
 };
-use serde_json::Value;
 
 use super::*;
 use crate::test_support::Fake;
@@ -15,15 +14,6 @@ const ANDROID: &str = "android:Pixel_8";
 const IOS: &str = "ios:UDID-1";
 const APP: &str = "com.example.app";
 const PUSH_PAYLOAD: &str = r#"{"aps":{"alert":{"title":"Order shipped","body":"Arrives Friday"}}}"#;
-
-fn call_args(call: &Value) -> Vec<&str> {
-    call["args"]
-        .as_array()
-        .expect("the fake tool logs an argv array")
-        .iter()
-        .map(|arg| arg.as_str().expect("argv entries are strings"))
-        .collect()
-}
 
 fn logged(fake: &Fake) -> Vec<Vec<String>> {
     fake.calls()

@@ -3,67 +3,10 @@
 
 use rusqlite::Connection;
 
+use super::pull_repos_tests::{insert_minimal, pull};
 use crate::migrations;
 use crate::testing::TempDir;
 use crate::*;
-use orbyn_contracts::PullRequest;
-
-/// A row for `table` with every required column filled, so a fixture does not depend on the table's full shape.
-fn insert_minimal(conn: &Connection, table: &str, set: &[(&str, &str)]) {
-    let mut names = Vec::new();
-    let mut values: Vec<String> = Vec::new();
-    let mut statement = conn
-        .prepare(&format!("PRAGMA table_info({table})"))
-        .unwrap();
-    let columns: Vec<(String, String, bool, bool)> = statement
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)? != 0,
-                row.get::<_, Option<String>>(4)?.is_some(),
-            ))
-        })
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    for (name, kind, not_null, has_default) in columns {
-        if let Some((_, value)) = set.iter().find(|(key, _)| *key == name) {
-            names.push(name);
-            values.push(format!("'{value}'"));
-        } else if not_null && !has_default {
-            names.push(name);
-            values.push(if kind.contains("INT") { "0" } else { "''" }.into());
-        }
-    }
-    conn.execute(
-        &format!(
-            "INSERT INTO {table} ({}) VALUES ({})",
-            names.join(","),
-            values.join(",")
-        ),
-        [],
-    )
-    .unwrap();
-}
-
-fn pull(number: u64, title: &str) -> PullRequest {
-    PullRequest {
-        number,
-        title: title.into(),
-        url: format!("https://example.test/pull/{number}"),
-        state: "open".into(),
-        head: "feat".into(),
-        base: "main".into(),
-        author: None,
-        draft: false,
-        updated_at: None,
-        labels: Vec::new(),
-        review_state: None,
-        checks_state: None,
-        checks: None,
-    }
-}
 
 fn project_and_thread(store: &Store) -> (String, String) {
     let project = store

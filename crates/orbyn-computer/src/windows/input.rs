@@ -197,7 +197,11 @@ pub(crate) fn activate_window(window: &NativeWindow) -> Result<(), ComputerError
     let _ = unsafe { SetForegroundWindow(hwnd) };
     // `SetForegroundWindow` can return before a cross-thread-group window finishes becoming
     // foreground; wait boundedly instead of failing on a stale `GetForegroundWindow`.
-    if wait_for_foreground(hwnd, Duration::from_millis(FOREGROUND_WAIT_TIMEOUT_MS)) {
+    if wait_until_foreground(
+        hwnd,
+        || unsafe { GetForegroundWindow() },
+        Duration::from_millis(FOREGROUND_WAIT_TIMEOUT_MS),
+    ) {
         Ok(())
     } else {
         Err(focus_error())
@@ -206,10 +210,6 @@ pub(crate) fn activate_window(window: &NativeWindow) -> Result<(), ComputerError
 
 fn focus_error() -> ComputerError {
     ComputerError::PlatformError("The selected window does not have keyboard focus.".into())
-}
-
-fn wait_for_foreground(hwnd: windows_sys::Win32::Foundation::HWND, timeout: Duration) -> bool {
-    wait_until_foreground(hwnd, || unsafe { GetForegroundWindow() }, timeout)
 }
 
 fn wait_until_foreground(
@@ -285,18 +285,14 @@ pub(crate) fn safe_paste(
         std::thread::sleep(remaining.min(Duration::from_millis(PASTE_POLL_INTERVAL_MS)));
     }
 
-    let restored = restore_after_paste(|| clipboard.restore());
+    // A restore failure after Ctrl+V was delivered must not turn the paste into an error: the text
+    // may already be consumed and a retry would paste twice. Report `restored: false` instead.
+    let restored = clipboard.restore().unwrap_or(false);
     Ok(finish_paste(
         consumed,
         restored,
         options.paste_read_timeout_ms,
     ))
-}
-
-/// A restore failure after Ctrl+V was delivered must not turn the paste into an error: the text
-/// may already be consumed and a retry would paste twice. Report `restored: false` instead.
-fn restore_after_paste(restore: impl FnOnce() -> Result<bool, ComputerError>) -> bool {
-    restore().unwrap_or(false)
 }
 
 fn finish_paste(consumed: bool, restored: bool, paste_read_timeout_ms: u64) -> PasteResult {
@@ -534,8 +530,9 @@ mod tests {
 
     #[test]
     fn restore_failure_keeps_a_consumed_paste_successful_and_unrestored() {
-        let restored =
-            restore_after_paste(|| Err(ComputerError::ClipboardError("clipboard busy".into())));
+        let failed: Result<bool, ComputerError> =
+            Err(ComputerError::ClipboardError("clipboard busy".into()));
+        let restored = failed.unwrap_or(false);
         assert!(!restored);
         assert_eq!(
             finish_paste(true, restored, 250),
@@ -549,11 +546,11 @@ mod tests {
             }
         );
         assert_eq!(
-            finish_paste(true, restore_after_paste(|| Ok(true)), 250),
+            finish_paste(true, true, 250),
             PasteResult::Consumed { restored: true }
         );
         assert_eq!(
-            finish_paste(true, restore_after_paste(|| Ok(false)), 250),
+            finish_paste(true, false, 250),
             PasteResult::Consumed { restored: false }
         );
     }

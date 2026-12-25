@@ -67,7 +67,7 @@
         window.__TAURI_INTERNALS__.invoke(name).catch(() => {
           button.disabled = false;
         }).then(() => {
-          // Show log and Quit leave this page in place, so they can be used again.
+          // Show log leaves this page in place, so it can be used again.
           if (name === "show_core_log") button.disabled = false;
         });
       });

@@ -21,19 +21,15 @@ pub async fn in_repo<F: Future>(repo_id: Option<String>, work: F) -> F::Output {
     REPO_SCOPE.scope(repo_id, work).await
 }
 
-fn wanted() -> Option<String> {
-    REPO_SCOPE.try_with(Clone::clone).ok().flatten()
-}
-
 /// The repository the running call named, if any.
 pub(crate) fn asked_repo() -> Option<String> {
-    wanted()
+    REPO_SCOPE.try_with(Clone::clone).ok().flatten()
 }
 
 /// Whether the running call named a repository. A call that did not keeps its older meaning for a
 /// route whose callers (a terminal link, say) name paths relative to the thread's own folder.
 pub(crate) fn repo_asked() -> bool {
-    wanted().is_some()
+    asked_repo().is_some()
 }
 
 /// The most changed files a repository reports.
@@ -44,7 +40,7 @@ impl Core {
     /// repository (`thread_repos[0]` for a multi-repository thread, or the thread's own project for an ordinary
     /// thread). `scoped_thread` is what checks the repository exists.
     pub fn pull_repo(&self, thread_id: &str) -> Result<String> {
-        match wanted() {
+        match asked_repo() {
             Some(repo_id) => Ok(repo_id),
             None => {
                 let thread = self.store.thread(thread_id)?;
@@ -77,7 +73,7 @@ impl Core {
     /// is refused here, so no new entry point can reach one.
     pub fn scoped_thread(&self, id: &str) -> Result<Thread> {
         let mut thread = self.store.thread(id)?;
-        let asked = wanted();
+        let asked = asked_repo();
         if asked.is_some() && !self.config.multi_repo {
             return Err(CoreError::NotFound("repository".into()));
         }

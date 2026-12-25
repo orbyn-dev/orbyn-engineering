@@ -123,10 +123,10 @@ async fn create_pull_selected(
         Forge::Bitbucket => return Err(forge.unsupported("open pull requests")),
     };
     if let Some(base) = base {
-        args.push(match forge {
-            Forge::GitHub | Forge::Forgejo => "--base",
-            Forge::GitLab => "--target-branch",
-            Forge::Azure | Forge::Bitbucket => "--target-branch",
+        args.push(if forge == Forge::GitLab {
+            "--target-branch"
+        } else {
+            "--base"
         });
         args.push(base);
     }

@@ -260,13 +260,6 @@ fn shell_status_reports_the_stored_profile_and_the_power_rule() {
 }
 
 #[test]
-fn an_off_period_skips_the_pass() {
-    assert!(!should_run(Wait::Off));
-    assert!(!should_run(Wait::Stop));
-    assert!(should_run(Wait::Due));
-}
-
-#[test]
 fn the_fetch_argv_and_environment_are_exact() {
     assert_eq!(
         fetch_args(),

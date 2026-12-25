@@ -1,7 +1,6 @@
 //! One-shot text generation for Claude (titles and similar reads): the selected connection's
 //! account, endpoint and bound secrets, with no tools, strict MCP and hooks off.
 
-use super::args::CAPABILITY_ENV;
 use super::*;
 use crate::agents::driver::pipes::one_shot_at;
 
@@ -40,20 +39,10 @@ pub(super) async fn write_text(
     if let Some(model) = model {
         args.extend(["--model", model]);
     }
-    let extra = driver.instance_env(false);
-    let mut env = CAPABILITY_ENV.to_vec();
-    env.extend(extra.iter().map(|(k, v)| (*k, v.as_str())));
-    env.extend(
-        driver
-            .launch_env
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str())),
-    );
-    env.extend(
-        driver
-            .launch_secrets
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str())),
-    );
+    let owned_env = driver.capability_env();
+    let env: Vec<(&str, &str)> = owned_env
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
     one_shot_at(&driver.program, &args, prompt, dir.path(), &env).await
 }

@@ -67,21 +67,7 @@ fn migration_51_follows_50_and_leaves_older_tables_alone() {
     assert!(versions.windows(2).all(|w| w[1] == w[0] + 1));
     assert!(versions.contains(&51));
 
-    let dir = TempDir::new();
-    let path = dir.path().join("old.db");
-    let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(
-        "PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL)",
-    )
-    .unwrap();
-    for (version, sql) in migrations::MIGRATIONS.iter().filter(|(v, _)| *v <= 50) {
-        conn.execute_batch(sql).unwrap();
-        conn.execute(
-            "INSERT INTO schema_migrations VALUES (?1,'fixture')",
-            [version],
-        )
-        .unwrap();
-    }
+    let (_dir, path, conn) = crate::tests::legacy_db_at("old.db", 50, true);
     let reverted = seed(&conn, 1, "reverted", Some("feed01"), "alpha", 100);
     let waiting = seed(&conn, 2, "waiting", None, "alpha", 200);
     let looks_good = seed(&conn, 3, "looks_good", None, "beta", 300);
@@ -426,5 +412,31 @@ fn a_log_over_the_cap_is_an_error_not_a_shortened_list() {
             .unwrap()
             .len(),
         2
+    );
+}
+
+#[test]
+fn escape_tallies_drop_escapes_whose_lead_thread_was_deleted() {
+    let (_dir, store) = open();
+    let task = seed(&store.writer(), 1, "waiting", None, "alpha", 100);
+    store.set_merge_reverted(&task, "feed01").unwrap();
+
+    let before = store.crew_escape_tallies(PROJECT, 0).unwrap();
+    assert_eq!(before["alpha"].merges, 1);
+    assert_eq!(before["alpha"].possible, 1);
+    let before_area = store
+        .crew_escape_tallies_in_area(PROJECT, "src/app", 0)
+        .unwrap();
+    assert_eq!(before_area["alpha"].merges, 1);
+    assert_eq!(before_area["alpha"].possible, 1);
+
+    store.delete_thread("lead-1", "tester").unwrap();
+
+    assert!(store.crew_escape_tallies(PROJECT, 0).unwrap().is_empty());
+    assert!(
+        store
+            .crew_escape_tallies_in_area(PROJECT, "src/app", 0)
+            .unwrap()
+            .is_empty()
     );
 }
