@@ -546,7 +546,28 @@ pub(super) fn stored_comment(value: &Value) -> Result<IssueComment> {
     Ok(IssueComment {
         id,
         author,
-        body: cut(&text(value, "text"), MAX_BODY_BYTES).to_owned(),
-        created_at: text(value, "createdDate"),
+        body: cut(&text(value, "text"), frame::MAX_BODY_BYTES).to_owned(),
+        created_at: clip(&text(value, "createdDate"), MAX_DATE),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn stored_comment_clips_body_to_16kib_and_created_at_to_max_date() {
+        let body = "a".repeat(frame::MAX_BODY_BYTES + 10_000);
+        let date = "2026-12-04T10:00:00Z".to_owned() + &"x".repeat(MAX_DATE);
+        let parsed = stored_comment(&json!({
+            "id": 7,
+            "text": body,
+            "createdDate": date,
+            "createdBy": { "displayName": "Ada" }
+        }))
+        .unwrap();
+        assert_eq!(parsed.body.len(), frame::MAX_BODY_BYTES);
+        assert_eq!(parsed.created_at.len(), MAX_DATE);
+    }
 }
